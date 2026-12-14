@@ -142,9 +142,8 @@ var guidanceCodes = []invariants.Invariant{
 				rulesCfg, err := rules.LoadRulesConfig(config.PostureRulesDir.Join(name))
 				r.Must(err)
 				for _, rule := range rulesCfg.Rules {
-					deny, _ := rule.Then["deny"].(map[string]any)
-					code, _ := deny["code"].(string)
-					if _, known := cfg.HintCodes[code]; code != "" && !known && !postureNamespaced(code) {
+					code := rule.Then.Deny.Code
+					if _, known := cfg.HintCodes[code]; !known && !postureNamespaced(code) {
 						r.Report("%s rule %s denies with unknown code %s", name, rule.ID, code)
 					}
 				}

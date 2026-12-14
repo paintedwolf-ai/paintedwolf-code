@@ -30,7 +30,7 @@ func planFixture(t *testing.T, kind hitl.ApprovalSubjectKind, options []hitl.App
 		stage = hitl.ApprovalStagePreDial
 	case hitl.ApprovalSubjectProcessControl, hitl.ApprovalSubjectCredentialStore, hitl.ApprovalSubjectHostExecution, hitl.ApprovalSubjectLocalPort:
 	}
-	target := hitl.ApprovalTarget{Kind: hitl.ApprovalTargetAction, Label: "x"}
+	target := hitl.ApprovalTarget{Kind: api.ApprovalTargetKindAction, Label: "x"}
 	if kind == hitl.ApprovalSubjectSecret {
 		target.Details = map[string]any{"generic_shape": "a1b2c3a1b2c3a1b2c3a1 (20 characters)"}
 	}

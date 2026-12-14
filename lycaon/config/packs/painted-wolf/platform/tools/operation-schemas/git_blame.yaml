@@ -1,5 +1,6 @@
 tags: [git, inspection]
 description: "Per-line blame JSON (`available`, `lines` with commit/author/date/content)."
+path_arguments: [path]
 schema:
   type: object
   properties:

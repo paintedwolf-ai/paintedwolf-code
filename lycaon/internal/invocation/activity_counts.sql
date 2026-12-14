@@ -28,4 +28,4 @@ WITH outcomes AS (
  )),sum(effect_certainty='completed'),
  sum(consumer_closed),sum(failed AND utility_exit)
  FROM outcomes
- GROUP BY node_id,operation_id,scope_json,CASE WHEN operation_id='program &' THEN id ELSE '' END ORDER BY min(ordinal)
+ GROUP BY node_id,operation_id,scope_json,CASE WHEN operation_id=? THEN id ELSE '' END ORDER BY min(ordinal)

@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 type InvocationFacts struct {
@@ -250,7 +251,7 @@ type RejectionFacts struct {
 
 // Reject observations the host compares outside the rejection catalog.
 const (
-	RejectObservationCitationsRequired     = "citations_required"
+	RejectObservationCitationsRequired     = toolrejection.RejectObservationCitationsRequired
 	RejectObservationCloseoutNoNewEvidence = "closeout_no_new_evidence"
 )
 

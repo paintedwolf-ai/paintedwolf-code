@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Account for connections the selected action option would grant alongside the secret.
@@ -69,9 +71,9 @@ func secretServiceConnections(action ProposedAction, permission *SecretPermissio
 func secretServiceConnectionTarget(ports []uint16) ApprovalTarget {
 	subjects := LocalPortsFromDirections(false, nil, true, ports)
 	if len(subjects) == 1 {
-		return ApprovalTarget{Kind: ApprovalTargetLocalPort, Label: subjects[0].TargetLabel(), Details: subjects[0].TargetDetails()}
+		return ApprovalTarget{Kind: api.ApprovalTargetKindLocalPort, Label: subjects[0].TargetLabel(), Details: subjects[0].TargetDetails()}
 	}
-	return ApprovalTarget{Kind: ApprovalTargetLocalPort, Label: "Local connections on ports " + servicePortLabel(ports),
+	return ApprovalTarget{Kind: api.ApprovalTargetKindLocalPort, Label: "Local connections on ports " + servicePortLabel(ports),
 		Details: map[string]any{"ports": ports, "connect": true}}
 }
 

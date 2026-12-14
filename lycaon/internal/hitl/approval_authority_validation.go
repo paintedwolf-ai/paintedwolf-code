@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (o ApprovalOption) validateGrantIdentities() error {
@@ -362,7 +363,7 @@ func (p ApprovalPlan) validateGrantSubject(option ApprovalOption, delta Approval
 }
 
 func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) error {
-	hasTarget := func(kinds ...ApprovalTargetKind) bool {
+	hasTarget := func(kinds ...api.ApprovalTargetKind) bool {
 		for _, target := range p.Subject.Targets {
 			if slices.Contains(kinds, target.Kind) {
 				return true
@@ -375,7 +376,7 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 		if p.Subject.Kind == ApprovalSubjectSocketSet {
 			return nil
 		}
-		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(ApprovalTargetSocket) {
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(api.ApprovalTargetKindSocket) {
 			return nil
 		}
 		return fmt.Errorf("socket grant does not match %s subject", p.Subject.Kind)
@@ -383,7 +384,7 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 		if p.Subject.Kind == ApprovalSubjectDirectIP || p.Subject.Kind == ApprovalSubjectSocketSet {
 			return nil
 		}
-		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(ApprovalTargetDirectIP) {
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(api.ApprovalTargetKindDirectIP) {
 			return nil
 		}
 		return fmt.Errorf("direct_ip grant does not match %s subject", p.Subject.Kind)
@@ -391,7 +392,7 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 		if p.Subject.Kind == ApprovalSubjectLocalPort || p.Subject.Kind == ApprovalSubjectSecret {
 			return nil
 		}
-		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(ApprovalTargetLocalPort, ApprovalTargetLocalListen, ApprovalTargetLoopbackConnect) {
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(api.ApprovalTargetKindLocalPort, api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect) {
 			return nil
 		}
 		return fmt.Errorf("local_port grant does not match %s subject", p.Subject.Kind)
@@ -416,7 +417,7 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 		if p.Subject.Kind == ApprovalSubjectSecret {
 			return nil
 		}
-		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(ApprovalTargetSecret) {
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(api.ApprovalTargetKindSecret) {
 			return nil
 		}
 		return fmt.Errorf("secret grant does not match %s subject", p.Subject.Kind)

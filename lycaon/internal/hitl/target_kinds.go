@@ -3,43 +3,17 @@ package hitl
 import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-)
-
-// ApprovalTargetKind classifies one member target inside an ApprovalSubject.
-type ApprovalTargetKind string
-
-const (
-	ApprovalTargetAction            ApprovalTargetKind = "action"
-	ApprovalTargetDestination       ApprovalTargetKind = "destination"
-	ApprovalTargetPackage           ApprovalTargetKind = "package"
-	ApprovalTargetSocket            ApprovalTargetKind = "socket"
-	ApprovalTargetDirectIP          ApprovalTargetKind = "direct_ip"
-	ApprovalTargetLocalPort         ApprovalTargetKind = "local_port"
-	ApprovalTargetLocalListen       ApprovalTargetKind = "local_listen"
-	ApprovalTargetLoopbackConnect   ApprovalTargetKind = "loopback_connect"
-	ApprovalTargetSecret            ApprovalTargetKind = "secret"
-	ApprovalTargetWriteRoot         ApprovalTargetKind = "write_root"
-	ApprovalTargetCredentialFile    ApprovalTargetKind = "credential_file"
-	ApprovalTargetKeyMaterial       ApprovalTargetKind = "key_material"
-	ApprovalTargetReadPath          ApprovalTargetKind = "read_path"
-	ApprovalTargetPath              ApprovalTargetKind = "path"
-	ApprovalTargetControlPlaneRead  ApprovalTargetKind = "control_plane_read"
-	ApprovalTargetControlPlaneWrite ApprovalTargetKind = "control_plane_write"
-	ApprovalTargetHostExecution     ApprovalTargetKind = ApprovalTargetKind(ApprovalSubjectHostExecution)
-	ApprovalTargetProcessControl    ApprovalTargetKind = ApprovalTargetKind(ApprovalSubjectProcessControl)
-	ApprovalTargetCredentialStore   ApprovalTargetKind = ApprovalTargetKind(ApprovalSubjectCredentialStore)
-	ApprovalTargetProcess           ApprovalTargetKind = "process"
-	ApprovalTargetProcessInventory  ApprovalTargetKind = "process_inventory"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ApprovalTargetKindControlPlane returns the typed target kind for a control-plane access mode.
 // Unknown access modes are rejected rather than synthesized.
-func ApprovalTargetKindControlPlane(access confine.FilesystemAccess) (ApprovalTargetKind, bool) {
+func ApprovalTargetKindControlPlane(access confine.FilesystemAccess) (api.ApprovalTargetKind, bool) {
 	switch access {
 	case confine.AccessRead:
-		return ApprovalTargetControlPlaneRead, true
+		return api.ApprovalTargetKindControlPlaneRead, true
 	case confine.AccessWrite:
-		return ApprovalTargetControlPlaneWrite, true
+		return api.ApprovalTargetKindControlPlaneWrite, true
 	default:
 		return "", false
 	}
@@ -63,39 +37,44 @@ const (
 )
 
 type approvalTargetSpec struct {
-	Kind ApprovalTargetKind
+	Kind api.ApprovalTargetKind
 	Axis coverageAxis
 }
 
-// approvalTargetRegistry is the single ordered source of truth for approval target kinds.
+// approvalTargetRegistry is the single ordered source of truth mapping every
+// declared api.ApprovalTargetKind to its required authority coverage axis.
 var approvalTargetRegistry = []approvalTargetSpec{
-	{Kind: ApprovalTargetAction, Axis: axisAction},
-	{Kind: ApprovalTargetDestination, Axis: axisAction},
-	{Kind: ApprovalTargetPackage, Axis: axisAction},
-	{Kind: ApprovalTargetSocket, Axis: axisSocket},
-	{Kind: ApprovalTargetDirectIP, Axis: axisDirectIP},
-	{Kind: ApprovalTargetLocalPort, Axis: axisLocalPort},
-	{Kind: ApprovalTargetLocalListen, Axis: axisLocalListen},
-	{Kind: ApprovalTargetLoopbackConnect, Axis: axisLoopbackConnect},
-	{Kind: ApprovalTargetSecret, Axis: axisSecret},
-	{Kind: ApprovalTargetWriteRoot, Axis: axisWritePath},
-	{Kind: ApprovalTargetCredentialFile, Axis: axisWritePath},
-	{Kind: ApprovalTargetKeyMaterial, Axis: axisWritePath},
-	{Kind: ApprovalTargetReadPath, Axis: axisReadPath},
-	{Kind: ApprovalTargetPath, Axis: axisWritePath},
-	{Kind: ApprovalTargetControlPlaneRead, Axis: axisControlPlaneRead},
-	{Kind: ApprovalTargetControlPlaneWrite, Axis: axisControlPlaneWrite},
-	{Kind: ApprovalTargetHostExecution, Axis: axisAction},
-	{Kind: ApprovalTargetProcessControl, Axis: axisAction},
-	{Kind: ApprovalTargetCredentialStore, Axis: axisAction},
-	{Kind: ApprovalTargetProcess, Axis: axisAction},
-	{Kind: ApprovalTargetProcessInventory, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindAction, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindActionSet, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindTool, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindHostResource, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindDestination, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindPackage, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindSocket, Axis: axisSocket},
+	{Kind: api.ApprovalTargetKindDirectIP, Axis: axisDirectIP},
+	{Kind: api.ApprovalTargetKindLocalPort, Axis: axisLocalPort},
+	{Kind: api.ApprovalTargetKindLocalListen, Axis: axisLocalListen},
+	{Kind: api.ApprovalTargetKindLoopbackConnect, Axis: axisLoopbackConnect},
+	{Kind: api.ApprovalTargetKindSecret, Axis: axisSecret},
+	{Kind: api.ApprovalTargetKindSecretRecipient, Axis: axisSecret},
+	{Kind: api.ApprovalTargetKindWriteRoot, Axis: axisWritePath},
+	{Kind: api.ApprovalTargetKindCredentialFile, Axis: axisWritePath},
+	{Kind: api.ApprovalTargetKindKeyMaterial, Axis: axisWritePath},
+	{Kind: api.ApprovalTargetKindReadPath, Axis: axisReadPath},
+	{Kind: api.ApprovalTargetKindPath, Axis: axisWritePath},
+	{Kind: api.ApprovalTargetKindControlPlaneRead, Axis: axisControlPlaneRead},
+	{Kind: api.ApprovalTargetKindControlPlaneWrite, Axis: axisControlPlaneWrite},
+	{Kind: api.ApprovalTargetKindHostExecution, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindProcessControl, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindCredentialStore, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindProcess, Axis: axisAction},
+	{Kind: api.ApprovalTargetKindProcessInventory, Axis: axisAction},
 }
 
 var approvalTargetIndex = buildApprovalTargetIndex()
 
-func buildApprovalTargetIndex() map[ApprovalTargetKind]coverageAxis {
-	idx := make(map[ApprovalTargetKind]coverageAxis, len(approvalTargetRegistry))
+func buildApprovalTargetIndex() map[api.ApprovalTargetKind]coverageAxis {
+	idx := make(map[api.ApprovalTargetKind]coverageAxis, len(approvalTargetRegistry))
 	for _, spec := range approvalTargetRegistry {
 		idx[spec.Kind] = spec.Axis
 	}
@@ -103,8 +82,8 @@ func buildApprovalTargetIndex() map[ApprovalTargetKind]coverageAxis {
 }
 
 // AllApprovalTargetKinds returns every declared approval target kind in registry order.
-func AllApprovalTargetKinds() []ApprovalTargetKind {
-	out := make([]ApprovalTargetKind, len(approvalTargetRegistry))
+func AllApprovalTargetKinds() []api.ApprovalTargetKind {
+	out := make([]api.ApprovalTargetKind, len(approvalTargetRegistry))
 	for i, spec := range approvalTargetRegistry {
 		out[i] = spec.Kind
 	}
@@ -112,7 +91,7 @@ func AllApprovalTargetKinds() []ApprovalTargetKind {
 }
 
 func requiredCoverageAxis(target ApprovalTarget) (coverageAxis, bool) {
-	if target.Kind == ApprovalTargetPath {
+	if target.Kind == api.ApprovalTargetKindPath {
 		if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
 			return axisReadPath, true
 		}

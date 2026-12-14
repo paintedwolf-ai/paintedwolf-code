@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BindDeclaredEndpoints derives the review, action identity and boundary permit
@@ -37,7 +38,7 @@ func (d *DeclaredEndpoints) approvalSubject(title string, action ProposedAction)
 	}
 	targets := make([]ApprovalTarget, 0, count)
 	for _, host := range hosts {
-		targets = append(targets, ApprovalTarget{Kind: ApprovalTargetDestination, Label: host})
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindDestination, Label: host})
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectDestinationSet, Title: firstNonEmpty(title, "Allow configured endpoints"), Targets: targets}, nil
 }

@@ -12,6 +12,9 @@ import (
 // Verdict reports whether an action proceeds silently or requires review.
 type Verdict string
 
+// ExecutionBoundaryFact is the cited fact key naming the execution boundary.
+const ExecutionBoundaryFact = FactBoundaryExecution
+
 const (
 	// Silent means no live gate fired. The action proceeds and is recorded.
 	Silent Verdict = "silent"
@@ -602,20 +605,12 @@ func authorityMisuse(f Facts) (bool, []Fact, string) {
 	if !reaches && !f.Detection.Local {
 		return false, nil, ""
 	}
-	location := "local_machine"
-	if reaches {
-		location = "external_system"
-	}
-	recovery := "unknown"
-	if f.Detection.Unrecoverable {
-		recovery = "unrecoverable"
-	}
 	return true, []Fact{
 		fact("detection.rule", firstNonEmpty(f.Detection.RuleTitle, f.Detection.RuleID), "detection_pack"),
 		fact("detection.pack", f.Detection.PackID, "detection_pack"),
 		fact(FactKeyEffectClass, detectionEffectClass(*f.Detection, reaches), "detection_pack"),
-		fact("effect.location", location, "detection_pack"),
-		fact("effect.recovery", recovery, "detection_pack"),
+		fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
+		fact("effect.recovery", string(EffectRecoveryOf(f.Detection.Unrecoverable)), "detection_pack"),
 	}, f.Detection.PackID + "/" + f.Detection.RuleID
 }
 

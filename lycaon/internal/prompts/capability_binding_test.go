@@ -29,19 +29,30 @@ func TestCapabilityBindingFollowsDeclaredPrefixes(t *testing.T) {
 // kind: its membership fact is true exactly when the skill is on the roster,
 // and keys outside the declared family pass through.
 func TestSkillMembershipFollowsDeclaredFamily(t *testing.T) {
-	for name, key := range stockSkillMembershipKeys() {
+	vocab, err := BuildReaderFactVocabulary(nil)
+	if err != nil {
+		t.Fatalf("BuildReaderFactVocabulary: %v", err)
+	}
+	bindings, err := HostReaderBindings(nil)
+	if err != nil {
+		t.Fatalf("HostReaderBindings: %v", err)
+	}
+	for name, norm := range vocab.StockSkillKeys {
+		key := agentSkillMembershipPrefix + norm
 		for _, onRoster := range []bool{false, true} {
 			for _, earlier := range []any{true, false, "text"} {
 				data := map[string]any{key: earlier, "occurrence": "kept"}
 				if onRoster {
 					data["agent_skills"] = []AgentSkillView{{Name: name}}
 				}
-				out := withAgentSkillMembershipVars(data)
-				if out[key] != onRoster {
-					t.Fatalf("skill %q roster %v earlier %v: %s = %v", name, onRoster, earlier, key, out[key])
+				if err := publishAgentSkillMembershipVars(bindings, "coordinator", data); err != nil {
+					t.Fatalf("publishAgentSkillMembershipVars(%q, roster=%v): %v", name, onRoster, err)
 				}
-				if out["occurrence"] != "kept" {
-					t.Fatalf("occurrence key changed: %v", out["occurrence"])
+				if data[key] != onRoster {
+					t.Fatalf("skill %q roster %v earlier %v: %s = %v", name, onRoster, earlier, key, data[key])
+				}
+				if data["occurrence"] != "kept" {
+					t.Fatalf("occurrence key changed: %v", data["occurrence"])
 				}
 			}
 		}

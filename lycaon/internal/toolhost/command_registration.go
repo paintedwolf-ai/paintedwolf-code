@@ -270,7 +270,7 @@ func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepytho
 
 	obs := guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID}
 	for _, p := range resp.UnresolvedPlaces {
-		if p.Kind == "file" {
+		if p.Kind == pythonruntime.ReferencePlaceFile {
 			obs.Places = append(obs.Places, p)
 		}
 	}

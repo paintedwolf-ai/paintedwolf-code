@@ -649,7 +649,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 			var destLabels []string
 			for _, tgt := range plan.Subject.Targets {
 				targetKinds = append(targetKinds, string(tgt.Kind))
-				if tgt.Kind == hitl.ApprovalTargetDestination {
+				if tgt.Kind == api.ApprovalTargetKindDestination {
 					destLabels = append(destLabels, tgt.Label)
 				}
 			}

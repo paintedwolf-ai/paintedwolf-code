@@ -90,7 +90,7 @@ func TestApprovalTargetKindsCoverageAxes(t *testing.T) {
 		if !ok || axis == "" {
 			t.Errorf("target kind %q produced (%q, %v), want registered axis", kind, axis, ok)
 		}
-		if kind == ApprovalTargetPath {
+		if kind == api.ApprovalTargetKindPath {
 			readTarget := ApprovalTarget{Kind: kind, Label: "subject", Details: map[string]any{"access": string(pathgrant.AccessRead)}}
 			if got, ok := requiredCoverageAxis(readTarget); !ok || got != axisReadPath {
 				t.Errorf("path(read) axis = (%q, %v), want (%q, true)", got, ok, axisReadPath)
@@ -101,19 +101,19 @@ func TestApprovalTargetKindsCoverageAxes(t *testing.T) {
 			}
 		}
 	}
-	if got, ok := requiredCoverageAxis(ApprovalTarget{Kind: ApprovalTargetKind("unlisted")}); ok || got != "" {
+	if got, ok := requiredCoverageAxis(ApprovalTarget{Kind: api.ApprovalTargetKind("unlisted")}); ok || got != "" {
 		t.Errorf("unlisted target kind axis = (%q, %v), want (\"\", false)", got, ok)
 	}
 	if actionSetOptionContinues(
-		[]ApprovalTarget{{Kind: ApprovalTargetKind("unlisted"), Label: "unknown"}},
+		[]ApprovalTarget{{Kind: api.ApprovalTargetKind("unlisted"), Label: "unknown"}},
 		[]ApprovalAuthorityDelta{{Kind: AuthorityCurrentAction}},
 	) {
 		t.Error("actionSetOptionContinues accepted unlisted target kind; must refuse before any grant")
 	}
-	if got, ok := ApprovalTargetKindControlPlane(confine.AccessRead); !ok || got != ApprovalTargetControlPlaneRead {
+	if got, ok := ApprovalTargetKindControlPlane(confine.AccessRead); !ok || got != api.ApprovalTargetKindControlPlaneRead {
 		t.Errorf("control plane read kind = (%q, %v)", got, ok)
 	}
-	if got, ok := ApprovalTargetKindControlPlane(confine.AccessWrite); !ok || got != ApprovalTargetControlPlaneWrite {
+	if got, ok := ApprovalTargetKindControlPlane(confine.AccessWrite); !ok || got != api.ApprovalTargetKindControlPlaneWrite {
 		t.Errorf("control plane write kind = (%q, %v)", got, ok)
 	}
 	if got, ok := ApprovalTargetKindControlPlane(confine.FilesystemAccess("other")); ok || got != "" {

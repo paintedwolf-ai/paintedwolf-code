@@ -31,7 +31,7 @@ var (
 		Name: "approval-target-kinds-are-registered",
 		Anchors: []invariants.Anchor{
 			invariants.Decl("internal/hitl", "approvalTargetRegistry"),
-			invariants.Decl("internal/hitl", "ApprovalTargetKind"),
+			invariants.Decl("pkg/api", "ApprovalTargetKind"),
 		},
 		Check: approvalTargetKindsAreRegistered,
 	}
@@ -77,19 +77,19 @@ func executionCapabilitiesAreRegistered(r *invariants.Run) {
 	compareConstRegistrationBothWays(r, "internal/hitl", "executionCapabilityRegistry", declared, registered)
 }
 
-// Every ApprovalTargetKind constant in internal/hitl is registered in
-// approvalTargetRegistry and vice versa.
+// Every ApprovalTargetKind constant in pkg/api is registered in
+// internal/hitl.approvalTargetRegistry and vice versa.
 func approvalTargetKindsAreRegistered(r *invariants.Run) {
-	named, ok := r.TypedPackage("internal/hitl").Types.Scope().Lookup("ApprovalTargetKind").(*types.TypeName)
+	named, ok := r.TypedPackage("pkg/api").Types.Scope().Lookup("ApprovalTargetKind").(*types.TypeName)
 	if !ok {
-		r.Fatalf("internal/hitl.ApprovalTargetKind is not a type in the typed package")
+		r.Fatalf("pkg/api.ApprovalTargetKind is not a type in the typed package")
 	}
-	declared := consts(r, "internal/hitl", func(c *types.Const) bool {
+	declared := consts(r, "pkg/api", func(c *types.Const) bool {
 		return types.Identical(c.Type(), named.Type())
 	})
 	registered := fieldIdentsInSlice(r.Declaration("internal/hitl", "approvalTargetRegistry").Node, "Kind")
 	r.Expect(len(registered), "approvalTargetRegistry entries")
-	compareConstRegistrationBothWays(r, "internal/hitl", "approvalTargetRegistry", declared, registered)
+	compareConstRegistrationBothWays(r, "pkg/api", "internal/hitl.approvalTargetRegistry", declared, registered)
 }
 
 func compareConstRegistrationBothWays(r *invariants.Run, pkgDir, registryName string, declared map[string]*types.Const, registered []string) {
@@ -136,8 +136,11 @@ func fieldIdentsInSlice(node ast.Node, fieldName string) []string {
 				if !ok || key.Name != fieldName {
 					continue
 				}
-				if val, ok := kv.Value.(*ast.Ident); ok {
+				switch val := kv.Value.(type) {
+				case *ast.Ident:
 					out = append(out, val.Name)
+				case *ast.SelectorExpr:
+					out = append(out, val.Sel.Name)
 				}
 			}
 		}

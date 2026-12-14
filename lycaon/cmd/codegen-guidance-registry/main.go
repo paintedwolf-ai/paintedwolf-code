@@ -32,6 +32,9 @@ func main() {
 		fatal(err)
 	}
 
+	if err := syncReviewFacts(moduleRoot, *check); err != nil {
+		fatal(err)
+	}
 	if *check {
 		have, err := os.ReadFile(registryPath) // #nosec G304 -- path from resolvePaths (module/repo root)
 		if err != nil {

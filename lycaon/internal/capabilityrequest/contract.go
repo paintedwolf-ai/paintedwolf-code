@@ -2,6 +2,7 @@ package capabilityrequest
 
 import (
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -24,21 +25,36 @@ func ValidateCapabilityContract(tool string, contract toolcontract.Contract, arg
 	if reject != nil {
 		return reject
 	}
-	unsupported := func(name string) *toolrejection.ToolReject {
+	if name := unsupportedCapability(contract, request, args); name != "" {
 		return toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
 			"reason": "capability is not declared by the tool contract", "capability": name,
 		})
 	}
+	return nil
+}
+
+func unsupportedCapability(contract toolcontract.Contract, request *CapabilityRequest, args map[string]any) string {
 	for _, field := range request.requestedFields() {
 		capability, _ := toolcontract.CapabilityForRequestField(field)
 		if !contract.Supports(capability) {
-			return unsupported(field)
+			return capability.Name()
 		}
 	}
 	if _, present := args["terminal_capture"]; present && !contract.Supports(toolcontract.CapabilityTerminalCapture) {
-		return unsupported("terminal_capture")
+		return "terminal_capture"
 	}
-	return nil
+	return ""
+}
+
+// ValidateNativeSocketSupport checks that a native consumer can retain the requested endpoint before review.
+func ValidateNativeSocketSupport(contract toolcontract.Contract, paths []string, adapter socketref.Adapter) *toolrejection.ToolReject {
+	if len(paths) == 0 || contract.SocketArg == "" || adapter.Native == socketref.RetainedObject {
+		return nil
+	}
+	return &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{
+		"path": paths[0], "state": "socket_realization_unavailable", "enforcement": string(adapter.Native),
+		"recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error(),
+	}}
 }
 
 // requestFieldPresence reports, per capability_request field, whether a parsed

@@ -58,7 +58,10 @@ func contractStockOARPipeline(t *testing.T) *oar.GuardPipeline {
 			contractOARErr = err
 			return
 		}
-		oar.InstallEngineDeclaration(declaration)
+		if err := oar.InstallEngineDeclaration(declaration); err != nil {
+			contractOARErr = err
+			return
+		}
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")
 		loader, err := oar.NewLoader(schemaDir)
 		if err != nil {

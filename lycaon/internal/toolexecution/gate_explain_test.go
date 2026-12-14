@@ -80,22 +80,47 @@ func TestExplainGateRemotePackageExecutionCountsTheSet(t *testing.T) {
 	}
 }
 
-func TestExplainDetectionNamesWhereTheEffectLands(t *testing.T) {
-	decision := func(location string) *gate.Decision {
-		return &gate.Decision{
+// For every declared effect location and recovery, plus a missing and an
+// undeclared value of each: declared pairs each get their own copy, and any
+// missing or undeclared value gets the external, unrecoverable copy.
+func TestExplainDetectionFollowsCitedEffect(t *testing.T) {
+	explain := func(location, recovery string) string {
+		return toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, &gate.Decision{
 			Primary: api.GateAuthorityMisuse,
 			Cited: []gate.Fact{
-				{Key: "detection.rule", Value: "Recursively delete a directory tree", Source: "detection_pack"},
+				{Key: "detection.rule", Value: "rule", Source: "detection_pack"},
 				{Key: "effect.location", Value: location, Source: "detection_pack"},
-				{Key: "effect.recovery", Value: "unrecoverable", Source: "detection_pack"},
+				{Key: "effect.recovery", Value: recovery, Source: "detection_pack"},
 			},
+		}).IfWrong
+	}
+	bools := []bool{false, true}
+	locations := []string{"", "elsewhere"}
+	recoveries := []string{"", "maybe"}
+	declared := map[string]bool{}
+	for _, b := range bools {
+		locations = append(locations, string(gate.EffectLocationOf(b)))
+		recoveries = append(recoveries, string(gate.EffectRecoveryOf(b)))
+		declared[string(gate.EffectLocationOf(b))] = true
+		declared[string(gate.EffectRecoveryOf(b))] = true
+	}
+	highest := explain(string(gate.EffectLocationOf(true)), string(gate.EffectRecoveryOf(true)))
+	copies := map[string]bool{}
+	for _, location := range locations {
+		for _, recovery := range recoveries {
+			got := explain(location, recovery)
+			if declared[location] && declared[recovery] {
+				if copies[got] {
+					t.Errorf("%s/%s shares its copy with another declared pair: %q", location, recovery, got)
+				}
+				copies[got] = true
+				continue
+			}
+			if got != highest {
+				t.Errorf("%q/%q = %q, want the highest-risk copy %q", location, recovery, got, highest)
+			}
 		}
 	}
-	local := toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, decision("local_machine"))
-	if strings.Contains(local.IfWrong, "external") {
-		t.Fatalf("local detection copy = %q", local.IfWrong)
-	}
-	_ = toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, decision("external_system"))
 }
 
 func TestExplainGateWithoutADecisionIsUnchanged(t *testing.T) {
