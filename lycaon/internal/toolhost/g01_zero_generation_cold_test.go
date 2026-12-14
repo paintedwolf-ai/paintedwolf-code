@@ -3,6 +3,7 @@
 package toolhost
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -11,8 +12,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
@@ -233,5 +236,78 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 			testutil.FailErr(t, "marshal observation", err)
 			t.Logf("IS08_FRESH_CATALOG_ROUTE: %s", string(encoded))
 		})
+	}
+}
+
+// TestIS08RgFilesKnownWarmingFallback deterministically holds the root's
+// background metadata lane so the tree index is provably in StateWarming
+// (Refreshing=true, Revision=0, Complete=false) before and during rg --files
+// dispatch at its actual toolhost/search boundary, verifying clean live fallback
+// without sleeps or timing assertions.
+func TestIS08RgFilesKnownWarmingFallback(t *testing.T) {
+	env, cat := newIndexedPipelineEnv(t, search.PlanModeForceOn, 0, nil)
+	seedColdRoutesTree(t, env.Dir)
+
+	root := sourcecatalog.Root{ID: "r1", Path: env.Dir}
+	release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{
+		Key:       "hold-rg-files-known-warming",
+		Lane:      env.Dir,
+		Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata},
+	})
+	testutil.FailErr(t, "hold root metadata lane", err)
+	released := false
+	unlock := func() {
+		if !released {
+			released = true
+			release()
+		}
+	}
+	defer func() {
+		unlock()
+		_ = cat.Drain(context.WithoutCancel(t.Context()))
+	}()
+
+	// Trigger initial discovery while the metadata lane is held so the store
+	// enters and remains in a deterministic known-warming state.
+	before, err := cat.Trees.IndexStatus(t.Context(), testdbseed.DefaultProjectID, root)
+	testutil.FailErr(t, "pre-call warming status", err)
+	if before.State != sourcecatalog.StateWarming || !before.Refreshing || before.Revision != 0 || before.Complete {
+		t.Fatalf("expected known-warming pre-call state, got %+v", before)
+	}
+
+	out, err := env.Call(t, t.Context(), "rg --files")
+	testutil.FailErr(t, "rg --files during known warming", err)
+	outcome := decodePipeOutcome(t, out)
+	if outcome.Status != 0 {
+		t.Fatalf("rg --files during known warming exited %d: stdout=%q stderr=%q", outcome.Status, outcome.Stdout, outcome.Stderr)
+	}
+
+	during, err := cat.Trees.IndexStatus(t.Context(), testdbseed.DefaultProjectID, root)
+	testutil.FailErr(t, "post-call warming status", err)
+	if during.State != sourcecatalog.StateWarming || !during.Refreshing || during.Revision != 0 || during.Complete {
+		t.Fatalf("expected index to remain in known-warming state across call, got %+v", during)
+	}
+
+	wantNonIgnored := map[string]bool{
+		"pkg_00/file_000.txt": true,
+		"pkg_00/file_001.txt": true,
+		"pkg_01/file_000.txt": true,
+	}
+	got := parseVisiblePaths(outcome.Stdout)
+	if !maps.Equal(got, wantNonIgnored) {
+		t.Fatalf("rg --files during known warming paths = %v, want %v (raw=%q)", got, wantNonIgnored, outcome.Stdout)
+	}
+
+	// Release the lane, let discovery settle, and confirm identical output once ready.
+	unlock()
+	warmCatalogForEnv(t, cat, env)
+	warmOut, err := env.Call(t, t.Context(), "rg --files")
+	testutil.FailErr(t, "rg --files after warming", err)
+	warmOutcome := decodePipeOutcome(t, warmOut)
+	if warmOutcome.Status != 0 {
+		t.Fatalf("rg --files after warming exited %d: stdout=%q stderr=%q", warmOutcome.Status, warmOutcome.Stdout, warmOutcome.Stderr)
+	}
+	if gotWarm := parseVisiblePaths(warmOutcome.Stdout); !maps.Equal(gotWarm, wantNonIgnored) {
+		t.Fatalf("rg --files after warming paths = %v, want %v (raw=%q)", gotWarm, wantNonIgnored, warmOutcome.Stdout)
 	}
 }
