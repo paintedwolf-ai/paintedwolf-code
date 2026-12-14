@@ -1,0 +1,8 @@
+# HomeStartOperationState: stored in home_start_operations.state.
+name: HomeStartOperationState
+go_package: lycaon/internal/db
+go_const_prefix: HomeStartOperationState
+description: Whether a home start's prompt operation is current.
+values:
+  - id: current
+  - id: retired

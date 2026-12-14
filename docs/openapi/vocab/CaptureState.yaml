@@ -1,0 +1,9 @@
+# CaptureState: stored in source_versions.capture_state.
+name: CaptureState
+go_package: lycaon/internal/db
+go_const_prefix: CaptureState
+description: Whether a retained file state's content is stored.
+values:
+  - id: stored
+  - id: metadata_only
+  - id: not_applicable

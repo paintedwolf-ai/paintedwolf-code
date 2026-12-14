@@ -117,7 +117,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 	testutil.FailErr(t, "park lease-3", err)
 	_, err = store.Cancel(t.Context(), owner, w2.Handle)
 	testutil.FailErr(t, "cancel w2", err)
-	if len(woke) != 3 || woke[2].Outcome != string(watch.OutcomeCanceled) {
+	if len(woke) != 3 || woke[2].Outcome != awaitstore.OutcomeCanceled {
 		t.Fatalf("woke after cancel = %+v, want canceled outcome", woke)
 	}
 

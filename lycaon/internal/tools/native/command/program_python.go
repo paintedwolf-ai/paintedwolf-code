@@ -211,6 +211,6 @@ func runManagedPython(
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: resp.ExitCode == 0,
-		EffectCertainty:     toolcontract.NoEffect,
+		EffectCertainty:     toolcontract.EffectNone,
 	}, nil
 }
