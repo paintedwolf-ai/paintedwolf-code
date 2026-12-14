@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"sync"
@@ -23,10 +24,18 @@ type credentialFullRequest struct {
 	stream string
 }
 
+var nextCredentialRootLifetime atomic.Uint64
+
 type credentialRootTrace struct {
-	jobSeq  uint64
-	stepSeq uint64
-	owner   credentialJobOwner
+	lifetimeID   uint64
+	jobSeq       uint64
+	stepSeq      uint64
+	owner        credentialJobOwner
+	jobWorkUnits atomic.Uint64
+}
+
+func (r *credentialRoot) joinedJobIDLocked() string {
+	return fmt.Sprintf("cred:%s:%d:%d", r.id, r.trace.lifetimeID, r.trace.owner.jobSeq)
 }
 
 type credentialRootFailure struct {
@@ -136,7 +145,7 @@ type credentialIndex struct {
 	onScan           func(rootPath, path string)
 	onAnchoredHook   func(stage, rel string)
 	onSampleCurrent  func(rootID string)
-	onWorkUnit       func(projectID, rootID string, jobSeq, units uint64)
+	onWorkUnit       func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
 	onStep           func(credentialStepRecord)
 	onWait           func(rootID, waitMode string)
 	onPubWait        func(stream string)
@@ -450,6 +459,7 @@ func (i *credentialIndex) schedule(ctx context.Context, root *credentialRoot) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	root.trace.jobSeq++
+	root.trace.jobWorkUnits.Store(0)
 	caller := observability.CallIdentityFromContext(ctx)
 	ownerRole := string(caller.Role)
 	if ownerRole == "" {

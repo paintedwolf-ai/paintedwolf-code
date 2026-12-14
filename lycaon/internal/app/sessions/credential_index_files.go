@@ -430,7 +430,6 @@ func (i *credentialIndex) walkAnchoredDir(
 	if stats != nil {
 		stats.directories.Add(1)
 	}
-	i.reportWorkUnit(root, 1)
 	if i.onAnchoredHook != nil {
 		i.onAnchoredHook("before_seed", rel)
 	}
@@ -495,6 +494,9 @@ func (i *credentialIndex) streamAnchoredDirEntries(
 				subdirs = append(subdirs, child)
 			}
 		}
+		if len(entries) > 0 {
+			i.reportWorkUnit(root, uint64(len(entries)))
+		}
 		if errors.Is(readErr, io.EOF) {
 			return subdirs, nil
 		}
@@ -557,19 +559,19 @@ func (i *credentialIndex) processAnchoredEntry(
 			stats.candidates.Add(1)
 		}
 		seen[entryRel] = true
-		i.reportWorkUnit(root, 1)
 	}
 	return childDirEntry{}, nil
 }
 
-func (i *credentialIndex) reportWorkUnit(root *credentialRoot, units uint64) {
-	if i.onWorkUnit == nil || units == 0 {
+func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
+	if i.onWorkUnit == nil || delta == 0 {
 		return
 	}
+	cumulative := root.trace.jobWorkUnits.Add(delta)
 	i.mu.Lock()
-	jobSeq := root.trace.owner.jobSeq
+	jobID := root.joinedJobIDLocked()
 	i.mu.Unlock()
-	i.onWorkUnit(root.projectID, root.id, jobSeq, units)
+	i.onWorkUnit(root.projectID, root.id, jobID, cumulative)
 }
 
 func (i *credentialIndex) descendAnchoredSubdirs(

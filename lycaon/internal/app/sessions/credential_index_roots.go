@@ -25,6 +25,7 @@ func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialR
 		known:          map[string]bool{},
 		committedKnown: map[string]struct{}{},
 		settled:        make(chan struct{}),
+		trace:          credentialRootTrace{lifetimeID: nextCredentialRootLifetime.Add(1)},
 	}
 	if !hasValidRootFSIdentity(fsIdentity) {
 		r.fsIdentity = nil
