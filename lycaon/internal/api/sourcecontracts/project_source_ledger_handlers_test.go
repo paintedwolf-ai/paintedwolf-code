@@ -476,7 +476,7 @@ func TestSourcePinsExcludeStructuralCheckpoints(t *testing.T) {
 
 func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
-	srv := contractfixture.NewTestServer(t, withLedger)
+	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithPassiveSourceInventory)
 	p := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
 	rootID := p.Roots[0].ID
 

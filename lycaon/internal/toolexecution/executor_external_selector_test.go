@@ -416,10 +416,12 @@ func TestPythonSchemaPublishesManagedReferencesForCurrentRequest(t *testing.T) {
 			policy := pythonOfferPolicy{fixedEffectsPolicy: fixedEffectsPolicy{effects: effectsOf(t, classes...)}, offered: tc.offered}
 			exec := toolexecution.NewExecutor(policy, registry, "implement")
 			metas, err := exec.Metadata.List(t.Context(), platform.ToolFilter{
-				ProfileID:   "implement",
-				PythonOffer: tc.offer,
+				ProfileID: "implement",
 			})
 			testutil.FailErr(t, "list tool schema", err)
+			if tc.offer != nil {
+				metas = tools.ApplyCommandPythonOffer(metas, *tc.offer)
+			}
 			if !tc.offered {
 				if len(metas) != 0 {
 					t.Fatal("unoffered command schema published")
