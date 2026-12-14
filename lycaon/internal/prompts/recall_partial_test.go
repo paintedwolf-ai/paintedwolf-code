@@ -396,7 +396,6 @@ func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
 	}
 	surf, err := cat.Surface("implement_routing")
 	testutil.FailErr(t, "surface implement_routing", err)
-	plan := toolsurface.Compile(surf.Floor, surf.Loadable)
 
 	profileDeniedReader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  denied,
@@ -405,8 +404,7 @@ func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_routing",
-		Plan:      plan,
-		Offered:   plan.ImmediateNames(),
+		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader profile-denied command", err)
 	if profileDeniedReader.Facts()["has_file_tools"] != false || profileDeniedReader.Facts()["profile_has_command"] != false {
