@@ -812,6 +812,29 @@ func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
 		}
 	})
 
+	// Contrast: a deferred command skill whose mutating command span appears
+	// before request_tools(need="command") must be rejected, while loading
+	// command before the span admits it.
+	t.Run("deferred_command_span_before_load_rejected", func(t *testing.T) {
+		r := buildReader(t, allEffects, []string{"request_tools"}, []string{"command"}, nil)
+		reversed := skills.Skill{
+			Name:     "reversed-cmd",
+			Body:     "1. Run `sed -i 's/old/new/' app.go`.\n\n2. Later call `request_tools(need=\"command\")`.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "command"},
+		}
+		if toolvocab.SkillToolsOfferedForReader(reversed, r) {
+			t.Fatal("deferred command skill with mutating span before load was wrongly admitted")
+		}
+		ordered := skills.Skill{
+			Name:     "ordered-cmd",
+			Body:     "1. Call `request_tools(need=\"command\")`.\n\n2. Run `sed -i 's/old/new/' app.go`.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "command"},
+		}
+		if !toolvocab.SkillToolsOfferedForReader(ordered, r) {
+			t.Fatal("deferred command skill loading command before span was wrongly rejected")
+		}
+	})
+
 	// Cache key isolation: two otherwise identical skills differing only in
 	// paintedwolf.any_of_tools must not reuse a cached admission result.
 	t.Run("cache_key_isolates_paintedwolf_any_of_tools", func(t *testing.T) {

@@ -625,6 +625,12 @@ func evalSkillRenderedReach(
 			if slices.ContainsFunc(unheld, func(call Call) bool { return call.Tool == tool }) {
 				continue
 			}
+			if tool == toolreach.ProgramTool {
+				if deferredCommandLoadedBeforeUse(c, checkText) {
+					return true
+				}
+				continue
+			}
 			for _, calls := range analysis.blockCalls {
 				if LoadedBefore(c, calls, tool, len(checkText)+1) {
 					return true
@@ -633,4 +639,28 @@ func evalSkillRenderedReach(
 		}
 	}
 	return false
+}
+
+// deferredCommandLoadedBeforeUse reports whether text loads command via
+// request_tools before any executable command span appears in document order.
+func deferredCommandLoadedBeforeUse(c *Catalog, text string) bool {
+	loaded := false
+	for _, b := range Blocks(text) {
+		if loaded {
+			break
+		}
+		calls := Calls(c, b.Text)
+		for _, bs := range ExtractInlineBackticks(b.Text) {
+			if len(CommandSegmentsInSpan(bs.Span)) == 0 {
+				continue
+			}
+			if !LoadedBefore(c, calls, toolreach.ProgramTool, bs.Start) {
+				return false
+			}
+		}
+		if LoadedBefore(c, calls, toolreach.ProgramTool, len(b.Text)+1) {
+			loaded = true
+		}
+	}
+	return loaded
 }
