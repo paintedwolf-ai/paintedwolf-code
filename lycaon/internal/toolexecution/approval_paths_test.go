@@ -1,11 +1,15 @@
 package toolexecution
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -73,5 +77,53 @@ func TestApprovalPathPreservesLiteralDollarFilenameOutsideCwdAndPythonScript(t *
 	testutil.FailErr(t, "ApprovalFolderVariablePath python script", err)
 	if want := filepath.Join(apiDir, "tools", "check.py"); scriptAbs != want {
 		t.Fatalf("ApprovalFolderVariablePath($api/tools/check.py) = %q, want %q", scriptAbs, want)
+	}
+}
+
+// A captured command can interleave access directions. Approval groups
+// reads first and file screening needs an unambiguous write destination.
+func TestCommandReviewConservesBoundPathsAcrossApprovalAndScreening(t *testing.T) {
+	t.Parallel()
+	for mask := 0; mask < 16; mask++ {
+		var review commandprogram.ArgvReview
+		var reads, writes []hitl.NativePathTarget
+		for i := 0; i < 4; i++ {
+			path := fmt.Sprintf("folder/%d", i)
+			write := mask&(1<<i) != 0
+			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: path, Write: write})
+			item := hitl.NativePathTarget{Path: path, Write: write}
+			if write {
+				writes = append(writes, item)
+			} else {
+				reads = append(reads, item)
+			}
+		}
+		args := review.Arguments()
+		want := append(reads, writes...)
+		if got := nativePathTargetsFromArgs("command", args); !slices.Equal(got, want) {
+			t.Fatalf("paths %v: got %v want %v", review.PathTargets, got, want)
+		}
+		destination := ""
+		if len(writes) == 1 {
+			destination = writes[0].Path
+		}
+		if got := fileSecretPath(args); got != destination {
+			t.Fatalf("paths %v routed to %q, want %q", review.PathTargets, got, destination)
+		}
+	}
+	for _, tc := range []struct {
+		args map[string]any
+		want []hitl.NativePathTarget
+	}{
+		{commandprogram.ArgvReview{}.Arguments(), nil},
+		{commandprogram.ArgvReview{PathTargets: []commandprogram.PathTarget{}}.Arguments(), []hitl.NativePathTarget{}},
+		{map[string]any{"path_targets": "malformed"}, []hitl.NativePathTarget{}},
+		{map[string]any{"path_targets": map[string]any{"write": []string{"unsupported"}}}, []hitl.NativePathTarget{}},
+		{map[string]any{"path_targets": map[string]any{"read": []any{1, "src"}, "write": []any{"out", nil}}}, []hitl.NativePathTarget{{Path: "src"}, {Path: "out", Write: true}}},
+	} {
+		got := nativePathTargetsFromArgs("command", tc.args)
+		if (got == nil) != (tc.want == nil) || !slices.Equal(got, tc.want) || fileSecretPath(tc.args) != "" {
+			t.Fatalf("unsupported or absent inputs %#v: got %#v, destination %q", tc.args, got, fileSecretPath(tc.args))
+		}
 	}
 }

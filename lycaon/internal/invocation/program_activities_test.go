@@ -180,7 +180,7 @@ func TestActivityInputBoundsAndScreenedValue(t *testing.T) {
 	value, err := activityArguments(t.Context(), []byte(reviewed.CanonicalArguments()), reviewed.ArgumentsDigest())
 	testutil.FailErr(t, "read screened presentation", err)
 	release()
-	if len([]rune(stringArgument(value, "cwd"))) != 257 || activityPaths(value, "read")[0] != "safe/[REDACTED]" {
+	if len([]rune(stringArgument(value, "cwd"))) != 257 || activityPaths(value).Reads[0] != "safe/[REDACTED]" {
 		t.Fatalf("bounded projection: %#v", value)
 	}
 	if budget.used != 0 {

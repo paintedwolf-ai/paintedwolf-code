@@ -39,7 +39,7 @@ func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecu
 		if input.arguments == nil {
 			input.arguments = map[string]any{}
 		}
-		input.arguments["path_targets"] = map[string]any{"read": []any{}, "write": []any{boundedActivityText(path)}}
+		(toolcontract.CommandPaths{Reads: []string{}, Writes: []string{boundedActivityText(path)}}).Put(input.arguments)
 	}
 	if display != nil && input.arguments != nil {
 		displayActivityPaths(input.arguments, display)
@@ -53,15 +53,7 @@ func displayActivityPaths(arguments map[string]any, display func(string) string)
 	if path, ok := arguments["path"].(string); ok {
 		arguments["path"] = display(path)
 	}
-	targets, _ := arguments["path_targets"].(map[string]any)
-	for _, role := range []string{"read", "write"} {
-		paths, _ := targets[role].([]any)
-		for i, path := range paths {
-			if value, ok := path.(string); ok {
-				paths[i] = display(value)
-			}
-		}
-	}
+	toolcontract.MapCommandPaths(arguments, display)
 }
 
 // activityRedirect reports whether an execution is an output redirect.
@@ -113,18 +105,15 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 			result[name] = boundedActivityText(value)
 		}
 	}
-	targets := map[string]any{}
-	for _, role := range []string{"read", "write"} {
-		paths := activityPaths(arguments, role)
-		if len(paths) > 16 {
-			paths = paths[:16]
+	bounded := func(paths []string) []string {
+		values := make([]string, min(len(paths), 16))
+		for i := range values {
+			values[i] = boundedActivityText(paths[i])
 		}
-		values := make([]any, 0, len(paths))
-		for _, path := range paths {
-			values = append(values, boundedActivityText(path))
-		}
-		targets[role] = values
+		return values
 	}
+	paths := activityPaths(arguments)
+	(toolcontract.CommandPaths{Reads: bounded(paths.Reads), Writes: bounded(paths.Writes)}).Put(result)
 	options, _ := arguments["options"].([]any)
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)
@@ -148,7 +137,6 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 			}
 		}
 	}
-	result["path_targets"] = targets
 	return result, nil
 }
 

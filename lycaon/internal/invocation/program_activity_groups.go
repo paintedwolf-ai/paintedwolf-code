@@ -261,11 +261,11 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		}
 		if activeRow >= 0 && activityFolds(activeGroup, g) {
 			positions[i] = activeRow
-			written[activeRow] = append(written[activeRow], activityPaths(g.input.arguments, "write")...)
+			written[activeRow] = append(written[activeRow], activityPaths(g.input.arguments).Writes...)
 			continue
 		}
 		positions[i] = len(result)
-		written[len(result)] = activityPaths(g.input.arguments, "write")
+		written[len(result)] = activityPaths(g.input.arguments).Writes
 		activity := groupActivity(g)
 		if activity.Subject == "" {
 			activity.Subject = subjects[i]
