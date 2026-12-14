@@ -26,7 +26,7 @@ func terminalResult(in ResultInput) Parts {
 	case resultStatus(result) == statusError:
 		parts.Row = []api.ActionFactKind{api.ActionFactResult}
 	case step == "close":
-		parts.Facts = append(parts.Facts, resultFact("completed"))
+		parts.Facts = append(parts.Facts, resultFact(api.ActionResultOutcomeCompleted))
 		parts.Row = []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}
 	default:
 		parts.Facts = append(parts.Facts, processFact("running"))

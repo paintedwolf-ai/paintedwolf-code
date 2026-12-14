@@ -154,9 +154,9 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 	}
 	switch {
 	case resp.Stop != nil && resp.Stop.Code == policycode.PythonCancelled:
-		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "interrupted"})
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeInterrupted})
 	case resp.Stop != nil:
-		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeFailed})
 		code := strings.TrimSpace(overrideStopCode)
 		if code == "" {
 			code = resp.Stop.Code.String()
@@ -165,15 +165,15 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 			out.StateCardFact(api.ActionFact{Kind: api.ActionFactStoppedBy, By: "host_stop", Code: code})
 		}
 	case resp.PreviewRecord != nil:
-		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "completed"})
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeCompleted})
 	case resp.ExitCode == 0 && !resp.CleanCompletion:
-		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeFailed})
 	case resp.ExitCode == 0:
 		code := 0
-		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &code})
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomePassed, ExitCode: &code})
 	default:
 		code := resp.ExitCode
-		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed", ExitCode: &code})
+		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeFailed, ExitCode: &code})
 	}
 	if resp.DocumentEvidence != nil {
 		if changed := pythonevidence.LandedFileCount(resp.DocumentEvidence.Publications()); changed > 0 {

@@ -14,7 +14,7 @@ import (
 func (r *Assignments) Work(run *api.WorkflowRun, def workflowdef.ReviewLoopDef, workID string) (spawn.WorkflowWork, bool) {
 	for _, agent := range runstate.DedupeReviewAgents(def.RequiredAgents, def.IfSpawnable) {
 		if workID == reviewWorkID(agent) {
-			return spawn.WorkflowWork{RunID: run.ID, Phase: run.CurrentPhase, AgentType: agent, Scope: &api.TaskScope{Mode: "read"}}, true
+			return spawn.WorkflowWork{RunID: run.ID, Phase: run.CurrentPhase, AgentType: agent, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, true
 		}
 	}
 	return spawn.WorkflowWork{}, false

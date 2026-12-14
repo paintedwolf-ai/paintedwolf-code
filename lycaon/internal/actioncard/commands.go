@@ -50,9 +50,9 @@ func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 	case api.CommandProgramStateFailed:
 		parts.Facts = append(parts.Facts, failedResultFact(program.StatusCode))
 	case api.CommandProgramStateRejected:
-		parts.Facts = append(parts.Facts, resultFact("refused"))
+		parts.Facts = append(parts.Facts, resultFact(api.ActionResultOutcomeRefused))
 	case api.CommandProgramStateInterrupted:
-		parts.Facts = append(parts.Facts, resultFact("interrupted"))
+		parts.Facts = append(parts.Facts, resultFact(api.ActionResultOutcomeInterrupted))
 	}
 	if program.StopCode != "" && program.State != api.CommandProgramStateCompleted {
 		parts.Facts = append(parts.Facts, stoppedByFact("host_stop", program.StopCode))
@@ -97,13 +97,13 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		facts = append(facts, failedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	case api.CommandActivityStateRefused:
-		facts = append(facts, resultFact("refused"))
+		facts = append(facts, resultFact(api.ActionResultOutcomeRefused))
 		if code := firstNonEmpty(program.StopCode, firstCode(result)); code != "" {
 			facts = append(facts, stoppedByFact("host_stop", code))
 		}
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	case api.CommandActivityStateInterrupted:
-		facts = append(facts, resultFact("interrupted"))
+		facts = append(facts, resultFact(api.ActionResultOutcomeInterrupted))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
 	}
 	repeated := activity.ExecutionCount > 1 && activity.Repetitions > 1
@@ -190,23 +190,23 @@ func activityStatus(state api.CommandActivityState) string {
 
 func completedResultFact(code *int) api.ActionFact {
 	if code != nil && *code == 0 {
-		return exitFact("passed", code)
+		return exitFact(api.ActionResultOutcomePassed, code)
 	}
-	return exitFact("completed", code)
+	return exitFact(api.ActionResultOutcomeCompleted, code)
 }
 
 func failedResultFact(code *int) api.ActionFact {
 	if code != nil && *code != 0 {
-		return exitFact("failed", code)
+		return exitFact(api.ActionResultOutcomeFailed, code)
 	}
-	return resultFact("failed")
+	return resultFact(api.ActionResultOutcomeFailed)
 }
 
 func rejectedOutcome(result api.ToolResult) api.ActionResultOutcome {
 	if result.Outcome == api.ToolResultOutcomeRejected {
-		return "refused"
+		return api.ActionResultOutcomeRefused
 	}
-	return "failed"
+	return api.ActionResultOutcomeFailed
 }
 
 func firstCode(result api.ToolResult) string {

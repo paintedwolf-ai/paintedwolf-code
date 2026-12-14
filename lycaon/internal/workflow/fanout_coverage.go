@@ -51,7 +51,7 @@ func (m *Fanout) WorkflowWork(ctx context.Context, sessionID, workID string) (sp
 			return spawn.WorkflowWork{}, false, err
 		}
 		if known {
-			return spawn.WorkflowWork{RunID: run.ID, Phase: run.CurrentPhase, Scope: &api.TaskScope{Mode: "read"}}, true, nil
+			return spawn.WorkflowWork{RunID: run.ID, Phase: run.CurrentPhase, Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}, true, nil
 		}
 		return spawn.WorkflowWork{}, false, nil
 	}

@@ -19,7 +19,7 @@ import (
 
 func ComparisonTextForTest(t *testing.T, srv *hostapi.Server, projectID string, view wire.SourceComparisonView) string {
 	t.Helper()
-	if view.State != "ready" {
+	if view.State != wire.SourceViewStateReady {
 		t.Fatalf("comparison failed: %+v", view.Failure)
 	}
 	var text strings.Builder

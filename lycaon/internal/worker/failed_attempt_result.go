@@ -17,7 +17,7 @@ import (
 // child input, command output and unaccepted model reports remain child-local.
 func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.WorkerResult, error) {
 	result := api.WorkerResult{Status: "failed"}
-	report := &api.WorkerCompletionReport{LegStatus: "blocked"}
+	report := &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatusBlocked}
 	encoded, err := q.LastFailedWorkerAcceptedReport(ctx, jobID)
 	if err == nil {
 		var acceptance api.WorkerReportAcceptance
@@ -49,7 +49,7 @@ func failedAttemptResult(ctx context.Context, q *db.Queries, jobID string) (api.
 		text.WriteString(report.Brief)
 	}
 	report.Brief = text.String()
-	report.LegStatus = "blocked"
+	report.LegStatus = api.CompletionLegStatusBlocked
 	result.Summary = report.Brief
 	result.CompletionReport = report
 	return result, nil
