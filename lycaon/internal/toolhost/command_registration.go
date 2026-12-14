@@ -408,6 +408,7 @@ func buildPortablePythonRequest(
 	if len(roots) > 0 {
 		mutationDoor = native.NewPythonMutationDoor(tc, roots)
 	}
+	tc.Invocation.EntryTool = initiatingTool
 	editorBridge := newEditorDocumentsBridge(tc)
 
 	http.Tool = tc

@@ -1,20 +1,60 @@
 package pythonhttp
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-func TestPythonContractKeepsInvocationArgumentsLiteral(t *testing.T) {
-	c, ok := toolcontract.Lookup("python")
-	if !ok || c.SecretReferenceSurface != "" || len(c.SecretReferenceArgs) != 0 {
-		t.Fatal("python invocation exposes a secret reference sink")
+func TestPreparedHTTPResolutionBelongsToTheInitiatingProgram(t *testing.T) {
+	ref := secretmatch.ReferenceToken("00000000-0000-4000-8000-000000000001")
+	for _, entry := range []string{"command", "verify"} {
+		t.Run(entry, func(t *testing.T) {
+			contract, ok := toolcontract.Lookup(entry)
+			if !ok || contract.SecretReferenceSurface != toolcontract.SecretSurfaceCommand {
+				t.Fatal("missing program secret surface")
+			}
+			var authority HTTPAuthority
+			authority.Tool.Invocation.EntryTool = entry
+			authority.Tool.Invocation.ToolName = "python3"
+			authority.Tool.Invocation.Contract = contract
+			authority.Tool.Identity.ToolCallID = "model-tool-call"
+			calls := 0
+			authority.Deps.ResolveSecrets = func(_ context.Context, args map[string]any, access secretcap.ResolveContext) (*secretcap.Resolution, error) {
+				calls++
+				if access.ToolName != entry || access.ToolCallID != authority.Tool.Identity.ToolCallID || !slices.Equal(access.Slots, requestSlots) || !secretcap.ReferenceUseInSlots(args, access.Slots).Complete {
+					t.Fatalf("incorrect HTTP resolution scope: %+v", access)
+				}
+				return nil, errors.New("fixture refusal before network dispatch")
+			}
+			adapter := GuestHTTPAdapter{authority: authority}
+			req := GuestHTTPRequest{Method: "GET", URL: "https://example.invalid/" + ref}
+			_, err := adapter.performPrepared(t.Context(), req, httpaction.ExchangeOptions{})
+			if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != toolrejection.SecretReferenceOutsideSinkCode || calls != 0 {
+				t.Fatal("reference outside HTTP slots reached resolution")
+			}
+			req.URL = "https://example.invalid/"
+			req.Headers = map[string]string{"X-Token": ref}
+			_, err = adapter.performPrepared(t.Context(), req, httpaction.ExchangeOptions{})
+			if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != toolrejection.SecretReferenceFailedCode || calls != 1 {
+				t.Fatal("prepared header did not reach its request resolver")
+			}
+			req.OversizedBody = true
+			_, err = adapter.performPrepared(t.Context(), req, httpaction.ExchangeOptions{})
+			if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Data["tool"] != entry || calls != 1 {
+				t.Fatal("oversized request lost its entry identity")
+			}
+		})
 	}
 }
 
@@ -38,7 +78,7 @@ func TestPreparedRequestOutsideSlots(t *testing.T) {
 			if tc.header != "" {
 				req.Headers[tc.header] = "value"
 			}
-			_, err := prepareGuestRequest(req)
+			_, err := prepareGuestRequest("command", req)
 			r := toolrejection.AsToolReject(err)
 			if r == nil || r.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || r.Data["secret_request_position"] != tc.position {
 				t.Fatal("incorrect outside-sink refusal or position")
@@ -54,7 +94,7 @@ func TestPreparedRequestKeepsExactOpaqueBytes(t *testing.T) {
 		{"application/x-www-form-urlencoded", "b=2&a=1&a=&b=%7E"}, {"", "\x00\xff"},
 		{"text/plain", strings.ToUpper(secretmatch.ReferenceToken("00000000-0000-4000-8000-000000000001"))},
 	} {
-		prepared, err := prepareGuestRequest(GuestHTTPRequest{Headers: map[string]string{"content-type": tc.ctype}, BodyBase64: base64.StdEncoding.EncodeToString([]byte(tc.body))})
+		prepared, err := prepareGuestRequest("command", GuestHTTPRequest{Headers: map[string]string{"content-type": tc.ctype}, BodyBase64: base64.StdEncoding.EncodeToString([]byte(tc.body))})
 		if err != nil || string(prepared.body) != tc.body {
 			t.Fatal("opaque prepared body changed")
 		}

@@ -1,6 +1,7 @@
 package pythonhttp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,10 @@ type HTTPAuthority struct {
 	Tool                       tools.ToolContext
 	TLS                        *outboundhttp.ClientTLS
 	BufferedLimit, StreamLimit int64
+}
+
+func (a HTTPAuthority) entryTool() string {
+	return cmp.Or(a.Tool.Invocation.EntryTool, a.Tool.Invocation.ToolName)
 }
 
 type GuestHTTPAdapter struct {
@@ -177,13 +182,6 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 		return h.serve(ctx, body, requestTarget)
 	}
 	tc := a.authority.Tool
-	tool := tc.Invocation.EntryTool
-	if tool == "" {
-		tool = tc.Invocation.ToolName
-	}
-	if tool == "" {
-		tool = "python"
-	}
 	description := "Python HTTP request"
 	if method := outboundhttp.RecordMethod(req.Method); method != "unknown" {
 		description = "Python HTTP " + method
@@ -191,7 +189,7 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 	ctx = egressgate.WithAttribution(ctx, confine.EgressCommand{
 		SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(), ProjectID: tc.Identity.ProjectID,
 		ProjectDir: tc.ActiveRootPath(), ToolCallID: tc.Identity.ToolCallID, ActionID: a.executionID,
-		Image: "python", ToolName: tool, CommandLine: description,
+		Image: "python", ToolName: a.authority.entryTool(), CommandLine: description,
 	})
 	ex, err := a.performPrepared(ctx, req, opts)
 	rec := pythonadmission.HTTPRecord{Decision: pythonruntime.DecisionAllow, ExecutionID: a.executionID, OperationID: id, CallID: a.callID, Method: outboundhttp.RecordMethod(req.Method), URL: a.referenceURL(evidenceURL(req.URL)), FinalURL: a.referenceURL(evidenceURL(ex.FinalURL)), Redirects: a.evidenceRedirects(ex.Redirects), Status: ex.Response.Status, BytesSent: ex.Response.BodyBytesSent, BytesReceived: ex.Response.Bytes, BodyComplete: ex.Response.BodyComplete}
