@@ -66,6 +66,11 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	calls := 0
 	var err error
 	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
+	chunkRevision, revErr := nextEnrichmentRevision(ctx, m, info.ID)
+	if revErr != nil {
+		err = revErr
+		return
+	}
 	beforeCall := func(callCtx context.Context) error {
 		if err := checkSynthesisSnapshot(callCtx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
 			return err
@@ -89,7 +94,7 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 			if !m.Gate.MayDrain(token) {
 				return synthesisStale
 			}
-			return m.publishSynthesis(publishCtx, info, snapshot, enriched)
+			return m.publishSynthesisWithRevision(publishCtx, info, snapshot, enriched, chunkRevision)
 		})
 	})
 }
@@ -131,7 +136,7 @@ func checkSynthesisSnapshot(ctx context.Context, sessions Sessions, compactions 
 	return err
 }
 
-func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
+func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {
 	if err := checkSynthesisSnapshot(ctx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
 		return err
 	}
@@ -151,7 +156,7 @@ func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionI
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return m.compactionStore.PutCompactionView(ctx, info.ID, *view)
+	return stageAndMaybeAdoptEnrichment(ctx, m, info, snapshot, view, chunkRevision)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.

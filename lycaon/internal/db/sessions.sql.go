@@ -144,6 +144,9 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM compaction_spill_refs cref
     WHERE cref.project_id = ?1 AND cref.rel_path = ?2
+) + (
+    SELECT COUNT(*) FROM pending_compaction_spill_refs pref
+    WHERE pref.project_id = ?1 AND pref.rel_path = ?2
 ) AS count
 `
 
@@ -2506,6 +2509,10 @@ JOIN tree t ON t.id = m.session_id
 UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM compaction_spill_refs r
+JOIN tree t ON t.id = r.session_id
+UNION
+SELECT DISTINCT r.project_id, r.rel_path
+FROM pending_compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
 ORDER BY r.project_id, r.rel_path
 `

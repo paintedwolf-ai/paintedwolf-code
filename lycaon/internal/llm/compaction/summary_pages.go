@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -73,6 +74,13 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 			}
 			calls++
 			callCtx := WithSummaryFormat(ctx)
+			kind := modelcall.ProducerCompactionInitial
+			if attempt > 0 {
+				kind = modelcall.ProducerCompactionRetry
+			} else if existing := modelcall.SessionProducerKindFromContext(ctx); existing != "" {
+				kind = existing
+			}
+			callCtx = modelcall.WithSessionProducerKind(callCtx, kind)
 			raw, callErr := c.summary.Summarize(callCtx, system, input.Text, budget.Output)
 			if ctx.Err() != nil {
 				return summary, sources, ctx.Err()

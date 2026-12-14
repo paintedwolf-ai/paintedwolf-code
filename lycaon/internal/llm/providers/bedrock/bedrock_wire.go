@@ -13,23 +13,45 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type bedrockBlockOrigin struct {
+	Role        string
+	MsgIndex    int
+	BlockIndex  int
+	SourceIndex int
+}
+
 // ProjectMessages projects host messages onto Converse. Only the preamble
 // becomes standing system content; later system rows are user text so host
 // state stays in conversation order. Each checkpoint follows the last block
 // its marked row emits, or the system prompt when the row is part of it.
 func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID string) (system []brtypes.SystemContentBlock, out []brtypes.Message) {
+	system, out, _, _ = projectMessagesWithOrigins(msgs, checkpoints, vision, sessionID)
+	return system, out
+}
+
+func projectMessagesWithOrigins(msgs []api.Message, checkpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID string) (system []brtypes.SystemContentBlock, out []brtypes.Message, sysOrigins []int, msgOrigins []bedrockBlockOrigin) {
 	var sys strings.Builder
 	var systemCheckpoint *providerwire.PromptCacheBreakpoint
 	marked := providerwire.PromptCacheBreakpointSet(checkpoints)
 	preambleEnd := providerwire.SystemPreambleEnd(msgs)
 	pendingToolUseIDs := make(providerwire.ToolCallPairs)
+	// Track non-cachePoint block counts per wire message so BlockIndex matches
+	// extractNormalizedMessageBlocks after cachePoint stripping.
+	var nonCacheBlocks []int
 
-	add := func(role brtypes.ConversationRole, block brtypes.ContentBlock) {
+	add := func(role brtypes.ConversationRole, block brtypes.ContentBlock, srcIdx int) {
 		if n := len(out); n > 0 && out[n-1].Role == role {
-			out[n-1].Content = append(out[n-1].Content, block)
+			msgIdx := n - 1
+			blockIdx := nonCacheBlocks[msgIdx]
+			nonCacheBlocks[msgIdx]++
+			out[msgIdx].Content = append(out[msgIdx].Content, block)
+			msgOrigins = append(msgOrigins, bedrockBlockOrigin{Role: string(role), MsgIndex: msgIdx, BlockIndex: blockIdx, SourceIndex: srcIdx})
 			return
 		}
+		msgIdx := len(out)
 		out = append(out, brtypes.Message{Role: role, Content: []brtypes.ContentBlock{block}})
+		nonCacheBlocks = append(nonCacheBlocks, 1)
+		msgOrigins = append(msgOrigins, bedrockBlockOrigin{Role: string(role), MsgIndex: msgIdx, BlockIndex: 0, SourceIndex: srcIdx})
 	}
 
 	checkpoint := func(bp providerwire.PromptCacheBreakpoint) {
@@ -56,16 +78,17 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 				continue
 			}
 			if i >= preambleEnd {
-				add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberText{Value: m.Content})
+				add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberText{Value: m.Content}, i)
 				continue
 			}
 			if sys.Len() > 0 {
 				sys.WriteString("\n\n")
 			}
 			sys.WriteString(m.Content)
+			sysOrigins = append(sysOrigins, i)
 		case api.MessageRoleAssistant:
 			if m.Content != "" {
-				add(brtypes.ConversationRoleAssistant, &brtypes.ContentBlockMemberText{Value: m.Content})
+				add(brtypes.ConversationRoleAssistant, &brtypes.ContentBlockMemberText{Value: m.Content}, i)
 			}
 			if len(m.ToolCalls) > 0 {
 				clear(pendingToolUseIDs)
@@ -77,7 +100,7 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 							Name:      aws.String(tc.Name),
 							Input:     document.NewLazyDocument(providerwire.ToolArgs(tc.Args)),
 						},
-					})
+					}, i)
 				}
 			}
 		case api.MessageRoleTool:
@@ -95,10 +118,10 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 			}
 			add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberToolResult{
 				Value: brtypes.ToolResultBlock{ToolUseId: aws.String(toolUseID), Content: result},
-			})
+			}, i)
 		default:
 			if m.Content != "" {
-				add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberText{Value: m.Content})
+				add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberText{Value: m.Content}, i)
 			}
 			if vision {
 				for _, artifactID := range m.ArtifactIDs {
@@ -116,7 +139,7 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 					}
 					add(brtypes.ConversationRoleUser, &brtypes.ContentBlockMemberImage{Value: brtypes.ImageBlock{
 						Format: format, Source: &brtypes.ImageSourceMemberBytes{Value: data},
-					}})
+					}}, i)
 				}
 			}
 		}
@@ -130,7 +153,7 @@ func ProjectMessages(msgs []api.Message, checkpoints []providerwire.PromptCacheB
 			system = append(system, &brtypes.SystemContentBlockMemberCachePoint{Value: cachePoint(*systemCheckpoint)})
 		}
 	}
-	return system, out
+	return system, out, sysOrigins, msgOrigins
 }
 
 // cachePoint is one checkpoint with the lifetime its boundary takes.

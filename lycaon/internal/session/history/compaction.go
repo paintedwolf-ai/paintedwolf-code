@@ -126,6 +126,8 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	var base []api.Message
 	var coveredThroughOrd, sourceSeq int64
 	var coveredThroughID string
+	var viewCheckOrd, viewCheckSeq int64
+	var viewCheckID string
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, 0, "", 0, false, err
@@ -136,10 +138,29 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 			return nil, 0, "", 0, false, currentErr
 		}
 		if current {
-			base = append(base, view.Messages...)
-			coveredThroughOrd = view.CoveredThroughOrd
-			coveredThroughID = view.CoveredThroughID
-			sourceSeq = view.SourceSeq
+			effective := viewEffectiveCoveredThrough(view, nil)
+			if effective > 0 && effective < view.CoveredThroughOrd {
+				for _, msg := range view.Messages {
+					if msg.Ord <= 0 || msg.Ord <= effective {
+						base = append(base, msg)
+						if msg.Seq > sourceSeq {
+							sourceSeq = msg.Seq
+						}
+					}
+				}
+				coveredThroughOrd = effective
+				viewCheckOrd = view.CoveredThroughOrd
+				viewCheckID = view.CoveredThroughID
+				viewCheckSeq = view.SourceSeq
+			} else if effective == view.CoveredThroughOrd {
+				base = append(base, view.Messages...)
+				coveredThroughOrd = view.CoveredThroughOrd
+				coveredThroughID = view.CoveredThroughID
+				sourceSeq = view.SourceSeq
+				viewCheckOrd = view.CoveredThroughOrd
+				viewCheckID = view.CoveredThroughID
+				viewCheckSeq = view.SourceSeq
+			}
 		}
 	}
 	bounds := canonicalTailBounds(m.compactionConfig(ctx, sess))
@@ -147,9 +168,45 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	if err != nil {
 		return nil, 0, "", 0, false, err
 	}
-	suffix, trimmedUnsettled := trimUnsettledCompactionSuffix(suffix)
-	if trimmedUnsettled {
-		hasMore = false
+	if repairOrd, needRepair := orphanToolRepairOrd(base, suffix); needRepair {
+		trimmedBase := make([]api.Message, 0, len(base))
+		sourceSeq = 0
+		for _, msg := range base {
+			if msg.Ord <= 0 || msg.Ord <= repairOrd {
+				trimmedBase = append(trimmedBase, msg)
+				if msg.Seq > sourceSeq {
+					sourceSeq = msg.Seq
+				}
+			}
+		}
+		base = trimmedBase
+		coveredThroughOrd = repairOrd
+		coveredThroughID = ""
+		suffix, hasMore, err = m.readBoundedSuffix(ctx, sess.ID, coveredThroughOrd, bounds)
+		if err != nil {
+			return nil, 0, "", 0, false, err
+		}
+	}
+	for {
+		var trimmedUnsettled, trimmedIncomplete bool
+		suffix, trimmedUnsettled = trimUnsettledCompactionSuffix(suffix)
+		if trimmedUnsettled {
+			hasMore = false
+		}
+		suffix, trimmedIncomplete = trimIncompleteCompactionSuffix(suffix)
+		if !trimmedUnsettled && !trimmedIncomplete {
+			break
+		}
+	}
+	if missing := firstGroupUnansweredCalls(suffix); len(missing) > 0 {
+		var stillInFlight bool
+		suffix, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, m.transcriptStore, sess.ID, suffix, missing, hasMore, bounds)
+		if err != nil {
+			return nil, 0, "", 0, false, err
+		}
+		if stillInFlight {
+			return nil, 0, "", 0, false, nil
+		}
 	}
 	if len(suffix) == 0 && len(base) > 0 {
 		return nil, 0, "", 0, false, nil
@@ -157,7 +214,7 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	if len(base) > 0 {
 		// Recheck after reading the suffix: its newer rows would otherwise mask
 		// an edit to the compacted prefix made in between.
-		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, coveredThroughOrd, coveredThroughID, sourceSeq)
+		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, viewCheckOrd, viewCheckID, viewCheckSeq)
 		if err != nil {
 			return nil, 0, "", 0, false, err
 		}
