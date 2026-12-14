@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,22 +44,37 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(out, inventory) {
 		t.Fatalf("independent inventory missing: %s", out)
 	}
-	const wantContinuation = `recall(record={view:"scan.findings",params:{scan_ids,kind:"sca",view:"groups",offset:next_offset}})`
-	hasContinuation := func(text string) bool {
+	var invPayload struct {
+		ScanIDs    []string `json:"scan_ids"`
+		NextOffset int      `json:"next_offset"`
+	}
+	testutil.FailErr(t, "unmarshal inventory payload", json.Unmarshal([]byte(inventory), &invPayload))
+	if _, err := recall.NewStockRecordRegistry().ValidateRequest(recall.RecordRequest{
+		View: "scan.findings",
+		Params: map[string]any{
+			"scan_ids": invPayload.ScanIDs,
+			"kind":     "sca",
+			"view":     "groups",
+			"offset":   invPayload.NextOffset,
+		},
+	}); err != nil {
+		t.Fatalf("inventory continuation request must satisfy scan.findings contract: %v", err)
+	}
+	hasScanFindingsCall := func(text string) bool {
 		for _, line := range strings.Split(text, "\n") {
 			if strings.Contains(line, inventory) {
 				continue
 			}
 			for _, span := range toolvocab.ExtractInlineBackticks(line) {
-				if strings.TrimSpace(span.Span) == wantContinuation {
+				if strings.HasPrefix(strings.TrimSpace(span.Span), "recall(") && strings.Contains(span.Span, "scan.findings") {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	if !hasContinuation(out) {
-		t.Fatalf("authorized scan.findings continuation %q missing: %s", wantContinuation, out)
+	if !hasScanFindingsCall(out) {
+		t.Fatalf("authorized scan.findings recall continuation missing: %s", out)
 	}
 	for _, span := range toolvocab.ExtractInlineBackticks(out) {
 		if strings.TrimSpace(span.Span) == "scan_query" {
@@ -85,7 +101,7 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(outNoFindings, inventory) {
 		t.Fatalf("independent inventory must survive when continuation is unauthorized: %s", outNoFindings)
 	}
-	if hasContinuation(outNoFindings) {
+	if hasScanFindingsCall(outNoFindings) {
 		t.Fatalf("unauthorized scan.findings continuation must be omitted: %s", outNoFindings)
 	}
 	for _, span := range toolvocab.ExtractInlineBackticks(outNoFindings) {

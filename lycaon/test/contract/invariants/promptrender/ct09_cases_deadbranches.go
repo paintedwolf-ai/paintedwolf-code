@@ -75,7 +75,7 @@ func deadBranchCases() []hoststate.CustomizationCase {
 			return securitySurveyPhaseSeeds("plan", "execute")
 		}),
 		ownCoordinatorProfileWith("coordinator-no-scan-views", func() ([]hoststate.CustomizationSeed, error) {
-			surveySeeds, err := securitySurveyPhaseSeeds("claims", "challenge")
+			surveySeeds, err := securitySurveyPhaseSeeds("claims")
 			if err != nil {
 				return nil, err
 			}
