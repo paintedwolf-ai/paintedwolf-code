@@ -37,23 +37,29 @@ def _close_pipes(process):
             stream.close()
 
 
-def _drain_stream(stream, *, grace=0.05):
+DRAIN_MAX_BYTES = 65536
+
+
+def _drain_stream(stream, *, grace=0.05, max_bytes=DRAIN_MAX_BYTES):
     if stream is None or stream.closed:
         return ""
     chunks = []
+    total = 0
     fd = stream.fileno()
     deadline = time.monotonic() + grace
     try:
-        while True:
-            remaining = max(0.0, deadline - time.monotonic())
-            ready, _, _ = select.select([fd], [], [], remaining)
+        while total < max_bytes:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 and total > 0:
+                break
+            ready, _, _ = select.select([fd], [], [], max(0.0, remaining))
             if not ready:
                 break
-            chunk = os.read(fd, 65536)
+            chunk = os.read(fd, max_bytes - total)
             if not chunk:
                 break
             chunks.append(chunk)
-            deadline = time.monotonic()
+            total += len(chunk)
     finally:
         stream.close()
     return b"".join(chunks).decode("utf-8", errors="replace")
@@ -67,7 +73,7 @@ def _capture_exited_output(process):
         except subprocess.TimeoutExpired as exc:
             out, err = exc.output, exc.stderr
             _close_pipes(process)
-        return _decode_stream(out).strip(), _decode_stream(err).strip()
+        return _decode_stream(out)[:DRAIN_MAX_BYTES].strip(), _decode_stream(err)[:DRAIN_MAX_BYTES].strip()
     process.wait()
     return _drain_stream(process.stdout).strip(), _drain_stream(process.stderr).strip()
 

@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import shutil
 import subprocess
@@ -603,27 +604,89 @@ while True: time.sleep(.1)
 
     @unittest.skipIf(os.name == "nt", "requires POSIX non-blocking pipe drain")
     def test_lifecycle_wait_reports_early_exit_without_blocking_on_descendant_pipes(self):
-        release = self.root / "descendant-release"
-        descendant = f"import time; from pathlib import Path\nwhile not Path({str(release)!r}).exists(): time.sleep(.01)"
-        supervisor = subprocess.Popen(
-            [sys.executable, "-c",
-             "import subprocess, sys\n"
-             f"subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True)\n"
-             "print('supervisor early failure', file=sys.stderr, flush=True)\n"
-             "raise SystemExit(2)"],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        self.addCleanup(support.reap_process, supervisor)
-        self.addCleanup(release.touch)
+        ctrl_r, ctrl_w = os.pipe()
+        done_r, done_w = os.pipe()
+        descendant = (f"import os\n"
+                      f"os.write({done_w}, f'{{os.getpid()}}\\n'.encode())\n"
+                      f"os.read({ctrl_r}, 1)\n")
+        supervisor = None
+        descendant_pid = None
+        descendant_exited = False
         try:
+            supervisor = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import subprocess, sys\n"
+                 f"subprocess.Popen([sys.executable, '-c', {descendant!r}], "
+                 f"pass_fds=({ctrl_r}, {done_w}), start_new_session=True)\n"
+                 "print('supervisor early failure', file=sys.stderr, flush=True)\n"
+                 "raise SystemExit(2)"],
+                pass_fds=(ctrl_r, done_w), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            os.close(ctrl_r)
+            ctrl_r = None
+            os.close(done_w)
+            done_w = None
+            # Wait for the descendant to announce its PID while still holding inherited pipes open.
+            pid_bytes = bytearray()
+            deadline = time.monotonic() + 5
+            while b"\n" not in pid_bytes and time.monotonic() < deadline:
+                ready, _, _ = select.select([done_r], [], [], max(0.0, deadline - time.monotonic()))
+                if not ready:
+                    break
+                chunk = os.read(done_r, 64)
+                if not chunk:
+                    break
+                pid_bytes.extend(chunk)
+            self.assertTrue(pid_bytes.strip(), "descendant did not report its PID")
+            descendant_pid = int(pid_bytes.decode().strip())
             with self.assertRaises(AssertionError) as raised:
                 self.await_state(lambda: False, processes=(supervisor,))
         finally:
-            release.touch()
-            support.reap_process(supervisor)
+            for fd in (ctrl_r, done_w, ctrl_w):
+                if fd is not None:
+                    os.close(fd)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([done_r], [], [], max(0.0, deadline - time.monotonic()))
+                if not ready:
+                    break
+                if not os.read(done_r, 64):
+                    descendant_exited = True
+                    break
+            if not descendant_exited and descendant_pid is not None:
+                try:
+                    os.kill(descendant_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                while os.read(done_r, 64):
+                    pass
+                descendant_exited = True
+            os.close(done_r)
+            if supervisor is not None:
+                support.reap_process(supervisor)
         message = str(raised.exception)
         self.assertIn("status 2", message)
         self.assertIn("supervisor early failure", message)
         self.assertEqual(supervisor.poll(), 2)
+        self.assertTrue(descendant_exited)
+
+        def descendant_gone():
+            try:
+                os.kill(descendant_pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+
+        self.await_state(descendant_gone)
+        read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, b"x" * 1024)
+            with os.fdopen(read_fd, "rb") as stream:
+                read_fd = None
+                self.assertEqual(len(support._drain_stream(stream, grace=0.02, max_bytes=64)), 64)
+        finally:
+            if read_fd is not None:
+                os.close(read_fd)
+            os.close(write_fd)
 
     def test_nested_run_reuses_admission(self):
         command = [sys.executable, str(SCRIPT), "run", "--name", "nested", "--", sys.executable, "-c", "print('nested')"]
