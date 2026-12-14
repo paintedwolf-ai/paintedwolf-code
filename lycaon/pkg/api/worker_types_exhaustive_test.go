@@ -39,11 +39,11 @@ func TestWorkerTaskOverlayOpenExhaustiveAndRefusesUnknown(t *testing.T) {
 	if err := api.ValidateWorkerMergeStatus(unknown); err == nil {
 		t.Fatal("ValidateWorkerMergeStatus accepted unknown merge status; expected error")
 	}
-	if api.WorkerTaskOverlayOpen(&api.WorkerTask{
+	if !api.WorkerTaskOverlayOpen(&api.WorkerTask{
 		Status:      api.WorkerStatusComplete,
 		MergeStatus: unknown,
 	}) {
-		t.Fatal("WorkerTaskOverlayOpen returned true for unknown merge status; expected false")
+		t.Fatal("WorkerTaskOverlayOpen returned false for unknown merge status; expected fail-closed true")
 	}
 }
 

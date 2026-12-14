@@ -461,6 +461,7 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 }
 
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
+// Unknown non-empty merge statuses fail closed (open) rather than silently closing the overlay.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete {
 		return false
@@ -471,7 +472,7 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	case "", WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
 		return false
 	default:
-		return false
+		return true
 	}
 }
 
