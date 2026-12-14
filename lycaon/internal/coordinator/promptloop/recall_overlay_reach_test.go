@@ -851,46 +851,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	})
 
 	runCall := func(sess *api.Session, profileID string, call api.ToolCall) (*recordingRecorder, *api.ToolResult, []tools.ToolMeta) {
-		rec := newRecordingRecorder()
-		llmClient := &sequentialLLMClient{
-			completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{call}}, {Content: "Done"}},
-		}
-		deps := promptloop.StoreDeps(st)
-		deps.Context.Policy = policy
-		deps.Context.ProjectRootCount = func(context.Context, *api.Session) int { return 1 }
-		deps.Context.HostFacts = func(hostCtx context.Context, s *api.Session) (prompts.HostFacts, error) {
-			v := catalogSvc.ViewForSessionID(hostCtx, s.ID)
-			var profs []sandbox.ToolProfile
-			if v != nil {
-				profs = v.ToolProfiles
-			}
-			return prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: profs, RootCount: 1}, nil
-		}
-		deps.Context.Tools, deps.Tools.Invocations = rt.Registry, rec
-		deps.Context.Limits = loopTestLimits(2)
-		deps.Model.LLM = llmClient
-		_, runErr := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: profileID,
-			ToolCtx: tools.ToolContext{
-				Identity: tools.InvocationIdentity{
-					SessionID: sess.ID, ProjectID: sess.ProjectID, ParentSessionID: sess.ParentSessionID,
-				},
-			},
-		})
-		testutil.FailErr(t, "run prompt loop", runErr)
-		var offered []tools.ToolMeta
-		var toolRes *api.ToolResult
-		if len(llmClient.requests) > 0 {
-			offered = llmClient.requests[0].Tools
-		}
-		if len(llmClient.requests) > 1 {
-			for _, m := range llmClient.requests[1].Messages {
-				if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == call.ID {
-					toolRes = m.ToolResult
-				}
-			}
-		}
-		return rec, toolRes, offered
+		return runRealCatalogRecallCallForTest(t, ctx, st, policy, catalogSvc, rt.Registry, sess, profileID, call)
 	}
 
 	sourceArgs := map[string]any{"record": map[string]any{"view": "source.history"}}
@@ -940,6 +901,60 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	if sourceCalls != 2 || workerCalls != 0 {
 		t.Fatalf("unexpected handler counts: sourceCalls=%d (want 2) workerCalls=%d (want 0)", sourceCalls, workerCalls)
 	}
+}
+
+func runRealCatalogRecallCallForTest(
+	t *testing.T,
+	ctx context.Context,
+	st *store.Repositories,
+	policy *toolpolicy.Engine,
+	catalogSvc *sessioncatalog.Service,
+	reg *tools.Registry,
+	sess *api.Session,
+	profileID string,
+	call api.ToolCall,
+) (*recordingRecorder, *api.ToolResult, []tools.ToolMeta) {
+	t.Helper()
+	rec := newRecordingRecorder()
+	llmClient := &sequentialLLMClient{
+		completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{call}}, {Content: "Done"}},
+	}
+	deps := promptloop.StoreDeps(st)
+	deps.Context.Policy = policy
+	deps.Context.ProjectRootCount = func(context.Context, *api.Session) int { return 1 }
+	deps.Context.HostFacts = func(hostCtx context.Context, s *api.Session) (prompts.HostFacts, error) {
+		v := catalogSvc.ViewForSessionID(hostCtx, s.ID)
+		var profs []sandbox.ToolProfile
+		if v != nil {
+			profs = v.ToolProfiles
+		}
+		return prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: profs, RootCount: 1}, nil
+	}
+	deps.Context.Tools, deps.Tools.Invocations = reg, rec
+	deps.Context.Limits = loopTestLimits(2)
+	deps.Model.LLM = llmClient
+	_, runErr := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
+		SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: profileID,
+		ToolCtx: tools.ToolContext{
+			Identity: tools.InvocationIdentity{
+				SessionID: sess.ID, ProjectID: sess.ProjectID, ParentSessionID: sess.ParentSessionID,
+			},
+		},
+	})
+	testutil.FailErr(t, "run prompt loop", runErr)
+	var offered []tools.ToolMeta
+	var toolRes *api.ToolResult
+	if len(llmClient.requests) > 0 {
+		offered = llmClient.requests[0].Tools
+	}
+	if len(llmClient.requests) > 1 {
+		for _, m := range llmClient.requests[1].Messages {
+			if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == call.ID {
+				toolRes = m.ToolResult
+			}
+		}
+	}
+	return rec, toolRes, offered
 }
 
 func runPromptLoopRecallCall(
