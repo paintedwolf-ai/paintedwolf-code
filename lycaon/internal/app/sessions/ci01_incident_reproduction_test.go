@@ -595,7 +595,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 	}
 	var outcomes []holdOutcome
 
-	runHoldCase := func(name string, holdKind string) holdOutcome {
+	runHoldCase := func(name string, holdKind string, wantBlocked bool) holdOutcome {
 		files := credentialFilesFixture(t)
 		root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 		buildEightDirFixture(t, root)
@@ -709,11 +709,16 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 		testutil.AwaitClosed(t, name+" hold entered", entered)
 		funcs := profiler.captureSanitizedFunctions(t)
 
+		waitWindow := 100 * time.Millisecond
+		if !wantBlocked {
+			// Allow full cold preparation + screened HTTP dispatch under -race load without flaking.
+			waitWindow = 5 * time.Second
+		}
 		blocked := true
 		select {
 		case <-coordReached:
 			blocked = false
-		case <-time.After(80 * time.Millisecond):
+		case <-time.After(waitWindow):
 			blocked = true
 		}
 		close(release)
@@ -733,7 +738,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 		{"credential_capture", true},
 		{"history_fit", true},
 	} {
-		out := runHoldCase(tc.name, tc.name)
+		out := runHoldCase(tc.name, tc.name, tc.wantBlocked)
 		outcomes = append(outcomes, out)
 		if out.blockedCoord != tc.wantBlocked {
 			t.Fatalf("hold %s blockedCoord=%v, want %v", tc.name, out.blockedCoord, tc.wantBlocked)
