@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
@@ -338,7 +339,7 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	}
 	defer func() { _ = os.RemoveAll(tmpRepo) }()
 
-	for _, sub := range []string{"objects/info", "objects/pack", "refs"} {
+	for _, sub := range gitrepo.BorrowingMetadataDirs() {
 		if err := os.MkdirAll(filepath.Join(tmpRepo, sub), 0o755); err != nil {
 			return nil, err
 		}

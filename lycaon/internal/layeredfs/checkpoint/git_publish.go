@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitexec"
 )
 
@@ -133,7 +134,7 @@ func presentObjects(ctx context.Context, repoRoot, commonGitDir string, oids []s
 // borrowingRepository is a scratch bare repository that reads objects from dirs and holds none.
 func borrowingRepository(stage string, dirs []string) (string, error) {
 	gitDir := filepath.Join(stage, "source.git")
-	for _, dir := range []string{"objects/info", "objects/pack", "refs"} {
+	for _, dir := range gitrepo.BorrowingMetadataDirs() {
 		if err := os.MkdirAll(filepath.Join(gitDir, dir), 0o700); err != nil {
 			return "", err
 		}
