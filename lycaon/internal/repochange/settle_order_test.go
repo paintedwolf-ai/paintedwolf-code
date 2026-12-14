@@ -189,38 +189,39 @@ func TestSettleStatusExpeditesStartingWatcherLoop(t *testing.T) {
 	}
 }
 
+func newStubBarrierWatcher(t *testing.T, ctx context.Context, r *watcherRegistry, key string, flushStatus SettleStatus, startLoop bool) (*worktreeWatcher, *stubBarrierWatcher) {
+	t.Helper()
+	fw := &stubBarrierWatcher{
+		events: make(chan fsnotify.Event, 4),
+		resync: make(chan struct{}, 4),
+		errs:   make(chan error, 4),
+		flush:  func(context.Context) SettleStatus { return flushStatus },
+	}
+	w := &worktreeWatcher{
+		root:     key,
+		watcher:  fw,
+		done:     make(chan struct{}),
+		watched:  map[string]int{key: 0},
+		syncCh:   make(chan chan SettleStatus),
+		debounce: r.debounce,
+	}
+	if startLoop {
+		go w.loop(ctx)
+		t.Cleanup(func() { w.close() })
+	}
+	return w, fw
+}
+
 func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	key, err := filepath.Abs(root)
 	testutil.FailErr(t, "abs root", err)
 
-	newStubWatcher := func(r *watcherRegistry, flushStatus SettleStatus, startLoop bool) (*worktreeWatcher, *stubBarrierWatcher) {
-		fw := &stubBarrierWatcher{
-			events: make(chan fsnotify.Event, 4),
-			resync: make(chan struct{}, 4),
-			errs:   make(chan error, 4),
-			flush:  func(context.Context) SettleStatus { return flushStatus },
-		}
-		w := &worktreeWatcher{
-			root:     key,
-			watcher:  fw,
-			done:     make(chan struct{}),
-			watched:  map[string]int{key: 0},
-			syncCh:   make(chan chan SettleStatus),
-			debounce: r.debounce,
-		}
-		if startLoop {
-			go w.loop(ctx)
-			t.Cleanup(func() { w.close() })
-		}
-		return w, fw
-	}
-
 	t.Run("healthy ordered stream reports quiet", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleQuiet, true)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
 		r.byDir[key] = w
 		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleQuiet {
 			t.Fatalf("SettleStatus = %v, want SettleQuiet", got)
@@ -230,7 +231,7 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("healthy unproven stream drains syncCh and debouncer", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleUnproven, true)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		r.byDir[key] = w
 		if got := r.SettleStatus(ctx, root, 120*time.Millisecond); got != SettleUnproven {
 			t.Fatalf("SettleStatus = %v, want SettleUnproven", got)
@@ -240,7 +241,7 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("unresponsive loop fails closed even on unproven stream", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleUnproven, false)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, false)
 		r.byDir[key] = w
 		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
 			t.Fatalf("SettleStatus without live loop = %v, want SettleUnsettled", got)
@@ -250,7 +251,7 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("closed watcher fails closed", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleUnproven, true)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		r.byDir[key] = w
 		w.close()
 		if got := r.SettleStatus(ctx, root, 40*time.Millisecond); got != SettleUnsettled {
@@ -261,7 +262,7 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("stream error reports unproven", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, fw := newStubWatcher(r, SettleQuiet, true)
+		w, fw := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
 		r.byDir[key] = w
 		fw.errs <- fmt.Errorf("stream fault")
 		if got := r.SettleStatus(ctx, root, 80*time.Millisecond); got != SettleUnproven {
@@ -272,7 +273,7 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("caller cancellation fails closed", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleUnproven, true)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		r.byDir[key] = w
 		canceled, cancel := context.WithCancel(ctx)
 		cancel()
@@ -280,11 +281,18 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 			t.Fatalf("SettleStatus with canceled caller ctx = %v, want SettleUnsettled", got)
 		}
 	})
+}
+
+func TestSettleStatusEnforcesSingleDeadlineOnBlockedDelivery(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	key, err := filepath.Abs(root)
+	testutil.FailErr(t, "abs root", err)
 
 	t.Run("blocked observer delivery fails closed within single maxWait budget", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleUnproven, true)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleUnproven, true)
 		r.byDir[key] = w
 
 		entered := make(chan struct{})
@@ -325,7 +333,7 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 	t.Run("late completion after maxWait expiry still returns SettleUnsettled", func(t *testing.T) {
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
-		w, _ := newStubWatcher(r, SettleQuiet, true)
+		w, _ := newStubBarrierWatcher(t, ctx, r, key, SettleQuiet, true)
 		r.byDir[key] = w
 
 		entered := make(chan struct{})
