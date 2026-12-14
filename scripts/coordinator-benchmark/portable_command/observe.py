@@ -2,7 +2,7 @@
 import json
 import pathlib
 from portable_command.artifacts import project_hashes
-from portable_command.contracts import bytes_value
+from portable_command.contracts import ProgramResult, bytes_value
 from portable_command.case_oracles import extra_case_facts
 from portable_command.db_audit import ELIGIBLE_WRAPPER_OPS, query_db_audit, receipt_rows as _receipt_rows
 from portable_command.reporting import (
@@ -285,8 +285,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     forbidden_replay = bool(unexpected_cmd) or len(cmd_receipts) > len(turn_records) or len({r['id'] for r in cmd_receipts}) != len(cmd_receipts)
     observation = {
         'version': 1, 'case_id': case['id'], 'capture_kind': 'native-runtime', 'identity': identity,
-        'program': {'stdout': last_payload.get('stdout', ''), 'stderr': program_stderr,
-                    'status': status_code, 'host_stop': host_stop, 'complete': complete},
+        'program': ProgramResult(stdout=last_payload.get('stdout', ''), stderr=program_stderr,
+                                 status=status_code, host_stop=host_stop, complete=complete),
         'receipts': receipts, 'effects': effects, 'facts': facts, 'deliveries': deliveries, 'obligations': [],
         'closeout': 'complete' if outcome == 'completed' else 'blocked', 'forbidden_replay': forbidden_replay, 'recovery': recovery, 'invocations': cmd_invocations,
         **({'workflow_init_artifacts': (session_surface or {}).get('workflow_init_artifacts')} if (session_surface or {}).get('declared_profile_bound') else {}),
