@@ -740,20 +740,18 @@ describe("project-scoped location cache invalidation", () => {
       expect(runsB).toBe(1);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterInitial);
 
-      const locationsA = [
-        {
-          id: "loc-notes-a",
-          session_id: "sess-a",
-          root_id: "outside-a",
-          label,
-          kind: "folder" as const,
-          anchor,
-          path: `/${anchor}`,
-          hidden: false,
-          available: true,
-        },
-      ];
-      recordChatLocations(projectA, locationsA);
+      const locationA = {
+        id: "loc-notes-a",
+        session_id: "sess-a",
+        root_id: "outside-a",
+        label,
+        kind: "folder" as const,
+        anchor,
+        path: `/${anchor}`,
+        hidden: false,
+        available: true,
+      };
+      recordChatLocations(projectA, [locationA]);
       expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
       expect(runsA).toBe(2);
       expect(runsB).toBe(1);
@@ -768,7 +766,7 @@ describe("project-scoped location cache invalidation", () => {
       expect(cachedB).toContain(`data-tip="/${outPath}"`);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
 
-      recordChatLocations(projectA, [{ ...locationsA[0] }]);
+      recordChatLocations(projectA, [{ ...locationA }]);
       expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
       expect(runsA).toBe(2);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
