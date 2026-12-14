@@ -32,9 +32,13 @@ func TestRevision5ComposesRetainedHistoryAtomically(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "history.db")
 			seedRevision5History(t, path, tc.coverage)
+			var original os.FileInfo
 			var before string
 			var names []string
 			if tc.refuse {
+				var err error
+				original, err = os.Stat(path)
+				testutil.FailErr(t, "stat released store", err)
 				before = sealedHistoryDigest(t, path)
 				names = durableSiblings(t, filepath.Dir(path))
 			}
@@ -43,6 +47,7 @@ func TestRevision5ComposesRetainedHistoryAtomically(t *testing.T) {
 				if err == nil {
 					t.Fatal("accepted an unrecognized coverage value")
 				}
+				checkRefusedHistory(t, path, original, tc.coverage)
 				if fileDigest(t, path) != before {
 					t.Errorf("refusal changed the released store beyond journal sealing: %v", err)
 				}
@@ -55,6 +60,32 @@ func TestRevision5ComposesRetainedHistoryAtomically(t *testing.T) {
 			testutil.FailErr(t, "reopen retained history", UpgradeStaged(t.Context(), path))
 			checkRevision5History(t, path)
 		})
+	}
+}
+
+func checkRefusedHistory(t *testing.T, path string, original os.FileInfo, coverage string) {
+	t.Helper()
+	current, err := os.Stat(path)
+	testutil.FailErr(t, "stat refused store", err)
+	if !os.SameFile(current, original) {
+		t.Fatal("refused upgrade replaced the source file")
+	}
+	store, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open refused store", err)
+	defer func() { testutil.FailErr(t, "close refused store", store.Close()) }()
+	got, err := inspectSchema(t.Context(), store)
+	testutil.FailErr(t, "inspect refused store", err)
+	if got != releasedBaseline(t, 4) {
+		t.Errorf("refused upgrade changed released schema to %+v", got)
+	}
+	var status api.DraftStatus
+	var changed, left string
+	testutil.FailErr(t, "read refused history", store.QueryRowContext(t.Context(), `SELECT
+		(SELECT draft_status FROM messages WHERE id='step'),
+		(SELECT json_extract(result_json,'$.change_report.changed_paths[0]') FROM worker_jobs WHERE id='worker1'),
+		(SELECT left_coverage FROM scan_finding_ledger WHERE fingerprint='finding')`).Scan(&status, &changed, &left))
+	if status != api.DraftStatusCommitted || changed != "src/a.go" || left != coverage {
+		t.Errorf("refused history has status %q, path %q and coverage %q", status, changed, left)
 	}
 }
 
