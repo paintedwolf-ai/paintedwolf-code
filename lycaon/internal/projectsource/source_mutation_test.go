@@ -84,7 +84,7 @@ func TestSourceMutationRecoveryFinishesAppliedWrite(t *testing.T) {
 	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: opID, ProjectID: p.ID, Kind: "write", InputDigest: response,
 		Plan: plan, Status: sourceMutationPrepared, CreatedAt: now, UpdatedAt: now}
 	testutil.FailErr(t, "insert mutation", service.Journal.insert(t.Context(), row))
-	testutil.FailErr(t, "apply file before crash", applyProjectSourceWrite(writePlan))
+	testutil.FailErr(t, "apply file before crash", applyProjectSourceWrite(t.Context(), writePlan))
 	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
 	testutil.FailErr(t, "recover mutations", restarted.Recover(t.Context()))
 	loaded, found, err := restarted.Journal.load(t.Context(), opID)

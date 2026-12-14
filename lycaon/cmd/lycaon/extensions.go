@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/theme"
@@ -493,33 +495,11 @@ func runExtValidate(ctx context.Context, args []string) error {
 	}
 	graph := validateContributionGraph(ctx, moduleRoot, flags.projectDir, eff)
 	if flags.jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(struct {
-			*extpacks.ValidateReport
-			ContributionFaults []contribution.Fault `json:"contribution_faults,omitempty"`
-			ContributionNotes  []contribution.Note  `json:"contribution_notes,omitempty"`
-			PersonaViolations  []string             `json:"persona_violations,omitempty"`
-			VocabularyNotes    []string             `json:"vocabulary_notes,omitempty"`
-			ThemeContrast      []themeContrastRow   `json:"theme_contrast,omitempty"`
-		}{rep, graph.faults, graph.notes, graph.personas, graph.vocabulary, graph.contrast}); err != nil {
+		if err := writeExtValidateJSON(os.Stdout, rep, graph); err != nil {
 			return err
 		}
 	} else {
-		fmt.Print(extpacks.FormatValidateText(rep))
-		for _, v := range graph.personas {
-			fmt.Printf("persona %s\n", v)
-		}
-		for _, note := range graph.vocabulary {
-			fmt.Printf("tool vocabulary: %s\n", note)
-		}
-		for _, fault := range graph.faults {
-			fmt.Printf("contribution %s: %s: %s (%s)\n", fault.Code, fault.UnitID, fault.Message, fault.PackID)
-		}
-		for _, note := range graph.notes {
-			fmt.Printf("note %s: %s\n", note.Code, note.Message)
-		}
-		printThemeContrast(graph.contrast)
+		writeExtValidateText(os.Stdout, rep, graph)
 	}
 	// Persona violations fail validation.
 	if !rep.OK || len(graph.faults) > 0 || len(graph.personas) > 0 {
@@ -787,10 +767,89 @@ func runExtReload(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("reloaded %s\n", pos[0])
 	printPackageChanges(res.PackageChanges)
-	for _, w := range res.Warnings {
-		fmt.Printf("warning: %s\n", w)
-	}
+	writeExtReloadWarnings(os.Stdout, res.Warnings)
 	return nil
+}
+
+func sanitizeValidateReport(rep *extpacks.ValidateReport) *extpacks.ValidateReport {
+	if rep == nil {
+		return nil
+	}
+	out := *rep
+	if len(rep.Diagnostics) > 0 {
+		out.Diagnostics = make([]extpacks.Diagnostic, len(rep.Diagnostics))
+		for i, d := range rep.Diagnostics {
+			d.Message = observability.RedactCaptureText(d.Message)
+			out.Diagnostics[i] = d
+		}
+	}
+	return &out
+}
+
+func sanitizeContributionGraph(graph contributionGraphReport) contributionGraphReport {
+	out := graph
+	if len(graph.vocabulary) > 0 {
+		out.vocabulary = make([]string, len(graph.vocabulary))
+		for i, note := range graph.vocabulary {
+			out.vocabulary[i] = observability.RedactCaptureText(note)
+		}
+	}
+	if len(graph.faults) > 0 {
+		out.faults = make([]contribution.Fault, len(graph.faults))
+		for i, fault := range graph.faults {
+			fault.Message = observability.RedactCaptureText(fault.Message)
+			out.faults[i] = fault
+		}
+	}
+	if len(graph.notes) > 0 {
+		out.notes = make([]contribution.Note, len(graph.notes))
+		for i, note := range graph.notes {
+			note.Message = observability.RedactCaptureText(note.Message)
+			out.notes[i] = note
+		}
+	}
+	return out
+}
+
+func writeExtValidateJSON(w io.Writer, rep *extpacks.ValidateReport, graph contributionGraphReport) error {
+	safeRep := sanitizeValidateReport(rep)
+	safeGraph := sanitizeContributionGraph(graph)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
+		*extpacks.ValidateReport
+		ContributionFaults []contribution.Fault `json:"contribution_faults,omitempty"`
+		ContributionNotes  []contribution.Note  `json:"contribution_notes,omitempty"`
+		PersonaViolations  []string             `json:"persona_violations,omitempty"`
+		VocabularyNotes    []string             `json:"vocabulary_notes,omitempty"`
+		ThemeContrast      []themeContrastRow   `json:"theme_contrast,omitempty"`
+	}{safeRep, safeGraph.faults, safeGraph.notes, safeGraph.personas, safeGraph.vocabulary, safeGraph.contrast})
+}
+
+func writeExtValidateText(w io.Writer, rep *extpacks.ValidateReport, graph contributionGraphReport) {
+	safeRep := sanitizeValidateReport(rep)
+	safeGraph := sanitizeContributionGraph(graph)
+	fmt.Fprint(w, extpacks.FormatValidateText(safeRep))
+	for _, v := range safeGraph.personas {
+		fmt.Fprintf(w, "persona %s\n", v)
+	}
+	for _, note := range safeGraph.vocabulary {
+		fmt.Fprintf(w, "tool vocabulary: %s\n", note)
+	}
+	for _, fault := range safeGraph.faults {
+		fmt.Fprintf(w, "contribution %s: %s: %s (%s)\n",
+			fault.Code, fault.UnitID, fault.Message, fault.PackID)
+	}
+	for _, note := range safeGraph.notes {
+		fmt.Fprintf(w, "note %s: %s\n", note.Code, note.Message)
+	}
+	writeThemeContrast(w, safeGraph.contrast)
+}
+
+func writeExtReloadWarnings(w io.Writer, warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintf(w, "warning: %s\n", observability.RedactCaptureText(warning))
+	}
 }
 
 // measureThemeContrast reports effective theme contrast margins.
@@ -815,7 +874,7 @@ func measureThemeContrast(themes []*contribution.Theme) []themeContrastRow {
 	return out
 }
 
-func printThemeContrast(rows []themeContrastRow) {
+func writeThemeContrast(w io.Writer, rows []themeContrastRow) {
 	if len(rows) == 0 {
 		return
 	}
@@ -823,13 +882,13 @@ func printThemeContrast(rows []themeContrastRow) {
 	for _, row := range rows {
 		if row.Theme != current {
 			current = row.Theme
-			fmt.Printf("theme %s — legibility floor:\n", current)
+			fmt.Fprintf(w, "theme %s — legibility floor:\n", current)
 		}
 		mark := "ok  "
 		if !row.Passes {
 			mark = "FAIL"
 		}
-		fmt.Printf("  %s %-16s on %-16s %6.2f:1 (min %.1f:1)\n",
+		fmt.Fprintf(w, "  %s %-16s on %-16s %6.2f:1 (min %.1f:1)\n",
 			mark, row.Foreground, row.Background, row.Ratio, row.Minimum)
 	}
 }

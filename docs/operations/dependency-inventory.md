@@ -21,17 +21,13 @@ Pinned values are read from the tree when this page is generated. Upstream value
 
 Critical- and high-urgency entries whose pinned version trails the upstream snapshot.
 
-* **`isomorphic-dompurify`** (critical): `4.9.0` → `4.10.0`
-* **`dompurify` · via `isomorphic-dompurify`** (critical): `3.5.0` → `3.5.1`
 * **`filippo.io/age`** (critical): `v1.3.2` → `v1.4.0`
 * **`tauri`** (critical): `2.12.7` → `2.13.0`
 * **`tauri-build` · build** (critical): `2.7.6` → `2.8.0`
 * **Opengrep** (high): `1.30.0+paintedwolf.40` → `2.1.0`
-* **Tesseract OCR engine (Linux)** (high): `5.5.3+paintedwolf.1` → `5.5.5`
 * **Document core** (high): `0.27.4` → `0.28.2`
 * **`third_party/go-nfs`** (high): `v0.0.4` → `v0.1.0`
 * **`marked`** (high): `18.3.0` → `18.4.0`
-* **`undici` · override** (high): `8.13.1` → `8.14.1`
 * **`yjs`** (high): `13.6.32` → `13.6.33`
 * **`github.com/aws/aws-sdk-go-v2`** (high): `v1.48.1` → `v1.49.0`
 * **`github.com/aws/aws-sdk-go-v2/config`** (high): `v1.33.22` → `v1.33.26`
@@ -82,7 +78,7 @@ An entry counts as high urgency when rated Critical or High, and as high frictio
 | Quadrant | Stance | Entries |
 |---|---|---|
 | **High urgency, high friction** | Planned precision updates. Watch upstream advisories continuously. Run each update as an isolated task with full cross-platform regression testing. | 7 |
-| **High urgency, low or moderate friction** | Fast-follow. The nightly `lint:vuln:fresh` run, Dependabot, and the behind-upstream list surface these; take patches promptly. | 45 |
+| **High urgency, low or moderate friction** | Fast-follow. The nightly `lint:vuln:fresh` run, Dependabot, and the behind-upstream list surface these; take patches promptly. | 46 |
 | **Low or moderate urgency, high friction** | Deliberate upgrades only. Do not chase releases. Upgrade when a defect, required feature, or security fix calls for it. | 16 |
 | **Low or moderate urgency, low or moderate friction** | Opportunistic maintenance during routine windows. | 69 |
 
@@ -128,9 +124,9 @@ Policy files retain every declared entry, package rating, rationale, and verific
 | Languages, runtimes, and platform floor | 6 | [Policy](../../dependencies/sections/runtimes.yaml) | Declared pin sources in policy |
 | Bundled engines and hermetic binaries | 5 | [Policy](../../dependencies/sections/engines.yaml) | Declared pin sources in policy |
 | Development, build, and verification tools | 10 | [Policy](../../dependencies/sections/tools.yaml) | Declared pin sources in policy |
-| Vendored catalogs, datasets, and specifications | 7 | [Policy](../../dependencies/sections/vendored.yaml) | Declared pin sources in policy |
+| Vendored catalogs, datasets, and specifications | 8 | [Policy](../../dependencies/sections/vendored.yaml) | Declared pin sources in policy |
 | Frontend packages (`lycaon-den`) | 71 | [Policy](../../dependencies/sections/frontend.yaml) | [Manifest](../../lycaon-den/package.json) · [Lockfile](../../lycaon-den/bun.lock) |
-| Backend Go modules (`lycaon`) | 85 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
+| Backend Go modules (`lycaon`) | 86 | [Policy](../../dependencies/sections/backend-go.yaml) | [Manifest](../../lycaon/go.mod) |
 | Tauri shell crates (`lycaon-den/src-tauri`) | 46 | [Policy](../../dependencies/sections/tauri.yaml) | [Manifest](../../lycaon-den/src-tauri/Cargo.toml) · [Lockfile](../../lycaon-den/src-tauri/Cargo.lock) |
 | Bialy decision engine crates (`lycaon/internal/decide/native`) | 10 | [Policy](../../dependencies/sections/decision-engine.yaml) | [Manifest](../../lycaon/internal/decide/native/Cargo.toml) · [Lockfile](../../lycaon/internal/decide/native/Cargo.lock) |
 | Document core crates (`lycaon/internal/documentcore/native`) | 4 | [Policy](../../dependencies/sections/document-core.yaml) | [Manifest](../../lycaon/internal/documentcore/native/Cargo.toml) · [Lockfile](../../lycaon/internal/documentcore/native/Cargo.lock) |

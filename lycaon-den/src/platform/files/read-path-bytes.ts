@@ -4,7 +4,7 @@ import { isTauriRuntime } from "../runtime.ts";
 
 export async function readPathBytes(
   absPath: string,
-  projectRoots: readonly string[],
+  projectId: string,
   maxBytes: number,
 ): Promise<Uint8Array> {
   if (!isTauriRuntime()) {
@@ -13,7 +13,7 @@ export async function readPathBytes(
   const { invoke } = await import("@tauri-apps/api/core");
   const bytes = await invoke<number[]>("read_path_bytes", {
     absPath,
-    projectRoots: [...projectRoots],
+    projectId,
     maxBytes,
   });
   return Uint8Array.from(bytes);

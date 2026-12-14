@@ -2,6 +2,7 @@ package blueprintfiles
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,16 +82,54 @@ func ParsePlanBlueprintFrontmatter(content string, keys []string) map[string]str
 	return out
 }
 
-// ReadBlueprintFile reads a project-relative blueprint path.
+// maxBlueprintFileBytes bounds a single workflow blueprint file read.
+var maxBlueprintFileBytes int64 = 4 << 20
+
+// ReadBlueprintFile reads a project-relative blueprint path confined to projectDir.
 func ReadBlueprintFile(projectDir, relPath string) (string, error) {
 	projectDir = strings.TrimSpace(projectDir)
 	relPath = strings.TrimSpace(relPath)
 	if projectDir == "" || relPath == "" {
 		return "", os.ErrInvalid
 	}
-	data, err := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(relPath)))
+	if filepath.IsAbs(relPath) || strings.HasPrefix(relPath, "/") || strings.HasPrefix(relPath, "\\") {
+		return "", os.ErrInvalid
+	}
+	cleanRel := filepath.Clean(filepath.FromSlash(relPath))
+	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
+		return "", os.ErrInvalid
+	}
+	root, err := os.OpenRoot(projectDir)
 	if err != nil {
 		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	linfo, err := root.Lstat(cleanRel)
+	if err != nil {
+		return "", err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return "", os.ErrInvalid
+	}
+	f, err := root.Open(cleanRel)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return "", os.ErrInvalid
+	}
+	limit := maxBlueprintFileBytes
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if int64(len(data)) > limit {
+		return "", fmt.Errorf("blueprint file exceeds %d byte limit", limit)
 	}
 	return string(data), nil
 }

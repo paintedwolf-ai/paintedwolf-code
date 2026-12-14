@@ -391,29 +391,36 @@ func scanPackDir(
 			hasIdx[base] = info.Size()
 		}
 	}
-	for base := range seenBases {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		pSize, okP := hasPack[base]
-		iSize, okI := hasIdx[base]
-		if !okP || !okI {
-			return fmt.Errorf("%w: incomplete pack/idx pair for %s", ErrCorruptObjectStore, base)
-		}
-		oids, comp, err := parsePackAndIndexOIDs(ctx, rootDir, filepath.Join(packDir, base+".pack"), filepath.Join(packDir, base+".idx"), pSize)
+	if len(seenBases) > 0 {
+		objRoot, err := os.OpenRoot(filepath.Dir(packDir))
 		if err != nil {
 			return err
 		}
-		packSizes[base] = pSize + iSize
-		inv.PackBytes += pSize + iSize
-		if comp != nil {
-			compactPacks[base] = comp
-			inv.PackedObjects += comp.count()
-		} else {
-			packOIDs[base] = oids
-			inv.PackedObjects += int64(len(oids))
-			for oid := range oids {
-				uniqueOIDs[oid] = struct{}{}
+		defer func() { _ = objRoot.Close() }()
+		for base := range seenBases {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			pSize, okP := hasPack[base]
+			iSize, okI := hasIdx[base]
+			if !okP || !okI {
+				return fmt.Errorf("%w: incomplete pack/idx pair for %s", ErrCorruptObjectStore, base)
+			}
+			oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, rootDir, objRoot, filepath.Join("pack", base+".pack"), filepath.Join("pack", base+".idx"), pSize)
+			if err != nil {
+				return err
+			}
+			packSizes[base] = pSize + iSize
+			inv.PackBytes += pSize + iSize
+			if comp != nil {
+				compactPacks[base] = comp
+				inv.PackedObjects += comp.count()
+			} else {
+				packOIDs[base] = oids
+				inv.PackedObjects += int64(len(oids))
+				for oid := range oids {
+					uniqueOIDs[oid] = struct{}{}
+				}
 			}
 		}
 	}
@@ -488,21 +495,21 @@ func finalizeInterruptedPackRetirements(ctx context.Context, packDir string) err
 	return nil
 }
 
-func parsePackAndIndexOIDs(ctx context.Context, workDir, packPath, idxPath string, packSize int64) (map[string]struct{}, *compactPackIndex, error) {
+func parsePackAndIndexOIDsFromRoot(ctx context.Context, workDir string, objRoot *os.Root, packRel, idxRel string, packSize int64) (map[string]struct{}, *compactPackIndex, error) {
 	if packSize < 32 {
-		return nil, nil, fmt.Errorf("%w: truncated packfile %s (size %d)", ErrCorruptObjectStore, packPath, packSize)
+		return nil, nil, fmt.Errorf("%w: truncated packfile %s (size %d)", ErrCorruptObjectStore, packRel, packSize)
 	}
-	pf, err := os.Open(packPath)
+	pf, _, err := openRegularFromRoot(objRoot, packRel)
 	if err != nil {
-		return nil, nil, fmt.Errorf("privategit: open packfile %s: %w", packPath, err)
+		return nil, nil, fmt.Errorf("privategit: open packfile %s: %w", packRel, err)
 	}
 	var hdr [12]byte
 	_, rErr := pf.Read(hdr[:])
 	_ = pf.Close()
 	if rErr != nil || string(hdr[:4]) != "PACK" {
-		return nil, nil, fmt.Errorf("%w: invalid pack header in %s", ErrCorruptObjectStore, packPath)
+		return nil, nil, fmt.Errorf("%w: invalid pack header in %s", ErrCorruptObjectStore, packRel)
 	}
-	oids, comp, err := parsePackIndexOIDs(ctx, workDir, idxPath)
+	oids, comp, err := parsePackIndexOIDsFromRoot(ctx, workDir, objRoot, idxRel)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -511,47 +518,47 @@ func parsePackAndIndexOIDs(ctx context.Context, workDir, packPath, idxPath strin
 		idxCount = uint32(comp.count()) //nolint:gosec // A pack index counts its objects in 32 bits.
 	}
 	if idxCount != binary.BigEndian.Uint32(hdr[8:12]) {
-		return nil, nil, fmt.Errorf("%w: pack %s object count mismatches index count %d", ErrCorruptObjectStore, packPath, idxCount)
+		return nil, nil, fmt.Errorf("%w: pack %s object count mismatches index count %d", ErrCorruptObjectStore, packRel, idxCount)
 	}
 	return oids, comp, nil
 }
 
-func parsePackIndexOIDs(ctx context.Context, workDir, idxPath string) (map[string]struct{}, *compactPackIndex, error) {
-	raw, err := os.ReadFile(idxPath)
+func parsePackIndexOIDsFromRoot(ctx context.Context, workDir string, objRoot *os.Root, idxRel string) (map[string]struct{}, *compactPackIndex, error) {
+	raw, _, err := readBoundedRegularFromRoot(objRoot, idxRel, maxPackIndexBytes)
 	if err != nil {
 		return nil, nil, err
 	}
 	if len(raw) < 8 {
-		return nil, nil, fmt.Errorf("%w: truncated pack index %s", ErrCorruptObjectStore, idxPath)
+		return nil, nil, fmt.Errorf("%w: truncated pack index %s", ErrCorruptObjectStore, idxRel)
 	}
 	if raw[0] == 0xff && raw[1] == 't' && raw[2] == 'O' && raw[3] == 'c' && binary.BigEndian.Uint32(raw[4:8]) == 2 {
 		if len(raw) < 8+256*4+40 {
-			return nil, nil, fmt.Errorf("%w: truncated v2 pack index %s", ErrCorruptObjectStore, idxPath)
+			return nil, nil, fmt.Errorf("%w: truncated v2 pack index %s", ErrCorruptObjectStore, idxRel)
 		}
 		var fanout [256]uint32
 		var prev uint32
 		for i := 0; i < 256; i++ {
 			cur := binary.BigEndian.Uint32(raw[8+i*4 : 12+i*4])
 			if cur < prev {
-				return nil, nil, fmt.Errorf("%w: corrupt fanout table in %s", ErrCorruptObjectStore, idxPath)
+				return nil, nil, fmt.Errorf("%w: corrupt fanout table in %s", ErrCorruptObjectStore, idxRel)
 			}
 			fanout[i] = cur
 			prev = cur
 		}
 		count := int64(prev)
 		if int64(len(raw)) < int64(8+256*4)+count*28+40 {
-			return nil, nil, fmt.Errorf("%w: truncated v2 pack index %s", ErrCorruptObjectStore, idxPath)
+			return nil, nil, fmt.Errorf("%w: truncated v2 pack index %s", ErrCorruptObjectStore, idxRel)
 		}
 		sum := sha1.Sum(raw[:len(raw)-20]) //nolint:gosec // Git pack index trailer is SHA-1
 		if !bytes.Equal(sum[:], raw[len(raw)-20:]) {
-			return nil, nil, fmt.Errorf("%w: pack index checksum mismatch in %s", ErrCorruptObjectStore, idxPath)
+			return nil, nil, fmt.Errorf("%w: pack index checksum mismatch in %s", ErrCorruptObjectStore, idxRel)
 		}
 		for i := int64(0); i < count; i++ {
 			off := 8 + 256*4 + int(i*20)
 			if i > 0 {
 				prevOff := off - 20
 				if bytes.Compare(raw[prevOff:prevOff+20], raw[off:off+20]) >= 0 {
-					return nil, nil, fmt.Errorf("%w: unsorted or duplicate OID table in %s", ErrCorruptObjectStore, idxPath)
+					return nil, nil, fmt.Errorf("%w: unsorted or duplicate OID table in %s", ErrCorruptObjectStore, idxRel)
 				}
 			}
 		}
@@ -569,6 +576,6 @@ func parsePackIndexOIDs(ctx context.Context, workDir, idxPath string) (map[strin
 		}
 		return oids, nil, nil
 	}
-	oids, err := listPackIndexOIDs(ctx, workDir, idxPath)
+	oids, err := listPackIndexOIDsFromBytes(ctx, workDir, raw)
 	return oids, nil, err
 }

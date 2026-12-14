@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -66,12 +67,15 @@ type Manifest struct {
 
 // Store keeps pre-images outside the project tree.
 type Store struct {
-	stateRoot     string
-	root          string
-	projectDir    string
-	references    store.CheckpointRepository
-	objects       *sourceblob.Store
-	pendingObject store.CheckpointObject
+	stateRoot         string
+	root              string
+	projectDir        string
+	references        store.CheckpointRepository
+	objects           *sourceblob.Store
+	pendingObject     store.CheckpointObject
+	maxCaptureBytes   int64
+	beforeCaptureOpen func()
+	beforeCaptureRead func()
 }
 
 // New binds checkpoints to project and engine state roots.
@@ -273,25 +277,71 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 	return s.references.PutCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
+func (s *Store) captureLimit() int64 {
+	if s != nil && s.maxCaptureBytes > 0 {
+		return s.maxCaptureBytes
+	}
+	return sourceblob.MaxRevisionContentBytes
+}
+
 // capturePath snapshots readable regular files within the byte cap.
 func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
-	abs := filepath.Join(s.projectDir, filepath.FromSlash(rel))
-	info, statErr := os.Lstat(abs)
-	if os.IsNotExist(statErr) {
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
+		return PathEntry{}, true, nil
+	}
+	root, openRootErr := os.OpenRoot(s.projectDir)
+	if errors.Is(openRootErr, os.ErrNotExist) {
+		return PathEntry{Op: OpAbsent}, false, nil
+	}
+	if openRootErr != nil {
+		return PathEntry{}, true, nil
+	}
+	defer func() { _ = root.Close() }()
+
+	linfo, statErr := root.Lstat(cleanRel)
+	if errors.Is(statErr, os.ErrNotExist) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if statErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // uncapturable path is skipped, not an error
-	}
-	if info.IsDir() || !info.Mode().IsRegular() {
 		return PathEntry{}, true, nil
 	}
-	if info.Size() > sourceblob.MaxRevisionContentBytes {
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
 		return PathEntry{}, true, nil
 	}
-	data, readErr := os.ReadFile(abs)
+	limit := s.captureLimit()
+	if linfo.Size() < 0 || linfo.Size() > limit {
+		return PathEntry{}, true, nil
+	}
+	if s.beforeCaptureOpen != nil {
+		s.beforeCaptureOpen()
+	}
+	f, openErr := root.Open(cleanRel)
+	if errors.Is(openErr, os.ErrNotExist) {
+		return PathEntry{Op: OpAbsent}, false, nil
+	}
+	if openErr != nil {
+		return PathEntry{}, true, nil
+	}
+	defer func() { _ = f.Close() }()
+
+	finfo, fstatErr := f.Stat()
+	if fstatErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return PathEntry{}, true, nil
+	}
+	checkedSize := finfo.Size()
+	if checkedSize < 0 || checkedSize > limit {
+		return PathEntry{}, true, nil
+	}
+	if s.beforeCaptureRead != nil {
+		s.beforeCaptureRead()
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, checkedSize+1))
 	if readErr != nil {
-		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
+		return PathEntry{}, true, nil
+	}
+	if int64(len(data)) != checkedSize {
+		return PathEntry{}, true, nil
 	}
 	digest := sourceblob.ContentSHA(data)
 	objectRel, storedSize, oids, err := s.objects.Put(ctx, digest, data)
@@ -302,8 +352,8 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	return PathEntry{
 		Op:     OpSnapshot,
 		SHA256: digest,
-		Size:   info.Size(),
-		Mode:   uint32(info.Mode().Perm()),
+		Size:   checkedSize,
+		Mode:   uint32(finfo.Mode().Perm()),
 	}, false, nil
 }
 
