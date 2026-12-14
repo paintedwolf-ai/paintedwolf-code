@@ -355,39 +355,44 @@ func (g fixedDenyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.App
 	return g.result, nil
 }
 
-func TestExecutorInvalidBlockedProgramEntryThroughBoundary(t *testing.T) {
-	ledgerStore := authztest.NewStore(t, "sess-invalid-program-entry")
-	rec := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: ledgerStore}}
-	reg := tools.NewDefaultRegistry()
-	var ran int
-	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		ran++
-		return "ran", nil
-	}))
-	exec := NewExecutor(fixedDecisionPolicy{decision: &platform.PolicyDecision{
-		Blocked: true,
-	}}, reg, "implement")
-	exec.SetProgramEntry("command", nil)
-	exec.Approvals.SetAuthzRecorder(rec)
-	tctx := fixtureToolContext(t.TempDir())
-	tctx.Identity.SessionID = "sess-invalid-program-entry"
-	tctx.Identity.Agent = "implement"
-
-	out, err := exec.Invoke(t.Context(), "command", map[string]any{"command": "pwd"}, tctx)
-	if out != "" || ran != 0 {
-		t.Fatalf("invalid program-entry block dispatched tool: out=%q ran=%d", out, ran)
-	}
-	var invalidErr *toolprofiles.InvalidPolicyDecisionError
-	if !errors.As(err, &invalidErr) {
-		t.Fatalf("err = %T (%v), want *toolprofiles.InvalidPolicyDecisionError", err, err)
-	}
-	if toolrejection.AsToolReject(err) != nil {
-		t.Fatalf("invalid program-entry block produced ToolReject: %v", err)
-	}
-	rows, listErr := ledgerStore.ListEvents(t.Context(), "sess-invalid-program-entry")
-	testutil.FailErr(t, "list events", listErr)
-	if len(rows) != 0 {
-		t.Fatalf("invalid program-entry block emitted %d authz events, want 0", len(rows))
+func TestExecutorRequiresDecisionsOnNativeAndProgramEntries(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"command", map[string]any{"command": "pwd"}},
+		{"write", map[string]any{"path": "a.go", "content": "x"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			store := authztest.NewStore(t, "sess-incomplete")
+			reg := tools.NewDefaultRegistry()
+			ran := 0
+			testutil.FailErr(t, "register", reg.Register(tc.tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				ran++
+				return "ran", nil
+			}))
+			for _, decision := range []*platform.PolicyDecision{nil, {Blocked: true}} {
+				exec := NewExecutor(fixedDecisionPolicy{decision: decision}, reg, "implement")
+				exec.SetProgramEntry("command", nil)
+				exec.Approvals.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: store}})
+				tctx := fixtureToolContext(t.TempDir())
+				tctx.Identity.SessionID = "sess-incomplete"
+				tctx.Identity.Agent = "implement"
+				out, err := exec.Invoke(t.Context(), tc.tool, tc.args, tctx)
+				var invalid *toolprofiles.InvalidPolicyDecisionError
+				if !errors.As(err, &invalid) || invalid.Tool != tc.tool || invalid.ProfileID != "implement" {
+					t.Fatalf("decision %+v yielded %T (%v)", decision, err, err)
+				}
+				if _, rendered := guidance.RefusalFromError(err); rendered || toolrejection.AsToolReject(err) != nil || out != "" || ran != 0 {
+					t.Fatalf("incomplete decision yielded refusal or dispatch: %v, output %q, calls %d", err, out, ran)
+				}
+			}
+			rows, err := store.ListEvents(t.Context(), "sess-incomplete")
+			testutil.FailErr(t, "list events", err)
+			if len(rows) != 0 {
+				t.Fatalf("incomplete decisions emitted %d authz events", len(rows))
+			}
+		})
 	}
 }
 
