@@ -30,8 +30,18 @@ func testWorkerCharter(goal string) api.WorkerTaskCharter {
 
 func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	inventory := `{"scan_ids":["scan-1"],"groups":[{"id":"group:unmentioned","level":"unknown"}],"next_offset":50}`
-	webReader, err := prompts.DeclaredReader(nil, "web_research")
-	testutil.FailErr(t, "DeclaredReader web_research", err)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	webReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: "web_research",
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader web_research", err)
 	if webReader.Facts()["profile_has_recall_scan_findings"] != true {
 		t.Fatalf("web_research must authorize scan.findings continuation, got %v", webReader.Facts()["profile_has_recall_scan_findings"])
 	}

@@ -85,6 +85,13 @@ func recallToolContext(sessionID, projectDir string, views []string, offered ...
 	tctx := scanToolContext(sessionID, projectDir)
 	tctx.Turn.TurnOfferedToolNames = offered
 	tctx.Turn.TurnRecallViews = views
+	if len(views) > 0 {
+		grants := make(map[string]bool, len(views))
+		for _, v := range views {
+			grants[v] = true
+		}
+		tctx.Turn.RecallViewGrants = grants
+	}
 	tctx.Turn.TurnRootCountKnown = true
 	tctx.Turn.TurnRootCount = 1
 	tctx.Turn.TurnToolPlan = toolsurface.Compile(offered, offered)
@@ -371,10 +378,17 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		t.Fatalf("authorized FullPassReceipt should guide to reachable scan.summary: %q", authRes.Message)
 	}
 
+	explicitlyDenied := recallToolContext("sess-explicit-deny", t.TempDir(), []string{"scan.summary", "scan.findings"}, "recall")
+	explicitlyDenied.Turn.RecallViewDenies = map[string]bool{"scan.summary": true, "scan.findings": true}
+	recallDenied := recallToolContext("sess-recall-deny", t.TempDir(), []string{"scan.summary", "scan.findings"}, "recall")
+	recallDenied.Turn.RecallExplicitlyDenied = true
+
 	for name, deniedCtx := range map[string]context.Context{
 		"no reach":        t.Context(),
 		"scan.list only":  toolreach.WithRequest(t.Context(), tools.TurnReach(recallToolContext("sess-denied", t.TempDir(), []string{"scan.list"}, "recall"))),
 		"generic no view": toolreach.WithRequest(t.Context(), tools.TurnReach(recallToolContext("sess-generic", t.TempDir(), nil, "recall"))),
+		"view deny map":   toolreach.WithRequest(t.Context(), tools.TurnReach(explicitlyDenied)),
+		"recall denied":   toolreach.WithRequest(t.Context(), tools.TurnReach(recallDenied)),
 	} {
 		raw, err := views.FullPassReceipt(deniedCtx, pass, scantoolapi.ReceiptOptions{})
 		testutil.FailErr(t, "FullPassReceipt "+name, err)
@@ -383,5 +397,65 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		if strings.Contains(res.Message, "scan_summary") || strings.Contains(res.Message, "scan_query") || strings.Contains(res.Message, "scan.summary") || strings.Contains(res.Message, "scan.findings") {
 			t.Fatalf("%s FullPassReceipt must emit neutral recovery without unavailable views or retired tools: %q", name, res.Message)
 		}
+	}
+
+	// Emitted scan_ids cases (pending, incomplete coverage, complete with findings) via ResultViews.Summary.
+	_, handlers, _, store, projectA, _ := setupRecallScanParity(t)
+	now := time.Now().UTC()
+	pendingID := "scan-pending-reach"
+	testutil.FailErr(t, "seed pending scan", store.SaveCodeScan(t.Context(), &wire.CodeScan{
+		ID: pendingID, ProjectID: projectA, ScannerID: "sast", Status: wire.CodeScanStatusRunning,
+		Categories: []wire.ScanCategory{wire.ScanCategoryCode}, StartedAt: now,
+	}))
+	incompleteID := "scan-incomplete-reach"
+	testutil.FailErr(t, "seed incomplete scan", store.SaveCodeScan(t.Context(), &wire.CodeScan{
+		ID: incompleteID, ProjectID: projectA, ScannerID: "sast", Status: wire.CodeScanStatusComplete,
+		Categories: []wire.ScanCategory{wire.ScanCategoryCode}, CoverageStatus: wire.ScanCoverageDegraded,
+		StartedAt: now, CompletedAt: &now,
+	}))
+	completeID := "scan-complete-reach"
+	testutil.FailErr(t, "seed complete scan", store.SaveCodeScan(t.Context(), &wire.CodeScan{
+		ID: completeID, ProjectID: projectA, ScannerID: "sast", Status: wire.CodeScanStatusComplete,
+		Categories: []wire.ScanCategory{wire.ScanCategoryCode}, CoverageStatus: wire.ScanCoverageComplete,
+		FindingsCount: 1, StartedAt: now, CompletedAt: &now,
+	}))
+	testutil.FailErr(t, "seed complete finding", store.SaveSecurityFindings(t.Context(), []wire.SecurityFinding{{
+		ID: "f-complete-1", ScanID: completeID, ProjectID: projectA, ScannerID: "sast",
+		Category: wire.ScanCategoryCode, RuleID: "R1", Level: "high", Path: "a.go", StartLine: 1, EndLine: 1,
+		Fingerprint: "fp-complete-1", Message: "issue",
+	}}))
+
+	for _, tc := range []struct {
+		name     string
+		scanID   string
+		wantView string
+	}{
+		{name: "pending scan_ids", scanID: pendingID, wantView: "scan.summary"},
+		{name: "incomplete coverage scan_ids", scanID: incompleteID, wantView: "scan.summary"},
+		{name: "complete findings scan_ids", scanID: completeID, wantView: "scan.findings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tctxAuth := recallToolContext("sess-scan-auth", projectA, []string{"scan.summary", "scan.findings"}, "recall")
+			authRaw, err := handlers.Summary(toolreach.WithRequest(t.Context(), tools.TurnReach(tctxAuth)), map[string]any{"scan_ids": []any{tc.scanID}}, tctxAuth)
+			testutil.FailErr(t, tc.name+" authorized", err)
+			var authOut scantoolapi.ScanPackToolResult
+			testutil.FailErr(t, tc.name+" decode authorized", json.Unmarshal([]byte(authRaw), &authOut))
+			if strings.Contains(authOut.Message, "scan_summary") || strings.Contains(authOut.Message, "scan_query") {
+				t.Fatalf("%s authorized leaked retired tool name: %q", tc.name, authOut.Message)
+			}
+			if !strings.Contains(authOut.Message, tc.wantView) {
+				t.Fatalf("%s authorized should guide to reachable %s: %q", tc.name, tc.wantView, authOut.Message)
+			}
+
+			tctxDeny := recallToolContext("sess-scan-deny", projectA, []string{"scan.summary", "scan.findings"}, "recall")
+			tctxDeny.Turn.RecallViewDenies = map[string]bool{"scan.summary": true, "scan.findings": true}
+			denyRaw, err := handlers.Summary(toolreach.WithRequest(t.Context(), tools.TurnReach(tctxDeny)), map[string]any{"scan_ids": []any{tc.scanID}}, tctxDeny)
+			testutil.FailErr(t, tc.name+" denied", err)
+			var denyOut scantoolapi.ScanPackToolResult
+			testutil.FailErr(t, tc.name+" decode denied", json.Unmarshal([]byte(denyRaw), &denyOut))
+			if strings.Contains(denyOut.Message, "scan_summary") || strings.Contains(denyOut.Message, "scan_query") || strings.Contains(denyOut.Message, "scan.summary") || strings.Contains(denyOut.Message, "scan.findings") {
+				t.Fatalf("%s denied must emit neutral recovery: %q", tc.name, denyOut.Message)
+			}
+		})
 	}
 }
