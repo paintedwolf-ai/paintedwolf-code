@@ -9,17 +9,36 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
+from scripts.harness.model_policy import routing_policy, select_model
 from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outcome
 
 __all__ = (
-    "TOOL_RESULT_OUTCOMES", "failed_tool_outcome",
+    "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
+    "editor_replace_request", "source_write_request",
     "secret_create_request", "tool_call", "worker_task", "workflow_request",
 )
 
 
 def editor_open_request(*, root_id: str, path: str, client_id: str) -> dict[str, str]:
     return {"root_id": root_id, "path": path, "client_id": client_id}
+
+
+def editor_replace_request(*, operation_id: str, client_id: str, expected_revision: int, content: str,
+                           eol: str, mixed_eol: bool, history_vector: str | None, session_id: str | None) -> dict[str, Any]:
+    return {
+        "operation_id": operation_id, "client_id": client_id, "expected_revision": expected_revision,
+        "content": content, "eol": eol, "mixed_eol": mixed_eol,
+        "history_vector": history_vector, "session_id": session_id,
+    }
+
+
+def source_write_request(*, operation_id: str, root_id: str, path: str, content: str,
+                         encoding: str, base_sha256: str) -> dict[str, str]:
+    return {
+        "operation_id": operation_id, "root_id": root_id, "path": path,
+        "content": content, "encoding": encoding, "base_sha256": base_sha256,
+    }
 
 
 def open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:

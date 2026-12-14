@@ -40,7 +40,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 import rows as rowfile  # noqa: E402
 from corpus import Corpus  # noqa: E402
-from replay_eval import Engine, ece, option_answer  # noqa: E402
+from replay_eval import Engine, decide_request, ece, option_answer  # noqa: E402
 
 
 def fbeta(tp, fp, fn, beta):
@@ -88,7 +88,7 @@ def main():
             if ex["partial"]:
                 continue
             qs = corpus.row_questions(ex)
-            answers = engine.call({"method": "decide", "head": "turn-load", "state": ex["state"], "questions": qs})["answers"]
+            answers = engine.call(decide_request(ex["state"], qs))["answers"]
             targets = rowfile.tool_targets(ex, args.tool_truth)
             for name in qs.get("tools", {}).get("options", {}):
                 if targets.get(name, 0) is None:

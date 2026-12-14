@@ -15,6 +15,7 @@ _SCRIPTS_DIR = str(Path(__file__).resolve().parents[2])
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import vocab_catalog
+from harness_requests import select_model
 
 SESSION_STATUSES = vocab_catalog.load_wire_enum_set("SessionStatus")
 FAILED_SESSION_STATUSES = vocab_catalog.session_settled_statuses() - frozenset({"idle"})
@@ -80,10 +81,8 @@ def _register_primary(app, endpoint, project):
         "base_url": endpoint.base_url + "/v1", "requires_api_key": False,
         "models": [{"id": "tb09-m1", "context_length": 200000}],
     })
-    model = {"provider_id": "s02-primary", "model": "tb09-m1"}
-    _api(app, "/v1/settings/model-policy", (200, 201), {
-        "coordinator": model, "lite": model, "agent_pool": {"selection": "first", "models": [model]},
-    }, method="PATCH")
+    policy = select_model({}, "s02-primary", "tb09-m1")
+    _api(app, "/v1/settings/model-policy", (200, 201), policy, method="PATCH")
     return attached["id"]
 
 

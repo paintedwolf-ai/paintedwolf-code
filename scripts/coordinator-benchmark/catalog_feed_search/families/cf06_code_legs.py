@@ -18,7 +18,7 @@ from ..references import reference_search
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from ..shrinker import FailingInstance, shrink_instance
 from .cf06_types import FamilySummary, build_code_dsl, wait_for_catalog_ready
-from harness_requests import editor_open_request
+from harness_requests import editor_replace_request, editor_open_request
 
 
 def _dedup_ref_hits_by_line(hits: tuple[ScopedSearchHit, ...]) -> tuple[ScopedSearchHit, ...]:
@@ -345,16 +345,11 @@ def run_s02_sidecar(
         expected_draft_text = "unsaved_draft_s02_token\n"
         updated_resp = driver._transport.request(  # noqa: SLF001
             f"/v1/projects/{pid}/editor-documents/{doc_id}",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "client_id": "cfs-driver",
-                "expected_revision": opened_resp.get("revision"),
-                "content": expected_draft_text,
-                "eol": "lf",
-                "mixed_eol": False,
-                "history_vector": None,
-                "session_id": None,
-            },
+            editor_replace_request(
+                operation_id=str(uuid.uuid4()), client_id="cfs-driver",
+                expected_revision=opened_resp.get("revision"), content=expected_draft_text, eol="lf",
+                mixed_eol=False, history_vector=None, session_id=None,
+            ),
             method="PUT",
         )
         # Documented idempotent open/read route (`POST /v1/projects/{id}/editor-documents`, Decision 063).

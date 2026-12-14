@@ -26,7 +26,7 @@ import uuid
 from ..driver_http import HTTPTransport
 from ..driver_provenance import file_sha256
 from ..driver_sidecar import SidecarDriver
-from harness_requests import editor_open_request
+from harness_requests import source_write_request, editor_open_request
 
 
 class ProjectCleanupError(RuntimeError):
@@ -236,14 +236,10 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/source",
-            {
-                "operation_id": operation_id or str(uuid.uuid4()),
-                "root_id": root_id,
-                "path": rel_path,
-                "content": content,
-                "encoding": encoding,
-                "base_sha256": base_sha256,
-            },
+            source_write_request(
+                operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, path=rel_path, content=content,
+                encoding=encoding, base_sha256=base_sha256,
+            ),
             method="PUT",
         )
 

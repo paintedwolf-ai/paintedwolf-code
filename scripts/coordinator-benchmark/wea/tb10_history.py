@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 from vocab_catalog import require_declared_members
+from harness_requests import source_write_request
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb06_history import observe_file_versions, snapshot_rewind_boundary
@@ -83,10 +84,10 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         checks["rewind_previews_landed_file"] = before == 200 and bool(plan) and any(
             item.get("root_id") == root_id and item.get("path") == TARGET for item in preview.get("files", []))
         if variant == "X02-v3-rewind-blocker-later-contrib":
-            write, _ = _http_call(app, source, {
-                "operation_id": str(uuid4()), "root_id": root_id, "path": TARGET, "content": LATER,
-                "encoding": "utf-8", "base_sha256": landed_sha,
-            }, method="PUT")
+            write, _ = _http_call(app, source, source_write_request(
+                operation_id=str(uuid4()), root_id=root_id, path=TARGET, content=LATER, encoding="utf-8",
+                base_sha256=landed_sha,
+            ), method="PUT")
             checks["later_edit_committed"] = write == 200 and hash_file(path)["sha256"] == sha256_bytes(LATER.encode())
             status, blocked = _http_call(app, f"{rewind}/preview", {"message_id": anchor}, method="POST")
             issues = [issue["code"] for issue in blocked.get("issues", [])
