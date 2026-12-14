@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from uuid import uuid4
 
-from app_journeys import _api, _application
+from app_journeys import capability_metadata, _api, _application
 from checker import Grade
 from sweep import Receiver, Writer, inspect
 from wea.runner import _open_session
@@ -33,11 +33,11 @@ def settings_enter(args, scratch, value):
         ))
         response = _api(app, route, (200,))
         listed = [c for c in response.get("secrets", []) if c.get("name") == marker]
-        facts["create_metadata"] = {k: created.get(k) for k in expected}
+        facts["create_metadata"] = capability_metadata(created, include_version=True)
         facts["list_count"] = len(listed)
         facts["same_reference"] = bool(created.get("reference") and len(listed) == 1
                                        and listed[0].get("reference") == created["reference"])
-        facts["list_metadata"] = {k: listed[0].get(k) for k in expected} if len(listed) == 1 else {}
+        facts["list_metadata"] = capability_metadata(listed[0], include_version=True) if len(listed) == 1 else {}
     finally:
         app.close(cleanup=False)
 
@@ -93,7 +93,7 @@ def file_mark(args, scratch, value, variant):
 
         expected = {"origin": "file_marked", "scope": "project", "custody": "file",
                     "file_unchanged": True, "exact_tracked_range": True}
-        facts = {key: created.get(key) for key in ("origin", "scope", "custody")}
+        facts = capability_metadata(created, include_version=False)
         app.wait_for(selected_span_is_tracked, "editor tracked range", session, timeout=20)
         facts["exact_tracked_range"] = True
         if variant == "already-protected":

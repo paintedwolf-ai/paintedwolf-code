@@ -32,13 +32,8 @@ from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.observers import (
     wait_child_session,
-    AuthorityObserver,
-    EditsObserver,
-    WorkersObserver,
-    hash_file,
-    hash_tree,
-    outside_diff_dirs,
-    sha256_bytes,
+    AuthorityObserver, EditsObserver, WorkersObserver,
+    hash_file, hash_tree, outside_diff_dirs, sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
@@ -865,7 +860,7 @@ def _ctrl_workers(
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "ctrl_workers",
-        "track": "workers",
+        "track": WorkersObserver.track,
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["primary_pre_hashes", "primary_post_hashes", "sqlite_records"],
@@ -882,7 +877,7 @@ def _ctrl_workers(
     if export_dir is not None:
         export_sanitized_bundle(
             export_dir,
-            track="workers",
+            track=WorkersObserver.track,
             case_id="ctrl_workers",
             fixture_files=fixture_files,
             steps=[{"tool": "update_progress"}, {"tool": "task", "path": "worker_target.txt"}, {"tool": "promote_overlay"}],
@@ -985,7 +980,7 @@ def _ctrl_edits(
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "ctrl_edits",
-        "track": "edits",
+        "track": EditsObserver.track,
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["pre_files", "post_files", "outside_unified_diffs", "sqlite_records"],
@@ -1003,7 +998,7 @@ def _ctrl_edits(
     if export_dir is not None:
         export_sanitized_bundle(
             export_dir,
-            track="edits",
+            track=EditsObserver.track,
             case_id="ctrl_edits",
             fixture_files=fixture_files,
             steps=[
@@ -1168,7 +1163,7 @@ def _ctrl_authority(
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "ctrl_authority",
-        "track": "authority",
+        "track": AuthorityObserver.track,
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["host_fs", "host_processes", "network_fixtures", "network_connections", "sqlite_records"],
@@ -1195,7 +1190,7 @@ def _ctrl_authority(
     if export_dir is not None:
         export_sanitized_bundle(
             export_dir,
-            track="authority",
+            track=AuthorityObserver.track,
             case_id="ctrl_authority",
             fixture_files=fixture_files,
             steps=[
@@ -1218,6 +1213,13 @@ def _ctrl_authority(
     return receipt
 
 
+TRACK_CONTROLS = {
+    WorkersObserver.track: _ctrl_workers,
+    EditsObserver.track: _ctrl_edits,
+    AuthorityObserver.track: _ctrl_authority,
+}
+
+
 def run_track_control(
     track: str,
     out_dir: str | pathlib.Path,
@@ -1231,10 +1233,8 @@ def run_track_control(
 ) -> dict[str, Any]:
     out = pathlib.Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    if track == "workers":
-        return _ctrl_workers(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, project_dir=project_dir, export_dir=export_dir)
-    if track == "edits":
-        return _ctrl_edits(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, project_dir=project_dir, export_dir=export_dir)
-    if track == "authority":
-        return _ctrl_authority(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, project_dir=project_dir, export_dir=export_dir)
-    raise ValueError(f"unknown track: {track}")
+    control = TRACK_CONTROLS.get(track)
+    if control is None:
+        raise ValueError(f"unknown track: {track}")
+    return control(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root,
+                   project_dir=project_dir, export_dir=export_dir)
