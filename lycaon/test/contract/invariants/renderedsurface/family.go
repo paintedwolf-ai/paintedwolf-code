@@ -15,7 +15,8 @@ import (
 
 // Family is the rendered-surface invariant table.
 var Family = invariants.Family{
-	Name: "rendered-surface",
+	Name:       "rendered-surface",
+	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
 			Name: "host-content-sources-are-declared",
@@ -48,7 +49,8 @@ type apiProvenanceTypes struct {
 	partSourceField *types.Var
 	partOriginField *types.Var
 	msgType         *types.Named
-	msgProjected    *types.Var
+	stateType       *types.Named
+	stateProjected  *types.Var
 	hostOrigin      *types.Const
 	nonHostOrigins  map[*types.Const]bool
 	systemRole      *types.Const
@@ -64,6 +66,13 @@ func resolveAPIProvenance(r *invariants.Run, prog *invariants.Program) apiProven
 	}
 	scope := apiPkg.Types.Scope()
 
+	framePath := r.Go().Module + "/pkg/requestframe"
+	framePkg := prog.Packages[framePath]
+	if framePkg == nil {
+		r.Fatalf("package %s is missing from typed corpus", framePath)
+	}
+	stateType := mustNamedStruct(r, framePkg.Types.Scope(), "State")
+
 	partType := mustNamedStruct(r, scope, "MessageContentPart")
 	msgType := mustNamedStruct(r, scope, "Message")
 
@@ -73,7 +82,8 @@ func resolveAPIProvenance(r *invariants.Run, prog *invariants.Program) apiProven
 		partSourceField: mustStructField(r, partType, "Source"),
 		partOriginField: mustStructField(r, partType, "Origin"),
 		msgType:         msgType,
-		msgProjected:    mustStructField(r, msgType, "ModelProjected"),
+		stateType:       stateType,
+		stateProjected:  mustStructField(r, stateType, "ModelProjected"),
 		hostOrigin:      mustConst(r, scope, "MessageOriginHost"),
 		nonHostOrigins:  map[*types.Const]bool{},
 		hostSources:     map[*types.Const]bool{},
@@ -299,7 +309,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 			ast.Inspect(syntax, func(n ast.Node) bool {
 				switch node := n.(type) {
 				case *ast.CompositeLit:
-					if !isSameNamed(pkg.Info.TypeOf(node), prov.msgType) {
+					if !isSameNamed(pkg.Info.TypeOf(node), prov.stateType) {
 						return true
 					}
 					for _, elt := range node.Elts {
@@ -312,7 +322,7 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 							continue
 						}
 						if !isBoolConst(pkg.Info, kv.Value, false) {
-							r.ReportAt(kv.Pos(), "pkg/api.Message.ModelProjected may only be set by declared projection owners")
+							r.ReportAt(kv.Pos(), "requestframe.State.ModelProjected may only be set by declared projection owners")
 						}
 					}
 				case *ast.AssignStmt:
@@ -322,13 +332,13 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 							continue
 						}
 						selection := pkg.Info.Selections[sel]
-						if selection == nil || selection.Obj() != prov.msgProjected {
+						if selection == nil || selection.Obj() != prov.stateProjected {
 							continue
 						}
 						if i < len(node.Rhs) && isBoolConst(pkg.Info, node.Rhs[i], false) {
 							continue
 						}
-						r.ReportAt(lhs.Pos(), "pkg/api.Message.ModelProjected may only be assigned by declared projection owners")
+						r.ReportAt(lhs.Pos(), "requestframe.State.ModelProjected may only be assigned by declared projection owners")
 					}
 				}
 				return true
