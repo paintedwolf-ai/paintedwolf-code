@@ -21,7 +21,9 @@ func (s stubSessions) SessionTreeIDs(context.Context, string) ([]string, error) 
 
 type admissionStubProjects struct{ p *project.Project }
 
-func (s admissionStubProjects) Get(context.Context, string) (*project.Project, error) { return s.p, nil }
+func (s admissionStubProjects) Get(context.Context, string) (*project.Project, error) {
+	return s.p, nil
+}
 
 type admissionStubWorkspace struct{}
 
@@ -34,7 +36,7 @@ func (admissionStubWorkspace) Binding(context.Context, *api.Session) (project.Bi
 
 type stubTranscript struct {
 	Transcript
-	msg    api.Message
+	msg     api.Message
 	patched bool
 }
 
