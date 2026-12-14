@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -72,6 +73,9 @@ type Entry struct {
 	Size        int64
 	Mode        uint32
 	Modified    time.Time
+	// Version is the authoritative file observation captured during the
+	// background catalog walk for regular files (zero foreground stat cost).
+	Version fspath.FileObservation
 	// Boundary marks a directory the walk did not enter because a budget
 	// fell there. Its listing is served live, one level at a time.
 	Boundary bool
@@ -332,6 +336,9 @@ func buildSnapshot(ctx context.Context, roots []Root, policy walkPolicy) (Snapsh
 				RootID: root.ID, Path: rel, Parent: parent, Name: path.Base(rel), Depth: item.Depth,
 				IsDir: item.IsDir, IsSymlink: item.IsSymlink, Size: info.Size(),
 				Mode: uint32(info.Mode()), Modified: info.ModTime().UTC(),
+			}
+			if !item.IsDir && !item.IsSymlink {
+				entry.Version = fspath.ObserveFile(info)
 			}
 			if item.IsDir {
 				entry.IsVCSRoot = gitrepo.IsRoot(item.Abs)

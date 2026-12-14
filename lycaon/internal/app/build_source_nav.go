@@ -76,7 +76,6 @@ type workspaceManifestProvider struct {
 	getSession      func(ctx context.Context, id string) (*api.Session, error)
 	getRoots        func(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error)
 	currentSnapshot func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot
-	pinForEntry     func(rootID, relPath string) string // optional existing catalog digest pin
 }
 
 func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool) {
@@ -149,23 +148,30 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 			incompleteReason = "canceled"
 			break
 		}
-		if entry.RootID != targetRoot.ID || entry.IsDir || entry.IsSymlink || entry.Path == "" {
+		if entry.RootID != targetRoot.ID {
+			continue
+		}
+		if entry.Boundary {
+			enumerated = false
+			if incompleteReason == "" {
+				incompleteReason = "boundary_truncated"
+			}
+			continue
+		}
+		if entry.IsDir || entry.IsSymlink || entry.Path == "" {
 			continue
 		}
 		rel := entry.Path
-		digest := ""
-		if p.pinForEntry != nil {
-			digest = p.pinForEntry(entry.RootID, rel)
-		}
-		// Never perform a foreground stat sweep; entries without an existing
-		// catalog pin remain unpinned and are reported as partial coverage.
+		// Reuse authoritative file observation captured during the background
+		// catalog walk (zero foreground stat sweep). Entries without a pin
+		// remain unpinned and are accounted as partial coverage.
 		loc := fseffect.Location{Root: targetRoot.Path, Rel: filepath.FromSlash(rel)}
 		files = append(files, navcapture.PinnedFile{
-			RootID:        entry.RootID,
-			RootPath:      targetRoot.Path,
-			Path:          rel,
-			Size:          entry.Size,
-			ContentDigest: digest,
+			RootID:   entry.RootID,
+			RootPath: targetRoot.Path,
+			Path:     rel,
+			Size:     entry.Size,
+			Version:  entry.Version,
 			ReadBytes: func(readCtx context.Context) ([]byte, error) {
 				if err := readCtx.Err(); err != nil {
 					return nil, err

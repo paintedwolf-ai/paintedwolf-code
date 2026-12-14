@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -590,6 +591,9 @@ func catalogEntry(rootID, rel string, info os.FileInfo, rootPath string) Entry {
 	e := Entry{RootID: rootID, Path: rel, Parent: normalizeDir(path.Dir(rel)), Name: path.Base(rel),
 		Depth: pathDepth(rel), IsDir: info.IsDir(), IsSymlink: info.Mode()&os.ModeSymlink != 0,
 		Size: info.Size(), Mode: uint32(info.Mode()), Modified: info.ModTime().UTC()}
+	if !e.IsDir && !e.IsSymlink {
+		e.Version = fspath.ObserveFile(info)
+	}
 	abs := filepath.Join(rootPath, filepath.FromSlash(rel))
 	if e.IsDir {
 		e.IsVCSRoot = gitrepo.IsRoot(abs)
