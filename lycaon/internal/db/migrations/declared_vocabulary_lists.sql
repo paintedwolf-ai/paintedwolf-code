@@ -9,33 +9,31 @@ CREATE VIEW IF NOT EXISTS history_busy_projects AS
  UNION SELECT project_id FROM workflow_runs WHERE status IN ('running', 'paused', 'paused_on_child')
  UNION SELECT s.project_id FROM pending_checkpoint_scopes p JOIN sessions s ON s.id = p.session_id
  UNION SELECT s.project_id FROM rewind_operations r JOIN sessions s ON s.id = r.session_id WHERE r.status IN ('prepared','applying','files_applied','diverged');
-ALTER TABLE messages ADD COLUMN search_visible INTEGER GENERATED ALWAYS AS (
-    visibility IN ('transcript') AND (kind != 'draft' OR draft_status IN ('committed', 'step'))
-) VIRTUAL;
 DROP TRIGGER IF EXISTS messages_fts_insert;
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.search_visible;
+    WHERE new.visibility IN ('transcript')
+      AND (new.kind != 'draft' OR new.draft_status IN ('committed'));
 END;
 DROP TRIGGER IF EXISTS messages_fts_delete;
 CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.search_visible;
+    WHERE old.visibility IN ('transcript')
+      AND (old.kind != 'draft' OR old.draft_status IN ('committed'));
 END;
 DROP TRIGGER IF EXISTS messages_fts_update;
 CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.search_visible;
+    WHERE old.visibility IN ('transcript')
+      AND (old.kind != 'draft' OR old.draft_status IN ('committed'));
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.search_visible;
+    WHERE new.visibility IN ('transcript')
+      AND (new.kind != 'draft' OR new.draft_status IN ('committed'));
 END;
-UPDATE messages SET draft_status = 'step'
-WHERE role = 'assistant' AND draft_status = 'committed'
-  AND json_array_length(NULLIF(tool_calls_json, '')) > 0;
 DROP INDEX IF EXISTS idx_messages_user_turn;
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
     WHERE role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0;

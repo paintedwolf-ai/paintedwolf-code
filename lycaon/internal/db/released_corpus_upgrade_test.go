@@ -115,6 +115,8 @@ func tableColumns(t *testing.T, database *sql.DB) map[string][]string {
 	return out
 }
 
+const expectedDraftStatusExpr = `CASE WHEN "role" = 'assistant' AND "origin" = 'model' AND "visibility" = 'transcript' AND "kind" IN ('', 'draft') AND "draft_status" = 'committed' AND "draft_version_count" >= 1 AND COALESCE("completion_report_json", '') = '' AND json_valid("tool_calls_json") AND json_type("tool_calls_json") = 'array' AND json_array_length("tool_calls_json") > 0 AND (EXISTS (SELECT 1 FROM invocation_receipts r WHERE r.session_id = messages.session_id AND r.assistant_message_id = messages.id) OR EXISTS (SELECT 1 FROM messages tr WHERE tr.session_id = messages.session_id AND tr.role = 'tool' AND tr.ord > messages.ord AND json_valid(tr.tool_result_json) AND (json_extract(tr.tool_result_json, '$.assistant_message_id') = messages.id OR json_extract(tr.tool_result_json, '$.tool_call_id') IN (SELECT json_extract(tc.value, '$.id') FROM json_each(messages.tool_calls_json) tc WHERE json_extract(tc.value, '$.id') IS NOT NULL AND json_extract(tc.value, '$.id') != '')))) THEN 'step' ELSE "draft_status" END AS "draft_status"`
+
 // projectedRows encodes a table's rows over the given columns, sorted so the
 // comparison does not depend on storage order.
 func projectedRows(t *testing.T, database *sql.DB, table string, columns []string) []string {
@@ -129,8 +131,8 @@ func projectedRowsWith(t *testing.T, database *sql.DB, table string, columns []s
 		quoted[i] = `"` + column + `"`
 		if normalizeExpected && table == "messages" && column == "draft_status" &&
 			slices.Contains(columns, "role") && slices.Contains(columns, "tool_calls_json") {
-			// Revision 5 DeclaredVocabularyLists rewrites committed assistant tool drafts to step.
-			quoted[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND json_array_length(NULLIF("tool_calls_json", '')) > 0 THEN 'step' ELSE "draft_status" END AS "draft_status"`
+			// Revision 5 DraftStepVisibility rewrites proven committed assistant tool steps to step.
+			quoted[i] = expectedDraftStatusExpr
 		}
 	}
 	rows, err := database.QueryContext(t.Context(), `SELECT `+strings.Join(quoted, ",")+` FROM "`+table+`"`)

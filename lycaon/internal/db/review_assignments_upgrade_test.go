@@ -67,8 +67,8 @@ func TestReleasedCorpusUpgradesWithoutChangingRetainedRows(t *testing.T) {
 			quoted[i] = `"` + name + `"`
 			beforeExprs[i] = `"` + name + `"`
 			if table == "messages" && name == "draft_status" {
-				// Revision 5 DeclaredVocabularyLists rewrites committed assistant tool drafts to step.
-				beforeExprs[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND json_array_length(NULLIF("tool_calls_json", '')) > 0 THEN 'step' ELSE "draft_status" END AS "draft_status"`
+				// Revision 5 DraftStepVisibility rewrites proven committed assistant tool steps to step.
+				beforeExprs[i] = expectedDraftStatusExpr
 			}
 		}
 		columns[table] = strings.Join(quoted, ",")
