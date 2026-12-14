@@ -22,6 +22,9 @@ import (
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/policytest"
+	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -158,11 +161,38 @@ func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (
 	return srv, &count
 }
 
-type ci04ScreenedRoutingClient struct {
-	*ci01RoutingClient
+func buildScreenedAnthropicService(t *testing.T, baseURL string, files *credentialFiles) *llm.Service {
+	t.Helper()
+	t.Setenv("LYCAON_LLM_MOCK", "0")
+	t.Setenv("LYCAON_LLM_MANUAL", "0")
+	raw := anthropic.New("anthropic", baseURL+"/v1", "test-key", []modelinfo.Entry{{
+		ID: "claude-opus-4-7", ContextLength: 200000, MaxTokens: 4096,
+	}})
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build matcher", err)
+	rt := &security.Runtime{CredentialFiles: files}
+	_, err = rt.LoadMatcher(t.Context(), matcher)
+	testutil.FailErr(t, "load matcher", err)
+	screen := llm.NewModelSecretScreen(matcher, nil)
+	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
+		return rt.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
+			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
+		})
+	})
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
+	testutil.FailErr(t, "open provider catalog", err)
+	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
+	testutil.FailErr(t, "build provider registry", err)
+	reg.SetOutboundSecretScreen(screen)
+	testutil.FailErr(t, "register anthropic provider", reg.Register(raw))
+	policy := policytest.New(t, llm.ModelPolicy{
+		Coordinator: llm.ModelRef{ProviderID: "anthropic", Model: "claude-opus-4-7"},
+	})
+	return &llm.Service{
+		Registry: reg,
+		Router:   llm.NewStaticModelRouter(policy),
+	}
 }
-
-func (ci04ScreenedRoutingClient) OwnsDispatchObserver() bool { return true }
 
 type ci04Hold struct {
 	name    string
@@ -279,7 +309,7 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 					_ = h.block(t.Context())
 				}
 			})
-			coordProvider := buildScreenedAnthropicProvider(t, coordSrv.URL, files)
+			coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 			titleProvider := buildScreenedAnthropicProvider(t, titleSrv.URL, files)
 			summProvider := buildScreenedAnthropicProvider(t, summSrv.URL, files)
 
@@ -422,7 +452,7 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 					},
 				},
 				Model: promptloop.ModelDeps{
-					LLM: ci04ScreenedRoutingClient{ci01RoutingClient: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"}},
+					LLMService: coordSvc,
 					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 							return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
@@ -519,7 +549,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			}
 
 			coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
-			coordProvider := buildScreenedAnthropicProvider(t, coordSrv.URL, files)
+			coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 			sess := &api.Session{ID: "sess-req-" + tc.name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 			polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true})
 			defer polSvc.Close()
@@ -554,7 +584,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					},
 				},
 				Model: promptloop.ModelDeps{
-					LLM: ci04ScreenedRoutingClient{ci01RoutingClient: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"}},
+					LLMService: coordSvc,
 					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(bctx context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 							if tc.name == "budget_calculation" && holdEnabled.Load() {
