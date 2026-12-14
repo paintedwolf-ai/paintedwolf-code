@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -18,10 +19,12 @@ import (
 )
 
 // PrepareBinding freezes candidate authentication and workspace identity before fitting.
-func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, messages []api.Message) (tools.AgentPolicyBinding, error) {
+func (m *Service) PrepareBinding(ctx context.Context, sess *api.Session, messages []api.Message) (binding tools.AgentPolicyBinding, retErr error) {
 	if m == nil || m.roots == nil || sess == nil {
 		return nil, nil
 	}
+	ctx, span := observability.BeginBlockingPhase(ctx, "policy_binding_prepare", nil)
+	defer func() { span.End(retErr) }()
 	records := m.policyRecords(messages)
 	roots, err := m.sessionRoots(ctx, sess)
 	if err != nil {

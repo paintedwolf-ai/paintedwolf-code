@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -324,9 +325,28 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
+	callRole := observability.CallRoleCoordinator
+	if !isCoordinatorTurn {
+		callRole = observability.CallRoleWorker
+	}
+	turnID, attemptID := "", ""
+	if st != nil {
+		turnID, attemptID = st.turnID, st.attemptID
+	}
+	ctx = observability.WithCallIdentity(ctx, observability.CallIdentity{
+		SessionID: sessionID,
+		TurnID:    turnID,
+		AttemptID: attemptID,
+		CallID:    llmCallID,
+		Role:      callRole,
+		Purpose:   "model_turn",
+	})
 	preparationStarted := time.Now()
-	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
-	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
+	prepCtx, prepSpan := observability.BeginBlockingPhase(ctx, "turn_preparation", nil)
+	prepSpan.MarkInfoTerminal()
+	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
+	prepSpan.End(err)
+	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "role", string(callRole), "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
 	if err != nil {
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {

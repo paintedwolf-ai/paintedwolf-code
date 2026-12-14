@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -54,7 +55,9 @@ func (l *modelTurn) buildTurnRequest(
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
 	frame := st.requestFrame()
-	messages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
+	asmCtx, asmSpan := observability.BeginBlockingPhase(ctx, "message_assembly", nil)
+	messages, err := l.Context.Deps.BuildMessages(asmCtx, sess, history, frame)
+	asmSpan.End(err)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
@@ -67,9 +70,11 @@ func (l *modelTurn) buildTurnRequest(
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
 	}
+	toolCtx, toolSpan := observability.BeginBlockingPhase(ctx, "tool_projection", nil)
 	projection, err := l.Context.coordinatorToolsForTurn(
-		ctx, sess, profileID, history, iterIndex, maxIter, frameValue, st,
+		toolCtx, sess, profileID, history, iterIndex, maxIter, frameValue, st,
 	)
+	toolSpan.End(err)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
@@ -97,11 +102,14 @@ func (l *modelTurn) buildTurnRequest(
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
-	reader, readerErr := l.Context.requestReader(ctx, sess, projection, callable)
+	readerCtx, readerSpan := observability.BeginBlockingPhase(ctx, "reader_projection", nil)
+	reader, readerErr := l.Context.requestReader(readerCtx, sess, projection, callable)
 	if readerErr != nil {
+		readerSpan.End(readerErr)
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
 	} else {
-		messages, err = l.Tools.appendToolProcedures(ctx, sess, reader, messages)
+		messages, err = l.Tools.appendToolProcedures(readerCtx, sess, reader, messages)
+		readerSpan.End(err)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
 		}
@@ -151,14 +159,18 @@ func (l *modelTurn) buildTurnRequest(
 	req.ToolUse = toolUse
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
+		policyCtx, policySpan := observability.BeginBlockingPhase(ctx, "policy_binding", nil)
 		var bindErr error
-		policyBinding, bindErr = l.Context.Deps.PrepareAgentPolicy(ctx, sess, req.Messages)
+		policyBinding, bindErr = l.Context.Deps.PrepareAgentPolicy(policyCtx, sess, req.Messages)
+		policySpan.End(bindErr)
 		if bindErr != nil {
 			return coordinatorTurnRequest{}, bindErr
 		}
 	}
 	if l.Deps.FitRequest != nil {
-		req, err = l.Deps.FitRequest(ctx, sess, history, req)
+		fitCtx, fitSpan := observability.BeginBlockingPhase(ctx, "history_fit", nil)
+		req, err = l.Deps.FitRequest(fitCtx, sess, history, req)
+		fitSpan.End(err)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
 		}
