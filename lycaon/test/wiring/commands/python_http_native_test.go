@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -72,7 +71,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 					}
 				}
 				code := "import requests\nassert requests.get(" + strconv.Quote(receiver.URL) + ").text=='reviewed'\nprint('http-complete')"
-				step := wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}}
+				step := pythonCall(code)
 				if frontend == "curl" {
 					step = wiring.CitableStep{Command: "curl -s --cacert ca.pem " + receiver.URL}
 				}
@@ -94,7 +93,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 				mu.Unlock()
 				if grant == "approve once" {
 					plan := cards[0].ToolApproval.Plan
-					if frontend == "python" && plan.Presentation.Tool != "python" {
+					if frontend == "python" && plan.Presentation.Tool != "command" {
 						t.Fatalf("Python approval names tool %q", plan.Presentation.Tool)
 					}
 					if len(plan.Subject.Targets) != 1 || fmt.Sprint(plan.Subject.Targets[0].Details["port"]) != fmt.Sprint(port) {
@@ -106,8 +105,8 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						t.Fatalf("received %d requests, want 1", got)
 					}
 					if frontend == "python" {
-						resp := lastPythonResponse(t, run)
-						if !resp.CleanCompletion || strings.TrimSpace(resp.Stdout) != "http-complete" {
+						respProgram, resp := lastPythonStage(t, run)
+						if !resp.CleanCompletion || strings.TrimSpace(respProgram.Stdout) != "http-complete" {
 							t.Fatalf("Python exit=%d, stop=%v", resp.ExitCode, resp.Stop)
 						}
 					}
@@ -125,7 +124,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 							t.Fatalf("declined %s outcomes=%v", frontend, outcomes)
 						}
 					} else {
-						resp := lastPythonResponse(t, run)
+						_, resp := lastPythonStage(t, run)
 						if resp.Stop == nil || resp.Stop.Code != "SANDBOX_LOOPBACK_CONNECT_DENIED" {
 							t.Fatalf("wrong stop: %v", resp.Stop)
 						}
@@ -134,26 +133,6 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 			})
 		}
 	}
-}
-
-func lastPythonResponse(t *testing.T, run *secretSinkRun) portablepython.ToolResponse {
-	t.Helper()
-	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
-	testutil.FailErr(t, "read transcript", err)
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role != wire.MessageRoleTool {
-			continue
-		}
-		body := messages[i].Content
-		if pos := strings.IndexByte(body, '{'); pos >= 0 {
-			var res portablepython.ToolResponse
-			if json.NewDecoder(strings.NewReader(body[pos:])).Decode(&res) == nil && res.ExecutionID != "" {
-				return res
-			}
-		}
-	}
-	t.Fatal("missing Python response")
-	return portablepython.ToolResponse{}
 }
 
 // V5/Q3: the host alone decides which redirects to follow. The old Python
@@ -209,14 +188,14 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 				if follow {
 					curl += "-L "
 				}
-				run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: curl + from.URL}}
+				run.script.Steps = []wiring.CitableStep{pythonCall(code), {Command: curl + from.URL}}
 				session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 				promptAnsweringCards(t, session, "check redirect from Python and curl")
 				curlResult := session.outcome(t, "call-c")
-				res := lastPythonResponse(t, run)
+				resProgram, res := lastPythonStage(t, run)
 				outcomes := run.outcomes(t)
-				if len(outcomes) != 1 {
-					t.Fatalf("expected one curl outcome, got %v", outcomes)
+				if len(outcomes) != 2 {
+					t.Fatalf("expected Python and curl outcomes, got %v", outcomes)
 				}
 				if len(first) != 2 {
 					t.Fatalf("first-hop POST count = %d, want one per frontend", len(first))
@@ -245,7 +224,7 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					}
 				}
 				if !follow {
-					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 || outcomes[0].stopCode != "" {
+					if !res.CleanCompletion || strings.TrimSpace(resProgram.Stdout) != fmt.Sprintf("%d 0", status) || len(observed) != 0 || outcomes[1].stopCode != "" {
 						t.Fatalf("unexpected redirect: exit=%d hits=%d curl=%v", res.ExitCode, len(observed), outcomes)
 					}
 					return
@@ -255,10 +234,10 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 						t.Fatalf("cross-port stop: python=%v curl=%s hits=%d", res.Stop, curlResult.StopCode, len(observed))
 					}
 					run.script.Steps = append(run.script.Steps,
-						wiring.CitableStep{Tool: "python", Args: map[string]any{"code": fmt.Sprintf("import requests; assert requests.get(%q).text=='arrived'", to.URL+"/final")}},
+						pythonCall(fmt.Sprintf("import requests; assert requests.get(%q).text=='arrived'", to.URL+"/final")),
 						wiring.CitableStep{Command: "curl -s " + to.URL + "/final"})
 					promptAnsweringCards(t, session, "request the redirect target directly from Python and curl")
-					next := lastPythonResponse(t, run)
+					_, next := lastPythonStage(t, run)
 					directCurl := session.outcome(t, "call-e")
 					if !next.CleanCompletion || next.ExitCode != 0 || directCurl.Status != 0 || len(observed) != 2 {
 						t.Fatalf("direct follow-up: Python exit=%d, curl exit=%d, hits=%d", next.ExitCode, directCurl.Status, len(observed))
@@ -266,13 +245,13 @@ func TestPythonNativeHTTPRedirects(t *testing.T) {
 					return
 				}
 				if status != 302 {
-					if !res.CleanCompletion || strings.TrimSpace(res.Stdout) != "refused redirect" || curlResult.Status == 0 || curlResult.StopCode != "" || len(observed) != 0 {
+					if !res.CleanCompletion || strings.TrimSpace(resProgram.Stdout) != "refused redirect" || curlResult.Status == 0 || curlResult.StopCode != "" || len(observed) != 0 {
 						t.Fatalf("stop=%v hits=%d curl=%v", res.Stop, len(observed), outcomes)
 					}
 					return
 				}
-				if len(observed) != 2 || <-observed != (observation{method: "GET"}) || <-observed != (observation{method: "GET"}) || strings.TrimSpace(res.Stdout) != "200 1" || outcomes[0].stopCode != "" {
-					t.Fatalf("302 parity: pending receiver observations=%d python-exit=%d history=%q curl-status=%d curl-stop=%s", len(observed), res.ExitCode, strings.TrimSpace(res.Stdout), curlResult.Status, curlResult.StopCode)
+				if len(observed) != 2 || <-observed != (observation{method: "GET"}) || <-observed != (observation{method: "GET"}) || strings.TrimSpace(resProgram.Stdout) != "200 1" || outcomes[1].stopCode != "" {
+					t.Fatalf("302 parity: pending receiver observations=%d python-exit=%d history=%q curl-status=%d curl-stop=%s", len(observed), res.ExitCode, strings.TrimSpace(resProgram.Stdout), curlResult.Status, curlResult.StopCode)
 				}
 			})
 		}
@@ -302,11 +281,11 @@ func TestPythonAndCurlReplaySameOrigin307(t *testing.T) {
 	}
 	url := receiver.URL + "/start"
 	code := fmt.Sprintf("import requests\ns=requests.Session()\nr=s.post(%q,data='payload',allow_redirects=False)\nassert r.status_code==307 and r.next is not None\nassert s.send(r.next).text=='replayed'\nr=s.post(%q,data='payload')\nassert len(r.history)==1 and r.text=='replayed'", url, url)
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -L -d payload " + url}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code), {Command: "curl -s -L -d payload " + url}}
 	promptAnsweringCards(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir}, "replay same origin")
-	res := lastPythonResponse(t, run)
+	_, res := lastPythonStage(t, run)
 	outcomes := run.outcomes(t)
-	if !res.CleanCompletion || res.ExitCode != 0 || len(outcomes) != 1 || outcomes[0].stopCode != "" || hops.Load() != 6 {
+	if !res.CleanCompletion || res.ExitCode != 0 || len(outcomes) != 2 || outcomes[1].stopCode != "" || hops.Load() != 6 {
 		t.Fatalf("replay: Python exit=%d curl=%v hops=%d", res.ExitCode, outcomes, hops.Load())
 	}
 }

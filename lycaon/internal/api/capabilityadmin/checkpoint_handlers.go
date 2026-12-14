@@ -160,9 +160,17 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 	}
 	var socketError *confine.SocketResolveError
 	var capacity *toolcontract.ProgramMemoryLimitError
+	var pathErr *hitl.PathAccessRecoveryError
 	switch {
 	case errors.As(err, &capacity):
 		s.responses.FailDetails(w, wire.ApiErrorCodeApprovalCapacityExceeded, map[string]any{"account": capacity.Account, "maximum": capacity.Maximum, "observed": capacity.Observed}, "Approval authority exceeds the decision capacity.")
+	case errors.As(err, &pathErr):
+		s.responses.FailDetails(w, wire.ApiErrorCodeApprovalPathUnavailable, map[string]any{
+			"field":    "path_rungs",
+			"path":     pathErr.Path,
+			"reason":   string(pathErr.Reason),
+			"recovery": "dismiss_or_select_valid_target",
+		}, pathErr.UserMessage())
 	case errors.Is(err, socketref.ErrUnbound) || errors.As(err, &socketError):
 		s.responses.FailDetails(w, confine.SocketResolveChanged, map[string]any{"field": "option_id", "recovery": "request_fresh_approval"}, "The local service needs a fresh approval after the service or engine restarts.")
 	case errors.Is(err, hitl.ErrPresenceRequired):

@@ -203,6 +203,13 @@ func (s Skill) AnyOfTools() []string {
 	return out
 }
 
+// RequiresBundledPython reports whether the skill declares
+// `metadata.paintedwolf.requires_bundled_python: true`, requiring an eligible
+// bundled Portable Python stage on the current surface.
+func (s Skill) RequiresBundledPython() bool {
+	return strings.EqualFold(strings.TrimSpace(s.Metadata["paintedwolf.requires_bundled_python"]), "true")
+}
+
 // SourcePath returns the host-backed location of the skill or a catalog resource.
 // An empty resource selects SKILL.md; virtual resources have no host path.
 func (s Skill) SourcePath(resource string) string {

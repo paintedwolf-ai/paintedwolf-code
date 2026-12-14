@@ -46,19 +46,19 @@ func TestPythonOnceReviewsRepeatedManagedLoopback(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			script := fmt.Sprintf("import requests\nurl=%q\nfor _ in range(%d): assert requests.get(url).status_code==204\nfor _ in range(%d): assert requests.get(url,headers={'X-Api-Key':%q}).status_code==204\nprint('complete')", server.URL, tc.plain, tc.protected, ref)
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script}}}
+			run.script.Steps = []wiring.CitableStep{pythonFile(t, run, script)}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}
 			var reviews loopbackReviewCounts
 			port := server.Listener.Addr().(*net.TCPAddr).Port
 			promptReviewingCards(t, session, "review these local requests", func(_ int, card wire.CheckpointEvent) string {
 				return reviews.approve(t, card, port)
 			})
-			out := lastPythonResponse(t, run)
+			outProgram, out := lastPythonStage(t, run)
 			var stop string
 			if out.Stop != nil {
 				stop = string(out.Stop.Code)
 			}
-			if reviews != tc.want || !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "complete" || ordinary.Load() != tc.plain || protected.Load() != tc.protected || bad.Load() != 0 {
+			if reviews != tc.want || !out.CleanCompletion || strings.TrimSpace(outProgram.Stdout) != "complete" || ordinary.Load() != tc.plain || protected.Load() != tc.protected || bad.Load() != 0 {
 				t.Fatalf("reviews=%+v expected=%+v ordinary=%d protected=%d invalid=%d stop=%s", reviews, tc.want, ordinary.Load(), protected.Load(), bad.Load(), stop)
 			}
 			history, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Uses(t.Context(), sess.ProjectID, ref, 0)
@@ -101,7 +101,7 @@ func (reviews *loopbackReviewCounts) approve(t *testing.T, card wire.CheckpointE
 		}
 		return "approve_local_port_once"
 	}
-	if plan.Presentation.Gate == wire.GateFirstHost && plan.Presentation.Tool == "python" && plan.Presentation.Command == "Python HTTP GET" {
+	if plan.Presentation.Gate == wire.GateFirstHost && plan.Presentation.Tool == "command" && plan.Presentation.Command == "Python HTTP GET" {
 		reviews.firstHost++
 		return "approve_current_action"
 	}

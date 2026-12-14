@@ -112,7 +112,14 @@ type PythonHost struct {
 
 // installedPythonProject models the stock host with the packaged interpreter and managed resolver.
 func installedPythonProject(rootCount int) PythonHost {
-	host := PythonHost{Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}
+	host := PythonHost{
+		Services: toolcontract.PythonServices{
+			Runtime:       true,
+			Resolver:      true,
+			ImageID:       "fixture-bundled-python",
+			PublicImports: []string{"markupsafe", "reportlab"},
+		},
+	}
 	if rootCount > 0 {
 		host.ProjectID = "fixture-project"
 	}
@@ -128,11 +135,35 @@ func PythonHostForClass(cls PythonHostClass, rootCount int) (PythonHost, PythonH
 	case PythonHostNoRuntime:
 		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: false, Resolver: true}}, cls
 	case PythonHostNoResolver:
-		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: true, Resolver: false}}, cls
+		return PythonHost{
+			ProjectID: "fixture-project",
+			Services: toolcontract.PythonServices{
+				Runtime:       true,
+				Resolver:      false,
+				ImageID:       "fixture-bundled-python",
+				PublicImports: []string{},
+			},
+		}, cls
 	case PythonHostNoProject:
-		return PythonHost{ProjectID: "", Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}, cls
+		return PythonHost{
+			ProjectID: "",
+			Services: toolcontract.PythonServices{
+				Runtime:       true,
+				Resolver:      true,
+				ImageID:       "fixture-bundled-python",
+				PublicImports: []string{"markupsafe", "reportlab"},
+			},
+		}, cls
 	case PythonHostInstalledProject:
-		return PythonHost{ProjectID: "fixture-project", Services: toolcontract.PythonServices{Runtime: true, Resolver: true}}, cls
+		return PythonHost{
+			ProjectID: "fixture-project",
+			Services: toolcontract.PythonServices{
+				Runtime:       true,
+				Resolver:      true,
+				ImageID:       "fixture-bundled-python",
+				PublicImports: []string{"markupsafe", "reportlab"},
+			},
+		}, cls
 	default:
 		if rootCount > 0 {
 			return installedPythonProject(rootCount), PythonHostInstalledProject

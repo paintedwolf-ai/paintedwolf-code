@@ -192,6 +192,7 @@ type Service struct {
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
+	previewSessions map[string]*previewSessionState
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
@@ -315,6 +316,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		receiptStore:    cfg.ReceiptStore,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
+		previewSessions: make(map[string]*previewSessionState),
 	}
 	svc.defaultTLS.Store(cfg.DefaultTLS)
 	return svc, nil
@@ -403,43 +405,6 @@ func (s *Service) Close(ctx context.Context) error {
 	return err
 }
 
-// ActivePreviewJobs returns snapshots of all currently active supervised
-// preview listeners owned by this Service.
-func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
-	if s == nil {
-		return nil
-	}
-	s.previewMu.Lock()
-	defer s.previewMu.Unlock()
-	out := make([]pythonadmission.PreviewListenerRecord, 0, len(s.activePreviews))
-	for id, pl := range s.activePreviews {
-		if !pl.Active() {
-			delete(s.activePreviews, id)
-			continue
-		}
-		out = append(out, pl.Record())
-	}
-	return out
-}
-
-// StopPreviewJob stops a supervised preview listener by its JobID and
-// unregisters it from the session job registry.
-func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
-	if s == nil {
-		return errors.New("portable python service is not initialized")
-	}
-	s.previewMu.Lock()
-	pl, ok := s.activePreviews[jobID]
-	if ok {
-		delete(s.activePreviews, jobID)
-	}
-	s.previewMu.Unlock()
-	if !ok || pl == nil {
-		return fmt.Errorf("preview job %q not found", jobID)
-	}
-	return pl.Stop(ctx)
-}
-
 // AdmissionOptions configures optional per-invocation admission and evidence
 // overrides for one ToolRequest.
 type AdmissionOptions struct {
@@ -450,14 +415,26 @@ type AdmissionOptions struct {
 	DocumentEvidence  pythondocuments.EvidenceSink
 }
 
+// StageStreams carries optional live command stage byte sinks separate from
+// screened model-facing previews and retained artifacts.
+type StageStreams struct {
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// StageAttribution identifies the enclosing command program and stage when
+// Portable Python runs inside a command stage.
+type StageAttribution struct {
+	ProgramID        string
+	StageExecutionID string
+	InterpreterFlags []string
+}
+
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
-	// and populates Mode, Code, Script, Module, CWD, and Args.
-	RawArgs map[string]any
-
 	ExecutionID        string
 	CallID             string
+	Stage              StageAttribution
 	SessionID          string
 	CheckoutID         string
 	Actor              string
@@ -472,11 +449,11 @@ type ToolRequest struct {
 	Script       string
 	Module       string
 	CLI          string
-	consoleEntry string
 	CWD          string
 	Args         []string
 	Env          map[string]string
 	Stdin        io.Reader
+	StageStreams StageStreams
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -503,6 +480,7 @@ type ToolResponse struct {
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`
+	RuntimeImageID           string                                   `json:"runtime_image_id,omitempty"`
 	ExitCode                 int                                      `json:"exit_code"`
 	CleanCompletion          bool                                     `json:"clean_completion"`
 	Stdout                   string                                   `json:"stdout,omitempty"`
@@ -521,13 +499,18 @@ type ToolResponse struct {
 	Usage                    pythonruntime.ResourceUsage              `json:"usage"`
 	EvidenceSummary          *pythonevidence.PythonActivityProjection `json:"evidence_summary,omitempty"`
 	ReceiptID                string                                   `json:"-"`
+	StageStdoutUsed          bool                                     `json:"-"`
+	StageStderrUsed          bool                                     `json:"-"`
+	StageStdoutDelivered     bool                                     `json:"-"`
+	StageStderrDelivered     bool                                     `json:"-"`
+	StageStdoutErr           error                                    `json:"-"`
+	StageStderrErr           error                                    `json:"-"`
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
 }
 
-// ExecuteTool validates direct tool arguments (when RawArgs is supplied),
-// handles manifest-backed read-only pip inventory and on-demand help,
+// ExecuteTool handles manifest-backed read-only pip inventory and on-demand help,
 // dispatches unshadowed `python -m http.server` to StartPreviewListener, and
 // executes code/script/module/cli/stdin inside real CPython/WASI with full
 // overlay settlement, admission observation, and host-mediated requests.Session.
@@ -536,19 +519,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return nil, errors.New("portable python service is not initialized")
 	}
 
-	if req.RawArgs != nil {
-		validated, err := pythoncatalog.ValidateDirectToolArgs(req.RawArgs)
-		if err != nil {
-			return nil, err
-		}
-		req.Mode = catalogModeToRuntimeMode(validated.Mode)
-		req.Code = validated.Code
-		req.Script = validated.Script
-		req.Module = validated.Module
-		req.CWD = validated.Cwd
-		req.Args = validated.Args
+	entry := pythonruntime.Invocation{Mode: req.Mode, Code: req.Code, Script: req.Script, Module: req.Module, CLI: req.CLI}
+	if err := entry.Validate(); err != nil {
+		return nil, err
 	}
-
 	execID := strings.TrimSpace(req.ExecutionID)
 	if execID == "" {
 		execID = s.newDurableExecutionID()
@@ -556,22 +530,29 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
-		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
+	if req.Mode == pythonruntime.ModeModule && req.Module == "pip" {
+		resp, err := s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
+		if err == nil {
+			deliverFastPathStreams(req, resp)
+		}
+		return resp, err
 	}
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "portablepython.help" {
 		var help string
 		if len(req.Args) == 0 {
 			help = s.PackageHelp()
 		} else {
 			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 		}
-		return &ToolResponse{
+		resp := &ToolResponse{
 			ExecutionID:     execID,
+			RuntimeImageID:  s.catalogManifest.ImageID,
 			ExitCode:        0,
 			CleanCompletion: true,
 			Stdout:          help,
-		}, nil
+		}
+		deliverFastPathStreams(req, resp)
+		return resp, nil
 	}
 
 	if req.Mode == pythonruntime.ModeCLI {
@@ -579,19 +560,19 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		if err != nil {
 			return nil, fmt.Errorf("open verified Python packages: %w", err)
 		}
-		entry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
+		consoleEntry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
 		if err := root.Close(); err != nil {
 			return nil, fmt.Errorf("close verified Python packages: %w", err)
 		}
 		if diagnostic != nil {
 			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
 		}
-		req.consoleEntry = entry
+		entry.ConsoleEntry = consoleEntry
 	}
-	return s.executeToolInvocation(ctx, req, execID)
+	return s.executeToolInvocation(ctx, req, execID, entry)
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string, inv pythonruntime.Invocation) (*ToolResponse, error) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -606,7 +587,15 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	// Apply production default limits whenever any limit field is unset.
+	// When streaming to a command stage sink with no explicit MaxOutputBytes,
+	// let that stage stream's throughput budget govern it while still bounding
+	// any unattached buffered stream independently at DefaultMaxOutputBytes.
+	streamingStage := req.StageStreams.Stdout != nil || req.StageStreams.Stderr != nil
+	explicitOutputLimit := req.Limits.MaxOutputBytes
 	limits := applyDefaultLimits(req.Limits)
+	if streamingStage && explicitOutputLimit <= 0 {
+		limits.MaxOutputBytes = 0
+	}
 
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
@@ -641,7 +630,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:       admEvidence,
 	})
 
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
 			startedAt := s.clock.Now().UTC()
@@ -669,33 +658,16 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
 	}
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	inv := pythonruntime.Invocation{
-		ExecutionID:  execID,
-		Actor:        req.Actor,
-		View:         req.View,
-		Surface:      req.Surface,
-		Mode:         req.Mode,
-		Code:         req.Code,
-		Script:       req.Script,
-		Module:       req.Module,
-		CLI:          req.CLI,
-		ConsoleEntry: req.consoleEntry,
-		CWD:          guestCWD,
-		Args:         req.Args,
-		Env:          req.Env,
-		Stdin:        req.Stdin,
-		Stdout:       &stdoutBuf,
-		Stderr:       &stderrBuf,
-		Limits:       limits,
-		Workspace:    overlay,
-		Observer:     observer,
-		StopLatch:    stopLatch,
-		ExtraSysMounts: map[string]experimentalsys.FS{
-			GuestHTTPBridgeMount: httpBridgeFS,
-		},
-		HTTPBridgePath: GuestHTTPBridgePath,
-	}
+	streams := s.prepareInvocationStreams(req, streamingStage, explicitOutputLimit, stopLatch)
+	inv.ExecutionID = execID
+	inv.Actor, inv.View, inv.Surface = req.Actor, req.View, req.Surface
+	inv.InterpreterFlags = append([]string(nil), req.Stage.InterpreterFlags...)
+	inv.CWD, inv.Args, inv.Env = guestCWD, req.Args, req.Env
+	inv.Stdin, inv.Stdout, inv.Stderr = req.Stdin, streams.stdout, streams.stderr
+	inv.Limits, inv.Workspace = limits, overlay
+	inv.Observer, inv.StopLatch = observer, stopLatch
+	inv.ExtraSysMounts = map[string]experimentalsys.FS{GuestHTTPBridgeMount: httpBridgeFS}
+	inv.HTTPBridgePath = GuestHTTPBridgePath
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
@@ -705,86 +677,103 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		return nil, err
 	}
 
-	stderrOut := stderrBuf.String()
-	if stderrOut == "" && res.GuestStderr != "" {
-		stderrOut = res.GuestStderr
-	}
-
+	stdoutOut, stderrOut, redactedPre := streams.collect(res.GuestStderr)
 	resp := &ToolResponse{
-		ExecutionID:        res.ExecutionID,
-		Backend:            res.Backend,
-		EngineTag:          res.EngineTag,
-		ExitCode:           res.ExitCode,
-		CleanCompletion:    res.CleanCompletion,
-		Stdout:             stdoutBuf.String(),
-		Stderr:             stderrOut,
-		Stop:               res.Stop,
-		Settlement:         res.Settlement,
-		RuntimeDiagnostics: res.Diagnostics,
-		Usage:              res.Usage,
-		AdmissionEvidence:  memAdm,
-		DocumentEvidence:   memDoc,
+		ExecutionID:          res.ExecutionID,
+		Backend:              res.Backend,
+		EngineTag:            res.EngineTag,
+		RuntimeImageID:       s.runtimeManifest.ImageID,
+		ExitCode:             res.ExitCode,
+		CleanCompletion:      res.CleanCompletion,
+		Stdout:               stdoutOut,
+		Stderr:               stderrOut,
+		RedactedCount:        redactedPre,
+		StdoutTruncated:      streams.stdoutStage.Truncated(),
+		StderrTruncated:      streams.stderrStage.Truncated(),
+		StageStdoutUsed:      streams.stdoutStage.Used(),
+		StageStderrUsed:      streams.stderrStage.Used(),
+		StageStdoutDelivered: streams.stdoutStage.Delivered(),
+		StageStderrDelivered: streams.stderrStage.Delivered(),
+		StageStdoutErr:       streams.stdoutStage.SinkErr(),
+		StageStderrErr:       streams.stderrStage.SinkErr(),
+		Stop:                 res.Stop,
+		Settlement:           res.Settlement,
+		RuntimeDiagnostics:   res.Diagnostics,
+		Usage:                res.Usage,
+		AdmissionEvidence:    memAdm,
+		DocumentEvidence:     memDoc,
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
 }
 
-func (s *Service) executePreview(
-	ctx context.Context,
+type invocationStreams struct {
+	stdout, stderr           io.Writer
+	stdoutBuf, stderrBuf     *bytes.Buffer
+	stdoutStage, stderrStage *stageStreamWriter
+}
+
+func (s *Service) prepareInvocationStreams(
 	req ToolRequest,
-	execID string,
-	overlay *pythondocuments.OverlayAdapter,
-	observer *pythonadmission.AdmissionObserver,
+	streamingStage bool,
+	explicitOutputLimit int64,
 	stopLatch *pythonruntime.StopLatch,
-	admEvidence pythonadmission.EvidenceSink,
-	memAdm *pythonadmission.MemoryEvidenceStore,
-	memDoc *pythondocuments.EvidenceLog,
-) (*ToolResponse, error) {
-	jobReg := req.Admission.JobRegistry
-	if jobReg == nil {
-		jobReg = s.jobRegistry
+) invocationStreams {
+	inlineBudget := req.InlineBudgetBytes
+	if inlineBudget <= 0 {
+		inlineBudget = s.inlineBudget
 	}
-	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-		ExecutionID: execID,
-		CallID:      req.CallID,
-		CWD:         req.CWD,
-		Args:        req.Args,
-		Workspace:   overlay,
-		Observer:    observer,
-		JobRegistry: jobReg,
-		StopLatch:   stopLatch,
-		Clock:       s.clock,
-		Evidence:    admEvidence,
-	})
-	if err != nil {
-		return &ToolResponse{
-			ExecutionID:       execID,
-			ExitCode:          1,
-			CleanCompletion:   false,
-			Stderr:            err.Error() + "\n",
-			Stop:              stopLatch.Stop(),
-			AdmissionEvidence: memAdm,
-			DocumentEvidence:  memDoc,
-		}, err
+	if inlineBudget <= 0 {
+		inlineBudget = DefaultInlineBudgetBytes
 	}
-	rec := pl.Record()
-	s.previewMu.Lock()
-	if s.activePreviews == nil {
-		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
+	retentionLimit := DefaultRetainedCaptureBytes
+	if s.retainedStore != nil {
+		if maxBytes := int(s.retainedStore.MaxArtifactBytes()); maxBytes > 0 {
+			retentionLimit = maxBytes
+		}
 	}
-	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
-	resp := &ToolResponse{
-		ExecutionID:       execID,
-		ExitCode:          0,
-		CleanCompletion:   true,
-		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
-		Preview:           pl,
-		PreviewRecord:     &rec,
-		AdmissionEvidence: memAdm,
-		DocumentEvidence:  memDoc,
+	if retentionLimit < inlineBudget {
+		retentionLimit = inlineBudget
 	}
-	return resp, nil
+	out := invocationStreams{
+		stdoutBuf: new(bytes.Buffer),
+		stderrBuf: new(bytes.Buffer),
+	}
+	out.stdout = out.stdoutBuf
+	out.stderr = out.stderrBuf
+	if req.StageStreams.Stdout != nil {
+		out.stdoutStage = newStageStreamWriter(req.StageStreams.Stdout, retentionLimit, req.HTTP.DestinationScreener)
+		out.stdout = out.stdoutStage
+	} else if streamingStage && explicitOutputLimit <= 0 {
+		out.stdout = pythonruntime.NewSealedWriter(out.stdoutBuf, stopLatch, DefaultMaxOutputBytes)
+	}
+	if req.StageStreams.Stderr != nil {
+		out.stderrStage = newStageStreamWriter(req.StageStreams.Stderr, retentionLimit, req.HTTP.DestinationScreener)
+		out.stderr = out.stderrStage
+	} else if streamingStage && explicitOutputLimit <= 0 {
+		out.stderr = pythonruntime.NewSealedWriter(out.stderrBuf, stopLatch, DefaultMaxOutputBytes)
+	}
+	return out
+}
+
+func (st *invocationStreams) collect(guestStderr string) (string, string, int) {
+	stdoutOut := st.stdoutBuf.String()
+	redactedPre := 0
+	if st.stdoutStage != nil {
+		st.stdoutStage.Finish()
+		stdoutOut = st.stdoutStage.PreviewString()
+		redactedPre += st.stdoutStage.RedactedCount()
+	}
+	stderrOut := st.stderrBuf.String()
+	if st.stderrStage != nil {
+		st.stderrStage.Finish()
+		stderrOut = st.stderrStage.PreviewString()
+		redactedPre += st.stderrStage.RedactedCount()
+	}
+	if stderrOut == "" && guestStderr != "" {
+		stderrOut = guestStderr
+	}
+	return stdoutOut, stderrOut, redactedPre
 }
 
 func (s *Service) newDurableExecutionID() string {
@@ -902,19 +891,4 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 		}
 	}
 	return store, specs
-}
-
-func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.ExecutionMode {
-	switch m {
-	case pythoncatalog.ModeCode:
-		return pythonruntime.ModeCode
-	case pythoncatalog.ModeScript:
-		return pythonruntime.ModeScript
-	case pythoncatalog.ModeModule:
-		return pythonruntime.ModeModule
-	case pythoncatalog.ModeStdin:
-		return pythonruntime.ModeStdin
-	default:
-		return pythonruntime.ExecutionMode(m)
-	}
 }

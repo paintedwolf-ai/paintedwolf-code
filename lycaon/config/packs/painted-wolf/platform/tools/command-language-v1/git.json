@@ -148,7 +148,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] status [-s|--short] [--porcelain[=v1]] [--untracked-files=all|normal|no] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] status [-s|--short] [--porcelain[=v1|v2]] [--untracked-files=all|normal|no] [-b|--branch] [-z] [-u[MODE]] [--ignored] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -204,7 +204,7 @@
             "--porcelain"
           ],
           "arity": -1,
-          "value_role": "optional-v1",
+          "value_role": "v1|v2",
           "fixture_id": "git status-option-porcelain",
           "scope": "subcommand",
           "consumption": "optional-attached-value",
@@ -269,7 +269,7 @@
           "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-s|--short] [--porcelain[=v1]] [--untracked-files=all|normal|no] [--] [PATH ...]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] status [-s|--short] [--porcelain[=v1|v2]] [--untracked-files=all|normal|no] [-b|--branch] [-z] [-u[MODE]] [--ignored] [--] [PATH ...]",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -317,7 +317,7 @@
           }
         }
       },
-      "notes": "Bundled Git's own output and status through the Git owner's read door: hooks, pager, editor, external diff, textconv and fsmonitor are disabled per invocation and GIT_OPTIONAL_LOCKS=0; global -C, --no-pager and allowlisted -c only (user.name, user.email, init.defaultBranch, core.fsmonitor=false, core.pager=cat, color.ui=false, core.quotepath=false). PATH operands and -C bind through program paths; the repository must lie inside the program's roots. Config reads never write; remote show and other network reads are not read forms.",
+      "notes": "Bundled Git's own output and status through the Git owner's read door: hooks, pager, editor, external diff, textconv and fsmonitor are disabled per invocation and GIT_OPTIONAL_LOCKS=0; global -C, --no-pager and allowlisted -c only (user.name, user.email, init.defaultBranch, core.fsmonitor=false, core.pager=cat, color.ui=false, core.quotepath=false). PATH operands and -C bind through program paths; the repository must lie inside the program's roots. Supported --porcelain versions are v1 (or 1, default when bare) and v2 (or 2); other versions fail as Git reports. Config reads never write; remote show and other network reads are not read forms.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/gitcmd/read.go",
         "tests": [
@@ -354,7 +354,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] diff [--cached|--staged] [--stat] [-U N] [REF] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] diff [--cached|--staged] [--stat] [--name-only] [--name-status] [--numstat] [--shortstat] [-U N|--unified=N] [--diff-filter=FILTER] [-M[N]|--find-renames[=N]] [-C[N]|--find-copies[=N]] [--find-copies-harder] [--exit-code] [--quiet] [-w|--ignore-all-space] [--no-color] [-z] [REF] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -541,9 +541,57 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--diff-filter"
+          ],
+          "arity": 1,
+          "value_role": "filter",
+          "fixture_id": "git diff-option-difffilter",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "AM"
+          ]
+        },
+        {
+          "spellings": [
+            "-M",
+            "--find-renames"
+          ],
+          "arity": -1,
+          "value_role": "similarity",
+          "fixture_id": "git diff-option-M-findrenames",
+          "scope": "subcommand",
+          "consumption": "optional-attached-value",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--find-copies",
+            "-C"
+          ],
+          "arity": -1,
+          "value_role": "similarity",
+          "fixture_id": "git diff-option-findcopies-C",
+          "scope": "subcommand",
+          "consumption": "optional-attached-value",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--find-copies-harder"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git diff-option-findcopiesharder",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [--cached|--staged] [--stat] [-U N] [REF] [--] [PATH ...]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] diff [--cached|--staged] [--stat] [--name-only] [--name-status] [--numstat] [--shortstat] [-U N|--unified=N] [--diff-filter=FILTER] [-M[N]|--find-renames[=N]] [-C[N]|--find-copies[=N]] [--find-copies-harder] [--exit-code] [--quiet] [-w|--ignore-all-space] [--no-color] [-z] [REF] [--] [PATH ...]",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -591,7 +639,7 @@
           }
         }
       },
-      "notes": "Bundled Git's own output and status through the Git owner's read door: hooks, pager, editor, external diff, textconv and fsmonitor are disabled per invocation and GIT_OPTIONAL_LOCKS=0; global -C, --no-pager and allowlisted -c only (user.name, user.email, init.defaultBranch, core.fsmonitor=false, core.pager=cat, color.ui=false, core.quotepath=false). PATH operands and -C bind through program paths; the repository must lie inside the program's roots. Config reads never write; remote show and other network reads are not read forms.",
+      "notes": "Bundled Git's own output and status through the Git owner's read door: hooks, pager, editor, external diff, textconv and fsmonitor are disabled per invocation and GIT_OPTIONAL_LOCKS=0; global -C, --no-pager and allowlisted -c only (user.name, user.email, init.defaultBranch, core.fsmonitor=false, core.pager=cat, color.ui=false, core.quotepath=false). PATH operands and -C bind through program paths; the repository must lie inside the program's roots. Supports --diff-filter (A, C, D, M, R, T, U, X, B, lowercase exclusions, and * all-or-none) with rename/copy detection (-M/--find-renames, -C/--find-copies, --find-copies-harder); --no-index and external diff options are unsupported. Config reads never write; remote show and other network reads are not read forms.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/gitcmd/read.go",
         "tests": [
@@ -626,6 +674,10 @@
         "git diff-option-w-ignoreallspace",
         "git diff-option-nocolor",
         "git diff-option-z",
+        "git diff-option-difffilter",
+        "git diff-option-M-findrenames",
+        "git diff-option-findcopies-C",
+        "git diff-option-findcopiesharder",
         "git diff-option-nopager-global"
       ]
     },
@@ -634,7 +686,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] log [-n N|-N] [--oneline] [REF_RANGE] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] log [-n N|-N] [--oneline] [--stat] [--name-only] [--name-status] [-p|--patch] [--format=FMT|--pretty=FMT] [--date=short|iso|iso-strict|relative|unix|default] [--grep=PATTERN] [-i|--regexp-ignore-case] [--all-match] [-F|--fixed-strings] [-E|--extended-regexp] [REF_RANGE] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -899,9 +951,69 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "-i",
+            "--regexp-ignore-case"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-i-regexpignorecase",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--all-match"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-allmatch",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-F",
+            "--fixed-strings"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-F-fixedstrings",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-E",
+            "--extended-regexp"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git log-option-E-extendedregexp",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--date"
+          ],
+          "arity": 1,
+          "value_role": "date-mode",
+          "fixture_id": "git log-option-date",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": [
+            "short"
+          ]
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-n N|-N] [--oneline] [REF_RANGE] [--] [PATH ...]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] log [-n N|-N] [--oneline] [--stat] [--name-only] [--name-status] [-p|--patch] [--format=FMT|--pretty=FMT] [--date=short|iso|iso-strict|relative|unix|default] [--grep=PATTERN] [-i|--regexp-ignore-case] [--all-match] [-F|--fixed-strings] [-E|--extended-regexp] [REF_RANGE] [--] [PATH ...]",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -949,7 +1061,7 @@
           }
         }
       },
-      "notes": "Bundled Git's own output and status through the Git owner's read door: hooks, pager, editor, external diff, textconv and fsmonitor are disabled per invocation and GIT_OPTIONAL_LOCKS=0; global -C, --no-pager and allowlisted -c only (user.name, user.email, init.defaultBranch, core.fsmonitor=false, core.pager=cat, color.ui=false, core.quotepath=false). PATH operands and -C bind through program paths; the repository must lie inside the program's roots. Config reads never write; remote show and other network reads are not read forms.",
+      "notes": "Bundled Git's own output and status through the Git owner's read door: hooks, pager, editor, external diff, textconv and fsmonitor are disabled per invocation and GIT_OPTIONAL_LOCKS=0; global -C, --no-pager and allowlisted -c only (user.name, user.email, init.defaultBranch, core.fsmonitor=false, core.pager=cat, color.ui=false, core.quotepath=false). PATH operands and -C bind through program paths; the repository must lie inside the program's roots. Supports --date modes short, iso, iso-strict, relative, unix and default (preserving --format/--pretty author vs committer date semantics such as %ad vs %aI), multiple --grep patterns, -i/--regexp-ignore-case, --all-match, -F/--fixed-strings and -E/--extended-regexp; neighboring options such as -P/--perl-regexp, --invert-grep and --output are unsupported. Config reads never write; remote show and other network reads are not read forms.",
       "reuse": {
         "implementation": "lycaon/internal/tools/native/gitcmd/read.go",
         "tests": [
@@ -990,6 +1102,11 @@
         "git log-option-grep",
         "git log-option-abbrevcommit",
         "git log-option-nocolor",
+        "git log-option-i-regexpignorecase",
+        "git log-option-allmatch",
+        "git log-option-F-fixedstrings",
+        "git log-option-E-extendedregexp",
+        "git log-option-date",
         "git log-option-nopager-global"
       ]
     },
@@ -998,7 +1115,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] show [--stat] [REF[:PATH]]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] show [--stat] [--name-only] [--name-status] [-s|--no-patch] [--format=FMT|--pretty=FMT] [--oneline] [--no-color] [REF[:PATH]|:STAGE:PATH]",
       "forms": [
         {
           "spellings": [
@@ -2824,7 +2941,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-s|--stage] [--exclude-standard] [-z] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-u|--unmerged] [-s|--stage] [--exclude-standard] [-z] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -2913,6 +3030,18 @@
         },
         {
           "spellings": [
+            "-u",
+            "--unmerged"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git ls-files-option-u-unmerged",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
             "-s",
             "--stage"
           ],
@@ -2946,7 +3075,7 @@
           "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-s|--stage] [--exclude-standard] [-z] [--] [PATH ...]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] ls-files [-c|--cached] [-m|--modified] [-o|--others] [-d|--deleted] [-u|--unmerged] [-s|--stage] [--exclude-standard] [-z] [--] [PATH ...]",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -3021,6 +3150,7 @@
         "git ls-files-option-m-modified",
         "git ls-files-option-o-others",
         "git ls-files-option-d-deleted",
+        "git ls-files-option-u-unmerged",
         "git ls-files-option-s-stage",
         "git ls-files-option-excludestandard",
         "git ls-files-option-z"
@@ -6943,7 +7073,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] restore [--staged] [--worktree] [--source REF] [--] PATH ...",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] restore [--staged] [--worktree] [--source REF] [--ours|--theirs] [--] PATH ...",
       "forms": [
         {
           "spellings": [
@@ -7019,9 +7149,31 @@
           "sample_values": [
             "HEAD"
           ]
+        },
+        {
+          "spellings": [
+            "--ours"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git restore-option-ours",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--theirs"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git restore-option-theirs",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [--staged] [--worktree] [--source REF] [--] PATH ...",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [--staged] [--worktree] [--source REF] [--ours|--theirs] [--] PATH ...",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -7098,6 +7250,8 @@
         "git restore-option-staged",
         "git restore-option-worktree",
         "git restore-option-source",
+        "git restore-option-ours",
+        "git restore-option-theirs",
         "git restore-option-nopager-global"
       ]
     },
@@ -7106,7 +7260,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] checkout [-q] [-b BRANCH | --detach] [REF] [--] [PATH ...]",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] checkout [-q] [-b BRANCH | --detach | --ours | --theirs] [REF] [--] [PATH ...]",
       "forms": [
         {
           "spellings": [
@@ -7180,9 +7334,31 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--ours"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git checkout-option-ours",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--theirs"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git checkout-option-theirs",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-b BRANCH] [REF] [--] [PATH ...]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [-b BRANCH | --detach | --ours | --theirs] [REF] [--] [PATH ...]",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -7259,6 +7435,8 @@
         "git checkout-option-b",
         "git checkout-option-detach",
         "git checkout-option-q-quiet",
+        "git checkout-option-ours",
+        "git checkout-option-theirs",
         "git checkout-option-nopager-global"
       ]
     },
@@ -7430,7 +7608,7 @@
       "aliases": [],
       "family": "git",
       "owner": "git",
-      "argv": "git [-C DIR] [-c KEY=VALUE ...] merge [--ff|--no-ff|--ff-only] [--no-commit] [-m MESSAGE] [REF] | merge (--continue|--abort)",
+      "argv": "git [-C DIR] [-c KEY=VALUE ...] merge [--ff|--no-ff|--ff-only] [--no-commit] [--autostash|--no-autostash] [-m MESSAGE] [REF] | merge (--continue|--abort)",
       "forms": [
         {
           "spellings": [
@@ -7571,9 +7749,31 @@
           "scope": "subcommand",
           "consumption": "fixed",
           "sample_values": []
+        },
+        {
+          "spellings": [
+            "--autostash"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git merge-option-autostash",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--no-autostash"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "git merge-option-noautostash",
+          "scope": "subcommand",
+          "consumption": "fixed",
+          "sample_values": []
         }
       ],
-      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [--ff-only|--abort] [REF]",
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. git [-C DIR] [-c KEY=VALUE ...] [--ff|--no-ff|--ff-only] [--no-commit] [--autostash|--no-autostash] [-m MESSAGE] [REF] | (--continue|--abort)",
       "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
       "statuses": {
         "0": "complete result",
@@ -7656,6 +7856,8 @@
         "git merge-option-m-message",
         "git merge-option-noedit",
         "git merge-option-q-quiet",
+        "git merge-option-autostash",
+        "git merge-option-noautostash",
         "git merge-option-nopager-global"
       ]
     },

@@ -99,7 +99,13 @@ func TestLanguageV1PreservesDialectAndPublicationChoices(t *testing.T) {
 }
 
 func TestLanguageCatalogDecoderRejectsUnknownAndFutureShapes(t *testing.T) {
-	for _, data := range []string{`{"version":2,"language":{"version":2}}`, `{"version":1,"typo":true}`, `{} {}`} {
+	for _, data := range []string{
+		`{"version":1,"language":{"version":1}}`,
+		`{"version":3,"language":{"version":3}}`,
+		`{"version":2,"language":{"version":1}}`,
+		`{"version":2,"typo":true}`,
+		`{} {}`,
+	} {
 		if _, err := toolcontract.DecodeLanguageCatalog([]byte(data)); err == nil {
 			t.Fatalf("admitted unknown shape %s", data)
 		}

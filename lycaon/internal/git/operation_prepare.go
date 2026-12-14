@@ -103,6 +103,12 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	r := p.request
 	if r.Kind == "merge" {
 		continuing := r.Action == "continue" || r.Action == "abort"
+		if state.MergeHead == "" && state.MergeAutostashPresent {
+			if state.MergeAutostash != "" && isStashCommit(ctx, repo.Root, state.MergeAutostash) {
+				return operationObjectRefusal("merge_autostash_in_progress", state.MergeAutostash)
+			}
+			return operationRefusal("merge_autostash_invalid")
+		}
 		if continuing && state.MergeHead == "" {
 			return operationRefusal("no_merge_in_progress")
 		}
@@ -111,7 +117,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]
-	if len(state.Conflicts) > 0 && !(r.Kind == "merge" && (r.Action == "continue" || r.Action == "abort")) && !(sequenceKind && r.continuing()) && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard") {
+	if len(state.Conflicts) > 0 && !(r.Kind == "merge" && (r.Action == "continue" || r.Action == "abort")) && !(sequenceKind && r.continuing()) && !r.indexOnly() && !r.resolvesConflictSide() && !(r.Kind == "reset" && r.Mode == "hard") {
 		return operationRefusal("unresolved_conflicts", state.Conflicts...)
 	}
 	inProgress, err := sequenceInProgress(repo)
@@ -124,7 +130,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		if inProgress != r.Kind {
 			return operationRefusal("no_" + strings.ReplaceAll(r.Kind, "-", "_") + "_in_progress")
 		}
-	case inProgress != "" && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard"):
+	case inProgress != "" && !r.indexOnly() && !r.resolvesConflictSide() && !(r.Kind == "reset" && r.Mode == "hard"):
 		return operationRefusal("operation_in_progress", inProgress)
 	}
 	return nil
@@ -210,6 +216,12 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 				return err
 			}
 		}
+	} else if p.result.Before.Head != "" {
+		if err := writeScratchRef(scratch, "HEAD", p.result.Before.Head); err != nil {
+			if _, err := restoreGit(ctx, scratch, p.opts, "update-ref", "--no-deref", "HEAD", p.result.Before.Head); err != nil {
+				return err
+			}
+		}
 	}
 	for ref, oid := range p.refs {
 		if strings.HasPrefix(ref, "refs/heads/") && oid != "" {
@@ -224,16 +236,20 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 		return err
 	}
 	if _, sequence := sequenceKinds[p.request.Kind]; sequence && p.request.continuing() {
-		if err := p.copySequenceState(repo, scratch); err != nil {
+		if err := p.copySequenceState(ctx, repo, scratch); err != nil {
 			return err
 		}
 	}
-	// Preserve merge control state only for the named continuation, abort, or staging.
-	if (p.request.Kind == "merge" && (p.request.Action == "continue" || p.request.Action == "abort")) || p.request.indexOnly() {
+	// Preserve merge control state only for the named continuation, abort, staging, or conflict-side selection.
+	if (p.request.Kind == "merge" && (p.request.Action == "continue" || p.request.Action == "abort")) || p.request.indexOnly() || p.request.resolvesConflictSide() {
 		for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE"} {
 			if err := p.copyFile(filepath.Join(repo.GitDir, name), filepath.Join(scratch, ".git", name)); err != nil {
 				return err
 			}
+		}
+	} else if p.result.Before.MergeAutostashPresent {
+		if err := p.copyFile(filepath.Join(repo.GitDir, "MERGE_AUTOSTASH"), filepath.Join(scratch, ".git", "MERGE_AUTOSTASH")); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -283,7 +299,7 @@ func (p *preparedOperation) copyLocalChanges(ctx context.Context, repo gitrepo.R
 		recordOperationVisits(ctx, len(tracked))
 		dirty = append(dirty, tracked...)
 	}
-	dirty = uniquePaths(append(dirty, staged...))
+	dirty = uniquePaths(append(append(dirty, staged...), p.result.Before.Conflicts...))
 	for _, path := range dirty {
 		if err := assertOperationParents(repo.Root, path); err != nil {
 			return nil, err
@@ -333,7 +349,7 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	p.result.Diagnostics = string(out)
 	p.result.After = p.result.Before // A failed rehearsal has no live effect.
 	p.result.AfterObserved = true
-	p.result.Status = operationStatus(before, after, code, runErr)
+	p.result.Status = operationStatus(p.request, before, after, code, runErr, false)
 	if runErr != nil {
 		return runErr
 	}
@@ -347,6 +363,13 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 	if !p.request.indexOnly() {
 		// Conflicting operations are reviewed too: conflict markers are file effects.
 		candidates := append([]string{}, dirty...)
+		if p.request.resolvesConflictSide() {
+			for _, path := range p.request.Paths {
+				if filepath.Clean(path) != "." {
+					candidates = append(candidates, path)
+				}
+			}
+		}
 		if !p.result.Before.Dirty && len(dirty) == 0 && !after.Dirty {
 			candidates = append(candidates, diffOperationIndexPaths(indexBefore, indexAfter)...)
 		} else {
@@ -374,6 +397,9 @@ func (p *preparedOperation) rehearseResult(ctx context.Context, repo gitrepo.Rep
 		return err
 	}
 	p.result.Paths = uniquePaths(p.result.Paths)
+	if p.result.Status == "no_op" && len(p.files) > 0 {
+		p.result.Status = "completed"
+	}
 	if !hasOperationAttributes(repo, scratch, p.result.Paths, indexBefore, indexAfter) {
 		return nil
 	}
@@ -463,7 +489,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	if err != nil {
 		return err
 	}
-	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead {
+	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead || state.MergeAutostash != p.result.Before.MergeAutostash || state.MergeAutostashPresent != p.result.Before.MergeAutostashPresent {
 		return operationRefusal("repository_changed_during_review")
 	}
 	raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)

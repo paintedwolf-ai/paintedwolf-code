@@ -1037,14 +1037,12 @@ func runOARTwoTurnFuzzCheck(
 		reject := &toolrejection.ToolReject{Code: code, Data: data, ArgumentValidation: slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")}
 		if code == "HTTP_REQUEST_FAILED" {
 			delete(data, "redirect_secret_references")
-			switch {
-			case slices.Contains(auth.Offered, "python") && (role == "worker" || !oarproducers.NativeHTTPAvailable(auth)):
-				invoked = "python"
-				reject = pyhttpfixture.WorkerHTTPFailure()
-			case oarproducers.NativeHTTPAvailable(auth):
-				invoked = "command"
-			default:
+			if !oarproducers.NativeHTTPAvailable(auth) {
 				return oarFuzzTurnResult{outcome: "omitted"}, "", nil
+			}
+			invoked = "command"
+			if role == "worker" && oarproducers.GuestHTTPAvailable(auth) {
+				reject = pyhttpfixture.WorkerHTTPFailure()
 			}
 		}
 		stepObs.Clear()

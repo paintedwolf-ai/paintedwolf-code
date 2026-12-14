@@ -29,6 +29,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"parser_utf8_bom", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_nul_byte", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_invalid_utf8", oarcore.TypeBool, FactTierHost, ""},
+	{"parser_reserved_function_name", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_single_quote", oarcore.TypeBool, FactTierHost, ""},
 
 	{"source_excerpt", oarcore.TypeString, FactTierHost, ""},
@@ -39,6 +40,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"diagnostic_top_level", oarcore.TypeBool, FactTierHost, ""},
 	{"parser_message", oarcore.TypeString, FactTierHost, ""},
 	{"parser_expected", oarcore.TypeString, FactTierHost, ""},
+	{"parser_found", oarcore.TypeString, FactTierHost, ""},
 
 	{"resource_unit", oarcore.TypeString, FactTierHost, ""},
 	{"limit_id", oarcore.TypeString, FactTierHost, ""},
@@ -98,6 +100,12 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"secret_other_references_resolve", oarcore.TypeBool, FactTierHost, ""},
 	{"secret_variable_admitted", oarcore.TypeBool, FactTierHost, ""},
 	{"python_guest", oarcore.TypeBool, FactTierHost, ""},
+	{"python_bundled_unavailable", oarcore.TypeBool, FactTierHost, ""},
+	{"python_path_alternative_available", oarcore.TypeBool, FactTierHost, ""},
+	{"python_external_alternative_available", oarcore.TypeBool, FactTierHost, ""},
+	{"python_prior_effects_completed", oarcore.TypeBool, FactTierHost, ""},
+	{"python_prior_effects_uncertain", oarcore.TypeBool, FactTierHost, ""},
+	{"pending_held_operation_id", oarcore.TypeString, FactTierHost, ""},
 	{"python_invalid_prepared_url", oarcore.TypeBool, FactTierHost, ""},
 	{"python_http_request", oarcore.TypeBool, FactTierHost, ""},
 	{"secret_request_body", oarcore.TypeBool, FactTierHost, ""},
@@ -119,6 +127,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"secret_variable_holder", oarcore.TypeString, FactTierHost, ""},
 
 	{"direct_ip_held_unsupported", oarcore.TypeBool, FactTierHost, ""},
+	{"input_shape_reason", oarcore.TypeString, FactTierHost, ""},
+	{"socket_reference_in_path", oarcore.TypeBool, FactTierHost, ""},
 	{"can_command", oarcore.TypeBool, FactTierHost, ""},
 	{"scan_baseline_missing", oarcore.TypeBool, FactTierHost, ""},
 	{"scan_old_status", oarcore.TypeString, FactTierHost, ""},
@@ -183,6 +193,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"fetch_budget_used", oarcore.TypeInt, FactTierHost, ""},
 	{"fetch_budget_retry_after_seconds", oarcore.TypeInt, FactTierHost, ""},
 	{"git_addressed_session_required", oarcore.TypeBool, FactTierHost, ""},
+	{"git_autostash_invalid", oarcore.TypeBool, FactTierHost, ""},
+	{"git_autostash_oid", oarcore.TypeString, FactTierHost, ""},
 	{"git_changed_path_count", oarcore.TypeInt, FactTierHost, ""},
 
 	{"chmod_allowed_modes", oarcore.TypeListString, FactTierHost, ""},

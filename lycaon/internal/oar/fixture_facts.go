@@ -72,7 +72,6 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setBool("has_matching_ledger_job", &gc.Grounding.HasMatchingLedgerJob)
 	setBool("stub_valid", &gc.Session.StubValid)
 	setBool("tool_is_state", &gc.Invocation.ToolIsState)
-	setBool("tool_is_python", &gc.Invocation.ToolIsPython)
 	setBool("tool_is_program", &gc.Invocation.ToolIsProgram)
 	setBool("tool_is_task", &gc.Invocation.ToolIsTask)
 	setBool("tool_payload_chunkable", &gc.Invocation.ToolPayloadChunkable)
@@ -120,16 +119,74 @@ func factsToContext(facts map[string]any) *GuardContext {
 		gc.Anchor = v
 	}
 	gc.DeriveToolClassFacts()
+	decl := InstalledEngineDeclaration()
+	reservedReview := reservedReviewFactNames(decl)
+	attachFixtureReviewObservation(gc, decl, facts)
 	gc.Published = make(map[string]any, len(facts))
 	for k, v := range facts {
-		gc.Published[k] = v
+		published := k
 		if !strings.HasPrefix(k, oarcopy.HostFactNamespace+".") {
 			if bareFactTiers[k] == FactTierHost {
-				gc.Published[publishedName(k, FactTierHost)] = v
+				published = publishedName(k, FactTierHost)
 			}
+		}
+		if reservedReview[k] || reservedReview[published] {
+			continue
+		}
+		gc.Published[k] = v
+		if published != k {
+			gc.Published[published] = v
 		}
 	}
 	return gc
+}
+
+// attachFixtureReviewObservation routes migrated review_detail fixture inputs through
+// the typed ReviewObservation carrier so scenario/conformance fixtures undergo the
+// same anchor-applicability and type validation as production occurrences.
+func attachFixtureReviewObservation(gc *GuardContext, decl *EngineDeclaration, facts map[string]any) {
+	if gc == nil || decl == nil || len(facts) == 0 {
+		return
+	}
+	values := make(map[string]any)
+	for _, f := range decl.HostFacts {
+		if strings.TrimSpace(f.ReviewDetail) == "" {
+			continue
+		}
+		raw, ok := facts[f.Name]
+		if !ok {
+			raw, ok = facts[BareFactName(f.Name)]
+		}
+		if !ok {
+			continue
+		}
+		values[f.Name] = decodeFixtureReviewValue(f.Type, raw)
+	}
+	if len(values) > 0 {
+		gc.ReviewObservation = newFixtureReviewObservation(values)
+	}
+}
+
+func decodeFixtureReviewValue(oarType string, raw any) any {
+	switch oarType {
+	case "int":
+		if f, ok := raw.(float64); ok && f == float64(int64(f)) {
+			return int64(f)
+		}
+	case "list<string>":
+		if list, ok := raw.([]any); ok {
+			out := make([]string, 0, len(list))
+			for _, item := range list {
+				s, isStr := item.(string)
+				if !isStr {
+					return raw
+				}
+				out = append(out, s)
+			}
+			return out
+		}
+	}
+	return raw
 }
 
 // fixtureFactBindings exposes published host facts to field-backed observations.

@@ -23,6 +23,7 @@ const (
 	wasiErrnoFault    uint32 = 21
 	wasiErrnoInval    uint32 = 28
 	wasiErrnoIO       uint32 = 29
+	wasiErrnoPipe     uint32 = 64
 	wasiErrnoIsdir    uint32 = 31
 	wasiErrnoNoent    uint32 = 44
 	wasiErrnoNosys    uint32 = 52

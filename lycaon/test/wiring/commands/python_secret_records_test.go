@@ -38,10 +38,6 @@ func pythonRecordSession(t *testing.T) (*secretSinkRun, string) {
 	return run, put.Metadata.Reference
 }
 
-func recordScript(code string) wiring.CitableStep {
-	return wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}}
-}
-
 func runRecordSteps(t *testing.T, run *secretSinkRun, steps ...wiring.CitableStep) []*wire.ToolResult {
 	t.Helper()
 	run.script.Steps = steps
@@ -111,7 +107,7 @@ func TestPythonRequestEvidenceContainsOnlyOriginAndPath(t *testing.T) {
 	}
 	request := fmt.Sprintf("import os, requests\nr=requests.get(%q,headers={'X-Api-Key':%q})\nprint(r.status_code)", server.URL+"/path?token=query-marker-789", ref)
 	closed := fmt.Sprintf("import requests\ntry:\n    requests.get(%q)\nexcept requests.RequestException as e:\n    print(str(e))", closedURL+"/path?token=query-marker-789")
-	results := runRecordSteps(t, run, recordScript(request), recordScript(closed), recordScript(fmt.Sprintf("literal=%q\nprint('done')", sinkSentinel)))
+	results := runRecordSteps(t, run, pythonFile(t, run, request), pythonCall(closed), pythonCall(fmt.Sprintf("literal=%q\nprint('done')", sinkSentinel)))
 	if !received.Load() {
 		t.Fatal("receiver missed authorized request")
 	}
@@ -126,8 +122,8 @@ func TestPythonRequestEvidenceContainsOnlyOriginAndPath(t *testing.T) {
 	testutil.FailErr(t, "decode stored arguments", json.Unmarshal([]byte(raw), &calls))
 	found := false
 	for _, c := range calls {
-		code, _ := c.Args["code"].(string)
-		if c.Name == "python" && strings.Contains(code, "literal=") && strings.Contains(code, "print('done')") {
+		code, _ := c.Args["command"].(string)
+		if c.Name == "command" && strings.Contains(code, "literal=") && strings.Contains(code, "print(") && strings.Contains(code, "done") {
 			found = true
 		}
 	}

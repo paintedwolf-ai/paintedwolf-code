@@ -55,7 +55,7 @@ type RuntimeConfig struct {
 	Rerank decide.Reranker
 	// PrivateGit is the manager worker Git tools run their prepared views through.
 	PrivateGit *privategit.Manager
-	// PortablePython optionally wires a compiled Portable Python service into the direct `python` tool.
+	// PortablePython optionally wires a compiled Portable Python service into command programs.
 	PortablePython *portablepython.Service
 }
 
@@ -146,15 +146,15 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	executor := toolexecution.NewExecutor(policy, registry, toolprofiles.DefaultToolProfileID)
 
 	executor.Metadata.SetPythonAvailability(runtime.Commands.PortablePythonAvailable)
+	executor.Metadata.SetPythonInventory(runtime.Commands.PortablePythonInventory)
 	runtime.Executor = executor
 	runtime.Authority.reviews = executor.Approvals
 	runtime.Authority.paths = executor.Boundary
 	runtime.Authority.capabilities = executor.Capabilities
 	runtime.Authority.metadata = executor.Metadata
 	runtime.Authority.rejections = executor.Rejections
-	runtime.Commands.setProgramExecutor(executor)
-	runtime.Commands.reviews = executor.Approvals
 	runtime.Commands.paths = executor.Boundary
+	runtime.Commands.setProgramExecutor(executor)
 	runtime.Web.policy = profilePolicy
 
 	runtime.Authority.approvalGate = approvalGate

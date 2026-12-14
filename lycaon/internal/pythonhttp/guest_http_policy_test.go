@@ -78,7 +78,8 @@ func TestGuestHTTPChildEgressLifetimeAndProfile(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "public") }))
 	defer server.Close()
 	authority := pyhttpfixture.Authority(t, server)
-	authority.Deps.Boundary = sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"python": true}}})
+	authority.Tool.Invocation.EntryTool = "command"
+	authority.Deps.Boundary = sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: toolprofiles.DefaultToolProfileID, Tools: map[string]bool{"command": true}}})
 	commands := make(chan confine.EgressCommand, 2)
 	authority.ReviewLoopback = func(ctx context.Context, tc tools.ToolContext, _ map[string]any, _ uint16) (tools.ToolContext, error) {
 		if tc.Invocation.Contract.SecretReferenceSurface != toolcontract.SecretSurfaceHTTPRequest {
@@ -102,7 +103,7 @@ func TestGuestHTTPChildEgressLifetimeAndProfile(t *testing.T) {
 	}
 	first, second := open(), open()
 	a, b := <-commands, <-commands
-	if a.ActionID != "execution" || b.ActionID != a.ActionID || first == second || a.ToolCallID != b.ToolCallID || a.ToolCallID != authority.Tool.Identity.ToolCallID || a.CommandLine != "Python HTTP GET" {
+	if a.ToolName != "command" || b.ToolName != a.ToolName || a.ActionID != "execution" || b.ActionID != a.ActionID || first == second || a.ToolCallID != b.ToolCallID || a.ToolCallID != authority.Tool.Identity.ToolCallID || a.CommandLine != "Python HTTP GET" {
 		t.Fatal("stream handles must differ while sharing the invoking action")
 	}
 	adapter.CloseStream(second)

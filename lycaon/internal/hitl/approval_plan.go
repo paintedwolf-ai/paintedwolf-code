@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -194,6 +194,10 @@ type ApprovedWriteRootCreation struct {
 // ApprovedCreationsForSubject binds each missing Create entry of s (shallowest
 // first) to the reviewed parent identity of the shallowest missing ancestor (D7).
 func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreation, error) {
+	return approvedCreationsForSubject(s, fseffect.InspectApprovedCreationParent)
+}
+
+func approvedCreationsForSubject(s pathgrant.Subject, inspectParent func(string) (string, error)) ([]ApprovedWriteRootCreation, error) {
 	if len(s.Create) == 0 {
 		return nil, nil
 	}
@@ -206,9 +210,16 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
 	}
-	parentID, err := fspath.EntryIdentity(parent)
+	parentID, err := inspectParent(parent)
 	if err != nil {
 		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
+	}
+	return approvedCreationsFromParentID(s, parentID), nil
+}
+
+func approvedCreationsFromParentID(s pathgrant.Subject, parentID string) []ApprovedWriteRootCreation {
+	if len(s.Create) == 0 {
+		return nil
 	}
 	out := make([]ApprovedWriteRootCreation, 0, len(s.Create))
 	for i, entry := range s.Create {
@@ -221,7 +232,7 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out
 }
 
 // ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.
@@ -236,8 +247,10 @@ type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
 	Grant *ApprovalGrant     `json:"grant,omitempty"`
 	// ChatSessionID is the chat that chat-lifetime authority belongs to.
-	ChatSessionID     string                      `json:"chat_session_id,omitempty"`
-	CreateDirectories []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
+	ChatSessionID              string                      `json:"chat_session_id,omitempty"`
+	CreateDirectories          []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
+	CheckedPathIdentities      map[string]string           `json:"checked_path_identities,omitempty,omitzero"`
+	RequireCheckedPathIdentity bool                        `json:"require_checked_path_identity,omitempty,omitzero"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.
@@ -293,6 +306,7 @@ type ApprovalPlan struct {
 	Reasons             []api.ApprovalGate    `json:"reasons"`
 	Options             []ApprovalOption      `json:"options"`
 	PathSubjects        []ApprovalPathSubject `json:"path_subjects,omitempty"`
+	AfterRefusal        bool                  `json:"after_refusal,omitempty"`
 	RecommendedOptionID string                `json:"recommended_option_id"`
 	// Held names person-held values an approving option would send; while
 	// their chat is locked, each such answer needs the person's verified
@@ -320,6 +334,20 @@ func NewApprovalPlanWithPathSubjects(
 	pathSubjects []ApprovalPathSubject,
 	face FaceContext,
 ) (*ApprovalPlan, error) {
+	return newApprovalPlanWithPathSubjects(action, stage, subject, presentation, reasons, options, pathSubjects, face, false)
+}
+
+func newApprovalPlanWithPathSubjects(
+	action ProposedAction,
+	stage ApprovalStage,
+	subject ApprovalSubject,
+	presentation ApprovalPresentation,
+	reasons []api.ApprovalGate,
+	options []ApprovalOption,
+	pathSubjects []ApprovalPathSubject,
+	face FaceContext,
+	afterRefusal bool,
+) (*ApprovalPlan, error) {
 	digest := GrantKey(action)
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
@@ -338,6 +366,7 @@ func NewApprovalPlanWithPathSubjects(
 		Reasons:             compactReasons,
 		Options:             sorted,
 		PathSubjects:        cloneApprovalPathSubjects(pathSubjects),
+		AfterRefusal:        afterRefusal,
 		RecommendedOptionID: faceID,
 	}
 	id, err := candidate.canonicalID()
@@ -541,7 +570,7 @@ func approvalPlanFromMap(raw map[string]any) (*ApprovalPlan, error) {
 	if err := json.Unmarshal(encoded, &plan); err != nil {
 		return nil, err
 	}
-	if err := plan.Validate(); err != nil {
+	if err := plan.validateStored(); err != nil {
 		return nil, err
 	}
 	return &plan, nil

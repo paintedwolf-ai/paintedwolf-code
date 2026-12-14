@@ -11,7 +11,9 @@ import (
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestAgentCommandLaunchInjectsPackageCacheEnv(t *testing.T) {
@@ -109,4 +111,115 @@ func TestBindAgentLaunchSettlesOutcomeFacts(t *testing.T) {
 			PolicyReason: "egress_rule_deny",
 		},
 	})
+}
+
+func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
+	baseDir := t.TempDir()
+	realPy := filepath.Join(baseDir, "base-python3")
+	if err := os.WriteFile(realPy, []byte("#!/bin/sh\necho base\n"), 0o755); err != nil {
+		t.Fatalf("write base python: %v", err)
+	}
+	venvRoot := filepath.Join(baseDir, "proj", ".venv")
+	venvBin := filepath.Join(venvRoot, "bin")
+	if err := os.MkdirAll(venvBin, 0o755); err != nil {
+		t.Fatalf("mkdir venv bin: %v", err)
+	}
+	venvPy := filepath.Join(venvBin, "python3")
+	if err := os.Symlink(realPy, venvPy); err != nil {
+		t.Fatalf("symlink venv python3: %v", err)
+	}
+
+	// Dormant sibling venv (VIRTUAL_ENV unset) is not captured.
+	if got := captureActivePythonVenv(func(string) (string, bool) { return "", false }, tools.ToolContext{}); got != nil {
+		t.Fatalf("dormant venv should not be captured, got %+v", got)
+	}
+
+	// Distinct worker scope: VIRTUAL_ENV inside main checkout must not leak into an isolated worker branch.
+	workerTC := tools.ToolContext{
+		Source: tools.InvocationSource{
+			WorkerBranchRoot: filepath.Join(baseDir, "worker-branch"),
+			Roots:            []projectroot.RootRef{{ID: "main", Path: filepath.Join(baseDir, "proj")}},
+		},
+	}
+	if got := captureActivePythonVenv(func(k string) (string, bool) {
+		if k == "VIRTUAL_ENV" {
+			return venvRoot, true
+		}
+		return "", false
+	}, workerTC); got != nil {
+		t.Fatalf("main checkout venv must not leak into distinct worker scope, got %+v", got)
+	}
+
+	// Positive capture + pre-symlink bin match.
+	active := captureActivePythonVenv(func(k string) (string, bool) {
+		if k == "VIRTUAL_ENV" {
+			return venvRoot, true
+		}
+		return "", false
+	}, tools.ToolContext{})
+	if active == nil {
+		t.Fatal("expected active venv capture")
+	}
+
+	projDir := filepath.Join(baseDir, "proj")
+	var tc tools.ToolContext
+	tc.Source.ActiveRootID = "r1"
+	tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Label: "repo", Path: projDir}}
+	paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	if err != nil {
+		t.Fatalf("NewProgramPaths: %v", err)
+	}
+	t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	d := &ProgramDispatcher{
+		run: &programRun{
+			tc:          tc,
+			baseEnv:     []string{"PATH=" + venvBin + string(os.PathListSeparator) + "/usr/bin"},
+			pythonState: pythonRoutingState{runtime: PythonRuntimeAuto, activeVenv: active},
+		},
+		paths: paths,
+	}
+
+	_, _, matched, _ := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
+	if matched == nil {
+		t.Fatal("expected pre-symlink bin match for active venv")
+	}
+	if err := verifyActiveVenvUnchanged(matched, "python3"); err != nil {
+		t.Fatalf("verifyUnchanged before mutation: %v", err)
+	}
+
+	// 1. Replacing the target behind an unchanged symlink must be caught.
+	if err := os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked-payload\n"), 0o755); err != nil {
+		t.Fatalf("overwrite target behind symlink: %v", err)
+	}
+	if err := verifyActiveVenvUnchanged(matched, "python3"); err == nil {
+		t.Fatal("expected verifyUnchanged to catch replacement behind unchanged symlink")
+	}
+
+	// Re-capture after target update, then replace the venv directory at the same path.
+	_, _, matched2, _ := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
+	if matched2 == nil {
+		t.Fatal("expected re-match")
+	}
+	backupDir := filepath.Join(baseDir, "proj", ".venv-old")
+	if err := os.Rename(venvRoot, backupDir); err != nil {
+		t.Fatalf("rename venv: %v", err)
+	}
+	if err := os.MkdirAll(venvBin, 0o755); err != nil {
+		t.Fatalf("recreate venv bin: %v", err)
+	}
+	if err := os.Symlink(realPy, venvPy); err != nil {
+		t.Fatalf("recreate symlink: %v", err)
+	}
+	if err := verifyActiveVenvUnchanged(matched2, "python3"); err == nil {
+		t.Fatal("expected verifyUnchanged to catch venv directory replacement at same path")
+	}
+
+	// Session scratch classification.
+	scratchDir := t.TempDir()
+	if !isSessionScratchPath(filepath.Join(scratchDir, "helper.py"), scratchDir) {
+		t.Fatal("expected scratch script to classify as session scratch")
+	}
+	if isSessionScratchPath(filepath.Join(projDir, "helper.py"), scratchDir) {
+		t.Fatal("expected workspace script not to classify as session scratch")
+	}
 }

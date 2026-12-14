@@ -18,10 +18,9 @@ func TestPythonRoutingRespectsAskProfileOwnership(t *testing.T) {
 	for _, profile := range []struct {
 		overlay string
 		agent   string
-		python  toolreach.Status
 	}{
-		{"stock", "code-reviewer", toolreach.Callable},
-		{"own-implement-egress-only", "implementer", toolreach.Absent},
+		{"stock", "code-reviewer"},
+		{"own-implement-egress-only", "implementer"},
 	} {
 		for _, posture := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec} {
 			t.Run(profile.overlay+"/"+string(posture), func(t *testing.T) {
@@ -39,8 +38,8 @@ func TestPythonRoutingRespectsAskProfileOwnership(t *testing.T) {
 				auth, err := hoststate.FreezeWorkerAuthority(t.Context(), state)
 				contractcheck.FailErr(t, "project Ask worker authority", err)
 				command, python := auth.Reach.Status("command"), auth.Reach.Status("python")
-				if command != toolreach.Callable || python != profile.python {
-					t.Fatalf("%s: command=%v, python=%v, want callable command and python=%v", state.ID, command, python, profile.python)
+				if command != toolreach.Callable || python != toolreach.Absent {
+					t.Fatalf("%s: command=%v, python=%v, want callable command without standalone Python", state.ID, command, python)
 				}
 			})
 		}

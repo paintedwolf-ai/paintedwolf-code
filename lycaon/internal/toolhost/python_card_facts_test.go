@@ -1,7 +1,6 @@
 package toolhost
 
 import (
-	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -9,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -124,12 +124,12 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 
 	t.Run("refused before Python ran states no card facts", func(t *testing.T) {
 		t.Parallel()
-		runner := &portablePythonRunner{}
+		runner := &PortablePythonRunner{}
 		out := &tools.ToolInvocationOut{}
 		var tc tools.ToolContext
 		tc.Effects.Out = out
-		if _, err := runner.Run(context.Background(), map[string]any{"code": ""}, tc); err == nil {
-			t.Fatal("expected error for invalid args")
+		if _, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{ToolCtx: tc, Mode: pythonruntime.ModeCode, Code: "print(1)"}); err == nil {
+			t.Fatal("expected refusal without the service")
 		}
 		if len(out.CardFacts) != 0 {
 			t.Fatalf("refusal before Python ran stated card facts: %+v", out.CardFacts)

@@ -3,7 +3,6 @@
 package pythonruntime
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -230,17 +229,18 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	if r.useTrustedBootstrap {
 		cwd := normalizeGuestCWD(r.workspaceMount, inv.CWD)
 		argv, err = BuildBootstrapArgv(BootstrapConfig{
-			Mode:           inv.Mode,
-			Code:           inv.Code,
-			Script:         inv.Script,
-			Module:         inv.Module,
-			CLI:            inv.CLI,
-			ConsoleEntry:   inv.ConsoleEntry,
-			CWD:            cwd,
-			Args:           inv.Args,
-			PackagesMount:  DefaultGuestPackagesMount,
-			ScratchMount:   DefaultGuestScratchMount,
-			HTTPBridgePath: inv.HTTPBridgePath,
+			Mode:             inv.Mode,
+			Code:             inv.Code,
+			Script:           inv.Script,
+			Module:           inv.Module,
+			CLI:              inv.CLI,
+			ConsoleEntry:     inv.ConsoleEntry,
+			CWD:              cwd,
+			Args:             inv.Args,
+			InterpreterFlags: inv.InterpreterFlags,
+			PackagesMount:    DefaultGuestPackagesMount,
+			ScratchMount:     DefaultGuestScratchMount,
+			HTTPBridgePath:   inv.HTTPBridgePath,
 		})
 	} else {
 		argv, err = BuildArgv(inv)
@@ -257,10 +257,10 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	}
 	defer func() { _ = os.RemoveAll(invScratch) }()
 
-	var stderrCapture bytes.Buffer
-	stderrTarget := io.Writer(&stderrCapture)
+	stderrCapture := newCappedCaptureBuffer(maxGuestStderrCaptureBytes)
+	stderrTarget := io.Writer(stderrCapture)
 	if inv.Stderr != nil {
-		stderrTarget = io.MultiWriter(inv.Stderr, &stderrCapture)
+		stderrTarget = io.MultiWriter(inv.Stderr, stderrCapture)
 	}
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)

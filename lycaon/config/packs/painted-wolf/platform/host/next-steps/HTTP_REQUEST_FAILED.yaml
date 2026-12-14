@@ -1,7 +1,7 @@
 steps:
   - when: "paintedwolf.python_guest"
-    tool: python
-    args: {module: portablepython.help, args: ["requests"]}
+    tool: command
+    args: {command: "python3 -m portablepython.help requests", python_runtime: "bundled"}
     complete: true
     say: "Review the supported requests interface{% if load %} after {{ load }}{% endif %} with {{ call }} before changing the blocked call."
     otherwise: "Report the blocked request and any earlier effects."

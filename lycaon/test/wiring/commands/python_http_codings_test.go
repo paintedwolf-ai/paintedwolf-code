@@ -78,10 +78,10 @@ func TestPythonAndCurlResponseCodings(t *testing.T) {
 			default:
 				code += fmt.Sprintf("r=requests.get(url); assert r.headers['Content-Encoding']==%q and r.text=='decoded'\nassert requests.get(url,stream=True).raw.read()==b'decoded'", coding)
 			}
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s " + flags + " " + server.URL}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(code), {Command: "curl -s " + flags + " " + server.URL}}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			promptAnsweringCards(t, session, "read response via Python and command")
-			res := lastPythonResponse(t, run)
+			_, res := lastPythonStage(t, run)
 			curl := session.outcome(t, "call-c")
 			if !res.CleanCompletion || res.ExitCode != 0 || hits.Load() != wantHits {
 				t.Fatalf("python exit=%d stop=%v total hits=%d", res.ExitCode, res.Stop, hits.Load())

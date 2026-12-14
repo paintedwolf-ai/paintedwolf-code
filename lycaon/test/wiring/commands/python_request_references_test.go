@@ -99,8 +99,8 @@ func TestPythonManagedRequestPlacements(t *testing.T) {
 	}))
 	defer server.Close()
 	grantPythonReceiver(t, run, server)
-	const script = `import requests, sys, base64
-url, token = sys.argv[1:]
+	const script = `import requests, json, base64
+url, token = json.load(open("inputs.json"))
 assert len(token)==59
 from requests.auth import HTTPBasicAuth
 for auth in [("admin", token), HTTPBasicAuth("admin", token)]:
@@ -125,10 +125,10 @@ for stream in [False, True]:
     r=requests.get(url+"/echo",headers={"X-Api-Key":token},stream=stream)
     assert r.headers["X-Echo"]==token
     assert b"".join(r.iter_content(4)).decode()==token
-assert len(sys.argv[2])==59
+assert token==LITERAL
 print("placements-complete")`
 	run.script.Steps = []wiring.CitableStep{
-		{Tool: "python", Args: map[string]any{"code": strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), "args": []any{server.URL, ref}}},
+		pythonWithInputs(t, run, strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), server.URL, ref),
 		{Command: "curl -s -u 'a:b:pw' " + server.URL + "/literal-user"},
 		{Command: "curl -s -u ':" + ref + "' " + server.URL + "/empty-user"},
 		{Command: "curl -s -u '" + ref + ":pw' " + server.URL + "/ref-user"},

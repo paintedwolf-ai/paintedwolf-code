@@ -91,33 +91,38 @@ type ResourceUsage struct {
 
 // Invocation configures one fresh guest execution.
 type Invocation struct {
-	ExecutionID    string
-	Actor          string
-	View           string
-	Surface        string
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	Env            map[string]string
-	Stdin          io.Reader
-	Stdout         io.Writer
-	Stderr         io.Writer
-	Limits         ResourceLimits
-	Workspace      WorkspaceAdapter
-	Observer       OperationObserver
-	StopLatch      *StopLatch
-	ExtraSysMounts map[string]experimentalsys.FS
-	HTTPBridgePath string
+	ExecutionID      string
+	Actor            string
+	View             string
+	Surface          string
+	Mode             ExecutionMode
+	Code             string
+	Script           string
+	Module           string
+	CLI              string
+	ConsoleEntry     string
+	CWD              string
+	Args             []string
+	InterpreterFlags []string
+	Env              map[string]string
+	Stdin            io.Reader
+	Stdout           io.Writer
+	Stderr           io.Writer
+	Limits           ResourceLimits
+	Workspace        WorkspaceAdapter
+	Observer         OperationObserver
+	StopLatch        *StopLatch
+	ExtraSysMounts   map[string]experimentalsys.FS
+	HTTPBridgePath   string
 }
 
 // Validate checks that exactly one execution mode is configured with its
 // required payload.
 func (inv Invocation) Validate() error {
+	if inv.Mode != ModeCode && inv.Code != "" || inv.Mode != ModeScript && inv.Script != "" ||
+		inv.Mode != ModeModule && inv.Module != "" || inv.Mode != ModeCLI && (inv.CLI != "" || inv.ConsoleEntry != "") {
+		return errors.New("invocation payload conflicts with execution mode")
+	}
 	switch inv.Mode {
 	case ModeCode:
 		if inv.Code == "" {

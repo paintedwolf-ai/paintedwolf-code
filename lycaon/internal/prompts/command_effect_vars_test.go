@@ -86,32 +86,79 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 	}
 }
 
-func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
-	for _, writes := range []bool{false, true} {
-		classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
-		if writes {
-			classes = append(classes, toolcontract.CommandMutation)
-		}
-		profile := sandbox.ToolProfile{
-			ID:             "worker",
-			Tools:          map[string]bool{"python": true},
-			CommandEffects: effectSet(t, classes...),
-		}
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
-			ProfileID: profile.ID,
-			Plan:      toolsurface.Compile([]string{"python"}, nil),
-			Offered:   []string{"python"},
-		})
-		testutil.FailErr(t, "freeze Python-only reader", err)
-		facts := reader.Facts()
-		if got := prompts.ToolProfileMutationCapable(profile); got != writes {
-			t.Errorf("profile mutation capability = %t, want %t", got, writes)
-		}
-		for _, name := range []string{"profile_mutation_capable", "profile_has_write_tools"} {
-			if got := facts[name]; got != writes {
-				t.Errorf("%s = %v, want %t", name, got, writes)
+func TestCommandMutationGuidanceMatchesProfileAndReach(t *testing.T) {
+	readOnly := effectSet(t, toolcontract.CommandReadOnly)
+	mutating := effectSet(t, toolcontract.CommandReadOnly, toolcontract.CommandMutation)
+	cases := []struct {
+		name               string
+		profileTools       map[string]bool
+		effects            toolcontract.CommandEffects
+		offered            []string
+		wantProfileMutates bool
+		wantRequestMutates bool
+		wantHasWriteTools  bool
+	}{
+		{
+			name:               "read_only_command",
+			profileTools:       map[string]bool{"command": true},
+			effects:            readOnly,
+			offered:            []string{"command"},
+			wantProfileMutates: false,
+			wantRequestMutates: false,
+			wantHasWriteTools:  false,
+		},
+		{
+			name:               "mutation_enabled_command",
+			profileTools:       map[string]bool{"command": true},
+			effects:            mutating,
+			offered:            []string{"command"},
+			wantProfileMutates: true,
+			wantRequestMutates: true,
+			wantHasWriteTools:  true,
+		},
+		{
+			name:               "withheld_command",
+			profileTools:       map[string]bool{"command": true, "read": true},
+			effects:            mutating,
+			offered:            []string{"read"},
+			wantProfileMutates: true,
+			wantRequestMutates: false,
+			wantHasWriteTools:  false,
+		},
+		{
+			name:               "retired_standalone_python_grants_no_mutation_authority",
+			profileTools:       map[string]bool{"python": true},
+			effects:            mutating,
+			offered:            []string{"python"},
+			wantProfileMutates: false,
+			wantRequestMutates: false,
+			wantHasWriteTools:  false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := sandbox.ToolProfile{
+				ID:             "worker",
+				Tools:          tc.profileTools,
+				CommandEffects: tc.effects,
 			}
-		}
+			reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
+				ProfileID: profile.ID,
+				Plan:      toolsurface.Compile(tc.offered, nil),
+				Offered:   tc.offered,
+			})
+			testutil.FailErr(t, "freeze reader", err)
+			facts := reader.Facts()
+			if got := prompts.ToolProfileMutationCapable(profile); got != tc.wantProfileMutates {
+				t.Errorf("profile mutation capability = %t, want %t", got, tc.wantProfileMutates)
+			}
+			if got := facts["profile_mutation_capable"]; got != tc.wantRequestMutates {
+				t.Errorf("profile_mutation_capable = %v, want %t", got, tc.wantRequestMutates)
+			}
+			if got := facts["profile_has_write_tools"]; got != tc.wantHasWriteTools {
+				t.Errorf("profile_has_write_tools = %v, want %t", got, tc.wantHasWriteTools)
+			}
+		})
 	}
 }
 
@@ -356,7 +403,7 @@ func TestPythonManagedSecretReaderMatrix(t *testing.T) {
 								"secret":        map[string]any{"type": "object"},
 							}}}
 							if offered {
-								names = append(names, "python")
+								names = append(names, "command")
 							}
 							effects := effectSet(t, toolcontract.CommandMutation, toolcontract.CommandReadOnly)
 							if network {
@@ -397,7 +444,7 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 		t.Run(missing, func(t *testing.T) {
 			names := []string{"recall"}
 			if missing != "offer" {
-				names = append(names, "python")
+				names = append(names, "command")
 			}
 			classes := []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly}
 			if missing != "mutation" {
@@ -427,6 +474,75 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 			testutil.FailErr(t, "render Python request guidance", err)
 			if strings.Contains(unit, `os.environ["NAME"]`) != want || reader.Facts()["python_resolves_secrets"] != want {
 				t.Fatal("Python request capability differs from the available authority")
+			}
+		})
+	}
+}
+
+func TestBundledPythonOfferViewReaderCaptureAndInterleaving(t *testing.T) {
+	effects := effectSet(t, toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec)
+	for _, profileID := range []string{prompts.CoordinatorProfileID, "implement"} {
+		t.Run(profileID, func(t *testing.T) {
+			names := []string{"command"}
+			profile := sandbox.ToolProfile{ID: profileID, Tools: toolSetMap(names), CommandEffects: effects}
+
+			// Interleave two request contexts with distinct image manifests.
+			rA, err := prompts.NewReader(prompts.HostFacts{
+				Profiles: []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-a",
+					PublicImports: []string{"fpdf", "google.protobuf", "pypdf"},
+				},
+				RootCount: 1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader A", err)
+
+			rB, err := prompts.NewReader(prompts.HostFacts{
+				Profiles: []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-b",
+					PublicImports: []string{"openpyxl", "yaml"},
+				},
+				RootCount: 1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader B", err)
+
+			rEmpty, err := prompts.NewReader(prompts.HostFacts{
+				Profiles: []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-empty",
+					PublicImports: []string{},
+				},
+				RootCount: 1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader empty", err)
+
+			rUnavailable, err := prompts.NewReader(prompts.HostFacts{
+				Profiles:       []sandbox.ToolProfile{profile},
+				PythonServices: toolcontract.PythonServices{Runtime: false},
+				RootCount:      1,
+			}, prompts.TurnProjection{ProfileID: profileID, Offered: names, Plan: toolsurface.Compile(names, nil)})
+			testutil.FailErr(t, "new reader unavailable", err)
+
+			offerA := rA.CommandPythonOffer()
+			offerB := rB.CommandPythonOffer()
+			offerEmpty := rEmpty.CommandPythonOffer()
+			offerUnavail := rUnavailable.CommandPythonOffer()
+
+			if !offerA.BundledAvailable || strings.Join(offerA.PublicImports, ",") != "fpdf,google.protobuf,pypdf" {
+				t.Fatalf("offerA = %+v", offerA)
+			}
+			if !offerB.BundledAvailable || strings.Join(offerB.PublicImports, ",") != "openpyxl,yaml" {
+				t.Fatalf("offerB = %+v", offerB)
+			}
+			if !offerEmpty.BundledAvailable || offerEmpty.PublicImports == nil || len(offerEmpty.PublicImports) != 0 {
+				t.Fatalf("offerEmpty must be available empty slice, got %+v", offerEmpty)
+			}
+			if offerUnavail.BundledAvailable || offerUnavail.PublicImports != nil {
+				t.Fatalf("offerUnavail must be absent (nil), got %+v", offerUnavail)
 			}
 		})
 	}

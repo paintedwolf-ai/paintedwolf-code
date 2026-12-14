@@ -478,6 +478,12 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["any_of_tools"]))
 		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["authoring_reference"]))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["paintedwolf.requires_bundled_python"]))
+		h.Write([]byte{0})
 		h.Write([]byte(sk.Body))
 		memoKey = string(h.Sum(nil))
 		if cached, ok := skillOfferedForReaderCache.Load(memoKey); ok {
@@ -511,6 +517,15 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	// before rendering, so an unoffered skill never renders for this reader.
 	if strings.TrimSpace(sk.Metadata["host_resources"]) != "" {
 		if hostResTools, _ := vars["runner_host_resources_tools"].([]string); len(hostResTools) == 0 {
+			if memoKey != "" {
+				skillOfferedForReaderCache.Store(memoKey, false)
+			}
+			return false
+		}
+	}
+	if sk.RequiresBundledPython() {
+		avail, _ := vars["bundled_python_available"].(bool)
+		if !avail || !toolschema.SchemaAcceptsEnumValue(reader.ProjectedSchema(toolreach.ProgramTool), "python_runtime", "bundled") {
 			if memoKey != "" {
 				skillOfferedForReaderCache.Store(memoKey, false)
 			}

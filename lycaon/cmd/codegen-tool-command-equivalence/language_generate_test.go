@@ -34,7 +34,7 @@ func TestLanguageCatalogRejectsIncompleteContracts(t *testing.T) {
 		name   string
 		mutate func(*toolcontract.LanguageCatalog)
 	}{
-		{"version", func(c *toolcontract.LanguageCatalog) { c.Language.Version = 2 }},
+		{"version", func(c *toolcontract.LanguageCatalog) { c.Language.Version = 99 }},
 		{"missing command", func(c *toolcontract.LanguageCatalog) { c.Commands = c.Commands[1:] }},
 		{"duplicate command", func(c *toolcontract.LanguageCatalog) { c.Commands = append(c.Commands, c.Commands[0]) }},
 		{"unknown owner", func(c *toolcontract.LanguageCatalog) { c.Tools[0].Owner = "catalog_is_not_an_owner" }},

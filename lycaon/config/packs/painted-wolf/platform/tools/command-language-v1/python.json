@@ -232,6 +232,217 @@
         "markdown-it-option-help",
         "markdown-it-option-version"
       ]
+    },
+    {
+      "name": "python3",
+      "aliases": [
+        "python"
+      ],
+      "family": "python",
+      "owner": "processes",
+      "argv": "python3 [-u|-B|-I|-E|-s|-S|-O|-q] [-V|--version|-h|--help] [-c CODE | -m MODULE | SCRIPT | -] [ARG ...]",
+      "forms": [
+        {
+          "spellings": [
+            "-c"
+          ],
+          "arity": 1,
+          "value_role": "expression",
+          "fixture_id": "python3-option-c",
+          "consumption": "fixed",
+          "sample_values": [
+            "print(1)"
+          ]
+        },
+        {
+          "spellings": [
+            "-m"
+          ],
+          "arity": 1,
+          "value_role": "name",
+          "fixture_id": "python3-option-m",
+          "consumption": "fixed",
+          "sample_values": [
+            "json.tool"
+          ]
+        },
+        {
+          "spellings": [
+            "-u"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-u",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-B"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-B",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-I"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-I",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-E"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-E",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-s"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-s",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-S"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-S",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-O"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-O",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-q"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-q",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-V",
+            "--version"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-version",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-h",
+            "--help"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "python3-option-help",
+          "consumption": "fixed",
+          "sample_values": []
+        }
+      ],
+      "operands": "Inline code (-c), stdin or heredoc (- or omitted), session-scratch script, workspace script, or module (-m). Bare python/python3 use an active venv first; otherwise -c, stdin and session-scratch scripts use bundled Python, and other scripts and -m use PATH.",
+      "encoding": "UTF-8 or raw binary stage streams.",
+      "statuses": {
+        "0": "program exited with status 0",
+        "1": "program raised an unhandled exception or exited 1",
+        "2": "usage or option error"
+      },
+      "effects": [
+        {
+          "mode": "read-only",
+          "requires": [
+            "read"
+          ]
+        },
+        {
+          "mode": "default",
+          "requires": [
+            "read",
+            "write"
+          ]
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "python3 -c 'print(1)'",
+        "stdout": "1\n",
+        "status": 0,
+        "kind": "documented-output-example; portable-python-command-stage",
+        "setup": {}
+      },
+      "notes": "Bare python and python3 dispatch to an active venv first, then bundled Portable Python for -c, stdin, heredocs, and session-scratch scripts, and PATH for workspace scripts and -m modules. python_runtime=bundled|path overrides the frame; external -- python3 overrides one stage.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/command/program_python.go",
+        "tests": [
+          "lycaon/internal/tools/native/command/program_policy_classification_test.go"
+        ],
+        "extension": "Route bare python and python3 command stages across active venv, bundled Portable Python, and PATH.",
+        "evidence_kind": "command stage routing unit, wiring, and qualification tests"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "python3-operands-valid",
+        "python3-rejection",
+        "python3-option-c",
+        "python3-option-m",
+        "python3-option-u",
+        "python3-option-B",
+        "python3-option-I",
+        "python3-option-E",
+        "python3-option-s",
+        "python3-option-S",
+        "python3-option-O",
+        "python3-option-q",
+        "python3-option-version",
+        "python3-option-help"
+      ]
     }
   ]
 }

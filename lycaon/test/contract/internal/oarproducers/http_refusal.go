@@ -17,10 +17,16 @@ func NativeHTTPAvailable(auth hoststate.TurnAuthority) bool {
 	return slices.Contains(auth.Offered, "command") && auth.Reader.Held()[toolcontract.ReachCommandNetworkEgress]
 }
 
+// GuestHTTPAvailable requires the bundled runtime on the same command surface.
+func GuestHTTPAvailable(auth hoststate.TurnAuthority) bool {
+	return NativeHTTPAvailable(auth) && auth.Reader.CommandPythonOffer().BundledAvailable
+}
+
 // RejectObservation sends the event through the same block-plane entry as its owner.
 // Native curl binds http_request beneath command. Python reports its own guest facts.
 func RejectObservation(ctx context.Context, bp *toolfeedback.BlockPlane, tool, profile, sessionID string, args map[string]any, reject *toolrejection.ToolReject) error {
-	if reject.Code != "HTTP_REQUEST_FAILED" || tool != "command" {
+	guest, _ := reject.Data["python_guest"].(bool)
+	if reject.Code != "HTTP_REQUEST_FAILED" || tool != "command" || guest {
 		return bp.RejectObservation(ctx, tool, profile, args, reject)
 	}
 	contract, ok := toolcontract.Lookup("http_request")

@@ -1,10 +1,12 @@
 package prompts
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -313,7 +315,7 @@ func IsCoordinatorSurfaceID(id string) bool {
 func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
 	loadNativeToolFamilies()
 	for _, name := range nativeMutationTools {
-		if !runnerMutates && (name == "command" || name == "python") {
+		if !runnerMutates && name == "command" {
 			continue
 		}
 		if enabled[name] && !strings.HasSuffix(name, "*") {
@@ -323,24 +325,40 @@ func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
 	return false
 }
 
-func loadAgentSurfaceForCheck(agentType string) (AgentToolSurfaceData, []sandbox.ToolProfile, string, bool) {
+func loadAgentSurfaceForCheckWithCatalog(catalog *extpacks.EffectiveCatalog, agentType string) (AgentToolSurfaceData, []sandbox.ToolProfile, string, bool, error) {
 	agentType = strings.TrimSpace(agentType)
 	if agentType == "" {
-		return AgentToolSurfaceData{}, nil, "", false
+		return AgentToolSurfaceData{}, nil, "", false, nil
 	}
-	profileID, err := ToolProfileForAgent(agentType)
-	if err != nil {
-		return AgentToolSurfaceData{}, nil, "", false
+	if catalog == nil {
+		var err error
+		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
+			return AgentToolSurfaceData{}, nil, "", false, err
+		}
 	}
-	profiles, err := declaredToolProfiles(nil)
+	defs, err := agentdef.LoadEffectiveWithCatalog(catalog)
 	if err != nil {
-		return AgentToolSurfaceData{}, nil, profileID, false
+		return AgentToolSurfaceData{}, nil, "", false, err
+	}
+	profileID := ""
+	for _, d := range defs {
+		if d.ID == agentType {
+			profileID = strings.TrimSpace(d.ToolProfile)
+			break
+		}
+	}
+	if profileID == "" {
+		return AgentToolSurfaceData{}, nil, "", false, nil
+	}
+	profiles, err := declaredToolProfiles(catalog)
+	if err != nil {
+		return AgentToolSurfaceData{}, nil, profileID, false, err
 	}
 	surface, err := LoadAgentToolSurface(profileID, nil, nil, nil, nil, profiles)
 	if err != nil {
-		return AgentToolSurfaceData{}, profiles, profileID, false
+		return AgentToolSurfaceData{}, profiles, profileID, false, fmt.Errorf("load tool surface for agent %q (profile %q): %w", agentType, profileID, err)
 	}
-	return surface, profiles, profileID, true
+	return surface, profiles, profileID, true, nil
 }
 
 type agentSurfaceCheckEntry struct {
@@ -354,21 +372,29 @@ var (
 	agentSurfaceCheckCache = map[string]agentSurfaceCheckEntry{}
 )
 
-func cachedAgentSurfaceChecks(agentType string) agentSurfaceCheckEntry {
+func cachedAgentSurfaceChecksWithCatalog(catalog *extpacks.EffectiveCatalog, agentType string) (agentSurfaceCheckEntry, error) {
 	agentType = strings.TrimSpace(agentType)
 	if agentType == "" {
-		return agentSurfaceCheckEntry{}
+		return agentSurfaceCheckEntry{}, nil
 	}
-	catalog, _ := extpacks.CatalogForConsumers()
+	if catalog == nil {
+		var err error
+		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
+			return agentSurfaceCheckEntry{}, err
+		}
+	}
 	key := catalogRevisionKey(catalog) + "\x00" + agentType
 	agentSurfaceCheckMu.RLock()
 	if entry, found := agentSurfaceCheckCache[key]; found {
 		agentSurfaceCheckMu.RUnlock()
-		return entry
+		return entry, nil
 	}
 	agentSurfaceCheckMu.RUnlock()
 
-	surface, _, _, ok := loadAgentSurfaceForCheck(agentType)
+	surface, _, _, ok, err := loadAgentSurfaceForCheckWithCatalog(catalog, agentType)
+	if err != nil {
+		return agentSurfaceCheckEntry{}, err
+	}
 	entry := agentSurfaceCheckEntry{ok: ok}
 	if ok {
 		entry.mutationCapable = ProfileMutationCapable(surface)
@@ -380,6 +406,11 @@ func cachedAgentSurfaceChecks(agentType string) agentSurfaceCheckEntry {
 	}
 	agentSurfaceCheckCache[key] = entry
 	agentSurfaceCheckMu.Unlock()
+	return entry, nil
+}
+
+func cachedAgentSurfaceChecks(agentType string) agentSurfaceCheckEntry {
+	entry, _ := cachedAgentSurfaceChecksWithCatalog(nil, agentType)
 	return entry
 }
 

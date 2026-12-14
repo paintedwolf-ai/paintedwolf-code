@@ -59,6 +59,7 @@ func (e *Executor) SetProgramEntry(tool string, retained func(map[string]any) bo
 // Metadata owns tool definitions and schema presentation.
 type Metadata struct {
 	pythonAvailable func() bool
+	pythonInventory func() ([]string, string)
 	secrets         *Secrets
 	policy          platform.PolicyEngine
 	registry        *tools.DefaultRegistry

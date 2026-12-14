@@ -213,7 +213,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
 	}
-	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && resolved.Name != "external" {
+	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && resolved.Name != "external" && resolved.Name != "python3" {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
 			return d.invokeBuiltin(ctx, resolved, commandprogram.HelpDispatcher(resolved), request, streams)
@@ -226,7 +226,13 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	}
 	switch {
 	case !native || spec.Name == "external":
-		result, err = d.invokeExternal(ctx, request, streams)
+		if extArgv := externalArgv(request.Argv.Values()); len(extArgv) > 0 && isBarePythonCommand(extArgv[0]) && request.Argv[0].Value == "external" {
+			result, err = (pythonStageRouter{d: d}).invokeExternalPython(ctx, request, streams, pythonExternalRoute{RequestedSelection: "external", RuntimeSource: "path"})
+		} else {
+			result, err = d.invokeExternal(ctx, request, streams)
+		}
+	case spec.Name == "python3":
+		result, err = (pythonStageRouter{d: d}).invokePythonStage(ctx, spec, request, streams)
 	case d.natives[spec.Name].Prepare != nil:
 		result, err = d.invokeNative(ctx, spec, d.natives[spec.Name], request, streams)
 	case pathCommands[spec.Name]:
@@ -293,7 +299,18 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // invokeExternal admits one confined launch as its own child through the
 // executor's existing approval, detection-pack and policy evaluation, over
 // the literal argv and directory it will run with, then launches it once.
+type externalStageHooks struct {
+	resolvedExecutable  string
+	skipPreflightLookup bool
+	preLaunchCheck      func() error
+	onLaunched          func(executablePath string)
+}
+
 func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	return d.invokeExternalWithHooks(ctx, request, streams, externalStageHooks{})
+}
+
+func (d *ProgramDispatcher) invokeExternalWithHooks(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, hooks externalStageHooks) (toolcontract.ProducerResult, error) {
 	if d.run.tc.Source.AskMode {
 		command := "external"
 		if len(request.Argv) > 0 && request.Argv[0].Value != "" {
@@ -366,7 +383,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		// The existing command review, detection and policy read these fields.
 		Arguments: arguments,
 		Stage:     toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: argv, CommandLine: line, PipelineCommandLine: line},
-		PrepareReviewed: func(_ context.Context, resolved map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
+		PrepareReviewed: func(ctx context.Context, resolved map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
+			if err := runPreLaunchChecks(ctx, hooks.preLaunchCheck); err != nil {
+				return toolexecution.PreparedNativeEffect{}, err
+			}
 			execution, err := externalResolvedRequest(request, resolved)
 			if err != nil {
 				return toolexecution.PreparedNativeEffect{}, err
@@ -377,7 +397,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
-					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
+					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, ObserveExecutable: hooks.onLaunched, ResolvedExecutable: hooks.resolvedExecutable, SkipPreflightLookup: hooks.skipPreflightLookup, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
 			}}, nil
 		},
@@ -510,7 +530,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			// The program's directory frame predates this child's approval. Bind
 			// the owner again with the admitted context so exact file access is
 			// available to the path authority used by the native operation.
-			frame, err := d.paths.Rebind(ctx, admitted)
+			frame, err := rebindReviewedFrame(ctx, d.paths, admitted)
 			if err != nil {
 				return toolexecution.PreparedNativeEffect{}, err
 			}

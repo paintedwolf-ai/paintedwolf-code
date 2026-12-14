@@ -165,7 +165,7 @@ func surfaceVariableAgentView(agent agentdef.Profile, toolProfile string, surfac
 		Description:     strings.TrimSpace(agent.Description),
 		ToolProfile:     toolProfile,
 		EnabledTools:    enabled,
-		CanEdit:         set["restore_version"] || ((set["command"] || set["python"]) && surface.CommandMutates),
+		CanEdit:         set["restore_version"] || (set["command"] && surface.CommandMutates),
 		CanCommand:      set["command"],
 		ReadsProject:    len(orderedEnabledTools(surveyToolDisplayOrder, set)) > 0,
 		Delegates:       set["task"] || set["instruct_worker"],

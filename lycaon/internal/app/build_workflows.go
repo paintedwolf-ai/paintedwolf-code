@@ -42,7 +42,7 @@ func (b *serveBuilder) wireWorkflows() error {
 	if b.settings.Service != nil {
 		b.sessions.Manager.Verification.SetVerifyConfig(b.settings.Service.Verify)
 		if b.execution.Host != nil {
-			b.execution.Host.Commands.SetVerifyDeclaredCommand(b.settings.Service.Verify.VerifyTestCommand)
+			b.execution.Host.Commands.SetVerifyDeclaredRecipe(b.settings.Service.Verify.VerifyRecipe)
 		}
 	}
 	return b.wireWorkflowScanServices()

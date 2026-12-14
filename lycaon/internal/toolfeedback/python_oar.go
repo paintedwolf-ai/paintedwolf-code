@@ -44,13 +44,38 @@ func publishPythonOARFacts(gc *oar.GuardContext, tr *toolrejection.ToolReject) {
 	if facts.PendingHeldOperationID != "" {
 		gc.ObservationData["pending_held_operation_id"] = facts.PendingHeldOperationID
 	}
-	if facts.PolicyCode == pythonruntime.StopEffectNotAllowed && surface.ReadOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
+	if facts.BundledUnavailable {
+		gc.ObservationData["python_bundled_unavailable"] = true
+		hostPathAvail, _ := tr.Data["python_path_alternative_available"].(bool)
+		hostExtAvail, _ := tr.Data["python_external_alternative_available"].(bool)
+		pathAllowed := facts.PathAlternativeAllowed && hostPathAvail
+		extAllowed := facts.ExternalAlternativeAllowed && pathAllowed && hostExtAvail
+		gc.ObservationData["python_path_alternative_available"] = pathAllowed
+		gc.ObservationData["python_external_alternative_available"] = extAllowed
+		gc.ObservationData["python_prior_effects_completed"] = facts.HasPriorEffects
+		gc.ObservationData["python_prior_effects_uncertain"] = facts.HasPriorUncertain
+	}
+	if facts.ReadOnlyFormOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
 		gc.ObservationData["expected_form"] = "read_only"
 	}
 }
 
 func needsPythonOARRecovery(gc *oar.GuardContext, tr *toolrejection.ToolReject) bool {
-	return gc != nil && tr != nil && gc.Invocation.Tool == "python"
+	if gc == nil || tr == nil {
+		return false
+	}
+	if tr.Data != nil {
+		if guest, ok := tr.Data["python_guest"].(bool); ok && guest {
+			return true
+		}
+		if unavail, ok := tr.Data["python_bundled_unavailable"].(bool); ok && unavail {
+			return true
+		}
+		if stringFromMap(tr.Data, "runtime_kind") == pythonevidence.RuntimeKindPortablePython {
+			return true
+		}
+	}
+	return false
 }
 
 // isReadOnlyPosture determines read-only posture strictly from resolved
@@ -95,15 +120,26 @@ func recoveryStopContextFromGuard(gc *oar.GuardContext, tr *toolrejection.ToolRe
 			ActualRevision:   obs,
 		}
 	}
+	bundledUnavail, _ := data["python_bundled_unavailable"].(bool)
+	priorCompleted := intFromMap(data, "prior_completed_effects")
+	if progCompleted := intFromMap(data, "program_completed_effects"); progCompleted > priorCompleted {
+		priorCompleted = progCompleted
+	}
+	priorUncertain := intFromMap(data, "prior_uncertain_effects")
+	if progUncertain := intFromMap(data, "program_uncertain_effects"); progUncertain > priorUncertain {
+		priorUncertain = progUncertain
+	}
 	return pythonevidence.RecoveryStopContext{
 		PolicyCode:            pythonruntime.StopCode(strings.TrimSpace(tr.Code)),
 		InitiatingTool:        gc.Invocation.Tool,
 		StageName:             stringFromMap(data, "stage_name"),
 		ChildOperation:        stringFromMap(data, "child_operation"),
 		RuntimeKind:           stringFromMap(data, "runtime_kind"),
+		BundledUnavailable:    bundledUnavail,
 		StoppedOperationID:    stringFromMap(data, "stopped_operation_id"),
 		StoppedOperation:      stoppedOp,
-		PriorCompletedEffects: intFromMap(data, "prior_completed_effects"),
+		PriorCompletedEffects: priorCompleted,
+		PriorUncertainEffects: priorUncertain,
 		ExitCode:              intFromMap(data, "exit_code"),
 		HeldOperationID:       stringFromMap(data, "held_operation_id"),
 		Target:                target,

@@ -319,8 +319,6 @@ host_facts:
    type: bool
  - name: paintedwolf.tool_is_delegation
    type: bool
- - name: paintedwolf.tool_is_python
-   type: bool
  - name: paintedwolf.tool_is_program
    type: bool
  - name: paintedwolf.tool_is_task
@@ -583,6 +581,8 @@ host_facts:
    type: bool
  - name: paintedwolf.parser_invalid_utf8
    type: bool
+ - name: paintedwolf.parser_reserved_function_name
+   type: bool
  - name: paintedwolf.parser_single_quote
    type: bool
  - name: paintedwolf.source_excerpt
@@ -598,6 +598,8 @@ host_facts:
  - name: paintedwolf.parser_message
    type: string
  - name: paintedwolf.parser_expected
+   type: string
+ - name: paintedwolf.parser_found
    type: string
  - name: paintedwolf.resource_unit
    type: string
@@ -718,6 +720,18 @@ host_facts:
    type: bool
  - name: paintedwolf.python_guest
    type: bool
+ - name: paintedwolf.python_bundled_unavailable
+   type: bool
+ - name: paintedwolf.python_path_alternative_available
+   type: bool
+ - name: paintedwolf.python_external_alternative_available
+   type: bool
+ - name: paintedwolf.python_prior_effects_completed
+   type: bool
+ - name: paintedwolf.python_prior_effects_uncertain
+   type: bool
+ - name: paintedwolf.pending_held_operation_id
+   type: string
  - name: paintedwolf.python_invalid_prepared_url
    type: bool
  - name: paintedwolf.python_http_request
@@ -757,6 +771,10 @@ host_facts:
  - name: paintedwolf.secret_variable_holder
    type: string
  - name: paintedwolf.direct_ip_held_unsupported
+   type: bool
+ - name: paintedwolf.input_shape_reason
+   type: string
+ - name: paintedwolf.socket_reference_in_path
    type: bool
  - name: paintedwolf.can_command
    type: bool
@@ -887,6 +905,10 @@ host_facts:
    type: int
  - name: paintedwolf.git_addressed_session_required
    type: bool
+ - name: paintedwolf.git_autostash_invalid
+   type: bool
+ - name: paintedwolf.git_autostash_oid
+   type: string
  - name: paintedwolf.git_changed_path_count
    type: int
  - name: paintedwolf.chmod_allowed_modes
@@ -953,28 +975,40 @@ host_facts:
    type: string
  - name: paintedwolf.review_reason
    type: string
+   review_detail: reason
  - name: paintedwolf.review_expected_call
    type: string
+   review_detail: expected_call
  - name: paintedwolf.review_unknown_groups
    type: list<string>
+   review_detail: unknown_groups
  - name: paintedwolf.review_scan_id_groups
    type: list<string>
+   review_detail: scan_id_groups
  - name: paintedwolf.review_empty_set_asides
    type: list<string>
+   review_detail: empty_set_asides
  - name: paintedwolf.review_missing_reviewers
    type: list<string>
+   review_detail: missing_reviewers
  - name: paintedwolf.review_uncited_reviewers
    type: list<string>
+   review_detail: uncited_reviewers
  - name: paintedwolf.review_ungrounded_sample
    type: list<string>
+   review_detail: ungrounded_sample
  - name: paintedwolf.review_observed_handles
    type: list<string>
+   review_detail: observed_handles
  - name: paintedwolf.review_attempt
    type: int
+   review_detail: attempt
  - name: paintedwolf.review_iteration_cap
    type: int
+   review_detail: iteration_cap
  - name: paintedwolf.review_terminal_value
    type: string
+   review_detail: terminal_value
  - name: paintedwolf.summary_source_limited
    type: bool
  - name: paintedwolf.summary_skipped_count

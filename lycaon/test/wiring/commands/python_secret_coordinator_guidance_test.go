@@ -1,17 +1,13 @@
 package commands
 
 import (
-	"crypto/sha256"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -22,22 +18,17 @@ func TestPythonSecretCoordinatorManagedRequestGuidance(t *testing.T) {
 	testutil.FailErr(t, "bind coordinator credential", err)
 	target, received := startSecretUseRecorder(t, run)
 	code := fmt.Sprintf("import os, requests\nr = requests.get(%q, headers={'Authorization': 'Bearer ' + os.environ['DASHBOARD_TOKEN']})\nr.raise_for_status()", target)
-	var promptShowsVariable, schemaShowsResolution bool
-	run.script.Steps = []wiring.CitableStep{
-		{Tool: "python", Args: map[string]any{"code": code}, Text: func(req modelcall.CompletionRequest) string {
-			promptShowsVariable = strings.Contains(req.SystemPrompt(), `os.environ["NAME"]`)
-			for _, tool := range req.Tools {
-				if tool.Name == "python" {
-					schemaShowsResolution = strings.Contains(tool.Description, "secret references resolve in requests calls")
-				}
-			}
-			return ""
-		}},
+	step := pythonCall(code)
+	var commandOffered, pythonOffered bool
+	step.Text = func(req modelcall.CompletionRequest) string {
+		commandOffered, pythonOffered = pythonToolsOffered(req)
+		return ""
 	}
+	run.script.Steps = []wiring.CitableStep{step}
 	_, err = run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "Check the local service from Python.")
 	testutil.FailErr(t, "run the coordinator project check", err)
-	if !promptShowsVariable || !schemaShowsResolution {
-		t.Fatalf("issued project request lacks guidance: prompt=%t schema=%t", promptShowsVariable, schemaShowsResolution)
+	if !commandOffered || pythonOffered {
+		t.Fatalf("coordinator offers command=%t python=%t", commandOffered, pythonOffered)
 	}
 	if calls := received(); len(calls) != 1 || calls[0] != "Bearer "+sinkSentinel {
 		t.Fatal("project coordinator failed to make exactly one authenticated request")
@@ -61,75 +52,41 @@ func TestCoordinatorPythonOfferTracksInstalledRuntime(t *testing.T) {
 			testutil.FailErr(t, "bind coordinator credential", err)
 			target, received := startSecretUseRecorder(t, run)
 			run.seed(t, "test_available.py", "def test_available(): assert True\n")
-			var observed, pythonOffered, promptShowsVariable, descriptionShowsResolution bool
-			results := runRecordSteps(t, run, wiring.CitableStep{
-				Command: "pytest -q test_available.py",
-				Text: func(req modelcall.CompletionRequest) string {
-					observed = true
-					promptShowsVariable = strings.Contains(req.SystemPrompt(), `os.environ["NAME"]`)
-					for _, tool := range req.Tools {
-						if tool.Name == "python" {
-							pythonOffered = true
-							descriptionShowsResolution = strings.Contains(tool.Description, "secret references resolve in requests calls")
-						}
-					}
-					return ""
-				},
-			}, wiring.CitableStep{Tool: "python", Args: map[string]any{"module": "portablepython.help", "args": []any{"requests"}}},
+			var commandOffered, pythonOffered bool
+			results := runRecordSteps(t, run, wiring.CitableStep{Command: "pytest -q test_available.py", Text: func(req modelcall.CompletionRequest) string {
+				commandOffered, pythonOffered = pythonToolsOffered(req)
+				return ""
+			}}, bundledPythonStep("python3 -m portablepython.help requests"),
 				wiring.CitableStep{Command: `curl -sS -u admin:"$DASHBOARD_TOKEN" ` + target})
-			if !observed || !pythonOffered || promptShowsVariable != available || descriptionShowsResolution != available {
-				t.Fatalf("issued request observed=%t python=%t variable guidance=%t schema clause=%t", observed, pythonOffered, promptShowsVariable, descriptionShowsResolution)
+			services := run.h.Sessions.Manager.ReaderFacts.PythonServices()
+			if !commandOffered || pythonOffered || services.Runtime != available || !services.Resolver {
+				t.Fatalf("command=%t python=%t runtime=%t resolver=%t", commandOffered, pythonOffered, services.Runtime, services.Resolver)
 			}
 			pytest := run.h.SettledCommandOutcome(t, run.session, results[0].Content)
 			if (pytest.Status == 0) != available {
 				t.Fatalf("managed pytest status=%d for runtime %s", pytest.Status, state)
 			}
-			direct := results[1].Content
-			if strings.Contains(direct, "References resolve in header values") != available || strings.Contains(direct, "portable python runtime is not configured") == available {
-				t.Fatal("direct targeted help does not reflect the installed service")
+			help := run.h.SettledCommandOutcome(t, run.session, results[1].Content)
+			if (help.Status == 0) != available || (!available && len(help.PythonRuntimes) != 0) || (available && help.Stdout == "") {
+				t.Fatalf("bundled help status=%d stop=%s for runtime %s", help.Status, help.StopCode, state)
 			}
 			curl := run.h.SettledCommandOutcome(t, run.session, results[2].Content)
 			calls := received()
 			if curl.Status != 0 || len(calls) != 1 || calls[0] != "Basic(decoded) admin:"+sinkSentinel {
 				t.Fatalf("native curl status=%d, HTTP arrivals=%d", curl.Status, len(calls))
 			}
-			if !available {
-				checkUnavailableCoordinatorPrompt(t, run, sess)
-			}
 		})
 	}
 }
 
-// Compare complete system messages from production assembly for the same session
-// with the same frame and history. Both configurations retain the Python offer.
-func checkUnavailableCoordinatorPrompt(t *testing.T, run *secretSinkRun, sess *api.Session) {
-	t.Helper()
-	ctx := run.h.OwnerCtx(t, t.Context())
-	frame, err := run.h.Sessions.Manager.Coordinator.Assembly.Frame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
-	testutil.FailErr(t, "capture coordinator frame", err)
-	render := func() string {
-		assembly := run.h.CoordinatorRuntime.Assembly()
-		assembly.BeginPromptTurn(sess.ID)
-		defer assembly.EndPromptTurn(sess.ID)
-		current := frame
-		msgs, err := assembly.BuildCompletionMessages(ctx, sess, nil, &current)
-		testutil.FailErr(t, "assemble project coordinator request", err)
-		return (modelcall.CompletionRequest{Messages: msgs}).SystemPrompt()
+func pythonToolsOffered(req modelcall.CompletionRequest) (command, standalone bool) {
+	for _, tool := range req.Tools {
+		switch tool.Name {
+		case "command":
+			command = true
+		case "python":
+			standalone = true
+		}
 	}
-	reader := run.h.Sessions.Manager.ReaderFacts
-	services := reader.PythonServices
-	if got := services(); got.Runtime || !got.Resolver {
-		t.Fatal("control requires the host resolver and an absent Python runtime")
-	}
-	// Assembly records board orientation and the execution-mode transition once.
-	// Deliver both before comparing two equivalent subsequent turns.
-	render()
-	actual := render()
-	reader.PythonServices = func() toolcontract.PythonServices { return toolcontract.PythonServices{Runtime: true} }
-	defer func() { reader.PythonServices = services }()
-	control := render()
-	if actual == "" || actual != control {
-		t.Fatalf("runtime-absent coordinator prompt (%d bytes) differs from resolver-absent control (%d bytes)", len(actual), len(control))
-	}
-	t.Logf("matched coordinator system prompt bytes=%d sha256=%x", len(actual), sha256.Sum256([]byte(actual)))
+	return
 }

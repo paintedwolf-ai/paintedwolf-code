@@ -57,12 +57,13 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered                []string
+	plan                   toolsurface.Plan
+	programs               Programs
+	programModes           ProgramModes
+	schemas                map[string]map[string]any
+	bundledPythonAvailable bool
+	known                  bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -101,6 +102,19 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 func (r Request) WithSchemas(schemas map[string]map[string]any) Request {
 	r.schemas = schemas
 	return r
+}
+
+// WithBundledPythonAvailable records whether the bundled Portable Python
+// service was captured as available on this frozen model request.
+func (r Request) WithBundledPythonAvailable(available bool) Request {
+	r.bundledPythonAvailable = available
+	return r
+}
+
+// BundledPythonAvailable reports whether bundled Portable Python was captured
+// as available on this frozen model request.
+func (r Request) BundledPythonAvailable() bool {
+	return r.known && r.bundledPythonAvailable
 }
 
 // ToolSchema returns the projected argument schema recorded for tool.

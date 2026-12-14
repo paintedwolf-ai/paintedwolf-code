@@ -560,9 +560,9 @@ func runPY10Sample(ctx context.Context, t *testing.T, svc *portablepython.Servic
 		MutationDoor: door,
 	}
 	if sp.script != "" {
-		req.RawArgs = map[string]any{"script": sp.script}
+		req.Mode, req.Script = pythonruntime.ModeScript, sp.script
 	} else {
-		req.RawArgs = map[string]any{"code": sp.code}
+		req.Mode, req.Code = pythonruntime.ModeCode, sp.code
 	}
 	t0 := time.Now()
 	resp, err := svc.ExecuteTool(ctx, req)

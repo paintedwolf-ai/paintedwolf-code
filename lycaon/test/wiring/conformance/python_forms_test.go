@@ -26,6 +26,11 @@ var pythonConformanceForms = []pythonForm{
 	{command: "pytest", argv: []string{"pytest", "--tb=short"}, key: "--tb", value: []string{"short"}},
 	{command: "markdown-it", argv: []string{"markdown-it", "--help"}, key: "-h"},
 	{command: "markdown-it", argv: []string{"markdown-it", "--version"}, key: "-v"},
+	{command: "python3", argv: []string{"python3", "-c", "print(1)"}, key: "-c", value: []string{"print(1)"}},
+	{command: "python3", argv: []string{"python3", "-m", "json.tool"}, key: "-m", value: []string{"json.tool"}},
+	{command: "python3", argv: []string{"python3", "-u"}, key: "-u"},
+	{command: "python3", argv: []string{"python3", "--version"}, key: "-V"},
+	{command: "python3", argv: []string{"python3", "--help"}, key: "-h"},
 }
 
 // Verify the shell-to-runtime argv contract without depending on a host Python

@@ -10,7 +10,6 @@ import (
 )
 
 func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget, RootSpec, pythonruntime.Errno) {
-	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
 	}

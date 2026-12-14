@@ -23,13 +23,10 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
-
-func pythonCall(code string) wiring.CitableStep {
-	return wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}}
-}
 
 func jsonSecretReceiver(t *testing.T, run *secretSinkRun, matched *atomic.Int32) string {
 	t.Helper()
@@ -124,7 +121,7 @@ func TestPythonRuntimeOwnedReferenceDelivers(t *testing.T) {
 				if meta.Variable != tc.stored {
 					t.Fatal("unexpected stored runtime-owned variable name")
 				}
-				return []wiring.CitableStep{pythonCall(fmt.Sprintf(`import os, requests; assert %q not in os.environ; print(requests.get(%q, auth=("admin", %q)).status_code)`, tc.stored, url, meta.Reference))}
+				return []wiring.CitableStep{pythonFile(t, run, fmt.Sprintf(`import os, requests; assert %q not in os.environ; print(requests.get(%q, auth=("admin", %q)).status_code)`, tc.stored, url, meta.Reference))}
 			})
 			if len(result.seen) != 1 || result.seen[0] != "Basic(decoded) admin:"+sinkSentinel || result.sentinelLeaks {
 				t.Fatal("retained reference to runtime-owned name did not deliver")
@@ -208,7 +205,10 @@ func TestPythonSecretVariableRotation(t *testing.T) {
 func TestPythonHostInterpreterExports(t *testing.T) {
 	result, _ := runWithCreatedSecret(t, "Grafana password", "GRAFANA_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, _ string, _ *secretSinkRun) []wiring.CitableStep {
 		const probe = `python3 -c 'import os; print("GRAFANA_PASS" in os.environ)'`
-		return []wiring.CitableStep{{Command: probe}, {Command: "export GRAFANA_PASS; " + probe}}
+		host := func(source string) wiring.CitableStep {
+			return wiring.CitableStep{Tool: "command", Args: map[string]any{"command": source, "python_runtime": command.PythonRuntimePath}}
+		}
+		return []wiring.CitableStep{host(probe), host("export GRAFANA_PASS; " + probe)}
 	})
 	for i, want := range []string{"False", "True"} {
 		if len(result.toolText) != 2 || result.sentinelLeaks {

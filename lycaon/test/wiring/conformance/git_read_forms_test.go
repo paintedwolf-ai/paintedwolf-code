@@ -52,4 +52,15 @@ var gitReadFormContracts = []contractCase{
 		},
 		Stdout: "refs/heads/main\n",
 	},
+	{
+		Case: commandconformance.Case{
+			ID: "git-inspection-forms", Commands: []string{"git log", "git diff", "git ls-files"}, Git: true,
+			Forms: slices.Concat(
+				gitForms("git log", "-i", "--all-match", "-F", "-E", "--date"),
+				gitForms("git diff", "--diff-filter", "-M", "--find-copies", "--find-copies-harder"),
+				gitForms("git ls-files", "-u")),
+			Program: gitFormPrelude + `g log -i --grep=SEED --all-match -F --date=short --format=%ad -n 1 >/dev/null && g log -E --grep='seed|other' -n 1 >/dev/null && g diff --diff-filter=AM -M --find-copies --find-copies-harder --name-status >/dev/null && g ls-files -u >/dev/null && printf 'inspect-ok\n'`,
+		},
+		Stdout: "inspect-ok\n",
+	},
 }

@@ -14,24 +14,26 @@ import (
 )
 
 func checkPythonFloor(label string, auth hoststate.TurnAuthority, sum *CartesianSummary) {
-	command, python := auth.Reach.Status("command"), auth.Reach.Status("python")
-	if command != python {
-		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
-			fmt.Sprintf("%s: command and Python disagree: command callable=%t requestable=%t, Python callable=%t requestable=%t",
-				label, command == toolreach.Callable, command == toolreach.Loadable, python == toolreach.Callable, python == toolreach.Loadable))
-		return
+	_, immediate := auth.Schemas["python"]
+	_, deferred := auth.PostLoadSchemas["python"]
+	if immediate || deferred || auth.Reach.Status("python") != toolreach.Absent {
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, label+": standalone Python unexpectedly reachable or declared")
 	}
-	if command == toolreach.Loadable {
-		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
-			fmt.Sprintf("%s: stock command and Python must be callable on the floor when offered", label))
-		return
+	if auth.Reach.Status("command") == toolreach.Loadable {
+		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, label+": stock command must be callable on the floor when offered")
 	}
-	if command == toolreach.Callable {
-		for _, field := range []string{"code", "script", "module", "cwd", "args"} {
-			if !toolschema.SchemaAcceptsField(auth.Schemas["python"], field) {
-				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
-					fmt.Sprintf("%s: callable Python schema omitted %s", label, field))
-			}
+	for _, tool := range []string{"command", "verify"} {
+		var schema map[string]any
+		switch auth.Reach.Status(tool) {
+		case toolreach.Absent:
+			continue
+		case toolreach.Callable:
+			schema = auth.Schemas[tool]
+		case toolreach.Loadable:
+			schema = auth.PostLoadSchemas[tool]
+		}
+		if !toolschema.SchemaAcceptsField(schema, "command") || !toolschema.SchemaAcceptsEnumValue(schema, "python_runtime", "bundled") {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: %s cannot select bundled Python", label, tool))
 		}
 	}
 }
@@ -44,8 +46,15 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 	}
 	type stockCell struct {
 		recipient
-		python  toolreach.Status
+		verify  toolreach.Status
 		command toolreach.Status
+	}
+	for _, name := range []string{"python", "python3", "./.venv/bin/python"} {
+		spec, native, err := commandprogram.ResolveCommand(commandprogram.Fields{{Value: name}})
+		bare := name != "./.venv/bin/python"
+		if err != nil || native != bare || (native && spec.Name != "python3") {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("Python resolution for %s: operation=%s native=%t err=%v", name, spec.Name, native, err))
+		}
 	}
 	stock := map[stockCell]bool{}
 	roles := map[string]bool{}
@@ -53,13 +62,11 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 	routed := map[string]bool{}
 	askRouted := map[string]bool{}
 	for _, cell := range cells {
-		// Stock profiles pair command and Python. A replacement profile owns
-		// each tool independently and may intentionally offer only one.
 		if cell.IsBoundary || cell.OverlayID != "stock" {
 			continue
 		}
 		rec := recipient{role: cell.Role, mode: cell.Mode, posture: cell.Posture}
-		key := stockCell{recipient: rec, python: cell.Reach.Status("python"), command: cell.Reach.Status("command")}
+		key := stockCell{recipient: rec, verify: cell.Reach.Status("verify"), command: cell.Reach.Status("command")}
 		if stock[key] {
 			continue
 		}
@@ -68,12 +75,7 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 		modes[cell.Mode] = true
 		sum.markCase("Python stock routing: " + cell.Label)
 		checkPythonFloor(cell.Label, cell.Auth, sum)
-		for _, name := range []string{"python", "python3", "./.venv/bin/python"} {
-			if _, native, err := commandprogram.ResolveCommand(commandprogram.Fields{{Value: name}}); err != nil || native {
-				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, fmt.Sprintf("%s: %s did not resolve as an installed program: %v", cell.Label, name, err))
-			}
-		}
-		if key.command != toolreach.Callable || key.python != toolreach.Callable {
+		if key.command != toolreach.Callable {
 			continue
 		}
 		routed[cell.Role] = true
@@ -84,7 +86,7 @@ func runPythonRoutingMatrix(cells []oarproducers.AuthCell, sum *CartesianSummary
 	}
 	for _, role := range []string{"coordinator", "worker"} {
 		if !roles[role] || !routed[role] {
-			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no production command-and-Python witness for "+role)
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no production command witness for "+role)
 		}
 		if !askRouted[role] {
 			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, "Python routing has no production Ask witness for "+role)
@@ -113,9 +115,9 @@ func checkPythonHostAuthorityMatrix(cells []oarproducers.AuthCell, sum *Cartesia
 				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
 					cell.Label+": Ask mode must never resolve managed secrets in Python")
 			}
-			if cell.Auth.Reach.Status("python") != toolreach.Callable {
+			if cell.Auth.Reach.Status("command") != toolreach.Callable {
 				sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
-					cell.Label+": python_resolves_secrets=true without callable python tool")
+					cell.Label+": python_resolves_secrets=true without callable command")
 			}
 		}
 	}

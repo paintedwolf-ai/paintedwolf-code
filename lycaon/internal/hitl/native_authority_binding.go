@@ -89,6 +89,35 @@ func (b *authorityBinding) value(v reflect.Value) (any, error) {
 			items[n] = item
 		}
 		return items, nil
+	case reflect.Map:
+		if v.Type() != reflect.TypeFor[map[string]string]() {
+			return nil, fmt.Errorf("native authority has unsupported host field %s", v.Type())
+		}
+		if v.IsNil() {
+			return nil, nil
+		}
+		count := int64(v.Len())
+		if count > math.MaxInt64/128 {
+			return nil, fmt.Errorf("native authority map overflow")
+		}
+		if err := b.reserve(count * 128); err != nil {
+			return nil, err
+		}
+		out := make(map[string]any, v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			key := iter.Key().String()
+			val := iter.Value().String()
+			entryBytes := int64(len(key)) + int64(len(val))
+			if entryBytes < 0 || entryBytes > math.MaxInt64-128 {
+				return nil, fmt.Errorf("native authority map entry overflow")
+			}
+			if err := b.reserve(entryBytes); err != nil {
+				return nil, err
+			}
+			out[key] = val
+		}
+		return out, nil
 	case reflect.Struct:
 		if err := b.reserve(int64(v.NumField()) * 128); err != nil {
 			return nil, err
@@ -144,7 +173,7 @@ func (b *authorityBinding) assign(dst reflect.Value, raw any) error {
 		return nil
 	}
 	if raw == nil {
-		if dst.Kind() != reflect.Pointer && dst.Kind() != reflect.Slice {
+		if dst.Kind() != reflect.Pointer && dst.Kind() != reflect.Slice && dst.Kind() != reflect.Map {
 			return fmt.Errorf("native authority null scalar")
 		}
 		dst.SetZero()
@@ -230,6 +259,8 @@ func (b *authorityBinding) assign(dst reflect.Value, raw any) error {
 		}
 		dst.Set(value)
 		return nil
+	case reflect.Map:
+		return b.assignStringMap(dst, raw)
 	case reflect.Struct:
 		fields, ok := raw.(map[string]any)
 		if !ok {
@@ -266,4 +297,38 @@ func (b *authorityBinding) assign(dst reflect.Value, raw any) error {
 	default:
 		return fmt.Errorf("native authority binding target unsupported: %s", dst.Type())
 	}
+}
+
+func (b *authorityBinding) assignStringMap(dst reflect.Value, raw any) error {
+	if dst.Type() != reflect.TypeFor[map[string]string]() {
+		return fmt.Errorf("native authority binding target unsupported: %s", dst.Type())
+	}
+	entries, ok := raw.(map[string]any)
+	if !ok {
+		return fmt.Errorf("native authority map shape invalid")
+	}
+	count := int64(len(entries))
+	if count > math.MaxInt64/128 {
+		return fmt.Errorf("native authority map overflow")
+	}
+	if err := b.reserve(count * 128); err != nil {
+		return err
+	}
+	value := make(map[string]string, len(entries))
+	for k, item := range entries {
+		s, ok := item.(string)
+		if !ok {
+			return fmt.Errorf("native authority map value shape invalid")
+		}
+		entryBytes := int64(len(k)) + int64(len(s))
+		if entryBytes < 0 || entryBytes > math.MaxInt64-128 {
+			return fmt.Errorf("native authority map entry overflow")
+		}
+		if err := b.reserve(entryBytes); err != nil {
+			return err
+		}
+		value[k] = s
+	}
+	dst.Set(reflect.ValueOf(value))
+	return nil
 }

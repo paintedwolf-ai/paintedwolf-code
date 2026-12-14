@@ -61,87 +61,94 @@ func TestGroundedFindingRequiresNativeRangeAndRevalidatesOnRevisionBump(t *testi
 }
 
 func TestReachableSurfaceFromRequestDerivesFromFrozenToolReach(t *testing.T) {
-	reqOffered := toolreach.Offered([]string{"python", "command", "read"})
+	extTable := toolreach.NewProgramTable(
+		map[string]bool{"external": true},
+		map[string]map[string]bool{"external": {"dispatch": true}},
+	)
+	reqOffered := toolreach.Offered([]string{"command", "read"}).
+		WithProgramTable(extTable).
+		WithBundledPythonAvailable(true)
 	sOffered := ReachableSurfaceFromRequest(reqOffered, false, "external -- python3 -m pytest")
-	if !sOffered.DirectPythonOffered || !sOffered.CommandOffered || !sOffered.NativeReadOffered || !sOffered.ProjectRunnerAvailable {
+	if !sOffered.BundledPythonStageOffered || !sOffered.CommandOffered || !sOffered.NativeReadOffered || !sOffered.ExternalPythonAllowed || !sOffered.PathPythonAllowed || !sOffered.ProjectRunnerAvailable {
 		t.Fatalf("unexpected offered surface: %+v", sOffered)
 	}
 
+	// Missing bundled service: command offered, but BundledPythonStageOffered MUST be false.
+	reqNoBundled := toolreach.Offered([]string{"command", "read"}).WithProgramTable(extTable)
+	sNoBundled := ReachableSurfaceFromRequest(reqNoBundled, false, "external -- python3 -m pytest")
+	if sNoBundled.BundledPythonStageOffered || !sNoBundled.CommandOffered || !sNoBundled.ExternalPythonAllowed || !sNoBundled.PathPythonAllowed {
+		t.Fatalf("absent bundled service must not offer bundled stage: %+v", sNoBundled)
+	}
+
+	// External denied (no external dispatch in ProgramTable): suppresses external/path and project runner.
+	reqNoExt := toolreach.Offered([]string{"command", "read"}).WithBundledPythonAvailable(true)
+	sNoExt := ReachableSurfaceFromRequest(reqNoExt, false, "external -- python3 -m pytest")
+	if !sNoExt.BundledPythonStageOffered || sNoExt.ExternalPythonAllowed || sNoExt.PathPythonAllowed || sNoExt.ProjectRunnerAvailable {
+		t.Fatalf("external-denied surface must suppress external/path alternatives: %+v", sNoExt)
+	}
+
 	reqLoadable := toolreach.Freeze(
-		[]string{"command", "request_tools"},
-		toolsurface.Compile([]string{"command", "request_tools"}, []string{"python"}),
-	)
+		[]string{"request_tools"},
+		toolsurface.Compile([]string{"request_tools"}, []string{"command"}),
+	).WithBundledPythonAvailable(true)
 	sLoadable := ReachableSurfaceFromRequest(reqLoadable, false, "")
-	if sLoadable.DirectPythonOffered || !sLoadable.RequestToolsAvailable || !slices.Equal(sLoadable.RequestableTools, []string{"python"}) {
+	if sLoadable.BundledPythonStageOffered || !sLoadable.RequestToolsAvailable || !slices.Equal(sLoadable.RequestableTools, []string{"command"}) {
 		t.Fatalf("unexpected loadable surface: %+v", sLoadable)
 	}
 
-	// Read-only posture suppresses external project runner even when command is offered.
+	// Read-only posture suppresses external/path and project runner even when command + external are offered.
 	sReadOnly := ReachableSurfaceFromRequest(reqOffered, true, "external -- python3 -m pytest")
-	if !sReadOnly.ReadOnly || sReadOnly.ProjectRunnerAvailable || sReadOnly.ProjectRunnerCommand != "" {
-		t.Fatalf("read-only surface must suppress project runner: %+v", sReadOnly)
+	if !sReadOnly.ReadOnly || sReadOnly.ExternalPythonAllowed || sReadOnly.PathPythonAllowed || sReadOnly.ProjectRunnerAvailable || sReadOnly.ProjectRunnerCommand != "" {
+		t.Fatalf("read-only surface must suppress external/path and project runner: %+v", sReadOnly)
 	}
 }
 
-func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
-	stopCtx := RecoveryStopContext{
-		PolicyCode:            StopPythonToolRequired,
+func TestOARRecoveryFactsEligibilityAndHeldProtections(t *testing.T) {
+	unavailCtx := RecoveryStopContext{
+		PolicyCode:            StopPlatformUnavailable,
 		InitiatingTool:        "command",
+		BundledUnavailable:    true,
 		StoppedOperationID:    "op-cmd-1",
-		StoppedOperation:      "python3 script.py",
+		StoppedOperation:      "python3",
 		PriorCompletedEffects: 2,
 	}
 
-	// 1. Direct Python offered + admitted project runner.
+	// 1. Missing bundled service with external allowed -> path and external alternatives allowed.
 	f1 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    true,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "external -- python3 -m pytest",
-	}, stopCtx)
-	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil || f1.AdmittedExternalRunner == nil {
-		t.Fatalf("expected direct python + admitted external runner, got %+v", f1)
-	}
-	if !slices.Equal(f1.ReachableDirectPython.ModeArgs, []string{"code", "script", "module"}) ||
-		!slices.Equal(f1.ReachableDirectPython.OptionalArgs, []string{"cwd", "args"}) ||
-		strings.Contains(f1.ReachableDirectPython.CallableForm, "mode=") {
-		t.Fatalf("python call form must match real schema (code/script/module, cwd, args), got %+v", f1.ReachableDirectPython)
+		CommandOffered:        true,
+		ExternalPythonAllowed: true,
+		PathPythonAllowed:     true,
+	}, unavailCtx)
+	if !f1.BundledUnavailable || !f1.PathAlternativeAllowed || !f1.ExternalAlternativeAllowed || f1.PriorEffects != 2 {
+		t.Fatalf("expected path+external alternatives allowed, got %+v", f1)
 	}
 
-	// 2. Direct Python NOT offered, requestable via request_tools(need="python").
+	// 2. Missing bundled service with external denied -> no alternatives allowed, prior effects preserved.
 	f2 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    false,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "",
-		RequestToolsAvailable:  true,
-		RequestableTools:       []string{"python"},
-	}, stopCtx)
-	if f2.NoRecoveryRoute || f2.ReachableDirectPython != nil || f2.RequestableNeed == nil {
-		t.Fatalf("expected requestable_need only, got %+v", f2)
-	}
-	if f2.RequestableNeed.Tool != "request_tools" || f2.RequestableNeed.Need != "python" ||
-		f2.RequestableNeed.CallableForm != `request_tools(need="python")` {
-		t.Fatalf("request_tools must use exact `need` schema arg, got %+v", f2.RequestableNeed)
-	}
-	if f2.AdmittedExternalRunner != nil {
-		t.Fatalf("must never emit an external runner when no command is admitted, got %+v", f2.AdmittedExternalRunner)
+		CommandOffered:        true,
+		ExternalPythonAllowed: false,
+		PathPythonAllowed:     false,
+	}, unavailCtx)
+	if !f2.BundledUnavailable || f2.PathAlternativeAllowed || f2.ExternalAlternativeAllowed || f2.PriorEffects != 2 {
+		t.Fatalf("expected no alternatives when external denied, got %+v", f2)
 	}
 
-	// 3. Completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
-	f3 := BuildOARRecoveryFacts(ReachableSurface{}, stopCtx)
-	if !f3.NoRecoveryRoute || f3.PriorEffects != 2 || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
-		t.Fatalf("expected NoRecoveryRoute with prior effects preserved, got %+v", f3)
+	// 3. Held operation suppresses alternatives and preserves held identity.
+	heldCtx := unavailCtx
+	heldCtx.HeldOperationID = "op-held-1"
+	f3 := BuildOARRecoveryFacts(ReachableSurface{
+		CommandOffered:        true,
+		ExternalPythonAllowed: true,
+		PathPythonAllowed:     true,
+	}, heldCtx)
+	if f3.PendingHeldOperationID != "op-held-1" || f3.PathAlternativeAllowed || f3.ExternalAlternativeAllowed {
+		t.Fatalf("held operation must suppress alternatives: %+v", f3)
 	}
 
-	// 4. Read-only surface must NEVER emit external runner or mutating python retry.
+	// 4. Read-only effect denial sets ReadOnlyFormOnly only when no held op is pending.
 	f4 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    true,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "external -- python3 -m pytest",
-		NativeReadOffered:      true,
-		ReadOnly:               true,
+		CommandOffered: true,
+		ReadOnly:       true,
 	}, RecoveryStopContext{
 		PolicyCode:            pythonruntime.StopEffectNotAllowed,
 		InitiatingTool:        "command",
@@ -149,8 +156,8 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		PriorCompletedEffects: 1,
 		Target:                "src/app.py",
 	})
-	if f4.AdmittedExternalRunner != nil || f4.ReachableDirectPython != nil || f4.ReachableNativeRead == nil {
-		t.Fatalf("read-only surface must only expose native read, got %+v", f4)
+	if !f4.ReadOnlyFormOnly || f4.PathAlternativeAllowed || f4.ExternalAlternativeAllowed {
+		t.Fatalf("read-only effect denial should set ReadOnlyFormOnly: %+v", f4)
 	}
 }
 

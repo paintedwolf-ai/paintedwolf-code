@@ -82,15 +82,15 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 	testutil.FailErr(t, "set strict egress posture", run.h.Server.Admin.Settings.Service.Approvals.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureStrict}))
 	requests := firstContactProxy(t, false)
 	const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept Exception:\n print('except-ran',flush=True)\nfinally:\n print('finally-ran',flush=True)"
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{"http://" + firstContactFixtureAddress + "/first"}}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code, "http://"+firstContactFixtureAddress+"/first")}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	cards := promptAnsweringCards(t, session, "review this first contact", "decline")
 	plan := cards[0].ToolApproval.Plan
-	if plan.Presentation.Tool != "python" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), firstContactFixtureAddress) {
+	if plan.Presentation.Tool != "command" || plan.Presentation.Command != "Python HTTP GET" || !strings.Contains(cardText(t, cards[0]), firstContactFixtureAddress) {
 		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
 	}
-	response := lastPythonResponse(t, run)
-	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || response.Stdout != "" || requests.Load() != 0 {
+	responseProgram, response := lastPythonStage(t, run)
+	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || responseProgram.Stdout != "" || requests.Load() != 0 {
 		t.Fatal("first contact decline did not terminate the Python call once")
 	}
 }
@@ -104,9 +104,9 @@ func TestPythonStrictFirstContactOncePerCall(t *testing.T) {
 	call := func(host string, want int32, answers ...string) {
 		t.Helper()
 		code := fmt.Sprintf("import requests\nfor _ in range(3):\n assert requests.get(%q).status_code == 204", "http://"+host)
-		run.script.Steps = append(run.script.Steps, wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}})
+		run.script.Steps = append(run.script.Steps, pythonCall(code))
 		promptAnsweringCards(t, session, fmt.Sprintf("make the next three requests to %s", host), answers...)
-		res := lastPythonResponse(t, run)
+		_, res := lastPythonStage(t, run)
 		if !res.CleanCompletion || res.ExitCode != 0 || hits.Load() != want {
 			t.Fatalf("exit=%d requests=%d want=%d", res.ExitCode, hits.Load(), want)
 		}
@@ -143,10 +143,10 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	const endpoint = "http://first.python.invalid"
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	code := fmt.Sprintf("import requests\nrequests.get(%q, headers={'Host':'virtual.example'})", endpoint)
-	steps := []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s -H 'Host: virtual.example' " + endpoint}}
+	steps := []wiring.CitableStep{pythonCall(code), {Command: "curl -s -H 'Host: virtual.example' " + endpoint}}
 	run.script.Steps = steps
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
-	res := lastPythonResponse(t, run)
+	_, res := lastPythonStage(t, run)
 	curl := session.outcome(t, "call-c")
 	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
@@ -185,8 +185,9 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	approved.script.Steps = steps
 	allowed := &commandProgramSession{h: approved.h, session: approved.session, dir: approved.dir}
 	granted := promptReviewingCards(t, allowed, "approve the same requests", func(_ int, _ wire.CheckpointEvent) string { return "approve_current_action" })
-	if len(granted) == 0 || !lastPythonResponse(t, approved).CleanCompletion || allowed.outcome(t, "call-c").Status != 0 || hits.Load() != 2 {
-		t.Fatalf("approved cards=%d python completed=%t curl status=%d receiver hits=%d", len(granted), lastPythonResponse(t, approved).CleanCompletion, allowed.outcome(t, "call-c").Status, hits.Load())
+	_, approvedRecord := lastPythonStage(t, approved)
+	if len(granted) == 0 || !approvedRecord.CleanCompletion || allowed.outcome(t, "call-c").Status != 0 || hits.Load() != 2 {
+		t.Fatalf("approved cards=%d python completed=%t curl status=%d receiver hits=%d", len(granted), approvedRecord.CleanCompletion, allowed.outcome(t, "call-c").Status, hits.Load())
 	}
 
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -21,7 +20,7 @@ import (
 
 // buildPythonRoots preserves logical root IDs and labels while addressing the
 // same physical view as command. Worker writes go to the worker branch.
-func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
+func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, toolName string, readOnly bool) ([]pythondocuments.HostRootConfig, []pythondocuments.RootSpec) {
 	roots := make([]pythondocuments.HostRootConfig, 0, len(tc.Source.Roots))
 	specs := make([]pythondocuments.RootSpec, 0, len(tc.Source.Roots))
 	active, _ := projectroot.ActiveRoot(tc.Source.Roots, tc.Source.ActiveRootID)
@@ -41,7 +40,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		if label == "" {
 			label = root.ID
 		}
-		roots = append(roots, bindPythonRootPolicy(ctx, boundary, tc, pythondocuments.HostRootConfig{
+		roots = append(roots, bindPythonRootPolicy(ctx, boundary, tc, toolName, pythondocuments.HostRootConfig{
 			ID: root.ID, Branch: branch.String(), Dir: dir, ReadOnly: readOnly,
 		}))
 		specs = append(specs, pythondocuments.RootSpec{
@@ -67,128 +66,29 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 	return roots, specs
 }
 
-// buildPythonFolderEnv returns process environment bindings for the python
-// tool: every non-restricted attached/draft folder variable plus scratch and
-// output. Restricted folders are omitted so their locations never enter the
-// guest environment.
-func buildPythonFolderEnv(tc tools.ToolContext) map[string]string {
-	env := make(map[string]string, len(tc.Source.Roots)+2)
-	for _, root := range tc.Source.Roots {
-		if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" {
+// The command frame has already resolved the operand. Project its bound
+// path onto the most specific guest mount without interpreting shell syntax.
+func pythonGuestScript(req portablepython.ToolRequest) string {
+	if !filepath.IsAbs(req.Script) {
+		return req.Script
+	}
+	result, depth := req.Script, 0
+	for _, root := range req.Roots {
+		if len(root.Dir) <= depth {
 			continue
 		}
-		if confine.PathObservationRestricted(root.Path) {
+		rel, ok := relWithinDir(root.Dir, req.Script)
+		if !ok {
 			continue
 		}
-		label := root.Label
-		if label == "" {
-			label = root.ID
-		}
-		env[root.Variable] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
-	}
-	if strings.TrimSpace(tc.Host.SessionScratchDir) != "" {
-		env[projectroot.VirtualScratchLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualScratchLabel
-	}
-	if strings.TrimSpace(tc.Host.SessionOutputDir) != "" {
-		env[projectroot.VirtualOutputLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualOutputLabel
-	}
-	if len(env) == 0 {
-		return nil
-	}
-	return env
-}
-
-// resolvePythonGuestPath maps a host-addressed cwd or script field ($name[/sub],
-// @label[/sub], @scratch[/sub], @output[/sub], or absolute path under a root)
-// into the guest path expected by Portable Python's workspace overlay.
-func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "." {
-		return trimmed, nil
-	}
-	expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, trimmed)
-	if matched {
-		if err != nil {
-			if forScript {
-				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+		for _, spec := range req.RootSpecs {
+			if spec.ID == root.ID {
+				result, depth = formatGuestRootPath(spec.Label, rel), len(root.Dir)
+				break
 			}
-			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
-		}
-		trimmed = expanded
-	}
-	if strings.HasPrefix(trimmed, "@") {
-		rest := strings.TrimPrefix(trimmed, "@")
-		label, sub, _ := strings.Cut(rest, "/")
-		if label == projectroot.VirtualScratchLabel || label == projectroot.VirtualOutputLabel {
-			if forScript {
-				if sub == "" {
-					return pythonruntime.DefaultGuestWorkspaceMount + "/@" + label, nil
-				}
-				return pythonruntime.DefaultGuestWorkspaceMount + "/@" + label + "/" + sub, nil
-			}
-			if sub == "" {
-				return "@" + label, nil
-			}
-			return "@" + label + "/" + sub, nil
-		}
-		for _, r := range tc.Source.Roots {
-			if r.Outside || r.Path == "" {
-				continue
-			}
-			if strings.EqualFold(r.Label, label) {
-				lbl := r.Label
-				if lbl == "" {
-					lbl = r.ID
-				}
-				if forScript {
-					if sub == "" {
-						return pythonruntime.DefaultGuestWorkspaceMount + "/@" + lbl, nil
-					}
-					return pythonruntime.DefaultGuestWorkspaceMount + "/@" + lbl + "/" + sub, nil
-				}
-				if sub == "" {
-					return "@" + lbl, nil
-				}
-				return "@" + lbl + "/" + sub, nil
-			}
-		}
-		if forScript {
-			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown root label: " + label, "tool": "python"})
-		}
-		return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
-	}
-	if filepath.IsAbs(trimmed) {
-		if scratchDir := strings.TrimSpace(tc.Host.SessionScratchDir); scratchDir != "" {
-			if rel, ok := relWithinDir(scratchDir, trimmed); ok {
-				return formatGuestRootPath(projectroot.VirtualScratchLabel, rel, forScript), nil
-			}
-		}
-		if outputDir := strings.TrimSpace(tc.Host.SessionOutputDir); outputDir != "" {
-			if rel, ok := relWithinDir(outputDir, trimmed); ok {
-				return formatGuestRootPath(projectroot.VirtualOutputLabel, rel, forScript), nil
-			}
-		}
-		for _, r := range tc.Source.Roots {
-			if r.Outside || r.Path == "" {
-				continue
-			}
-			dir, err := tools.CallerRootDir(tc, r)
-			if err != nil {
-				continue
-			}
-			if rel, ok := relWithinDir(dir, trimmed); ok {
-				lbl := r.Label
-				if lbl == "" {
-					lbl = r.ID
-				}
-				return formatGuestRootPath(lbl, rel, forScript), nil
-			}
-		}
-		if !forScript {
-			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
 		}
 	}
-	return trimmed, nil
+	return result
 }
 
 func relWithinDir(base, candidate string) (string, bool) {
@@ -213,11 +113,8 @@ func relWithinDir(base, candidate string) (string, bool) {
 	return "", false
 }
 
-func formatGuestRootPath(label, rel string, forScript bool) string {
-	prefix := "@" + label
-	if forScript {
-		prefix = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
-	}
+func formatGuestRootPath(label, rel string) string {
+	prefix := pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
 	if rel == "" || rel == "." {
 		return prefix
 	}
@@ -225,7 +122,10 @@ func formatGuestRootPath(label, rel string, forScript bool) string {
 }
 
 // bindPythonRootPolicy applies the same profile and project boundary as Command.
-func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, config pythondocuments.HostRootConfig) pythondocuments.HostRootConfig {
+func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, toolName string, config pythondocuments.HostRootConfig) pythondocuments.HostRootConfig {
+	if strings.TrimSpace(toolName) == "" {
+		toolName = "command"
+	}
 	root := config.Dir
 	profile := tc.ProfileID()
 	canonicalRoot := fspath.CanonicalPath(root)
@@ -278,7 +178,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 		scopeRel := filepath.ToSlash(filepath.Join(scopePrefix, rootRel))
 		if write {
 			if boundary != nil {
-				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, "python"); err != nil {
+				if err := native.AssertToolWriteScope(authorityCtx, boundary, tc, scopeRoot, scopeRel, scopeRel, toolName); err != nil {
 					return err
 				}
 			}

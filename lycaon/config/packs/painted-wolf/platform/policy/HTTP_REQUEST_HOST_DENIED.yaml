@@ -24,7 +24,7 @@ x-paintedwolf-scenarios:
       tool: http_request
   - id: python_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
     expect_contains: ["Use an authorized destination and account for any earlier delivery."]
   - id: pytest_request
