@@ -2,9 +2,13 @@ package findings
 
 import (
 	"cmp"
+	"fmt"
+	"path"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -245,16 +249,59 @@ func isLockfileURI(uri string) bool {
 	if uri == "" {
 		return false
 	}
-	base := uri
-	if idx := strings.LastIndex(uri, "/"); idx >= 0 {
-		base = uri[idx+1:]
+	base := path.Base(uri)
+	return slices.ContainsFunc(dependencyLockfiles(), func(entry lockfileEntry) bool { return entry.matches(base) })
+}
+
+// lockfileEntry is one declared lockfile: an exact basename or a basename
+// suffix, lower-cased.
+type lockfileEntry struct {
+	Basename string `yaml:"basename"`
+	Suffix   string `yaml:"suffix"`
+}
+
+func (e lockfileEntry) matches(base string) bool {
+	if e.Suffix != "" {
+		return strings.HasSuffix(base, e.Suffix)
 	}
-	switch base {
-	case "go.mod", "go.sum", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "gemfile.lock", "pipfile.lock", "poetry.lock":
-		return true
-	default:
-		return strings.HasSuffix(base, ".lock") || strings.HasSuffix(base, ".mod") || strings.HasSuffix(base, ".sum")
+	return base == e.Basename
+}
+
+var dependencyLockfiles = sync.OnceValue(func() []lockfileEntry {
+	entries, err := loadDependencyLockfiles(config.ReadEmbedded)
+	if err != nil {
+		panic(err)
 	}
+	return entries
+})
+
+// loadDependencyLockfiles reads the declared lockfiles, refusing an entry
+// that is empty, sets both or neither form, holds a path, or repeats another.
+func loadDependencyLockfiles(read func(config.Rel) ([]byte, error)) ([]lockfileEntry, error) {
+	raw, err := read(config.DependencyLockfiles)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Lockfiles []lockfileEntry `yaml:"lockfiles"`
+	}
+	if err := config.DecodeYAML(raw, &doc); err != nil {
+		return nil, fmt.Errorf("dependency lockfiles: %w", err)
+	}
+	var entries []lockfileEntry
+	for _, entry := range doc.Lockfiles {
+		entry.Basename = strings.ToLower(strings.TrimSpace(entry.Basename))
+		entry.Suffix = strings.ToLower(strings.TrimSpace(entry.Suffix))
+		value := entry.Basename + entry.Suffix
+		if (entry.Basename == "") == (entry.Suffix == "") || strings.Contains(value, "/") || slices.Contains(entries, entry) {
+			return nil, fmt.Errorf("dependency lockfiles: entry %+v is empty, ambiguous, a path, or repeated", entry)
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("dependency lockfiles: none declared")
+	}
+	return entries, nil
 }
 
 func sourceLabel(f api.SecurityFinding) string {

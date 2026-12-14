@@ -216,13 +216,22 @@ func TestParseWorkerCompletionReportRejectsHybrid(t *testing.T) {
 	}
 }
 
+func testChangedSummary(paths ...string) *api.ChangedPathSummary {
+	entries := make([]workercompletion.ChangedEntry, 0, len(paths))
+	for _, p := range paths {
+		entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+	}
+	s := workercompletion.SummarizeChangedEntries(entries, nil)
+	return &s
+}
+
 func TestEnrichWorkerCompletionReportPreservesWorkerFilesModified(t *testing.T) {
 	report := workercompletion.WorkerCompletionReport{
 		LegStatus:     "complete",
 		FilesModified: []string{"src/a.go"},
 		Brief:         "ok",
 	}
-	proof := workercompletion.WorkerCompletionProof{ChangedPaths: []string{"src/b.go"}}
+	proof := workercompletion.WorkerCompletionProof{ChangedPaths: []string{"src/b.go"}, Changed: testChangedSummary("src/b.go")}
 	out := workercompletion.EnrichWorkerCompletionReport(report, proof, "complete")
 	if len(out.FilesModified) != 1 || out.FilesModified[0] != "src/a.go" || out.FilesModifiedOmitted != 0 {
 		t.Fatalf("files = %v (omitted=%d) want worker-listed [src/a.go]", out.FilesModified, out.FilesModifiedOmitted)
@@ -256,7 +265,7 @@ func TestEnrichWorkerCompletionReportProjectsWorkerState(t *testing.T) {
 func TestEnrichWorkerCompletionReportDischargesVerificationFromHostReceipt(t *testing.T) {
 	report := workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"}
 	proof := workercompletion.WorkerCompletionProof{
-		ChangedPaths: []string{"src/a.go"}, SourceRevision: "boot:2", SourceRootDigest: "root",
+		ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary("src/a.go"), SourceRevision: "boot:2", SourceRootDigest: "root",
 		InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
 			ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted,
 			EvidenceKind: "result", EvidenceRef: "message-1", Verdict: "passed",
@@ -277,7 +286,7 @@ func TestEnrichWorkerCompletionReportRejectsStaleVerification(t *testing.T) {
 	out := workercompletion.EnrichWorkerCompletionReport(
 		workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
 		workercompletion.WorkerCompletionProof{
-			ChangedPaths: []string{"src/a.go"}, SourceRevision: "boot:3", SourceRootDigest: "root",
+			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary("src/a.go"), SourceRevision: "boot:3", SourceRootDigest: "root",
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
 				ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "passed",
 				SourceRevision: "boot:2", SourceRootDigest: "root",
@@ -293,7 +302,7 @@ func TestEnrichWorkerCompletionReportDoesNotTreatFailedVerifyAsSatisfied(t *test
 	out := workercompletion.EnrichWorkerCompletionReport(
 		workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
 		workercompletion.WorkerCompletionProof{
-			ChangedPaths: []string{"src/a.go"},
+			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary("src/a.go"),
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
 				ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: "failed",
 			}},
@@ -310,7 +319,7 @@ func TestEnrichWorkerCompletionReportAcceptsCommandWhenAllowed(t *testing.T) {
 	out := workercompletion.EnrichWorkerCompletionReport(
 		workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
 		workercompletion.WorkerCompletionProof{
-			ChangedPaths: []string{"src/a.go"}, SourceRevision: "boot:2", SourceRootDigest: "root",
+			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary("src/a.go"), SourceRevision: "boot:2", SourceRootDigest: "root",
 			DeclaredCommand: &declaredCommand,
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
 				ID: "receipt-1", Tool: "command", IsCheck: true, Status: api.InvocationStatusCompleted, Verdict: "passed",
@@ -327,7 +336,7 @@ func TestEnrichWorkerCompletionReportIgnoresCommandWhenVerifyOnly(t *testing.T) 
 	out := workercompletion.EnrichWorkerCompletionReport(
 		workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "done"},
 		workercompletion.WorkerCompletionProof{
-			ChangedPaths: []string{"src/a.go"}, SourceRevision: "boot:2", SourceRootDigest: "root",
+			ChangedPaths: []string{"src/a.go"}, Changed: testChangedSummary("src/a.go"), SourceRevision: "boot:2", SourceRootDigest: "root",
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
 				ID: "receipt-1", Tool: "command", Status: api.InvocationStatusCompleted, Verdict: "passed",
 				SourceRevision: "boot:2", SourceRootDigest: "root",

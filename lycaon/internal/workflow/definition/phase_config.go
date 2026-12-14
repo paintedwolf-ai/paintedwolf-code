@@ -3,6 +3,7 @@ package definition
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 )
 
@@ -81,6 +82,27 @@ const (
 )
 
 // SecretInputSpec is value-free metadata for a protected ask_user response.
+// SecretScope is where a requested secret may be reused, as the ask_user
+// tool schema's secret.scope enum declares it.
+type SecretScope string
+
+const (
+	// SecretScopeChat keeps the secret to the chat and its workers.
+	SecretScopeChat SecretScope = "chat"
+	// SecretScopeProject reuses the secret across the project's chats.
+	SecretScopeProject SecretScope = "project"
+)
+
+// SecretScopes returns every declared secret scope.
+func SecretScopes() []SecretScope {
+	return []SecretScope{SecretScopeChat, SecretScopeProject}
+}
+
+// Known reports whether s is a declared secret scope.
+func (s SecretScope) Known() bool {
+	return slices.Contains(SecretScopes(), s)
+}
+
 type SecretInputSpec struct {
 	Name               string `json:"name"`
 	Variable           string `json:"variable,omitempty"`

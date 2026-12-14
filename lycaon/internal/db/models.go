@@ -305,6 +305,7 @@ type Checkpoints struct {
 	AuthorityFormat    string         `json:"authority_format"`
 	AuthorityDigest    string         `json:"authority_digest"`
 	AuthorityBody      string         `json:"authority_body"`
+	CarriesGuidance    int64          `json:"carries_guidance"`
 }
 
 type ChunkProjections struct {
@@ -1219,6 +1220,7 @@ type Messages struct {
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
 	SecretScreenGeneration  int64          `json:"secret_screen_generation"`
 	NoteCarrierID           string         `json:"note_carrier_id"`
+	SearchVisible           sql.NullInt64  `json:"search_visible"`
 }
 
 type MessagesFts struct {

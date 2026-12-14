@@ -46,7 +46,7 @@ func (m *Recovery) ReconcileOrphanedRuns(ctx context.Context, sessionID string) 
 			return nil
 		}
 	}
-	runs, err := m.Runs.ListBySession(ctx, sessionID, 32, []string{string(api.WorkflowRunStatusRunning)})
+	runs, err := m.Runs.ListBySession(ctx, sessionID, 32, []api.WorkflowRunStatus{api.WorkflowRunStatusRunning})
 	if err != nil {
 		return err
 	}

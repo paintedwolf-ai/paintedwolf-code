@@ -2,23 +2,24 @@ package tools
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestHostRefusalPreservesRenderedCode(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(toolrejection.ToolOwnerFailedCode, nil, nil)
+	err := toolrejection.FormatDecisionReject(policycode.ToolOwnerFailed, nil, nil)
 	got := toolrejection.HostRefusal(err)
 	if got == nil {
 		t.Fatal("expected host refusal")
 	}
-	if !strings.Contains(got.Error(), "Code: "+toolrejection.ToolOwnerFailedCode) {
+	if !strings.Contains(got.Error(), "Code: "+policycode.ToolOwnerFailed.String()) {
 		t.Fatalf("refusal = %q", got.Error())
 	}
 	if toolrejection.HostRefusal(fmt.Errorf("plain owner boom")) != nil {
@@ -29,15 +30,15 @@ func TestHostRefusalPreservesRenderedCode(t *testing.T) {
 // Rendered rejections retain their structured cause.
 func TestFormatDecisionRejectKeepsStructuredCause(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject(toolrejection.ToolOwnerFailedCode, map[string]any{
+	err := toolrejection.FormatDecisionReject(policycode.ToolOwnerFailed, map[string]any{
 		"reason": "worker queue refused the enqueue",
 	}, nil)
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil {
 		t.Fatal("rendered reject lost its structured cause")
 	}
-	if reject.Code != toolrejection.ToolOwnerFailedCode {
-		t.Fatalf("code = %q want %q", reject.Code, toolrejection.ToolOwnerFailedCode)
+	if reject.Code != policycode.ToolOwnerFailed {
+		t.Fatalf("code = %q want %q", reject.Code, policycode.ToolOwnerFailed)
 	}
 	got, _ := reject.Data["reason"].(string)
 	if got != "worker queue refused the enqueue" {
@@ -50,7 +51,7 @@ func TestFormatDecisionRejectKeepsStructuredCause(t *testing.T) {
 
 func TestCompleteFailureMetadataDefaultsToHostRejection(t *testing.T) {
 	t.Parallel()
-	reject := toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID"}, "http_request", "http_request")
+	reject := toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Code: policycode.ToolArgsInvalid}, "http_request", "http_request")
 	if reject.FailureClass != api.FailureClassHostRejection {
 		t.Fatalf("failure class = %q want %q", reject.FailureClass, api.FailureClassHostRejection)
 	}
@@ -67,7 +68,7 @@ func TestCompleteFailureMetadataDefaultsToHostRejection(t *testing.T) {
 
 func TestCompleteFailureMetadataBindsIsolationDisposition(t *testing.T) {
 	for _, outcome := range isolation.Outcomes() {
-		t.Run(outcome.Code, func(t *testing.T) {
+		t.Run(outcome.Code.String(), func(t *testing.T) {
 			retryable := outcome.Retryable()
 			reject := toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{
 				Code: outcome.Code,
@@ -94,7 +95,7 @@ func TestCompleteFailureMetadataBindsIsolationDisposition(t *testing.T) {
 
 func TestFormatDecisionReject(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject("GREP_REGEX_INVALID", map[string]any{"pattern": "[", "detail": "missing ]"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(policycode.GrepRegexInvalid, map[string]any{"pattern": "[", "detail": "missing ]"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
@@ -106,7 +107,7 @@ func TestFormatDecisionReject(t *testing.T) {
 
 func TestFormatDecisionRejectChmod(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject("CHMOD_MODE_DENIED", map[string]any{"path": "x", "mode": "0777"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(policycode.ChmodModeDenied, map[string]any{"path": "x", "mode": "0777"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
@@ -117,7 +118,7 @@ func TestFormatDecisionRejectChmod(t *testing.T) {
 
 func TestFormatDecisionRejectDelete(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject("DELETE_PATH_DENIED", map[string]any{"path": "x"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(policycode.DeletePathDenied, map[string]any{"path": "x"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
@@ -126,21 +127,9 @@ func TestFormatDecisionRejectDelete(t *testing.T) {
 	}
 }
 
-func TestFormatDecisionRejectMissingHintStillStructured(t *testing.T) {
-	t.Parallel()
-	err := toolrejection.FormatDecisionReject("NOT_A_REAL_HINT_CODE", map[string]any{"path": "x"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
-	if err == nil {
-		t.Fatal("expected formatted error")
-	}
-	msg := err.Error()
-	if !strings.Contains(msg, "Rejected:") || !strings.Contains(msg, "Code: NOT_A_REAL_HINT_CODE") {
-		t.Fatalf("msg = %q", msg)
-	}
-}
-
 func TestFormatDecisionRejectSummarizeNoInput(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject("SUMMARIZE_NO_INPUT", nil, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject(policycode.SummarizeNoInput, nil, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}

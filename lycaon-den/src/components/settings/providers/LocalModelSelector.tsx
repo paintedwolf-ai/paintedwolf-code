@@ -2,6 +2,7 @@ import { localModelWaitingForMemory } from "../../../settings/providers/local-ge
 import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import type { SettingsClient } from "../../../api/http-capabilities/settings.ts";
 import type { LocalGenerationStatus, LocalModelSelectionRequest, ProviderMeta } from "../../../api/types.ts";
+import { isLocalRuntimeStateUsable } from "../../../api/vocab-groups.generated.ts";
 import { hostSharesDevice } from "../../../platform/connection/host-identity.ts";
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -19,7 +20,7 @@ type Props = {
 };
 
 function usable(status?: LocalGenerationStatus) {
-  return status?.state === "ready" || status?.state === "idle";
+  return isLocalRuntimeStateUsable(status?.state);
 }
 
 export function LocalModelSelector(props: Props) {

@@ -173,7 +173,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified.Execution.PackageExecution = &packageexec.Execution{
 			Manager:   "npm",
 			Operation: packageexec.OperationDependencyInstall,
-			Packages:  []packageexec.Package{{System: "npm", Name: "express", RequestedVersion: "4.18.2", Status: packageexec.IdentityResolved}},
+			Packages:  []packageexec.Package{{System: "npm", Name: "express", RequestedVersion: "4.18.2", Status: api.PackageIdentityResolved}},
 		}
 
 		key := hitl.GrantKey(modified)

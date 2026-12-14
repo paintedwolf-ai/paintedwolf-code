@@ -20,8 +20,8 @@ describe("den client state invariants", () => {
   });
 
   for (const entry of INVARIANT_CATALOG) {
-    it(`${entry.id} (${entry.class})`, () => {
-      assertInvariant(entry);
+    it(`${entry.id} (${entry.class})`, async () => {
+      await assertInvariant(entry);
     });
   }
 });

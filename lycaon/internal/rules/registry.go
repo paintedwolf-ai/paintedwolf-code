@@ -34,7 +34,7 @@ func RegisterRuleConditions(reg *conditions.ConditionRegistry) error {
 			return isCriticAgentTask(e.ToolArgs), nil
 		}},
 		{"pack_runner_task", func(e EvalContext, _ StubValidator) (bool, error) {
-			return isImplementerTask(e.ToolArgs), nil
+			return fileChangingWorkerTask(e.ToolName, e.ToolArgs), nil
 		}},
 	}
 	for _, ent := range entries {

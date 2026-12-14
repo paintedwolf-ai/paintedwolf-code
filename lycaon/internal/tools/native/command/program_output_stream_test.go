@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -71,7 +72,7 @@ func TestProgramStreamHardLimitRetainsExactPrefix(t *testing.T) {
 	testutil.FailErr(t, "write prefix", err)
 	n, err := stream.Write([]byte("excess\n"))
 	var limit *commandprogram.StreamLimitError
-	if n != 0 || toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != "COMMAND_LIMIT_EXCEEDED" || !errors.As(err, &limit) || limit.Limit != "spill_bytes" || !stream.truncated {
+	if n != 0 || toolrejection.AsToolReject(err) == nil || toolrejection.AsToolReject(err).Code != policycode.CommandLimitExceeded || !errors.As(err, &limit) || limit.Limit != "spill_bytes" || !stream.truncated {
 		t.Fatalf("overflow=(%d,%v)", n, err)
 	}
 	got, err := io.ReadAll(stream.snapshot(t))
@@ -166,7 +167,7 @@ func TestProgramStreamSessionQuotaProducesHostLimit(t *testing.T) {
 	defer stream.Close()
 	_, err := stream.Write([]byte("output"))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "session_spill_bytes" || !stream.truncated {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "session_spill_bytes" || !stream.truncated {
 		t.Fatalf("quota rejection=%v", err)
 	}
 }

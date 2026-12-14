@@ -6,6 +6,7 @@ package rules
 import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,7 +16,9 @@ func NewEvalContext(sess *api.Session, toolName string, args map[string]any, pha
 	var sessionMode api.SessionMode
 	projectDir := ""
 	projectID := ""
+	sessionID := ""
 	if sess != nil {
+		sessionID = sess.ID
 		mode = sess.Posture
 		sessionMode = sess.Mode
 		projectDir = sess.WorkspacePath
@@ -23,6 +26,7 @@ func NewEvalContext(sess *api.Session, toolName string, args map[string]any, pha
 		projectID = sess.ProjectID
 	}
 	return EvalContext{EvalContext: conditions.EvalContext{
+		SessionID:      sessionID,
 		SessionPosture: mode,
 		SessionMode:    sessionMode,
 		Phase:          phase,
@@ -53,9 +57,9 @@ type EvalContext struct {
 // RuleOutcome is the result of evaluating ordered rules.
 type RuleOutcome struct {
 	Allowed           bool
-	Code              string
+	Code              policycode.Code
 	Message           string
-	RejectCode        string
+	RejectCode        policycode.Code
 	PhaseRequired     string
 	PhaseRequiredName string
 	MinRequired       string

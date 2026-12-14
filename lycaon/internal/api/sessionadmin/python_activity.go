@@ -95,13 +95,13 @@ func buildPythonProgramReceiptPage(
 	adms []pythonevidence.LedgerAdmission,
 ) wire.CommandProgramReceiptPage {
 	exitCode := proj.ExitCode
-	state := "completed"
+	state := wire.CommandProgramStateCompleted
 	stopCode := ""
 	if !proj.CleanCompletion {
-		state = "stopped"
+		state = wire.CommandProgramStateInterrupted
 	}
 	if proj.Stop != nil {
-		stopCode = string(proj.Stop.Code)
+		stopCode = proj.Stop.Code.String()
 	}
 
 	activities := make([]wire.CommandActivity, 0, len(proj.PublishedDiffs)+len(proj.RefusedChildren))
@@ -125,7 +125,7 @@ func buildPythonProgramReceiptPage(
 			ID:             ref.OperationID,
 			Group:          "refusal",
 			Phase:          "admission",
-			Label:          string(ref.StopCode),
+			Label:          ref.StopCode.String(),
 			Subject:        ref.Target.RelPath,
 			Outcome:        "refused",
 			State:          "refused",
@@ -145,7 +145,7 @@ func buildPythonProgramReceiptPage(
 			ParentExecutionID: adm.ParentOperationID,
 			Owner:             "python",
 			Command:           adm.Record.Operation,
-			State:             string(adm.Record.Decision),
+			State:             pythonExecutionState(adm.Record.Decision, observed),
 			OwnerStarted:      observed,
 			OwnerInvoked:      observed,
 		})
@@ -157,11 +157,27 @@ func buildPythonProgramReceiptPage(
 			State:         state,
 			StatusCode:    &exitCode,
 			StopCode:      stopCode,
-			ProgressState: state,
+			ProgressState: wire.CommandProgramProgressStateUnknown,
 			Activities:    activities,
 		},
 		Executions: executions,
 		Nodes:      []wire.CommandProgramNode{},
 		Activities: activities,
+	}
+}
+
+// pythonExecutionState places one admission decision in the declared execution
+// lifecycle; an undeclared decision reads as refused.
+func pythonExecutionState(decision pythonruntime.DecisionKind, observed bool) wire.CommandExecutionState {
+	switch decision {
+	case pythonruntime.DecisionAllow:
+		if observed {
+			return wire.CommandExecutionStateCompleted
+		}
+		return wire.CommandExecutionStatePrepared
+	case pythonruntime.DecisionStop:
+		return wire.CommandExecutionStateInterrupted
+	default:
+		return wire.CommandExecutionStateRefused
 	}
 }

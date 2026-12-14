@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -472,33 +473,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	})
 	testutil.FailErr(t, "Workspaces.Enrich", err)
 
-	tracker := mgr.Workers.Workspaces.TrackerFor(jobID)
-	if tracker == nil {
-		t.Fatal("expected Enrich to provision a scoped observation.Tracker on mgr.Workers.Workspaces")
-	}
-	unboundFacts := tracker.Facts()
-	if unboundFacts.UntouchedVisibility != observation.VisibilityUnknown || unboundFacts.SupportsInvalidation || unboundFacts.AttributionCompleteness != observation.CompletenessUnknown {
-		t.Fatalf("expected unbound tracker to default to conservative unknown visibility/completeness, got %+v", unboundFacts)
-	}
-	_, err = mgr.Workers.Workspaces.BindViewCapabilities(
-		observation.ViewCapabilityDescriptor{ViewID: jobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},
-		jobID,
-	)
-	testutil.FailErr(t, "BindViewCapabilities job", err)
-
-	// Shipped source reads record worker observations without workerharness.Service.Read.
-	for _, path := range []string{"game.py", "pkg/dep.py"} {
-		resolved, err := projectpaths.ResolveRead(workerCtx, nil, tctx, path)
-		testutil.FailErr(t, "resolve "+path, err)
-		_, err = sourceview.LoadText(workerCtx, "read", sourceview.AccessRead, tctx, resolved)
-		testutil.FailErr(t, "load "+path, err)
-	}
-
-	depPath := layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/dep.py"}
-	depObs, ok := tracker.LatestObservationForPath(depPath)
-	if !ok || depObs.SHA256 != textfile.SHA256([]byte("dep = 1\n")) || depObs.Completeness != observation.CompletenessComplete || depObs.Layer != layeredfs.LayerTrunk {
-		t.Fatalf("expected the source read to record a complete structured observation for pkg/dep.py, got %+v (ok=%v)", depObs, ok)
-	}
+	depPath := observeWorkerDependencies(t, workerCtx, mgr, jobID, tctx)
 
 	// Perform a worker write on dirty_upper.py so it is pinned in LayerPrivate.
 	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "dirty_upper.py"))
@@ -507,16 +482,14 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	// Record passing verification evidence on the host's Verification service.
 	verifyMsg := currentVerifyPassedMessage(overlay)
 	testutil.FailErr(t, "AppendMessages", sessionStore.Transcript.AppendMessages(ctx, child.ID, verifyMsg))
-	mgr.Verification.RecordSourceRunTerminal(workerCtx, child, parent.ID, verification.ProducerVerify, tools.SourceRunCapture{
-		CheckID:          "check-verify-1",
-		IsCheck:          true,
-		Command:          "selected-check",
-		Cwd:              ".",
-		ExitCode:         0,
-		Verdict:          api.SourceVerdictPassed,
-		SourceRevision:   rev,
-		SourceRootDigest: rootDigest,
-	}, time.Now().UTC())
+	recordCheck := func(id string) {
+		mgr.Verification.RecordSourceRunEvidence(workerCtx, child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+			CheckID: id, IsCheck: true, Command: "selected-check", Cwd: ".",
+			Verdict: api.SourceVerdictPassed, SourceRevision: rev, SourceRootDigest: rootDigest,
+		})
+	}
+	recordCheck("earlier")
+	recordCheck("check-verify-1")
 
 	childHistory, err := sessionStore.Transcript.GetMessages(ctx, child.ID)
 	testutil.FailErr(t, "GetMessages", err)
@@ -532,7 +505,16 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
-	proofFresh := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	testutil.FailErr(t, "inspect worker proof", err)
+	if proofFresh.Changed == nil || proofFresh.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
 	if status, _, _ := workercompletion.SourceEvidenceView(proofFresh); status != workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected unobserved lower change to preserve a satisfied source proof, got %s", status)
 	}
@@ -570,10 +552,13 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(other.ctx, other.child, other.history); !passed {
 		t.Fatal("expected worker on unrelated root to remain passed after repochange on primary")
 	}
-	if otherAssess, ok := session.OverlayObservationAssessmentWithWorkspaces(mgr.Workers.Workspaces, other.task); !ok || otherAssess.VerificationInvalidated {
-		t.Fatalf("expected worker on unrelated root to remain fresh, got %+v (ok=%v)", otherAssess, ok)
+	if freshness := checkFreshness(t, mgr, other.task, "check-verify-other"); freshness.Stale {
+		t.Fatalf("worker on unrelated root became stale: %+v", freshness)
 	}
 
+	// A second passing process still saw a stale lower dependency.
+	recordCheck("stale-rerun")
+	assertObservedChangeInvalidatesProof(t, workerCtx, mgr, task, childHistory, curRev, depPath)
 	assertTrunkNoticeDeliveredOnce(t, workerCtx, mgr, child)
 
 	// 4. Watcher overflow via real repochange.Notify (WorktreeChangeResync) marks matching root uncertain
@@ -584,8 +569,33 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Changes:    []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		Source:     repochange.SourceWatcher,
 	})
-	if otherAssess, ok := session.OverlayObservationAssessmentWithWorkspaces(mgr.Workers.Workspaces, other.task); !ok || !otherAssess.VerificationInvalidated || otherAssess.Freshness.StaleReason != observation.StaleReasonWatcherOverflowUncertain {
-		t.Fatalf("expected watcher resync event on otherPrimary to mark otherTask stale with watcher_overflow_uncertain, got %+v (ok=%v)", otherAssess, ok)
+	if freshness := checkFreshness(t, mgr, other.task, "check-verify-other"); !freshness.Stale || freshness.StaleReason != observation.StaleReasonWatcherOverflowUncertain {
+		t.Fatalf("expected watcher resync to invalidate unrelated worker receipt: %+v", freshness)
+	}
+
+	// A genuine private overwrite pins the new dependency in the worker view.
+	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
+	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
+	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "pkg/dep.py")
+	repochange.Notify(workerCtx, repochange.Event{
+		ProjectDir: overlay, Kind: repochange.WorktreeChanged,
+		Paths: []string{"pkg/dep.py"}, Source: repochange.SourceMutation,
+	})
+	rev, rootDigest = invocation.SourceRevisionForRoot(overlay)
+	if rev == "" || rev == curRev.Revision {
+		t.Fatal("private overwrite did not advance worker revision")
+	}
+	recordCheck("fresh-private")
+	runs, err = mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "reload worker evidence", err)
+	current := workercompletion.SourceRevision{Revision: rev, RootDigest: rootDigest}
+	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", current)
+	testutil.FailErr(t, "inspect private dependency", err)
+	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
+		t.Fatalf("fresh private verification: %s", status)
+	}
+	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+		t.Fatal("fresh private verification did not restore the gate")
 	}
 
 	// 5. ReleaseReservations cleans up the scoped workspace tracker.
@@ -593,6 +603,38 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if mgr.Workers.Workspaces.TrackerFor(jobID) != nil {
 		t.Fatal("expected ReleaseReservations to clean up scoped tracker for jobID")
 	}
+}
+
+func observeWorkerDependencies(t *testing.T, workerCtx context.Context, mgr *session.Host, jobID string, tctx tools.ToolContext) layeredfs.QualifiedPath {
+	t.Helper()
+	tracker := mgr.Workers.Workspaces.TrackerFor(jobID)
+	if tracker == nil {
+		t.Fatal("expected Enrich to provision a scoped observation.Tracker on mgr.Workers.Workspaces")
+	}
+	unboundFacts := tracker.Facts()
+	if unboundFacts.UntouchedVisibility != observation.VisibilityUnknown || unboundFacts.SupportsInvalidation || unboundFacts.AttributionCompleteness != observation.CompletenessUnknown {
+		t.Fatalf("expected unbound tracker to default to conservative unknown visibility/completeness, got %+v", unboundFacts)
+	}
+	_, err := mgr.Workers.Workspaces.BindViewCapabilities(
+		observation.ViewCapabilityDescriptor{ViewID: jobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},
+		jobID,
+	)
+	testutil.FailErr(t, "BindViewCapabilities job", err)
+
+	// Shipped source reads record worker observations without workerharness.Service.Read.
+	for _, path := range []string{"game.py", "pkg/dep.py"} {
+		resolved, err := projectpaths.ResolveRead(workerCtx, nil, tctx, path)
+		testutil.FailErr(t, "resolve "+path, err)
+		_, err = sourceview.LoadText(workerCtx, "read", sourceview.AccessRead, tctx, resolved)
+		testutil.FailErr(t, "load "+path, err)
+	}
+
+	depPath := layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/dep.py"}
+	depObs, ok := tracker.LatestObservationForPath(depPath)
+	if !ok || depObs.SHA256 != textfile.SHA256([]byte("dep = 1\n")) || depObs.Completeness != observation.CompletenessComplete || depObs.Layer != layeredfs.LayerTrunk {
+		t.Fatalf("expected the source read to record a complete structured observation for pkg/dep.py, got %+v (ok=%v)", depObs, ok)
+	}
+	return depPath
 }
 
 type unrelatedWorker struct {
@@ -688,17 +730,47 @@ func assertObservedChangeInvalidatesProof(
 	depPath layeredfs.QualifiedPath,
 ) {
 	t.Helper()
-	proofStale := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	testutil.FailErr(t, "inspect worker proof", err)
+	if len(runs) < 2 || len(proofStale.InvocationReceipts) != len(runs) {
+		t.Fatalf("retained checks=%d, joined checks=%d", len(runs), len(proofStale.InvocationReceipts))
+	}
+	for i, run := range runs {
+		if proofStale.InvocationReceipts[i] != run {
+			t.Fatalf("terminal ledger reordered or rewritten: %+v vs %+v", proofStale.InvocationReceipts, runs)
+		}
+	}
+	if proofStale.Changed == nil || proofStale.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
 	if status, _, _ := workercompletion.SourceEvidenceView(proofStale); status == workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected observed dependency change via repochange.Notify to invalidate the source proof receipt, got %s", status)
 	}
-	assessment, ok := session.OverlayObservationAssessmentWithWorkspaces(mgr.Workers.Workspaces, task)
-	if !ok || !assessment.VerificationInvalidated || !assessment.Freshness.Stale || assessment.Freshness.StaleReason != observation.StaleReasonObservedDependencyChanged {
-		t.Fatalf("unexpected overlay assessment: %+v (ok=%v)", assessment, ok)
+	for _, run := range runs {
+		freshness := checkFreshness(t, mgr, task, run.CheckID)
+		if !freshness.Stale || freshness.StaleReason != observation.StaleReasonObservedDependencyChanged {
+			t.Fatalf("unexpected receipt freshness for %s: %+v", run.CheckID, freshness)
+		}
+		if len(freshness.InvalidatingPaths) != 1 || freshness.InvalidatingPaths[0] != depPath {
+			t.Fatalf("expected %s invalidated by %v, got %+v", run.CheckID, depPath, freshness.InvalidatingPaths)
+		}
 	}
-	if len(assessment.StaleSourcePaths) != 1 || assessment.StaleSourcePaths[0] != depPath {
-		t.Fatalf("expected StaleSourcePaths=[%v], got %+v", depPath, assessment.StaleSourcePaths)
+}
+
+func checkFreshness(t *testing.T, mgr *session.Host, task *api.WorkerTask, checkID string) observation.ReceiptFreshnessResult {
+	t.Helper()
+	workspaces := mgr.Workers.Workspaces
+	tracker, checkpoint := workspaces.TrackerForSession(task.ID, task.ChildSessionID, task.WorkspaceRoot, task.WorkspacePath)
+	binding, ok := workspaces.BindingForCheck(task.ID, task.ChildSessionID, task.WorkspaceRoot, checkID)
+	if tracker == nil || !ok || binding.ReceiptID != checkID {
+		t.Fatalf("missing worker observation binding for check %q", checkID)
 	}
+	return tracker.EvaluateReceiptFreshness(binding, checkpoint)
 }
 
 func assertTrunkNoticeDeliveredOnce(t *testing.T, workerCtx context.Context, mgr *session.Host, child *api.Session) {
@@ -826,4 +898,54 @@ func hostRequestReader(t *testing.T, mgr *session.Host, sess *api.Session) promp
 	reader, err := mgr.Coordinator.Context.NextRequestReader(t.Context(), sess, nil)
 	testutil.FailErr(t, "next request reader", err)
 	return reader
+}
+
+func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
+	for _, dirty := range []bool{false, true} {
+		root := t.TempDir()
+		baseline := testbaseline.Capture(t, "root", root)
+		testbaseline.RecordBranch(t, "root", root, root)
+		if dirty {
+			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
+		}
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
+			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+		workspaces := workerworkspace.New(nil, nil, nil)
+		t.Cleanup(workspaces.Close)
+		current := workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
+		var runs []workercompletion.WorkerInvocationReceipt
+		record := func(id, command string) {
+			if _, ok := workspaces.BindVerificationReceipt(task.ID, task.ChildSessionID, root, root, id, current.Revision, []string{"root"}); !ok {
+				t.Fatal("binding unavailable")
+			}
+			runs = append(runs, workercompletion.WorkerInvocationReceipt{
+				ID: id, CheckID: id, Tool: "verify", Status: api.InvocationStatusCompleted, IsCheck: true, Command: command,
+				Cwd: ".", Verdict: api.SourceVerdictPassed, SourceRevision: current.Revision, SourceRootDigest: current.RootDigest,
+			})
+		}
+		check := func(want string) {
+			t.Helper()
+			proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), workspaces, task, nil, runs, "declared", current)
+			testutil.FailErr(t, "inspect overlay", err)
+			if status, _, refs := workercompletion.SourceEvidenceView(proof); status != want || proof.WorkspaceDirty != dirty ||
+				(want == workercompletion.EvidenceStatusUnmet && len(refs) != 0) {
+				t.Fatalf("dirty=%v checks=%d status=%s want=%s refs=%v proof=%+v", dirty, len(runs), status, want, refs, proof)
+			}
+		}
+		record("prior", "declared")
+		record("selected", "declared")
+		check(workercompletion.EvidenceStatusSatisfied)
+		workspaces.RecordLowerTrunkChange(task.ID, observation.TrunkChangeEvent{
+			Path: layeredfs.QualifiedPath{RootID: "root", Rel: "external.go"}, Kind: observation.TrunkWriteInPlace,
+		})
+		check(workercompletion.EvidenceStatusUnmet)
+		record("different", "unrelated")
+		check(workercompletion.EvidenceStatusUnmet)
+		record("fresh", "declared")
+		check(workercompletion.EvidenceStatusSatisfied)
+		missing := runs[len(runs)-1]
+		missing.ID, missing.CheckID = "missing", "missing"
+		runs = append(runs, missing)
+		check(workercompletion.EvidenceStatusUnmet)
+	}
 }

@@ -2,6 +2,7 @@ package packboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,10 +23,9 @@ func CountWorkerOutcomes(tasks []api.WorkerTask) WorkerOutcomeCounts {
 			continue
 		}
 		status := api.WorkerTaskLegStatus(task)
-		switch status {
-		case "complete", "partial", "blocked", "failed", "canceled":
-		default:
-			status = "unreported"
+		// A grade this build does not declare is not a report it can read.
+		if !slices.Contains(api.WorkerLegOutcomes(), status) {
+			status = api.WorkerLegUnreported
 		}
 		counts[status]++
 	}
@@ -42,7 +42,7 @@ func (counts WorkerOutcomeCounts) Total() int {
 
 func (counts WorkerOutcomeCounts) Labels() []string {
 	var labels []string
-	for _, status := range []string{"complete", "partial", "blocked", "failed", "canceled", "unreported"} {
+	for _, status := range api.WorkerLegOutcomes() {
 		if count := counts[status]; count > 0 {
 			labels = append(labels, fmt.Sprintf("%d %s", count, status))
 		}
@@ -52,7 +52,7 @@ func (counts WorkerOutcomeCounts) Labels() []string {
 
 // FormatNamedWorkerLineWithSummary renders one orientation row for a named worker
 // using its stored changed-path summary when available.
-func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompletion.ChangedPathSummary, includeDetail bool) string {
+func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *api.ChangedPathSummary, includeDetail bool) string {
 	name := strings.TrimSpace(w.Name)
 	if name == "" {
 		return ""
@@ -66,7 +66,7 @@ func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompleti
 		state += ":" + r
 	}
 	parts := []string{"Worker: " + name, agent, state}
-	if ws := strings.TrimSpace(w.WorkspaceState); ws != "" {
+	if ws := strings.TrimSpace(string(w.WorkspaceState)); ws != "" {
 		parts = append(parts, ws)
 	}
 	if h := strings.TrimSpace(w.ResultHandle); h != "" {
@@ -82,11 +82,6 @@ func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompleti
 	if includeDetail {
 		if summary != nil && !summary.Empty() {
 			if seg := workercompletion.FormatChangedPathSummaryInline(*summary); seg != "" {
-				parts = append(parts, seg)
-			}
-		} else if len(w.ChangedPaths) > 0 || w.ChangedOmitted > 0 {
-			fallback := workercompletion.SummarizePartialChangedPaths(w.ChangedPaths, w.ChangedOmitted)
-			if seg := workercompletion.FormatChangedPathSummaryInline(fallback); seg != "" {
 				parts = append(parts, seg)
 			}
 		}
@@ -109,7 +104,7 @@ func workerStateLinesWithDetail(snapshot api.BoardSnapshot, now time.Time, inclu
 			shown = shown[:MaxOrientationWorkers]
 		}
 		for _, w := range shown {
-			var s *workercompletion.ChangedPathSummary
+			var s *api.ChangedPathSummary
 			if summaries != nil && w.LatestJobID != "" {
 				if found, ok := summaries[w.LatestJobID]; ok {
 					s = &found

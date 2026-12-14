@@ -7,7 +7,7 @@ describe("webResearchActivityToDenseItems", () => {
     const activity: WebResearchWarmActivity[] = [
       {
         at: "2026-07-22T12:00:00Z",
-        trigger: "session_tick",
+        trigger: "bootstrap",
         tier: "seed",
         topic: "solidjs",
         pages: 3,
@@ -22,7 +22,7 @@ describe("webResearchActivityToDenseItems", () => {
     const items = webResearchActivityToDenseItems(activity, now);
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
-      primary: "session_tick · seed",
+      primary: "bootstrap · seed",
       secondary: "3 pages · solidjs · busy",
       meta: "30m ago",
     });

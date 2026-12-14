@@ -1,0 +1,13 @@
+# HomeStartDisposition: storage vocabulary of internal/homestart.
+name: HomeStartDisposition
+go_package: lycaon/internal/homestart
+go_type: Disposition
+go_const_prefix: Disposition
+description: Whether the start still admits work.
+groups:
+  admits_work: The start still admits work.
+values:
+  - id: active
+    groups: [admits_work]
+  - id: stopped
+  - id: retired

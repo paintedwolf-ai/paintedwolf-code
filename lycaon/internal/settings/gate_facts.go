@@ -125,7 +125,7 @@ func packageExecutionFact(action hitl.ProposedAction) *gate.PackageExecution {
 		}
 		out.Packages = append(out.Packages, gate.PackageIdentity{
 			System: pkg.System, Name: pkg.Name, Version: version, AgeDays: pkg.AgeDays,
-			Status: string(pkg.Status), SourceRepository: pkg.SourceRepository,
+			Status: pkg.Status, SourceRepository: pkg.SourceRepository,
 			VerifiedAttestation: pkg.VerifiedAttestation,
 		})
 	}

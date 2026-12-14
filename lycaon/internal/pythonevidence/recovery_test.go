@@ -5,9 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -85,56 +87,34 @@ func TestReachableSurfaceFromRequestDerivesFromFrozenToolReach(t *testing.T) {
 
 func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 	stopCtx := RecoveryStopContext{
-		PolicyCode:            StopPythonToolRequired,
 		InitiatingTool:        "command",
 		StoppedOperationID:    "op-cmd-1",
 		StoppedOperation:      "python3 script.py",
 		PriorCompletedEffects: 2,
 	}
 
-	// 1. Direct Python offered + admitted project runner.
-	f1 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    true,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "external -- python3 -m pytest",
-	}, stopCtx)
-	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil || f1.AdmittedExternalRunner == nil {
-		t.Fatalf("expected direct python + admitted external runner, got %+v", f1)
+	// A writable surface offering direct Python names its call form, read from the tool schema.
+	f1 := BuildOARRecoveryFacts(ReachableSurface{DirectPythonOffered: true, CommandOffered: true}, stopCtx)
+	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil {
+		t.Fatalf("expected direct python, got %+v", f1)
 	}
-	if !slices.Equal(f1.ReachableDirectPython.ModeArgs, []string{"code", "script", "module"}) ||
-		!slices.Equal(f1.ReachableDirectPython.OptionalArgs, []string{"cwd", "args"}) ||
-		strings.Contains(f1.ReachableDirectPython.CallableForm, "mode=") {
-		t.Fatalf("python call form must match real schema (code/script/module, cwd, args), got %+v", f1.ReachableDirectPython)
+	form := f1.ReachableDirectPython
+	if len(form.ModeArgs) == 0 || len(form.OptionalArgs) == 0 {
+		t.Fatalf("python call form names no mode or optional arguments: %+v", form)
 	}
-
-	// 2. Direct Python NOT offered, requestable via request_tools(need="python").
-	f2 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    false,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "",
-		RequestToolsAvailable:  true,
-		RequestableTools:       []string{"python"},
-	}, stopCtx)
-	if f2.NoRecoveryRoute || f2.ReachableDirectPython != nil || f2.RequestableNeed == nil {
-		t.Fatalf("expected requestable_need only, got %+v", f2)
-	}
-	if f2.RequestableNeed.Tool != "request_tools" || f2.RequestableNeed.Need != "python" ||
-		f2.RequestableNeed.CallableForm != `request_tools(need="python")` {
-		t.Fatalf("request_tools must use exact `need` schema arg, got %+v", f2.RequestableNeed)
-	}
-	if f2.AdmittedExternalRunner != nil {
-		t.Fatalf("must never emit an external runner when no command is admitted, got %+v", f2.AdmittedExternalRunner)
+	for _, arg := range append(slices.Clone(form.ModeArgs), form.OptionalArgs...) {
+		if !strings.Contains(form.CallableForm, arg+"=") || slices.Contains(toolcontract.GrantIdentityNeutralArgs("python"), arg) {
+			t.Fatalf("python call form %q must spell %q and no grant-neutral argument", form.CallableForm, arg)
+		}
 	}
 
-	// 3. Completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
+	// A completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
 	f3 := BuildOARRecoveryFacts(ReachableSurface{}, stopCtx)
 	if !f3.NoRecoveryRoute || f3.PriorEffects != 2 || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
 		t.Fatalf("expected NoRecoveryRoute with prior effects preserved, got %+v", f3)
 	}
 
-	// 4. Read-only surface must NEVER emit external runner or mutating python retry.
+	// A read-only surface must NEVER emit external runner or mutating python retry.
 	f4 := BuildOARRecoveryFacts(ReachableSurface{
 		DirectPythonOffered:    true,
 		CommandOffered:         true,
@@ -143,7 +123,7 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		NativeReadOffered:      true,
 		ReadOnly:               true,
 	}, RecoveryStopContext{
-		PolicyCode:            pythonruntime.StopEffectNotAllowed,
+		PolicyCode:            policycode.CommandEffectNotAllowed,
 		InitiatingTool:        "command",
 		StoppedOperationID:    "op-write-1",
 		PriorCompletedEffects: 1,
@@ -197,4 +177,48 @@ func CheckGroundedFinding(
 		res.NeedsRevalidation = true
 	}
 	return res
+}
+
+func TestRecoveryRoutesStayBoundToStoppedRuntime(t *testing.T) {
+	surface := ReachableSurface{
+		CommandOffered:         true,
+		ProjectRunnerAvailable: true,
+		ProjectRunnerCommand:   "external -- python3 -m pytest",
+		RequestToolsAvailable:  true,
+		RequestableTools:       []string{"python"},
+	}
+	command := RecoveryStopContext{InitiatingTool: "command"}
+	ordinary := BuildOARRecoveryFacts(surface, command)
+	if !ordinary.NoRecoveryRoute || ordinary.RequestableNeed != nil || ordinary.AdmittedExternalRunner != nil {
+		t.Fatalf("ordinary command stop borrowed a runtime-specific route: %+v", ordinary)
+	}
+
+	python := RecoveryStopContext{InitiatingTool: "python", RuntimeKind: RuntimeKindPortablePython}
+	portable := BuildOARRecoveryFacts(surface, python)
+	need := portable.RequestableNeed
+	if portable.NoRecoveryRoute || !portable.DiagnosticPreserved || portable.AdmittedExternalRunner != nil ||
+		need == nil || need.Tool != "request_tools" || need.Need != "python" {
+		t.Fatalf("portable exception must request the available Python tool: %+v", portable)
+	}
+
+	command.RuntimeKind = RuntimeKindProjectRunner
+	project := BuildOARRecoveryFacts(surface, command)
+	runner := project.AdmittedExternalRunner
+	if project.NoRecoveryRoute || !project.DiagnosticPreserved || project.RequestableNeed != nil ||
+		runner == nil || runner.Tool != "command" || runner.Command != surface.ProjectRunnerCommand {
+		t.Fatalf("project failure must retain the admitted runner: %+v", project)
+	}
+	for _, restrict := range []func(*ReachableSurface){
+		func(s *ReachableSurface) { s.ReadOnly = true },
+		func(s *ReachableSurface) { s.CommandOffered = false },
+		func(s *ReachableSurface) { s.ProjectRunnerAvailable = false },
+		func(s *ReachableSurface) { s.ProjectRunnerCommand = " " },
+	} {
+		restricted := surface
+		restrict(&restricted)
+		facts := BuildOARRecoveryFacts(restricted, command)
+		if !facts.NoRecoveryRoute || !facts.DiagnosticPreserved || facts.AdmittedExternalRunner != nil {
+			t.Fatalf("restricted surface %+v exposed a runner route: %+v", restricted, facts)
+		}
+	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -61,7 +62,7 @@ func (inv *invocation) usage(word commandprogram.Field, expected string) error {
 // unavailable refuses a host fact this platform does not expose; nothing is
 // substituted for it.
 func (inv *invocation) unavailable(capability string, cause error) error {
-	reject := toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": inv.spec.Name, "capability": capability})
+	reject := toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{"command": inv.spec.Name, "capability": capability})
 	if cause == nil {
 		return reject
 	}

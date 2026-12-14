@@ -1,7 +1,9 @@
 import type { Message } from "../../../api/types.ts";
+import { isDraftStatusDiscarded } from "../../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../../grounding/citation-grounding-model.ts";
 import {
   draftWireFields,
+  isCoordinatorDraftMessage,
   isCoordinatorDraftVariantB,
   isCoordinatorDraftWire,
   isCoordinatorIntermediateStep,
@@ -56,7 +58,7 @@ function acceptedCoordinatorAnswerItem(
 
 /** A settled attempt the host did not accept keeps its place in the version history. */
 function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefined {
-  if (msg.draft_status === undefined || msg.draft_status === "committed") return undefined;
+  if (!isDraftStatusDiscarded(msg.draft_status)) return undefined;
   if (!msg.content.trim() && !isCoordinatorDraftVariantB(msg)) return undefined;
   return draftTranscriptItem(msg);
 }
@@ -66,6 +68,8 @@ function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefin
  * item. Returns undefined when the slot has nothing renderable yet.
  */
 export function coordinatorSlotItem(msg: Message): CoordinatorSlotItem | undefined {
-  if (isCoordinatorIntermediateStep(msg) || isCoordinatorDraftWire(msg)) return draftTranscriptItem(msg);
+  if ((isCoordinatorDraftMessage(msg) && isCoordinatorIntermediateStep(msg)) || isCoordinatorDraftWire(msg)) {
+    return draftTranscriptItem(msg);
+  }
   return acceptedCoordinatorAnswerItem(msg) ?? retractedDraftVersionItem(msg);
 }

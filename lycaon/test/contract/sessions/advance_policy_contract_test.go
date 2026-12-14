@@ -8,14 +8,13 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
-
-const workflowAdvanceTool = "workflow_advance"
 
 // Gate feedback renders under both advance policies, and every tool it names
 // is one the phase's coordinator surface offers under that policy: the host
@@ -25,7 +24,7 @@ func TestGateFeedbackSatisfySplitByAdvancePolicy(t *testing.T) {
 	catalog, err := feedback.LoadGateFeedbackCatalog()
 	contractcheck.FailErr(t, "LoadGateFeedbackCatalog", err)
 	vocab := gateFeedbackToolCatalog(t)
-	policies := []workflowdef.AdvanceWhenGateMet{workflowdef.AdvanceWhenGateMetAuto, workflowdef.AdvanceWhenGateMetCoordinator}
+	policies := []api.AdvanceWhenGateMet{api.AdvanceWhenGateMetAuto, api.AdvanceWhenGateMetCoordinator}
 
 	if len(catalog.GateIDs()) == 0 {
 		t.Fatal("no gate feedback keys loaded")
@@ -92,12 +91,12 @@ func offeredCoordinatorTools(t *testing.T, runCtx api.CoordinatorRunContext) fun
 	profile := surface.ResolveTurnProfile(runCtx, &api.Session{Posture: api.SessionPostureBuild}, nil)
 	plan, err := surface.CompileToolPlan(profile, 1)
 	contractcheck.FailErr(t, "CompileToolPlan "+profile.SurfaceID, err)
-	coordinator := runCtx.AdvanceWhenGateMet == string(workflowdef.AdvanceWhenGateMetCoordinator)
+	coordinator := runCtx.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator)
 	if coordinator {
-		plan = plan.Promote(workflowAdvanceTool)
+		plan = plan.Promote(toolcontract.ToolWorkflowAdvance)
 	}
 	return func(name string) bool {
-		if name == workflowAdvanceTool && !coordinator {
+		if name == toolcontract.ToolWorkflowAdvance && !coordinator {
 			return false
 		}
 		return plan.Addressable(name)
@@ -126,11 +125,11 @@ func TestPhaseExitProjectorPlanContract(t *testing.T) {
 	cases := []struct {
 		phase string
 		kind  string
-		auth  workflowdef.AdvanceWhenGateMet
+		auth  api.AdvanceWhenGateMet
 	}{
-		{"research", workflowpresentation.PhaseExitKindProof, workflowdef.AdvanceWhenGateMetCoordinator},
-		{"expand", workflowpresentation.PhaseExitKindProof, workflowdef.AdvanceWhenGateMetAuto},
-		{"approve", workflowpresentation.PhaseExitKindHumanApproval, workflowdef.AdvanceWhenGateMetAuto},
+		{"research", workflowpresentation.PhaseExitKindProof, api.AdvanceWhenGateMetCoordinator},
+		{"expand", workflowpresentation.PhaseExitKindProof, api.AdvanceWhenGateMetAuto},
+		{"approve", workflowpresentation.PhaseExitKindHumanApproval, api.AdvanceWhenGateMetAuto},
 	}
 	for _, tc := range cases {
 		def, ok := m.PhaseByID(tc.phase)

@@ -8,6 +8,7 @@ when: paintedwolf.surface != "implement_investigate" && paintedwolf.reject_obser
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [citations_required, citation_repair]
 message: Synthesis closeout cited nothing — host binds observed evidence
 what: The report has no citations although recorded tool observations are available.
 cause: The report cited none of the tool evidence observed this turn.

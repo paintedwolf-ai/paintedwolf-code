@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -660,7 +661,7 @@ pathlib.Path("shared/doc.txt").write_text("STALE_AGENT_WRITE\n", encoding="utf-8
 		if resp.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false on revision conflict")
 		}
-		if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopRevisionConflict {
+		if resp.Stop == nil || resp.Stop.Code != policycode.CommandRevisionConflict {
 			t.Fatalf("expected StopRevisionConflict, got stop=%+v", resp.Stop)
 		}
 		if resp.Settlement == nil || len(resp.Settlement.Conflicts) == 0 {

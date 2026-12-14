@@ -4,12 +4,14 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAskInstructionAdmissionUsesTheStoredWorkerScope(t *testing.T) {
@@ -74,14 +76,14 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 		Worker: "surveyor", Instructions: "Inspect the source", AskMode: true,
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct read-scoped worker", err)
-	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {
+	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {
 		t.Fatalf("read instruction receipt = %+v, jobs = %v", receipt, f.enqueued)
 	}
 }
 
 func requireAskWorkerRefusal(t *testing.T, err error) {
 	t.Helper()
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.AskModeActiveCode {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 		t.Fatalf("error = %v, want Ask mode refusal", err)
 	}
 }

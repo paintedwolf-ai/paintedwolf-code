@@ -205,7 +205,7 @@ export function createByteBoundedTranscriptSession(
         entries: spanRows.map((row) => ({
           kind: "index_warming" as const,
           key: row.id,
-          meta: { trigger: "turn" },
+          meta: { trigger: "search" },
         })),
         anchorMessageId: spanRows[0]!.id,
       });

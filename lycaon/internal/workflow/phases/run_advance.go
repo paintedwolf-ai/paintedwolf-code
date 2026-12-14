@@ -365,7 +365,7 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 		return run, nil
 	}
 	if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
-		if workflowdef.EffectiveAdvancePolicy(manifest, def) == workflowdef.AdvanceWhenGateMetCoordinator {
+		if workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetCoordinator {
 			if !conditions.DotPathTruthy(vars, "phase_skipped."+run.CurrentPhase) {
 				return run, nil
 			}

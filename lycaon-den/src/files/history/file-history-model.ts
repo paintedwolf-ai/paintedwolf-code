@@ -26,8 +26,14 @@ export function gitLaneNotice(state: SourceGitHistoryState): string | null {
       return "Git history took too long to read in this repository. Earlier commits may exist.";
     case "failed":
       return "Couldn’t read Git history for this file. Earlier commits may exist.";
-    default:
+    case "available":
+    case "not_tracked":
+    case "no_repository":
+    case "not_requested":
       return null;
+    default:
+      state satisfies never;
+      return "This version can’t show Git history for this file. Earlier commits may exist.";
   }
 }
 

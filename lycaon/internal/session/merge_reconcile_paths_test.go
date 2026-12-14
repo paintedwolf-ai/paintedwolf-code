@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,12 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -31,8 +34,9 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(src, []byte("package main\n"), 0o644))
 
 	profiles := []sandbox.ToolProfile{{
-		ID:         "coordinator",
-		WriteGlobs: []string{settingsoverlay.Rel("blueprints/**")},
+		ID:                   "coordinator",
+		WriteGlobs:           []string{settingsoverlay.Rel("blueprints/**")},
+		MergeReconcileWrites: true,
 	}}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 
@@ -67,7 +71,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 	testutil.FailErr(t, "evaluate stock catalog", err)
 	got := ""
 	if result != nil && result.Decision != nil && result.Decision.Effect == oarcore.EffectBlock {
-		got = result.Decision.Code
+		got = result.Decision.Code.String()
 	}
 	if got != code {
 		t.Fatalf("catalog block = %q, want %q", got, code)
@@ -84,9 +88,9 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	testutil.FailErr(t, "enqueue running base", err)
 	for _, tc := range []struct{ name, base, agent, mode, code string }{
 		{"valid", job, "implementer", "write", ""},
-		{"running", running, "implementer", "write", workeradmission.OverlayBaseNotPendingCode},
-		{"missing", "absent", "implementer", "write", workeradmission.OverlayBaseMissingCode},
-		{"scope rejected before base lookup", "absent", "path-explorer", "write", workeradmission.TaskScopeProfileReadOnlyCode},
+		{"running", running, "implementer", "write", policycode.OverlayBaseNotPending.String()},
+		{"missing", "absent", "implementer", "write", policycode.OverlayBaseMissing.String()},
+		{"scope rejected before base lookup", "absent", "path-explorer", "write", policycode.TaskScopeProfileReadOnly.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
@@ -124,7 +128,7 @@ func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {
 		}
 		code := ""
 		if cap == 1 {
-			code = workeradmission.CoordinatorWorkerInFlightCode
+			code = policycode.CoordinatorWorkerInFlight.String()
 		}
 		requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, code)
 	}
@@ -139,7 +143,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 		gc.PutRejectData(code, map[string]any{"grounding_verdict": code, "leg_id": "fixture-leg", "worker": worker, gapFact: true})
 		result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorCloseoutCheck, gc)
 		testutil.FailErr(t, "evaluate grounding refusal", err)
-		if result.Decision == nil || result.Decision.Code != code || result.Decision.Effect != oarcore.EffectBlock || result.Decision.Copy == nil {
+		if result.Decision == nil || result.Decision.Code.String() != code || result.Decision.Effect != oarcore.EffectBlock || result.Decision.Copy == nil {
 			t.Fatalf("closeout decision = %+v", result.Decision)
 		}
 		return result.Decision.Copy["cause"]
@@ -152,7 +156,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 				grounding.ObserveVerdict(gc, grounding.GroundingVerdict{Code: code, LegID: "fixture-leg"})
 				result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorPostTurn, gc)
 				testutil.FailErr(t, "evaluate escalation notice", err)
-				if result.Decision == nil || result.Decision.Effect != oarcore.EffectNudge || result.Decision.Code != code {
+				if result.Decision == nil || result.Decision.Effect != oarcore.EffectNudge || result.Decision.Code.String() != code {
 					t.Fatalf("post-turn advisory = %+v", result.Decision)
 				}
 			} else {
@@ -184,6 +188,9 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	cancel()
 	if paths := session.OverlayWorkspaceChangedPaths(ctx, task, nil, ""); len(paths) != 0 {
 		t.Fatalf("canceled inspection continued: %v", paths)
+	}
+	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled inspection error = %v", err)
 	}
 	if !session.OverlayAwaitingPromote(ctx, task) {
 		t.Fatal("canceled inspection treated unresolved work as clean")
@@ -317,6 +324,11 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected no promote without changes")
 	}
+	proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{})
+	testutil.FailErr(t, "inspect unchanged overlay", err)
+	if status, _, refs := workercompletion.SourceEvidenceView(proof); proof.Changed != nil || proof.WorkspaceDirty || status != workercompletion.EvidenceStatusSatisfied || len(refs) != 0 {
+		t.Fatalf("unchanged overlay has unexpected evidence: %+v %s %v", proof, status, refs)
+	}
 }
 
 func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
@@ -332,6 +344,9 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 	}
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected false when branch directory is missing")
+	}
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{}); err == nil {
+		t.Fatal("missing overlay was treated as unchanged")
 	}
 }
 

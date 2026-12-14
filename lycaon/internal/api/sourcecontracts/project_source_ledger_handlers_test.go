@@ -278,6 +278,7 @@ func TestWorkerChangesReturnsLedgerRowsByRoot(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	jobID, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",
@@ -476,7 +477,7 @@ func TestSourcePinsExcludeStructuralCheckpoints(t *testing.T) {
 
 func TestProjectSourcePresentationStopsAtDisplayedRevision(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
-	srv := contractfixture.NewTestServer(t, withLedger)
+	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithPassiveSourceInventory)
 	p := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
 	rootID := p.Roots[0].ID
 
@@ -520,6 +521,7 @@ func TestWorkerChangesRejectsUnknownWorker(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	_, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",
@@ -544,6 +546,7 @@ func TestWorkerChangesWithoutRecordedEditsIsEmpty(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	jobID, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",

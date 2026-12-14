@@ -4,16 +4,40 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AdvanceWhenGateMet selects who advances when phase gates are satisfied.
-type AdvanceWhenGateMet string
+// PhaseRole is a phase's declared part in a run. A phase without one claims
+// no part, and presentation shows it as unknown.
+type PhaseRole string
 
 const (
-	AdvanceWhenGateMetAuto        AdvanceWhenGateMet = "auto"
-	AdvanceWhenGateMetCoordinator AdvanceWhenGateMet = "coordinator"
+	// PhaseRoleDraft prepares the blueprint before it is approved.
+	PhaseRoleDraft PhaseRole = "draft"
+	// PhaseRoleBuild builds the approved blueprint.
+	PhaseRoleBuild PhaseRole = "build"
 )
+
+// PhaseRoles returns every declared phase role.
+func PhaseRoles() []PhaseRole {
+	return []PhaseRole{PhaseRoleDraft, PhaseRoleBuild}
+}
+
+func parsePhaseRole(phaseID, raw string) (PhaseRole, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	allowed := make([]string, 0, len(PhaseRoles()))
+	for _, role := range PhaseRoles() {
+		if PhaseRole(raw) == role {
+			return role, nil
+		}
+		allowed = append(allowed, string(role))
+	}
+	return "", phaseFieldEnumError(phaseID, "role", raw, allowed...)
+}
 
 // LoopExit selects the target phase on advance.
 type LoopExit string
@@ -24,14 +48,14 @@ const (
 )
 
 // EffectiveAdvancePolicy resolves per-phase advance trigger.
-func EffectiveAdvancePolicy(m Manifest, phase PhaseDef) AdvanceWhenGateMet {
+func EffectiveAdvancePolicy(m Manifest, phase PhaseDef) api.AdvanceWhenGateMet {
 	if phase.AdvanceWhenGateMet != "" {
 		return phase.AdvanceWhenGateMet
 	}
 	if m.Controls.PhaseAdvance.HostOnly() {
-		return AdvanceWhenGateMetAuto
+		return api.AdvanceWhenGateMetAuto
 	}
-	return AdvanceWhenGateMetCoordinator
+	return api.AdvanceWhenGateMetCoordinator
 }
 
 // EffectiveLoopExit returns loop.exit for a phase (default next).
@@ -49,7 +73,7 @@ func PhaseHostPhaseAdvance(m Manifest, phaseID string) bool {
 	if !ok {
 		return m.Controls.PhaseAdvance.HostOnly()
 	}
-	return EffectiveAdvancePolicy(m, def) == AdvanceWhenGateMetAuto
+	return EffectiveAdvancePolicy(m, def) == api.AdvanceWhenGateMetAuto
 }
 
 // ResolveAdvanceTarget picks the next phase id after a successful advance.
@@ -76,17 +100,19 @@ func (m Manifest) ResolveAdvanceTargetForRun(run *api.WorkflowRun, current strin
 	return m.ResolveAdvanceTarget(current)
 }
 
-func parseAdvanceWhenGateMet(phaseID, raw string) (AdvanceWhenGateMet, error) {
+func parseAdvanceWhenGateMet(phaseID, raw string) (api.AdvanceWhenGateMet, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", nil
 	}
-	switch AdvanceWhenGateMet(raw) {
-	case AdvanceWhenGateMetAuto, AdvanceWhenGateMetCoordinator:
-		return AdvanceWhenGateMet(raw), nil
-	default:
-		return "", phaseFieldEnumError(phaseID, "advance.when_gate_met", raw, "auto", "coordinator")
+	allowed := make([]string, 0, len(api.AllAdvanceWhenGateMetValues()))
+	for _, mode := range api.AllAdvanceWhenGateMetValues() {
+		if api.AdvanceWhenGateMet(raw) == mode {
+			return mode, nil
+		}
+		allowed = append(allowed, string(mode))
 	}
+	return "", phaseFieldEnumError(phaseID, "advance.when_gate_met", raw, allowed...)
 }
 
 func parseLoopExit(phaseID, raw string) (LoopExit, error) {
@@ -110,6 +136,17 @@ func PhaseHasGate(def PhaseDef, gate string) bool {
 	gate = strings.TrimSpace(gate)
 	for _, g := range def.Gates {
 		if strings.TrimSpace(g) == gate {
+			return true
+		}
+	}
+	return false
+}
+
+// PhaseDeliversReport reports whether a phase gates on a leaf declared to
+// deliver the run's report.
+func PhaseDeliversReport(def PhaseDef) bool {
+	for _, g := range def.Gates {
+		if vocabulary.PropertiesOf(g).DeliversReport {
 			return true
 		}
 	}

@@ -148,6 +148,7 @@ class PlanningTests(unittest.TestCase):
                        "test:fail-messages:check"]
         generators = ["codegen:approval-explanations:check", "codegen:client-notices:check",
                       "codegen:contribution-facts:check", "codegen:contribution-inventory:check",
+                      "codegen:credential-names:check",
                       "codegen:den-fonts:check", "codegen:den-types:check", "codegen:detection-packs:check",
                       "codegen:guidance-registry:check", "codegen:host-markers:check",
                       "codegen:native-tool-contracts:check", "codegen:theme-tokens:check",

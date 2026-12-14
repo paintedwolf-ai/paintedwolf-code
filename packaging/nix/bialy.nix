@@ -9,6 +9,7 @@ let
     root = sourcePath;
     fileset = lib.fileset.unions [
       (sourcePath + "/lycaon/internal/decide/native")
+      (sourcePath + "/lycaon/config/packs/painted-wolf/platform/host/decision-heads.json")
       (sourcePath + "/scripts/bialy/rank-rubric.json")
     ];
   };

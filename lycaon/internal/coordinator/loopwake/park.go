@@ -8,7 +8,8 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -152,7 +153,7 @@ type parkedEvent struct {
 
 // Settle resolves the lease on the program's end and starts the resume.
 func (p *parkedProgram) Settle(ctx context.Context, result string, err error) {
-	winner := programWinner(p.programID, "completed", result)
+	winner := programWinner(p.programID, awaitstore.OutcomeCompleted, result)
 	if err != nil {
 		winner.Outcome, winner.Report = "failed", err.Error()
 	}
@@ -188,7 +189,7 @@ func (p *parkedProgram) Promote(ctx context.Context, start func() (tools.Promote
 		p.finish(*pending)
 		return err
 	}
-	winner := programWinner(p.programID, "refused", promoted.Result)
+	winner := programWinner(p.programID, awaitstore.OutcomeRefused, promoted.Result)
 	winner.Handle = promoted.Handle
 	delivered = p.finish(parkedEvent{winner: winner, ctx: context.WithoutCancel(ctx)})
 	return err
@@ -227,7 +228,7 @@ func (p *parkedProgram) finish(event parkedEvent) bool {
 		}
 		return won
 	}
-	winner := programWinner(p.programID, "interrupted", p.interrupt(event.ctx))
+	winner := programWinner(p.programID, awaitstore.OutcomeInterrupted, p.interrupt(event.ctx))
 	if store != nil {
 		_, _ = store.SettleLease(event.ctx, lease.ID, "interrupted", winner)
 	}
@@ -243,10 +244,10 @@ func (p *parkedProgram) lease() awaitstore.Lease {
 }
 
 // programWinner is the condition a parked program's lease settles on.
-func programWinner(programID, outcome, report string) awaitstore.Condition {
+func programWinner(programID string, outcome awaitstore.Outcome, report string) awaitstore.Condition {
 	condition := awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: programID, Outcome: outcome, Report: report}
-	if outcome == "interrupted" {
-		condition.Code = toolrejection.ToolOwnerInterruptedCode
+	if outcome == awaitstore.OutcomeInterrupted {
+		condition.Code = policycode.ToolOwnerInterrupted.String()
 	}
 	return condition
 }
@@ -296,7 +297,7 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 	if coordinator {
 		activity := l.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
 		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
-		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == "refused" && delivery != nil {
+		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == awaitstore.OutcomeRefused && delivery != nil {
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}
 	}
@@ -332,7 +333,7 @@ func (l *WaitSubscriptions) recoverParkedProgram(ctx context.Context, store *awa
 			report = ""
 		}
 	}
-	_, err := l.resolveLease(ctx, store, lease, programWinner(programID, "interrupted", report))
+	_, err := l.resolveLease(ctx, store, lease, programWinner(programID, awaitstore.OutcomeInterrupted, report))
 	return err
 }
 

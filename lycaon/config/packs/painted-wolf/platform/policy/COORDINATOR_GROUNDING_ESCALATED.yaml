@@ -8,6 +8,7 @@ when: paintedwolf.grounding_escalated && paintedwolf.grounding_verdict == "COORD
 effect: nudge
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grounding
+x-paintedwolf-families: [host_block]
 message: Repeated ungrounded completion claims — delegation required before continuing
 what: Repeated ungrounded completion claims — delegation required before continuing
 cause: Prior completion claims lacked grounded worker evidence, tripping the delegation grounding circuit breaker after the last turn.

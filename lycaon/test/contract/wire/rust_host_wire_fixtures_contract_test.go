@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/launchbroker"
 	"github.com/lycaon/lycaon/internal/nativeproxy"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -52,6 +53,7 @@ func TestRustHostWireFixturesMatchGoTypes(t *testing.T) {
 		"startup_record":                 startupRecordFixture(t),
 		"native_proxy_response":          goTypeFixture(t, "internal/nativeproxy.Response", nativeproxy.Response{}),
 		"vault_custody_report":           goTypeFixture(t, "internal/credentialstore.CustodyReport", credentialstore.CustodyReport{}),
+		"launch_broker_event":            goTypeFixture(t, "internal/launchbroker.Event", launchbroker.Event{}),
 	}
 	phases := make([]string, 0, len(startupprotocol.Phases()))
 	for _, phase := range startupprotocol.Phases() {

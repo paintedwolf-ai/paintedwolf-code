@@ -124,5 +124,5 @@ func (id ID) String() string { return string(id) }
 // running: it is actionable before the job settles and resumes a wait on
 // that job without satisfying it.
 func AboutRunningWorker(id ID) bool {
-	return id == WorkerRoundNotice || id == WorkerMessageReceived
+	return anchorcatalog.HasLoopWake(string(id), anchorcatalog.LoopWakeRunningWorker)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -351,7 +352,7 @@ func reviewedOptionArgument(option ReviewedOption) map[string]any {
 
 // ArgvError carries an existing public rejection code and the exact word span.
 type ArgvError struct {
-	Code     string
+	Code     policycode.Code
 	Command  string
 	Word     string
 	Expected string
@@ -361,11 +362,6 @@ type ArgvError struct {
 func (e *ArgvError) Error() string {
 	return fmt.Sprintf("%s: %s %q: %s", e.Code, e.Command, e.Word, e.Expected)
 }
-
-const (
-	argvOptionUnsupported = "COMMAND_OPTION_UNSUPPORTED"
-	argvOperandInvalid    = "COMMAND_OPERAND_INVALID"
-)
 
 // CatalogBinder implements the language option grammar over catalog forms:
 // exact spellings, --long[=value], clustered short flags with an attached or
@@ -430,7 +426,7 @@ func (b *argvBinding) global(subcommand []string) error {
 	for _, name := range subcommand {
 		for {
 			if b.index >= len(b.argv) {
-				return b.fail(argvOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
+				return b.fail(policycode.CommandOperandInvalid, Field{Span: b.argv[len(b.argv)-1].Span}, "subcommand "+name)
 			}
 			word := b.argv[b.index]
 			if word.Value == name {
@@ -438,7 +434,7 @@ func (b *argvBinding) global(subcommand []string) error {
 				break
 			}
 			if !optionWord(word.Value) {
-				return b.fail(argvOperandInvalid, word, "subcommand "+name)
+				return b.fail(policycode.CommandOperandInvalid, word, "subcommand "+name)
 			}
 			if err := b.option(word, "global"); err != nil {
 				return err
@@ -449,19 +445,15 @@ func (b *argvBinding) global(subcommand []string) error {
 }
 
 func (b *argvBinding) options(scope string) error {
-	switch b.spec.Name {
-	case "echo":
-		return b.leadingOptions(func(word string) bool {
-			return len(word) > 1 && word[0] == '-' && strings.TrimLeft(word[1:], "neE") == ""
-		})
-	case "printf":
+	switch b.spec.OptionGrammar {
+	case toolcontract.OptionGrammarLeadingFlags:
+		return b.leadingOptions(b.flagCluster)
+	case toolcontract.OptionGrammarOperandsOnly:
 		return b.leadingOptions(func(string) bool { return false })
-	case "jobs":
-		return b.jobsOptions()
-	case "ps":
-		return b.psOptions()
-	case "python":
-		return b.pythonOptions(scope)
+	case toolcontract.OptionGrammarFlagClusters:
+		return b.clusterOptions()
+	case toolcontract.OptionGrammarInterpreter:
+		return b.interpreterOptions(scope)
 	}
 	operandsOnly := false
 	for b.index < len(b.argv) {
@@ -485,7 +477,9 @@ func (b *argvBinding) options(scope string) error {
 	return nil
 }
 
-func (b *argvBinding) pythonOptions(scope string) error {
+// interpreterOptions binds an interpreter's options up to its first operand
+// or a declared option that ends them; every later word is an operand.
+func (b *argvBinding) interpreterOptions(scope string) error {
 	operandsOnly := false
 	for b.index < len(b.argv) {
 		word := b.argv[b.index]
@@ -500,18 +494,52 @@ func (b *argvBinding) pythonOptions(scope string) error {
 			b.bound.EndOfOptions = true
 			operandsOnly = true
 		default:
-			isCodeOrModule := word.Value == "-c" || word.Value == "-m" ||
-				(strings.HasPrefix(word.Value, "-c") && len(word.Value) > 2) ||
-				(strings.HasPrefix(word.Value, "-m") && len(word.Value) > 2)
+			items := len(b.bound.Items)
 			if err := b.option(word, scope); err != nil {
 				return err
 			}
-			if isCodeOrModule {
-				operandsOnly = true
+			for _, item := range b.bound.Items[items:] {
+				if item.Option != nil && b.terminatesOptions(item.Option.Key) {
+					operandsOnly = true
+				}
 			}
 		}
 	}
 	return nil
+}
+
+func (b *argvBinding) terminatesOptions(key string) bool {
+	for _, form := range b.spec.Forms {
+		if form.Spellings[0] == key {
+			return form.TerminatesOptions
+		}
+	}
+	return false
+}
+
+// flagCluster reports a word whose every letter is a declared flag.
+func (b *argvBinding) flagCluster(word string) bool {
+	if !optionWord(word) || strings.HasPrefix(word, "--") {
+		return false
+	}
+	for i := 1; i < len(word); i++ {
+		form, ok := b.shortForm(word[i])
+		if !ok || form.Arity != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// shortForm is the declared form spelled "-" + letter.
+func (b *argvBinding) shortForm(letter byte) (toolcontract.OptionForm, bool) {
+	flag := "-" + string(letter)
+	for _, form := range b.spec.Forms {
+		if slices.Contains(form.Spellings, flag) {
+			return form, true
+		}
+	}
+	return toolcontract.OptionForm{}, false
 }
 
 func (b *argvBinding) leadingOptions(valid func(string) bool) error {
@@ -539,32 +567,9 @@ func (b *argvBinding) leadingOptions(valid func(string) bool) error {
 	return nil
 }
 
-func (b *argvBinding) jobsOptions() error {
-	operandsOnly := false
-	for b.index < len(b.argv) {
-		word := b.argv[b.index]
-		b.index++
-		switch {
-		case !operandsOnly && word.Value == "--":
-			b.bound.EndOfOptions = true
-			operandsOnly = true
-		case !operandsOnly && optionWord(word.Value):
-			if strings.TrimLeft(word.Value[1:], "lp") != "" {
-				return b.fail(argvOptionUnsupported, word, "catalogued option")
-			}
-			for i := 1; i < len(word.Value); i++ {
-				flag := "-" + word.Value[i:i+1]
-				b.record(toolcontract.OptionForm{Spellings: []string{flag}}, flag, word, nil, "")
-			}
-		default:
-			operand := word
-			b.bound.Items = append(b.bound.Items, BoundItem{Operand: &operand})
-		}
-	}
-	return nil
-}
-
-func (b *argvBinding) psOptions() error {
+// clusterOptions binds clustered short flags anywhere before "--"; a flag
+// taking a value consumes the rest of its word or the next word.
+func (b *argvBinding) clusterOptions() error {
 	operandsOnly := false
 	for b.index < len(b.argv) {
 		word := b.argv[b.index]
@@ -575,35 +580,31 @@ func (b *argvBinding) psOptions() error {
 			operandsOnly = true
 		case !operandsOnly && optionWord(word.Value):
 			if strings.HasPrefix(word.Value, "--") {
-				return b.fail(argvOptionUnsupported, word, "catalogued option")
+				return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 			}
 			suffix := word.Value[1:]
 			for i := 0; i < len(suffix); i++ {
-				ch := suffix[i]
-				flag := "-" + suffix[i:i+1]
-				switch ch {
-				case 'e', 'A', 'f', 'a', 'u', 'x', 'l':
-					if ch == 'A' {
-						flag = "-e"
-					}
-					b.record(toolcontract.OptionForm{Spellings: []string{flag}}, flag, word, nil, "")
-				case 'o', 'p':
-					rest := suffix[i+1:]
-					var val Field
-					if rest != "" {
-						val = word.SliceFrom(i + 2)
-					} else {
-						if b.index >= len(b.argv) {
-							return b.fail(argvOperandInvalid, word, "value for "+flag)
-						}
-						val = b.argv[b.index]
-						b.index++
-					}
-					b.record(toolcontract.OptionForm{Spellings: []string{flag}, Arity: 1}, flag, word, Fields{val}, "")
-					i = len(suffix)
-				default:
-					return b.fail(argvOptionUnsupported, word, "catalogued option")
+				form, ok := b.shortForm(suffix[i])
+				if !ok {
+					return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 				}
+				spelling := "-" + suffix[i:i+1]
+				if form.Arity == 0 {
+					b.record(form, spelling, word, nil, "")
+					continue
+				}
+				var val Field
+				if i+1 < len(suffix) {
+					val = word.SliceFrom(i + 2)
+				} else {
+					if b.index >= len(b.argv) {
+						return b.fail(policycode.CommandOperandInvalid, word, "value for "+spelling)
+					}
+					val = b.argv[b.index]
+					b.index++
+				}
+				b.record(form, spelling, word, Fields{val}, "")
+				break
 			}
 		default:
 			operand := word
@@ -619,12 +620,12 @@ func optionWord(word string) bool { return len(word) > 1 && word[0] == '-' }
 func (b *argvBinding) option(word Field, scope string) error {
 	b.index++
 	if form, ok := b.exact(word.Value, scope); ok {
-		if word.Value == "--help" && b.spec.Name != "external" {
+		if word.Value == "--help" && !b.spec.LaunchesExternalProgram() {
 			b.bound.Help = true
 		}
 		return b.consume(form, word.Value, word, Field{}, false)
 	}
-	if word.Value == "--help" && b.spec.Name != "external" {
+	if word.Value == "--help" && !b.spec.LaunchesExternalProgram() {
 		b.bound.Help = true
 		b.record(toolcontract.OptionForm{Spellings: []string{"--help"}, Scope: scope, ValueRole: "boolean"}, "--help", word, nil, "")
 		return nil
@@ -633,7 +634,7 @@ func (b *argvBinding) option(word Field, scope string) error {
 		name, _, attached := strings.Cut(word.Value, "=")
 		form, ok := b.exact(name, scope)
 		if !ok || !attached {
-			return b.fail(argvOptionUnsupported, word, "catalogued option")
+			return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 		}
 		return b.consume(form, name, word, word.SliceFrom(len(name)+1), true)
 	}
@@ -642,19 +643,19 @@ func (b *argvBinding) option(word Field, scope string) error {
 		return b.shorthandValue(form, word, word.SliceFrom(1))
 	}
 	if b.wholeWordPrimaries(scope) {
-		return b.fail(argvOptionUnsupported, word, "catalogued primary")
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued primary")
 	}
 	if _, ok := b.exact("-"+suffix[:1], scope); !ok {
 		if form, ok := b.shorthand(scope, "word"); ok {
 			return b.shorthandValue(form, word, word.SliceFrom(1))
 		}
-		return b.fail(argvOptionUnsupported, word, "catalogued option")
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued option")
 	}
 	for i := 0; i < len(suffix); i++ {
 		spelling := "-" + suffix[i:i+1]
 		form, ok := b.exact(spelling, scope)
 		if !ok {
-			return b.fail(argvOptionUnsupported, word, "catalogued short option "+spelling)
+			return b.fail(policycode.CommandOptionUnsupported, word, "catalogued short option "+spelling)
 		}
 		if form.Arity == 0 {
 			b.record(form, spelling, word, nil, "")
@@ -720,27 +721,27 @@ func (b *argvBinding) consume(form toolcontract.OptionForm, spelling string, wor
 	switch form.Arity {
 	case 0:
 		if attached {
-			return b.fail(argvOperandInvalid, word, "no value for "+spelling)
+			return b.fail(policycode.CommandOperandInvalid, word, "no value for "+spelling)
 		}
 		b.record(form, spelling, word, nil, "")
 	case -1:
 		return b.optional(form, spelling, word, value, attached)
 	case -2:
 		if attached {
-			return b.fail(argvOperandInvalid, word, "separate words for "+spelling)
+			return b.fail(policycode.CommandOperandInvalid, word, "separate words for "+spelling)
 		}
 		return b.delimited(form, spelling, word)
 	default:
 		values := Fields{}
 		if attached {
 			if form.Arity != 1 || (!strings.HasPrefix(spelling, "--") && len(spelling) != 2) {
-				return b.fail(argvOperandInvalid, word, "separate value words for "+spelling)
+				return b.fail(policycode.CommandOperandInvalid, word, "separate value words for "+spelling)
 			}
 			values = append(values, value)
 		}
 		for len(values) < form.Arity {
 			if b.index >= len(b.argv) {
-				return b.fail(argvOperandInvalid, word, form.ValueRole+" value for "+spelling)
+				return b.fail(policycode.CommandOperandInvalid, word, form.ValueRole+" value for "+spelling)
 			}
 			values = append(values, b.argv[b.index])
 			b.index++
@@ -772,7 +773,7 @@ func (b *argvBinding) optional(form toolcontract.OptionForm, spelling string, wo
 		}
 		b.record(form, spelling, word, values, "")
 	default:
-		return b.fail(argvOptionUnsupported, word, "catalogued consumption for "+spelling)
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued consumption for "+spelling)
 	}
 	return nil
 }
@@ -790,12 +791,12 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 			b.index++
 		}
 		if len(values) == 0 {
-			return b.fail(argvOperandInvalid, word, form.ValueRole+" values for "+spelling)
+			return b.fail(policycode.CommandOperandInvalid, word, form.ValueRole+" values for "+spelling)
 		}
 		b.record(form, spelling, word, values, "")
 		return nil
 	default:
-		return b.fail(argvOptionUnsupported, word, "catalogued consumption for "+spelling)
+		return b.fail(policycode.CommandOptionUnsupported, word, "catalogued consumption for "+spelling)
 	}
 	values := Fields{}
 	for b.index < len(b.argv) {
@@ -803,21 +804,21 @@ func (b *argvBinding) delimited(form toolcontract.OptionForm, spelling string, w
 		b.index++
 		if next.Value == ";" || (next.Value == "+" && len(values) > 0 && values[len(values)-1].Value == "{}") {
 			if len(values) == 0 {
-				return b.fail(argvOperandInvalid, word, form.ValueRole+" before terminator for "+spelling)
+				return b.fail(policycode.CommandOperandInvalid, word, form.ValueRole+" before terminator for "+spelling)
 			}
 			b.record(form, spelling, word, values, next.Value)
 			return nil
 		}
 		values = append(values, next)
 	}
-	return b.fail(argvOperandInvalid, word, "; or {} + terminator for "+spelling)
+	return b.fail(policycode.CommandOperandInvalid, word, "; or {} + terminator for "+spelling)
 }
 
 func (b *argvBinding) record(form toolcontract.OptionForm, spelling string, word Field, values Fields, terminator string) {
 	b.bound.Items = append(b.bound.Items, BoundItem{Option: &BoundOption{Key: form.Spellings[0], Spelling: spelling, Scope: form.Scope, ValueRole: form.ValueRole, Values: values, Terminator: terminator, Span: word.Span}})
 }
 
-func (b *argvBinding) fail(code string, word Field, expected string) error {
+func (b *argvBinding) fail(code policycode.Code, word Field, expected string) error {
 	return &ArgvError{Code: code, Command: b.spec.Name, Word: word.Value, Expected: expected, Span: word.Span}
 }
 

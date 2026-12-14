@@ -272,7 +272,7 @@ func (p *blockingUtilityProvider) Complete(ctx context.Context, _ modelcall.Comp
 }
 
 func TestRoutingForegroundPreemptsActiveBackgroundUtility(t *testing.T) {
-	for _, purpose := range []string{"warm_seed", "compaction", "session_title"} {
+	for purpose, class := range map[string]UtilityClass{"warm_seed": UtilityClassOverlay, "compaction": UtilityClassBackground, "session_title": UtilityClassGift} {
 		t.Run(purpose, func(t *testing.T) {
 			p := &blockingUtilityProvider{
 				admissionProvider: admissionProvider{local: true, scriptedStreamProvider: scriptedStreamProvider{
@@ -285,7 +285,7 @@ func TestRoutingForegroundPreemptsActiveBackgroundUtility(t *testing.T) {
 			client.plane = NewUtilityPlane()
 			decorated, err := client.registry.Get("local")
 			testutil.FailErr(t, "get decorated local provider", err)
-			sum := &RegistrySummarizer{Plane: client.plane, Purpose: purpose, Class: ClassForPurpose(purpose)}
+			sum := &RegistrySummarizer{Plane: client.plane, Purpose: purpose, Class: class}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)

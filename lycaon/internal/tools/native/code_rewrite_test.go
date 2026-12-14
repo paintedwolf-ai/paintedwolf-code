@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -42,7 +43,7 @@ func TestRewriteSourceRejectsInvalidAndBroadPatterns(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			_, changed, err := RewriteSource(t.Context(), tc.path, "", tc.pattern, tc.rewrite, tc.source)
 			reject := toolrejection.AsToolReject(err)
-			if changed || reject == nil || reject.Code != tc.code {
+			if changed || reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("changed=%v err=%v", changed, err)
 			}
 		})
@@ -67,7 +68,7 @@ func TestRewriteSourcePreservesParserFailure(t *testing.T) {
 	cancel()
 	_, _, err := RewriteSource(ctx, "a.go", "", "f($A)", "g($A)", "package p\nfunc run() { f(1) }\n")
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "SOURCE_PARSE_INCOMPLETE" || reject.Data["parse_reason"] != "canceled" {
+	if reject == nil || reject.Code != policycode.SourceParseIncomplete || reject.Data["parse_reason"] != "canceled" {
 		t.Fatalf("parser failure=%v", err)
 	}
 }
