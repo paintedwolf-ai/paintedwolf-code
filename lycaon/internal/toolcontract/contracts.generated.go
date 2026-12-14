@@ -272,18 +272,12 @@ const (
 // Tool classes declared under tool_classes.
 const (
 	ClassAskReadOnlySurface Class = 1 << iota
-	ClassBareRepoScopeReject
-	ClassCommandProgressUpdate
-	ClassCommandSnapshotCapture
 	ClassCommandSurface
-	ClassContinuationRecall
 	ClassDefersPhaseExit
 	ClassDelegation
 	ClassEndsWorkerCycle
 	ClassExecutionReceipt
-	ClassExtendedDiagnosticLimit
 	ClassHeldTerminalView
-	ClassHiddenWhenEmpty
 	ClassInlineSurvey
 	ClassNextActionTarget
 	ClassOverlayPromote
@@ -296,11 +290,9 @@ const (
 	ClassPythonExecution
 	ClassResumesWorker
 	ClassScanDrilldown
-	ClassSecretReferenceFileExempt
 	ClassSourceExcerptProjection
 	ClassStartsWorkerRound
 	ClassStaticPageTarget
-	ClassStreamProjecting
 	ClassSurveyTool
 	ClassTargetedInspection
 	ClassTaskDispatch
@@ -312,7 +304,7 @@ var compiledClasses = map[string]Class{
 	"ask_user":            ClassDefersPhaseExit,
 	"capture_page":        ClassPageView | ClassProducesVisual,
 	"code_rewrite":        ClassPartialFileChange,
-	"command":             ClassAskReadOnlySurface | ClassCommandProgressUpdate | ClassCommandSnapshotCapture | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution | ClassStreamProjecting,
+	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
 	"complete_leg":        ClassEndsWorkerCycle,
 	"edit":                ClassPartialFileChange,
@@ -320,7 +312,7 @@ var compiledClasses = map[string]Class{
 	"grep":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
 	"held_result":         ClassPollsWork,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"jq_edit":             ClassPartialFileChange | ClassSecretReferenceFileExempt,
+	"jq_edit":             ClassPartialFileChange,
 	"list_dir":            ClassNextActionTarget | ClassSurveyTool,
 	"measure_page":        ClassStaticPageTarget,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
@@ -332,7 +324,7 @@ var compiledClasses = map[string]Class{
 	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
 	"read":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
-	"recall":              ClassContinuationRecall | ClassSourceExcerptProjection,
+	"recall":              ClassSourceExcerptProjection,
 	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
 	"render_view":         ClassProducesVisual,
 	"replace_lines":       ClassPartialFileChange,
@@ -341,10 +333,9 @@ var compiledClasses = map[string]Class{
 	"scan_query":          ClassScanDrilldown,
 	"scan_summary":        ClassScanDrilldown,
 	"shelve_overlay":      ClassWorkerLifecycle,
-	"skills_read":         ClassHiddenWhenEmpty,
 	"source_history":      ClassSourceExcerptProjection,
-	"submit_verdict":      ClassDefersPhaseExit | ClassExtendedDiagnosticLimit,
-	"summarize":           ClassBareRepoScopeReject | ClassNextActionTarget,
+	"submit_verdict":      ClassDefersPhaseExit,
+	"summarize":           ClassNextActionTarget,
 	"survey_repo":         ClassSurveyTool,
 	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
 	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual,
@@ -359,40 +350,32 @@ var compiledClasses = map[string]Class{
 }
 
 var compiledClassMembers = map[Class][]string{
-	ClassAskReadOnlySurface:        {"command"},
-	ClassBareRepoScopeReject:       {"summarize"},
-	ClassCommandProgressUpdate:     {"command"},
-	ClassCommandSnapshotCapture:    {"command"},
-	ClassCommandSurface:            {"command", "verify", "terminal_open"},
-	ClassContinuationRecall:        {"recall"},
-	ClassDefersPhaseExit:           {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
-	ClassDelegation:                {"plan_from_blueprint", "instruct_worker"},
-	ClassEndsWorkerCycle:           {"complete_leg", "request_decision"},
-	ClassExecutionReceipt:          {"command", "verify", "terminal_open", "command_output", "terminal_read"},
-	ClassExtendedDiagnosticLimit:   {"submit_verdict"},
-	ClassHeldTerminalView:          {"terminal_open", "terminal_snapshot"},
-	ClassHiddenWhenEmpty:           {"skills_read"},
-	ClassInlineSurvey:              {"command", "pack_board"},
-	ClassNextActionTarget:          {"read", "find", "list_dir", "summarize", "grep"},
-	ClassOverlayPromote:            {"preview_overlay", "promote_overlay", "reject_overlay"},
-	ClassPageView:                  {"capture_page", "page_open"},
-	ClassPartialFileChange:         {"edit", "replace_lines", "jq_edit", "code_rewrite"},
-	ClassPollsWork:                 {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
-	ClassProcessControl:            {"process_list", "process_signal"},
-	ClassProducesVisual:            {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
-	ClassProgramExecution:          {"command", "verify"},
-	ClassPythonExecution:           {"python"},
-	ClassResumesWorker:             {"answer_decision"},
-	ClassScanDrilldown:             {"scan_list", "scan_summary", "scan_query"},
-	ClassSecretReferenceFileExempt: {"jq_edit"},
-	ClassSourceExcerptProjection:   {"recall", "source_history"},
-	ClassStartsWorkerRound:         {"task", "instruct_worker"},
-	ClassStaticPageTarget:          {"page_open", "measure_page"},
-	ClassStreamProjecting:          {"command"},
-	ClassSurveyTool:                {"list_dir", "find", "grep", "read", "survey_repo"},
-	ClassTargetedInspection:        {"grep", "read"},
-	ClassTaskDispatch:              {"task"},
-	ClassWorkerLifecycle:           {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
+	ClassAskReadOnlySurface:      {"command"},
+	ClassCommandSurface:          {"command", "verify", "terminal_open"},
+	ClassDefersPhaseExit:         {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
+	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
+	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
+	ClassExecutionReceipt:        {"command", "verify", "terminal_open", "command_output", "terminal_read"},
+	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
+	ClassInlineSurvey:            {"command", "pack_board"},
+	ClassNextActionTarget:        {"read", "find", "list_dir", "summarize", "grep"},
+	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
+	ClassPageView:                {"capture_page", "page_open"},
+	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit", "code_rewrite"},
+	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
+	ClassProcessControl:          {"process_list", "process_signal"},
+	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
+	ClassProgramExecution:        {"command", "verify"},
+	ClassPythonExecution:         {"python"},
+	ClassResumesWorker:           {"answer_decision"},
+	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
+	ClassSourceExcerptProjection: {"recall", "source_history"},
+	ClassStartsWorkerRound:       {"task", "instruct_worker"},
+	ClassStaticPageTarget:        {"page_open", "measure_page"},
+	ClassSurveyTool:              {"list_dir", "find", "grep", "read", "survey_repo"},
+	ClassTargetedInspection:      {"grep", "read"},
+	ClassTaskDispatch:            {"task"},
+	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
 }
 
 var compiledFamilies = map[string][]string{
