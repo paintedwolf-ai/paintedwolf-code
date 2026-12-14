@@ -40,7 +40,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 			*out = append(*out, LiteralSet{
 				File:     rel,
 				Location: pyUse(node, lang, src),
-				NonSet:   pyNonSet(node, lang, src, members),
+				NonSet:   pyNonSet(node, lang, src, members, rel),
 				Line:     int(node.StartPoint().Row) + 1,
 				Lang:     "py",
 				Shape:    node.Type(lang),
@@ -52,7 +52,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 			*out = append(*out, LiteralSet{
 				File:     rel,
 				Location: pyUse(node, lang, src),
-				NonSet:   pyNonSet(node, lang, src, members),
+				NonSet:   pyNonSet(node, lang, src, members, rel),
 				Line:     int(node.StartPoint().Row) + 1,
 				Lang:     "py",
 				Shape:    "dict",
@@ -69,9 +69,9 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 // A command's directly supplied argument vector is positional, whereas
 // membership checks on a stored list or tuple remain in the selection.
 // Likewise JSON serialization consumes a record, not a key validator.
-func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, members []string) string {
+func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, members []string, rel string) string {
 	if node.Type(lang) == "dictionary" {
-		return pyRecordUse(node, lang, src, members)
+		return pyRecordUse(node, lang, src, members, rel)
 	}
 	parent := node.Parent()
 	if parent == nil || parent.Type(lang) != "argument_list" || parent.NamedChildCount() == 0 || parent.NamedChild(0).StartByte() != node.StartByte() {

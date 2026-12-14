@@ -75,6 +75,10 @@ func (s pySource) harnessResponse(n *gotreesitter.Node) bool {
 	}
 	switch s.text(s.field(args.Parent(), "function")) {
 	case "app.request", "application.request", "self._transport.request", "self.app.request", "self.request":
+		keys, ok := pyDictStringKeyMembers(n, s.l, s.src)
+		if !ok || (!slices.Equal(keys, []string{"id", "tool_calls"}) && !slices.Equal(keys, []string{"content", "id", "tool_calls"})) {
+			return false
+		}
 		return s.dictValue(n, "id") != nil && s.dictValue(n, "tool_calls") != nil
 	}
 	return false
@@ -82,15 +86,17 @@ func (s pySource) harnessResponse(n *gotreesitter.Node) bool {
 
 // The harness consumes a list of call records. The arguments inside a
 // record are deliberately not covered: they can contain a dispatch table.
-func (s pySource) toolCall(n *gotreesitter.Node) bool {
+func (s pySource) toolCall(n *gotreesitter.Node, rel string) bool {
 	list := n.Parent()
 	if s.kind(list) != "list" && s.kind(list) != "tuple" {
 		return false
 	}
-	for _, name := range []string{"id", "name", "args"} {
-		if s.dictValue(n, name) == nil {
-			return false
-		}
+	if s.literal(s.dictValue(n, "name")) == "" || s.kind(s.dictValue(n, "args")) != "dictionary" {
+		return false
+	}
+	id := s.dictValue(n, "id")
+	if s.literal(id) == "" && (s.kind(id) != "call" || s.text(s.field(id, "function")) != "str") {
+		return false
 	}
 	parent := list.Parent()
 	switch s.kind(parent) {
@@ -100,9 +106,14 @@ func (s pySource) toolCall(n *gotreesitter.Node) bool {
 		if s.text(s.field(parent, "name")) != "tool_calls" || s.kind(parent.Parent()) != "argument_list" {
 			return false
 		}
-		switch s.text(s.field(parent.Parent().Parent(), "function")) {
-		case "client.respond", "ctx.client.respond", "self.client.respond", "ScriptedTurn":
-			return true
+		args := parent.Parent()
+		if !strings.HasPrefix(rel, "scripts/coordinator-benchmark/grounding/") || args.NamedChildCount() < 2 {
+			return false
+		}
+		switch s.text(s.field(args.Parent(), "function")) {
+		case "client.respond", "ctx.client.respond", "self.client.respond":
+			request := args.NamedChild(0)
+			return s.kind(request) == "subscript" && s.literal(s.field(request, "subscript")) == "id"
 		}
 	}
 	return false
@@ -131,9 +142,9 @@ func (s pySource) citedEvidence(n *gotreesitter.Node, keys []string) bool {
 	return true
 }
 
-func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, keys []string) string {
+func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, keys []string, rel string) string {
 	s := pySource{lang, src}
-	if slices.Equal(keys, []string{"args", "id", "name"}) && s.toolCall(n) {
+	if slices.Equal(keys, []string{"args", "id", "name"}) && s.toolCall(n, rel) {
 		return "harness response tool call"
 	}
 	if s.citedEvidence(n, keys) {
