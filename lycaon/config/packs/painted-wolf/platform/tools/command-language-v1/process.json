@@ -1230,6 +1230,7 @@
         {
           "when": "always",
           "group": "Running programs",
+          "headline_tier": 1,
           "label": "Run process",
           "phase": "execute",
           "process": true

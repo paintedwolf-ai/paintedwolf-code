@@ -11,8 +11,27 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func makeActivityRule(role, group, label, phase string) activityRule {
-	return activityRule{role: role, group: group, label: label, phase: phase}
+type testActivityGroup struct {
+	name         string
+	headlineTier int
+}
+
+var (
+	groupCheckingFileMetadata  = testActivityGroup{name: "Checking file metadata", headlineTier: 0}
+	groupComparingFiles        = testActivityGroup{name: "Comparing files", headlineTier: 1}
+	groupInspectingEnvironment = testActivityGroup{name: "Inspecting environment", headlineTier: 0}
+	groupInspectingGit         = testActivityGroup{name: "Inspecting Git", headlineTier: 1}
+	groupManagingGitBranches   = testActivityGroup{name: "Managing Git branches", headlineTier: 0}
+	groupMappingCodebase       = testActivityGroup{name: "Mapping codebase", headlineTier: 2}
+	groupReadingFiles          = testActivityGroup{name: "Reading files", headlineTier: 1}
+	groupRecordingGitChanges   = testActivityGroup{name: "Recording Git changes", headlineTier: 1}
+	groupSearchingCodebase     = testActivityGroup{name: "Searching codebase", headlineTier: 1}
+	groupSummarizingSource     = testActivityGroup{name: "Summarizing source", headlineTier: 2}
+	groupSyncingGitRemote      = testActivityGroup{name: "Syncing Git remote", headlineTier: 0}
+)
+
+func makeActivityRule(role string, group testActivityGroup, label string, phase api.CommandActivityPhase) activityRule {
+	return activityRule{role: role, group: group.name, headlineTier: group.headlineTier, label: label, phase: phase}
 }
 
 func activityFixture(id, parent, operation, command string, start int) activityInput {

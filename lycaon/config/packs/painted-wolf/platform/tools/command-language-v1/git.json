@@ -148,12 +148,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -375,12 +377,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Check Git status",
           "phase": "inspect"
         }
@@ -692,12 +696,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Compare Git changes",
           "phase": "inspect"
         }
@@ -1076,12 +1082,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -1301,12 +1309,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Compare Git changes",
           "phase": "inspect"
         }
@@ -1504,12 +1514,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -1762,12 +1774,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -1927,12 +1941,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -2173,12 +2189,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -2386,12 +2404,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -2532,12 +2552,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -2678,12 +2700,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -2864,12 +2888,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -2998,12 +3024,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -3144,12 +3172,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -3386,12 +3416,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -3719,6 +3751,7 @@
         {
           "when": "always",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Search text",
           "phase": "inspect"
         }
@@ -3980,12 +4013,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -4160,12 +4195,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -4334,12 +4371,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -4581,12 +4620,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -4767,12 +4808,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Compare Git changes",
           "phase": "inspect"
         }
@@ -4990,12 +5033,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -5237,12 +5282,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -5589,6 +5636,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Compare Git changes",
           "phase": "inspect"
         }
@@ -5763,12 +5811,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Stage changes",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -5970,12 +6020,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Stage changes",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -6201,12 +6253,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Stage changes",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -6373,12 +6427,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -6515,12 +6571,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -6654,12 +6712,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -6797,12 +6857,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -6939,12 +7001,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -7077,12 +7141,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -7238,12 +7304,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -7385,12 +7453,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -7532,12 +7602,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "Read Git history",
           "phase": "inspect"
         }
@@ -7738,6 +7810,7 @@
         {
           "when": "always",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Create commit",
           "phase": "mutate"
         }
@@ -7936,6 +8009,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -8141,6 +8215,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -8320,6 +8395,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -8570,6 +8646,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -8757,6 +8834,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -8956,6 +9034,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -9130,6 +9209,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -9349,6 +9429,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -9578,6 +9659,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -9783,6 +9865,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -9967,6 +10050,7 @@
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }
@@ -10976,12 +11060,14 @@
         {
           "when": "not_read_only",
           "group": "Recording Git changes",
+          "headline_tier": 1,
           "label": "Change Git state",
           "phase": "mutate"
         },
         {
           "when": "always",
           "group": "Inspecting Git",
+          "headline_tier": 1,
           "label": "List Git refs",
           "phase": "inspect"
         }

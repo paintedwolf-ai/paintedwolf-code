@@ -228,3 +228,24 @@ func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
 		t.Fatal("command activity declared in two manifests was merged")
 	}
 }
+
+func TestActivityEntryValidateChecksHeadlineTierRange(t *testing.T) {
+	base := nativemanifest.ActivityEntry{
+		When:  nativemanifest.ActivityAlways,
+		Group: "Reading files",
+		Label: "Read file",
+		Phase: nativemanifest.ActivityPhaseInspect,
+	}
+	for _, tier := range []int{0, 1, 2} {
+		entry := base
+		entry.HeadlineTier = tier
+		testutil.FailErr(t, "valid headline_tier", entry.Validate())
+	}
+	for _, tier := range []int{-1, 3} {
+		entry := base
+		entry.HeadlineTier = tier
+		if err := entry.Validate(); err == nil {
+			t.Fatalf("headline_tier %d should be rejected", tier)
+		}
+	}
+}

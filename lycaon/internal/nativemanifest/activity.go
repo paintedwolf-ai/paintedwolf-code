@@ -61,7 +61,10 @@ var activityDefaultKeys = []string{
 type ActivityEntry struct {
 	When  string `yaml:"when" json:"when"`
 	Group string `yaml:"group" json:"group"`
-	Label string `yaml:"label" json:"label"`
+	// HeadlineTier ranks the entry's display group within its phase when naming
+	// a span of activities (0 = setup/bookkeeping, 1 = main work, 2 = codebase-wide).
+	HeadlineTier int    `yaml:"headline_tier,omitempty" json:"headline_tier,omitempty"`
+	Label        string `yaml:"label" json:"label"`
 	Phase string `yaml:"phase" json:"phase"`
 	Role  string `yaml:"role,omitempty" json:"role,omitempty"`
 	// Process marks an external process launch, whose row shows its command.
@@ -103,6 +106,9 @@ func (e ActivityEntry) Validate() error {
 	case "", ActivitySubjectFocus, ActivitySubjectBundle:
 	default:
 		return fmt.Errorf("activity subject %q is not declared", e.Subject)
+	}
+	if e.HeadlineTier < 0 || e.HeadlineTier > 2 {
+		return fmt.Errorf("activity headline_tier %d must be between 0 and 2", e.HeadlineTier)
 	}
 	if strings.TrimSpace(e.Group) == "" || strings.TrimSpace(e.Label) == "" {
 		return fmt.Errorf("activity entry needs a group and a label")

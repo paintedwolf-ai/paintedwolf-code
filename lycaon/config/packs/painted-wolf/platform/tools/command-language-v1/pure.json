@@ -224,6 +224,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Edit file",
           "phase": "mutate"
         }
@@ -3580,6 +3581,7 @@
         {
           "when": "read_only",
           "group": "Reading files",
+          "headline_tier": 1,
           "label": "Read file",
           "phase": "inspect",
           "needs_reads": true
@@ -4145,6 +4147,7 @@
         {
           "when": "otherwise",
           "group": "Comparing files",
+          "headline_tier": 1,
           "label": "Compare files",
           "phase": "inspect",
           "needs_reads": true
