@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { createLycaonClient } from "../api/client-impl.ts";
-import type { ProjectWatchListResponse, StandingWatch, WatchRun } from "../api/types.ts";
+import type { ProjectWatchSnapshot, StandingWatch, WatchRun } from "../api/types.ts";
 import {
   applyWatchRunUpdatedEvent, applyWatchUpdatedEvent, invalidateWatchesForReconnect,
   projectWatchesFor, refreshProjectWatches, retainProjectWatchesProject,
@@ -29,7 +29,7 @@ function row(sequence: number, status: WatchRun["status"], values: Partial<Watch
 }
 
 function response(sequence: number, runs: WatchRun[], parent?: StandingWatch) {
-  const data: ProjectWatchListResponse = {
+  const data: ProjectWatchSnapshot = {
     sequence, runs, watches: parent ? [{
       project_id: pid, watch_id: wid, owner_kind: "person", revision: parent.revision, standing_watch: parent,
     }] : [],

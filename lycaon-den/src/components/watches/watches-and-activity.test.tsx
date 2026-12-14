@@ -248,7 +248,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       target: { kind: "existing_chat", session_id: SESS_ID } }));
     const client = stubClient({
       listWatches: async () => ({ watches: [watch] }),
-      listProjectWatches: async () => ({
+      getProjectWatchSnapshot: async () => ({
         watches: [{ watch_id: existing.watch_id, owner_kind: "person", project_id: PROJ_ID,
           revision: existing.revision, standing_watch: existing }],
         sequence: 1, runs: [], enabled_standing_total: 1,
@@ -355,7 +355,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
     const keepWatch = vi.fn();
     const client = stubClient({ keepWatch, listWatches: async () => ({ watches: [source] }),
-      listProjectWatches: async () => ({ watches: [] }) });
+      getProjectWatchSnapshot: async () => ({ watches: [] }) });
     await refreshSessionWatches(client, SESS_ID);
     const opened = vi.fn();
     const unregister = registerOpenRunningStageSink(opened);
@@ -457,7 +457,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const existing = makeStandingWatch({ revision: 2 });
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: vi.fn(async () => ({
+        getProjectWatchSnapshot: vi.fn(async () => ({
           watches: [
             {
               watch_id: existing.watch_id,
@@ -517,7 +517,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       keepWatch,
       cancelWatch,
       listWatches: vi.fn(async () => ({ watches: [p1, p2, p3, p4] })),
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
@@ -768,7 +768,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     applyProjectBackgroundSnapshot(PROJ_ID, { revision: 1, processes: [] });
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: vi.fn(async () => ({
+        getProjectWatchSnapshot: vi.fn(async () => ({
           watches: [],
           daily_spend_cap_nano_usd: 0,
           has_unpriced_standing_watch: false,
@@ -829,7 +829,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       runStandingWatchNow,
       deleteStandingWatch,
       listWatchRuns,
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [
           {
             watch_id: currentStanding.watch_id,
@@ -1113,7 +1113,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     upsertStandingWatchInStore(disabledSW);
 
     const actionClient = stubClient({
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [
           {
             watch_id: disabledSW.watch_id,

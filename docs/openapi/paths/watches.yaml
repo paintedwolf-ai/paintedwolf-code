@@ -3,8 +3,8 @@ paths:
     get:
       tags:
       - projects
-      operationId: listProjectWatches
-      summary: List agent watches and person-owned standing watches for a project
+      operationId: getProjectWatchSnapshot
+      summary: Get the project watch snapshot
       parameters:
       - $ref: ../components/parameters.yaml#/components/parameters/ProjectId
       - name: owner
@@ -19,11 +19,11 @@ paths:
           default: all
       responses:
         '200':
-          description: Project watches and configured daily spend estimate
+          description: Project watches, standing run history, event position and daily spend estimate
           content:
             application/json:
               schema:
-                $ref: ../components/schemas/watches.yaml#/components/schemas/ProjectWatchListResponse
+                $ref: ../components/schemas/watches.yaml#/components/schemas/ProjectWatchSnapshot
         '400':
           $ref: ../components/responses.yaml#/components/responses/BadRequest
         '401':

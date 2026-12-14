@@ -188,7 +188,7 @@ it.each(pauseReasons)("publishes and clears %s within its project", async (reaso
   try {
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: async () => ({
+        getProjectWatchSnapshot: async () => ({
           watches: [paused, disabled].map((watch) => ({
             watch_id: watch.watch_id,
             owner_kind: "person" as const,
