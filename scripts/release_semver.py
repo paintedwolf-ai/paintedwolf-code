@@ -9,12 +9,35 @@ from pathlib import Path
 import re
 
 
-SEMVER = re.compile(
-    r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-((?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
-    r"(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?"
-    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
+_ASCII_DIGITS = frozenset("0123456789")
+_SEMVER_IDENT_CHARS = frozenset(
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-"
 )
+
+
+def _is_ascii_digits(part: str) -> bool:
+    return bool(part) and all(ch in _ASCII_DIGITS for ch in part)
+
+
+def _parse_core_number(part: str, raw: str) -> int:
+    if not _is_ascii_digits(part) or (len(part) > 1 and part[0] == "0"):
+        raise ValueError(f"invalid SemVer: {raw}")
+    return int(part)
+
+
+def _validate_identifier(part: str, raw: str, *, reject_numeric_leading_zero: bool) -> None:
+    if not part:
+        raise ValueError(f"invalid SemVer: {raw}")
+    all_digits = True
+    for ch in part:
+        if ch in _ASCII_DIGITS:
+            continue
+        if ch in _SEMVER_IDENT_CHARS:
+            all_digits = False
+            continue
+        raise ValueError(f"invalid SemVer: {raw}")
+    if reject_numeric_leading_zero and all_digits and len(part) > 1 and part[0] == "0":
+        raise ValueError(f"invalid SemVer: {raw}")
 
 
 @cache
@@ -63,14 +86,27 @@ class Version:
 
 
 def parse(raw: str) -> Version:
-    match = SEMVER.fullmatch(raw)
-    if not match:
+    if "+" in raw:
+        main, build = raw.split("+", 1)
+        for ident in build.split("."):
+            _validate_identifier(ident, raw, reject_numeric_leading_zero=False)
+    else:
+        main = raw
+
+    if "-" in main:
+        core_text, prerelease_text = main.split("-", 1)
+        prerelease: tuple[str, ...] | None = tuple(prerelease_text.split("."))
+        for ident in prerelease:
+            _validate_identifier(ident, raw, reject_numeric_leading_zero=True)
+    else:
+        core_text = main
+        prerelease = None
+
+    core_parts = core_text.split(".")
+    if len(core_parts) != 3:
         raise ValueError(f"invalid SemVer: {raw}")
-    prerelease = match.group(4)
-    return Version(
-        *(int(match.group(index)) for index in range(1, 4)),
-        None if prerelease is None else tuple(prerelease.split(".")),
-    )
+    major, minor, patch = (_parse_core_number(part, raw) for part in core_parts)
+    return Version(major, minor, patch, prerelease)
 
 
 def compare(left: Version, right: Version) -> int:
