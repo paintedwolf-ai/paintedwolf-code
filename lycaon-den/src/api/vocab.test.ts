@@ -103,7 +103,10 @@ describe("generated Den vocab value constants", () => {
     }
 
     // Reverse check: no undeclared or stale namespace exists in vocab.generated.ts.
-    expect([...Object.keys(exported)].sort()).toEqual([...expectedExportNames].sort());
+    const actualExportNames = Object.keys(exported)
+      .filter((name) => name !== "$$moduleUrl")
+      .sort();
+    expect(actualExportNames).toEqual([...expectedExportNames].sort());
   });
 
   it("preserves exact literal types and wire values", () => {
