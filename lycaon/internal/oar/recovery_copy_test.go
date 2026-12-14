@@ -164,6 +164,12 @@ func TestResourceFeedbackDistinguishesUnknownFromMeasuredZero(t *testing.T) {
 			gc.ObservationData = map[string]any{}
 		}
 		gc.ObservationData["limit_observation_known"] = true
+		if _, isStr := values["maximum"].(string); isStr {
+			if _, err := ProjectActivation(gc); err == nil {
+				t.Fatalf("values %v: malformed string maximum must report diagnostic type mismatch", values)
+			}
+			continue
+		}
 		text := oarcore.RenderCopy(hints.HintCodes["COMMAND_LIMIT_EXCEEDED"].What, mustActivation(t, gc))
 		_, maxKnown := values["maximum"].(int)
 		_, observedKnown := values["observed"].(int)

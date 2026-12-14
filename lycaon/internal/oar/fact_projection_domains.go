@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -148,8 +149,16 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		if value == nil {
 			return "", true
 		}
-		s, ok := value.(string)
-		return s, ok
+		switch v := value.(type) {
+		case string:
+			return v, true
+		case int:
+			return strconv.FormatInt(int64(v), 10), true
+		case int64:
+			return strconv.FormatInt(v, 10), true
+		default:
+			return nil, false
+		}
 	case oarcore.TypeInt:
 		switch n := value.(type) {
 		case int:
@@ -237,9 +246,15 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 		return nil
 	}
 	env := pub.set.Environment()
+	installedEnv, _ := InstalledEngineDeclaration().Environment()
 	names := make([]string, 0, len(m))
 	for name := range m {
 		if _, declared := env.Facts[name]; !declared {
+			if installedEnv != nil {
+				if _, known := installedEnv.Facts[name]; known {
+					continue
+				}
+			}
 			return fmt.Errorf("oar derived %s: undeclared fact %q", sourceSymbol, name)
 		}
 		names = append(names, name)

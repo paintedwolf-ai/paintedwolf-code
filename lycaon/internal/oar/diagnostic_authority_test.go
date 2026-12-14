@@ -56,7 +56,7 @@ func TestMixedAuthorityAssignmentEvaluatedAcrossEveryAnchor(t *testing.T) {
 	testutil.FailErr(t, "NewLoader", err)
 	loader.SetDeclaration(decl)
 
-	compileAssignmentRule := func(id, onAnchor, wantValue string) *GuardPipeline {
+	compileAssignmentRule := func(id, onAnchor, localAnchor, wantValue string) *GuardPipeline {
 		t.Helper()
 		ruleYAML := fmt.Sprintf(`spec_version: "1.0"
 id: %s
@@ -70,7 +70,9 @@ when: 'paintedwolf.assignment == %q'
 what: assignment matched %s
 `, id, onAnchor, wantValue, wantValue)
 		rule := compileTestRuleYAML(t, loader, id, ruleYAML)
-		return NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(localAnchor)
+		return pipe
 	}
 
 	const (
@@ -86,8 +88,8 @@ what: assignment matched %s
 				onAnchor = localAnchor
 			}
 
-			authPipe := compileAssignmentRule("ASSIGN_AUTH_MATCH", onAnchor, authVal)
-			diagPipe := compileAssignmentRule("ASSIGN_DIAG_MATCH", onAnchor, diagVal)
+			authPipe := compileAssignmentRule("ASSIGN_AUTH_MATCH", onAnchor, localAnchor, authVal)
+			diagPipe := compileAssignmentRule("ASSIGN_DIAG_MATCH", onAnchor, localAnchor, diagVal)
 
 			gc := NewGuardContext()
 			gc.Anchor = localAnchor
@@ -243,7 +245,9 @@ when: '%s == true'
 what: %s fired
 `, id, fact, fact, id)
 		rule := compileTestRuleYAML(t, loader, id, ruleYAML)
-		return NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(AnchorToolPreInvoke)
+		return pipe
 	}
 
 	// 1. Free ObservationData (both "reason" and direct key) cannot spoof
@@ -363,6 +367,15 @@ what: %s fired
 	gcOpaque.ObservationData = map[string]any{"unrelated_opaque_detail": map[string]any{"k": 1}}
 	if _, err := activationWithDeclaration(gcOpaque, decl); err != nil {
 		t.Fatalf("unrelated opaque diagnostic metadata should remain opaque without failing activation: %v", err)
+	}
+
+	// 4. publishDerivedMap fails closed on genuinely undeclared publications.
+	bindings, err := decl.HostBindingSet()
+	testutil.FailErr(t, "HostBindingSet", err)
+	pub, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorToolPreInvoke})
+	testutil.FailErr(t, "NewPublisher", err)
+	if err := publishDerivedMap(pub, InvocationRecoverySourceSymbol, map[string]any{"paintedwolf.undeclared_derived_probe": true}); err == nil {
+		t.Fatal("publishDerivedMap must fail closed on undeclared derived publication")
 	}
 }
 
