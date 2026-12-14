@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -403,7 +404,7 @@ func TestCoerceDiagnosticBoundaryValueIntegerWidthsAndRejection(t *testing.T) {
 	if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, uint64(math.MaxUint64)); ok {
 		t.Errorf("TypeInt(MaxUint64) unexpectedly accepted %#v", gotInt)
 	}
-	if ^uint(0) > math.MaxInt64 {
+	if strconv.IntSize == 64 {
 		if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, uint(overflowU64)); ok {
 			t.Errorf("TypeInt(uint MaxInt64+1) unexpectedly accepted %#v", gotInt)
 		}
