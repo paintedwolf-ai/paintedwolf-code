@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/executionmode"
 )
 
 // Slot is where a unit renders. Templates place `{{ units.<slot> }}` once per
@@ -97,10 +99,7 @@ const (
 	DefaultOrder = 100
 )
 
-var (
-	stemPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
-	knownModes  = map[string]bool{"investigate": true, "orchestrate": true, "wrapup": true}
-)
+var stemPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // SplitFrontMatter separates a unit template into its YAML header and body.
 // ok is false when the content has no leading fence pair.
@@ -185,7 +184,7 @@ func Parse(stem string, content []byte) (Unit, error) {
 		return Unit{}, err
 	}
 	for _, mode := range modes {
-		if !knownModes[mode] {
+		if !executionmode.Known(mode) {
 			return Unit{}, fmt.Errorf("unit %q: mode %q is not an execution mode family", stem, mode)
 		}
 	}
