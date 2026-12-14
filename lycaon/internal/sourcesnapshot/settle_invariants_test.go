@@ -253,7 +253,9 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 			}
 		}
 	})
+}
 
+func TestUnprovenExplicitVerifyContentAndUnwatchedDirectReads(t *testing.T) {
 	t.Run("explicit VerifyContent under unproven barrier confirms, degrades on mutation, and never promotes delta baseline", func(t *testing.T) {
 		store := openSnapshotStore(t)
 		root := t.TempDir()
