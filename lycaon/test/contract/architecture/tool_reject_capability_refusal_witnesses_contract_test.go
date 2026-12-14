@@ -53,11 +53,14 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		})
 	}
 
-	policyRej := toolprofiles.PolicyBlockReject(
-		&platform.PolicyDecision{Allowed: false, RejectCode: policycode.ToolProfileDenied},
+	policyRej, err := toolprofiles.PolicyBlockReject(
+		&platform.PolicyDecision{Blocked: true, RejectCode: policycode.ToolProfileDenied},
 		"write",
 		"explore_readonly",
 	)
+	if err != nil {
+		t.Fatalf("profile refusal: %v", err)
+	}
 	add("policy_block_reject", "write",
 		"param github.com/lycaon/lycaon/internal/toolprofiles.PolicyBlockReject.decision",
 		"TOOL_PROFILE_DENIED", policyRej)
