@@ -444,7 +444,7 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 		}
 		facts := cell.Auth.Reader.Facts()
 		surfPart, profPart := "", ""
-		if refs["paintedwolf.surface"] {
+		if refs[oar.KeySurface.Name] || refs[oar.KeySurfaceExecutionMode.Name] {
 			surfPart = cell.SurfaceID
 		}
 		if refs["paintedwolf.tool_profile"] {

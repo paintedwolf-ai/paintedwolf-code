@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -77,6 +78,7 @@ var caseEntries = map[string]caseEntry{
 // the tool classes) or the doom-loop counts; they move only through the cell,
 // tool, code and doom inputs.
 var producerFacts = map[string]bool{
+	oar.KeySurfaceExecutionMode.Name: true,
 	"paintedwolf.operation": true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
 	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true, "paintedwolf.surface": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
@@ -170,6 +172,7 @@ var credentialValues = []string{
 type CaseProducer struct {
 	h         *Harness
 	env       *oarcore.Environment
+	modeSurfaces []string
 	cells     map[string][]AuthCell
 	partition func(*oar.GuardContext) string
 	rules     map[string]*oar.Rule
@@ -220,6 +223,18 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		p.cells[role] = recipientCells(cells, role)
 		if len(p.cells[role]) == 0 {
 			return nil, fmt.Errorf("no %s cell to generate cases from", role)
+		}
+	}
+	// Preserve one active surface per execution mode before bounding the
+	// recipient sample. The session observation supplies the surface, never
+	// the derived execution mode.
+	seenModes:=map[string]bool{}
+	for _, cell:=range cells {
+		if cell.Role!=RecipientCoordinator || !surfacecatalog.Declares(cell.SurfaceID) { continue }
+		mode:=surfacecatalog.ExecutionMode(cell.SurfaceID)
+		if mode!="" && !seenModes[mode]{
+			seenModes[mode]=true
+			p.modeSurfaces=append(p.modeSurfaces,cell.SurfaceID)
 		}
 	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
@@ -497,12 +512,12 @@ func (p *CaseProducer) cellKnob(recipient string) casegen.Knob {
 
 func (p *CaseProducer) surfaceKnob(sources []string) casegen.Knob {
 	values := []any{p.cells[RecipientCoordinator][0].SurfaceID}
-	for _, s := range slices.Concat(literals("paintedwolf.surface", sources...), cellSurfaces(p.cells[RecipientCoordinator])) {
+	for _, s := range slices.Concat(literals("paintedwolf.surface", sources...), p.modeSurfaces, cellSurfaces(p.cells[RecipientCoordinator])) {
 		if !slices.Contains(values, any(s)) {
 			values = append(values, s)
 		}
 	}
-	return casegen.Knob{Name: "surface", Facts: []string{"paintedwolf.surface"}, Values: values}
+	return casegen.Knob{Name: "surface", Facts: []string{oar.KeySurface.Name,oar.KeySurfaceExecutionMode.Name}, Values: values}
 }
 
 func cellSurfaces(cells []AuthCell) []string {
