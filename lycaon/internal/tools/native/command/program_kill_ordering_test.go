@@ -2,10 +2,11 @@ package command_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/sourceledger"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -63,12 +64,8 @@ func TestProgramKillBeforeTheProcessStartsReportsItsSignal(t *testing.T) {
 		}
 		return ctx.Err()
 	}
-	done := make(chan callResult, 1)
-	go func() {
-		content, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo ran > started.txt' & wait %1; printf 'job:%s\n' "$?"; test -e started.txt; printf 'started:%s\n' "$?"`)
-		done <- callResult{content, err}
-	}()
-	testutil.AwaitClosed(t, "the launch reaches its hold", held)
+	done := f.StartCall(t, `external -- /bin/sh -c 'echo ran > started.txt' & wait %1; printf 'job:%s\n' "$?"; test -e started.txt; printf 'started:%s\n' "$?"`)
+	programtest.BeforeReturn(t, done, "the launch reaches its hold", held)
 	content, err := f.Call(t, t.Context(), `kill %1`)
 	testutil.FailErr(t, "kill the held job", err)
 	if got := decodeOutcome(t, content); got.Status != 0 {
@@ -81,9 +78,9 @@ func TestProgramKillBeforeTheProcessStartsReportsItsSignal(t *testing.T) {
 	})
 	// The rest of the program may launch through the same window.
 	open()
-	result := <-done
-	testutil.FailErr(t, "run the held program", result.err)
-	if got := decodeOutcome(t, result.content); got.Stdout != "job:143\nstarted:1\n" {
+	content, err = done.Result(t)
+	testutil.FailErr(t, "run the held program", err)
+	if got := decodeOutcome(t, content); got.Stdout != "job:143\nstarted:1\n" {
 		t.Fatalf("held job outcome: %+v", got)
 	}
 }
