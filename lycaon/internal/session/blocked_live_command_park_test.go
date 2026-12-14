@@ -325,13 +325,20 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		t.Fatalf("failed synthesis view = reason:%q through:%d summary_through:%d covered:%d, want references_only with through>0, summary_through==0, covered>through",
 			failedView.Continuation.Reason, failedView.Continuation.ThroughOrd, failedView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd)
 	}
+	canonicalAfterFailure, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "list canonical history after failure", err)
+	ordByID := make(map[string]int64, len(canonicalAfterFailure))
+	for _, msg := range canonicalAfterFailure {
+		ordByID[msg.ID] = msg.Ord
+	}
 	var retainedTail []api.Message
 	for _, msg := range failedView.Messages {
 		if messageview.IsCompactionSummary(msg.ContentParts) {
 			continue
 		}
-		if msg.Ord <= failedView.Continuation.ThroughOrd || msg.Ord > failedView.CoveredThroughOrd {
-			t.Fatalf("failed synthesis retained row %q ord=%d outside (%d, %d]", msg.ID, msg.Ord, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+		ord, exists := ordByID[msg.ID]
+		if !exists || ord <= failedView.Continuation.ThroughOrd || ord > failedView.CoveredThroughOrd {
+			t.Fatalf("failed synthesis retained row %q canonical_ord=%d (exists=%v) outside (%d, %d]", msg.ID, ord, exists, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
 		}
 		retainedTail = append(retainedTail, msg)
 	}
@@ -339,8 +346,8 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		t.Fatalf("failed synthesis view has no retained tail rows between through_ord=%d and covered_through_ord=%d", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
 	}
 	lastRetained := retainedTail[len(retainedTail)-1]
-	if lastRetained.Ord != failedView.CoveredThroughOrd || (failedView.CoveredThroughID != "" && lastRetained.ID != failedView.CoveredThroughID) {
-		t.Fatalf("failed synthesis last retained row = id:%q ord:%d, want id:%q covered_through_ord:%d", lastRetained.ID, lastRetained.Ord, failedView.CoveredThroughID, failedView.CoveredThroughOrd)
+	if lastOrd := ordByID[lastRetained.ID]; lastOrd != failedView.CoveredThroughOrd || (failedView.CoveredThroughID != "" && lastRetained.ID != failedView.CoveredThroughID) {
+		t.Fatalf("failed synthesis last retained row = id:%q canonical_ord:%d, want id:%q covered_through_ord:%d", lastRetained.ID, lastOrd, failedView.CoveredThroughID, failedView.CoveredThroughOrd)
 	}
 	assertSeedIntact("after failure")
 
@@ -370,25 +377,13 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if strings.TrimSpace(summaryMsg.Content) == "" {
 		t.Fatalf("immediate retry continuation message had empty content")
 	}
-	canonicalAfterFailure, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "list canonical history for boundary check", err)
-	pinnedIntentIdx := api.UserIntentBoundary(canonicalAfterFailure) - 1
-	var pinnedIntentID string
-	var pinnedIntentOrd int64
-	if pinnedIntentIdx >= 0 && canonicalAfterFailure[pinnedIntentIdx].Ord > 0 {
-		pinnedIntentID = canonicalAfterFailure[pinnedIntentIdx].ID
-		pinnedIntentOrd = canonicalAfterFailure[pinnedIntentIdx].Ord
-	}
 	for i, msg := range retryReq.Messages {
-		if msg.Ord <= 0 || messageview.IsCompactionSummary(msg.ContentParts) {
+		if msg.ID == "" || messageview.IsCompactionSummary(msg.ContentParts) {
 			continue
 		}
-		if msg.Ord <= failedView.Continuation.ThroughOrd {
-			if pinnedIntentOrd > 0 && msg.Ord == pinnedIntentOrd && msg.ID == pinnedIntentID && i < summaryIdx {
-				continue
-			}
-			t.Fatalf("immediate retry request leaked compacted row %q ord=%d <= through_ord=%d (pinned=%q/%d summary_idx=%d msg_idx=%d)",
-				msg.ID, msg.Ord, failedView.Continuation.ThroughOrd, pinnedIntentID, pinnedIntentOrd, summaryIdx, i)
+		if ord, exists := ordByID[msg.ID]; exists && ord <= failedView.Continuation.ThroughOrd {
+			t.Fatalf("immediate retry request leaked compacted row %q canonical_ord=%d <= through_ord=%d (summary_idx=%d msg_idx=%d)",
+				msg.ID, ord, failedView.Continuation.ThroughOrd, summaryIdx, i)
 		}
 	}
 	searchFrom := summaryIdx + 1
@@ -396,13 +391,13 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		foundIdx := -1
 		for i := searchFrom; i < len(retryReq.Messages); i++ {
 			gotMsg := retryReq.Messages[i]
-			if gotMsg.ID == wantTail.ID && gotMsg.Ord == wantTail.Ord && gotMsg.Role == wantTail.Role && gotMsg.Content == wantTail.Content {
+			if gotMsg.ID == wantTail.ID && gotMsg.Role == wantTail.Role && gotMsg.Content == wantTail.Content {
 				foundIdx = i
 				break
 			}
 		}
 		if foundIdx < 0 {
-			t.Fatalf("immediate retry request missing retained tail row id=%q ord=%d (covered_through_ord=%d)", wantTail.ID, wantTail.Ord, failedView.CoveredThroughOrd)
+			t.Fatalf("immediate retry request missing retained tail row id=%q canonical_ord=%d (covered_through_ord=%d)", wantTail.ID, ordByID[wantTail.ID], failedView.CoveredThroughOrd)
 		}
 		searchFrom = foundIdx + 1
 	}
