@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fssync"
 	"golang.org/x/sys/unix"
 )
 
@@ -187,7 +188,7 @@ func (h *HeldSocketParent) ListenUnix(ctx context.Context, hooks ...SocketBindHo
 		rbErr := unlinkIfIdentityMatches(parentFD, targetName, dev, ino, nil)
 		return nil, errors.Join(fmt.Errorf("cleanup socket staging: %w", err), lnErr, rbErr)
 	}
-	if err := fsyncFD(parentFD); err != nil {
+	if err := fssync.FD(parentFD); err != nil {
 		lnErr := ln.Close()
 		rbErr := unlinkIfIdentityMatches(parentFD, targetName, dev, ino, nil)
 		return nil, errors.Join(fmt.Errorf("fsync socket parent: %w", err), lnErr, rbErr)
@@ -328,13 +329,13 @@ func unlinkIfIdentityMatches(parentFD int, name string, dev, ino uint64, beforeQ
 			return errors.Join(fmt.Errorf("restore non-owned entry from %q: %w", qDirName, restoreErr), cErr)
 		}
 		cleanupErr := closeQDir(true)
-		syncErr := fsyncFD(parentFD)
+		syncErr := fssync.FD(parentFD)
 		return errors.Join(cleanupErr, syncErr)
 	}
 
 	unlinkErr := unix.Unlinkat(qFD, qEntry, 0)
 	cleanupErr := closeQDir(unlinkErr == nil)
-	syncErr := fsyncFD(parentFD)
+	syncErr := fssync.FD(parentFD)
 	if unlinkErr != nil {
 		return errors.Join(fmt.Errorf("unlink owned socket: %w", unlinkErr), cleanupErr, syncErr)
 	}
