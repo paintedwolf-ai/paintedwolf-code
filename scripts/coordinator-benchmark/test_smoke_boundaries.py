@@ -209,6 +209,51 @@ class BoundaryLedgerTests(unittest.TestCase):
                     expected["guidance"] = self.app.approval_guidance
                 self.assertEqual(decisions, [expected])
 
+    def test_timeout_needs_the_same_session_lease_and_delivered_wake(self):
+        with closing(sqlite3.connect(self.store)) as db, db:
+            db.executescript("""
+                CREATE TABLE wait_leases(id, session_id, status, resume_delivered_at);
+                CREATE TABLE prompt_submissions(id, session_id, origin, admission_seq);
+                INSERT INTO wait_leases VALUES ('lease', 'session', 'timed_out', 7);
+                INSERT INTO prompt_submissions VALUES ('lease', 'other', 'loop_wake', 1);
+            """)
+        self.app.request.return_value = {}
+        self.app.request.side_effect = None
+        states = []
+
+        def observe(poll, *_):
+            states.append(poll())
+
+        self.app.wait_for.side_effect = observe
+        smoke_capabilities.timeout_resume(self.app, "session")
+        with closing(sqlite3.connect(self.store)) as db:
+            for origin, delivered in (("user", 7), ("loop_wake", None), ("loop_wake", 7)):
+                with db:
+                    db.execute("UPDATE prompt_submissions SET session_id='session', origin=?", (origin,))
+                    db.execute("UPDATE wait_leases SET resume_delivered_at=?", (delivered,))
+                smoke_capabilities.timeout_resume(self.app, "session")
+        self.assertEqual(states, [False, False, False, True])
+
+    def test_timeout_drains_only_earlier_host_wakes(self):
+        with closing(sqlite3.connect(self.store)) as db, db:
+            db.executescript("""
+                CREATE TABLE wait_leases(id, session_id, status, resume_delivered_at);
+                CREATE TABLE prompt_submissions(id, session_id, origin, admission_seq);
+                INSERT INTO wait_leases VALUES ('lease', 'session', 'timed_out', NULL);
+                INSERT INTO prompt_submissions VALUES ('earlier', 'session', 'loop_wake', 1);
+            """)
+        turn = dict(pending=True, id="pending", session_id="session")
+        self.app.request.side_effect = [turn, {}]
+        smoke_capabilities.timeout_resume(self.app, "session")
+        self.assertEqual(self.app.request.call_args.args[0], "/harness/llm/respond")
+        self.assertEqual(self.app.request.call_args.args[1]["id"], "pending")
+        for key, origin in (("earlier", "user"), ("lease", "loop_wake")):
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("UPDATE prompt_submissions SET id=?, origin=?", (key, origin))
+            self.app.request.side_effect = [turn]
+            with self.assertRaises(RuntimeError):
+                smoke_capabilities.timeout_resume(self.app, "session")
+
     def test_external_write_needs_permission_denial_bound_to_this_execution(self):
         self.prepare()
         target = self.root / "outside"

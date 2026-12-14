@@ -56,7 +56,7 @@ def timeout_resume(application, session):
                 return False
             if status != 'timed_out':
                 raise RuntimeError('service process ended before its wait deadline')
-            receipt = db.execute('SELECT origin FROM prompt_submissions WHERE id=?', (lease,)).fetchone()
+            receipt = db.execute('SELECT origin FROM prompt_submissions WHERE session_id=? AND id=?', (session, lease)).fetchone()
             if admitted and receipt == ('loop_wake',):
                 return True
             latest = db.execute('SELECT id,origin FROM prompt_submissions WHERE session_id=? ORDER BY admission_seq DESC LIMIT 1', (session,)).fetchone()
