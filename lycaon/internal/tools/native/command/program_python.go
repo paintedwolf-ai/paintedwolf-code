@@ -464,6 +464,17 @@ func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCert
 	}
 }
 
+var pythonRuntimeModes = map[commandprogram.PythonExecutionMode]pythonruntime.ExecutionMode{
+	commandprogram.PythonModeCode:   pythonruntime.ModeCode,
+	commandprogram.PythonModeScript: pythonruntime.ModeScript,
+	commandprogram.PythonModeModule: pythonruntime.ModeModule,
+	commandprogram.PythonModeStdin:  pythonruntime.ModeStdin,
+}
+
+func pythonRuntimeExecutionMode(mode commandprogram.PythonExecutionMode) pythonruntime.ExecutionMode {
+	return pythonRuntimeModes[mode]
+}
+
 // BindPythonArgv binds a `python` or `python3` argv via commandprogram.BindPythonArgv.
 func BindPythonArgv(argv []string) (commandprogram.BoundPythonInvocation, error) {
 	bound, err := commandprogram.BindPythonArgv(argv)
@@ -504,7 +515,7 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 				return NativePrepared{}, toolrejection.RejectInvalidArguments("COMMAND_OPTION_UNSUPPORTED", data)
 			}
 			scriptPath := bound.Script
-			if bound.Mode == pythonruntime.ModeScript && frame != nil {
+			if bound.Mode == commandprogram.PythonModeScript && frame != nil {
 				resolved, bindErr := frame.Bind(ctx, bound.Script, false)
 				if bindErr != nil {
 					return NativePrepared{}, bindErr
@@ -552,7 +563,7 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 							req.Code = `print("usage: python [option] ... [-c cmd | -m mod | file | -] [arg] ...")`
 							return nil
 						}
-						req.Mode = bound.Mode
+						req.Mode = pythonRuntimeExecutionMode(bound.Mode)
 						req.Code = bound.Code
 						req.Script = scriptPath
 						req.Module = bound.Module
@@ -705,11 +716,11 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 				return d.refuseArgv(ctx, spec, request, err, streams)
 			}
 			switch {
-			case bound.Version || bound.Help || bound.Mode == pythonruntime.ModeCode || bound.Mode == pythonruntime.ModeStdin:
+			case bound.Version || bound.Help || bound.Mode == commandprogram.PythonModeCode || bound.Mode == commandprogram.PythonModeStdin:
 				routeToPath = false
-			case bound.Mode == pythonruntime.ModeModule:
+			case bound.Mode == commandprogram.PythonModeModule:
 				routeToPath = true
-			case bound.Mode == pythonruntime.ModeScript:
+			case bound.Mode == commandprogram.PythonModeScript:
 				resolved, bindErr := d.paths.Bind(ctx, bound.Script, false)
 				if bindErr == nil && isSessionScratchPath(resolved.Resolved.Abs, d.run.tc.Host.SessionScratchDir) {
 					routeToPath = false
