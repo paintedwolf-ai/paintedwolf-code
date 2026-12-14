@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -21,17 +22,18 @@ import (
 )
 
 type Closeout struct {
-	Batch      *batchcontrol.Service
-	Closeout   *closeoutassembly.Service
-	Closeouts  *closeouts.Service
-	Evidence   *closeoutevidence.Service
-	Guards     *turnguards.Service
-	Hints      *guidance.HintConfig
-	Nudges     *turnnudges.Service
-	Policy     *policyfacts.Service
-	Rejects    *guidance.StaticRejectFormatter
-	RenderKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
-	Reports    ReportDocuments
+	Batch              *batchcontrol.Service
+	Closeout           *closeoutassembly.Service
+	Closeouts          *closeouts.Service
+	Evidence           *closeoutevidence.Service
+	MidTurnNoteRepairs store.MidTurnNoteRepairRepository
+	Guards             *turnguards.Service
+	Hints              *guidance.HintConfig
+	Nudges             *turnnudges.Service
+	Policy             *policyfacts.Service
+	Rejects            *guidance.StaticRejectFormatter
+	RenderKick         func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	Reports            ReportDocuments
 }
 
 func (m *Closeout) Build() promptloop.CloseoutDeps {
@@ -61,6 +63,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		m.Batch.AcceptSynthesis(ctx, sessionID)
 	}
 	deps.EvidenceLedger = m.Evidence
+	deps.MidTurnNoteRepairs = m.MidTurnNoteRepairs
 	deps.MaxCloseoutCitationGroundingRetries = limits.DefaultCitationGroundingRetries
 	deps.RenderHostKick = m.RenderKick
 	deps.BeginCloseoutIntent = m.Closeouts.BeginIntent

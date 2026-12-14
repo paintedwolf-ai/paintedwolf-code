@@ -1416,6 +1416,10 @@ host_facts:
    type: bool
  - name: paintedwolf.observed_handles_sample
    type: string
+ - name: paintedwolf.mid_turn_repair_token
+   type: string
+ - name: paintedwolf.mid_turn_repair_reason
+   type: string
  - name: paintedwolf.remaining_overlay_paths
    type: list<string>
  - name: paintedwolf.offenders_sample

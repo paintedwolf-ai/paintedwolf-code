@@ -123,6 +123,7 @@ type CloseoutDeps struct {
 	AssembleLedgerCloseout func(ctx context.Context, sessionID, surfaceID string, forcedBy []string, draft guidance.CloseoutDraft, retryCount int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding)
 	CheckRunReportDocument func(ctx context.Context, sessionID string, report guidance.CoordinatorCompletionReport) ([]guidance.ReportDocumentIssue, error)
 	EvidenceLedger         guidance.CloseoutEvidenceReader
+	MidTurnNoteRepairs     store.MidTurnNoteRepairRepository
 	CloseoutStallState     func(ctx context.Context, sessionID string) guidance.RetainedCloseout
 	CloseoutTrackingDeps
 }
