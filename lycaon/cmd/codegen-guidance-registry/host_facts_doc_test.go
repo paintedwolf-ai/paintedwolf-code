@@ -19,7 +19,7 @@ func TestSyncHostFactsDocWriteAndCheckMode(t *testing.T) {
 	eff, err := extpacks.ResolveStockCatalog(context.Background(), nil)
 	testutil.FailErr(t, "ResolveStockCatalog", err)
 
-	target := filepath.Join(t.TempDir(), "generated", "host-facts.md")
+	target := filepath.Join(t.TempDir(), "host-facts.md")
 	if err := syncHostFactsDoc(context.Background(), moduleRoot, target, eff, true); err == nil {
 		t.Fatal("expected check mode to fail when target does not exist")
 	}
