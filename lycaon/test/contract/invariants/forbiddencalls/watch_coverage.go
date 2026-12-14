@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"go/types"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -18,12 +19,33 @@ var watchCoverage = []invariants.Invariant{{
 	Exempt:  epochTrustExemptions,
 	Check: func(r *invariants.Run) {
 		repochangePkg := r.Go().Pkg("internal/repochange")
+		prog := r.Types()
+		typedByRel := map[string]*invariants.TypedPackage{}
+		typedSyntaxByRel := map[string]*ast.File{}
+		for _, pkg := range prog.Packages {
+			for i, f := range pkg.Files {
+				typedByRel[f.Rel] = pkg
+				if i < len(pkg.Syntax()) {
+					typedSyntaxByRel[f.Rel] = pkg.Syntax()[i]
+				}
+			}
+		}
 		var funcs []*epochFunc
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			if isDoorTestSupport(f) {
 				continue
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f, repochangePkg, fn)) })
+			if pkg, ok := typedByRel[f.Rel]; ok {
+				if syntax := typedSyntaxByRel[f.Rel]; syntax != nil {
+					for _, decl := range syntax.Decls {
+						if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
+							funcs = append(funcs, inspectTypedEpochFunc(f, pkg.Info, repochangePkg, fn))
+						}
+					}
+					continue
+				}
+			}
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectFallbackEpochFunc(f, repochangePkg, fn)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
@@ -35,31 +57,31 @@ var watchCoverage = []invariants.Invariant{{
 }}
 
 type epochCall struct {
-	name     string // called function or method name
-	pkgPath  string // resolved import path for package-qualified calls, "" otherwise
-	isMethod bool   // true for selector calls whose receiver is not an imported package
+	obj          *types.Func // exact type-checked callee when available
+	name         string      // fallback callee name for non-host build-tagged files
+	pkgPath      string      // fallback resolved package path
+	selfReceiver string      // fallback receiver type name when calling through the enclosing method's own receiver ident
 }
 
 type epochFunc struct {
 	key            string // repo-relative file:FuncName
-	name           string // function name alone, for call resolution
-	pkg            string // repo-relative package directory
+	name           string // function name alone
 	pkgPath        string // full import path of declaring package
-	file           *invariants.GoFile
-	isMethod       bool
+	recvType       string // receiver type name for methods, "" for functions
+	obj            *types.Func
 	comparesEpochs bool
 	consults       bool
 	calls          []epochCall
 }
 
-func inspectEpochFunc(f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
-	info := &epochFunc{
+func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+	obj, _ := info.Defs[fn.Name].(*types.Func)
+	out := &epochFunc{
 		key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
 		name:     fn.Name.Name,
-		pkg:      f.Dir,
 		pkgPath:  f.Pkg,
-		file:     f,
-		isMethod: fn.Recv != nil && len(fn.Recv.List) > 0,
+		recvType: invariants.ReceiverType(fn),
+		obj:      obj,
 	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
@@ -67,71 +89,123 @@ func inspectEpochFunc(f *invariants.GoFile, repochangePkg string, fn *ast.FuncDe
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
 				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
 				(namesEpoch(node.X) || namesEpoch(node.Y)) {
-				info.comparesEpochs = true
+				out.comparesEpochs = true
+			}
+		case *ast.CallExpr:
+			callee := resolveTypedCallee(info, node.Fun)
+			if callee == nil {
+				return true
+			}
+			if callee.Pkg() != nil && callee.Pkg().Path() == repochangePkg {
+				switch callee.Name() {
+				case "EpochCurrent":
+					out.comparesEpochs = true
+					return true
+				case "Coverage", "DirWatched":
+					out.consults = true
+					return true
+				}
+			}
+			out.calls = append(out.calls, epochCall{obj: callee})
+		}
+		return true
+	})
+	return out
+}
+
+func resolveTypedCallee(info *types.Info, fun ast.Expr) *types.Func {
+	switch expr := ast.Unparen(fun).(type) {
+	case *ast.Ident:
+		fn, _ := info.Uses[expr].(*types.Func)
+		return fn
+	case *ast.SelectorExpr:
+		if sel := info.Selections[expr]; sel != nil {
+			fn, _ := sel.Obj().(*types.Func)
+			return fn
+		}
+		fn, _ := info.Uses[expr.Sel].(*types.Func)
+		return fn
+	}
+	return nil
+}
+
+// inspectFallbackEpochFunc handles files excluded by host build constraints.
+// It resolves only direct package-qualified calls, same-package functions, and
+// calls through the enclosing method's own receiver identifier.
+func inspectFallbackEpochFunc(f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+	recvIdent := ""
+	if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
+		recvIdent = fn.Recv.List[0].Names[0].Name
+	}
+	out := &epochFunc{
+		key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
+		name:     fn.Name.Name,
+		pkgPath:  f.Pkg,
+		recvType: invariants.ReceiverType(fn),
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.BinaryExpr:
+			if (node.Op == token.EQL || node.Op == token.NEQ) &&
+				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
+				(namesEpoch(node.X) || namesEpoch(node.Y)) {
+				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
 			if pkgPath, selName, ok := f.Qualified(node.Fun); ok {
 				switch {
 				case pkgPath == repochangePkg && selName == "EpochCurrent":
-					info.comparesEpochs = true
+					out.comparesEpochs = true
 				case pkgPath == repochangePkg && (selName == "Coverage" || selName == "DirWatched"):
-					info.consults = true
+					out.consults = true
 				case selName != "":
-					info.calls = append(info.calls, epochCall{name: selName, pkgPath: pkgPath})
+					out.calls = append(out.calls, epochCall{name: selName, pkgPath: pkgPath})
 				}
 				return true
 			}
-			name, pkg := epochCallName(node)
-			switch {
-			case pkg == "repochange" && name == "EpochCurrent":
-				info.comparesEpochs = true
-			case pkg == "repochange" && (name == "Coverage" || name == "DirWatched"):
-				info.consults = true
-			case name != "":
-				_, isSel := node.Fun.(*ast.SelectorExpr)
-				info.calls = append(info.calls, epochCall{name: name, isMethod: isSel})
+			switch fun := ast.Unparen(node.Fun).(type) {
+			case *ast.Ident:
+				out.calls = append(out.calls, epochCall{name: fun.Name, pkgPath: f.Pkg})
+			case *ast.SelectorExpr:
+				if id, ok := fun.X.(*ast.Ident); ok && recvIdent != "" && id.Name == recvIdent && out.recvType != "" {
+					out.calls = append(out.calls, epochCall{name: fun.Sel.Name, pkgPath: f.Pkg, selfReceiver: out.recvType})
+				}
 			}
 		}
 		return true
 	})
-	return info
+	return out
 }
 
-// coverageConsultingFuncs follows same-package calls, import-resolved package
-// calls, and unambiguous method calls into packages imported by the caller file.
+// coverageConsultingFuncs propagates watch-coverage consultation only along
+// resolved exact callees (type-checked *types.Func for host files, or exact
+// package/self-receiver callees for non-host build-tagged files).
 func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
+	byObj := make(map[*types.Func]*epochFunc, len(funcs))
 	byPkgFunc := map[string][]*epochFunc{}
-	byPkgMethod := map[string][]*epochFunc{}
-	methodsByName := map[string][]*epochFunc{}
+	byRecvMethod := map[string][]*epochFunc{}
 	for _, fn := range funcs {
-		if fn.isMethod {
-			byPkgMethod[fn.pkgPath+"."+fn.name] = append(byPkgMethod[fn.pkgPath+"."+fn.name], fn)
-			methodsByName[fn.name] = append(methodsByName[fn.name], fn)
-		} else {
+		if fn.obj != nil {
+			byObj[fn.obj] = fn
+		}
+		if fn.recvType == "" {
 			byPkgFunc[fn.pkgPath+"."+fn.name] = append(byPkgFunc[fn.pkgPath+"."+fn.name], fn)
+		} else {
+			byRecvMethod[fn.pkgPath+"."+fn.recvType+"."+fn.name] = append(byRecvMethod[fn.pkgPath+"."+fn.recvType+"."+fn.name], fn)
 		}
 	}
-	resolve := func(from *epochFunc, call epochCall) []*epochFunc {
-		if call.pkgPath != "" {
-			return byPkgFunc[call.pkgPath+"."+call.name]
-		}
-		if !call.isMethod {
-			if targets := byPkgFunc[from.pkgPath+"."+call.name]; len(targets) > 0 {
-				return targets
+	resolve := func(call epochCall) []*epochFunc {
+		if call.obj != nil {
+			if target := byObj[call.obj]; target != nil {
+				return []*epochFunc{target}
 			}
 			return nil
 		}
-		if targets := byPkgMethod[from.pkgPath+"."+call.name]; len(targets) > 0 {
-			return targets
+		if call.selfReceiver != "" {
+			return byRecvMethod[call.pkgPath+"."+call.selfReceiver+"."+call.name]
 		}
-		var imported []*epochFunc
-		for _, cand := range methodsByName[call.name] {
-			if from.file.Imports(cand.pkgPath) {
-				imported = append(imported, cand)
-			}
-		}
-		if len(imported) == 1 {
-			return imported
+		if call.pkgPath != "" && call.name != "" {
+			return byPkgFunc[call.pkgPath+"."+call.name]
 		}
 		return nil
 	}
@@ -148,7 +222,7 @@ func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
 				continue
 			}
 			for _, call := range fn.calls {
-				for _, target := range resolve(fn, call) {
+				for _, target := range resolve(call) {
 					if consults[target] {
 						consults[fn] = true
 						changed = true
@@ -162,19 +236,6 @@ func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
 		}
 	}
 	return consults
-}
-
-func epochCallName(call *ast.CallExpr) (name, pkg string) {
-	switch fun := call.Fun.(type) {
-	case *ast.Ident:
-		return fun.Name, ""
-	case *ast.SelectorExpr:
-		if id, ok := fun.X.(*ast.Ident); ok {
-			return fun.Sel.Name, id.Name
-		}
-		return fun.Sel.Name, ""
-	}
-	return "", ""
 }
 
 // Presence checks do not compare observation generations. In particular, a

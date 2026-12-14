@@ -2,63 +2,26 @@ package search
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
-	"io"
-	"os"
-	"path"
-	"path/filepath"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
-// candidateRevalidateByteLimit bounds total bytes re-hashed when validating
-// earlier pages across a resumed frontier under incomplete watch coverage.
-var candidateRevalidateByteLimit int64 = 2 << 20
-
 // CodeProgress is a bounded frontier, not a retained reader or a query job.
 // Its caller binds it to the query and root set, and serializes access.
 type CodeProgress struct {
-	Root      int
-	Selection int
-	After     string
-	Revision  uint64
-	Instance  uint64
-	Epoch     repochange.Epoch
-	watched   bool
-	checked   *candidateCheckState
-}
-
-type candidateCheckedFile struct {
-	rootPath string
-	rel      string
-	digest   [32]byte
-}
-
-type candidateCheckedDir struct {
-	rootPath string
-	dir      string
-	digest   [32]byte
-}
-
-type candidateFinishedRoot struct {
-	rootPath string
-	epoch    repochange.Epoch
-	watched  bool
-}
-
-// candidateCheckState is an immutable snapshot of prior pages and finished
-// roots so CodeProgress remains safely copyable by value (e.g. caller checkpoints).
-type candidateCheckState struct {
-	finished []candidateFinishedRoot
-	dirs     []candidateCheckedDir
-	files    []candidateCheckedFile
-	bytes    int64
-	overflow bool
+	Root        int
+	Selection   int
+	After       string
+	Revision    uint64
+	Instance    uint64
+	Epoch       repochange.Epoch
+	ValidatedAt time.Time
+	watched     bool
+	resumes     int
+	checked     *candidateCheckState
 }
 
 func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg, paths pathGlobFilter, spec codeScanSpec) (ExecutorReport, error) {
@@ -91,6 +54,7 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 		}
 		if overflow {
 			appendCandidateBudgetIssue(&report)
+			return report, nil
 		}
 	}
 	for progress.Root < len(leg.PathRoots) {
@@ -125,13 +89,14 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 		}
 		if progress.Selection+1 < len(selections) || progress.Root+1 < len(leg.PathRoots) {
 			progress.checked = appendFinishedCandidateRoot(progress.checked, candidateFinishedRoot{
-				rootPath: gen.rootPath,
-				epoch:    progress.Epoch,
-				watched:  progress.watched,
+				rootPath:    gen.rootPath,
+				epoch:       progress.Epoch,
+				validatedAt: progress.ValidatedAt,
+				watched:     progress.watched,
 			})
 		}
 		progress.Selection++
-		progress.After, progress.Revision, progress.Instance, progress.Epoch, progress.watched = "", 0, 0, repochange.Epoch{}, false
+		progress.After, progress.Revision, progress.Instance, progress.Epoch, progress.ValidatedAt, progress.watched, progress.resumes = "", 0, 0, repochange.Epoch{}, time.Time{}, false, 0
 	}
 	if ctx.Err() != nil {
 		return report, ctx.Err()
@@ -146,7 +111,10 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 	epoch := repochange.CurrentEpoch(gen.rootPath)
 	watch := repochange.Coverage(gen.rootPath)
 	if progress.Revision != 0 {
-		if progress.Instance != gen.reader.Status.Instance || progress.Revision != gen.reader.Status.Revision || progress.Epoch != epoch {
+		if progress.Instance != gen.reader.Status.Instance ||
+			progress.Revision != gen.reader.Status.Revision ||
+			progress.Epoch != epoch ||
+			!progress.ValidatedAt.Equal(gen.reader.Status.ValidatedAt) {
 			// The caller invalidates confirmed declarations as well. Do not splice
 			// generations if publication raced the caller's initial snapshot.
 			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
@@ -158,6 +126,10 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 				return false, nil
 			}
 		} else {
+			if progress.ValidatedAt.IsZero() || time.Since(progress.ValidatedAt) > repochange.CoverageRevalidationInterval {
+				report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
+				return false, nil
+			}
 			changed, overflow, err := validateCandidateRootChecks(ctx, progress.checked, gen.rootPath)
 			if err != nil {
 				return false, err
@@ -166,20 +138,28 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 				report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
 				return false, nil
 			}
-			if overflow {
+			if overflow || progress.resumes >= candidateRevalidatePageLimit {
 				appendCandidateBudgetIssue(report)
+				return false, nil
 			}
+			progress.resumes++
 		}
 	} else {
-		progress.Revision, progress.Instance, progress.Epoch, progress.watched = gen.reader.Status.Revision, gen.reader.Status.Instance, epoch, watch.Complete
+		progress.Revision = gen.reader.Status.Revision
+		progress.Instance = gen.reader.Status.Instance
+		progress.Epoch = epoch
+		progress.ValidatedAt = gen.reader.Status.ValidatedAt
+		progress.watched = watch.Complete
 	}
 	coverage, err := gen.reader.Coverage(ctx)
 	if err != nil {
 		return false, err
 	}
 	report.Code.observeCoverage(coverage)
+	spec.wantDigest = !progress.watched
 	recorder := newCandidateCheckRecorder(progress.checked, gen.rootPath, !progress.watched)
 	defer func() {
+		recorder.close()
 		if recorder.dirty {
 			progress.checked = recorder.snapshot()
 		}
@@ -209,8 +189,12 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 				progress.After = dir + "/\xff"
 				break
 			}
-			if job, candidate := candidates[entry.Path]; candidate && paths.allowsCode(entry.Path) {
-				outcome := scanOneCodeFile(ctx, job, 0, spec)
+			var outcome codeFileOutcome
+			scanned := false
+			inScope := paths.allowsCode(entry.Path)
+			if job, candidate := candidates[entry.Path]; candidate && inScope {
+				outcome = scanOneCodeFile(ctx, job, 0, spec)
+				scanned = true
 				if ctx.Err() != nil {
 					return false, ctx.Err()
 				}
@@ -226,7 +210,7 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 				}
 			}
 			if !progress.watched {
-				recorder.recordEntry(entry.Path, paths.allowsCode(entry.Path))
+				recorder.recordEntry(entry.Path, inScope, scanned, outcome)
 			}
 			report.Code.FilesListed++
 			progress.After = entry.Path
@@ -237,208 +221,4 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 		}
 	}
 	return false, ctx.Err()
-}
-
-func appendCandidateBudgetIssue(report *ExecutorReport) {
-	for _, issue := range report.Issues {
-		if issue.Executor == ExecutorCode && issue.Reason == IssueSymbolBudget {
-			return
-		}
-	}
-	report.Issues = append(report.Issues, Issue{
-		Executor: ExecutorCode,
-		Reason:   IssueSymbolBudget,
-		Limit:    int(candidateRevalidateByteLimit),
-	})
-}
-
-func appendFinishedCandidateRoot(base *candidateCheckState, finished candidateFinishedRoot) *candidateCheckState {
-	next := &candidateCheckState{}
-	if base != nil {
-		next.finished = append([]candidateFinishedRoot(nil), base.finished...)
-		next.dirs = base.dirs
-		next.files = base.files
-		next.bytes = base.bytes
-		next.overflow = base.overflow
-	}
-	next.finished = append(next.finished, finished)
-	return next
-}
-
-func validateFinishedCandidateRoots(ctx context.Context, state *candidateCheckState) (changed, overflow bool, err error) {
-	if state == nil {
-		return false, false, nil
-	}
-	for _, fr := range state.finished {
-		if ctx.Err() != nil {
-			return false, false, ctx.Err()
-		}
-		watch := repochange.Coverage(fr.rootPath)
-		if repochange.CurrentEpoch(fr.rootPath) != fr.epoch {
-			return true, false, nil
-		}
-		if fr.watched {
-			if !watch.Complete {
-				return true, false, nil
-			}
-			continue
-		}
-		rootChanged, rootOverflow, err := validateCandidateRootChecks(ctx, state, fr.rootPath)
-		if err != nil {
-			return false, false, err
-		}
-		if rootChanged {
-			return true, false, nil
-		}
-		if rootOverflow {
-			overflow = true
-		}
-	}
-	return false, overflow, nil
-}
-
-func validateCandidateRootChecks(ctx context.Context, state *candidateCheckState, rootPath string) (changed, overflow bool, err error) {
-	if state == nil {
-		return false, false, nil
-	}
-	for _, d := range state.dirs {
-		if d.rootPath != rootPath {
-			continue
-		}
-		if ctx.Err() != nil {
-			return false, false, ctx.Err()
-		}
-		digest, dirErr := candidateDirDigest(d.rootPath, d.dir)
-		if dirErr != nil || digest != d.digest {
-			return true, false, nil
-		}
-	}
-	for _, f := range state.files {
-		if f.rootPath != rootPath {
-			continue
-		}
-		if ctx.Err() != nil {
-			return false, false, ctx.Err()
-		}
-		digest, _, over, fileErr := candidateFileDigest(f.rootPath, f.rel, candidateRevalidateByteLimit)
-		if fileErr != nil || over || digest != f.digest {
-			return true, false, nil
-		}
-	}
-	return false, state.overflow, nil
-}
-
-type candidateCheckRecorder struct {
-	base     *candidateCheckState
-	rootPath string
-	active   bool
-	dirty    bool
-	seenDirs map[string]bool
-	dirs     []candidateCheckedDir
-	files    []candidateCheckedFile
-	bytes    int64
-	overflow bool
-}
-
-func newCandidateCheckRecorder(base *candidateCheckState, rootPath string, active bool) *candidateCheckRecorder {
-	r := &candidateCheckRecorder{base: base, rootPath: rootPath, active: active}
-	if !active {
-		return r
-	}
-	r.seenDirs = map[string]bool{}
-	if base != nil {
-		r.bytes = base.bytes
-		r.overflow = base.overflow
-		for _, d := range base.dirs {
-			if d.rootPath == rootPath {
-				r.seenDirs[d.dir] = true
-			}
-		}
-	}
-	return r
-}
-
-func (r *candidateCheckRecorder) recordEntry(rel string, inScope bool) {
-	if !r.active {
-		return
-	}
-	dir := path.Dir(rel)
-	if !r.seenDirs[dir] {
-		r.seenDirs[dir] = true
-		if digest, err := candidateDirDigest(r.rootPath, dir); err == nil {
-			r.dirs = append(r.dirs, candidateCheckedDir{rootPath: r.rootPath, dir: dir, digest: digest})
-			r.dirty = true
-		} else {
-			r.overflow = true
-			r.dirty = true
-		}
-	}
-	if !inScope || r.overflow {
-		return
-	}
-	remaining := candidateRevalidateByteLimit - r.bytes
-	if remaining <= 0 {
-		r.overflow = true
-		r.dirty = true
-		return
-	}
-	digest, n, over, err := candidateFileDigest(r.rootPath, rel, remaining)
-	if err != nil || over {
-		r.overflow = true
-		r.dirty = true
-		return
-	}
-	r.bytes += n
-	r.files = append(r.files, candidateCheckedFile{rootPath: r.rootPath, rel: rel, digest: digest})
-	r.dirty = true
-}
-
-func (r *candidateCheckRecorder) snapshot() *candidateCheckState {
-	next := &candidateCheckState{bytes: r.bytes, overflow: r.overflow}
-	if r.base != nil {
-		next.finished = r.base.finished
-		next.dirs = append(append([]candidateCheckedDir(nil), r.base.dirs...), r.dirs...)
-		next.files = append(append([]candidateCheckedFile(nil), r.base.files...), r.files...)
-	} else {
-		next.dirs = r.dirs
-		next.files = r.files
-	}
-	return next
-}
-
-func candidateDirDigest(rootPath, dir string) ([32]byte, error) {
-	entries, err := os.ReadDir(filepath.Join(rootPath, filepath.FromSlash(dir)))
-	if err != nil {
-		return [32]byte{}, err
-	}
-	h := sha256.New()
-	var modeBuf [4]byte
-	for _, entry := range entries {
-		_, _ = h.Write([]byte(entry.Name()))
-		_, _ = h.Write([]byte{0})
-		binary.LittleEndian.PutUint32(modeBuf[:], uint32(entry.Type()))
-		_, _ = h.Write(modeBuf[:])
-		_, _ = h.Write([]byte{'\n'})
-	}
-	var sum [32]byte
-	h.Sum(sum[:0])
-	return sum, nil
-}
-
-func candidateFileDigest(rootPath, rel string, limit int64) (sum [32]byte, size int64, over bool, err error) {
-	f, err := fseffect.OpenRead(fseffect.Location{Root: rootPath, Rel: filepath.FromSlash(rel)})
-	if err != nil {
-		return [32]byte{}, 0, false, err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, limit+1))
-	if err != nil {
-		return [32]byte{}, 0, false, err
-	}
-	if n > limit {
-		return [32]byte{}, n, true, nil
-	}
-	h.Sum(sum[:0])
-	return sum, n, false, nil
 }

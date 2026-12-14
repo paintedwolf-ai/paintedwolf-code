@@ -2,6 +2,7 @@ package search
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -28,6 +29,7 @@ type codeScanSpec struct {
 	lineExcludes dependencyDirs
 	terms        []string
 	maxBytes     int64
+	wantDigest   bool
 }
 
 // codeScanJob is one listed file; content marks it for the line arm.
@@ -48,6 +50,9 @@ type codeFileOutcome struct {
 	// opened and prefiltered feed the leg's telemetry.
 	opened      bool
 	prefiltered bool
+	hasDigest   bool
+	digest      [32]byte
+	digestSize  int64
 }
 
 // codeScanResult is one root's scan outcome.
@@ -190,6 +195,11 @@ func scanOneCodeFile(ctx context.Context, job codeScanJob, seq int, spec codeSca
 	out.opened = true
 	if job.draft != nil {
 		draftText := *job.draft
+		if spec.wantDigest {
+			out.digest = sha256.Sum256([]byte(draftText))
+			out.digestSize = int64(len(draftText))
+			out.hasDigest = true
+		}
 		if spec.prefilter.active() && !spec.prefilter.matches([]byte(draftText)) {
 			out.prefiltered = true
 			return out
@@ -201,6 +211,11 @@ func scanOneCodeFile(ctx context.Context, job codeScanJob, seq int, spec codeSca
 	if status != codeOpenOK {
 		out.skipped = status == codeOpenUnsearchable
 		return out
+	}
+	if spec.wantDigest {
+		out.digest = sha256.Sum256(content.bytes)
+		out.digestSize = int64(len(content.bytes))
+		out.hasDigest = true
 	}
 	if spec.prefilter.active() && !spec.prefilter.matches(content.bytes) {
 		out.prefiltered = true

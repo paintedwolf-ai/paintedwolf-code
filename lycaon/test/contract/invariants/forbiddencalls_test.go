@@ -140,7 +140,9 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
 				"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\n",
-				"lycaon/internal/probe/probe.go":       "package probe\n\nfunc probe() {\n\tif " + expression + " {\n\t}\n}\n",
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type epochState struct{ epoch any }\n\n" +
+					"func probe(root string, epoch, observed any, state, captured epochState) {\n\t_ = repochange.EpochCurrent\n\tif " + expression + " {\n\t}\n}\n",
 			}
 			want := invariantstest.Passes
 			if freshness {
@@ -184,11 +186,36 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 			}),
 			want: invariantstest.Violates,
 		},
+		"time.After while importing unrelated After package": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"time\"\n\n\t\"github.com/lycaon/lycaon/internal/hooks\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"var _ *hooks.Service\n\n" +
+					"func stale(root string, epoch any, deadline, now time.Time) bool {\n\tif deadline.After(now) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"same-package unrelated receiver sharing method name": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type coveredSvc struct{}\n\nfunc (*coveredSvc) After(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"type clockLike struct{}\n\nfunc (*clockLike) After(root string) bool { return root != \"\" }\n\n" +
+					"func stale(c *clockLike, root string, epoch any) bool {\n\tif c.After(root) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+			},
+			want: invariantstest.Violates,
+		},
 		"same-package helper delegation": {
 			extra: map[string]string{
 				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
 					"func covered(root string) bool { return repochange.Coverage(root) }\n\n" +
 					"func fresh(root string, epoch any) bool { return covered(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"same-package receiver method delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"type svc struct{}\n\nfunc (*svc) covered(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"func (s *svc) fresh(root string, epoch any) bool { return s.covered(root) && repochange.EpochCurrent(root, epoch) }\n",
 			},
 			want: invariantstest.Passes,
 		},

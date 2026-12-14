@@ -232,6 +232,60 @@ func TestDeclarationCandidatesDetectEarlierPageChangeUnderIncompleteCoverage(t *
 		}
 	})
 
+	t.Run("file added in previously empty directory ahead of cursor", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.FailErr(t, "mkdir empty a", os.MkdirAll(filepath.Join(root, "a"), 0755))
+		testutil.FailErr(t, "mkdir b", os.MkdirAll(filepath.Join(root, "b"), 0755))
+		for i := range 4 {
+			testutil.FailErr(t, "write b file", os.WriteFile(filepath.Join(root, "b", fmt.Sprintf("%03d.go", i)), []byte("package b\nfunc Target() {}\n"), 0600))
+		}
+		c := sourcecatalog.New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
+		testutil.FailErr(t, "index tree", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r", Path: root}))
+		e := NewCodeExecutor(decide.Reranker{})
+		e.catalog = c
+		leg := &CodePlanLeg{Query: TextExpr{Text: "Target", Phrase: true}, PathRoots: []CodeRoot{{ProjectID: "p", RootID: "r", Path: root}}, Lines: true, Candidates: true, Cap: 2, Progress: &CodeProgress{}, Wall: time.Minute}
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		if len(first.Hits) != 2 || !first.Limited {
+			t.Fatalf("first=%+v", first)
+		}
+		before := *leg.Progress
+		testutil.FailErr(t, "add file in empty a", os.WriteFile(filepath.Join(root, "a", "000.go"), []byte("package a\nfunc Target() {}\n"), 0600))
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing for file added in previously empty dir ahead of cursor: next=%+v", next)
+		}
+	})
+
+	t.Run("replaced directory symlink escaping root fails closed", func(t *testing.T) {
+		root := t.TempDir()
+		outside := t.TempDir()
+		testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0755))
+		for i := range 4 {
+			body := []byte("package sub\nfunc Target() {}\n")
+			testutil.FailErr(t, "write sub file", os.WriteFile(filepath.Join(root, "sub", fmt.Sprintf("%03d.go", i)), body, 0600))
+			testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outside, fmt.Sprintf("%03d.go", i)), body, 0600))
+		}
+		c := sourcecatalog.New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
+		testutil.FailErr(t, "index tree", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r", Path: root}))
+		e := NewCodeExecutor(decide.Reranker{})
+		e.catalog = c
+		leg := &CodePlanLeg{Query: TextExpr{Text: "Target", Phrase: true}, PathRoots: []CodeRoot{{ProjectID: "p", RootID: "r", Path: root}}, Lines: true, Candidates: true, Cap: 2, Progress: &CodeProgress{}, Wall: time.Minute}
+		_, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		before := *leg.Progress
+		testutil.FailErr(t, "remove sub", os.RemoveAll(filepath.Join(root, "sub")))
+		testutil.FailErr(t, "symlink sub outside root", os.Symlink(outside, filepath.Join(root, "sub")))
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing when directory is replaced by symlink outside root: next=%+v", next)
+		}
+	})
+
 	t.Run("finished root changed under incomplete coverage", func(t *testing.T) {
 		root0 := t.TempDir()
 		root1 := t.TempDir()
@@ -322,19 +376,51 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 }
 
 func TestDeclarationCandidatesIncompleteCoverageBudgetOverflowReportsPartial(t *testing.T) {
-	prev := candidateRevalidateByteLimit
-	candidateRevalidateByteLimit = 10
-	t.Cleanup(func() { candidateRevalidateByteLimit = prev })
+	t.Run("byte budget overflow stops without splicing", func(t *testing.T) {
+		prev := candidateRevalidateByteLimit
+		candidateRevalidateByteLimit = 10
+		t.Cleanup(func() { candidateRevalidateByteLimit = prev })
 
-	e, leg := candidateFixture(t, 4)
-	first, err := e.Run(t.Context(), PlanLeg{Code: leg})
-	testutil.FailErr(t, "first page", err)
-	if len(first.Hits) != 2 || !first.Limited {
-		t.Fatalf("first=%+v", first)
-	}
-	second, err := e.Run(t.Context(), PlanLeg{Code: leg})
-	testutil.FailErr(t, "second page under budget overflow", err)
-	if len(second.Hits) != 2 || len(second.Issues) != 1 || second.Issues[0].Reason != IssueSymbolBudget {
-		t.Fatalf("expected truthful partial progress without endless refreshing: second=%+v", second)
-	}
+		e, leg := candidateFixture(t, 4)
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		if len(first.Hits) != 2 || !first.Limited {
+			t.Fatalf("first=%+v", first)
+		}
+		second, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page under budget overflow", err)
+		if len(second.Hits) != 0 || second.Limited || len(second.Issues) != 1 || second.Issues[0].Reason != IssueSymbolBudget {
+			t.Fatalf("expected terminal partial gap without splicing or endless refreshing: second=%+v", second)
+		}
+	})
+
+	t.Run("file count bound caps empty files", func(t *testing.T) {
+		prev := candidateRevalidateFileLimit
+		candidateRevalidateFileLimit = 2
+		t.Cleanup(func() { candidateRevalidateFileLimit = prev })
+
+		root := t.TempDir()
+		for i := range 3 {
+			testutil.FailErr(t, "write empty file", os.WriteFile(filepath.Join(root, fmt.Sprintf("a%02d.go", i)), nil, 0600))
+		}
+		for i := range 4 {
+			testutil.FailErr(t, "write target file", os.WriteFile(filepath.Join(root, fmt.Sprintf("b%02d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
+		}
+		c := sourcecatalog.New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
+		testutil.FailErr(t, "index tree", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r", Path: root}))
+		e := NewCodeExecutor(decide.Reranker{})
+		e.catalog = c
+		leg := &CodePlanLeg{Query: TextExpr{Text: "Target", Phrase: true}, PathRoots: []CodeRoot{{ProjectID: "p", RootID: "r", Path: root}}, Lines: true, Candidates: true, Cap: 2, Progress: &CodeProgress{}, Wall: time.Minute}
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		if len(first.Hits) != 2 || !first.Limited {
+			t.Fatalf("first=%+v", first)
+		}
+		second, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page", err)
+		if len(second.Hits) != 0 || second.Limited || len(second.Issues) != 1 || second.Issues[0].Reason != IssueSymbolBudget {
+			t.Fatalf("expected file-count bound to trigger terminal partial gap: second=%+v", second)
+		}
+	})
 }
