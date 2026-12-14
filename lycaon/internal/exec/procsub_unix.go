@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -162,6 +163,9 @@ func waitOutputFIFO(fd, done int) error {
 	if runtime.GOOS == "linux" {
 		// Linux poll reports hangup only after a writer has connected.
 		// Unlike select it also accepts descriptors beyond FD_SETSIZE.
+		if fd < 0 || fd > math.MaxInt32 || done < 0 || done > math.MaxInt32 {
+			return unix.EBADF
+		}
 		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}, {Fd: int32(done), Events: unix.POLLIN}}
 		_, err := unix.Poll(fds, -1)
 		return err
