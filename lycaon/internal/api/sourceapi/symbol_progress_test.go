@@ -320,6 +320,8 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 				sawBounded = iss.Count == 3
 			case search.IssueSymbolBudget:
 				sawBudget = iss.Count == 2 && iss.Limit == int(symbolRevalidateByteLimit)
+			default:
+				t.Fatalf("unexpected mixed-gap issue reason: %+v", iss)
 			}
 		}
 		if !sawUnproven || !sawBounded || !sawBudget {
