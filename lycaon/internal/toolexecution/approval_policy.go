@@ -106,8 +106,18 @@ func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult
 	}, nil
 }
 
-// A malformed block is a policy error. Only validated refusals reach the
-// authorization ledger and the rejection renderer.
+// An installed engine must produce a decision. Only validated refusals reach
+// the authorization ledger and rejection renderer.
+func (e *Approvals) checkPolicyDecision(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
+	if decision == nil {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
+	if decision.Blocked {
+		return e.rejectPolicyBlock(ctx, eval, decision)
+	}
+	return nil
+}
+
 func (e *Approvals) rejectPolicyBlock(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
 	rej, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
 	if err != nil {
