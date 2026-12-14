@@ -303,7 +303,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 		return nil, fmt.Errorf("oar binding publisher: nil binding set")
 	}
 	role := strings.TrimSpace(sessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !IsValidSessionRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
 	}
 	capHint := len(s.facts)
