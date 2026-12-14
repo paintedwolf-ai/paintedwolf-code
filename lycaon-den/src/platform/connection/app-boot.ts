@@ -155,7 +155,9 @@ function applyPersistedBootScope(stores: AppBootStores): boolean {
   if (!persisted) return false;
   if (persisted.scope.projectId !== projectId) return false;
   const snapProjectId = persisted.session?.project_id?.trim();
+  const snapSessionId = persisted.session?.id?.trim();
   if (snapProjectId && snapProjectId !== projectId) return false;
+  if (snapSessionId && snapSessionId !== persisted.scope.sessionId) return false;
 
   const rawSelectedSessionId = state.lastActiveSessionId?.trim();
   const selectedSessionId =

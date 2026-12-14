@@ -1,4 +1,5 @@
 import { createStore } from "solid-js";
+import { persistedSessionRetirePatch } from "../chat/session/session-chat-persist.ts";
 import { SESSION_CREATE_PENDING_ID } from "../chat/session/session-scope.ts";
 import type { SidecarConnectionStatus } from "../platform/connection/backend.ts";
 import { persistAppStateInBackground } from "./app-state-background-write.ts";
@@ -60,19 +61,9 @@ function clearPersistedSelection(): void {
 }
 
 function clearPersistedSessionIfSelected(projectId: string, sessionId: string): void {
-  const state = getAppStateSnapshot();
-  const matchesSelected =
-    state.lastActiveProjectId?.trim() === projectId &&
-    state.lastActiveSessionId?.trim() === sessionId;
-  const rawSnap = state.lastSessionSnapshot as { scope?: { projectId?: string; sessionId?: string } } | undefined;
-  const matchesSnap =
-    rawSnap?.scope?.projectId?.trim() === projectId &&
-    rawSnap?.scope?.sessionId?.trim() === sessionId;
-  if (!matchesSelected && !matchesSnap) return;
-  void persistAppStateInBackground({
-    ...(matchesSelected ? { lastActiveSessionId: undefined } : {}),
-    ...(matchesSnap ? { lastSessionSnapshot: undefined } : {}),
-  });
+  const patch = persistedSessionRetirePatch(getAppStateSnapshot(), { projectId, sessionId });
+  if (!patch) return;
+  void persistAppStateInBackground(patch);
 }
 
 export function createShellStore(initialConnection: SidecarConnectionStatus) {

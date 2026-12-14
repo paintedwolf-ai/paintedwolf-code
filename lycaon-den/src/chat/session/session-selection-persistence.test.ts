@@ -375,4 +375,86 @@ describe("session selection persistence across switches and lifecycle", () => {
     expect(durableDoc.lastActiveSessionId).toBeUndefined();
     expect(durableDoc.lastSessionSnapshot).toBeUndefined();
   });
+
+  it("retiring selected A clears older same-project snapshot B, while retiring B preserves selection A", async () => {
+    const projectId = "proj-1";
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+
+    // Persist snapshot B, then select A without overwriting snapshot B yet.
+    seedCache(projectId, "sess-b", "Session B");
+    restoreCachedSessionChat(appStore, { projectId, sessionId: "sess-b" });
+    shell.commitStageScope({ projectId, sessionId: "sess-b" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-b" });
+    await flushAppState();
+
+    shell.commitStageScope({ projectId, sessionId: "sess-a" });
+    await flushAppState();
+    expect(durableDoc.lastActiveSessionId).toBe("sess-a");
+    expect(parsePersistedSessionSnapshot(durableDoc.lastSessionSnapshot)?.scope.sessionId).toBe("sess-b");
+
+    // Case 1: Retiring B while A is selected drops snapshot B and preserves selection A.
+    await forgetPersistedLastSessionSnapshot({ projectId, sessionId: "sess-b" });
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBe(projectId);
+    expect(durableDoc.lastActiveSessionId).toBe("sess-a");
+    expect(durableDoc.lastSessionSnapshot).toBeUndefined();
+
+    // Case 2: Re-seed snapshot B under selection A, then retire A via evictConversation:
+    // both lastActiveSessionId AND older snapshot B must clear atomically so cold boot cannot paint B.
+    shell.commitStageScope({ projectId, sessionId: "sess-b" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-b" });
+    await flushAppState();
+    shell.commitStageScope({ projectId, sessionId: "sess-a" });
+    await flushAppState();
+    shell.evictConversation(projectId, "sess-a");
+    await flushAppState();
+
+    expect(durableDoc.lastActiveProjectId).toBe(projectId);
+    expect(durableDoc.lastActiveSessionId).toBeUndefined();
+    expect(durableDoc.lastSessionSnapshot).toBeUndefined();
+  });
+
+  it("parsePersistedSessionSnapshot rejects contradictory nested session.id or session.project_id", () => {
+    const valid = {
+      scope: { projectId: "proj-1", sessionId: "sess-a" },
+      touchedAt: 1,
+      session: makeSession("proj-1", "sess-a", "A"),
+      transcript: {
+        tail: [],
+        pages: {},
+        hasTailGap: false,
+        hasMoreBefore: false,
+        hasMoreAfter: false,
+      },
+      transcriptWatermark: 0,
+      turnClocks: [],
+      turnLoads: [],
+      workers: [],
+      workflowRuns: [],
+      workflowCatalog: [],
+      blueprints: [],
+      pendingCheckpoints: [],
+      storeRevisionAtPersist: 1,
+    };
+
+    expect(parsePersistedSessionSnapshot(valid)?.scope).toEqual({
+      projectId: "proj-1",
+      sessionId: "sess-a",
+    });
+    // Conflicting nested session.id
+    expect(
+      parsePersistedSessionSnapshot({
+        ...valid,
+        session: makeSession("proj-1", "sess-b", "B"),
+      }),
+    ).toBeNull();
+    // Conflicting nested session.project_id
+    expect(
+      parsePersistedSessionSnapshot({
+        ...valid,
+        session: makeSession("proj-other", "sess-a", "A"),
+      }),
+    ).toBeNull();
+  });
 });
