@@ -142,7 +142,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 }
 
 // validateNativeManifest checks every declared native tool contract table.
-func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]string) error {
+func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		return err
 	}
