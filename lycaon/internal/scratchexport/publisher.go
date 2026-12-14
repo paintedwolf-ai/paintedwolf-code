@@ -679,15 +679,14 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 }
 
 // removeStagedFile deletes ONLY the exact validated private staging path whose
-// held descriptor metadata and digest match the recorded staged file. Inside
-// fseffect.Remove's BeforeCommit, the entry has already been quarantined to a
-// private name under the held parent, so all checks operate on target.Lstat()
-// and target.Open() rather than re-stating the original path. When no stat
-// fingerprint is available, it fails closed unless the held regular file's
-// exact SHA-256 matches expectedSHA.
+// held descriptor identity (via fspath.FileIdentity), stat fingerprint, and
+// SHA-256 all match the recorded staged file. It fails closed whenever
+// expectedIdentity or expectedStat is absent, so a file is never deleted merely
+// because its contents match (including same-byte different-inode replacements
+// before or after identity binding).
 func removeStagedFile(scratchRoot, stagedRel, expectedIdentity, expectedSHA string, expectedStat *scratch.StatFingerprint) error {
-	if expectedIdentity == "" && expectedSHA == "" {
-		return fmt.Errorf("%w: missing both staged identity and digest", ErrProvenanceMismatch)
+	if expectedIdentity == "" || expectedStat == nil {
+		return fmt.Errorf("%w: missing bound staged identity or stat fingerprint", ErrProvenanceMismatch)
 	}
 	return fseffect.Remove(fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(stagedRel)},
@@ -696,27 +695,27 @@ func removeStagedFile(scratchRoot, stagedRel, expectedIdentity, expectedSHA stri
 			if err != nil || !info.Mode().IsRegular() {
 				return ErrProvenanceMismatch
 			}
-			if expectedStat != nil {
-				liveFP, ok := scratch.StatFingerprintFromInfo(info)
-				if !ok ||
-					liveFP.Dev != expectedStat.Dev ||
-					liveFP.Ino != expectedStat.Ino ||
-					liveFP.Size != expectedStat.Size ||
-					liveFP.Mode != expectedStat.Mode ||
-					liveFP.MtimeSec != expectedStat.MtimeSec ||
-					liveFP.MtimeNsec != expectedStat.MtimeNsec {
-					return ErrProvenanceMismatch
-				}
-			} else if expectedSHA == "" {
-				return fmt.Errorf("%w: missing both stat fingerprint and digest", ErrProvenanceMismatch)
+			liveFP, ok := scratch.StatFingerprintFromInfo(info)
+			if !ok ||
+				liveFP.Dev != expectedStat.Dev ||
+				liveFP.Ino != expectedStat.Ino ||
+				liveFP.Size != expectedStat.Size ||
+				liveFP.Mode != expectedStat.Mode ||
+				liveFP.MtimeSec != expectedStat.MtimeSec ||
+				liveFP.MtimeNsec != expectedStat.MtimeNsec {
+				return ErrProvenanceMismatch
+			}
+			f, err := target.Open()
+			if err != nil {
+				return ErrProvenanceMismatch
+			}
+			defer func() { _ = f.Close() }()
+			actualID, idErr := fspath.FileIdentity(f)
+			if idErr != nil || !fspath.SameEntryAcrossRestart(expectedIdentity, actualID) {
+				return ErrProvenanceMismatch
 			}
 			if expectedSHA != "" {
-				f, err := target.Open()
-				if err != nil {
-					return ErrProvenanceMismatch
-				}
 				digest, hashErr := hashReader(f)
-				_ = f.Close()
 				if hashErr != nil || digest != expectedSHA {
 					return ErrProvenanceMismatch
 				}

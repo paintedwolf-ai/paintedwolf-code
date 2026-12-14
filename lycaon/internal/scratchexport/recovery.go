@@ -346,8 +346,11 @@ func (p *Publisher) failReadyDuringRecovery(
 }
 
 func (p *Publisher) cleanupGuardedTemp(scratchRoot string, intent PublicationIntent) (removed bool, err error) {
-	if intent.StagedIdentity == "" && intent.SHA256 == "" {
-		// Refuse to delete a file without an identity or digest; only succeed if absent.
+	if intent.StagedIdentity == "" || intent.StagedStat == nil {
+		// Before identity + stat fingerprint binding, any existing file at
+		// StagedRel is ambiguous (cannot distinguish from a same-byte
+		// different-inode replacement). Fail closed and preserve evidence;
+		// only succeed if absent.
 		root, openErr := fseffect.OpenReadRoot(scratchRoot)
 		if openErr != nil {
 			return false, openErr

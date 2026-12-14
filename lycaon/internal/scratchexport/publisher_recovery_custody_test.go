@@ -717,25 +717,38 @@ func TestRemoveStagedFileFailsClosedWithoutFingerprint(t *testing.T) {
 		t.Fatalf("file was deleted despite digest mismatch: %v", statErr)
 	}
 
-	// No fingerprint with exact matching digest + identity -> succeeds safely.
+	// No fingerprint even with matching digest -> MUST still fail closed and
+	// preserve file (never delete merely because contents match).
 	sum := sha256.Sum256(payload)
-	testutil.FailErr(t, "removeStagedFile with exact digest fallback", removeStagedFile(scratchRoot, stagedRel, id, hex.EncodeToString(sum[:]), nil))
+	if err := removeStagedFile(scratchRoot, stagedRel, id, hex.EncodeToString(sum[:]), nil); !errors.Is(err, ErrProvenanceMismatch) {
+		t.Fatalf("missing fingerprint with matching digest err = %v, want ErrProvenanceMismatch", err)
+	}
+	if _, statErr := os.Lstat(stagedAbs); statErr != nil {
+		t.Fatalf("file was deleted on digest alone without stat fingerprint: %v", statErr)
+	}
+
+	// Bound identity + matching stat fingerprint + matching digest -> succeeds safely.
+	info, err := os.Lstat(stagedAbs)
+	testutil.FailErr(t, "lstat staged", err)
+	fp, ok := scratch.StatFingerprintFromInfo(info)
+	if !ok {
+		t.Skip("stat fingerprint unavailable on this platform")
+	}
+	testutil.FailErr(t, "removeStagedFile with bound identity and fingerprint", removeStagedFile(scratchRoot, stagedRel, id, hex.EncodeToString(sum[:]), &fp))
 	if _, statErr := os.Lstat(stagedAbs); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("expected file removed after exact digest match, stat err = %v", statErr)
+		t.Fatalf("expected file removed after full bound match, stat err = %v", statErr)
 	}
 }
 
 func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("recovers exact staged file and reconciles quota to zero", func(t *testing.T) {
+	t.Run("same-byte replacement with different inode BEFORE identity binding is preserved as ambiguous evidence", func(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
 		quota := NewSessionQuota(1024)
-		outcomes := newMemoryOutcomeStore()
 		pub := &Publisher{
-			Quota:    quota,
-			Outcomes: outcomes,
+			Quota: quota,
 			faultHook: func(stage string) error {
 				if stage == "after_stage_replace" {
 					return errors.New("simulated crash between Replace and identity binding")
@@ -743,6 +756,7 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 				return nil
 			},
 		}
+		const payload = "staged-before-id"
 		_, err := pub.Publish(ctx, PublishRequest{
 			SessionID:    "sess-preid",
 			InvocationID: "inv-preid-1",
@@ -750,7 +764,7 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 			HostMetaRoot: hostMetaRoot,
 			Destination:  "out.txt",
 			Frame: func(limit int64) (FramedPayload, error) {
-				return FrameText([]byte("staged-before-id"), limit, false, nil)
+				return FrameText([]byte(payload), limit, false, nil)
 			},
 		})
 		if err == nil {
@@ -760,38 +774,56 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 			t.Fatalf("quota leaked on pre-id crash: used=%d reserved=%d", quota.Used("sess-preid"), quota.Reserved("sess-preid"))
 		}
 
+		// Replace with identical bytes on a distinct inode (write temp + rename).
+		stageDir := filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir))
+		entries, err := os.ReadDir(stageDir)
+		testutil.FailErr(t, "readdir stage", err)
+		if len(entries) != 1 {
+			t.Fatalf("expected 1 staged file, got %d", len(entries))
+		}
+		stagedAbs := filepath.Join(stageDir, entries[0].Name())
+		otherAbs := filepath.Join(stageDir, "distinct-inode.other")
+		testutil.FailErr(t, "write same-byte distinct inode", os.WriteFile(otherAbs, []byte(payload), 0o600))
+		testutil.FailErr(t, "rename over staged", os.Rename(otherAbs, stagedAbs))
+
 		pub.faultHook = nil
 		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid")
 		testutil.FailErr(t, "Recover after_stage_replace", err)
-		if len(rep.RemovedAbandonedTemps) != 1 || !slices.Equal(rep.ReconciledOutcomes, []string{"inv-preid-1"}) {
-			t.Fatalf("expected exact abandoned temp removed and outcome reconciled, got %+v", rep)
+		if len(rep.RejectedOrphans) != 1 || len(rep.RemovedAbandonedTemps) != 0 {
+			t.Fatalf("expected ambiguous pre-id file preserved without deletion, got %+v", rep)
 		}
-		stageEntries, err := os.ReadDir(filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir)))
-		testutil.FailErr(t, "readdir stage after recovery", err)
-		if len(stageEntries) != 0 {
-			t.Fatalf("expected stage dir empty after recovery, found %d entries", len(stageEntries))
+		got, err := os.ReadFile(stagedAbs)
+		testutil.FailErr(t, "read preserved same-byte replacement", err)
+		if string(got) != payload {
+			t.Fatalf("preserved replacement altered: %q", string(got))
+		}
+		intentEntries, err := os.ReadDir(filepath.Join(hostMetaRoot, intentsSubdir))
+		testutil.FailErr(t, "readdir intents", err)
+		if len(intentEntries) != 1 {
+			t.Fatalf("expected ambiguous recovery evidence preserved, got %d intents", len(intentEntries))
 		}
 	})
 
-	t.Run("preserves unrelated substitution and retains recovery evidence", func(t *testing.T) {
+	t.Run("same-byte replacement with different inode AFTER identity binding is refused and preserved", func(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
 		pub := &Publisher{
 			faultHook: func(stage string) error {
-				if stage == "after_stage_replace" {
-					return errors.New("simulated crash between Replace and identity binding")
+				if stage == "after_stage" {
+					return errors.New("simulated crash after identity binding")
 				}
 				return nil
 			},
 		}
+		const payload = "same-bytes-different-inode"
 		_, _ = pub.Publish(ctx, PublishRequest{
-			SessionID:    "sess-preid-sub",
-			InvocationID: "inv-preid-sub-1",
+			SessionID:    "sess-postid-sub",
+			InvocationID: "inv-postid-sub-1",
 			ScratchRoot:  scratchRoot,
 			HostMetaRoot: hostMetaRoot,
 			Destination:  "out.txt",
 			Frame: func(limit int64) (FramedPayload, error) {
-				return FrameText([]byte("staged-before-id"), limit, false, nil)
+				return FrameText([]byte(payload), limit, false, nil)
 			},
 		})
 		stageDir := filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir))
@@ -801,23 +833,25 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 			t.Fatalf("expected 1 staged file, got %d", len(entries))
 		}
 		stagedAbs := filepath.Join(stageDir, entries[0].Name())
-		testutil.FailErr(t, "substitute unrelated file", os.WriteFile(stagedAbs, []byte("unrelated-bytes"), 0o600))
+		otherAbs := filepath.Join(stageDir, "distinct-inode.other")
+		testutil.FailErr(t, "write same-byte distinct inode", os.WriteFile(otherAbs, []byte(payload), 0o600))
+		testutil.FailErr(t, "rename over staged", os.Rename(otherAbs, stagedAbs))
 
 		pub.faultHook = nil
-		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid-sub")
-		testutil.FailErr(t, "Recover substituted pre-id temp", err)
+		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postid-sub")
+		testutil.FailErr(t, "Recover same-byte different-inode post-id temp", err)
 		if len(rep.RejectedOrphans) != 1 || len(rep.RemovedAbandonedTemps) != 0 {
-			t.Fatalf("expected substitution rejected without removal, got %+v", rep)
+			t.Fatalf("expected same-byte different-inode replacement rejected without removal, got %+v", rep)
 		}
 		got, err := os.ReadFile(stagedAbs)
-		testutil.FailErr(t, "read preserved substitution", err)
-		if string(got) != "unrelated-bytes" {
-			t.Fatalf("unrelated substitution altered: %q", string(got))
+		testutil.FailErr(t, "read preserved replacement", err)
+		if string(got) != payload {
+			t.Fatalf("preserved replacement altered: %q", string(got))
 		}
 		intentEntries, err := os.ReadDir(filepath.Join(hostMetaRoot, intentsSubdir))
 		testutil.FailErr(t, "readdir intents", err)
 		if len(intentEntries) != 1 {
-			t.Fatalf("expected ambiguous recovery evidence preserved, got %d intents", len(intentEntries))
+			t.Fatalf("expected recovery evidence preserved, got %d intents", len(intentEntries))
 		}
 	})
 }
