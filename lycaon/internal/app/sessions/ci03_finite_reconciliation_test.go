@@ -252,6 +252,60 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		if !found {
 			t.Fatal("post-cut rotation was lost")
 		}
+		// Exact-count mid-batch overlapping post-cut edit without competing OS
+		// watcher deliveries: 1 walk of worktrees + exactly 1 subsequent scan
+		// of the rotated candidate.
+		var midWorktreesScans, midPostCutScans atomic.Int32
+		var midTargetMu sync.Mutex
+		var midTarget string
+		atMidHold, releaseMidHoldCh := make(chan struct{}), make(chan struct{})
+		releaseMidHold := sync.OnceFunc(func() { close(releaseMidHoldCh) })
+		t.Cleanup(releaseMidHold)
+		var midHoldOnce sync.Once
+		files.index.onScan = func(_, rel string) {
+			if rel == "worktrees" {
+				midWorktreesScans.Add(1)
+			}
+			midTargetMu.Lock()
+			target := midTarget
+			midTargetMu.Unlock()
+			if target != "" && rel == target {
+				midPostCutScans.Add(1)
+			}
+		}
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "after_observe" && midWorktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
+				midHoldOnce.Do(func() {
+					midTargetMu.Lock()
+					midTarget = rel
+					midTargetMu.Unlock()
+					close(atMidHold)
+					<-releaseMidHoldCh
+				})
+			}
+		}
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "worktrees", Kind: repochange.WorktreeChangeStructural}},
+		})
+		testutil.AwaitClosed(t, "deterministic mid-batch candidate observed", atMidHold)
+		midTargetMu.Lock()
+		chosenMid := midTarget
+		midTargetMu.Unlock()
+		testutil.FailErr(t, "mid-batch rotate", os.WriteFile(filepath.Join(rootDir, filepath.FromSlash(chosenMid)), []byte("TOKEN=deterministic-mid-cut-4444\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: chosenMid, Kind: repochange.WorktreeChangeContent}},
+		})
+		releaseMidHold()
+		awaitReplay(t, "await deterministic mid-batch rotation", files, r)
+		if midWorktreesScans.Load() != 1 || midPostCutScans.Load() != 1 {
+			t.Fatalf("deterministic mid-batch counts: worktrees=%d postCut(%q)=%d, want 1/1", midWorktreesScans.Load(), chosenMid, midPostCutScans.Load())
+		}
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
@@ -1354,6 +1408,13 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 			})
 
+			// Register the real command handler on f.Runtime.Registry so
+			// f.Runtime.Executor.Invoke runs both admitCredentialFiles
+			// (CredentialFiles.Await) and real command execution.
+			testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				return f.Runtime.Run(ctx, "command", args, tc)
+			}))
+
 			cmdEnteredAwait := make(chan struct{})
 			var cmdAwaitOnce sync.Once
 			cmdFiles := &awaitingSignalCredentialFiles{
@@ -1556,6 +1617,8 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			}()
 			select {
 			case <-cmdEnteredAwait:
+			case res := <-cmdDone:
+				t.Fatalf("programtest command exited before reaching CredentialFiles.Await: out=%q err=%v", res.out, res.err)
 			case <-time.After(5 * time.Second):
 				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
 			}
