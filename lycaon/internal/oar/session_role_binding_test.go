@@ -271,42 +271,37 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 
 func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 	decl := InstalledEngineDeclaration()
-	rules := []Rule{
+	rules := []*Rule{
 		{
-			ID: "session-role-empty-default", Anchor: AnchorToolPreInvoke,
-			When: `paintedwolf.session_role == ""`,
-			Action: Action{
-				Type:   oarcore.ActionReject,
-				Code:   "ROLE_EMPTY_DEFAULT",
-				Reason: "session role defaulted to empty",
-			},
-			Enforcement: "enforce", OnError: "fail_closed",
+			ID:          "ROLE_EMPTY_DEFAULT",
+			Kind:        KindPolicy,
+			Anchor:      AnchorToolPreInvoke,
+			When:        `paintedwolf.session_role == ""`,
+			Effect:      oarcore.EffectBlock,
+			Enforcement: "enforce",
+			OnError:     "fail_closed",
 		},
 		{
-			ID: "session-role-coordinator-hit", Anchor: AnchorToolPreInvoke,
-			When: `paintedwolf.session_role == "coordinator"`,
-			Action: Action{
-				Type:   oarcore.ActionReject,
-				Code:   "ROLE_COORDINATOR_HIT",
-				Reason: "coordinator role matched",
-			},
-			Enforcement: "enforce", OnError: "fail_closed",
+			ID:          "ROLE_COORDINATOR_HIT",
+			Kind:        KindPolicy,
+			Anchor:      AnchorToolPreInvoke,
+			When:        `paintedwolf.session_role == "coordinator"`,
+			Effect:      oarcore.EffectBlock,
+			Enforcement: "enforce",
+			OnError:     "fail_closed",
 		},
 		{
-			ID: "session-role-worker-hit", Anchor: AnchorToolPreInvoke,
-			When: `paintedwolf.session_role == "worker"`,
-			Action: Action{
-				Type:   oarcore.ActionReject,
-				Code:   "ROLE_WORKER_HIT",
-				Reason: "worker role matched",
-			},
-			Enforcement: "enforce", OnError: "fail_closed",
+			ID:          "ROLE_WORKER_HIT",
+			Kind:        KindPolicy,
+			Anchor:      AnchorToolPreInvoke,
+			When:        `paintedwolf.session_role == "worker"`,
+			Effect:      oarcore.EffectBlock,
+			Enforcement: "enforce",
+			OnError:     "fail_closed",
 		},
 	}
-	pipe, err := NewGuardPipeline(rules, nil)
-	if err != nil {
-		t.Fatalf("NewGuardPipeline: %v", err)
-	}
+	pipe := NewGuardPipeline(NewRuleSet(rules), nil, NewCounterStore())
+	pipe.EnableAnchor(AnchorToolPreInvoke)
 
 	cases := []struct {
 		name          string
