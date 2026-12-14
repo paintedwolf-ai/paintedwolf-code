@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -167,7 +167,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"direct_ip missing runtime authorization",
 		err,
-		isolation.CodeDirectIPAuthorizationChanged,
+		policycode.SandboxDirectIpAuthorizationChanged.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.directIPRuntime",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability"), Target: rejectCarrier},
 	)
@@ -189,10 +189,10 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		_, err := exec.Invoke(ctx, "command", directIPArgs, baseTC)
 		source := rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier}
 		decision := "field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status"
-		code := isolation.CodeApprovalUnavailable
+		code := policycode.SandboxApprovalUnavailable.String()
 		if status == api.CheckpointStatusApproved || status == api.CheckpointStatusRejected {
 			decision = rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes)
-			code = isolation.CodeDirectIPDenied
+			code = policycode.SandboxDirectIpDenied.String()
 			source = rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability"), Target: executionPackage + ".isolationCheckpointReject"}
 		}
 		witnesses.record(t, string(status), err, code, decision, source)
@@ -227,7 +227,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"socket_approval checkpoint rejected",
 		err,
-		isolation.CodeSocketPathDenied,
+		policycode.SandboxSocketPathDenied.String(),
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitSocketCapabilities"), Target: executionPackage + ".isolationCheckpointReject"},
 	)
@@ -246,7 +246,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"prepared approval answers changed before execution",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"github.com/lycaon/lycaon/internal/hitl.HasPreparedApprovalAnswers",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Approvals)(nil), "raiseAndWaitToolApproval"), Target: rejectCarrier},
 	)
@@ -277,7 +277,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("combined policy refusal = %+v", nonHuman)
 	}
 	combined := executionPackage + ".reviewPreInvokeApprovals"
-	witnesses.record(t, "combined invocation capability non-human refusal", err, isolation.CodeApprovalUnavailable,
+	witnesses.record(t, "combined invocation capability non-human refusal", err, policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".approvalRefusalReject"})
 
@@ -296,7 +296,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	if human == nil || human.Data["path"] != sockPath {
 		t.Fatalf("combined human refusal = %+v", human)
 	}
-	witnesses.record(t, "combined invocation capability human refusal", err, isolation.CodeSocketPathDenied,
+	witnesses.record(t, "combined invocation capability human refusal", err, policycode.SandboxSocketPathDenied.String(),
 		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".isolationCheckpointReject"})
 
@@ -310,7 +310,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	pkgTC := baseTC
 	pkgTC.Files.PackageExecution = &packageexec.Execution{AllowedHosts: []string{"registry.example"}}
 	_, _, _, err = execPkgEgress.ReviewProgramCallCapabilities(ctx, "command", "implement", directIPArgs, pkgTC)
-	witnesses.record(t, "pre-run egress package destination undeclared", err, isolation.CodeRemotePackageCapabilityDenied,
+	witnesses.record(t, "pre-run egress package destination undeclared", err, policycode.RemotePackageExecutionCapabilityDenied.String(),
 		"field github.com/lycaon/lycaon/internal/confine.EgressPreDialDecision.Rule",
 		rejectinventory.Source{Function: executionPackage + ".preRunEgressDenial", Target: rejectCarrier})
 

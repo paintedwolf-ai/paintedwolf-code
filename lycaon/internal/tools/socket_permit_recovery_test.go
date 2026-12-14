@@ -54,7 +54,7 @@ func TestNativeClaimPreservesPermitForPathnameGrant(t *testing.T) {
 	}
 	rt.IssuePermit(tc.ChatSessionID(), tc.PermitIdentity(), tc.Socket.SocketActionDigest, grant)
 	_, reject := ClaimDeclaredSocket(t.Context(), tc, path)
-	if reject == nil || reject.Code != isolation.CodeSocketPathChanged || reject.Data["state"] != "retained_reference_required" {
+	if reject == nil || reject.Code != policycode.SandboxSocketPathChanged || reject.Data["state"] != "retained_reference_required" {
 		t.Fatalf("native claim returned %+v", reject)
 	}
 	available, err := rt.ConsumePermit(tc.PermitIdentity(), tc.Socket.SocketActionDigest, grant)

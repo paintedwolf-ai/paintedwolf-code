@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -106,7 +106,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"host_resources without catalog source",
 		err,
-		isolation.CodeCapabilityRequestInvalid,
+		policycode.SandboxCapabilityRequestInvalid.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Network)(nil), "expandHostResourceConnections"), Target: rejectCarrier, Branch: "if =="},
 	)
@@ -127,7 +127,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"host_resources unmet",
 		err,
-		isolation.CodeCapabilityRequestInvalid,
+		policycode.SandboxCapabilityRequestInvalid.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Network)(nil), "expandHostResourceConnections"), Target: rejectCarrier, Branch: "if >"},
 	)
@@ -144,7 +144,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, err = execHeld.Invoke(ctx, "terminal_open", map[string]any{
 		"command": "echo", "capability_request": map[string]any{"host_resources": []any{"fixture"}},
 	}, heldTC)
-	witnesses.record(t, "held terminal denies one-action host resource", err, isolation.CodeDirectIPRequestInvalid,
+	witnesses.record(t, "held terminal denies one-action host resource", err, policycode.SandboxDirectIpRequestInvalid.String(),
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.DirectIP",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability"), Target: rejectCarrier})
 
@@ -170,7 +170,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"host_resources unsupported transport",
 		err,
-		isolation.CodeCapabilityRequestInvalid,
+		policycode.SandboxCapabilityRequestInvalid.String(),
 		"field github.com/lycaon/lycaon/internal/hostresources.LocalServiceEndpoint.Transport",
 	)
 
@@ -188,7 +188,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"direct_ip incompatible with socks_proxy",
 		err,
-		isolation.CodeSocksProxyInvalid,
+		policycode.SandboxSocksProxyInvalid.String(),
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability"), Target: rejectCarrier},
 	)
@@ -201,7 +201,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"host_execution without approval gate",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
 	)
@@ -227,7 +227,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"host_execution checkpoint rejected",
 		err,
-		isolation.CodeExecutionCapabilityDenied,
+		policycode.SandboxExecutionCapabilityDenied.String(),
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "awaitExecutionCapability"), Target: executionPackage + ".isolationCheckpointReject"},
 	)
@@ -246,7 +246,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"host_execution checkpoint expired",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier},
 	)
@@ -259,7 +259,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	unanswered := hitl.WithPreparedApprovalAnswer(ctx, []*hitl.PreparedApproval{prepared}, nil)
 	_, err = execHostExpired.Invoke(unanswered, "command", hostArgs, baseTC)
-	witnesses.record(t, "missing prepared decision", err, isolation.CodeApprovalUnavailable,
+	witnesses.record(t, "missing prepared decision", err, policycode.SandboxApprovalUnavailable.String(),
 		"param github.com/lycaon/lycaon/internal/toolexecution.isolationCheckpointReject.final",
 		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier, Branch: "if =="})
 
@@ -270,7 +270,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"process_review without approval gate",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "processReviewer"), Target: rejectCarrier},
 	)

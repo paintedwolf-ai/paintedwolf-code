@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -116,8 +116,8 @@ func TestValidateCapabilityContractUnsupportedAndSupported(t *testing.T) {
 			if reject == nil {
 				t.Fatalf("expected reject for unsupported %s", tc.wantName)
 			}
-			if reject.Code != isolation.CodeCapabilityRequestInvalid {
-				t.Fatalf("reject code = %q, want %q", reject.Code, isolation.CodeCapabilityRequestInvalid)
+			if reject.Code != policycode.SandboxCapabilityRequestInvalid {
+				t.Fatalf("reject code = %q, want %q", reject.Code, policycode.SandboxCapabilityRequestInvalid)
 			}
 			if got := reject.Data["capability"]; got != tc.wantName {
 				t.Fatalf("reject capability = %v, want %q", got, tc.wantName)
@@ -152,8 +152,8 @@ func TestValidateNativeSocketSupport(t *testing.T) {
 		if reject == nil {
 			t.Fatalf("mode %q: expected refusal", mode)
 		}
-		if reject.Code != isolation.CodeSocketPathRefused {
-			t.Fatalf("mode %q: code = %q, want %q", mode, reject.Code, isolation.CodeSocketPathRefused)
+		if reject.Code != policycode.SandboxSocketPathRefused {
+			t.Fatalf("mode %q: code = %q, want %q", mode, reject.Code, policycode.SandboxSocketPathRefused)
 		}
 		if reject.Data["path"] != socketPath || reject.Data["enforcement"] != string(mode) {
 			t.Fatalf("mode %q: unexpected reject data %+v", mode, reject.Data)

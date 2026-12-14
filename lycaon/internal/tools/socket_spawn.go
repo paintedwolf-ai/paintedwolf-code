@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -37,20 +37,20 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 		}
 		if _, overlay := overlayByPair[capabilitygrants.SocketGrantPairKey(g)]; !overlay {
 			if rt == nil {
-				return nil, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 					"path":   g.ApprovedPath,
 					"reason": "missing current-call socket permit",
 				}}
 			}
 			ok, err := rt.ConsumePermit(tctx.PermitIdentity(), tctx.Socket.SocketActionDigest, g)
 			if err != nil {
-				return nil, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 					"path":   g.ApprovedPath,
 					"reason": err.Error(),
 				}}
 			}
 			if !ok {
-				return nil, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 					"path":   g.ApprovedPath,
 					"reason": "missing current-call socket permit",
 				}}
@@ -69,7 +69,7 @@ func ClaimDeclaredSocket(ctx context.Context, tctx ToolContext, raw string) (con
 	grant, found := reviewedSocketForPath(tctx.Socket.SocketGrants, requested)
 	if found {
 		if grant.Binding.Mode() != socketref.RetainedObject {
-			return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
+			return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
 		}
 		if _, reject := FinalizeSocketGrantsForSpawn(ctx, tctx); reject != nil {
 			return confine.SocketGrant{}, reject
@@ -78,7 +78,7 @@ func ClaimDeclaredSocket(ctx context.Context, tctx ToolContext, raw string) (con
 		found = grant.ApprovedPath == requested || fspath.CanonicalPath(requested) == grant.ResolvedPath
 	}
 	if !found {
-		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 			"path": requested, "reason": "no reviewed socket authority for this call",
 		}}
 	}

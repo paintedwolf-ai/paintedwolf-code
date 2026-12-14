@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -160,7 +160,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"socket_capability missing runtime authorization",
 		err,
-		isolation.CodeSocketPathChanged,
+		policycode.SandboxSocketPathChanged.String(),
 		"github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability"), Target: rejectCarrier},
 	)
@@ -197,7 +197,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"sandbox_ask_broker prepared read_path did not install authority",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalSubject.Kind",
 	)
 
@@ -206,7 +206,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"sandbox_ask_broker reviewed capabilities changed before execution",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/session.sandboxAskRequest.BuildCard",
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/session.awaitSandboxAsk", Target: rejectCarrier, Branch: "if HasPreparedApprovalAnswers"},
 	)
@@ -228,7 +228,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"control_plane_review approved without installed permit",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"(*github.com/lycaon/lycaon/internal/session/approvalstate.SandboxPathGrantRuntime).ControlPlaneAccess",
 	)
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func sampleInventory() Inventory {
@@ -69,7 +70,7 @@ func TestUnwitnessedDecisionsAdmitsTypedHumanDeclinesOnly(t *testing.T) {
 			name: "human_decision_disposition",
 			witness: Witness{
 				State:       "admitted",
-				Code:        isolation.CodeDirectIPDenied,
+				Code:        policycode.SandboxDirectIpDenied.String(),
 				Disposition: string(isolation.DispositionHumanDecision),
 			},
 		},
