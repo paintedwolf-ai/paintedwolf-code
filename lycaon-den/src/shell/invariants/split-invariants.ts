@@ -9,7 +9,7 @@ import {
   findJsxElements,
   getJsxAttribute,
   isBinaryComparison,
-} from "./ast-helpers.ts";
+} from "../test/ast-helpers.ts";
 import {
   denSrc,
   denTypeScriptFile,
