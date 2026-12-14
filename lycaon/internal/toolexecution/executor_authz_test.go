@@ -374,3 +374,109 @@ func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *test
 		})
 	}
 }
+
+func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("registered_custom_view_allowed_when_wired", func(t *testing.T) {
+		prof := sandbox.ToolProfile{
+			ID:               "custom_record_only",
+			Tools:            map[string]bool{"recall": true},
+			StickyTools:      map[string]bool{"recall": true},
+			RecallViewGrants: map[string]bool{"custom.registered": true},
+			RecallRecordOnly: true,
+		}
+		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+		customReg := recall.NewStockRecordRegistry()
+		testutil.FailErr(t, "register custom view", customReg.Register(recall.ViewSpec{
+			Name:         "custom.registered",
+			Operation:    "retired_custom_op",
+			Description:  "Custom registered view.",
+			ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
+			Handler: func(context.Context, recall.Caller, map[string]any) (*recall.RecordResult, error) {
+				return &recall.RecordResult{View: "custom.registered", Status: "ok"}, nil
+			},
+		}))
+		exec.Metadata.SetRecallRecordRegistry(customReg)
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
+		testutil.FailErr(t, "List", err)
+		if len(listed) != 1 || listed[0].Name != recall.ToolName {
+			t.Fatalf("expected record-only recall offered for registered custom view, got %+v", listed)
+		}
+		if !slices.Equal(listed[0].RecallViews, []string{"custom.registered"}) {
+			t.Fatalf("RecallViews = %v, want [custom.registered]", listed[0].RecallViews)
+		}
+	})
+
+	t.Run("unregistered_only_fails_closed", func(t *testing.T) {
+		prof := sandbox.ToolProfile{
+			ID:               "stale_unregistered",
+			Tools:            map[string]bool{"recall": true},
+			StickyTools:      map[string]bool{"recall": true},
+			RecallViewGrants: map[string]bool{"stale.unregistered": true},
+			RecallRecordOnly: true,
+		}
+		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
+		testutil.FailErr(t, "List", err)
+		if len(listed) != 0 {
+			t.Fatalf("unregistered-only grant must not advertise recall, got %+v", listed)
+		}
+	})
+
+	t.Run("mixed_valid_and_unknown_drops_unknown", func(t *testing.T) {
+		prof := sandbox.ToolProfile{
+			ID:               "mixed_grants",
+			Tools:            map[string]bool{"recall": true},
+			StickyTools:      map[string]bool{"recall": true},
+			RecallViewGrants: map[string]bool{"scan.summary": true, "stale.unregistered": true},
+			RecallRecordOnly: true,
+		}
+		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
+		testutil.FailErr(t, "List", err)
+		if len(listed) != 1 || !slices.Equal(listed[0].RecallViews, []string{"scan.summary"}) {
+			t.Fatalf("expected only registered scan.summary offered, got %+v", listed)
+		}
+	})
+
+	t.Run("denied_view_omits_record_only_recall", func(t *testing.T) {
+		prof := sandbox.ToolProfile{
+			ID:               "denied_record_only",
+			Tools:            map[string]bool{"recall": true},
+			StickyTools:      map[string]bool{"recall": true},
+			RecallViewGrants: map[string]bool{"scan.summary": true},
+			RecallViewDenies: map[string]bool{"scan.summary": true},
+			RecallRecordOnly: true,
+		}
+		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
+		testutil.FailErr(t, "List", err)
+		if len(listed) != 0 {
+			t.Fatalf("denied record-only view must omit recall, got %+v", listed)
+		}
+	})
+
+	t.Run("deferred_live_op_omitted_while_generic_recall_preserved", func(t *testing.T) {
+		prof, err := sandbox.ParseToolProfile([]byte(
+			"id: worker_deferred\ndescription: generic recall with deferred worker_history\ntools:\n  recall: sticky\n  worker_history: true\nrecall_views: [scan.summary]\n",
+		), sandbox.PathScopeRegistry{})
+		testutil.FailErr(t, "ParseToolProfile", err)
+		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
+		testutil.FailErr(t, "List", err)
+		if len(listed) != 1 || listed[0].Name != recall.ToolName {
+			t.Fatalf("expected generic recall offered, got %+v", listed)
+		}
+		if slices.Contains(listed[0].RecallViews, "worker.history") {
+			t.Fatalf("deferred worker.history must not be stamped into RecallViews: %v", listed[0].RecallViews)
+		}
+		if !slices.Contains(listed[0].RecallViews, "scan.summary") {
+			t.Fatalf("expected scan.summary in RecallViews, got %v", listed[0].RecallViews)
+		}
+		props, _ := listed[0].ArgsSchema["properties"].(map[string]any)
+		if _, hasQuery := props["query"]; !hasQuery {
+			t.Fatalf("expected generic recall query property preserved, got %+v", props)
+		}
+	})
+}

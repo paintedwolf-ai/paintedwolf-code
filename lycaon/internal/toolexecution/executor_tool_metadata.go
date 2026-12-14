@@ -26,6 +26,14 @@ func (e *Metadata) SetListingProfile(pin func(context.Context, string) context.C
 	e.listingProfile = pin
 }
 
+// SetRecallRecordRegistry wires the host's live recall record view registry so
+// projection and gating follow the exact registered view operations.
+func (e *Metadata) SetRecallRecordRegistry(reg *recall.RecordRegistry) {
+	if e != nil {
+		e.recallRegistry = reg
+	}
+}
+
 // SetToolSchemaSource installs a per-session schema resolver. Nil clears it.
 func (e *Metadata) SetToolSchemaSource(fn func(ctx context.Context, sessionID string) *toolschema.Config) {
 	if e != nil {
@@ -125,20 +133,23 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 	if recallDenied {
 		return tools.ToolMeta{}, false
 	}
-	reg := recall.NewStockRecordRegistry()
+	reg := e.recallRegistry
+	if reg == nil {
+		reg = recall.NewStockRecordRegistry()
+	}
 	viewOps := reg.RegisteredViewOperations()
 	viewGrants := maps.Clone(grants)
 	viewDenies := maps.Clone(denies)
 	if viewDenies == nil {
 		viewDenies = make(map[string]bool)
 	}
-	// Intersect live (non-retired) view operations with active listing authority
+	// Intersect live executable view operations with active listing authority
 	// so a constrained turn never grants excluded or deferred live operations.
 	for view, op := range viewOps {
 		if op == "" {
 			continue
 		}
-		if _, retired := toolcontract.Retired(op); retired {
+		if _, live := toolcontract.Lookup(op); !live {
 			continue
 		}
 		opDecision, err := tools.EvaluateListVisible(ctx, e.policy, platform.PolicyContext{
@@ -159,45 +170,25 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 		ViewDenies:             viewDenies,
 	})
 	if !surface.OfferRecall {
-		hasCustomGrant := false
-		for view, granted := range viewGrants {
-			if granted && !viewDenies[view] {
-				hasCustomGrant = true
-				break
-			}
-		}
-		if !(recordOnly && hasCustomGrant) {
-			return tools.ToolMeta{}, false
-		}
-		surface.OfferRecall = true
-		surface.RecordOnly = true
+		return tools.ToolMeta{}, false
 	}
 	enriched := e.enrichToolMeta(ctx, meta, filter)
 	if surface.RecordOnly {
 		enriched.ArgsSchema = recall.ProjectRecordOnlySchema(enriched.ArgsSchema)
 	}
-	views := make([]string, 0, len(surface.AuthorizedViews)+len(viewGrants))
-	seen := make(map[string]bool, len(surface.AuthorizedViews)+len(viewGrants))
+	views := make([]string, 0, len(surface.AuthorizedViews))
 	for view, allowed := range surface.AuthorizedViews {
 		if !allowed {
 			continue
 		}
-		// Keep live (non-retired) operations gated by turn reachability on full
+		// Keep live executable operations gated by turn reachability on full
 		// recall turns so unloaded sticky operations stay denied until loaded.
 		if op := viewOps[view]; op != "" && !surface.RecordOnly {
-			if _, retired := toolcontract.Retired(op); !retired {
+			if _, live := toolcontract.Lookup(op); live {
 				continue
 			}
 		}
-		seen[view] = true
 		views = append(views, view)
-	}
-	for view, granted := range viewGrants {
-		if granted && !viewDenies[view] && !seen[view] {
-			if _, inStock := viewOps[view]; !inStock {
-				views = append(views, view)
-			}
-		}
 	}
 	slices.Sort(views)
 	enriched.RecallViews = views

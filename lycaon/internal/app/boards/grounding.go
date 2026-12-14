@@ -186,6 +186,9 @@ func (r *Runtime) wireRecallTool() error {
 	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recallSvc); err != nil {
 		return fmt.Errorf("recall tool: %w", err)
 	}
+	if r.deps.Execution.Host.Executor != nil && r.deps.Execution.Host.Executor.Metadata != nil {
+		r.deps.Execution.Host.Executor.Metadata.SetRecallRecordRegistry(recallSvc.RecordRegistry())
+	}
 	return nil
 }
 
