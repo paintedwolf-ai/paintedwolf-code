@@ -758,9 +758,9 @@ func printPackageChanges(changes []extpacks.PackageChange) {
 	}
 	for _, c := range changes {
 		switch c.Kind {
-		case "added":
+		case api.ExtensionPackageChangeKindAdded:
 			fmt.Printf("  + %s %s\n", c.PackID, c.CandidateVersion)
-		case "removed":
+		case api.ExtensionPackageChangeKindRemoved:
 			fmt.Printf("  - %s %s\n", c.PackID, c.CurrentVersion)
 		default:
 			fmt.Printf("  ~ %s %s → %s\n", c.PackID, c.CurrentVersion, c.CandidateVersion)

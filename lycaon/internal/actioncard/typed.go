@@ -63,7 +63,7 @@ func statusFacts(result api.ToolResult, facts []api.ActionFact) []api.ActionFact
 			out = append(out, stoppedByFact("host_stop", code))
 		}
 	case statusDone:
-		out = append(out, resultFact("completed"))
+		out = append(out, resultFact(api.ActionResultOutcomeCompleted))
 	}
 	return out
 }
