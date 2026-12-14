@@ -1,6 +1,7 @@
 package hitl
 
 import (
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -148,7 +150,11 @@ VALUES (?, ?, '', ?, 'approved', 'approve', 'fixture', '', 'bash', '', ?, '2026-
 			testutil.FailErr(t, "insert content checkpoint", err)
 			testutil.FailErr(t, "close raw fixture sqlite", rawDB.Close())
 
-			upgraded, upErr := db.Open(storePath)
+			upgraded, upErr := db.OpenWithOptions(t.Context(), storePath, db.UpgradeHooks{
+				Before: func(context.Context, db.UpgradeSource, migrations.Plan) error {
+					return nil
+				},
+			}, db.StoreOptions{FastTestSync: true})
 			testutil.FailErr(t, "upgrade fixture store", upErr)
 			t.Cleanup(func() { _ = upgraded.Close() })
 
