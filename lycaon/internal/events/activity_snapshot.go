@@ -7,7 +7,40 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const maxClosedActivitiesPerSession = 256
+const (
+	maxClosedActivitiesPerSession = 256
+	maxTrackedClosedSessions      = 1024
+)
+
+type closedActivityRing struct {
+	order []string
+	set   map[string]struct{}
+}
+
+func (r *closedActivityRing) has(id string) bool {
+	if r == nil || r.set == nil {
+		return false
+	}
+	_, ok := r.set[id]
+	return ok
+}
+
+func (r *closedActivityRing) add(id string) {
+	if r.set == nil {
+		r.set = make(map[string]struct{})
+	}
+	// Duplicate terminal edges are a no-op so capacity cannot be emptied.
+	if _, exists := r.set[id]; exists {
+		return
+	}
+	if len(r.order) >= maxClosedActivitiesPerSession {
+		oldest := r.order[0]
+		r.order = r.order[1:]
+		delete(r.set, oldest)
+	}
+	r.order = append(r.order, id)
+	r.set[id] = struct{}{}
+}
 
 func cloneActivity(event api.ActivityEvent) api.ActivityEvent {
 	event.WaitTriggers = slices.Clone(event.WaitTriggers)
@@ -60,10 +93,8 @@ func (p *Publisher) observeActivity(event api.ActivityEvent) (api.ActivityEvent,
 	p.activitiesMu.Lock()
 	defer p.activitiesMu.Unlock()
 	if event.Status == api.ActivityStatusActive {
-		if closed := p.closedActivities[sessionID]; closed != nil {
-			if _, isClosed := closed[activityID]; isClosed {
-				return api.ActivityEvent{}, false
-			}
+		if p.closedActivities[sessionID].has(activityID) {
+			return api.ActivityEvent{}, false
 		}
 		if p.activities == nil {
 			p.activities = make(map[string]map[string]api.ActivityEvent)
@@ -83,20 +114,45 @@ func (p *Publisher) observeActivity(event api.ActivityEvent) (api.ActivityEvent,
 		return cloned, true
 	}
 	if p.closedActivities == nil {
-		p.closedActivities = make(map[string]map[string]struct{})
+		p.closedActivities = make(map[string]*closedActivityRing)
 	}
-	if p.closedActivities[sessionID] == nil {
-		p.closedActivities[sessionID] = make(map[string]struct{})
+	ring := p.closedActivities[sessionID]
+	if ring == nil {
+		if len(p.closedActivities) >= maxTrackedClosedSessions {
+			for sid := range p.closedActivities {
+				if sid != sessionID && len(p.activities[sid]) == 0 {
+					delete(p.closedActivities, sid)
+					if len(p.closedActivities) < maxTrackedClosedSessions {
+						break
+					}
+				}
+			}
+		}
+		ring = &closedActivityRing{}
+		p.closedActivities[sessionID] = ring
 	}
-	if len(p.closedActivities[sessionID]) >= maxClosedActivitiesPerSession {
-		p.closedActivities[sessionID] = make(map[string]struct{})
-	}
-	p.closedActivities[sessionID][activityID] = struct{}{}
+	ring.add(activityID)
 	delete(p.activities[sessionID], activityID)
 	if len(p.activities[sessionID]) == 0 {
 		delete(p.activities, sessionID)
 	}
 	return cloneActivity(event), true
+}
+
+// ClearSessionActivities reclaims all active and closed activity tracking state
+// for sessionID on session teardown.
+func (p *Publisher) ClearSessionActivities(sessionID string) {
+	if p == nil {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	p.activitiesMu.Lock()
+	defer p.activitiesMu.Unlock()
+	delete(p.activities, sid)
+	delete(p.closedActivities, sid)
 }
 
 // SessionActivities replaces missed activity edges at a bootstrap boundary.

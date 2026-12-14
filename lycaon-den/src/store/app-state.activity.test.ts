@@ -473,6 +473,59 @@ describe("createAppStore", () => {
     expect(store.state.sessionActivity["sess-1"]?.activities?.["cred-2-replacement"]?.indexing?.directories_visited).toBe(5);
   });
 
+  it("closed activity history rolls over incrementally without emptying on duplicate terminal or 257th close", () => {
+    const store = createAppStore();
+    const makeLease = (id: string) => ({
+      activity_id: id,
+      session_id: "sess-roll",
+      kind: "preparing_context" as const,
+      status: "active" as const,
+      started_at: "2026-12-14T22:00:00Z",
+    });
+
+    for (let i = 1; i <= 256; i++) {
+      const lease = makeLease(`lease-${i}`);
+      store.actions.setActivity(lease);
+      store.actions.setActivity({ ...lease, status: "done" });
+    }
+
+    const lease256 = makeLease("lease-256");
+    // Duplicate terminal at capacity must NOT clear closed history.
+    store.actions.setActivity({ ...lease256, status: "done" });
+    store.actions.setActivity(lease256);
+    expect(store.state.sessionActivity["sess-roll"]).toBeUndefined();
+
+    // Closing lease-257 evicts only lease-1, keeping lease-256 protected from delayed active/bootstrap.
+    const lease257 = makeLease("lease-257");
+    store.actions.setActivity(lease257);
+    store.actions.setActivity({ ...lease257, status: "done" });
+    store.actions.setActivity(lease256);
+    expect(store.state.sessionActivity["sess-roll"]).toBeUndefined();
+
+    store.actions.installSessionBootstrap({
+      session: {
+        id: "sess-roll",
+        project_id: "proj-1",
+        mode: "agent",
+        started: true,
+        root_session_id: "sess-roll",
+        owner_person_id: "person-1",
+        status: "busy",
+        posture: "build",
+        workspace_path: "/p",
+        created_at: "t",
+        activity_at: "t",
+        updated_at: "t",
+      },
+      activities: [lease256],
+      workers: [],
+      checkpoints: [],
+      progress: [],
+      continuations: [],
+    });
+    expect(store.state.sessionActivity["sess-roll"]?.activities).toBeUndefined();
+  });
+
   it("mergeSession idle clears llm and turn activity flags", () => {
     const store = createAppStore({
       ...INITIAL_APP_STATE,

@@ -1,6 +1,7 @@
 package events
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -119,5 +120,54 @@ func TestActivitySnapshotRejectsReorderedActiveAndStaleProgress(t *testing.T) {
 	publisher.PublishActivity(t.Context(), "project", "sess-1", first)
 	if got := publisher.SessionActivities("sess-1"); len(got) != 0 {
 		t.Fatalf("reordered active edge resurrected closed lease: %+v", got)
+	}
+}
+
+func TestActivitySnapshotClosedHistoryRolloverAndDuplicateTerminal(t *testing.T) {
+	publisher := &Publisher{}
+	started := time.Now().UTC()
+	closeLease := func(id string) api.ActivityEvent {
+		ev := api.ActivityEvent{
+			ActivityID: id,
+			SessionID:  "sess-roll",
+			Kind:       api.ActivityKindPreparingContext,
+			Status:     api.ActivityStatusActive,
+			StartedAt:  started,
+		}
+		publisher.PublishActivity(t.Context(), "project", "sess-roll", ev)
+		done := ev
+		done.Status = api.ActivityStatusDone
+		publisher.PublishActivity(t.Context(), "project", "sess-roll", done)
+		return ev
+	}
+
+	var lease256 api.ActivityEvent
+	for i := 1; i <= maxClosedActivitiesPerSession; i++ {
+		ev := closeLease(fmt.Sprintf("lease-%d", i))
+		if i == maxClosedActivitiesPerSession {
+			lease256 = ev
+		}
+	}
+
+	// Duplicate terminal at capacity must NOT empty closed history.
+	dupDone := lease256
+	dupDone.Status = api.ActivityStatusDone
+	publisher.PublishActivity(t.Context(), "project", "sess-roll", dupDone)
+	publisher.PublishActivity(t.Context(), "project", "sess-roll", lease256)
+	if got := publisher.SessionActivities("sess-roll"); len(got) != 0 {
+		t.Fatalf("duplicate terminal at capacity permitted resurrection of lease-256: %+v", got)
+	}
+
+	// Closing lease 257 evicts only the oldest (lease-1), keeping lease-256 protected.
+	closeLease("lease-257")
+	publisher.PublishActivity(t.Context(), "project", "sess-roll", lease256)
+	if got := publisher.SessionActivities("sess-roll"); len(got) != 0 {
+		t.Fatalf("rollover at 257 permitted resurrection of recently closed lease-256: %+v", got)
+	}
+
+	// Teardown reclaims per-session tracker state cleanly.
+	publisher.ClearSessionActivities("sess-roll")
+	if _, exists := publisher.closedActivities["sess-roll"]; exists {
+		t.Fatal("ClearSessionActivities did not reclaim closedActivities state")
 	}
 }

@@ -79,31 +79,48 @@ export function createSessionActivityTracker(): SessionActivityTracker {
           closed = new Set();
           closedBySession.set(sessionId, closed);
         }
-        if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
-          closed.clear();
+        // Duplicate terminal edges are a no-op; rollover evicts only the single oldest entry.
+        if (!closed.has(activityId)) {
+          if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
+            const oldest = closed.values().next().value;
+            if (oldest !== undefined) closed.delete(oldest);
+          }
+          closed.add(activityId);
         }
-        closed.add(activityId);
-        leaseHighWaterBySession.get(sessionId)?.delete(activityId);
+        const leaseMap = leaseHighWaterBySession.get(sessionId);
+        if (leaseMap) {
+          leaseMap.delete(activityId);
+          if (leaseMap.size === 0) leaseHighWaterBySession.delete(sessionId);
+        }
         delete activities[activityId];
       }
       return Object.keys(activities).length > 0 ? activities : undefined;
     },
     reconcileBootstrap(sessionId, existing, bootstrapActivities) {
-      if (!bootstrapActivities?.length) return undefined;
       const closed = closedBySession.get(sessionId);
       const next: Record<string, ActivityEvent> = {};
-      for (const activity of bootstrapActivities) {
-        const id = activity.activity_id?.trim();
-        if (!id || activity.status !== "active") continue;
-        // Reject delayed bootstrap snapshots for leases already closed locally.
-        if (closed?.has(id)) continue;
-        const prev = existing?.[id];
-        const merged = activity.indexing
-          ? mergeIndexing(sessionId, id, prev, activity) ?? prev
-          : activity;
-        if (merged) {
-          next[id] = merged;
+      if (bootstrapActivities?.length) {
+        for (const activity of bootstrapActivities) {
+          const id = activity.activity_id?.trim();
+          if (!id || activity.status !== "active") continue;
+          // Reject delayed bootstrap snapshots for leases already closed locally.
+          if (closed?.has(id)) continue;
+          const prev = existing?.[id];
+          const merged = activity.indexing
+            ? mergeIndexing(sessionId, id, prev, activity) ?? prev
+            : activity;
+          if (merged) {
+            next[id] = merged;
+          }
         }
+      }
+      // Prune high-water entries for leases absent from the authoritative snapshot.
+      const leaseMap = leaseHighWaterBySession.get(sessionId);
+      if (leaseMap) {
+        for (const id of leaseMap.keys()) {
+          if (!(id in next)) leaseMap.delete(id);
+        }
+        if (leaseMap.size === 0) leaseHighWaterBySession.delete(sessionId);
       }
       return Object.keys(next).length > 0 ? next : undefined;
     },
