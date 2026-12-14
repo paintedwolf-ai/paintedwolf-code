@@ -187,7 +187,7 @@ func buildPartCandidate(
 		if availableForHandles > 0 {
 			partWidth := min(maxMessageRunes, spaceLeft-handleKeyRunes)
 			handleBudget := min(partWidth/2, availableForHandles)
-			handlesText, _, _ := formatEvidenceHandles(row.msg.EvidenceHandles, handleBudget)
+			handlesText := formatEvidenceHandles(row.msg.EvidenceHandles, handleBudget)
 			if handlesText != "" {
 				part.HandlesText = handlesText
 				overhead += handleKeyRunes + utf8.RuneCountInString(handlesText)

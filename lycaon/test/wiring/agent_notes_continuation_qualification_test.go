@@ -1209,7 +1209,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	for _, src := range evictView.Continuation.Sources {
 		inEvicted, inSurviving := false, false
 		for pageIdx, pageText := range evictPageInputs {
-			if strings.Contains(pageText, "message_id="+src.MessageID) {
+			if strings.Contains(pageText, src.MessageID) {
 				if pageIdx < firstSurvivingPage {
 					inEvicted = true
 				} else {

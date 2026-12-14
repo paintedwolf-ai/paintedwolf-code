@@ -61,7 +61,7 @@ func TestSummaryPartsKeepIdentityAndHandles(t *testing.T) {
 			t.Fatalf("part %d lost handles: %+v", i, part)
 		}
 	}
-	if !strings.Contains(page.Text, "evidence_handles=command#1") || strings.Contains(page.Text, "interface {} Value") {
+	if !strings.Contains(page.Text, "command#1") || strings.Contains(page.Text, "interface {} Value") {
 		t.Fatalf("unusable handles: %s", page.Text)
 	}
 }

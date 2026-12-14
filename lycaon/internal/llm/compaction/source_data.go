@@ -188,10 +188,10 @@ func marshalCompactJSON(v any) (string, error) {
 // formatEvidenceHandles formats as many handles as fit within maxRunes in O(n)
 // time, reserving space for the omitted count suffix so the returned string
 // never exceeds maxRunes.
-func formatEvidenceHandles(handles []string, maxRunes int) (string, []string, int) {
+func formatEvidenceHandles(handles []string, maxRunes int) string {
 	n := len(handles)
 	if n == 0 || maxRunes <= 0 {
-		return "", nil, n
+		return ""
 	}
 	handleRunes := make([]int, n)
 	totalAll := 0
@@ -204,7 +204,7 @@ func formatEvidenceHandles(handles []string, maxRunes int) (string, []string, in
 		totalAll += r
 	}
 	if totalAll <= maxRunes {
-		return strings.Join(handles, ", "), append([]string(nil), handles...), 0
+		return strings.Join(handles, ", ")
 	}
 
 	// Single linear pass: reserve ", +<omitted> omitted" (11 + digits(omitted) runes).
@@ -228,17 +228,16 @@ func formatEvidenceHandles(handles []string, maxRunes int) (string, []string, in
 	}
 	if bestKept > 0 {
 		omitted := n - bestKept
-		return strings.Join(handles[:bestKept], ", ") + fmt.Sprintf(", +%d omitted", omitted),
-			append([]string(nil), handles[:bestKept]...), omitted
+		return strings.Join(handles[:bestKept], ", ") + fmt.Sprintf(", +%d omitted", omitted)
 	}
 	if bestKept == 0 {
-		return omittedAllMarker, nil, n
+		return omittedAllMarker
 	}
 	compact := fmt.Sprintf("+%d", n)
 	if utf8.RuneCountInString(compact) <= maxRunes {
-		return compact, nil, n
+		return compact
 	}
-	return "", nil, n
+	return ""
 }
 
 func summaryPartTemplateRows(parts []summaryPagePart) []map[string]any {

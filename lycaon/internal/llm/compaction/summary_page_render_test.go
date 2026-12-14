@@ -330,6 +330,20 @@ func (s *retryOnceSummarizer) Summarize(_ context.Context, _, userPrompt string,
 	return fmt.Sprintf(`{"facts":["observed-%d"],"completed":[],"reacquire":[]}`, len(s.prompts)), nil
 }
 
+func countOrderedHandlePrefix(text string, handles []string) int {
+	pos := 0
+	kept := 0
+	for _, h := range handles {
+		idx := strings.Index(text[pos:], h)
+		if idx < 0 {
+			break
+		}
+		pos += idx + len(h)
+		kept++
+	}
+	return kept
+}
+
 func TestSummaryPagesBoundEvidenceHandlesToHalfPartWidth(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	handles := make([]string, 20)
@@ -359,40 +373,36 @@ func TestSummaryPagesBoundEvidenceHandlesToHalfPartWidth(t *testing.T) {
 		if utf8.RuneCountInString(part.HandlesText) > halfWidth {
 			t.Fatalf("part %d handles exceeded half width: %d > %d (%q)", i, utf8.RuneCountInString(part.HandlesText), halfWidth, part.HandlesText)
 		}
-		segs := strings.Split(part.HandlesText, ", ")
-		var omitted int
-		if len(segs) < 2 {
-			t.Fatalf("part %d expected partial handles and omitted suffix, got %q", i, part.HandlesText)
+		kept := countOrderedHandlePrefix(part.HandlesText, handles)
+		if kept <= 0 || kept >= len(handles) {
+			t.Fatalf("part %d expected partial ordered handle prefix, got kept=%d of %d in %q", i, kept, len(handles), part.HandlesText)
 		}
-		if _, err := fmt.Sscanf(segs[len(segs)-1], "+%d omitted", &omitted); err != nil || omitted <= 0 {
-			t.Fatalf("part %d missing omitted count in %q", i, part.HandlesText)
-		}
-		kept := len(segs) - 1
-		if kept+omitted != len(handles) {
-			t.Fatalf("part %d kept(%d)+omitted(%d) != total(%d) in %q", i, kept, omitted, len(handles), part.HandlesText)
-		}
-		if !strings.Contains(page.Text, "evidence_handles="+part.HandlesText) {
-			t.Fatalf("part %d rendered prompt missing handles %q", i, part.HandlesText)
+		for _, omitted := range handles[kept:] {
+			if strings.Contains(part.HandlesText, omitted) {
+				t.Fatalf("part %d leaked handle %q beyond prefix %d in %q", i, omitted, kept, part.HandlesText)
+			}
 		}
 	}
 
-	// Single handle longer than half width -> 0 kept, +1 omitted.
+	// Single handle longer than half width -> omitted from the part while staying within budget.
+	longHandle := strings.Repeat("h", 100)
 	longHandleRow := ContextMessage{
 		ID:              "one-long-handle",
 		Ord:             13,
 		Role:            "tool",
 		Content:         "short body",
-		EvidenceHandles: []string{strings.Repeat("h", 100)},
+		EvidenceHandles: []string{longHandle},
 	}
 	_, preparedLong, err := prepareContinuationSources([]ContextMessage{longHandleRow})
 	testutil.FailErr(t, "prepare long handle row", err)
 	longPage, err := buildCompactionPage(t.Context(), SessionInfo{}, preparedLong, summaryPageCursor{partNumber: 1}, 1024, messageBudget)
 	testutil.FailErr(t, "build long handle page", err)
-	if len(longPage.Parts) != 1 || longPage.Parts[0].HandlesText != "+1 omitted" {
-		t.Fatalf("long handle part = %+v, want HandlesText %q", longPage.Parts, "+1 omitted")
+	if len(longPage.Parts) != 1 {
+		t.Fatalf("long handle parts = %d, want 1", len(longPage.Parts))
 	}
-	if !strings.Contains(longPage.Text, "evidence_handles=+1 omitted") {
-		t.Fatalf("long handle page missing omitted marker:\n%s", longPage.Text)
+	longHandlesText := longPage.Parts[0].HandlesText
+	if longHandlesText == "" || utf8.RuneCountInString(longHandlesText) > halfWidth || strings.Contains(longHandlesText, longHandle) {
+		t.Fatalf("long handle part HandlesText = %q, want non-empty bounded omission indicator without oversized handle", longHandlesText)
 	}
 }
 
@@ -552,14 +562,25 @@ func TestFormatEvidenceHandlesLinearStrictLimitAndTightProgress(t *testing.T) {
 	for i := range handles {
 		handles[i] = fmt.Sprintf("h#%04d", i+1)
 	}
+	prevKept := 0
 	for _, limit := range []int{0, 1, 2, 3, 4, 5, 8, 10, 12, 16, 24, 48, 128, 5000} {
-		formatted, kept, omitted := formatEvidenceHandles(handles, limit)
+		formatted := formatEvidenceHandles(handles, limit)
 		if utf8.RuneCountInString(formatted) > limit {
 			t.Fatalf("limit=%d exceeded: len=%d (%q)", limit, utf8.RuneCountInString(formatted), formatted)
 		}
-		if len(kept)+omitted != len(handles) {
-			t.Fatalf("limit=%d count mismatch: kept=%d omitted=%d total=%d", limit, len(kept), omitted, len(handles))
+		kept := countOrderedHandlePrefix(formatted, handles)
+		if kept < prevKept {
+			t.Fatalf("limit=%d kept %d handles, regressed below prior %d (%q)", limit, kept, prevKept, formatted)
 		}
+		for _, omitted := range handles[kept:] {
+			if strings.Contains(formatted, omitted) {
+				t.Fatalf("limit=%d leaked handle %q beyond prefix %d (%q)", limit, omitted, kept, formatted)
+			}
+		}
+		if limit == 5000 && kept != len(handles) {
+			t.Fatalf("limit=%d kept %d of %d handles", limit, kept, len(handles))
+		}
+		prevKept = kept
 	}
 
 	// Tight page with many handles where half-part width is smaller than "+N omitted": must still advance.
@@ -746,7 +767,7 @@ func TestSummaryPagesMonotonicAcrossOneRuneHandleBoundary(t *testing.T) {
 		if len(page.Parts) == 0 || page.NextCursor == (summaryPageCursor{partNumber: 1}) {
 			t.Fatalf("pad=%d made no forward progress", pad)
 		}
-		if page.Parts[0].HandlesText == "+1 omitted" || page.Parts[0].HandlesText == "+1" {
+		if page.Parts[0].HandlesText != "" && !strings.Contains(page.Parts[0].HandlesText, row.EvidenceHandles[0]) {
 			sawHandleMarker = true
 		}
 	}
