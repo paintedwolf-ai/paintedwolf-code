@@ -901,3 +901,84 @@ func TestDC06SessionHeadInvariants(t *testing.T) {
 		t.Fatal("older_unresolved_overlay expected retained prior overlay handle result-ov-1 and src/ov.go on head")
 	}
 }
+
+// TestDC06LateResultSurvivesBackgroundChunkCompaction forces background chunk
+// compaction between late kick delivery and host execution, verifying the live
+// instruction and handle survive first decision and expire after reply.
+func TestDC06LateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
+	ctx := t.Context()
+	h := newDC06SessionHarness(t, settings.DefaultSessionLimits(), []modelcall.StreamChunk{
+		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
+		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+		{Content: "All planned work is settled."},
+		{Content: "Accounting for late worker result."},
+	}, true)
+	_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Complete work and settle.")
+	testutil.FailErr(t, "late init", err)
+
+	deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", map[string]any{
+		"worker_result": map[string]any{"worker": "verifier", "leg_status": "complete", "result_handle": "result-late-1", "disposition": "none", "acknowledged": false},
+	})
+	testutil.FailErr(t, "ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
+	h.mgr.Runner.History.Wait()
+
+	before := h.llm.reqCount()
+	_ = runHostContinuation(t, h)
+	if h.llm.reqCount() <= before {
+		t.Fatalf("expected host continuation request (before=%d after=%d)", before, h.llm.reqCount())
+	}
+	var kickRowID string
+	for _, msg := range h.llm.reqAt(before).Messages {
+		if msg.Kind != wire.MessageKindHostKick {
+			continue
+		}
+		var hasLiveInst, hasLateData bool
+		for _, p := range msg.ContentParts {
+			hasLiveInst = hasLiveInst || (p.Source == wire.ContentSourceKickInstruction && p.Authority == wire.ContentAuthoritySystem)
+			hasLateData = hasLateData || (p.Source == wire.ContentSourceWorkerResultData && p.Authority == wire.ContentAuthorityNone && strings.Contains(p.Content, "result-late-1"))
+		}
+		if hasLiveInst && hasLateData {
+			kickRowID = msg.ID
+			break
+		}
+	}
+	if kickRowID == "" {
+		t.Fatal("background chunk compaction stripped live kick instruction or result-late-1 data before first decision")
+	}
+
+	// Join post-reply background compaction before the follow-up turn.
+	testutil.FailErr(t, "post-reply ScheduleChunks", h.mgr.Runner.History.ScheduleChunks(ctx, h.sess))
+	h.mgr.Runner.History.Wait()
+
+	beforeFollowup := h.llm.reqCount()
+	_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Follow up after late result.")
+	testutil.FailErr(t, "post-decision follow-up", err)
+	if h.llm.reqCount() <= beforeFollowup {
+		t.Fatalf("expected follow-up request (before=%d after=%d)", beforeFollowup, h.llm.reqCount())
+	}
+	postReq := h.llm.reqAt(beforeFollowup)
+	if post := inspectDC06Fitted(t, "late_result_post_decision", postReq); post.liveSysParts != 0 {
+		t.Fatalf("post-decision follow-up must expire live kick instructions, got live_sys=%d", post.liveSysParts)
+	}
+	var postKick *wire.Message
+	for i := range postReq.Messages {
+		if postReq.Messages[i].ID == kickRowID {
+			postKick = &postReq.Messages[i]
+			break
+		}
+	}
+	if postKick == nil || postKick.Authority != wire.ContentAuthorityNone {
+		t.Fatalf("post-decision kick row missing or elevated: %+v", postKick)
+	}
+	var foundDataPart bool
+	for _, p := range postKick.ContentParts {
+		if p.Source == wire.ContentSourceKickInstruction || p.Authority != wire.ContentAuthorityNone {
+			t.Fatalf("post-decision kick row retained instruction or authority: %+v", p)
+		}
+		foundDataPart = foundDataPart || (p.Source == wire.ContentSourceWorkerResultData && strings.Contains(p.Content, "result-late-1"))
+	}
+	// Intentional post-decision chunk compaction may shrink the aged row; if uncompacted, data stays intact.
+	if postKick.CompactedChunk == nil && !foundDataPart {
+		t.Fatalf("uncompacted post-decision kick row lost result-late-1 data part: %+v", postKick.ContentParts)
+	}
+}

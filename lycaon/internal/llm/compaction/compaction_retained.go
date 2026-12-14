@@ -14,9 +14,10 @@ func recentCompactionCount(cfg CompactionConfig, messages []ContextMessage, budg
 // at the recent-history boundary, in their original order.
 func retainedCompactionMessages(messages []ContextMessage, keepRecent int) []ContextMessage {
 	start := recentCompactionStart(messages, keepRecent)
+	kickBoundary := liveHostKickBoundary(messages)
 	var out []ContextMessage
 	for i, msg := range messages {
-		if i >= start || msg.ContextPinned {
+		if i >= start || isRetainedOutsideTail(msg, i, kickBoundary) {
 			out = append(out, msg)
 		}
 	}
