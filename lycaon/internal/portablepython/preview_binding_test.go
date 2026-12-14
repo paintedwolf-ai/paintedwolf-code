@@ -19,66 +19,90 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRevocation(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
+type previewBindingFixture struct {
+	mainDir         string
+	docsDir         string
+	siteDir         string
+	syntheticSecret string
+	revoked         atomic.Bool
+	store           *pythondocuments.HostDocumentStore
+	specs           []pythondocuments.RootSpec
+}
+
+func newPreviewBindingFixture(t *testing.T) *previewBindingFixture {
+	t.Helper()
 	base := t.TempDir()
-	mainDir := filepath.Join(base, "main")
-	syntheticSecret := "synthetic-" + strings.Repeat("k", 16)
-	docsDir := filepath.Join(base, "docs-"+syntheticSecret)
-	siteDir := filepath.Join(docsDir, "site")
-	subEscapeDir := filepath.Join(siteDir, "sub_escape")
-	testutil.FailErr(t, "mkdir main", os.MkdirAll(mainDir, 0o755))
+	f := &previewBindingFixture{
+		mainDir:         filepath.Join(base, "main"),
+		syntheticSecret: "synthetic-" + strings.Repeat("k", 16),
+	}
+	f.docsDir = filepath.Join(base, "docs-"+f.syntheticSecret)
+	f.siteDir = filepath.Join(f.docsDir, "site")
+	subEscapeDir := filepath.Join(f.siteDir, "sub_escape")
+	testutil.FailErr(t, "mkdir main", os.MkdirAll(f.mainDir, 0o755))
 	testutil.FailErr(t, "mkdir sub_escape", os.MkdirAll(subEscapeDir, 0o755))
-	testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(docsDir, "outside.txt"), []byte("OUTSIDE_READABLE\n"), 0o644))
-	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(siteDir, "index.html"), []byte("<h1>SITE_INDEX</h1>"), 0o644))
-	testutil.FailErr(t, "write a..b", os.WriteFile(filepath.Join(siteDir, "a..b"), []byte("DOTDOT_FILENAME_OK"), 0o644))
-	testutil.FailErr(t, "symlink escape", os.Symlink("../outside.txt", filepath.Join(siteDir, "escape.txt")))
+	testutil.FailErr(t, "write outside", os.WriteFile(filepath.Join(f.docsDir, "outside.txt"), []byte("OUTSIDE_READABLE\n"), 0o644))
+	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(f.siteDir, "index.html"), []byte("<h1>SITE_INDEX</h1>"), 0o644))
+	testutil.FailErr(t, "write a..b", os.WriteFile(filepath.Join(f.siteDir, "a..b"), []byte("DOTDOT_FILENAME_OK"), 0o644))
+	testutil.FailErr(t, "symlink escape", os.Symlink("../outside.txt", filepath.Join(f.siteDir, "escape.txt")))
 	testutil.FailErr(t, "symlink index escape", os.Symlink("../../outside.txt", filepath.Join(subEscapeDir, "index.html")))
 
-	var revoked atomic.Bool
-	store := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{
-		{ID: "root-main", Branch: "main-branch", Dir: mainDir},
+	f.store = pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{
+		{ID: "root-main", Branch: "main-branch", Dir: f.mainDir},
 		{
 			ID:     "root-docs",
 			Branch: "docs-branch",
-			Dir:    docsDir,
+			Dir:    f.docsDir,
 			AdmitPath: func(_ context.Context, _ string, _ bool, _ bool) error {
-				if revoked.Load() {
+				if f.revoked.Load() {
 					return fs.ErrPermission
 				}
 				return nil
 			},
 		},
 	}, nil, nil)
-
-	specs := []pythondocuments.RootSpec{
-		{ID: "root-main", Label: "main", Branch: "main-branch", GuestPath: filepath.ToSlash(mainDir), Default: true},
-		{ID: "root-docs", Label: "docs", Branch: "docs-branch", GuestPath: filepath.ToSlash(docsDir)},
+	f.specs = []pythondocuments.RootSpec{
+		{ID: "root-main", Label: "main", Branch: "main-branch", GuestPath: filepath.ToSlash(f.mainDir), Default: true},
+		{ID: "root-docs", Label: "docs", Branch: "docs-branch", GuestPath: filepath.ToSlash(f.docsDir)},
 	}
+	return f
+}
+
+func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRevocation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
 
 	cases := []struct {
-		name string
-		cwd  string
-		dir  string
+		name     string
+		absolute bool
 	}{
-		{name: "cwd-relative sibling subdirectory", cwd: filepath.ToSlash(docsDir), dir: "site"},
-		{name: "absolute sibling subdirectory", cwd: filepath.ToSlash(mainDir), dir: filepath.ToSlash(siteDir)},
+		{name: "cwd-relative sibling subdirectory", absolute: false},
+		{name: "absolute sibling subdirectory", absolute: true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			verifyPreviewBoundSubdirectory(t, ctx, store, specs, &revoked, siteDir, syntheticSecret, tc.cwd, tc.dir)
+			t.Parallel()
+			f := newPreviewBindingFixture(t)
+			cwd, dir := filepath.ToSlash(f.docsDir), "site"
+			if tc.absolute {
+				cwd, dir = filepath.ToSlash(f.mainDir), filepath.ToSlash(f.siteDir)
+			}
+			verifyPreviewBoundSubdirectory(t, ctx, f.store, f.specs, &f.revoked, f.siteDir, f.syntheticSecret, cwd, dir)
 		})
 	}
 
 	t.Run("directory index admission denial settles directory read", func(t *testing.T) {
-		verifyPreviewDirectoryIndexDenialSettled(t, ctx, store, specs, &revoked, docsDir)
+		t.Parallel()
+		f := newPreviewBindingFixture(t)
+		verifyPreviewDirectoryIndexDenialSettled(t, ctx, f.store, f.specs, &f.revoked, f.docsDir)
 	})
 
 	// Directory replacement denies subsequent reads on a live listener.
 	t.Run("directory replacement", func(t *testing.T) {
-		verifyPreviewDirectoryReplacement(t, ctx, store, specs, &revoked, docsDir, siteDir)
+		t.Parallel()
+		f := newPreviewBindingFixture(t)
+		verifyPreviewDirectoryReplacement(t, ctx, f.store, f.specs, &f.revoked, f.docsDir, f.siteDir)
 	})
 }
 
