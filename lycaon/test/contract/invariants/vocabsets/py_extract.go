@@ -56,6 +56,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				Line:     int(node.StartPoint().Row) + 1,
 				Lang:     "py",
 				Shape:    "dict",
+				Request:  pySource{lang, src}.requestDestination(node, len(members)),
 				Members:  members,
 			})
 		}

@@ -20,6 +20,8 @@ type LiteralSet struct {
 	// means unresolved. Such collections still participate in both checks.
 	Domain     string
 	TableValue string
+	// Request is a direct request body destination, never inferred from field names.
+	Request string
 	// Exhaustive is a compiler-checked projection, verified against Domain.
 	Exhaustive bool
 	// NonSet records why the parsed use requires positional or record data.
