@@ -20,7 +20,7 @@ import (
 const (
 	toolSchemasDir    = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
 	scannerSlotsPath  = "lycaon-den/src/settings/extensions/scanners-catalog-model.ts"
-	waitLabelsPath    = "lycaon-den/src/chat/session/thinking-activity-label.ts"
+	waitCatalog       = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	waitToolSchema    = toolSchemasDir + "/wait.yaml"
 	redactionSourceIn = "internal/secretmatch"
 )
@@ -33,7 +33,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "grouped-vocabularies-match-generated-go-and-den", Anchors: []invariants.Anchor{invariants.Dir("docs/openapi/vocab"), invariants.File(denVocabGroupsPath), apiPkg}, Check: groupedVocabulariesMatchGenerated},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath)}, Check: scannerSlotsMatchGo},
-	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitLabelsPath)}, Check: waitTriggersAgree},
+	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
 	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
@@ -120,24 +120,14 @@ func scannerSlotsMatchGo(r *invariants.Run) {
 	}
 }
 
-var waitLabelsTS = regexp.MustCompile(`(?s)WAIT_CONDITION_LABELS[^=]*=\s*\{(.*?)\n\};`)
-
 // The wait tool's condition kinds, the host's triggers and Den's labels are
 // one set; the timer is not a condition.
 func waitTriggersAgree(r *invariants.Run) {
 	var unit struct {
-		Schema struct {
-			Properties map[string]struct {
-				Items struct {
-					Properties map[string]struct {
-						Enum []string `yaml:"enum"`
-					} `yaml:"properties"`
-				} `yaml:"items"`
-			} `yaml:"properties"`
-		} `yaml:"schema"`
+		Schema map[string]any `yaml:"schema"`
 	}
 	must(r, "decode "+waitToolSchema, yaml.Unmarshal(r.Bytes(waitToolSchema), &unit))
-	schema := unit.Schema.Properties["conditions"].Items.Properties["kind"].Enum
+	schema := toolschema.ConditionKindEnum(unit.Schema)
 	r.Expect(len(schema), "wait condition kinds")
 	var host []string
 	for _, trigger := range stringConsts(r, "internal/coordinator/loopwake", "WaitTrigger") {
@@ -146,17 +136,17 @@ func waitTriggersAgree(r *invariants.Run) {
 		}
 	}
 	r.Diff("wait condition kinds vs loopwake triggers", schema, host)
-	block := waitLabelsTS.FindStringSubmatch(r.Text(waitLabelsPath))
-	if block == nil {
-		r.Fatalf("WAIT_CONDITION_LABELS not found in %s", waitLabelsPath)
+	var catalog struct {
+		Conditions []struct {
+			Kind string `yaml:"kind"`
+		} `yaml:"wait_conditions"`
 	}
-	var den []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*([a-z_]+):`).FindAllStringSubmatch(block[1], -1) {
-		if m[1] != "timer" {
-			den = append(den, m[1])
-		}
+	must(r, "decode "+waitCatalog, yaml.Unmarshal(r.Bytes(waitCatalog), &catalog))
+	var kinds []string
+	for _, row := range catalog.Conditions {
+		kinds = append(kinds, row.Kind)
 	}
-	r.Diff("wait condition kinds vs Den labels", schema, den)
+	r.Diff("wait condition kinds vs presentation catalog", schema, kinds)
 }
 
 // The coverage member a review phase offers decodes as the wire
