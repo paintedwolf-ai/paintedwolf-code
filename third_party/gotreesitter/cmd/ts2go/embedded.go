@@ -8,16 +8,47 @@ import (
 )
 
 // BuildLanguage materializes a runtime language directly from extracted parser data.
-func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
+func BuildLanguage(g *ExtractedGrammar) (*gotreesitter.Language, error) {
+	if g == nil {
+		return nil, fmt.Errorf("grammar is nil")
+	}
+	symbolCount, err := checkedUint32("symbol_count", g.SymbolCount)
+	if err != nil {
+		return nil, err
+	}
+	tokenCount, err := checkedUint32("token_count", g.TokenCount)
+	if err != nil {
+		return nil, err
+	}
+	externalTokenCount, err := checkedUint32("external_token_count", g.ExternalTokenCount)
+	if err != nil {
+		return nil, err
+	}
+	stateCount, err := checkedUint32("state_count", g.StateCount)
+	if err != nil {
+		return nil, err
+	}
+	largeStateCount, err := checkedUint32("large_state_count", g.LargeStateCount)
+	if err != nil {
+		return nil, err
+	}
+	fieldCount, err := checkedUint32("field_count", g.FieldCount)
+	if err != nil {
+		return nil, err
+	}
+	productionIDCount, err := checkedUint32("production_id_count", g.ProductionIDCount)
+	if err != nil {
+		return nil, err
+	}
 	lang := &gotreesitter.Language{
 		Name:                                     g.Name,
-		SymbolCount:                              uint32(g.SymbolCount),
-		TokenCount:                               uint32(g.TokenCount),
-		ExternalTokenCount:                       uint32(g.ExternalTokenCount),
-		StateCount:                               uint32(g.StateCount),
-		LargeStateCount:                          uint32(g.LargeStateCount),
-		FieldCount:                               uint32(g.FieldCount),
-		ProductionIDCount:                        uint32(g.ProductionIDCount),
+		SymbolCount:                              symbolCount,
+		TokenCount:                               tokenCount,
+		ExternalTokenCount:                       externalTokenCount,
+		StateCount:                               stateCount,
+		LargeStateCount:                          largeStateCount,
+		FieldCount:                               fieldCount,
+		ProductionIDCount:                        productionIDCount,
 		InitialState:                             1,
 		CRecoveryCostCompetitionCapable:          g.CRecoveryCostCompetitionCapable,
 		CRecoveryCostCompetitionEnabledByDefault: g.CRecoveryCostCompetitionEnabledByDefault,
@@ -54,9 +85,13 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	if len(g.FieldMapEntries) > 0 {
 		lang.FieldMapEntries = make([]gotreesitter.FieldMapEntry, len(g.FieldMapEntries))
 		for i, e := range g.FieldMapEntries {
+			childIndex, err := checkedUint8(fmt.Sprintf("field_map_entries[%d].child_index", i), int(e.ChildIndex))
+			if err != nil {
+				return nil, err
+			}
 			lang.FieldMapEntries[i] = gotreesitter.FieldMapEntry{
 				FieldID:    gotreesitter.FieldID(e.FieldID),
-				ChildIndex: uint8(e.ChildIndex),
+				ChildIndex: childIndex,
 				Inherited:  e.Inherited,
 			}
 		}
@@ -100,15 +135,31 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 		lang.SmallParseTableMap = append([]uint32(nil), g.SmallParseTableMap...)
 	}
 
-	lang.ParseActions = buildParseActions(g.ParseActions)
+	parseActions, err := buildParseActions(g.ParseActions)
+	if err != nil {
+		return nil, err
+	}
+	lang.ParseActions = parseActions
 
 	if len(g.LexModes) > 0 {
 		lang.LexModes = make([]gotreesitter.LexMode, len(g.LexModes))
 		for i, lm := range g.LexModes {
+			lexState, err := checkedUint16(fmt.Sprintf("lex_modes[%d].lex_state", i), lm.LexState)
+			if err != nil {
+				return nil, err
+			}
+			extLexState, err := checkedUint16(fmt.Sprintf("lex_modes[%d].external_lex_state", i), lm.ExternalLexState)
+			if err != nil {
+				return nil, err
+			}
+			reservedWordSetID, err := checkedUint16(fmt.Sprintf("lex_modes[%d].reserved_word_set_id", i), lm.ReservedWordSetID)
+			if err != nil {
+				return nil, err
+			}
 			lang.LexModes[i] = gotreesitter.LexMode{
-				LexState:          uint16(lm.LexState),
-				ExternalLexState:  uint16(lm.ExternalLexState),
-				ReservedWordSetID: uint16(lm.ReservedWordSetID),
+				LexState:          lexState,
+				ExternalLexState:  extLexState,
+				ReservedWordSetID: reservedWordSetID,
 			}
 		}
 	}
@@ -119,8 +170,12 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	if len(g.KeywordLexStates) > 0 {
 		lang.KeywordLexStates = convertLexStates(g.KeywordLexStates)
 	}
-	if g.KeywordCaptureToken > 0 {
-		lang.KeywordCaptureToken = gotreesitter.Symbol(g.KeywordCaptureToken)
+	if g.KeywordCaptureToken != 0 {
+		kwSym, err := checkedUint16("keyword_capture_token", g.KeywordCaptureToken)
+		if err != nil {
+			return nil, err
+		}
+		lang.KeywordCaptureToken = gotreesitter.Symbol(kwSym)
 	}
 
 	if len(g.ExternalSymbols) > 0 {
@@ -137,8 +192,12 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	}
 
 	// ABI 15: reserved words
-	if g.MaxReservedWordSetSize > 0 {
-		lang.MaxReservedWordSetSize = uint16(g.MaxReservedWordSetSize)
+	if g.MaxReservedWordSetSize != 0 {
+		maxReservedWordSetSize, err := checkedUint16("max_reserved_word_set_size", g.MaxReservedWordSetSize)
+		if err != nil {
+			return nil, err
+		}
+		lang.MaxReservedWordSetSize = maxReservedWordSetSize
 		if len(g.ReservedWords) > 0 {
 			lang.ReservedWords = make([]gotreesitter.Symbol, len(g.ReservedWords))
 			for i, rw := range g.ReservedWords {
@@ -167,37 +226,65 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	}
 
 	// ABI 15: language metadata (grammar semantic version)
-	if g.LanguageMetadataMajor > 0 || g.LanguageMetadataMinor > 0 || g.LanguageMetadataPatch > 0 {
+	if g.LanguageMetadataMajor != 0 || g.LanguageMetadataMinor != 0 || g.LanguageMetadataPatch != 0 {
+		major, err := checkedUint8("metadata.major_version", g.LanguageMetadataMajor)
+		if err != nil {
+			return nil, err
+		}
+		minor, err := checkedUint8("metadata.minor_version", g.LanguageMetadataMinor)
+		if err != nil {
+			return nil, err
+		}
+		patch, err := checkedUint8("metadata.patch_version", g.LanguageMetadataPatch)
+		if err != nil {
+			return nil, err
+		}
 		lang.Metadata = gotreesitter.LanguageMetadata{
-			MajorVersion: uint8(g.LanguageMetadataMajor),
-			MinorVersion: uint8(g.LanguageMetadataMinor),
-			PatchVersion: uint8(g.LanguageMetadataPatch),
+			MajorVersion: major,
+			MinorVersion: minor,
+			PatchVersion: patch,
 		}
 	}
 
 	gotreesitter.InferGeneratedRepeatAuxMetadata(lang)
-	lang.ConflictPolicies = buildConflictPolicies(g, lang)
+	policies, err := buildConflictPolicies(g, lang)
+	if err != nil {
+		return nil, err
+	}
+	lang.ConflictPolicies = policies
 
-	return lang
+	return lang, nil
 }
 
-func buildConflictPolicies(g *ExtractedGrammar, lang *gotreesitter.Language) []gotreesitter.ConflictPolicy {
+func buildConflictPolicies(g *ExtractedGrammar, lang *gotreesitter.Language) ([]gotreesitter.ConflictPolicy, error) {
 	if g == nil || lang == nil || len(g.ConflictPolicies) == 0 {
-		return nil
+		return nil, nil
 	}
 	policies := make([]gotreesitter.ConflictPolicy, 0, len(g.ConflictPolicies))
-	for _, policy := range g.ConflictPolicies {
+	for i, policy := range g.ConflictPolicies {
 		if policy.Kind != "repetition_shift" || policy.State < 0 || policy.Lookahead < 0 {
 			continue
 		}
+		stateID, err := checkedUint16(fmt.Sprintf("conflict_policies[%d].state", i), policy.State)
+		if err != nil {
+			return nil, err
+		}
+		lookaheadSym, err := checkedUint16(fmt.Sprintf("conflict_policies[%d].lookahead", i), policy.Lookahead)
+		if err != nil {
+			return nil, err
+		}
 		reduceSymbols := make([]gotreesitter.Symbol, 0, len(policy.ReduceSymbols))
 		reject := false
-		for _, sym := range policy.ReduceSymbols {
+		for j, sym := range policy.ReduceSymbols {
 			if sym < 0 {
 				reject = true
 				break
 			}
-			runtimeSym := gotreesitter.Symbol(sym)
+			checkedSym, err := checkedUint16(fmt.Sprintf("conflict_policies[%d].reduce_symbols[%d]", i, j), sym)
+			if err != nil {
+				return nil, err
+			}
+			runtimeSym := gotreesitter.Symbol(checkedSym)
 			if languageSymbolIsGeneratedRepeatAux(lang, runtimeSym) {
 				reject = true
 				break
@@ -208,26 +295,29 @@ func buildConflictPolicies(g *ExtractedGrammar, lang *gotreesitter.Language) []g
 			continue
 		}
 		policies = append(policies, gotreesitter.ConflictPolicy{
-			State:         gotreesitter.StateID(policy.State),
-			Lookahead:     gotreesitter.Symbol(policy.Lookahead),
+			State:         gotreesitter.StateID(stateID),
+			Lookahead:     gotreesitter.Symbol(lookaheadSym),
 			Kind:          gotreesitter.ConflictPolicyRepetitionShift,
 			ReduceSymbols: reduceSymbols,
 		})
 	}
-	return policies
+	return policies, nil
 }
 
 func languageSymbolIsGeneratedRepeatAux(lang *gotreesitter.Language, sym gotreesitter.Symbol) bool {
 	return lang != nil && int(sym) >= 0 && int(sym) < len(lang.SymbolMetadata) && lang.SymbolMetadata[sym].GeneratedRepeatAux
 }
 
-func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
+func buildParseActions(groups []ActionGroup) ([]gotreesitter.ParseActionEntry, error) {
 	if len(groups) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	maxIdx := 0
 	for _, ag := range groups {
+		if ag.Index < 0 {
+			return nil, fmt.Errorf("%w: parse_actions.index value %d is negative", errValueOutOfRange, ag.Index)
+		}
 		if ag.Index > maxIdx {
 			maxIdx = ag.Index
 		}
@@ -251,12 +341,32 @@ func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
 		if len(ag.Actions) > 0 {
 			dst.Actions = make([]gotreesitter.ParseAction, len(ag.Actions))
 			for j, a := range ag.Actions {
+				stateID, err := checkedUint16(fmt.Sprintf("parse_actions[%d][%d].state", i, j), a.State)
+				if err != nil {
+					return nil, err
+				}
+				symID, err := checkedUint16(fmt.Sprintf("parse_actions[%d][%d].symbol", i, j), a.Symbol)
+				if err != nil {
+					return nil, err
+				}
+				childCount, err := checkedUint8(fmt.Sprintf("parse_actions[%d][%d].child_count", i, j), a.ChildCount)
+				if err != nil {
+					return nil, err
+				}
+				precedence, err := checkedInt16(fmt.Sprintf("parse_actions[%d][%d].precedence", i, j), a.Precedence)
+				if err != nil {
+					return nil, err
+				}
+				prodID, err := checkedUint16(fmt.Sprintf("parse_actions[%d][%d].production_id", i, j), a.ProductionID)
+				if err != nil {
+					return nil, err
+				}
 				action := gotreesitter.ParseAction{
-					State:             gotreesitter.StateID(a.State),
-					Symbol:            gotreesitter.Symbol(a.Symbol),
-					ChildCount:        uint8(a.ChildCount),
-					DynamicPrecedence: int16(a.Precedence),
-					ProductionID:      uint16(a.ProductionID),
+					State:             gotreesitter.StateID(stateID),
+					Symbol:            gotreesitter.Symbol(symID),
+					ChildCount:        childCount,
+					DynamicPrecedence: precedence,
+					ProductionID:      prodID,
 					Extra:             a.Extra,
 					Repetition:        a.Repetition,
 				}
@@ -277,7 +387,7 @@ func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
 		}
 		entries[i] = dst
 	}
-	return entries
+	return entries, nil
 }
 
 func convertLexStates(src []LexStateEntry) []gotreesitter.LexState {
