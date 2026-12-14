@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func buildEightDirNestedCheckoutFixture(t *testing.T, root string) {
@@ -1165,4 +1167,265 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 			t.Fatalf("real directory values = %+v, want only real-root-admitted-4444", vals)
 		}
 	})
+}
+
+func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	buildEightDirNestedCheckoutFixture(t, rootDir)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 61}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
+	testutil.FailErr(t, "cold admit", awaitCredentials(t.Context(), files))
+
+	// Hold an active scan on worktrees/c so overlapping scopes published via
+	// normal repochange.Notify accumulate into one pending batch.
+	atInitialHold, releaseInitialHold := make(chan struct{}), make(chan struct{})
+	var holdInitialOnce sync.Once
+	atFrozenBatch, releaseFrozenBatch := make(chan struct{}), make(chan struct{})
+	var holdFrozenOnce sync.Once
+	var worktreesScans atomic.Int32
+
+	files.index.onScan = func(_, rel string) {
+		if rel == "worktrees/c" {
+			holdInitialOnce.Do(func() {
+				close(atInitialHold)
+				<-releaseInitialHold
+			})
+		}
+		if rel == "worktrees" {
+			worktreesScans.Add(1)
+		}
+	}
+	files.index.onAnchoredHook = func(stage, rel string) {
+		// Once the frozen "worktrees" batch has read worktrees/a/deep/.env,
+		// hold inside before_list of worktrees/c while we publish a post-cut
+		// rotation on worktrees/a/deep/.env via normal repochange.Notify.
+		if stage == "before_list" && rel == "worktrees/c" && worktreesScans.Load() > 0 {
+			holdFrozenOnce.Do(func() {
+				close(atFrozenBatch)
+				<-releaseFrozenBatch
+			})
+		}
+	}
+
+	// Trigger the held scan through normal notification.
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "worktrees/c", Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.AwaitClosed(t, "initial scan held", atInitialHold)
+
+	// Publish overlapping scopes through normal repochange.Notify while held.
+	for _, ch := range []repochange.WorktreeChange{
+		{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+		{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+		{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
+		{Path: "status.md", Kind: repochange.WorktreeChangeContent},
+	} {
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{ch},
+		})
+	}
+	close(releaseInitialHold)
+
+	// Wait until the frozen "worktrees" batch is actively executing, then
+	// rotate worktrees/a/deep/.env and publish via normal repochange.Notify
+	// BEFORE the frozen batch finishes.
+	testutil.AwaitClosed(t, "frozen worktrees batch active", atFrozenBatch)
+	testutil.FailErr(t, "rotate worktrees/a/.env mid-batch", os.WriteFile(
+		filepath.Join(rootDir, "worktrees", "a", "deep", ".env"),
+		[]byte("TOKEN=mid-batch-rotated-7777\n"), 0o600,
+	))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
+	})
+	close(releaseFrozenBatch)
+
+	// Admission must wait for the post-cut rotation reconciliation and retain
+	// both the retired initial value and the active rotated value.
+	testutil.FailErr(t, "await post-cut rotation", awaitCredentials(t.Context(), files))
+	if got := worktreesScans.Load(); got != 1 {
+		t.Fatalf("overlapping burst scanned worktrees %d times, want 1", got)
+	}
+	counters := rootCounters(files, "proj-1", "r1")
+	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 {
+		t.Fatalf("overlapping burst triggered unexpected full rebuild: %+v", counters)
+	}
+	var sawRetired, sawRotated bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "checkout-a-initial-1111" && v.Retired {
+			sawRetired = true
+		}
+		if v.Secret() == "mid-batch-rotated-7777" && !v.Retired {
+			sawRotated = true
+		}
+	}
+	if !sawRetired || !sawRotated {
+		t.Fatalf("post-cut rotation missing retired/active bindings: %+v", files.harvest.FileValues("proj-1"))
+	}
+}
+
+func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	buildEightDirNestedCheckoutFixture(t, rootDir)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
+
+	// Synchronized continuous unrelated writer at 80ms cadence + deterministic
+	// unrelated sibling structural create/rename/delete, kept running through
+	// BOTH coordinator and command dispatches (never stopped before dispatch).
+	stopWriter := make(chan struct{})
+	writerReady := make(chan struct{})
+	writerDone := make(chan struct{})
+	var contentEvents atomic.Int64
+	var structuralEvents atomic.Int64
+	var readyOnce sync.Once
+	go func() {
+		defer close(writerDone)
+		ticker := time.NewTicker(80 * time.Millisecond)
+		defer ticker.Stop()
+		step := 0
+		emit := func() {
+			repochange.Notify(context.Background(), repochange.Event{
+				ProjectDir: rootDir,
+				Kind:       repochange.WorktreeChanged,
+				Source:     repochange.SourceWatcher,
+				Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+			})
+			contentEvents.Add(1)
+			step++
+			if step%2 == 0 {
+				a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
+				b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
+				_ = os.WriteFile(a, []byte("churn"), 0o600)
+				_ = os.Rename(a, b)
+				_ = os.Remove(b)
+				repochange.Notify(context.Background(), repochange.Event{
+					ProjectDir: rootDir,
+					Kind:       repochange.WorktreeChanged,
+					Source:     repochange.SourceWatcher,
+					Changes: []repochange.WorktreeChange{
+						{Path: filepath.Base(a), Kind: repochange.WorktreeChangeStructural},
+						{Path: filepath.Base(b), Kind: repochange.WorktreeChangeStructural},
+					},
+				})
+				structuralEvents.Add(1)
+			}
+			readyOnce.Do(func() { close(writerReady) })
+		}
+		emit()
+		for {
+			select {
+			case <-stopWriter:
+				return
+			case <-ticker.C:
+				emit()
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-stopWriter:
+		default:
+			close(stopWriter)
+		}
+		<-writerDone
+	})
+	testutil.AwaitClosed(t, "unrelated writer active before dispatch", writerReady)
+
+	// 1. Real screened coordinator dispatch through llm.Registry + ModelSecretScreen
+	// + recording provider while writer is continuously active.
+	var withhold atomic.Bool
+	admitted := make(chan struct{})
+	provider, sent := replayProvider(t, files, admitted, &withhold)
+	beforeCoord := contentEvents.Load()
+	req := modelcall.CompletionRequest{
+		Model: "replay-model",
+		Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "coord-a4", RootSessionID: "coord-a4", CallID: "call-a4"},
+		Messages: []api.Message{{
+			Role:    api.MessageRoleUser,
+			Content: "Status check with synthetic secret checkout-a-initial-1111 in prompt.",
+		}},
+	}
+	// Trigger an overlapping content publication while coordinator admission is running.
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+	})
+	contentEvents.Add(1)
+
+	_, err := provider.Complete(t.Context(), req)
+	testutil.FailErr(t, "coordinator dispatch under active churn", err)
+	sentReq := testutil.Receive(t, "recorded coordinator request", sent)
+	if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
+		t.Fatalf("coordinator request screening failed: %+v", sentReq.Messages)
+	}
+	if contentEvents.Load() <= beforeCoord {
+		t.Fatal("expected overlapping publications during coordinator dispatch")
+	}
+
+	// 2. Real tool/command admission through toolexecution.Executor while writer
+	// is STILL continuously active (no stop-before-dispatch, no quiet wait).
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register wait tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "command-dispatched", nil
+	}))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	beforeCmd := contentEvents.Load()
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+	})
+	contentEvents.Add(1)
+	out, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "coord-a4", ToolCallID: "tc-a4", Agent: "implement"},
+		Effects:  tools.InvocationEffects{CredentialFiles: files},
+	})
+	testutil.FailErr(t, "command admission under active churn", err)
+	if out != "command-dispatched" {
+		t.Fatalf("tool output = %q, want command-dispatched", out)
+	}
+	if contentEvents.Load() <= beforeCmd {
+		t.Fatal("expected overlapping publications during command dispatch")
+	}
+
+	// Wait for at least one 80ms structural churn cycle before stopping the writer.
+	testutil.WaitFor(t, "structural churn emitted", func() bool { return structuralEvents.Load() >= 1 })
+	close(stopWriter)
+	<-writerDone
+
+	testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
+	counters := rootCounters(files, "proj-1", "r1")
+	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
+		t.Fatalf("A4 counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", counters)
+	}
 }
