@@ -478,8 +478,8 @@ type pc11ScriptedOccurrenceSizes struct {
 
 const (
 	// Fixed-width synthetic source metadata matching invocation.SourceRevisionForRoot
-	// (UUID:revision format) and SHA-256 root digest attached to settled tool receipts.
-	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:1"
+	// (UUID:epoch format) and SHA-256 root digest attached to settled tool receipts.
+	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:10"
 	pc11SynthSourceRootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
@@ -546,15 +546,16 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		Stderr:        "",
 		StdoutRef:     stdoutRef,
 		Outputs: []api.CommandProgramOutputWindow{{
-			Stream:      "stdout",
-			Ref:         stdoutRef,
-			OutputPath:  stdoutPath,
-			TotalBytes:  int64(len(stdout)),
-			TotalLines:  lineCount,
-			Complete:    true,
-			Truncated:   false,
-			HeadEndByte: int64(len(stdout)),
-			HeadEndLine: lineCount,
+			Stream:            "stdout",
+			Ref:               stdoutRef,
+			OutputPath:        stdoutPath,
+			TotalBytes:        int64(len(stdout)),
+			TotalLines:        lineCount,
+			Complete:          true,
+			Truncated:         false,
+			HeadEndByte:       int64(len(stdout)),
+			HeadEndLine:       lineCount,
+			InlineBudgetBytes: 12 << 10,
 		}},
 		ExecutedChildren: 1,
 		ReplayAvailable:  true,
@@ -803,6 +804,8 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 		progID        = "00000000-0000-4000-8000-000000000002"
 		activityID    = "00000000-0000-4000-8000-000000000004"
 		asstMsgID     = "00000000-0000-4000-8000-000000000005"
+		execID        = "00000000-0000-4000-8000-000000000006"
+		stepID        = "00000000-0000-4000-8000-000000000007"
 		catalogDigest = "0000000000000000000000000000000000000000000000000000000000000001"
 		sourceDigest  = "0000000000000000000000000000000000000000000000000000000000000002"
 	)
@@ -876,17 +879,31 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 					StatusCode:     &status,
 					Repetitions:    1,
 					ExecutionCount: 1,
+					ExecutionIDs:   []string{execID},
+					Spans: []api.CommandActivitySpan{{
+						SourceRef: "program_source:" + progID,
+						StartByte: 0,
+						EndByte:   len("cat pkg/mod001.go"),
+					}},
+					Steps: []api.CommandActivityStep{{
+						ID:      stepID,
+						Command: "cat",
+						Count:   1,
+						State:   "completed",
+						Outcome: "completed",
+					}},
 				}},
 				Outputs: []api.CommandProgramOutputWindow{{
-					Stream:      "stdout",
-					Ref:         stdoutRef,
-					OutputPath:  stdoutPath,
-					TotalBytes:  int64(len(mod001RawJSON)),
-					TotalLines:  lineCount,
-					Complete:    true,
-					Truncated:   false,
-					HeadEndByte: int64(len(mod001RawJSON)),
-					HeadEndLine: lineCount,
+					Stream:            "stdout",
+					Ref:               stdoutRef,
+					OutputPath:        stdoutPath,
+					TotalBytes:        int64(len(mod001RawJSON)),
+					TotalLines:        lineCount,
+					Complete:          true,
+					Truncated:         false,
+					HeadEndByte:       int64(len(mod001RawJSON)),
+					HeadEndLine:       lineCount,
+					InlineBudgetBytes: 12 << 10,
 				}},
 			},
 		},
@@ -1355,7 +1372,16 @@ func pc11MeasureWorkerTurns(chunkThreshold int, counter promptcachesim.UnitCount
 	if err != nil {
 		return 0, 0, err
 	}
-	promptTok, err = counter.Count(assignment)
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return 0, 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	startedKick, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}).
+		RenderGuidance(context.Background(), "worker-task-started", map[string]any{"agent_type": orchestration.ProfileRepoResearcher})
+	if err != nil {
+		return 0, 0, fmt.Errorf("render worker-task-started guidance: %w", err)
+	}
+	promptTok, err = pc11CountPair(counter, assignment, strings.TrimSpace(startedKick))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -1748,6 +1774,7 @@ type pc11DeclaredCompactionPolicy struct {
 	targetTokensPct          int
 	pruneProtectTailMessages int
 	keepRecentMessages       int
+	messageSlice             int
 	summaryMessageTokens     int
 	sessionMinSavingsTokens  int
 }
@@ -1765,6 +1792,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 		TargetTokensPct          int `yaml:"target_tokens_pct"`
 		PruneProtectTailMessages int `yaml:"prune_protect_tail_messages"`
 		KeepRecentMessages       int `yaml:"keep_recent_messages"`
+		MessageSlice             int `yaml:"message_slice"`
 		SummaryMessageTokens     int `yaml:"summary_message_tokens"`
 		SessionMinSavingsTokens  int `yaml:"session_min_savings_tokens"`
 	}
@@ -1776,6 +1804,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 		targetTokensPct:          doc.TargetTokensPct,
 		pruneProtectTailMessages: doc.PruneProtectTailMessages,
 		keepRecentMessages:       doc.KeepRecentMessages,
+		messageSlice:             doc.MessageSlice,
 		summaryMessageTokens:     doc.SummaryMessageTokens,
 		sessionMinSavingsTokens:  doc.SessionMinSavingsTokens,
 	}
@@ -1793,6 +1822,9 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 	}
 	if p.keepRecentMessages < p.pruneProtectTailMessages {
 		p.keepRecentMessages = max(16, p.pruneProtectTailMessages)
+	}
+	if p.messageSlice <= 0 {
+		p.messageSlice = 80
 	}
 	if p.summaryMessageTokens <= 0 {
 		p.summaryMessageTokens = 512
@@ -1840,13 +1872,21 @@ func pc11EvaluateBackgroundAdoption(
 	policy pc11DeclaredCompactionPolicy,
 ) (dropCount int, adopt bool) {
 	minRetainedRows := max(policy.pruneProtectTailMessages, policy.keepRecentMessages)
+	maxSliceRows := policy.messageSlice
+	if maxSliceRows <= 0 {
+		maxSliceRows = 80
+	}
 	simHist := curHistDriver
 	simRows := curRows
+	slicedRows := 0
 	droppedNewTokens := 0
 	droppedNewRows := 0
 	for dropCount < len(histTurns) {
 		d := histTurns[dropCount]
 		if simRows-d.rows < minRetainedRows {
+			break
+		}
+		if slicedRows > 0 && slicedRows+d.rows > maxSliceRows {
 			break
 		}
 		overTokens := simHist > targetRoom
@@ -1856,6 +1896,7 @@ func pc11EvaluateBackgroundAdoption(
 		}
 		simHist -= d.capTokens
 		simRows -= d.rows
+		slicedRows += d.rows
 		if !d.isSummary {
 			droppedNewTokens += d.capTokens
 			droppedNewRows += d.rows
@@ -3677,6 +3718,7 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 		targetTokensPct:          35,
 		pruneProtectTailMessages: 8,
 		keepRecentMessages:       16,
+		messageSlice:             80,
 		summaryMessageTokens:     512,
 		sessionMinSavingsTokens:  256,
 	}
@@ -3746,6 +3788,14 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	}
 	if drops, adopt := pc11EvaluateBackgroundAdoption(justifiedTurns, 2000, 20, 500, false, policy); !adopt || drops != 2 {
 		t.Fatalf("expected justified background adoption of 2 turns, got drops=%d adopt=%v", drops, adopt)
+	}
+	// 5. Row-triggered adoption respects message_slice (80 rows max per pass).
+	longTurns := make([]pc11HistTurn, 130) // 260 rows (> maxRows 256)
+	for i := range longTurns {
+		longTurns[i] = pc11HistTurn{capTokens: 200, rows: 2}
+	}
+	if drops, adopt := pc11EvaluateBackgroundAdoption(longTurns, 26000, 260, 50000, true, policy); !adopt || drops != 40 {
+		t.Fatalf("expected message_slice=80 to cap single-pass drop to 40 two-row turns, got drops=%d adopt=%v", drops, adopt)
 	}
 
 	// Negative control: premature / extra history cut on warm step 15 where no cut
