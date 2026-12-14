@@ -256,7 +256,7 @@ func TestReaderVisualShowSpawnAndCatalogFamilyMatrix(t *testing.T) {
 		hostFacts, err := readerfacts.Derive(obs)
 		contractcheck.FailErr(t, "derive host facts", err)
 
-		// Coordinator on implement_routing vs implement_overlay_promote_pending_writes.
+		// Coordinator on implement_routing vs implement_overlay_promote.
 		rRouting, err := prompts.NewReader(hostFacts, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_routing", Declared: true,
 		})
@@ -265,7 +265,7 @@ func TestReaderVisualShowSpawnAndCatalogFamilyMatrix(t *testing.T) {
 		contractcheck.FailErr(t, "Vars(routing)", err)
 
 		rPromote, err := prompts.NewReader(hostFacts, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_overlay_promote_pending_writes", Declared: true,
+			ProfileID: prompts.CoordinatorProfileID, SurfaceID: "implement_overlay_promote", Declared: true,
 		})
 		contractcheck.FailErr(t, "new promote reader", err)
 		varsPromote, err := prompts.Vars(rPromote, nil)
@@ -278,7 +278,7 @@ func TestReaderVisualShowSpawnAndCatalogFamilyMatrix(t *testing.T) {
 
 		// Verify distinct coordinator surface role-specific facts diverge between surfaces.
 		assertScalar(t, "routing", varsRouting, prompts.ReaderFactSurfaceID, "implement_routing")
-		assertScalar(t, "promote", varsPromote, prompts.ReaderFactSurfaceID, "implement_overlay_promote_pending_writes")
+		assertScalar(t, "promote", varsPromote, prompts.ReaderFactSurfaceID, "implement_overlay_promote")
 		labelRouting, _ := prompts.ReaderFactSurfaceCardLabel.Read(varsRouting)
 		labelPromote, _ := prompts.ReaderFactSurfaceCardLabel.Read(varsPromote)
 		if labelRouting == "" || labelPromote == "" || labelRouting == labelPromote {
