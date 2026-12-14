@@ -37,43 +37,36 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	}
 	request := toolreach.FromContext(ctx)
 	gc.Reach = request
-	put := func(bare string, compute func(*oar.GuardContext) any) {
-		published := "paintedwolf." + bare
-		gc.RegisterProvider(published, func(target *oar.GuardContext) error {
-			target.RecoveryFacts().Publish(published, compute(target))
-			return nil
-		})
-	}
 	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
-	put("offered_tools", func(*oar.GuardContext) any { return request.OfferedNames() })
+	oar.RegisterRecoveryProvider(gc, oar.FactOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
 	observeCommandOp := func(target *oar.GuardContext) error {
 		target.ObserveCommandOperationReach()
 		return nil
 	}
-	gc.RegisterProvider("paintedwolf.command_operation_reachable", observeCommandOp)
-	gc.RegisterProvider("paintedwolf.admitted_command_forms", observeCommandOp)
-	put("command_external_reachable", func(*oar.GuardContext) any {
+	gc.RegisterProvider(oar.FactCommandOperationReachable.Name, observeCommandOp)
+	gc.RegisterProvider(oar.FactAdmittedCommandForms.Name, observeCommandOp)
+	oar.RegisterRecoveryProvider(gc, oar.FactCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
 	sessCtx := curationctx.SessionFrom(ctx)
 	askMode := func(target *oar.GuardContext) bool {
 		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
 	}
-	put("ask_user_secret_allowed", func(target *oar.GuardContext) any {
+	oar.RegisterRecoveryProvider(gc, oar.FactAskUserSecretAllowed, func(target *oar.GuardContext) bool {
 		return !askMode(target) && request.AskUserAcceptsSecret()
 	})
-	put("ask_user_loadable_without_schema", func(target *oar.GuardContext) any {
+	oar.RegisterRecoveryProvider(gc, oar.FactAskUserLoadableWithoutSchema, func(target *oar.GuardContext) bool {
 		_, hasSchema := request.ToolSchema("ask_user")
 		return !askMode(target) && request.Status("ask_user") == toolreach.Loadable && !hasSchema
 	})
-	put("task_callable", func(*oar.GuardContext) any { return request.Status("task") == toolreach.Callable })
-	put("surface_snapshot_handles", func(*oar.GuardContext) any { return mintableSurfaceSnapshotHandles(request) })
+	oar.RegisterRecoveryProvider(gc, oar.FactTaskCallable, func(*oar.GuardContext) bool { return request.Status("task") == toolreach.Callable })
+	oar.RegisterRecoveryProvider(gc, oar.FactSurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })
 	registerCommandFormRecoveryFacts(ctx, gc, request)
 	for _, fact := range oar.CanCallFacts() {
 		tool := strings.TrimPrefix(fact, "can_")
-		put(fact, func(*oar.GuardContext) any {
+		oar.RegisterCanCallProvider(gc, fact, func(*oar.GuardContext) bool {
 			if request.Status(tool) == toolreach.Callable {
 				return true
 			}

@@ -455,16 +455,10 @@ what: "task callable"
 
 	gcA := NewGuardContext()
 	gcA.Session.SessionID = "sess-a"
-	gcA.RegisterProvider("paintedwolf.task_callable", func(target *GuardContext) error {
-		target.RecoveryFacts().Publish("paintedwolf.task_callable", true)
-		return nil
-	})
+	RegisterRecoveryProvider(gcA, FactTaskCallable, func(*GuardContext) bool { return true })
 	gcB := NewGuardContext()
 	gcB.Session.SessionID = "sess-b"
-	gcB.RegisterProvider("paintedwolf.task_callable", func(target *GuardContext) error {
-		target.RecoveryFacts().Publish("paintedwolf.task_callable", false)
-		return nil
-	})
+	RegisterRecoveryProvider(gcB, FactTaskCallable, func(*GuardContext) bool { return false })
 
 	resA1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcA)
 	testutil.FailErr(t, "EvaluateBlock sess-a #1", err)

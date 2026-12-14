@@ -47,18 +47,6 @@ func publishOneDomainBinding(pub *FactPublisher, gc *GuardContext, b domainFactB
 	return nil
 }
 
-var (
-	keyCommandOperationReachable    = NewFactKey[bool]("paintedwolf.command_operation_reachable", oarcore.TypeBool)
-	keyCommandExternalReachable     = NewFactKey[bool]("paintedwolf.command_external_reachable", oarcore.TypeBool)
-	keyAdmittedProcessCapFields     = NewFactKey[[]string]("paintedwolf.admitted_process_capability_fields", oarcore.TypeListString)
-	keyCommandLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.command_loadable_without_schema", oarcore.TypeBool)
-	keyAdmittedCommandForms         = NewFactKey[[]string]("paintedwolf.admitted_command_forms", oarcore.TypeListString)
-	keyAskUserSecretAllowed         = NewFactKey[bool]("paintedwolf.ask_user_secret_allowed", oarcore.TypeBool)
-	keyAskUserLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.ask_user_loadable_without_schema", oarcore.TypeBool)
-	keyTaskCallable                 = NewFactKey[bool]("paintedwolf.task_callable", oarcore.TypeBool)
-	keySurfaceSnapshotHandles       = NewFactKey[[]string]("paintedwolf.surface_snapshot_handles", oarcore.TypeListString)
-)
-
 func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
 	if !isPaintedWolfHost(decl) {
 		return nil
@@ -85,15 +73,15 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 		name string
 		fn   func(*SourcePublisher) error
 	}{
-		{keyCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandOperationReachable, false) }},
-		{keyCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandExternalReachable, false) }},
-		{keyAdmittedProcessCapFields.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAdmittedProcessCapFields, []string{}) }},
-		{keyCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandLoadableWithoutSchema, false) }},
-		{keyAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAdmittedCommandForms, []string{}) }},
-		{keyAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAskUserSecretAllowed, false) }},
-		{keyAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAskUserLoadableWithoutSchema, false) }},
-		{keyTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyTaskCallable, false) }},
-		{keySurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, keySurfaceSnapshotHandles, []string{}) }},
+		{FactCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, FactCommandOperationReachable, false) }},
+		{FactCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, FactCommandExternalReachable, false) }},
+		{FactAdmittedProcessCapabilityFields.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAdmittedProcessCapabilityFields, []string{}) }},
+		{FactCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, FactCommandLoadableWithoutSchema, false) }},
+		{FactAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAdmittedCommandForms, []string{}) }},
+		{FactAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAskUserSecretAllowed, false) }},
+		{FactAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAskUserLoadableWithoutSchema, false) }},
+		{FactTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, FactTaskCallable, false) }},
+		{FactSurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, FactSurfaceSnapshotHandles, []string{}) }},
 	} {
 		if err := publishDefault(item.name, item.fn); err != nil {
 			return err

@@ -178,9 +178,27 @@ func (gc *GuardContext) RecoveryFacts() RecoveryFactPublisher {
 	return RecoveryFactPublisher{gc: gc}
 }
 
-// Publish records a lazily computed recovery-tool observation under its bound producer.
-func (p RecoveryFactPublisher) Publish(name string, value any) {
-	p.gc.publishLazyObservation(RecoveryToolsSourceSymbol, name, value)
+// PublishRecoveryFact records a lazily computed recovery-tool observation under its
+// declared typed FactKey and bound recovery-tools producer symbol.
+func PublishRecoveryFact[T any](p RecoveryFactPublisher, key FactKey[T], value T) {
+	p.gc.publishLazyObservation(RecoveryToolsSourceSymbol, key.Name, value)
+}
+
+// RegisterRecoveryProvider registers a lazy provider for a declared typed recovery FactKey.
+func RegisterRecoveryProvider[T any](gc *GuardContext, key FactKey[T], compute func(*GuardContext) T) {
+	gc.RegisterProvider(key.Name, func(target *GuardContext) error {
+		PublishRecoveryFact(target.RecoveryFacts(), key, compute(target))
+		return nil
+	})
+}
+
+// RegisterCanCallProvider registers a lazy provider for a declared can_<tool> recovery fact.
+func RegisterCanCallProvider(gc *GuardContext, bareFact string, compute func(*GuardContext) bool) {
+	key, ok := generatedCanCallFactKeys[bareFact]
+	if !ok {
+		panic("oar: undeclared can-call fact " + bareFact)
+	}
+	RegisterRecoveryProvider(gc, key, compute)
 }
 
 func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value any) {
