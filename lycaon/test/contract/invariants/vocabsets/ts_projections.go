@@ -5,11 +5,18 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// Generated shell and fact types are closed unions. A Record over one of
+// Generated wire, shell and fact types are closed unions. A Record over one of
 // these imports must project every member to qualify as a display or behavior
 // table. A local union with the same spelling is not a declaration source.
 func generatedRecordDomains(r *invariants.Run, modules tsModules) map[string][]string {
 	domains := map[string][]string{}
+	enums, err := r.Corpus.OpenAPI().Enums()
+	r.Must(err)
+	for name, members := range enums {
+		if _, indexed := r.Vocabularies().ByName(name); !indexed {
+			domains[name] = invariants.SortedMembers(members)
+		}
+	}
 	load := func(rel string, src []byte) {
 		tree, lang, err := invariants.ParseTreeSitter("typescript", src)
 		r.Must(err)
@@ -27,7 +34,9 @@ func generatedRecordDomains(r *invariants.Run, modules tsModules) map[string][]s
 			}
 			key := rel + "#" + name.Text(src)
 			modules[rel][name.Text(src)] = key
-			domains[key] = invariants.SortedMembers(values)
+			if members := invariants.SortedMembers(values); len(members) == len(values) {
+				domains[key] = members
+			}
 		}
 	}
 	const facts = "lycaon-den/src/contributions/contribution-facts.generated.ts"
