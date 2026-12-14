@@ -152,46 +152,11 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 	})
 
 	t.Run("folders_display_bounds_and_fallback", func(t *testing.T) {
-		if got := formatPythonFoldersDisplay(nil); got != "its mounted folders" {
-			t.Fatalf("empty folders = %q, want its mounted folders", got)
-		}
-		var many []string
-		for i := range 20 {
-			many = append(many, fmt.Sprintf("folder_%02d", i))
-		}
-		got := formatPythonFoldersDisplay(many)
-		if len(got) > maxPythonFoldersDisplayBytes {
-			t.Fatalf("folders display len = %d > %d: %q", len(got), maxPythonFoldersDisplayBytes, got)
-		}
-		if !utf8.ValidString(got) || !strings.HasPrefix(got, "$folder_00") || !strings.HasSuffix(got, ", …") {
-			t.Fatalf("unexpected bounded folders display: %q", got)
-		}
+		assertPythonOutsideFoldersDisplay(t)
 	})
 
 	t.Run("read_route_selection", func(t *testing.T) {
-		cmdWithCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
-			return name == "cat"
-		}))
-		if got := pythonOutsideReadRoute(cmdWithCat); got != "command" {
-			t.Fatalf("command+cat route = %q, want command", got)
-		}
-
-		cmdWithoutCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
-			return name == "python3"
-		}))
-		if got := pythonOutsideReadRoute(cmdWithoutCat); got != "read" {
-			t.Fatalf("command without cat + read route = %q, want read", got)
-		}
-
-		readOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"read"}))
-		if got := pythonOutsideReadRoute(readOnly); got != "read" {
-			t.Fatalf("read route = %q, want read", got)
-		}
-
-		attachOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"python"}))
-		if got := pythonOutsideReadRoute(attachOnly); got != "attach" {
-			t.Fatalf("attach route = %q, want attach", got)
-		}
+		assertPythonOutsideReadRouteSelection(t)
 	})
 
 	t.Run("saturating_attempts_projected_as_int64", func(t *testing.T) {
@@ -206,4 +171,49 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 			t.Fatalf("attempts = %d, want %d", attempts, math.MaxInt32)
 		}
 	})
+}
+
+func assertPythonOutsideFoldersDisplay(t *testing.T) {
+	t.Helper()
+	if got := formatPythonFoldersDisplay(nil); got != "its mounted folders" {
+		t.Fatalf("empty folders = %q, want its mounted folders", got)
+	}
+	var many []string
+	for i := range 20 {
+		many = append(many, fmt.Sprintf("folder_%02d", i))
+	}
+	got := formatPythonFoldersDisplay(many)
+	if len(got) > maxPythonFoldersDisplayBytes {
+		t.Fatalf("folders display len = %d > %d: %q", len(got), maxPythonFoldersDisplayBytes, got)
+	}
+	if !utf8.ValidString(got) || !strings.HasPrefix(got, "$folder_00") || !strings.HasSuffix(got, ", …") {
+		t.Fatalf("unexpected bounded folders display: %q", got)
+	}
+}
+
+func assertPythonOutsideReadRouteSelection(t *testing.T) {
+	t.Helper()
+	cmdWithCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
+		return name == "cat"
+	}))
+	if got := pythonOutsideReadRoute(cmdWithCat); got != "command" {
+		t.Fatalf("command+cat route = %q, want command", got)
+	}
+
+	cmdWithoutCat := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command", "read"}).WithPrograms(func(name string) bool {
+		return name == "python3"
+	}))
+	if got := pythonOutsideReadRoute(cmdWithoutCat); got != "read" {
+		t.Fatalf("command without cat + read route = %q, want read", got)
+	}
+
+	readOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"read"}))
+	if got := pythonOutsideReadRoute(readOnly); got != "read" {
+		t.Fatalf("read route = %q, want read", got)
+	}
+
+	attachOnly := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"python"}))
+	if got := pythonOutsideReadRoute(attachOnly); got != "attach" {
+		t.Fatalf("attach route = %q, want attach", got)
+	}
 }

@@ -198,6 +198,7 @@ func TestOutsidePathRecorderOverlongWithholdingAndDistinctOmission(t *testing.T)
 	gate.Activate()
 
 	t.Run("overlong_secret_spanning_boundary_withheld_safely", func(t *testing.T) {
+		t.Parallel()
 		rec := NewOutsidePathRecorder(gate)
 		secret := "sk-live-boundary-secret-0123456789ABCDEF"
 		overlong := "/" + strings.Repeat("x", maxRetainedRawOutsidePathBytes-10) + secret + "/tail"
@@ -221,6 +222,7 @@ func TestOutsidePathRecorderOverlongWithholdingAndDistinctOmission(t *testing.T)
 	})
 
 	t.Run("nine_short_distinct_sets_omitted_while_repeats_do_not", func(t *testing.T) {
+		t.Parallel()
 		recRepeats := NewOutsidePathRecorder(gate)
 		for range 3 {
 			recRepeats.Record("/a")
@@ -338,33 +340,41 @@ func TestRealEnginesOutsidePathObservations(t *testing.T) {
 
 	for _, entry := range runtimes {
 		t.Run(entry.name, func(t *testing.T) {
-			t.Run("clean_run_zero_observations", func(t *testing.T) {
-				var stdout bytes.Buffer
-				adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("world")})
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "clean-" + entry.name,
-					Mode:        ModeCode,
-					Code:        `print(open("/workspace/hello.txt").read())`,
-					CWD:         "/workspace",
-					Stdout:      &stdout,
-					Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute clean run", err)
-				if res.ExitCode != 0 || !res.CleanCompletion {
-					t.Fatalf("clean run failed: exit=%d clean=%v stderr=%q", res.ExitCode, res.CleanCompletion, res.GuestStderr)
-				}
-				if strings.TrimSpace(stdout.String()) != "world" {
-					t.Fatalf("stdout = %q, want world", stdout.String())
-				}
-				if !res.OutsidePaths.Empty() {
-					t.Fatalf("clean run recorded outside paths: %+v", res.OutsidePaths)
-				}
-			})
+			runRealEngineBasicOutsidePathChecks(t, ctx, entry.name, entry.rt)
+			runRealEngineBoundaryOutsidePathChecks(t, ctx, entry.name, entry.rt)
+		})
+	}
+}
 
-			t.Run("three_distinct_caught_first_seen_order_and_repeats", func(t *testing.T) {
-				var stdout bytes.Buffer
-				adapter := newMemWorkspaceAdapter(map[string][]byte{"ok.txt": []byte("ok")})
-				code := `
+func runRealEngineBasicOutsidePathChecks(t *testing.T, ctx context.Context, name string, rt Runtime) {
+	t.Helper()
+	t.Run("clean_run_zero_observations", func(t *testing.T) {
+		var stdout bytes.Buffer
+		adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("world")})
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "clean-" + name,
+			Mode:        ModeCode,
+			Code:        `print(open("/workspace/hello.txt").read())`,
+			CWD:         "/workspace",
+			Stdout:      &stdout,
+			Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute clean run", err)
+		if res.ExitCode != 0 || !res.CleanCompletion {
+			t.Fatalf("clean run failed: exit=%d clean=%v stderr=%q", res.ExitCode, res.CleanCompletion, res.GuestStderr)
+		}
+		if strings.TrimSpace(stdout.String()) != "world" {
+			t.Fatalf("stdout = %q, want world", stdout.String())
+		}
+		if !res.OutsidePaths.Empty() {
+			t.Fatalf("clean run recorded outside paths: %+v", res.OutsidePaths)
+		}
+	})
+
+	t.Run("three_distinct_caught_first_seen_order_and_repeats", func(t *testing.T) {
+		var stdout bytes.Buffer
+		adapter := newMemWorkspaceAdapter(map[string][]byte{"ok.txt": []byte("ok")})
+		code := `
 import os
 for p in ("/etc/passwd", "/var/log/app.log", "/opt/secret.txt", "/etc/passwd"):
     try:
@@ -377,38 +387,38 @@ except OSError:
     pass
 print("done")
 `
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "caught-" + entry.name,
-					Mode:        ModeCode,
-					Code:        code,
-					CWD:         "/workspace",
-					Stdout:      &stdout,
-					Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute caught outside paths", err)
-				if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(stdout.String()) != "done" {
-					t.Fatalf("unexpected run outcome: exit=%d clean=%v stdout=%q stderr=%q", res.ExitCode, res.CleanCompletion, stdout.String(), res.GuestStderr)
-				}
-				if res.OutsidePaths.Empty() {
-					t.Fatal("expected outside path observations")
-				}
-				if res.OutsidePaths.Attempts < 5 {
-					t.Fatalf("attempts = %d, want >= 5", res.OutsidePaths.Attempts)
-				}
-				want := []string{"/etc/passwd", "/var/log/app.log", "/opt/secret.txt", "/"}
-				if len(res.OutsidePaths.Samples) != len(want) {
-					t.Fatalf("samples = %+v, want %v", res.OutsidePaths.Samples, want)
-				}
-				for i, w := range want {
-					if res.OutsidePaths.Samples[i].Path != w {
-						t.Fatalf("sample[%d] = %q, want %q", i, res.OutsidePaths.Samples[i].Path, w)
-					}
-				}
-			})
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "caught-" + name,
+			Mode:        ModeCode,
+			Code:        code,
+			CWD:         "/workspace",
+			Stdout:      &stdout,
+			Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute caught outside paths", err)
+		if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(stdout.String()) != "done" {
+			t.Fatalf("unexpected run outcome: exit=%d clean=%v stdout=%q stderr=%q", res.ExitCode, res.CleanCompletion, stdout.String(), res.GuestStderr)
+		}
+		if res.OutsidePaths.Empty() {
+			t.Fatal("expected outside path observations")
+		}
+		if res.OutsidePaths.Attempts < 5 {
+			t.Fatalf("attempts = %d, want >= 5", res.OutsidePaths.Attempts)
+		}
+		want := []string{"/etc/passwd", "/var/log/app.log", "/opt/secret.txt", "/"}
+		if len(res.OutsidePaths.Samples) != len(want) {
+			t.Fatalf("samples = %+v, want %v", res.OutsidePaths.Samples, want)
+		}
+		for i, w := range want {
+			if res.OutsidePaths.Samples[i].Path != w {
+				t.Fatalf("sample[%d] = %q, want %q", i, res.OutsidePaths.Samples[i].Path, w)
+			}
+		}
+	})
 
-			t.Run("more_than_eight_distinct_paths_and_repeats_after_cap", func(t *testing.T) {
-				adapter := newMemWorkspaceAdapter(nil)
-				code := `
+	t.Run("more_than_eight_distinct_paths_and_repeats_after_cap", func(t *testing.T) {
+		adapter := newMemWorkspaceAdapter(nil)
+		code := `
 for i in range(12):
     try:
         open(f"/outside/file_{i}.txt")
@@ -420,124 +430,127 @@ for _ in range(3):
     except OSError:
         pass
 `
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "cap-" + entry.name,
-					Mode:        ModeCode,
-					Code:        code,
-					CWD:         "/workspace",
-					Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute >8 outside paths", err)
-				if res.OutsidePaths.Empty() {
-					t.Fatal("expected outside path observations")
-				}
-				if len(res.OutsidePaths.Samples) != MaxOutsidePathSamples {
-					t.Fatalf("samples len = %d, want %d", len(res.OutsidePaths.Samples), MaxOutsidePathSamples)
-				}
-				for i := range MaxOutsidePathSamples {
-					want := fmt.Sprintf("/outside/file_%d.txt", i)
-					if res.OutsidePaths.Samples[i].Path != want {
-						t.Fatalf("sample[%d] = %q, want %q", i, res.OutsidePaths.Samples[i].Path, want)
-					}
-				}
-				if res.OutsidePaths.Attempts < 15 {
-					t.Fatalf("attempts = %d, want >= 15", res.OutsidePaths.Attempts)
-				}
-			})
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "cap-" + name,
+			Mode:        ModeCode,
+			Code:        code,
+			CWD:         "/workspace",
+			Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute >8 outside paths", err)
+		if res.OutsidePaths.Empty() {
+			t.Fatal("expected outside path observations")
+		}
+		if len(res.OutsidePaths.Samples) != MaxOutsidePathSamples {
+			t.Fatalf("samples len = %d, want %d", len(res.OutsidePaths.Samples), MaxOutsidePathSamples)
+		}
+		for i := range MaxOutsidePathSamples {
+			want := fmt.Sprintf("/outside/file_%d.txt", i)
+			if res.OutsidePaths.Samples[i].Path != want {
+				t.Fatalf("sample[%d] = %q, want %q", i, res.OutsidePaths.Samples[i].Path, want)
+			}
+		}
+		if res.OutsidePaths.Attempts < 15 {
+			t.Fatalf("attempts = %d, want >= 15", res.OutsidePaths.Attempts)
+		}
+	})
 
-			t.Run("slash_attachment_yields_zero_catch_all_events", func(t *testing.T) {
-				adapter := newMemWorkspaceAdapter(map[string][]byte{"etc/hosts": []byte("127.0.0.1 localhost")})
-				var stdout bytes.Buffer
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "slash-" + entry.name,
-					Mode:        ModeCode,
-					Code:        `print(open("/etc/hosts").read())`,
-					CWD:         "/",
-					Stdout:      &stdout,
-					Mounts:      []MountSpec{{GuestPath: "/", Namespace: NamespaceWorkspace, RootID: "r-slash", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute slash attachment", err)
-				if res.ExitCode != 0 || strings.TrimSpace(stdout.String()) != "127.0.0.1 localhost" {
-					t.Fatalf("slash run failed: exit=%d stdout=%q stderr=%q", res.ExitCode, stdout.String(), res.GuestStderr)
-				}
-				if !res.OutsidePaths.Empty() {
-					t.Fatalf("slash attachment must yield zero outside-path observations, got %+v", res.OutsidePaths)
-				}
-			})
+	t.Run("slash_attachment_yields_zero_catch_all_events", func(t *testing.T) {
+		adapter := newMemWorkspaceAdapter(map[string][]byte{"etc/hosts": []byte("127.0.0.1 localhost")})
+		var stdout bytes.Buffer
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "slash-" + name,
+			Mode:        ModeCode,
+			Code:        `print(open("/etc/hosts").read())`,
+			CWD:         "/",
+			Stdout:      &stdout,
+			Mounts:      []MountSpec{{GuestPath: "/", Namespace: NamespaceWorkspace, RootID: "r-slash", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute slash attachment", err)
+		if res.ExitCode != 0 || strings.TrimSpace(stdout.String()) != "127.0.0.1 localhost" {
+			t.Fatalf("slash run failed: exit=%d stdout=%q stderr=%q", res.ExitCode, stdout.String(), res.GuestStderr)
+		}
+		if !res.OutsidePaths.Empty() {
+			t.Fatalf("slash attachment must yield zero outside-path observations, got %+v", res.OutsidePaths)
+		}
+	})
+}
 
-			t.Run("in_root_refusal_produces_zero_outside_observations", func(t *testing.T) {
-				adapter := newMemWorkspaceAdapter(map[string][]byte{"blocked.txt": []byte("nope")})
-				obs := &denyPathObserver{denyRel: "blocked.txt"}
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "inroot-" + entry.name,
-					Mode:        ModeCode,
-					Code: `
+func runRealEngineBoundaryOutsidePathChecks(t *testing.T, ctx context.Context, name string, rt Runtime) {
+	t.Helper()
+	t.Run("in_root_refusal_produces_zero_outside_observations", func(t *testing.T) {
+		adapter := newMemWorkspaceAdapter(map[string][]byte{"blocked.txt": []byte("nope")})
+		obs := &denyPathObserver{denyRel: "blocked.txt"}
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "inroot-" + name,
+			Mode:        ModeCode,
+			Code: `
 try:
     open("/workspace/blocked.txt").read()
 except OSError:
     pass
 `,
-					CWD:      "/workspace",
-					Observer: obs,
-					Mounts:   []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute in-root refusal", err)
-				if res.ExitCode != 0 {
-					t.Fatalf("unexpected exit=%d stderr=%q", res.ExitCode, res.GuestStderr)
-				}
-				if !res.OutsidePaths.Empty() {
-					t.Fatalf("in-root policy refusal must not record outside paths, got %+v", res.OutsidePaths)
-				}
-			})
+			CWD:      "/workspace",
+			Observer: obs,
+			Mounts:   []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute in-root refusal", err)
+		if res.ExitCode != 0 {
+			t.Fatalf("unexpected exit=%d stderr=%q", res.ExitCode, res.GuestStderr)
+		}
+		if !res.OutsidePaths.Empty() {
+			t.Fatalf("in-root policy refusal must not record outside paths, got %+v", res.OutsidePaths)
+		}
+	})
 
-			t.Run("terminal_stop_retains_prior_outside_observation", func(t *testing.T) {
-				adapter := newMemWorkspaceAdapter(map[string][]byte{"stop.txt": []byte("halt")})
-				obs := &denyPathObserver{stopRel: "stop.txt"}
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "stop-" + entry.name,
-					Mode:        ModeCode,
-					Code: `
+	t.Run("terminal_stop_retains_prior_outside_observation", func(t *testing.T) {
+		adapter := newMemWorkspaceAdapter(map[string][]byte{"stop.txt": []byte("halt")})
+		obs := &denyPathObserver{stopRel: "stop.txt"}
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "stop-" + name,
+			Mode:        ModeCode,
+			Code: `
 try:
     open("/outside/before_stop.txt")
 except OSError:
     pass
 open("/workspace/stop.txt").read()
 `,
-					CWD:      "/workspace",
-					Observer: obs,
-					Mounts:   []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute terminal stop", err)
-				if res.Stop == nil {
-					t.Fatalf("expected terminal stop, got nil (exit=%d)", res.ExitCode)
-				}
-				if res.OutsidePaths.Empty() || len(res.OutsidePaths.Samples) != 1 || res.OutsidePaths.Samples[0].Path != "/outside/before_stop.txt" {
-					t.Fatalf("expected prior outside observation to survive terminal stop, got %+v", res.OutsidePaths)
-				}
-			})
+			CWD:      "/workspace",
+			Observer: obs,
+			Mounts:   []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute terminal stop", err)
+		if res.Stop == nil {
+			t.Fatalf("expected terminal stop, got nil (exit=%d)", res.ExitCode)
+		}
+		if res.OutsidePaths.Empty() || len(res.OutsidePaths.Samples) != 1 || res.OutsidePaths.Samples[0].Path != "/outside/before_stop.txt" {
+			t.Fatalf("expected prior outside observation to survive terminal stop, got %+v", res.OutsidePaths)
+		}
+	})
 
-			t.Run("stdin_mode_records_outside_path", func(t *testing.T) {
-				adapter := newMemWorkspaceAdapter(nil)
-				res, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "stdin-" + entry.name,
-					Mode:        ModeStdin,
-					Stdin:       strings.NewReader("try:\n    open('/outside/from_stdin.txt')\nexcept OSError:\n    pass\n"),
-					CWD:         "/workspace",
-					Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute stdin mode", err)
-				if res.OutsidePaths.Empty() || res.OutsidePaths.Samples[0].Path != "/outside/from_stdin.txt" {
-					t.Fatalf("stdin outside paths = %+v, want /outside/from_stdin.txt", res.OutsidePaths)
-				}
-			})
+	t.Run("stdin_mode_records_outside_path", func(t *testing.T) {
+		adapter := newMemWorkspaceAdapter(nil)
+		res, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "stdin-" + name,
+			Mode:        ModeStdin,
+			Stdin:       strings.NewReader("try:\n    open('/outside/from_stdin.txt')\nexcept OSError:\n    pass\n"),
+			CWD:         "/workspace",
+			Mounts:      []MountSpec{{GuestPath: "/workspace", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute stdin mode", err)
+		if res.OutsidePaths.Empty() || res.OutsidePaths.Samples[0].Path != "/outside/from_stdin.txt" {
+			t.Fatalf("stdin outside paths = %+v, want /outside/from_stdin.txt", res.OutsidePaths)
+		}
+	})
 
-			t.Run("mount_ancestor_stat_suppressed_while_open_and_sibling_recorded", func(t *testing.T) {
-				adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("hi")})
-				// 1. Path.resolve() on admitted file + explicit stat of strict ancestor -> refused with 0 advisory.
-				resQuiet, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "anc-quiet-" + entry.name,
-					Mode:        ModeCode,
-					Code: `
+	t.Run("mount_ancestor_stat_suppressed_while_open_and_sibling_recorded", func(t *testing.T) {
+		adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("hi")})
+		// 1. Path.resolve() on admitted file + explicit stat of strict ancestor -> refused with 0 advisory.
+		resQuiet, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "anc-quiet-" + name,
+			Mode:        ModeCode,
+			Code: `
 import os
 from pathlib import Path
 p = Path("/work/team/app/hello.txt").resolve()
@@ -549,22 +562,22 @@ for anc in ("/work", "/work/team"):
     except FileNotFoundError:
         pass
 `,
-					CWD:    "/work/team/app",
-					Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute ancestor quiet check", err)
-				if resQuiet.ExitCode != 0 {
-					t.Fatalf("ancestor quiet exit=%d stderr=%q", resQuiet.ExitCode, resQuiet.GuestStderr)
-				}
-				if !resQuiet.OutsidePaths.Empty() {
-					t.Fatalf("Path.resolve + ancestor stat must record zero outside paths, got %+v", resQuiet.OutsidePaths)
-				}
+			CWD:    "/work/team/app",
+			Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+		})
+		testutil.FailErr(t, "execute ancestor quiet check", err)
+		if resQuiet.ExitCode != 0 {
+			t.Fatalf("ancestor quiet exit=%d stderr=%q", resQuiet.ExitCode, resQuiet.GuestStderr)
+		}
+		if !resQuiet.OutsidePaths.Empty() {
+			t.Fatalf("Path.resolve + ancestor stat must record zero outside paths, got %+v", resQuiet.OutsidePaths)
+		}
 
-				// 2. Open/listdir on ancestor -> PermissionError; stat/lstat on non-ancestors -> FileNotFoundError; all recorded.
-				resRec, err := entry.rt.Execute(ctx, Invocation{
-					ExecutionID: "anc-rec-" + entry.name,
-					Mode:        ModeCode,
-					Code: `
+		// 2. Open/listdir on ancestor -> PermissionError; stat/lstat on non-ancestors -> FileNotFoundError; all recorded.
+		resRec, err := rt.Execute(ctx, Invocation{
+			ExecutionID: "anc-rec-" + name,
+			Mode:        ModeCode,
+			Code: `
 import os
 for fn, want_exc in (
     (lambda: os.listdir("/work/team"), PermissionError),
@@ -579,25 +592,23 @@ for fn, want_exc in (
     else:
         raise AssertionError("expected exception")
 `,
-					CWD:    "/work/team/app",
-					Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
-				})
-				testutil.FailErr(t, "execute ancestor open and sibling stat", err)
-				if resRec.ExitCode != 0 {
-					t.Fatalf("ancestor record exit=%d stderr=%q", resRec.ExitCode, resRec.GuestStderr)
-				}
-				if resRec.OutsidePaths.Empty() || len(resRec.OutsidePaths.Samples) != 4 {
-					t.Fatalf("expected 4 recorded samples for ancestor open + open + stat + lstat, got %+v", resRec.OutsidePaths)
-				}
-				want := []string{"/work/team", "/etc/hosts", "/work/team/sibling", "/work2"}
-				for i, w := range want {
-					if resRec.OutsidePaths.Samples[i].Path != w {
-						t.Fatalf("sample[%d] = %q, want %q (all=%+v)", i, resRec.OutsidePaths.Samples[i].Path, w, resRec.OutsidePaths.Samples)
-					}
-				}
-			})
+			CWD:    "/work/team/app",
+			Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
 		})
-	}
+		testutil.FailErr(t, "execute ancestor open and sibling stat", err)
+		if resRec.ExitCode != 0 {
+			t.Fatalf("ancestor record exit=%d stderr=%q", resRec.ExitCode, resRec.GuestStderr)
+		}
+		if resRec.OutsidePaths.Empty() || len(resRec.OutsidePaths.Samples) != 4 {
+			t.Fatalf("expected 4 recorded samples for ancestor open + open + stat + lstat, got %+v", resRec.OutsidePaths)
+		}
+		want := []string{"/work/team", "/etc/hosts", "/work/team/sibling", "/work2"}
+		for i, w := range want {
+			if resRec.OutsidePaths.Samples[i].Path != w {
+				t.Fatalf("sample[%d] = %q, want %q (all=%+v)", i, resRec.OutsidePaths.Samples[i].Path, w, resRec.OutsidePaths.Samples)
+			}
+		}
+	})
 }
 
 func TestRefusingRootFSMountAncestorStatException(t *testing.T) {
