@@ -105,6 +105,8 @@ type ReportEligibilityDecision struct {
 // surface declaration, and typed turn ownership.
 func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDecision {
 	pendingIDs, planTerminalWithNA := progressEligibilityFacts(req.Progress)
+	docVersion, docVersionOK := progressVersionInt64(req.Progress.DocumentVersion())
+	progressReadFailed := req.ProgressReadFailed || !docVersionOK || req.Inputs.ProgressVersion < 0
 	d := ReportEligibilityDecision{
 		WorkerGeneration:     req.Inputs.WorkerGeneration,
 		ProgressVersion:      req.Inputs.ProgressVersion,
@@ -115,8 +117,11 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		PlanTerminalWithNA:   planTerminalWithNA,
 		Inputs:               req.Inputs,
 	}
-	if d.ProgressVersion == 0 {
-		d.ProgressVersion = uint64ToInt64(req.Progress.DocumentVersion())
+	if d.ProgressVersion == 0 && docVersionOK {
+		d.ProgressVersion = docVersion
+	}
+	if progressReadFailed {
+		d.ProgressVersion = 0
 	}
 	if d.RunID == "" {
 		d.RunID = strings.TrimSpace(req.Progress.RunID)
@@ -158,7 +163,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	// 2. Separate informational side reply to a direct user turn while a
 	// prior assignment has outstanding work (active workers, open progress, or
 	// delivered/unaccounted results) and this turn has not adopted or modified it.
-	if req.DirectUserSideReply && !req.HostCycleTurn && known && !req.ProgressReadFailed &&
+	if req.DirectUserSideReply && !req.HostCycleTurn && known && !progressReadFailed &&
 		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
 		!d.HasActionablePrereqs && req.SurfaceMayFinish {
@@ -178,7 +183,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.SubstantiveKey = buildSubstantiveKey(req, d, known)
 		return d
 	}
-	if req.ProgressReadFailed {
+	if progressReadFailed {
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownProgressRead
@@ -287,11 +292,11 @@ func (d ReportEligibilityDecision) StaleAgainst(current ReportEligibilityDecisio
 		d.SubstantiveKey != current.SubstantiveKey
 }
 
-func uint64ToInt64(v uint64) int64 {
+func progressVersionInt64(v uint64) (int64, bool) {
 	if v > math.MaxInt64 {
-		return math.MaxInt64
+		return 0, false
 	}
-	return int64(v)
+	return int64(v), true
 }
 
 func progressEligibilityFacts(snap progress.Snapshot) (pendingIDs []string, terminalWithNA bool) {

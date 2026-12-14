@@ -1,6 +1,7 @@
 package workeroutcomes_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -356,5 +357,44 @@ func TestBatchFacts_LatestEffectiveOutcomeSupersedesEarlierPartial(t *testing.T)
 	}
 	if !workeroutcomes.BatchReadyForSynthesis(state, history, allTerminalProgress(), false, false) {
 		t.Fatal("earlier partial superseded by later complete round must not poison BatchReadyForSynthesis")
+	}
+}
+
+func TestEvaluateReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.T) {
+	t.Parallel()
+	snap := progress.Snapshot{
+		RunID: "run-overflow",
+		Rows: []progress.Row{
+			{ID: "p1", State: progress.ProgressStateDone, Label: "Done"},
+		},
+	}.WithDocumentVersion(uint64(math.MaxInt64) + 1)
+
+	reading := workeroutcomes.ParentReading{CoordinatorSessionID: "coord-1", Known: true}
+	dec := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
+		Inputs:           reading.EligibilityInputs(0, "run-overflow", "intent-1"),
+		HasInputs:        true,
+		Progress:         snap,
+		SurfaceID:        "implement_investigate",
+		SurfaceMayFinish: true,
+	})
+	if dec.Eligible || dec.Status != promptresult.EligibilityStatusUnknown ||
+		dec.BlockReason != workeroutcomes.EligibilityBlockUnknownProgressRead {
+		t.Fatalf("out-of-range progress version must fail closed as unknown_progress_read, got %+v", dec)
+	}
+	if dec.Disposition().AllowsOrdinaryCompletion() {
+		t.Fatalf("out-of-range progress disposition must not allow ordinary completion: %+v", dec.Disposition())
+	}
+
+	// Negative ProgressVersion in EligibilityInputs must also fail closed.
+	negDec := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
+		Inputs:           reading.EligibilityInputs(-1, "run-overflow", "intent-1"),
+		HasInputs:        true,
+		Progress:         allTerminalProgress(),
+		SurfaceID:        "implement_investigate",
+		SurfaceMayFinish: true,
+	})
+	if negDec.Eligible || negDec.Status != promptresult.EligibilityStatusUnknown ||
+		negDec.BlockReason != workeroutcomes.EligibilityBlockUnknownProgressRead {
+		t.Fatalf("negative progress version must fail closed as unknown_progress_read, got %+v", negDec)
 	}
 }

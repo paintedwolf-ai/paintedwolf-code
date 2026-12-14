@@ -94,6 +94,11 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	intentID := currentIntentID(history)
 
+	progressVersion, progressVersionOK := progressVersionInt64(snap.DocumentVersion())
+	if !progressVersionOK {
+		progressReadFailed = true
+	}
+
 	var inputs workeroutcomes.EligibilityInputs
 	hasInputs := false
 	if reader, ok := m.state.(ParentReader); ok {
@@ -111,14 +116,14 @@ func (m *Service) evaluateFinishEligibility(
 			inputs = workeroutcomes.EligibilityInputs{
 				ProjectID:            sess.ProjectID,
 				CoordinatorSessionID: sess.ID,
-				ProgressVersion:      uint64ToInt64(snap.DocumentVersion()),
+				ProgressVersion:      progressVersion,
 				RunID:                runID,
 				IntentID:             intentID,
 				Known:                false,
 				Unknown:              unknownErr,
 			}
 		} else {
-			inputs = reading.EligibilityInputs(uint64ToInt64(snap.DocumentVersion()), runID, intentID)
+			inputs = reading.EligibilityInputs(progressVersion, runID, intentID)
 		}
 		hasInputs = true
 	}
@@ -156,11 +161,11 @@ func (m *Service) evaluateFinishEligibility(
 	return decision, implState
 }
 
-func uint64ToInt64(v uint64) int64 {
+func progressVersionInt64(v uint64) (int64, bool) {
 	if v > math.MaxInt64 {
-		return math.MaxInt64
+		return 0, false
 	}
-	return int64(v)
+	return int64(v), true
 }
 
 func currentIntentID(history []api.Message) string {

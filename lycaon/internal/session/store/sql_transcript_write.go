@@ -389,6 +389,10 @@ func observedRowWithOrigin(ctx context.Context, qtx *db.Queries, sessionID strin
 // progress document version inside the same immediate SQLite write transaction
 // that promotes the message to the transcript.
 func verifyPromotionVersionsTx(ctx context.Context, qtx *db.Queries, sessionID string, guard PromotionVersionGuard) error {
+	if guard.WorkerGeneration < 0 || guard.ProgressVersion < 0 {
+		return fmt.Errorf("%w: invalid negative guard version (%d, %d)",
+			ErrStalePromotionVersion, guard.WorkerGeneration, guard.ProgressVersion)
+	}
 	gen, err := qtx.GetWorkerParentGeneration(ctx, sessionID)
 	if err != nil {
 		return err
