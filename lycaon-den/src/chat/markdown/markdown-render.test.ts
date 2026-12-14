@@ -697,8 +697,10 @@ describe("project-scoped location cache invalidation", () => {
     const navA = navFor("ref-a", projectA, "outside-a");
     const navB = navFor("ref-b", projectB, "outside-b");
 
-    recordOutsideRoot(projectA, "outside-a");
-    recordOutsideRoot(projectB, "outside-b");
+    flush(() => {
+      recordOutsideRoot(projectA, "outside-a");
+      recordOutsideRoot(projectB, "outside-b");
+    });
     const parseSpy = vi.spyOn(marked, "parse");
     let runsA = 0;
     let runsB = 0;
