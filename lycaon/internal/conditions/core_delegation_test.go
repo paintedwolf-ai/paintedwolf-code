@@ -2,7 +2,6 @@ package conditions_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"

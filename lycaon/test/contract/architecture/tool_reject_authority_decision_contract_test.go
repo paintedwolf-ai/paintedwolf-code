@@ -30,10 +30,10 @@ type refusalWitnesses []rejectinventory.Witness
 func (w *refusalWitnesses) record(t *testing.T, state string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject == nil || reject.Code != wantCode {
+	if !errors.As(err, &reject) || reject == nil || reject.Code.String() != wantCode {
 		t.Fatalf("%s: expected ToolReject(%s), got %v", state, wantCode, err)
 	}
-	*w = append(*w, rejectinventory.Witness{State: state, Code: reject.Code, Decision: decision, Sources: sources})
+	*w = append(*w, rejectinventory.Witness{State: state, Code: reject.Code.String(), Decision: decision, Sources: sources})
 }
 
 // collectRequestTimeAuthorityWitnesses executes the owning production admission
@@ -57,7 +57,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		Tool: "command", Recipient: "coordinator", State: "control_plane_read_path",
 		Sources:  []rejectinventory.Source{{Function: rejectinventory.DecisionIdentity(tools.ValidateCapabilityPathAuthority), Target: rejectCarrier}},
 		Decision: rejectinventory.DecisionIdentity(confine.ControlPlanePathDenied),
-		Code:     readRej.Code,
+		Code:     readRej.Code.String(),
 	})
 
 	writeRej := tools.ValidateCapabilityPathAuthority(map[string]any{
@@ -69,7 +69,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_write_root",
 		Decision: rejectinventory.DecisionIdentity(confine.ControlPlaneWriteRootDenied),
-		Code:     writeRej.Code,
+		Code:     writeRej.Code.String(),
 	})
 
 	t.Cleanup(hoststate.HoldAuthorityMemos())
@@ -119,12 +119,12 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	recordReject := func(state, wantCode, decision string, err error, sources ...rejectinventory.Source) {
 		t.Helper()
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej == nil || rej.Code != wantCode {
+		if !errors.As(err, &rej) || rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("%s: expected *toolrejection.ToolReject(%s), got %v", state, wantCode, err)
 		}
 		out = append(out, rejectinventory.Witness{
 			Tool: "command", Recipient: "worker:explore_readonly", State: state,
-			Decision: decision, Code: rej.Code, Sources: sources,
+			Decision: decision, Code: rej.Code.String(), Sources: sources,
 		})
 	}
 
@@ -209,7 +209,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		if reject == nil || reject.Code != policycode.SandboxControlPlaneDenied {
 			t.Fatalf("reviewed credential file: %v", err)
 		}
-		out = append(out, rejectinventory.Witness{Code: reject.Code,
+		out = append(out, rejectinventory.Witness{Code: reject.Code.String(),
 			Decision: "field github.com/lycaon/lycaon/internal/tools.InvocationEffects.CredentialFiles"})
 	})
 	return out

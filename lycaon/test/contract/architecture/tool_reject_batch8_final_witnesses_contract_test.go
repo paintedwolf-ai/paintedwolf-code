@@ -27,13 +27,13 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Helper()
 		var gotCode string
 		if reject := toolrejection.AsToolReject(err); reject != nil {
-			gotCode = reject.Code
+			gotCode = reject.Code.String()
 		} else if refusal, ok := guidance.RefusalFromError(err); ok {
-			gotCode = refusal.Code()
+			gotCode = refusal.Code().String()
 		} else {
 			var direct *toolrejection.ToolReject
 			if errors.As(err, &direct) && direct != nil {
-				gotCode = direct.Code
+				gotCode = direct.Code.String()
 			} else {
 				t.Fatalf("%s: expected ToolReject or Refusal, got %v", name, err)
 			}

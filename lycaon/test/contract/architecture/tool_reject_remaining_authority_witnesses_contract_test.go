@@ -48,7 +48,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	var out []rejectinventory.Witness
 	add := func(state, tool, decision, wantCode string, rej *toolrejection.ToolReject, sources ...rejectinventory.Source) {
 		t.Helper()
-		if rej == nil || rej.Code != wantCode {
+		if rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("%s: got %+v, want *ToolReject(%s)", state, rej, wantCode)
 		}
 		out = append(out, rejectinventory.Witness{
@@ -57,7 +57,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			Recipient: "coordinator",
 			State:     state,
 			Decision:  decision,
-			Code:      rej.Code,
+			Code:      rej.Code.String(),
 		})
 	}
 

@@ -92,10 +92,10 @@ func collectPostureRuleWitnesses(t *testing.T) []rejectinventory.Witness {
 		engine := toolpolicy.NewEngine(toolpolicy.EngineDeps{Rules: postureRefusal(code)})
 		err := engine.EvaluateInvoke(t.Context(), &api.Session{ID: "posture"}, "read", nil)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != code {
+		if reject == nil || reject.Code.String() != code {
 			t.Fatalf("posture %s: %v", code, err)
 		}
-		out = append(out, rejectinventory.Witness{Code: reject.Code, Decision: "field github.com/lycaon/lycaon/internal/rules.RuleOutcome.Allowed"})
+		out = append(out, rejectinventory.Witness{Code: reject.Code.String(), Decision: "field github.com/lycaon/lycaon/internal/rules.RuleOutcome.Allowed"})
 	}
 	return out
 }
