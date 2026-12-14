@@ -15,13 +15,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ProcessSubstitutionStream is an active <(list) or >(list) byte stream to be
-// materialized as a named pipe (FIFO) for a confined external stage.
-type ProcessSubstitutionStream struct {
-	Reader io.ReadCloser
-	Writer io.WriteCloser
-}
-
 // BindProcessSubstitutions materializes one named pipe (FIFO) in scratchDir
 // per stream, starts background relays between each FIFO and its in-memory
 // stream, and returns the FIFO paths in stream order along with a deterministic
@@ -46,32 +39,39 @@ func BindProcessSubstitutions(scratchDir string, streams []ProcessSubstitutionSt
 	if resolved, err := filepath.EvalSymlinks(dir); err == nil && resolved != "" {
 		dir = resolved
 	}
-	var closing atomic.Bool
-	var wg sync.WaitGroup
-	fifoPaths := make([]string, 0, len(streams))
-	for i, s := range streams {
-		fifoPath := filepath.Join(dir, fmt.Sprintf("fd-%d", i))
-		if err := unix.Mkfifo(fifoPath, 0o600); err != nil {
-			closing.Store(true)
-			for _, u := range streams[:i] {
-				if u.Reader != nil {
-					_ = u.Reader.Close()
+	// Prepare the whole binding before starting any relay. In particular a
+	// later setup failure must not leave an earlier input blocked in open.
+	paths := make([]string, len(streams))
+	outputs := make([]*outputFIFO, len(streams))
+	for i, stream := range streams {
+		path := filepath.Join(dir, fmt.Sprintf("fd-%d", i))
+		paths[i] = path
+		err = unix.Mkfifo(path, 0o600)
+		if err == nil && stream.Writer != nil {
+			outputs[i], err = openOutputFIFO(path)
+		}
+		if err != nil {
+			for _, out := range outputs {
+				if out != nil {
+					out.close()
 				}
 			}
-			for _, p := range fifoPaths {
-				wakeFIFO(p)
-			}
-			wg.Wait()
 			_ = os.RemoveAll(dir)
 			return nil, nil, err
 		}
-		fifoPaths = append(fifoPaths, fifoPath)
-		wg.Add(1)
-		go func(s ProcessSubstitutionStream, fifoPath string) {
-			defer wg.Done()
-			if s.Reader != nil {
+	}
+	var closing atomic.Bool
+	var wg sync.WaitGroup
+	for i, s := range streams {
+		if out := outputs[i]; out != nil {
+			wg.Go(func() {
+				err := out.drain(s.Writer)
+				_ = s.Writer.CloseWithError(err)
+			})
+		} else if s.Reader != nil {
+			wg.Go(func() {
 				defer func() { _ = s.Reader.Close() }()
-				f, err := openFIFO(fifoPath, unix.O_WRONLY)
+				f, err := openFIFO(paths[i], unix.O_WRONLY)
 				if err != nil {
 					return
 				}
@@ -79,36 +79,75 @@ func BindProcessSubstitutions(scratchDir string, streams []ProcessSubstitutionSt
 					_, _ = io.Copy(f, s.Reader)
 				}
 				_ = f.Close()
-				return
-			}
-			if s.Writer != nil {
-				defer func() { _ = s.Writer.Close() }()
-				f, err := openFIFO(fifoPath, unix.O_RDONLY)
-				if err != nil {
-					return
-				}
-				_, _ = io.Copy(s.Writer, f)
-				_ = f.Close()
-			}
-		}(s, fifoPath)
+			})
+		}
 	}
-	var once sync.Once
-	cleanup := func() {
-		once.Do(func() {
-			closing.Store(true)
-			for _, u := range streams {
-				if u.Reader != nil {
-					_ = u.Reader.Close()
-				}
+	cleanup := sync.OnceFunc(func() {
+		closing.Store(true)
+		for i, s := range streams {
+			if out := outputs[i]; out != nil {
+				_ = out.stop.Close()
+			} else if s.Reader != nil {
+				_ = s.Reader.Close()
+				wakeFIFO(paths[i])
 			}
-			for _, p := range fifoPaths {
-				wakeFIFO(p)
-			}
-			wg.Wait()
-			_ = os.RemoveAll(dir)
-		})
+		}
+		wg.Wait()
+		_ = os.RemoveAll(dir)
+	})
+	return paths, cleanup, nil
+}
+
+// The child can write and exit before the relay runs. Pin the read end before
+// publishing its path, without a dummy writer that would delay an empty EOF.
+type outputFIFO struct {
+	reader, done, stop *os.File
+}
+
+func openOutputFIFO(path string) (*outputFIFO, error) {
+	f, err := openFIFO(path, unix.O_RDONLY|unix.O_NONBLOCK)
+	if err != nil {
+		return nil, err
 	}
-	return fifoPaths, cleanup, nil
+	done, stop, err := os.Pipe()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	out := &outputFIFO{reader: f, done: done, stop: stop}
+	if max(f.Fd(), done.Fd()) >= unix.FD_SETSIZE {
+		out.close()
+		return nil, unix.EMFILE
+	}
+	return out, nil
+}
+
+func (o *outputFIFO) close() {
+	_ = o.reader.Close()
+	_ = o.done.Close()
+	_ = o.stop.Close()
+}
+
+func (o *outputFIFO) drain(dst io.Writer) error {
+	defer func() { _ = o.reader.Close() }()
+	defer func() { _ = o.done.Close() }()
+	// Wait before the first read, which otherwise returns EOF if the child
+	// hasn't opened the FIFO yet. Even on cleanup, drain any buffered bytes.
+	fd, done := int(o.reader.Fd()), int(o.done.Fd())
+	for {
+		var read unix.FdSet
+		read.Set(fd)
+		read.Set(done)
+		_, err := unix.Select(max(fd, done)+1, &read, nil, nil, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(dst, o.reader)
+		return err
+	}
 }
 
 func openFIFO(path string, mode int) (*os.File, error) {
@@ -119,6 +158,12 @@ func openFIFO(path string, mode int) (*os.File, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if mode&unix.O_NONBLOCK != 0 {
+			if err := unix.SetNonblock(fd, false); err != nil {
+				_ = unix.Close(fd)
+				return nil, err
+			}
 		}
 		return os.NewFile(uintptr(fd), path), nil
 	}
