@@ -236,12 +236,7 @@ func validApprovalStage(stage ApprovalStage) bool {
 }
 
 func validApprovalSubjectKind(kind ApprovalSubjectKind) bool {
-	for _, candidate := range approvalSubjectKinds {
-		if candidate == kind {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(api.AllApprovalSubjectKinds(), api.ApprovalSubjectKind(kind))
 }
 
 func approvalSubjectAllowedAtStage(kind ApprovalSubjectKind, stage ApprovalStage) bool {
