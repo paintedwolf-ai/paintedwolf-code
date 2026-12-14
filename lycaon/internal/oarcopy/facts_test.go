@@ -1,9 +1,11 @@
 package oarcopy
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 func TestFactsFromDataPublishesReasonFieldAndPath(t *testing.T) {
@@ -194,8 +196,27 @@ func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testi
 		"paintedwolf.tool_is_program": true,
 		"reason":                      "bare_repo_scope",
 	})
-	if diag["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("diagnostic flag missing: %#v", diag)
+	if diag["paintedwolf.bare_repo_scope"] == true {
+		t.Fatal("diagnostic text acquired the authority of a scope observation")
+	}
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{".", true},
+		{"src", false},
+	} {
+		code, data := tooloutput.ClassifyEmitReject("summarize", map[string]any{"path": tc.path}, `{"pack":{"size":100}}`, 1)
+		if code.IsZero() {
+			t.Fatalf("no overflow for path %q", tc.path)
+		}
+		for _, reason := range []string{"", "bare_repo_scope", "unrelated"} {
+			data["reason"] = reason
+			projected := DiagnosticFactsFromData(data)
+			if got := projected["paintedwolf.bare_repo_scope"]; got != tc.want {
+				t.Errorf("path %q with reason %q: bare repo scope = %v, want %v", tc.path, reason, got, tc.want)
+			}
+		}
 	}
 	for _, fact := range []string{
 		"paintedwolf.tool_changes_files",
