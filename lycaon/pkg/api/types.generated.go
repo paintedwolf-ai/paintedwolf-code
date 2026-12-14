@@ -7522,8 +7522,10 @@ type ProjectWatch struct {
 	StandingWatch *StandingWatch `json:"standing_watch,omitempty"`
 }
 
-// ProjectWatchListResponse
-type ProjectWatchListResponse struct {
+// ProjectWatchSnapshot Watches and recent runs share an event position for reconciliation.
+// The owner filter selects watches. Agent-only snapshots return an
+// empty runs array. Spend estimates include all enabled standing watches in the project.
+type ProjectWatchSnapshot struct {
 	// Monotone project watch event position, independent of the editable watch revision.
 	Sequence int64 `json:"sequence"`
 	// Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
@@ -7535,8 +7537,8 @@ type ProjectWatchListResponse struct {
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
-func (v ProjectWatchListResponse) MarshalJSON() ([]byte, error) {
-	type wire ProjectWatchListResponse
+func (v ProjectWatchSnapshot) MarshalJSON() ([]byte, error) {
+	type wire ProjectWatchSnapshot
 	value := wire(v)
 	if value.Runs == nil {
 		value.Runs = []WatchRun{}

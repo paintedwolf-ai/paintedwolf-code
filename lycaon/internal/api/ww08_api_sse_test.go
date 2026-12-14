@@ -112,7 +112,7 @@ func TestWW08_C28_ProjectSessionInventoryRevisionAndParity(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("list %s status=%d body=%s", tc.query, rec.Code, rec.Body.String())
 		}
-		var list wire.ProjectWatchListResponse
+		var list wire.ProjectWatchSnapshot
 		testutil.FailErr(t, "decode list "+tc.query, json.Unmarshal(rec.Body.Bytes(), &list))
 		if len(list.Watches) != tc.wantCount {
 			t.Fatalf("list %s count=%d, want %d", tc.query, len(list.Watches), tc.wantCount)
@@ -343,7 +343,7 @@ func TestWW08_C28_AccessScopeAndCrossProjectIsolation(t *testing.T) {
 	if listB.Code != http.StatusOK {
 		t.Fatalf("list projB watches status=%d body=%s", listB.Code, listB.Body.String())
 	}
-	var respB wire.ProjectWatchListResponse
+	var respB wire.ProjectWatchSnapshot
 	testutil.FailErr(t, "decode projB list", json.Unmarshal(listB.Body.Bytes(), &respB))
 	if len(respB.Watches) != 0 {
 		t.Fatalf("projB leaked watches from projA: %+v", respB.Watches)

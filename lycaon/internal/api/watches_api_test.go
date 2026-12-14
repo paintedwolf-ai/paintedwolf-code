@@ -247,7 +247,7 @@ func TestStandingWatchCRUDAndProjectListing(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list project watches status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	var projList wire.ProjectWatchListResponse
+	var projList wire.ProjectWatchSnapshot
 	testutil.FailErr(t, "decode project watch list", json.Unmarshal(rec.Body.Bytes(), &projList))
 	if len(projList.Watches) != 2 || projList.DailySpendCapNanoUsd != 10_000_000_000 || projList.EnabledStandingTotal != 1 {
 		t.Fatalf("unexpected project watch list: %+v", projList)
@@ -398,7 +398,7 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 	}
 	for _, owner := range []string{"all", "person", "agent"} {
 		rec = env.doJSON(t, http.MethodGet, "/v1/projects/"+proj.ID+"/watches?owner="+owner, nil)
-		var result wire.ProjectWatchListResponse
+		var result wire.ProjectWatchSnapshot
 		testutil.FailErr(t, "project outcomes after delete", json.Unmarshal(rec.Body.Bytes(), &result))
 		want := 2
 		if owner == "agent" {
@@ -431,7 +431,7 @@ func TestWatchAuthorizationAndDisabledTakeover(t *testing.T) {
 	// Guest role fails authorizeOperation with 403 forbidden.
 	guestCtx := people.WithCaller(t.Context(), people.Person{ID: uuid.NewString(), Role: wire.PersonRole("guest")})
 	forbRec := httptest.NewRecorder()
-	env.srv.authorizeOperation(operationListProjectWatches, env.srv.Routes.Watches.handleListProjectWatches)(
+	env.srv.authorizeOperation(operationGetProjectWatchSnapshot, env.srv.Routes.Watches.handleGetProjectWatchSnapshot)(
 		forbRec, httptest.NewRequestWithContext(guestCtx, http.MethodGet, "/v1/projects/"+proj.ID+"/watches", nil))
 	assertErrorResponse(t, forbRec, http.StatusForbidden, "forbidden")
 
