@@ -118,7 +118,12 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
 	}
 
-	// The park floor offers command job controls even when wait cannot observe process completion.
+	// Empty-baseline park omits job controls; active/retained jobs promote them
+	// even when wait cannot observe process completion.
+	if plans["implement_park"].Immediate("command_output") || plans["implement_park"].Immediate("command_stop") {
+		t.Fatalf("empty-baseline park unexpectedly offered job controls: %v", plans["implement_park"].ImmediateNames())
+	}
+	parkPromoted := plans["implement_park"].Promote(toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...)
 	parkCoord, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
@@ -126,8 +131,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_park",
-		Plan:      plans["implement_park"],
-		Offered:   (plans["implement_park"]).ImmediateNames(),
+		Plan:      parkPromoted,
+		Offered:   parkPromoted.ImmediateNames(),
 	})
 	testutil.FailErr(t, "parkCoord reader", err)
 	parkBlock := inject.RenderCommandJobsBlock(

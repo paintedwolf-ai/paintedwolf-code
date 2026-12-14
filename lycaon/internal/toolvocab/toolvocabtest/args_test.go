@@ -84,17 +84,17 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 	webWait["properties"].(map[string]any)["conditions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)["enum"] = []any{"http_ready", "port_ready"}
 
 	projected := map[string]map[string]any{
-		"command":      readOnlyCommand,
-		"ask_user":     askUserNarrowed,
-		"wait":         webWait,
-		"complete_leg": baseSchema("complete_leg"),
-		"verify":       baseSchema("verify"),
-		"page_open":    baseSchema("page_open"),
-		"survey_repo":  baseSchema("survey_repo"),
+		"command":        readOnlyCommand,
+		"ask_user":       askUserNarrowed,
+		"wait":           webWait,
+		"complete_leg":   baseSchema("complete_leg"),
+		"verify":         baseSchema("verify"),
+		"page_open":      baseSchema("page_open"),
+		"source_history": baseSchema("source_history"),
 	}
 	offered := map[string]bool{
 		"command": true, "ask_user": true, "wait": true,
-		"complete_leg": true, "verify": true, "page_open": true, "survey_repo": true,
+		"complete_leg": true, "verify": true, "page_open": true, "source_history": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
 		s, ok := projected[tool]
@@ -130,7 +130,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Open with `page_open(url=\"http://127.0.0.1:3000\", capability_request={\"local_listen\":{\"ports\":[3000]}})`.",
 		},
 		{
-			name: "cross-tool path argument on ask_user not excused by survey_repo or page_open",
+			name: "cross-tool path argument on ask_user not excused by source_history or page_open",
 			text: "Ask via `ask_user(prompt=\"Check\", path=\"src/main.go\")`.",
 		},
 		{

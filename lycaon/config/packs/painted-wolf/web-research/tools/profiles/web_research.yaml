@@ -17,9 +17,6 @@ tools:
   wait: sticky
 deny_tools:
   - write
-  - edit
-  - replace_lines
-  - jq_edit
   - grep
   - command
   - secret_*

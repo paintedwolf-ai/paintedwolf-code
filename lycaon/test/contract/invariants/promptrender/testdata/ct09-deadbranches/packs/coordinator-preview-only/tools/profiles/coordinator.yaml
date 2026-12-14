@@ -2,7 +2,6 @@ id: coordinator
 description: Coordinator that runs checks and previews worker results; it never lands, instructs, dispatches or edits
 command_effects: [read_only]
 tools:
-  code_rewrite: true
   survey_repo: sticky
   summarize: sticky
   inspect_source: sticky

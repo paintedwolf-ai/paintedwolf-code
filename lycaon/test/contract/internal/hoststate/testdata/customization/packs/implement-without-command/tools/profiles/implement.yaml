@@ -2,7 +2,6 @@ id: implement
 description: Implementer that edits and checks without command or complete_leg, loading read_review on request
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
-  code_rewrite: sticky
   survey_repo: sticky
   summarize: sticky
   restore_version: sticky

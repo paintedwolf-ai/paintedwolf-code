@@ -873,12 +873,24 @@ describe("thinking-activity-label", () => {
           messages: turn("read", { path: "src/components/chatview/Composer.tsx" }),
         }),
       ).toBe("Reading · src/components/chatview/Composer.tsx...");
+      // Kind verb covers live write when no pack running label is declared.
+      expect(
+        resolveThinkingActivityLabel({
+          messages: turn("write", { path: "chat-utilities.css" }),
+        }),
+      ).toBe("Writing · chat-utilities.css...");
       // Pack labels override kind verbs.
+      expect(
+        resolveThinkingActivityLabel({
+          messages: turn("restore_version", { path: "chat-utilities.css" }),
+        }),
+      ).toBe("Restoring file · chat-utilities.css...");
+      // Retired edit falls back cleanly as a historical uncatalogued tool.
       expect(
         resolveThinkingActivityLabel({
           messages: turn("edit", { path: "chat-utilities.css" }),
         }),
-      ).toBe("Editing · chat-utilities.css...");
+      ).toBe("Using a tool...");
     });
 
     it("falls back to the standalone verb when no object resolves", () => {

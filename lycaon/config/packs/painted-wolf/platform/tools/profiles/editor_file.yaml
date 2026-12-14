@@ -5,8 +5,6 @@ description: >
   or spawn/delegate. Used by inline edit and the seven selection verbs.
 command_effects: [read_only, mutation]
 tools:
-  code_rewrite: sticky
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
@@ -61,5 +59,4 @@ deny_tools:
   - mkdir
   - extract_archive
   - verify
-  - survey_repo
   - mcp_*
