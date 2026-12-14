@@ -1,6 +1,7 @@
 import path from "node:path";
 import {
   getVocabRegistry,
+  isLocalNonMemberSentinel,
   isScannedDenFile,
   matchVocabTSExpr,
   nonEmptyTSStringLiteral,
@@ -42,12 +43,12 @@ export default {
         const rightLit = nonEmptyTSStringLiteral(rightTS);
         if (leftLit !== undefined && rightLit === undefined) {
           const vocab = matchVocabTSExpr(services.program, registry, DEN_SRC_ROOT, rightTS);
-          if (vocab) {
+          if (vocab && !isLocalNonMemberSentinel(services.program, rightTS, vocab, leftLit)) {
             context.report({ node: node.left, messageId: "compare", data: { literal: leftLit, vocab: vocab.name } });
           }
         } else if (rightLit !== undefined && leftLit === undefined) {
           const vocab = matchVocabTSExpr(services.program, registry, DEN_SRC_ROOT, leftTS);
-          if (vocab) {
+          if (vocab && !isLocalNonMemberSentinel(services.program, leftTS, vocab, rightLit)) {
             context.report({ node: node.right, messageId: "compare", data: { literal: rightLit, vocab: vocab.name } });
           }
         }
@@ -62,7 +63,7 @@ export default {
           const testTS = services.esTreeNodeToTSNodeMap.get(clause.test);
           if (!testTS) continue;
           const lit = nonEmptyTSStringLiteral(testTS);
-          if (lit !== undefined) {
+          if (lit !== undefined && !isLocalNonMemberSentinel(services.program, discTS, vocab, lit)) {
             context.report({ node: clause.test, messageId: "switchCase", data: { literal: lit, vocab: vocab.name } });
           }
         }
@@ -72,10 +73,19 @@ export default {
 };
 
 const DECLARATIONS = `
-import type { ApprovalPathAccess, MessageKind, TaskScopeMode, WorkerStatus } from "./types.ts";
+import type {
+  ApprovalGrantCategory,
+  ApprovalPathAccess,
+  MessageKind,
+  NavigationEntryKind,
+  TaskScopeMode,
+  WorkerStatus,
+} from "./types.ts";
 const DRAFT = "draft" as const satisfies MessageKind;
 type LocalDirection = "asc" | "desc";
 type UnrelatedLocalAccess = "read" | "write";
+type ExtendedFilter = ApprovalGrantCategory | "all";
+type ExtendedEntryKind = NavigationEntryKind | "unknown" | "missing";
 type Alias1 = WorkerStatus;
 type Alias2 = Alias1;
 type Alias3 = Alias2;
@@ -89,6 +99,8 @@ declare const localDir: LocalDirection;
 declare const localAccess: UnrelatedLocalAccess;
 declare const access: ApprovalPathAccess;
 declare const mode: TaskScopeMode;
+declare const filter: ExtendedFilter;
+declare const entryKind: ExtendedEntryKind;
 `;
 
 export const cases = [
@@ -99,6 +111,11 @@ export const cases = [
   { code: 'const s1 = status; const s2 = s1; const s3 = s2; const s4 = s3; const s5 = s4; const s6 = s5; if (s6 === "running") {}', errors: 1 },
   { code: 'if (status === "pending") {} else if (status === "running") {} else if (status === "complete") {}', errors: 3 },
   { code: 'if (access === "read" && mode === "write") {}', errors: 2 },
+  { code: 'if (filter === "all") {}', errors: 0 },
+  { code: 'if (entryKind === "unknown" || entryKind === "missing") {}', errors: 0 },
+  { code: 'switch (filter) { case "all": break; default: break; }', errors: 0 },
+  { code: 'if (entryKind === "file") {}', errors: 1 },
+  { code: 'switch (entryKind) { case "unknown": break; case "file": break; default: break; }', errors: 1 },
   { code: 'if (kind === DRAFT) {}', errors: 0 },
   { code: 'if (localDir === "asc") {}', errors: 0 },
   { code: 'if (localAccess === "read") {}', errors: 0 },

@@ -81,6 +81,19 @@ export function matchVocabTSExpr(program, registry, denSrcRoot, tsExpr) {
   );
 }
 
+export function isLocalNonMemberSentinel(program, tsExpr, vocab, literal) {
+  if (vocab.members.has(literal)) return false;
+  const checker = program.getTypeChecker();
+  const unwrapped = unwrapTSExpr(tsExpr);
+  const sym = checker.getSymbolAtLocation(unwrapped);
+  const type = sym
+    ? checker.getTypeOfSymbolAtLocation(sym, unwrapped)
+    : checker.getTypeAtLocation(unwrapped);
+  const nonNullable = type.getNonNullableType();
+  if (!nonNullable.isUnion()) return false;
+  return nonNullable.types.some((part) => part.isStringLiteral() && part.value === literal);
+}
+
 export function resolvedMemberValue(checker, tsExpr, vocab) {
   const lit = nonEmptyTSStringLiteral(tsExpr);
   if (lit !== undefined && vocab.members.has(lit)) return lit;
