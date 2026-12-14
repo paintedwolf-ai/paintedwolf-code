@@ -564,7 +564,7 @@ func verifySkillDiscoveryAndPreloads(
 	if len(admitted) == 0 || injRenderer == nil {
 		return
 	}
-	verifySkillInjections(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, audit)
+	verifySkillInjections(label, auth, admitted, audit)
 }
 
 // StockSkills loads the stock pack skills with their bundled resources; a
