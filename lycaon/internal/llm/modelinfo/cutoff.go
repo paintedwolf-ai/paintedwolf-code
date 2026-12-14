@@ -61,31 +61,6 @@ func ValidateCutoffRules(rules []CutoffRule) error {
 	return nil
 }
 
-// SetCutoffRules updates only the cutoff rules on the active catalog snapshot.
-func SetCutoffRules(rules []CutoffRule) {
-	own := cloneCutoffRules(rules)
-	catalogWriteMu.Lock()
-	next := copyCatalogSnapshot(activeCatalog.Load())
-	next.cutoffs = own
-	storeActiveCatalogLocked(next)
-	catalogWriteMu.Unlock()
-}
-
-// ActiveCutoffRules returns a copy of the active cutoff rules from the pinned snapshot.
-func ActiveCutoffRules() []CutoffRule {
-	if snap := activeCatalog.Load(); snap != nil {
-		return cloneCutoffRules(snap.cutoffs)
-	}
-	return nil
-}
-
-// ResolveModelCutoffFor returns the knowledge-cutoff month ("YYYY-MM") for a
-// model id under a known provider namespace (exact ID, else longest declared
-// prefix), or "" when no rule matches.
-func ResolveModelCutoffFor(ns providerkind.ModelIDNamespace, model string) string {
-	return activeCatalog.Load().ResolveModelCutoffFor(ns, model)
-}
-
 // ResolveModelCutoffFor resolves the knowledge-cutoff month against this pinned snapshot.
 func (s *CatalogSnapshot) ResolveModelCutoffFor(ns providerkind.ModelIDNamespace, model string) string {
 	if s == nil {

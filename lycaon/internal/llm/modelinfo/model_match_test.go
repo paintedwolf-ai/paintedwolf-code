@@ -49,8 +49,8 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	}
 
 	prev := ActiveModelIDNamespaces()
-	SetModelIDNamespaces([]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceNone, providerkind.ModelIDNamespaceVendorSlash, providerkind.ModelIDNamespaceVendorSlash})
-	t.Cleanup(func() { SetModelIDNamespaces(prev) })
+	StoreCatalogSnapshot(NewCatalogSnapshot([]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceNone, providerkind.ModelIDNamespaceVendorSlash, providerkind.ModelIDNamespaceVendorSlash}, nil, nil))
+	t.Cleanup(func() { StoreCatalogSnapshot(NewCatalogSnapshot(prev, nil, nil)) })
 	gotActive := ActiveModelIDNamespaces()
 	if !slices.Equal(gotActive, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces = %v, want [vendor_slash]", gotActive)
@@ -59,7 +59,7 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	if after := ActiveModelIDNamespaces(); !slices.Equal(after, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces mutated backing slice = %v", after)
 	}
-	SetModelIDNamespaces(nil)
+	StoreCatalogSnapshot(NewCatalogSnapshot(nil, nil, nil))
 	wantDeclared := DeclaredModelIDNamespaces()
 	if got := ActiveModelIDNamespaces(); !slices.Equal(got, wantDeclared) {
 		t.Fatalf("ActiveModelIDNamespaces after reset = %v, want %v", got, wantDeclared)

@@ -85,11 +85,11 @@ func TestAnthropicReplayRequiresMatchingProviderAndModel(t *testing.T) {
 	message := api.Message{Role: api.MessageRoleAssistant, Content: "answer", ModelReasoning: &api.ModelReasoning{
 		ProviderID: "anthropic", Model: "claude-opus-4-8", Details: details,
 	}}
-	_, matched := ProjectMessages([]api.Message{message}, nil, false, "", "anthropic", "claude-opus-4-8")
+	_, matched := projectMessagesWith(nil, []api.Message{message}, nil, false, "", "anthropic", "claude-opus-4-8")
 	if len(matched) != 1 || len(matched[0].Content) != 3 || matched[0].Content[0].Signature != "sig" || matched[0].Content[1].Data != "secret" {
 		t.Fatalf("matched replay = %+v", matched)
 	}
-	_, switched := ProjectMessages([]api.Message{message}, nil, false, "", "anthropic", "claude-sonnet-5")
+	_, switched := projectMessagesWith(nil, []api.Message{message}, nil, false, "", "anthropic", "claude-sonnet-5")
 	if len(switched) != 1 || len(switched[0].Content) != 1 || switched[0].Content[0].Type != "text" {
 		t.Fatalf("model-switched replay = %+v", switched)
 	}

@@ -72,7 +72,7 @@ func TestAnthropicSendsNoCacheControlWithoutAPolicy(t *testing.T) {
 
 // A breakpoint on the final message still lands after the loop.
 func TestAnthropicCacheControlOnLastMessageBreakpoint(t *testing.T) {
-	system, out := ProjectMessages([]api.Message{
+	system, out := projectMessagesWith(nil, []api.Message{
 		{Role: api.MessageRoleSystem, Content: "stable"},
 		{Role: api.MessageRoleUser, Content: "go"},
 	}, []providerwire.PromptCacheBreakpoint{{Index: 1, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute}}, false, "", "anthropic", "claude-sonnet-5")
@@ -101,7 +101,7 @@ func TestAnthropicMarksEveryBoundaryUpToTheLimit(t *testing.T) {
 		{Role: api.MessageRoleSystem, Content: "volatile"},
 	}
 	all := []providerwire.PromptCacheBreakpoint{bp(1), bp(2), bp(4), bp(6)}
-	system, out := ProjectMessages(msgs, providerwire.TrailingPromptCacheBreakpoints(all, providerwire.AnthropicExplicitBreakpointLimit), false, "", "anthropic", "claude-sonnet-5")
+	system, out := projectMessagesWith(nil, msgs, providerwire.TrailingPromptCacheBreakpoints(all, providerwire.AnthropicExplicitBreakpointLimit), false, "", "anthropic", "claude-sonnet-5")
 	if system[1].CacheControl != nil {
 		t.Fatal("the prefix marker must yield to the three history markers")
 	}

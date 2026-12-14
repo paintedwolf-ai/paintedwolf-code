@@ -18,8 +18,8 @@ func shippedPromptCache(t *testing.T) map[string]providerprofile.PromptCachePoli
 	if err != nil {
 		testutil.FailErr(t, "load provider kind catalog", err)
 	}
-	providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	providerprofile.PublishCatalogRules(nil, nil, nil, cfg.ModelPromptCache)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 	out := make(map[string]providerprofile.PromptCachePolicy, len(cfg.Providers))
 	for _, p := range cfg.Providers {
 		out[p.Kind] = p.PromptCache

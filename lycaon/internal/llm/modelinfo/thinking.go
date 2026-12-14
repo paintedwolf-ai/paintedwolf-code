@@ -201,17 +201,6 @@ func (m *ReasoningMarkers) Validate() error {
 	return nil
 }
 
-// SetThinkingRules installs the active rule set (local rules first, then
-// shipped — local overrides shipped on the same exact ID or prefix).
-func SetThinkingRules(rules []ThinkingRule) {
-	own := cloneThinkingRules(rules)
-	catalogWriteMu.Lock()
-	next := copyCatalogSnapshot(activeCatalog.Load())
-	next.thinking = own
-	storeActiveCatalogLocked(next)
-	catalogWriteMu.Unlock()
-}
-
 func ActiveThinkingRules() []ThinkingRule {
 	if snap := activeCatalog.Load(); snap != nil {
 		return snap.thinking
@@ -274,23 +263,6 @@ func ParseContinuationPolicy(s string) (ContinuationPolicy, bool) {
 	}
 }
 
-// ResolveContinuationPolicyFor resolves the continuation policy under a known
-// provider namespace.
-func ResolveContinuationPolicyFor(ns providerkind.ModelIDNamespace, model string) ContinuationPolicy {
-	return activeCatalog.Load().ResolveContinuationPolicyFor(ns, model)
-}
-
-// ResolveContinuationPolicy is the model-only fallback for callers without
-// provider identity (such as wire replay projection).
-func ResolveContinuationPolicy(model string) ContinuationPolicy {
-	if rule, ok := MatchThinkingRule(model); ok {
-		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
-			return policy
-		}
-	}
-	return ContinuationPolicyDefault
-}
-
 func ParseThinkStyle(s string) (ThinkStyle, bool) {
 	switch ThinkStyle(strings.ToLower(strings.TrimSpace(s))) {
 	case ThinkStyleNone:
@@ -324,28 +296,6 @@ func MatchThinkingRuleFor(ns providerkind.ModelIDNamespace, model string) (Think
 // namespace using exact-ID then longest-prefix matching.
 func MatchThinkingRuleInFor(ns providerkind.ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
 	return MatchModelRuleFor(ns, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
-	})
-}
-
-// MatchThinkingRule is the model-only fallback when no provider namespace is
-// known; prefer MatchThinkingRuleFor whenever a provider or profile is known.
-func MatchThinkingRule(model string) (ThinkingRule, bool) {
-	return activeCatalog.Load().MatchThinkingRule(model)
-}
-
-// MatchThinkingRuleIn resolves model against rules using model-only fallback
-// namespace stripping.
-func MatchThinkingRuleIn(model string, rules []ThinkingRule) (ThinkingRule, bool) {
-	return MatchModelRule(model, rules, func(r ThinkingRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
-	})
-}
-
-// MatchThinkingRuleInWithNamespaces resolves model against rules using one
-// pinned namespace list so callers read both tables from the same revision.
-func MatchThinkingRuleInWithNamespaces(namespaces []providerkind.ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
-	return matchModelRuleWithNamespaces(namespaces, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
 		return r.Models, r.Prefixes, true
 	})
 }

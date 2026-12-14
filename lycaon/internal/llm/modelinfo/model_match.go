@@ -71,29 +71,9 @@ func (s *CatalogSnapshot) ResolveContinuationPolicyFor(ns providerkind.ModelIDNa
 }
 
 var (
-	catalogWriteMu    sync.Mutex
-	activeCatalog     atomic.Pointer[CatalogSnapshot]
-	directOverrideGen atomic.Uint64
+	catalogWriteMu sync.Mutex
+	activeCatalog  atomic.Pointer[CatalogSnapshot]
 )
-
-func storeActiveCatalogLocked(snap *CatalogSnapshot) {
-	activeCatalog.Store(snap)
-	directOverrideGen.Add(1)
-}
-
-// DirectOverrideGeneration returns the monotonic counter bumped only by
-// single-table test setters (SetThinkingRules, SetCutoffRules, SetModelIDNamespaces).
-func DirectOverrideGeneration() uint64 {
-	return directOverrideGen.Load()
-}
-
-func copyCatalogSnapshot(prev *CatalogSnapshot) *CatalogSnapshot {
-	if prev == nil {
-		return &CatalogSnapshot{}
-	}
-	cp := *prev
-	return &cp
-}
 
 func cloneNamespaces(namespaces []providerkind.ModelIDNamespace) (explicit bool, unique []providerkind.ModelIDNamespace) {
 	if namespaces == nil {
@@ -139,42 +119,17 @@ func NewCatalogSnapshot(
 }
 
 // StoreCatalogSnapshot atomically installs a pre-built immutable snapshot for
-// model-only fallback readers without bumping DirectOverrideGeneration.
+// model-only fallback readers.
 func StoreCatalogSnapshot(snap *CatalogSnapshot) {
 	catalogWriteMu.Lock()
 	activeCatalog.Store(snap)
 	catalogWriteMu.Unlock()
 }
 
-// PublishCatalogSnapshot atomically replaces namespaces, thinking, and cutoff
-// rules in one generation swap and returns the published immutable snapshot.
-func PublishCatalogSnapshot(
-	namespaces []providerkind.ModelIDNamespace,
-	thinking []ThinkingRule,
-	cutoffs []CutoffRule,
-) *CatalogSnapshot {
-	snap := NewCatalogSnapshot(namespaces, thinking, cutoffs)
-	StoreCatalogSnapshot(snap)
-	return snap
-}
-
 // ActiveCatalogSnapshot returns the current immutable catalog snapshot for
 // model-only fallback lookups.
 func ActiveCatalogSnapshot() *CatalogSnapshot {
 	return activeCatalog.Load()
-}
-
-// SetModelIDNamespaces installs the unique non-empty namespace forms declared
-// by the active provider kind catalog. A nil slice resets to the declared
-// default set; a non-nil empty slice installs an empty active namespace set.
-func SetModelIDNamespaces(namespaces []providerkind.ModelIDNamespace) {
-	explicit, unique := cloneNamespaces(namespaces)
-	catalogWriteMu.Lock()
-	next := copyCatalogSnapshot(activeCatalog.Load())
-	next.namespacesExplicit = explicit
-	next.namespaces = unique
-	storeActiveCatalogLocked(next)
-	catalogWriteMu.Unlock()
 }
 
 // ActiveModelIDNamespaces returns a copy of the active provider namespace

@@ -19,9 +19,8 @@ import (
 
 func setCutoffRules(t *testing.T, rules []modelinfo.CutoffRule) {
 	t.Helper()
-	prev := modelinfo.ActiveCutoffRules()
-	modelinfo.SetCutoffRules(rules)
-	t.Cleanup(func() { modelinfo.SetCutoffRules(prev) })
+	providerprofile.PublishCatalogRules(nil, nil, rules, nil)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 }
 
 func TestResolveModelCutoffExactAndLongestPrefixWins(t *testing.T) {
@@ -29,13 +28,13 @@ func TestResolveModelCutoffExactAndLongestPrefixWins(t *testing.T) {
 		{Prefixes: []string{"kimi"}, Cutoff: "2025-04"},
 		{Prefixes: []string{"kimi-k2p7"}, Cutoff: "2025-10"},
 	})
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceFireworksAccount, "accounts/fireworks/models/KIMI-K2P7-code"); got != "2025-10" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceFireworksAccount, "accounts/fireworks/models/KIMI-K2P7-code"); got != "2025-10" {
 		t.Fatalf("cutoff = %q want longest prefix rule (case-insensitive)", got)
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kimi-k2-instruct"); got != "2025-04" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kimi-k2-instruct"); got != "2025-04" {
 		t.Fatalf("cutoff = %q want shorter prefix rule", got)
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "gpt-oss-120b"); got != "" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "gpt-oss-120b"); got != "" {
 		t.Fatalf("cutoff = %q want empty for unmatched model", got)
 	}
 }

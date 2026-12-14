@@ -17,8 +17,8 @@ import (
 
 func withThinkingRules(t *testing.T, rules []modelinfo.ThinkingRule) {
 	t.Helper()
-	modelinfo.SetThinkingRules(rules)
-	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
+	providerprofile.PublishCatalogRules(nil, rules, nil, nil)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 }
 
 func bundledThinkingRules(t *testing.T) []modelinfo.ThinkingRule {
@@ -224,7 +224,7 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 	testutil.FailErr(t, "load bundled provider config", err)
 	kinds, err := providerkind.Load()
 	testutil.FailErr(t, "load provider kinds", err)
-	modelinfo.SetModelIDNamespaces(kinds.ModelIDNamespaces())
+	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 
 	// 1. model_thinking: exact, else longest prefix, else uniform default; order-independent.
 	revThinking := slices.Clone(cfg.ModelThinking)
@@ -276,11 +276,11 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 		}
 		for _, probe := range probes {
 			want, wantOK := thinkingOracle(probe)
-			got, gotOK := modelinfo.MatchThinkingRuleIn(probe, cfg.ModelThinking)
+			got, gotOK := modelinfo.NewCatalogSnapshot(nil, cfg.ModelThinking, nil).MatchThinkingRule(probe)
 			if gotOK != wantOK || got.Style != want.Style || got.AlwaysOn != want.AlwaysOn || got.DefaultOn != want.DefaultOn {
 				t.Fatalf("thinking probe %q: got (%+v, %v), want (%+v, %v)", probe, got, gotOK, want, wantOK)
 			}
-			rev, revOK := modelinfo.MatchThinkingRuleIn(probe, revThinking)
+			rev, revOK := modelinfo.NewCatalogSnapshot(nil, revThinking, nil).MatchThinkingRule(probe)
 			if revOK != gotOK || rev.Style != got.Style || rev.AlwaysOn != got.AlwaysOn || rev.DefaultOn != got.DefaultOn {
 				t.Fatalf("thinking probe %q order-dependent", probe)
 			}
@@ -308,9 +308,9 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 					probes = append(probes, "us."+tok)
 				}
 				for _, probe := range probes {
-					providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
+					providerprofile.PublishCatalogRules(nil, cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 					got := base.ForModel(probe)
-					providerprofile.SetPromptCacheRules(revCache)
+					providerprofile.PublishCatalogRules(nil, nil, nil, revCache)
 					rev := base.ForModel(probe)
 					if got != rev {
 						t.Fatalf("prompt cache profile %q probe %q order-dependent: %+v vs %+v", profileName, probe, got, rev)
@@ -319,7 +319,7 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 			}
 		}
 	}
-	providerprofile.SetPromptCacheRules(nil)
+	providerprofile.PublishCatalogRules(nil, nil, nil, nil)
 }
 
 func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) {
@@ -329,7 +329,7 @@ func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) 
 	testutil.FailErr(t, "load provider kinds", err)
 	windows, err := modelinfo.LoadModelContextWindows()
 	testutil.FailErr(t, "load bundled context windows", err)
-	modelinfo.SetModelIDNamespaces(kinds.ModelIDNamespaces())
+	providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 	withThinkingRules(t, cfg.ModelThinking)
 	setCutoffRules(t, []modelinfo.CutoffRule{
 		{Models: []string{"gpt-5.6-sol"}, Cutoff: "2026-01"},
@@ -366,7 +366,7 @@ func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) 
 				t.Fatalf("kind %q ns %q model %q -> %q window mismatch: (%d,%v) vs (%d,%v)",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsWin, nsWinOK, bareWin, bareWinOK)
 			}
-			if bareCut, nsCut := modelinfo.ResolveModelCutoffFor(p.ModelIDNamespace, bare), modelinfo.ResolveModelCutoffFor(p.ModelIDNamespace, namespaced); bareCut != nsCut {
+			if bareCut, nsCut := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(p.ModelIDNamespace, bare), providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(p.ModelIDNamespace, namespaced); bareCut != nsCut {
 				t.Fatalf("kind %q ns %q model %q -> %q cutoff mismatch: %q vs %q",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsCut, bareCut)
 			}
@@ -381,8 +381,8 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	testutil.FailErr(t, "load bundled context windows", err)
 	withThinkingRules(t, cfg.ModelThinking)
 	setCutoffRules(t, []modelinfo.CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}})
-	providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
-	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+	providerprofile.PublishCatalogRules(nil, cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 
 	foreignIDs := []string{
 		"accounts/fireworks/models/kimi-k2p7-code",
@@ -412,7 +412,7 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 
 	// 3. Cutoff: ModelIDNamespaceNone does not strip foreign namespaces.
 	for _, id := range foreignIDs {
-		if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, id); got != "" {
+		if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, id); got != "" {
 			t.Fatalf("none namespace matched cutoff %q for foreign ID %q", got, id)
 		}
 	}
@@ -439,10 +439,10 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	}
 
 	// 5. Model-only fallback APIs still strip declared provider namespaces when no provider is known.
-	if _, ok := modelinfo.MatchThinkingRule("accounts/fireworks/models/kimi-k2p7-code"); !ok {
+	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("accounts/fireworks/models/kimi-k2p7-code"); !ok {
 		t.Fatal("model-only thinking fallback failed to strip declared fireworks namespace")
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
 		t.Fatalf("vendor_slash cutoff = %q, want 2025-09", got)
 	}
 	if n, ok := windows.Lookup("accounts/fireworks/models/kimi-k2p7-code"); !ok || n != 262144 {
@@ -479,7 +479,7 @@ func TestLocalModelRulesOverrideShippedAndSkipLegacyMatchWithDiagnostic(t *testi
 		if diags := cat.Diagnostics(); len(diags) != 0 {
 			t.Fatalf("rule %d (%s): unexpected diagnostics %+v", i, probe, diags)
 		}
-		got, ok := modelinfo.MatchThinkingRule(probe)
+		got, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule(probe)
 		if !ok || got.Style != overrideStyle {
 			t.Fatalf("rule %d (%s): local override did not win: got (%+v, %v), want style %q", i, probe, got, ok, overrideStyle)
 		}
@@ -551,16 +551,16 @@ model_prompt_cache:
 	if _, ok := cat.Get("custom-local"); !ok {
 		t.Fatal("local provider failed to load alongside legacy match rules")
 	}
-	if _, ok := modelinfo.MatchThinkingRule("legacy-model"); ok {
+	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("legacy-model"); ok {
 		t.Fatal("skipped legacy thinking rule still matched")
 	}
-	if got, ok := modelinfo.MatchThinkingRule("kept-local-model"); !ok || got.Style != string(modelinfo.ThinkStyleBooleanThink) {
+	if got, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("kept-local-model"); !ok || got.Style != string(modelinfo.ThinkStyleBooleanThink) {
 		t.Fatalf("kept local thinking rule = (%+v, %v)", got, ok)
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
 		t.Fatalf("skipped legacy cutoff rule matched: %q", got)
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
 		t.Fatalf("kept local cutoff rule = %q, want 2026-02", got)
 	}
 	if got := openaiPolicy.ForModel("legacy-cache"); got.Mode != providerprofile.PromptCacheAutomaticPrefix {
@@ -570,7 +570,7 @@ model_prompt_cache:
 		t.Fatalf("kept local prompt cache rule = %+v, want none", got)
 	}
 	// Shipped rules remain active.
-	if got, ok := modelinfo.MatchThinkingRule("claude-sonnet-4-6"); !ok || got.Style != string(modelinfo.ThinkStyleAdaptive) {
+	if got, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("claude-sonnet-4-6"); !ok || got.Style != string(modelinfo.ThinkStyleAdaptive) {
 		t.Fatalf("shipped thinking rule lost after legacy local skip: (%+v, %v)", got, ok)
 	}
 }

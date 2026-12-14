@@ -173,10 +173,6 @@ func NormalizeUsage(u *Usage) modelcall.TokenUsage {
 // Each cache breakpoint lands on the last block its marked message emits,
 // whatever the role; tool results pair with preceding tool-use ids.
 // Vision-enabled requests convert user artifacts into image blocks.
-func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
-	return projectMessagesWith(providerprofile.ActiveCatalogRules(), msgs, breakpoints, vision, sessionID, providerID, model)
-}
-
 func projectMessagesWith(rules *providerprofile.CatalogRules, msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
 	msgs = providerwire.ProjectReasoningWith(rules, msgs, providerID, model, providerkind.ModelIDNamespaceNone, providerwire.ReasoningReplayHistory)
 	pendingToolUseIDs := make(providerwire.ToolCallPairs)

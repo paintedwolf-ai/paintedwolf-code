@@ -331,25 +331,6 @@ func ClonePromptCacheRules(rules []PromptCacheRule) []PromptCacheRule {
 	return own
 }
 
-// SetPromptCacheRules installs the active model rules (local first, then shipped)
-// on the unified catalog-rules generation.
-func SetPromptCacheRules(rules []PromptCacheRule) {
-	cloned := ClonePromptCacheRules(rules)
-	catalogRulesWriteMu.Lock()
-	var modelSnap *modelinfo.CatalogSnapshot
-	if cur := activeCatalogRules.Load(); cur != nil && cur.model != nil {
-		modelSnap = cur.model
-	} else {
-		modelSnap = modelinfo.ActiveCatalogSnapshot()
-	}
-	activeCatalogRules.Store(&CatalogRules{
-		model:       modelSnap,
-		directGen:   modelinfo.DirectOverrideGeneration(),
-		promptCache: cloned,
-	})
-	catalogRulesWriteMu.Unlock()
-}
-
 // ForModel returns the policy one model gets: an exact model ID wins, else
 // the longest matching prefix for this profile refines it. Only this policy's
 // declared ModelIDNamespace is stripped.

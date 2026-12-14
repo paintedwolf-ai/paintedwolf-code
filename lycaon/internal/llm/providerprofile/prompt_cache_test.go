@@ -57,12 +57,12 @@ func TestPromptCacheRulesRefineTheProfilesTheyName(t *testing.T) {
 	none := PromptCacheNone
 	openai := PromptCachePolicy{Profile: "openai", Mode: PromptCacheAutomaticPrefix, SessionKey: true, ColdAfter: CacheDuration(10 * time.Minute)}
 	other := PromptCachePolicy{Profile: "other", Mode: PromptCacheAutomaticPrefix}
-	SetPromptCacheRules([]PromptCacheRule{
+	PublishCatalogRules(nil, nil, nil, []PromptCacheRule{
 		{Profiles: []string{"openai"}, Prefixes: []string{"gpt-5"}, ColdAfter: &thirty},
 		{Profiles: []string{"openai"}, Prefixes: []string{"GPT-5.6"}, Marker: &breakpoint, ColdAfter: &thirty},
 		{Profiles: []string{"openai"}, Models: []string{"gpt-5"}, Mode: &none},
 	})
-	t.Cleanup(func() { SetPromptCacheRules(nil) })
+	t.Cleanup(func() { PublishCatalogRules(nil, nil, nil, nil) })
 
 	if got := openai.ForModel("gpt-5.6-sol"); got.Marker != PromptCacheMarkerBreakpoint || got.ColdAfter != thirty || !got.SessionKey {
 		t.Fatalf("matched rule = %+v", got)

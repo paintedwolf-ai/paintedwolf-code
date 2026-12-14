@@ -34,8 +34,8 @@ func TestReasoningBudgetCannotExceedExplicitOutputLimit(t *testing.T) {
 }
 
 func TestResolveControlsOmitsEffortForStructuredThinkOff(t *testing.T) {
-	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"gpt-oss"}, Style: string(modelinfo.ThinkStyleEffortLevels)}})
-	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
+	providerprofile.PublishCatalogRules(nil, []modelinfo.ThinkingRule{{Prefixes: []string{"gpt-oss"}, Style: string(modelinfo.ThinkStyleEffortLevels)}}, nil, nil)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 
 	provider := openaicompat.New("fireworks", "http://localhost", "key", []modelinfo.Entry{
 		{ID: "accounts/fireworks/models/gpt-oss-20b", MaxTokens: 4096},

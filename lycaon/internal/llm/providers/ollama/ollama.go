@@ -135,12 +135,9 @@ func (p *Provider) resolveControlsWith(rules *providerprofile.CatalogRules, req 
 	return temperature, numPredict
 }
 
-// resolveThink maps the shared thinking policy onto the native control.
+// resolveThinkWith maps the shared thinking policy onto the native control
+// against one pinned catalog-rules generation.
 // Nil omits the control; false disables it; strings preserve named levels.
-func (p *Provider) resolveThink(req modelcall.CompletionRequest, model string) any {
-	return p.resolveThinkWith(providerprofile.ActiveCatalogRules(), req, model)
-}
-
 func (p *Provider) resolveThinkWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string) any {
 	if override := req.ThinkingOverride; override != nil {
 		if override.Enabled != nil {

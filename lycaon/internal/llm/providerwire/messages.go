@@ -98,11 +98,6 @@ const (
 	ReasoningReplayCurrentToolLoop
 )
 
-// ProjectReasoning selects replay state without changing durable messages.
-func ProjectReasoning(messages []api.Message, providerID, model string, ns providerkind.ModelIDNamespace, scope ReasoningReplayScope) []api.Message {
-	return ProjectReasoningWith(providerprofile.ActiveCatalogRules(), messages, providerID, model, ns, scope)
-}
-
 // ProjectReasoningWith selects replay state against one pinned catalog-rules
 // generation without changing durable messages.
 func ProjectReasoningWith(rules *providerprofile.CatalogRules, messages []api.Message, providerID, model string, ns providerkind.ModelIDNamespace, scope ReasoningReplayScope) []api.Message {

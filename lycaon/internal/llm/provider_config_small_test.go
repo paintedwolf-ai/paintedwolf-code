@@ -306,7 +306,7 @@ provider_capacity:
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); !ok {
 		t.Fatal("v1 thinking rule not active")
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
 		t.Fatalf("v1 cutoff = %q, want 2026-01", got)
 	}
 	openaiCache := providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheAutomaticPrefix}
@@ -346,10 +346,10 @@ provider_capacity:
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); !ok {
 		t.Fatal("failed reload dropped last valid thinking rule")
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
 		t.Fatalf("failed reload altered cutoff = %q, want 2026-01", got)
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-bad"); got != "" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-bad"); got != "" {
 		t.Fatalf("failed reload leaked cutoff = %q", got)
 	}
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheNone {
@@ -389,10 +389,10 @@ provider_capacity:
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); !ok {
 		t.Fatal("v3 thinking rule not active")
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "" {
 		t.Fatalf("valid replacement inherited stale v1 cutoff = %q", got)
 	}
-	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); got != "2026-03" {
+	if got := providerprofile.ActiveCatalogRules().ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); got != "2026-03" {
 		t.Fatalf("v3 cutoff = %q, want 2026-03", got)
 	}
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheAutomaticPrefix {
@@ -411,33 +411,33 @@ func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
 		}
 	})
 
-	modelinfo.PublishCatalogSnapshot(
+	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(
 		[]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
 		nil,
-	)
-	if _, ok := modelinfo.MatchThinkingRule("anthropic/ns-probe"); !ok {
+	))
+	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("anthropic/ns-probe"); !ok {
 		t.Fatal("expected vendor_slash namespace to strip before empty replacement")
 	}
 
 	// Explicit non-nil empty namespace list must NOT inherit stale namespaces or defaults.
-	modelinfo.PublishCatalogSnapshot(
+	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(
 		[]providerkind.ModelIDNamespace{},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
 		nil,
-	)
+	))
 	if got := modelinfo.ActiveModelIDNamespaces(); len(got) != 0 {
 		t.Fatalf("empty namespace declaration returned %v, want empty", got)
 	}
-	if _, ok := modelinfo.MatchThinkingRule("anthropic/ns-probe"); ok {
+	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("anthropic/ns-probe"); ok {
 		t.Fatal("empty namespace declaration still stripped vendor_slash")
 	}
-	if _, ok := modelinfo.MatchThinkingRule("ns-probe"); !ok {
+	if _, ok := modelinfo.ActiveCatalogSnapshot().MatchThinkingRule("ns-probe"); !ok {
 		t.Fatal("bare model ID failed under empty namespace declaration")
 	}
 
 	// Nil resets to declared defaults.
-	modelinfo.SetModelIDNamespaces(nil)
+	modelinfo.StoreCatalogSnapshot(modelinfo.NewCatalogSnapshot(nil, nil, nil))
 	if !slices.Equal(modelinfo.ActiveModelIDNamespaces(), modelinfo.DeclaredModelIDNamespaces()) {
 		t.Fatalf("nil reset = %v, want %v", modelinfo.ActiveModelIDNamespaces(), modelinfo.DeclaredModelIDNamespaces())
 	}

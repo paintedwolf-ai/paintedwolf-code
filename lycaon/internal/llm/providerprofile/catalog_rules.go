@@ -15,7 +15,6 @@ import (
 // request so correlated lookups never observe mixed generations.
 type CatalogRules struct {
 	model       *modelinfo.CatalogSnapshot
-	directGen   uint64
 	promptCache []PromptCacheRule
 }
 
@@ -38,7 +37,6 @@ func PublishCatalogRules(
 	catalogRulesWriteMu.Lock()
 	rules := &CatalogRules{
 		model:       modelSnap,
-		directGen:   modelinfo.DirectOverrideGeneration(),
 		promptCache: clonedCache,
 	}
 	activeCatalogRules.Store(rules)
@@ -48,24 +46,11 @@ func PublishCatalogRules(
 }
 
 // ActiveCatalogRules returns the current immutable catalog-rules generation.
-// When no ProviderCatalog has published yet, or a test replaced modelinfo rules
-// directly, it pairs the active modelinfo snapshot with any active prompt-cache
-// overrides.
 func ActiveCatalogRules() *CatalogRules {
-	cur := activeCatalogRules.Load()
-	gen := modelinfo.DirectOverrideGeneration()
-	if cur != nil && cur.directGen == gen {
+	if cur := activeCatalogRules.Load(); cur != nil {
 		return cur
 	}
-	var cache []PromptCacheRule
-	if cur != nil {
-		cache = cur.promptCache
-	}
-	return &CatalogRules{
-		model:       modelinfo.ActiveCatalogSnapshot(),
-		directGen:   gen,
-		promptCache: cache,
-	}
+	return &CatalogRules{model: modelinfo.ActiveCatalogSnapshot()}
 }
 
 func (r *CatalogRules) modelSnapshot() *modelinfo.CatalogSnapshot {

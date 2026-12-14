@@ -61,9 +61,9 @@ type CatalogEntry struct {
 	RejectionReasonsOverride bool
 	// PromptCache is the provider kind's prompt-cache policy.
 	PromptCache providerprofile.PromptCachePolicy
-	// ModelIDNamespaceSet reports whether this entry explicitly declared
+	// ModelIDNamespaceOverride reports whether this entry explicitly declared
 	// model_id_namespace (including explicit "none") instead of inheriting its kind.
-	ModelIDNamespaceSet bool
+	ModelIDNamespaceOverride bool
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
 }
@@ -432,7 +432,7 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 		}
 	}
 	if p.ModelIDNamespaceSet {
-		entry.ModelIDNamespaceSet = true
+		entry.ModelIDNamespaceOverride = true
 		entry.PromptCache.ModelIDNamespace = p.ModelIDNamespace
 	} else {
 		entry.PromptCache.ModelIDNamespace = kindSpec.ModelIDNamespace
