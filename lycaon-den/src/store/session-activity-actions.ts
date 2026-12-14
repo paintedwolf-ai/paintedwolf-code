@@ -3,7 +3,7 @@ import { observeCommandActivity, clearCommandActivities } from "../chat/tool/com
 import {
   isStaleIndexingProgress,
   mergeMonotonicIndexingProgress,
-  type RootIndexingHighWater,
+  type LeaseIndexingHighWater,
 } from "../chat/session/wait-target-activity.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
@@ -26,32 +26,36 @@ export type SessionActivityTracker = {
 
 export function createSessionActivityTracker(): SessionActivityTracker {
   const closedBySession = new Map<string, Set<string>>();
-  const rootHighWaterBySession = new Map<string, Map<string, RootIndexingHighWater>>();
+  // Monotonic high-water tracking is scoped per activity_id (one lease on one
+  // root lifetime), never by root_id alone, so root replacement or host restart
+  // starts a fresh lifetime with a fresh activity_id cleanly.
+  const leaseHighWaterBySession = new Map<string, Map<string, LeaseIndexingHighWater>>();
 
-  const rootMapFor = (sessionId: string): Map<string, RootIndexingHighWater> => {
-    let map = rootHighWaterBySession.get(sessionId);
+  const leaseMapFor = (sessionId: string): Map<string, LeaseIndexingHighWater> => {
+    let map = leaseHighWaterBySession.get(sessionId);
     if (!map) {
       map = new Map();
-      rootHighWaterBySession.set(sessionId, map);
+      leaseHighWaterBySession.set(sessionId, map);
     }
     return map;
   };
 
   const mergeIndexing = (
     sessionId: string,
+    activityId: string,
     prev: ActivityEvent | undefined,
     incoming: ActivityEvent,
   ): ActivityEvent | undefined => {
     if (!incoming.indexing) return incoming;
-    if (isStaleIndexingProgress(prev?.indexing, incoming.indexing)) return undefined;
-    const rootMap = rootMapFor(sessionId);
-    const rootId = incoming.indexing.root_id;
+    const leaseMap = leaseMapFor(sessionId);
+    const highWater = leaseMap.get(activityId);
+    if (isStaleIndexingProgress(prev?.indexing, incoming.indexing, highWater)) return undefined;
     const { merged, nextHighWater } = mergeMonotonicIndexingProgress(
       prev?.indexing,
       incoming.indexing,
-      rootMap.get(rootId),
+      highWater,
     );
-    rootMap.set(rootId, nextHighWater);
+    leaseMap.set(activityId, nextHighWater);
     return { ...incoming, indexing: merged };
   };
 
@@ -64,7 +68,7 @@ export function createSessionActivityTracker(): SessionActivityTracker {
         if (closedBySession.get(sessionId)?.has(activityId)) {
           return Object.keys(activities).length > 0 ? activities : undefined;
         }
-        const merged = mergeIndexing(sessionId, activities[activityId], event);
+        const merged = mergeIndexing(sessionId, activityId, activities[activityId], event);
         if (!merged) {
           return Object.keys(activities).length > 0 ? activities : undefined;
         }
@@ -75,31 +79,54 @@ export function createSessionActivityTracker(): SessionActivityTracker {
           closed = new Set();
           closedBySession.set(sessionId, closed);
         }
-        if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
-          closed.clear();
+        // Duplicate terminal edges are a no-op; rollover evicts only the single oldest entry.
+        if (!closed.has(activityId)) {
+          if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
+            const oldest = closed.values().next().value;
+            if (oldest !== undefined) closed.delete(oldest);
+          }
+          closed.add(activityId);
         }
-        closed.add(activityId);
+        const leaseMap = leaseHighWaterBySession.get(sessionId);
+        if (leaseMap) {
+          leaseMap.delete(activityId);
+          if (leaseMap.size === 0) leaseHighWaterBySession.delete(sessionId);
+        }
         delete activities[activityId];
       }
       return Object.keys(activities).length > 0 ? activities : undefined;
     },
     reconcileBootstrap(sessionId, existing, bootstrapActivities) {
-      if (!bootstrapActivities?.length) return undefined;
+      const closed = closedBySession.get(sessionId);
       const next: Record<string, ActivityEvent> = {};
-      for (const activity of bootstrapActivities) {
-        const id = activity.activity_id?.trim();
-        if (!id || activity.status !== "active") continue;
-        const prev = existing?.[id];
-        const merged = activity.indexing
-          ? mergeIndexing(sessionId, prev, activity) ?? prev ?? activity
-          : activity;
-        next[id] = merged;
+      if (bootstrapActivities?.length) {
+        for (const activity of bootstrapActivities) {
+          const id = activity.activity_id?.trim();
+          if (!id || activity.status !== "active") continue;
+          // Reject delayed bootstrap snapshots for leases already closed locally.
+          if (closed?.has(id)) continue;
+          const prev = existing?.[id];
+          const merged = activity.indexing
+            ? mergeIndexing(sessionId, id, prev, activity) ?? prev
+            : activity;
+          if (merged) {
+            next[id] = merged;
+          }
+        }
+      }
+      // Prune high-water entries for leases absent from the authoritative snapshot.
+      const leaseMap = leaseHighWaterBySession.get(sessionId);
+      if (leaseMap) {
+        for (const id of leaseMap.keys()) {
+          if (!(id in next)) leaseMap.delete(id);
+        }
+        if (leaseMap.size === 0) leaseHighWaterBySession.delete(sessionId);
       }
       return Object.keys(next).length > 0 ? next : undefined;
     },
     clearSession(sessionId) {
       closedBySession.delete(sessionId);
-      rootHighWaterBySession.delete(sessionId);
+      leaseHighWaterBySession.delete(sessionId);
     },
   };
 }

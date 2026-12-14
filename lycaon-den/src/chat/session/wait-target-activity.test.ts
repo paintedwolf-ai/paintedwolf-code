@@ -81,4 +81,151 @@ describe("wait-target-activity", () => {
     ])).toBe(true);
     expect(isPendingWaitPart({ tool: "wait", toolCallId: "wait-1", status: "completed", completion: null }, [waitRunning])).toBe(false);
   });
+
+  it("ranks only active foreground dependencies and excludes secondary utility waits", () => {
+    const fgPrep: ActivityEvent = {
+      activity_id: "fg-prep",
+      session_id: "s1",
+      kind: "preparing_context",
+      status: "active",
+      started_at: "2026-12-14T22:00:00Z",
+      turn_id: "turn-1",
+      attempt_id: "attempt-1",
+      call_id: "call-coord",
+      role: "coordinator",
+      local_phase: "policy_binding",
+    };
+    const titleUtilityWait: ActivityEvent = {
+      activity_id: "util-cred",
+      session_id: "s1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-14T22:00:05Z",
+      call_id: "call-title",
+      role: "utility",
+      local_phase: "credential_wait",
+      indexing: {
+        root_id: "r1",
+        root_label: "web_app",
+        directories_visited: 50,
+        credential_files_read: 2,
+        step_reason: "cold_admit",
+        step_sequence: 1,
+        cumulative_directories_visited: 50,
+        cumulative_credential_files_read: 2,
+      },
+    };
+    const warmSeedWait: ActivityEvent = {
+      ...titleUtilityWait,
+      activity_id: "bg-cred",
+      role: "background",
+    };
+
+    // Secondary utility and warm-seed waits must never mask the active foreground coordinator phase.
+    expect(resolveBlockingHostPhaseLabel([fgPrep, titleUtilityWait, warmSeedWait], "s1"))
+      .toBe("Loading policy rules");
+    expect(resolveThinkingActivityLabel({ sessionId: "s1", messages: [], activities: [fgPrep, titleUtilityWait, warmSeedWait] }))
+      .toBe("Loading policy rules...");
+    expect(hasImmediateWaitTransition("s1", [titleUtilityWait, warmSeedWait])).toBe(false);
+
+    // When the coordinator independently joins credential indexing, the foreground child wins.
+    const fgCred: ActivityEvent = {
+      activity_id: "fg-cred",
+      session_id: "s1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-14T22:00:06Z",
+      turn_id: "turn-1",
+      attempt_id: "attempt-1",
+      call_id: "call-coord",
+      role: "coordinator",
+      local_phase: "credential_wait",
+      indexing: {
+        root_id: "r1",
+        root_label: "web_app",
+        directories_visited: 12,
+        credential_files_read: 1,
+        step_reason: "coverage_repair",
+        step_sequence: 3,
+        cumulative_directories_visited: 120,
+        cumulative_credential_files_read: 4,
+      },
+    };
+    expect(resolveBlockingHostPhaseLabel([fgPrep, titleUtilityWait, fgCred], "s1"))
+      .toBe("Repairing credential coverage in web_app · 120 folders · 4 files");
+    expect(resolveThinkingActivityLabel({ sessionId: "s1", messages: [], activities: [fgPrep, titleUtilityWait, fgCred] }))
+      .toBe("Repairing credential coverage in web_app · 120 folders · 4 files...");
+  });
+
+  it("handles two simultaneous roots, stalled local phases, same-phase recovery, and legacy payloads", () => {
+    const rootA: ActivityEvent = {
+      activity_id: "fg-cred-a",
+      session_id: "s1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-14T22:00:01Z",
+      attempt_id: "attempt-2",
+      role: "coordinator",
+      indexing: {
+        root_id: "r1",
+        root_label: "alpha",
+        directories_visited: 10,
+        credential_files_read: 1,
+        step_sequence: 2,
+        cumulative_directories_visited: 40,
+        cumulative_credential_files_read: 2,
+      },
+    };
+    const rootB: ActivityEvent = {
+      activity_id: "fg-cred-b",
+      session_id: "s1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-14T22:00:02Z",
+      attempt_id: "attempt-2",
+      role: "coordinator",
+      indexing: {
+        root_id: "r2",
+        root_label: "beta",
+        directories_visited: 5,
+        credential_files_read: 0,
+        step_sequence: 1,
+        cumulative_directories_visited: 5,
+        cumulative_credential_files_read: 0,
+      },
+    };
+    expect(resolveBlockingHostPhaseLabel([rootA, rootB], "s1"))
+      .toBe("Checking credential files in alpha (+1 more) · 40 folders · 2 files");
+
+    // Stalled local preparation child -> recovery clears stalled -> outbound_gate stays separate from provider transport.
+    const stalledPolicy: ActivityEvent = {
+      activity_id: "fg-prep-2",
+      session_id: "s1",
+      kind: "preparing_context",
+      status: "active",
+      started_at: "2026-12-14T22:00:00Z",
+      attempt_id: "attempt-2",
+      role: "coordinator",
+      local_phase: "policy_binding",
+      stalled: true,
+    };
+    expect(resolveBlockingHostPhaseLabel([stalledPolicy], "s1")).toBe("Loading policy rules · stalled");
+    expect(resolveBlockingHostPhaseLabel([{ ...stalledPolicy, stalled: false }], "s1")).toBe("Loading policy rules");
+    expect(resolveBlockingHostPhaseLabel([{ ...stalledPolicy, local_phase: "outbound_gate", stalled: false }], "s1"))
+      .toBe("Preparing model request");
+
+    // Legacy unattributed payload works as session-level information and yields to foreground child.
+    const legacyIndexing: ActivityEvent = {
+      activity_id: "legacy-cred",
+      session_id: "s1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-14T22:00:09Z",
+      indexing: { root_id: "r-old", root_label: "legacy_app", directories_visited: 7, credential_files_read: 1 },
+    };
+    expect(resolveBlockingHostPhaseLabel([legacyIndexing], "s1"))
+      .toBe("Checking credential files in legacy_app · 7 folders · 1 file");
+    expect(resolveBlockingHostPhaseLabel([stalledPolicy, legacyIndexing], "s1"))
+      .toBe("Loading policy rules · stalled");
+  });
 });

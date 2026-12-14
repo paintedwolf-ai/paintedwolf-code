@@ -104,7 +104,7 @@ type Publisher struct {
 	closed            atomic.Bool
 	activitiesMu      sync.Mutex
 	activities        map[string]map[string]api.ActivityEvent
-	closedActivities  map[string]map[string]struct{}
+	closedActivities  map[string]*closedActivityRing
 
 	messagePatchesMu sync.Mutex
 	messagePatches   *messagePatchCoalescer

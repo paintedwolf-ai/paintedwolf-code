@@ -135,6 +135,7 @@ func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID 
 	ctx = WithCallIdentity(ctx, id)
 	ctx = context.WithValue(ctx, prepMonitorKey{}, nil)
 	ctx = context.WithValue(ctx, prepStallObserverKey{}, nil)
+	ctx = context.WithValue(ctx, prepStateObserverKey{}, nil)
 	return ctx, id
 }
 
