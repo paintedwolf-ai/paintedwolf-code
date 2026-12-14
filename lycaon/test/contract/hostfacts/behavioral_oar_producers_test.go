@@ -323,8 +323,8 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 		gc := oar.NewGuardContext()
 		gc.Content.PromptInjectionScore = 0.88
 		gc.Content.JailbreakScore = 0.12
-		gc.Content.PIIEntities = []map[string]any{{"kind": "email"}}
-		gc.Content.SecretMatches = []map[string]any{}
+		gc.Content.PIIEntities = []any{map[string]any{"kind": "email"}}
+		gc.Content.SecretMatches = []any{}
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorContentInput, gc)
 		contractcheck.FailErr(t, "evaluate detector siblings", err)
 		if res.Decision == nil || res.Decision.Rule != rule.Qualified() {
@@ -335,8 +335,8 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 		gcSwap := oar.NewGuardContext()
 		gcSwap.Content.PromptInjectionScore = 0.12
 		gcSwap.Content.JailbreakScore = 0.88
-		gcSwap.Content.PIIEntities = []map[string]any{{"kind": "email"}}
-		gcSwap.Content.SecretMatches = []map[string]any{}
+		gcSwap.Content.PIIEntities = []any{map[string]any{"kind": "email"}}
+		gcSwap.Content.SecretMatches = []any{}
 		resSwap, err := pipe.EvaluateBlock(t.Context(), oar.AnchorContentInput, gcSwap)
 		contractcheck.FailErr(t, "evaluate swapped detector scores", err)
 		if resSwap.Decision != nil {
