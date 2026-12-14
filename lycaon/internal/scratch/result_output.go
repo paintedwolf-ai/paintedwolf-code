@@ -72,7 +72,11 @@ func RemoveReachOutput(outputDir, hostID string) error {
 	err := fseffect.Remove(fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: outputDir, Rel: rel},
 		BeforeCommit: func(target fseffect.Target) error {
-			if target.IsDir {
+			info, statErr := target.Lstat()
+			if statErr != nil {
+				return statErr
+			}
+			if !info.Mode().IsRegular() {
 				return fseffect.ErrInvalidPath
 			}
 			return nil
