@@ -209,11 +209,11 @@ type splitSourceGenStep struct {
 func compactPersistAndReopenView(
 	t *testing.T,
 	dbPath string,
-	st *store.SQLStore,
+	st *store.Repositories,
 	sqlDB interface{ Close() error },
 	cfg compaction.CompactionConfig,
 	step splitSourceGenStep,
-) (*store.SQLStore, interface{ Close() error }, store.CompactionView) {
+) (*store.Repositories, interface{ Close() error }, store.CompactionView) {
 	t.Helper()
 	model := &scriptedSummaryModel{replies: step.replies}
 	out, report, err := compaction.NewSimpleCompactor(cfg, model).Compact(t.Context(), compaction.SessionInfo{
@@ -325,10 +325,11 @@ func TestSummaryOversizedSplitSourceDowngradesAcrossSQLiteReopen(t *testing.T) {
 	gen3Input := append(append([]api.Message(nil), view2.Messages...), rows3[len(rows2):]...)
 	p5 := []string{"p5-01", "p5-02", "p5-03", "p5-04", "p5-05", "p5-06", "p5-07", "p5-08"}
 	p6 := []string{"p6-01", "p6-02", "p6-03", "p6-04", "p6-05", "p6-06", "p6-07", "p6-08"}
-	_, _, view3 := compactPersistAndReopenView(t, dbPath, st3, sqlDB3, cfg, splitSourceGenStep{
+	_, sqlDB4, view3 := compactPersistAndReopenView(t, dbPath, st3, sqlDB3, cfg, splitSourceGenStep{
 		sessID: sess.ID, input: gen3Input, lastRow: rows3[len(rows3)-1], prior: view2.Continuation, latestReqID: "g3-tail", generation: 3,
 		replies: []string{testSummaryJSON(t, p5), testSummaryJSON(t, p6)},
 	})
+	defer func() { _ = sqlDB4.Close() }()
 	if view3.Generation != 3 || view3.Continuation.NextSummaryPageID != 7 {
 		t.Fatalf("gen3 view after reopen = %+v", view3)
 	}
