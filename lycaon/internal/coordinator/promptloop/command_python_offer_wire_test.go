@@ -161,12 +161,31 @@ func findAndVerifyCommandAndVerifyWireTools(t *testing.T, provider string, list 
 	return *cmd, verifyTool != nil
 }
 
-func loadProfileSurfaceMetas(t *testing.T, eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, profileID string) []tools.ToolMeta {
+func loadProfileSurfaceMetas(t *testing.T, profiles []sandbox.ToolProfile, schemas *toolschema.Config, profileID string) []tools.ToolMeta {
 	t.Helper()
-	declared, err := prompts.DeclaredReader(eff, profileID)
-	testutil.FailErr(t, "DeclaredReader("+profileID+")", err)
+	var matched *sandbox.ToolProfile
+	for i := range profiles {
+		if profiles[i].ID == profileID {
+			matched = &profiles[i]
+			break
+		}
+	}
+	if matched == nil {
+		t.Fatalf("production tool profile %q not found", profileID)
+	}
+	if matched.ToolAllowed("python") {
+		t.Fatalf("production surface %q must not offer standalone python tool", profileID)
+	}
+	names := make([]string, 0, len(schemas.Tools))
+	for name := range schemas.Tools {
+		if !matched.ToolAllowed(name) {
+			continue
+		}
+		names = append(names, name)
+	}
+	slices.Sort(names)
 	var out []tools.ToolMeta
-	for _, name := range declared.Offered() {
+	for _, name := range names {
 		if name == "python" {
 			t.Fatalf("production surface %q must not offer standalone python tool", profileID)
 		}
@@ -195,7 +214,7 @@ func newCommandPythonOfferWireHarness(
 	scope commandPythonOfferWireScope,
 ) *commandPythonOfferWireHarness {
 	t.Helper()
-	fullSurfaceMetas := loadProfileSurfaceMetas(t, eff, schemas, scope.profileID)
+	fullSurfaceMetas := loadProfileSurfaceMetas(t, profiles, schemas, scope.profileID)
 	h := &commandPythonOfferWireHarness{
 		t:                t,
 		scope:            scope,
