@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -178,7 +179,7 @@ func TestCompactionInputDropsSourceContextWithRows(t *testing.T) {
 	if len(wantPaths) == 0 {
 		t.Fatal("fixture retained no mentioned source paths")
 	}
-	got := sourceref.ForResponse(page.Messages, "a.go")
+	got := sourceref.ForResponseWithAreas(page.Messages, "a.go", projectroot.SessionAreas{}, nil)
 	if got == nil || len(got.Locations) != len(wantPaths) {
 		t.Fatalf("retained locations = %+v, want exact count %d", got, len(wantPaths))
 	}
