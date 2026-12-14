@@ -139,11 +139,15 @@ def retain(candidates: Path, destination: Path, source_commit: str, version: str
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def add_candidate_arguments(parser):
     parser.add_argument("--directory", type=Path, required=True)
     for name in ["platform", "architecture", "version", "source-commit"]:
         parser.add_argument("--" + name, required=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_candidate_arguments(parser)
     args = parser.parse_args()
     result = inventory(args.directory, args.platform, args.architecture, args.version, args.source_commit)
     with (args.directory / "candidate-packages.json").open("x") as output:
