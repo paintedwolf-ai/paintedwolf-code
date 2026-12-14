@@ -1,0 +1,131 @@
+# Discovery copy for the fixed Portable Python image's distributions. This
+# file defines it; internal/pythoncatalog embeds and validates it at load.
+# summaries: task phrase per normalized distribution name.
+# guidance: help printed when a query names the distribution or its import;
+#   managed_request_guidance follows it when managed secret references apply.
+# import_aliases: wrong or legacy import spellings and the import that ships.
+# substitutes: names outside the image and what to use instead. available_imports
+#   lists shipped import names and available_stdlib standard-library modules;
+#   absence is not_installed or omitted. A requested name the manifest ships is
+#   never reported as a substitute.
+summaries:
+  "pyyaml": "read and write YAML configs"
+  "openpyxl": "read, edit and chart Excel workbooks (.xlsx)"
+  "pytest": "run Python tests"
+  "tomlkit": "edit TOML files preserving formatting"
+  "ruamel-yaml": "round-trip YAML preserving comments and anchors"
+  "packaging": "parse PEP 440 versions, specifiers and markers"
+  "jsonschema": "validate JSON against Draft 2020-12 schemas"
+  "asttokens": "map Python AST nodes to source token ranges"
+  "jinja2": "render Jinja2 templates"
+  "beautifulsoup4": "parse HTML and query with CSS selectors"
+  "markdown-it-py": "parse CommonMark Markdown with token line maps"
+  "requests": "send synchronous HTTP requests through the host under the native curl rules"
+  "pypdf": "extract text, inspect metadata, merge PDFs and verify written PDFs"
+  "json5": "parse JSON5 configs with comments and trailing commas"
+  "tzdata": "convert timezones using named IANA zones (zoneinfo)"
+  "python-dateutil": "calculate calendar recurrences and reporting periods"
+  "sympy": "solve and verify exact symbolic math"
+  "pillow": "inspect, resize and convert PNG/JPEG images"
+  "lxml": "query XML with XPath and namespaces"
+  "python-docx": "read or write a Word document (.docx)"
+  "python-pptx": "read and write a slide deck (.pptx)"
+  "fpdf2": "lay out simple PDF reports with Unicode text"
+  "reportlab": "author coordinate PDFs (Canvas) and flowing multi-page reports (Platypus) with Unicode fonts"
+  "pygments": "tokenize source code across languages"
+  "charset-normalizer": "detect legacy text encoding candidates"
+  "pathspec": "match repository paths using gitignore rules (GitIgnoreSpec)"
+  "networkx": "analyze graphs, dependency cycles and reverse dependents"
+  "unidiff": "parse unified diffs with old/new hunk line coordinates"
+  "croniter": "compute next scheduled instants from cron expressions"
+  "pyjwt": "encode and verify JWT tokens offline (explicit HS256 algorithm)"
+  "python-dotenv": "parse .env files and streams including multiline values"
+  "ftfy": "repair mojibake and broken Unicode text"
+  "sqlparse": "split and format SQL statements without a database server"
+  "xmltodict": "convert XML documents to and from Python dicts"
+  "jmespath": "query and project nested JSON structures"
+  "toml": "parse and dump TOML (compatibility import)"
+  "tomli": "parse TOML (stdlib tomllib compatibility import)"
+  "pytest-mock": "mock and spy calls in pytest via mocker fixture"
+  "freezegun": "freeze and restore datetime inside tests"
+  "faker": "generate repeatable seeded synthetic test data"
+  "markdown": "render Markdown to HTML"
+  "markdownify": "convert HTML fragments to Markdown"
+  "html5lib": "parse malformed HTML5 (and BeautifulSoup html5lib builder)"
+  "xlrd": "read legacy binary Excel (.xls) spreadsheets"
+  "filetype": "identify file formats by magic bytes regardless of extension"
+  "pytz": "legacy Olson timezone compatibility (prefer stdlib zoneinfo)"
+  "icalendar": "parse and write ICS calendar files with TZID and recurrence"
+  "tabulate": "format tables as Markdown, grid or plain text"
+  "pygal": "generate standalone offline SVG charts"
+  "tqdm": "wrap iterables with progress helper (use disable=True noninteractively)"
+  "colorama": "format ANSI terminal colors"
+  "termcolor": "format colored text strings"
+  "rich": "render rich tables and formatted output to StringIO"
+  "click": "define and test CLI commands with CliRunner"
+  "univers": "compare versions and test npm, Maven and RubyGems native dependency ranges"
+  "jproperties": "read Java .properties files with escapes, continuations and encoding control"
+  "license-expression": "parse and validate compound SPDX license expressions (AND/OR/WITH)"
+  "graphql-core": "parse and validate GraphQL operations against a local schema"
+  "tinycss2": "parse CSS stylesheets, at-rules and custom properties"
+  "regex": "Unicode text boundaries (\\X graphemes), script properties, overlapping matches and timeouts"
+  "python-hcl2": "read Terraform blocks and HCL2 configurations as structured data"
+  "jc": "parse saved diagnostic command output (ss, netstat, dig, clf) with explicit parser names"
+  "dpkt": "reconstruct offline network timelines from saved pcap and pcapng captures"
+  "dnspython": "decode saved DNS wire messages and zone text offline (allow_include=False)"
+  "asn1crypto": "inspect PEM/DER X.509 certificate metadata, SANs and SPKI fingerprints offline"
+  "drain3": "compare before/after unstructured log templates in memory (persistence_handler=None)"
+  "parse": "extract typed fields from repeated text log layouts and count unmatched lines"
+  "pyelftools": "inspect saved ELF headers, architecture, DT_NEEDED and build ID cross-platform"
+  "numpy": "vectorized numerical arrays, linear algebra (lapack_lite) and FFT"
+  "pandas": "typed CSV/tabular DataFrame joins, group-by aggregations and time-series analysis"
+guidance:
+  "requests":
+    text: "With stream=True, response bytes arrive decoded as the server sends them. timeout= bounds each wait for more bytes. The whole response can take longer. Read a generator or file into bytes before sending it as an upload body.\n"
+    managed_request_guidance: "The environment holds the reference. Pass it to requests:\n```python\nimport os, requests\nrequests.get(url, auth=(\"admin\", os.environ[\"NAME\"]))\n```\nReferences resolve in header values, auth=, JSON string values, form values and text bodies with a text/* content type. Use requests.post(url, data=ref, headers={\"Content-Type\":\"text/plain\"}). References in the URL, Host header, params=, files= and raw bytes refuse the request. Printing or writing a reference reports its location and preserves the reference.\n"
+import_aliases:
+  "pyyaml": "yaml"
+  "beautifulsoup4": "bs4"
+  "beautifulsoup": "bs4"
+  "markdown-it-py": "markdown_it"
+  "markdown_it_py": "markdown_it"
+  "pypdf2": "pypdf"
+  "ruamel_yaml": "ruamel.yaml"
+  "python_dateutil": "dateutil"
+  "python_docx": "docx"
+  "python_pptx": "pptx"
+  "etree": "lxml.etree"
+  "pyjwt": "jwt"
+  "python_dotenv": "dotenv"
+  "license-expression": "license_expression"
+  "graphql-core": "graphql"
+  "python_hcl2": "hcl2"
+substitutes:
+  - requested: ["scipy", "polars", "matplotlib"]
+    absence: not_installed
+    available_imports: ["numpy", "pandas", "openpyxl", "pygal"]
+    suggestion: "For portable numerical and tabular analysis, use installed `numpy` and `pandas` (or stdlib sqlite3, csv, statistics; sympy for exact symbolic math), `openpyxl` for workbook charts, or `pygal` for standalone SVG charts; for a project's own dependencies, use the declared project runner."
+  - requested: ["httpx", "aiohttp"]
+    absence: not_installed
+    available_imports: ["requests"]
+    suggestion: "Use the host-mediated requests client for authorized synchronous HTTP requests."
+    managed_request_suggestion: " This client resolves managed secret references for approved recipients."
+  - requested: ["orjson", "ujson"]
+    absence: not_installed
+    available_stdlib: ["json"]
+    suggestion: "Use stdlib `json` (or `json5` for JSON5 with comments/trailing commas)."
+  - requested: ["rapidfuzz", "thefuzz", "fuzzywuzzy", "levenshtein"]
+    absence: not_installed
+    available_stdlib: ["difflib"]
+    suggestion: "For basic sequence similarity, use stdlib `difflib` (note: SequenceMatcher semantics and scoring differ from Levenshtein/edit-distance libraries)."
+  - requested: ["scapy"]
+    absence: not_installed
+    available_imports: ["dpkt"]
+    suggestion: "For offline pcap/pcapng capture reading, use `dpkt` (Scapy is not included in the fixed Portable Python image)."
+  - requested: ["yamllint"]
+    absence: omitted
+    available_imports: ["ruamel.yaml"]
+    suggestion: "For duplicate YAML key checks with line numbers, use strict `ruamel.yaml` (`allow_duplicate_keys = False` and `exc.problem_mark.line + 1`); for full yamllint rules, use the declared project runner."
+  - requested: ["eth_hash", "eth-hash", "pysha3", "keccak", "pycryptodome"]
+    absence: not_installed
+    suggestion: "Ethereum Keccak-256 is outside the fixed image (do not substitute FIPS SHA3-256 for Ethereum Keccak); run in the declared project runner."

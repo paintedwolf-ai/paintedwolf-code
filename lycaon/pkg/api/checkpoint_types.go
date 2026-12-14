@@ -58,6 +58,37 @@ const (
 	ApprovalPathAccessWrite ApprovalPathAccess = "write"
 )
 
+// ApprovalTargetKind is what one reviewed target of an approval subject is.
+type ApprovalTargetKind string
+
+const (
+	ApprovalTargetKindAction            ApprovalTargetKind = "action"
+	ApprovalTargetKindActionSet         ApprovalTargetKind = "action_set"
+	ApprovalTargetKindTool              ApprovalTargetKind = "tool"
+	ApprovalTargetKindHostResource      ApprovalTargetKind = "host_resource"
+	ApprovalTargetKindPackage           ApprovalTargetKind = "package"
+	ApprovalTargetKindSocket            ApprovalTargetKind = "socket"
+	ApprovalTargetKindDestination       ApprovalTargetKind = "destination"
+	ApprovalTargetKindDirectIP          ApprovalTargetKind = "direct_ip"
+	ApprovalTargetKindSecret            ApprovalTargetKind = "secret"
+	ApprovalTargetKindSecretRecipient   ApprovalTargetKind = "secret_recipient"
+	ApprovalTargetKindProcessInventory  ApprovalTargetKind = "process_inventory"
+	ApprovalTargetKindProcess           ApprovalTargetKind = "process"
+	ApprovalTargetKindProcessControl    ApprovalTargetKind = "process_control"
+	ApprovalTargetKindCredentialStore   ApprovalTargetKind = "credential_store"
+	ApprovalTargetKindHostExecution     ApprovalTargetKind = "host_execution"
+	ApprovalTargetKindLocalPort         ApprovalTargetKind = "local_port"
+	ApprovalTargetKindLocalListen       ApprovalTargetKind = "local_listen"
+	ApprovalTargetKindLoopbackConnect   ApprovalTargetKind = "loopback_connect"
+	ApprovalTargetKindPath              ApprovalTargetKind = "path"
+	ApprovalTargetKindReadPath          ApprovalTargetKind = "read_path"
+	ApprovalTargetKindWriteRoot         ApprovalTargetKind = "write_root"
+	ApprovalTargetKindCredentialFile    ApprovalTargetKind = "credential_file"
+	ApprovalTargetKindKeyMaterial       ApprovalTargetKind = "key_material"
+	ApprovalTargetKindControlPlaneRead  ApprovalTargetKind = "control_plane_read"
+	ApprovalTargetKindControlPlaneWrite ApprovalTargetKind = "control_plane_write"
+)
+
 type ApprovalSecretOriginKind string
 
 const (

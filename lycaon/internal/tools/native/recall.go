@@ -110,7 +110,7 @@ func recallReject(err error) error {
 			Data: map[string]any{
 				"field": parseErr.Field, "recall_allowed_fields": search.DSLFieldAllowlist(),
 				"offset": parseErr.Offset, "reason": parseErr.Message,
-				"recall_query_time_invalid": parseErr.Field == "after" || parseErr.Field == "before",
+				"recall_query_time_invalid": parseErr.TimeBound,
 			},
 		}
 	}

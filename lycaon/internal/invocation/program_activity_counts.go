@@ -19,7 +19,7 @@ func (c *activityCounts) recoverUtilityExits() {
 
 // Repetitions are classified in SQL without decoding execution bodies.
 func readActivityCounts(ctx context.Context, tx *sql.Tx, program string) (groups []activityGroup, err error) {
-	rows, err := tx.QueryContext(ctx, activityCountsSQL, program)
+	rows, err := tx.QueryContext(ctx, activityCountsSQL, program, backgroundOperation)
 	if err != nil {
 		return nil, err
 	}
