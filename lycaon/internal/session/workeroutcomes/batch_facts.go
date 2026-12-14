@@ -17,14 +17,6 @@ func BatchReadyForSynthesis(state surface.ImplementSessionState, history []api.M
 	return snapshot.AllTerminal()
 }
 
-// SynthesisBlockedOnlyByOpenProgress isolates the open-progress gate.
-func SynthesisBlockedOnlyByOpenProgress(state surface.ImplementSessionState, history []api.Message, snapshot progress.Snapshot, verifyRequired, verifyOK bool) bool {
-	if !batchReadyIgnoringProgress(state, history, verifyRequired, verifyOK) {
-		return false
-	}
-	return !snapshot.AllTerminal() && !snapshot.Missing()
-}
-
 // batchReadyIgnoringProgress checks every gate except progress completion.
 func batchReadyIgnoringProgress(state surface.ImplementSessionState, history []api.Message, verifyRequired, verifyOK bool) bool {
 	since := api.UserIntentBoundary(history)
