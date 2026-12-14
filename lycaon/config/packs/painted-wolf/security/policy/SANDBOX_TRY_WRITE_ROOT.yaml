@@ -8,9 +8,9 @@ selector:
   tools:
     - command
     - verify
-requires_facts: [paintedwolf.can_recall, paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_write_root, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.ordinary_write_paths, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths]
+requires_facts: [paintedwolf.can_recall, paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_write_root, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.ordinary_write_paths, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.tool_recall_view]
 when: >-
-  paintedwolf.confine_applied && size(paintedwolf.ordinary_write_grants) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
+  (tool != "recall" || paintedwolf.tool_recall_view == "job.output") && (paintedwolf.confine_applied && size(paintedwolf.ordinary_write_grants) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running))
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox

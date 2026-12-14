@@ -450,28 +450,83 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, tool        string
+		args              map[string]any
+		recallViews       map[string]bool
 		external, running bool
 		refusals          []confine.SandboxRefusal
 	}{
-		{"shell still open", "recall", true, true, []confine.SandboxRefusal{buildRefusal}},
-		{"write refusal", "terminal_open", true, true, []confine.SandboxRefusal{cacheRefusal}},
-		{"terminal closed", "terminal_close", true, false, []confine.SandboxRefusal{buildRefusal}},
-		{"external execution unavailable", "terminal_snapshot", false, true, []confine.SandboxRefusal{buildRefusal}},
-		{"text alone", "terminal_send", true, true, nil},
+		{
+			name:        "shell still open",
+			tool:        "recall",
+			args:        map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "held"}}},
+			recallViews: map[string]bool{"terminal.output": true},
+			external:    true,
+			running:     true,
+			refusals:    []confine.SandboxRefusal{buildRefusal},
+		},
+		{"write refusal", "terminal_open", map[string]any{"id": "held"}, nil, true, true, []confine.SandboxRefusal{cacheRefusal}},
+		{"terminal closed", "terminal_close", map[string]any{"id": "held"}, nil, true, false, []confine.SandboxRefusal{buildRefusal}},
+		{"external execution unavailable", "terminal_snapshot", map[string]any{"id": "held"}, nil, false, true, []confine.SandboxRefusal{buildRefusal}},
+		{"text alone", "terminal_send", map[string]any{"id": "held"}, nil, true, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reach := toolreach.Offered([]string{tc.tool, "command"}).WithProgramTable(toolreach.NewProgramTable(
 				map[string]bool{"external": tc.external}, map[string]map[string]bool{"external": {"dispatch": tc.external}},
 			))
+			if len(tc.recallViews) > 0 {
+				reach = reach.WithRecallViews(tc.recallViews)
+			}
 			ctx := toolreach.WithRequest(t.Context(), reach)
 			observed := len(tc.refusals) > 0
 			obs := confine.Observation{Applied: true, Running: tc.running, Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
-			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
+			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, tc.args, output, 1, guidance.ToolResultFacts{Confine: obs})
 			if facts.HasCode(isolation.CodeTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})
+	}
+}
+
+func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	writeRefusal := confine.SandboxRefusal{
+		Operation: "file-write-create", Target: "/project/out/file.txt", Grant: "/project/out",
+		Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot,
+	}
+	obs := confine.Observation{
+		Applied: true, Running: true, FailedStages: []string{"build"},
+		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{writeRefusal}},
+	}
+	reach := toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
+		WithRecallViews(map[string]bool{"job.output": true, "terminal.output": true}).
+		WithProgramTable(toolreach.NewProgramTable(map[string]bool{"external": true}, map[string]map[string]bool{"external": {"dispatch": true}}))
+	ctx := toolreach.WithRequest(t.Context(), reach)
+
+	// 1. Authorized recall(terminal.output) fires terminal refusal ONLY, never command-job write-root advice.
+	termArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "term-1"}}}
+	_, termFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-term"}, "recall", termArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !termFacts.HasCode(isolation.CodeTerminalOperationRefused) || termFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+		t.Fatalf("terminal.output routing leaked cross-domain policy: %+v", termFacts)
+	}
+
+	// 2. Authorized recall(job.output) fires command-job write-root refusal ONLY, never terminal operation advice.
+	jobArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
+	_, jobFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-job"}, "recall", jobArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !jobFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || jobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
+		t.Fatalf("job.output routing leaked cross-domain policy: %+v", jobFacts)
+	}
+
+	// 3. Unrelated recall (query, held.call, flat legacy args) fires neither terminal nor command refusal policies.
+	for label, args := range map[string]map[string]any{
+		"query":     {"query": "something"},
+		"held.call": {"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h-1"}}},
+		"flat_id":   {"id": "term-1"},
+	} {
+		_, unrelatedFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-" + label}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+		if unrelatedFacts.HasCode(isolation.CodeTerminalOperationRefused) || unrelatedFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+			t.Fatalf("unrelated recall (%s) triggered sandbox refusal policy: %+v", label, unrelatedFacts)
+		}
 	}
 }

@@ -21,6 +21,14 @@ func (m *Service) Block(ctx context.Context, anchor string, sess *api.Session, t
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
+	if tool == "recall" {
+		if view := recallViewFromToolArgs(args); view != "" {
+			if gc.ObservationData == nil {
+				gc.ObservationData = map[string]any{}
+			}
+			gc.ObservationData["tool_recall_view"] = view
+		}
+	}
 	if m.MCP != nil {
 		oar.ObserveMCPStructuralPre(gc, tool, m.MCP)
 	}
@@ -209,6 +217,14 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
+	if tool == "recall" {
+		if view := recallViewFromToolArgs(args); view != "" {
+			if gc.ObservationData == nil {
+				gc.ObservationData = map[string]any{}
+			}
+			gc.ObservationData["tool_recall_view"] = view
+		}
+	}
 	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
 	if strings.HasPrefix(tool, "mcp_") && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
@@ -269,6 +285,14 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
+	if tool == "recall" {
+		if view := recallViewFromToolArgs(args); view != "" {
+			if gc.ObservationData == nil {
+				gc.ObservationData = map[string]any{}
+			}
+			gc.ObservationData["tool_recall_view"] = view
+		}
+	}
 	gc.SetContentObservation(observation)
 	res, err := m.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
@@ -278,4 +302,21 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 		return nil, false, nil
 	}
 	return m.feedback.RenderResult(ctx, anchor, res)
+}
+
+func recallViewFromToolArgs(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	var rec map[string]any
+	switch v := args["record"].(type) {
+	case map[string]any:
+		rec = v
+	case interface{ RawJSONObject() (map[string]any, int) }:
+		rec, _ = v.RawJSONObject()
+	default:
+		return ""
+	}
+	view, _ := rec["view"].(string)
+	return strings.TrimSpace(view)
 }

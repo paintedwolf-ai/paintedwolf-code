@@ -4,9 +4,9 @@ kind: policy
 on: tool.post_invoke
 selector:
   tools: [terminal_open, terminal_send, recall, terminal_snapshot, terminal_close]
-requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.unsandboxed_refusals]
+requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.tool_recall_view, paintedwolf.unsandboxed_refusals]
 when: >-
-  paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0)
+  (tool != "recall" || paintedwolf.tool_recall_view == "terminal.output") && (paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0))
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
