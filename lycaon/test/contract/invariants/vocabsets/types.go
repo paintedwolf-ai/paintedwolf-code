@@ -5,6 +5,7 @@ package vocabsets
 import (
 	"path"
 	"strings"
+	"unicode"
 )
 
 // LiteralSet is one literal collection of two or more distinct string members
@@ -49,6 +50,23 @@ func isTestScriptPath(rel string) bool {
 	}
 	base := path.Base(rel)
 	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py"
+}
+
+// isOperatorTokenSet reports whether every member consists purely of
+// punctuation or symbol characters (no letters or digits), such as lexical
+// comparison operators or bracket/comment delimiter tables.
+func isOperatorTokenSet(members []string) bool {
+	if len(members) == 0 {
+		return false
+	}
+	for _, m := range members {
+		for _, r := range m {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // isTestDenPath reports whether a repo-relative Den path is a test or fixture file.

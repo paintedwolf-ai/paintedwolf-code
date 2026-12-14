@@ -120,7 +120,7 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	}
 	byMembers := map[string]map[string]site{} // joined -> file -> earliest site
 	for _, s := range sets {
-		if len(s.Members) < 3 {
+		if len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
 			continue
 		}
 		// Skip sets inside a vocabulary's own authoritative source/loader.
