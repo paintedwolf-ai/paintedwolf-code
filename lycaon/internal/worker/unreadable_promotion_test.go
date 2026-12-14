@@ -47,8 +47,7 @@ func TestEntryLeftOutOfTheBranchIsNotAWorkerDeletion(t *testing.T) {
 	q := qServices.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
 	q.Branches.SetWorkerWorkspaceManager(mgr)
-	id, err := q.Enqueue(ctx, api.WorkerTask{AgentType: "implementer",
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
+	id, err := q.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "edit", Brief: "edit",
 	})

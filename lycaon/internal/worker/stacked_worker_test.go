@@ -28,8 +28,7 @@ import (
 
 func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (string, error) {
 	t.Helper()
-	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer",
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+	id, err := f.queue.Enqueue(t.Context(), api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go", "child.go"}, BaseOverlayID: baseID},
 		AgentType: "implementer", Prompt: "Extend main.go", Brief: "Extend main.go",
 	})
