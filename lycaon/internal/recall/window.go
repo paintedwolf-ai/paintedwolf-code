@@ -468,16 +468,18 @@ func buildWindowPage(lines []string, target windowTarget, bodyDigest string, cap
 
 	if hasMore {
 		nextStart := nextLine
+		var nextEnd *int
+		if w.EndLine != nil {
+			endCopy := *w.EndLine
+			nextEnd = &endCopy
+		}
 		nextWin := WindowRequest{
 			StartLine:  &nextStart,
+			EndLine:    nextEnd,
 			Terms:      w.Terms,
 			Context:    w.Context,
 			StartRune:  nextRune,
 			BodyDigest: bodyDigest,
-		}
-		if w.EndLine != nil {
-			endCopy := *w.EndLine
-			nextWin.EndLine = &endCopy
 		}
 		page.NextRequest = &WindowContinuation{
 			Query:  req.Query,

@@ -9,7 +9,7 @@ import (
 )
 
 var readOnlyNativeSurvey = []string{
-	"source_history",
+	"recall",
 	"command",
 }
 
@@ -66,6 +66,9 @@ func TestProfileToolTier_readOnlyProfilesDenyMutations(t *testing.T) {
 			if !prof.Tools[tool] {
 				t.Fatalf("%s missing read-only survey tool %q", id, tool)
 			}
+		}
+		if !prof.RecallViewAllowed("source.history") {
+			t.Fatalf("%s missing read-only recall view %q", id, "source.history")
 		}
 	}
 }

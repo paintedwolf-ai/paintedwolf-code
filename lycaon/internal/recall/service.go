@@ -39,7 +39,6 @@ type Service struct {
 	recordAuth       RecordAuthorizer
 	recordVisibility RecordAuthorizer
 	recordGate       RecordOperationGate
-	recordOnly       bool
 }
 
 // NewService builds a store-only recall service. The nil code and symbol
@@ -80,12 +79,6 @@ func (s *Service) SetRecordOperationGate(gate RecordOperationGate) {
 	s.recordGate = gate
 }
 
-// SetRecordOnly restricts recall to authorized record views only, rejecting
-// evidence query, history, window, and widen selectors.
-func (s *Service) SetRecordOnly(recordOnly bool) {
-	s.recordOnly = recordOnly
-}
-
 // Request is one recall call.
 type Request struct {
 	History *HistoryRequest
@@ -121,9 +114,6 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 			Count:       Count{Value: 1, Relation: RelationExact},
 			Receipt:     Receipt{Tool: ToolName},
 		}, nil
-	}
-	if s.recordOnly {
-		return nil, &ErrRecordDenied{View: "evidence", Reason: "recall is restricted to authorized record views only"}
 	}
 	if req.History != nil {
 		if req.Window != nil {

@@ -4,7 +4,7 @@ kind: policy
 on: tool.post_invoke
 selector:
   tools: [command]
-requires_facts: [paintedwolf.git_no_repository_on_write_leg, paintedwolf.next_steps]
+requires_facts: [paintedwolf.can_recall, paintedwolf.git_no_repository_on_write_leg, paintedwolf.next_steps]
 when: paintedwolf.git_no_repository_on_write_leg
 effect: warn
 x-paintedwolf-category: informational

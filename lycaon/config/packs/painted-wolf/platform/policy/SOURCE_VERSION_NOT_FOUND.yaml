@@ -6,7 +6,7 @@ selector:
   tools:
     - recall
     - restore_version
-requires_facts: [paintedwolf.detail, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.can_recall, paintedwolf.detail, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable

@@ -1,10 +1,5 @@
 package recall
 
-import (
-	"context"
-	"maps"
-)
-
 // RecordPolicyInput describes effective recall and legacy reader grants/denies
 // from profiles, overlays, Ask mode, rootless posture, and workflow surfaces.
 type RecordPolicyInput struct {
@@ -89,15 +84,6 @@ func ResolveRecordSurface(reg *RecordRegistry, in RecordPolicyInput) RecordSurfa
 		decision.WidenAllowed = false
 	}
 	return decision
-}
-
-// Authorizer returns a fail-closed RecordAuthorizer backed by the decision's
-// snapshot of authorized views.
-func (d RecordSurfaceDecision) Authorizer() RecordAuthorizer {
-	allowed := maps.Clone(d.AuthorizedViews)
-	return func(_ context.Context, _ Caller, view string) bool {
-		return allowed[view]
-	}
 }
 
 // ProjectRecordOnlySchema narrows a recall tool schema to record-only mode by
