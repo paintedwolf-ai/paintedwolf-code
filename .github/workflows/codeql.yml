@@ -1,0 +1,156 @@
+# Dormant CodeQL Advanced workflow (default OFF until explicit cutover).
+#
+# Guarded by repository variable `PW_CODEQL_ADVANCED_ENABLED == 'true'` so this
+# workflow stays dormant while GitHub CodeQL default setup remains active,
+# avoiding competing SARIF uploads or suppression of existing scans.
+#
+# Current Go coverage remains blocked by an upstream CodeQL Go evaluator failure
+# in `BadRedirectCheck.ql` (CWE-601). Activation requires separate owner
+# approval, proof of successful qualification on supported hosts (Linux and
+# macOS), and a documented rollback plan before disabling default setup and
+# setting `PW_CODEQL_ADVANCED_ENABLED=true`.
+name: CodeQL Advanced
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  merge_group: {}
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch: {}
+
+concurrency:
+  group: >-
+    codeql-advanced-${{ github.event_name }}-${{
+      github.event_name == 'pull_request' && format('{0}-{1}', github.event.pull_request.number, github.event.pull_request.draft)
+      || github.ref
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    if: ${{ vars.PW_CODEQL_ADVANCED_ENABLED == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+            os: ubuntu-latest
+          - language: c-cpp
+            build-mode: none
+            os: ubuntu-latest
+          - language: javascript-typescript
+            build-mode: none
+            os: ubuntu-latest
+          - language: python
+            build-mode: none
+            os: ubuntu-latest
+          - language: rust
+            build-mode: none
+            os: ubuntu-latest
+          - language: swift
+            build-mode: autobuild
+            os: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
+
+  analyze-go:
+    name: Analyze (go / ${{ matrix.target }})
+    if: ${{ vars.PW_CODEQL_ADVANCED_ENABLED == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-primary
+            os: ubuntu-latest
+            category: /language:go
+          - target: darwin
+            os: macos-15
+            category: /language:go-darwin
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: lycaon/go.mod
+          cache: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: go
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - name: Build Go target for extraction
+        shell: bash
+        env:
+          GOMEMLIMIT: 10GiB
+          GOMAXPROCS: "4"
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "${TARGET}" in
+            linux-primary)
+              for mod in lycaon scripts/commentlint scripts/testsleep; do
+                (cd "${mod}" && go build ./...)
+              done
+              ;;
+            darwin)
+              (cd lycaon && go build ./...)
+              ;;
+            *)
+              echo "Unexpected Go target: ${TARGET}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: ${{ matrix.category }}
