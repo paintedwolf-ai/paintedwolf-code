@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -346,7 +347,7 @@ func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int
 		if err != nil {
 			return fmt.Sprintf("R01[%d] acquire cold barrier: %v", i, err), nil
 		}
-		res, err := previewReplace(t.Context(), catalog, req)
+		res, err := previewReplaceUntil(t.Context(), catalog, req, time.Unix(0, 0))
 		release()
 		if err != nil {
 			failMsg = fmt.Sprintf("R01[%d] preparing cold err: %v", i, err)
@@ -404,10 +405,10 @@ func assertCF08PreviewStateEdges(t *testing.T, catalog *sourcecatalog.Catalog, r
 		if err != nil {
 			return err
 		}
-		res, err := previewReplace(t.Context(), catalog, ReplacePreviewRequest{
+		res, err := previewReplaceUntil(t.Context(), catalog, ReplacePreviewRequest{
 			Query: TextExpr{Text: "zz_no_such_token_zz"}, Replacement: "x",
 			Roots: []CodeRoot{{ProjectID: "p-e2", RootID: "r-e2", Path: dir}},
-		})
+		}, time.Unix(0, 0))
 		release()
 		if err != nil {
 			return err
