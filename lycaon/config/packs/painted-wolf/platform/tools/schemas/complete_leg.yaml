@@ -89,7 +89,7 @@ schema:
       additionalProperties: false
     leg_status:
       type: string
-      enum: [complete, partial, blocked]
+      enum: [complete, partial, blocked]  # codegen:CompletionLegStatus
       description: complete=assigned work delivered; partial=work remains; blocked=work cannot proceed. Validation limits alone do not make delivered work incomplete.
     brief:
       type: string
