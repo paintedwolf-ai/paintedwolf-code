@@ -61,8 +61,9 @@ def construct(request, catalog: Path, updater_manifest: Path, artifacts: Path, *
         for extension in row["package_extensions"]:
             name = f"painted-wolf-code_v{selected['version']}_{key}.{extension}"
             identity, _ = snapshot(artifacts / name)
-            entries[extension] = {"file": name, "url": selected["origin"] + "/releases/v" + selected["version"] + "/" + name,
-                                  **identity, "content_type": selected["package_content_types"][name]}
+            entries[extension] = schema.Artifact(
+                file=name, url=selected["origin"] + "/releases/v" + selected["version"] + "/" + name,
+                **identity, content_type=selected["package_content_types"][name])
         packages[key] = schema.DistributionPlatform(
             os=system, architecture=architecture,
             update_owner="package_manager" if row["updater_extension"] is None else "application",

@@ -23,8 +23,8 @@ from .document_schema import canonical, require
 
 
 def asset(raw, url):
-    return {"file": url.rsplit("/", 1)[1], "url": url, "sha256": hashlib.sha256(raw).hexdigest(),
-            "bytes": len(raw), "content_type": "application/octet-stream"}
+    return schema.Artifact(file=url.rsplit("/", 1)[1], url=url, sha256=hashlib.sha256(raw).hexdigest(),
+                           bytes=len(raw), content_type="application/octet-stream")
 
 
 class DeliveryFacts:

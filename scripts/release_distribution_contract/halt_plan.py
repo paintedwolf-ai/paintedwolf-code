@@ -1,13 +1,21 @@
 """Select and validate the shared per-channel halt facts before any effect prepares."""
 import hashlib
 import json
+from typing import TypedDict
 
 from release_semver import release_channels, compare, parse
 from .document_schema import exact, require
 from . import public_history
 from .remote_document import ORIGIN, trust, verify_metadata
 
-FIELDS = {'channel', 'bad', 'last_good'}
+
+class HaltChannel(TypedDict):
+    channel: str
+    bad: str
+    last_good: str | None
+
+
+FIELDS = HaltChannel.__required_keys__
 FACTS = {'last_good_legacy', 'last_good_manifest_sha256', 'last_good_dmg_sha256', 'distribution_sha256', 'bad_legacy'}
 
 

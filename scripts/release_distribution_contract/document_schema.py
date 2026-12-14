@@ -14,7 +14,13 @@ from release_semver import publication_channels, release_channels, parse
 from .platforms import supported_platforms
 from linux_release.support_matrix import machines, package_extensions
 
-ARTIFACT = {"file", "url", "sha256", "bytes", "content_type"}
+
+class Artifact(TypedDict):
+    file: str
+    url: str
+    sha256: str
+    bytes: int
+    content_type: str
 
 
 class Repository(TypedDict):
@@ -27,8 +33,8 @@ class Repository(TypedDict):
     base_url: str
     signing_generation: int
     key_fingerprint: str
-    setup: dict
-    public_key: dict
+    setup: Artifact
+    public_key: Artifact
 
 
 class CacheClosure(TypedDict):
@@ -62,7 +68,7 @@ class DistributionPlatform(TypedDict):
     os: str
     architecture: str
     update_owner: str
-    packages: dict
+    packages: dict[str, Artifact]
 
 
 class DistributionDocument(TypedDict):
@@ -125,7 +131,7 @@ def url(value, origin):
 
 
 def artifact(row, origin):
-    exact(row, ARTIFACT)
+    exact(row, Artifact.__required_keys__)
     require(isinstance(row["file"], str) and re.fullmatch(r"[A-Za-z0-9+._~-]+", row["file"]),
             "invalid distribution artifact name")
     url(row["url"], origin)

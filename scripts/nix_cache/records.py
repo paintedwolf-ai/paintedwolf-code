@@ -55,6 +55,11 @@ class ConstructionReport(TypedDict):
     dependency_policy: str
 
 
+def withdrawal_action(row: dict) -> dict:
+    """The public action shared by halt preparation and the completed receipt."""
+    return {"version": row["version"], "system": row["system"], "action": row["action"]}
+
+
 class Withdrawal(TypedDict):
     schema_version: int
     request: CacheRequest

@@ -64,12 +64,17 @@ def storage_json(url: str, token: str) -> tuple[bytes, dict]:
     return raw, json.loads(raw)
 
 
+def storage_endpoint() -> tuple[str, str]:
+    account, bucket, token = (os.environ[name] for name in ("CLOUDFLARE_ACCOUNT_ID", "R2_BUCKET", "CLOUDFLARE_API_TOKEN"))
+    base = f"https://api.cloudflare.com/client/v4/accounts/{account}/r2/buckets/{bucket}/objects"
+    return base, token
+
+
 def read_storage_bytes(key: str) -> bytes | None:
     if os.environ.get("RELEASE_R2_TRANSPORT") == "s3":
         from release_storage.s3 import read_bytes
         return read_bytes(key)
-    account, bucket, token = (os.environ[name] for name in ("CLOUDFLARE_ACCOUNT_ID", "R2_BUCKET", "CLOUDFLARE_API_TOKEN"))
-    base = f"https://api.cloudflare.com/client/v4/accounts/{account}/r2/buckets/{bucket}/objects"
+    base, token = storage_endpoint()
     _, listing = storage_json(base + "?" + urllib.parse.urlencode({"prefix": key, "per_page": 20}), token)
     if listing.get("success") is not True:
         raise ValueError("release storage listing failed")
@@ -246,17 +251,16 @@ def main() -> None:
     elif args.command == "activate":
         activate(args.file, args.output, args.storage_prefix)
     else:
-        from release_distribution_contract.confirmation import wait_for_website
+        from release_distribution_contract.confirmation import WebsiteState, wait_for_website
         from release_distribution_contract.channels import check
         plan = json.loads(args.plan.read_bytes())
         check(plan)
         if plan["channel"] != args.channel or plan["version"] != args.version or plan["signing_generation"] != args.generation:
             raise ValueError("website differs from the selected publication plan")
         for channel in plan["channels"]:
-            wait_for_website(args.base_url, {"channel": channel, "version": args.version,
-                             "manifest_sha256": args.manifest_sha256, "distribution_sha256": args.distribution_sha256,
-                             "withdrawn_version": args.withdrawn_version},
-                             catalog=args.catalog)
+            expected = WebsiteState(channel=channel, version=args.version, manifest_sha256=args.manifest_sha256,
+                                    distribution_sha256=args.distribution_sha256, withdrawn_version=args.withdrawn_version)
+            wait_for_website(args.base_url, expected, catalog=args.catalog)
 
 
 if __name__ == "__main__":

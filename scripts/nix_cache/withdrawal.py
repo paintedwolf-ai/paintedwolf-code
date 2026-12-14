@@ -109,5 +109,5 @@ def apply(prepared, *, rehearsal=False, policy=None, backend_factory=None, withd
         if row['action'] == 'withdraw':
             selected = row['request']
             withdraw(selected, authorize=lambda value, selected=selected: value == selected, backend_factory=backend_factory)
-        result.append({'version': row['version'], 'system': row['system'], 'action': row['action']})
+        result.append(records.withdrawal_action(row))
     return result
