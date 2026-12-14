@@ -7204,6 +7204,8 @@ export interface components {
         BlueprintSummary: {
             /** Format: uuid */
             id: string;
+            /** @description Display label resolved from compatible workflows. */
+            label: string;
             title: string;
             /** @description Project-relative path under the overlay blueprints/ directory */
             path: string;
@@ -12652,18 +12654,30 @@ export interface components {
             /** @description Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted. */
             defects?: components["schemas"]["CompletionReportDefect"][];
         };
+        /**
+         * @description Source of a web index warming operation.
+         * @enum {string}
+         */
+        IndexWarmingTrigger: "declared_url" | "search" | "search_seed" | "fetch" | "stack_warm" | "history_rewarm" | "starved_rewarm" | "bootstrap";
+        /**
+         * @description Work attempted while warming the web index.
+         * @enum {string}
+         */
+        IndexWarmingTier: "crawl" | "seed" | "crawl+seed";
+        /**
+         * @description Reason that web index warming could not complete.
+         * @enum {string}
+         */
+        IndexWarmingSkipKind: "discovery_busy" | "hourly_seed_cap" | "summarizer_unavailable" | "interactive_search_active" | "seed_failure";
         IndexWarmingMeta: {
-            trigger: string;
-            /**
-             * @description Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.
-             * @enum {string}
-             */
-            tier?: "crawl" | "crawl+seed";
+            trigger: components["schemas"]["IndexWarmingTrigger"];
+            tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
             /** Format: int64 */
             duration_ms?: number;
+            skip_kind?: components["schemas"]["IndexWarmingSkipKind"];
             skip_reason?: string;
         };
         /**
@@ -17616,8 +17630,8 @@ export interface components {
         };
         WebResearchWarmActivity: {
             at: string;
-            trigger: string;
-            tier?: string;
+            trigger: components["schemas"]["IndexWarmingTrigger"];
+            tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
@@ -34930,6 +34944,9 @@ export type CompletionReportSetAside = components["schemas"]["CompletionReportSe
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
+export type IndexWarmingTrigger = components["schemas"]["IndexWarmingTrigger"];
+export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
+export type IndexWarmingSkipKind = components["schemas"]["IndexWarmingSkipKind"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
 export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
 export type InvocationReversibility = components["schemas"]["InvocationReversibility"];

@@ -19495,6 +19495,7 @@ components:
       required:
         - id
         - title
+        - label
         - path
         - status
         - version
@@ -19504,6 +19505,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Display label resolved from compatible workflows.
         title:
           type: string
         path:
@@ -33116,6 +33120,34 @@ components:
             $ref: '#/components/schemas/CompletionReportDefect'
           description: |
             Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
+    IndexWarmingTrigger:
+      type: string
+      description: Source of a web index warming operation.
+      enum:
+        - declared_url
+        - search
+        - search_seed
+        - fetch
+        - stack_warm
+        - history_rewarm
+        - starved_rewarm
+        - bootstrap
+    IndexWarmingTier:
+      type: string
+      description: Work attempted while warming the web index.
+      enum:
+        - crawl
+        - seed
+        - crawl+seed
+    IndexWarmingSkipKind:
+      type: string
+      description: Reason that web index warming could not complete.
+      enum:
+        - discovery_busy
+        - hourly_seed_cap
+        - summarizer_unavailable
+        - interactive_search_active
+        - seed_failure
     IndexWarmingMeta:
       x-go-generate: true
       type: object
@@ -33124,13 +33156,9 @@ components:
       additionalProperties: false
       properties:
         trigger:
-          type: string
+          $ref: '#/components/schemas/IndexWarmingTrigger'
         tier:
-          type: string
-          description: 'Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.'
-          enum:
-            - crawl
-            - crawl+seed
+          $ref: '#/components/schemas/IndexWarmingTier'
         topic:
           type: string
         hosts:
@@ -33142,6 +33170,8 @@ components:
         duration_ms:
           type: integer
           format: int64
+        skip_kind:
+          $ref: '#/components/schemas/IndexWarmingSkipKind'
         skip_reason:
           type: string
     InvocationLifecycle:
@@ -44104,9 +44134,9 @@ components:
         at:
           type: string
         trigger:
-          type: string
+          $ref: '#/components/schemas/IndexWarmingTrigger'
         tier:
-          type: string
+          $ref: '#/components/schemas/IndexWarmingTier'
         topic:
           type: string
         hosts:

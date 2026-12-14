@@ -124,6 +124,9 @@ import type {
   HostResourceLocalServiceTransport,
   HostResourcePromptMode,
   HostResourceStatus,
+  IndexWarmingSkipKind,
+  IndexWarmingTier,
+  IndexWarmingTrigger,
   InvocationEvidencePolicy,
   InvocationLifecycle,
   InvocationRecoveryPolicy,
@@ -187,6 +190,7 @@ import type {
   SearchBudget,
   SearchCountRelation,
   SearchExportFormat,
+  SearchHitKind,
   SearchIssueReason,
   SearchReplaceHunkContext,
   SearchReplacePreviewState,
@@ -1686,6 +1690,31 @@ export const HOST_RESOURCE_STATUS = {
   UNKNOWN: "unknown",
 } as const satisfies Record<string, HostResourceStatus>;
 
+export const INDEX_WARMING_SKIP_KIND = {
+  DISCOVERY_BUSY: "discovery_busy",
+  HOURLY_SEED_CAP: "hourly_seed_cap",
+  SUMMARIZER_UNAVAILABLE: "summarizer_unavailable",
+  INTERACTIVE_SEARCH_ACTIVE: "interactive_search_active",
+  SEED_FAILURE: "seed_failure",
+} as const satisfies Record<string, IndexWarmingSkipKind>;
+
+export const INDEX_WARMING_TIER = {
+  CRAWL: "crawl",
+  SEED: "seed",
+  CRAWL_SEED: "crawl+seed",
+} as const satisfies Record<string, IndexWarmingTier>;
+
+export const INDEX_WARMING_TRIGGER = {
+  DECLARED_URL: "declared_url",
+  SEARCH: "search",
+  SEARCH_SEED: "search_seed",
+  FETCH: "fetch",
+  STACK_WARM: "stack_warm",
+  HISTORY_REWARM: "history_rewarm",
+  STARVED_REWARM: "starved_rewarm",
+  BOOTSTRAP: "bootstrap",
+} as const satisfies Record<string, IndexWarmingTrigger>;
+
 export const INVOCATION_EVIDENCE_POLICY = {
   RESULT: "result",
   COMMIT: "commit",
@@ -2180,6 +2209,21 @@ export const SEARCH_EXPORT_FORMAT = {
   CSV: "csv",
   SARIF: "sarif",
 } as const satisfies Record<string, SearchExportFormat>;
+
+export const SEARCH_HIT_KIND = {
+  EVIDENCE: "evidence",
+  MESSAGE: "message",
+  CLAIM: "claim",
+  FINDING: "finding",
+  WEB: "web",
+  CODE: "code",
+  FILE: "file",
+  SYMBOL: "symbol",
+  TOOL: "tool",
+  NETWORK: "network",
+  ARTIFACT: "artifact",
+  OUTCOME: "outcome",
+} as const satisfies Record<string, SearchHitKind>;
 
 export const SEARCH_ISSUE_REASON = {
   RESULT_LIMIT: "result_limit",

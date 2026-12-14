@@ -54,6 +54,8 @@ A project workflow lives at `.paintedwolf/workflows/<id>/workflow.yaml`, and the
 
 A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`: project content, inspectable, editable, and commit-worthy, addressed by the stable UUID in its frontmatter rather than by path. A run may bind one Blueprint. Approval binds the reviewed bytes, not the path: editing approved content supersedes the approval and deleting it revokes the grant. A Blueprint-consuming workflow must declare a phase that writes it, so a person never approves an untouched scaffold; the document stays a draft until host-set lifecycle state says otherwise, never because the model claims it.
 
+A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
+
 ## Invoked workflows
 
 `invoke_workflow` is a bounded subroutine call. The child takes the parent's approved Blueprint bytes (rechecked at invocation), its own Blueprint, or none. Phase entry commits the parent pause and child start before any coordinator work, and a wake resolves the active leaf, so it starts the child rather than resuming the paused parent. An invoked workflow may not invoke another, and its execution path must terminate; both are checked before activation. A failed child releases its paused parent.

@@ -101,15 +101,9 @@ components:
       additionalProperties: false
       properties:
         trigger:
-          type: string
+          $ref: ../index-warming-trigger.generated.yaml#/components/schemas/IndexWarmingTrigger
         tier:
-          type: string
-          description: >-
-            Which passes filled the cache: crawl probed known and linked hosts;
-            crawl+seed also asked the summarizer for new publishers.
-          enum:
-          - crawl
-          - crawl+seed
+          $ref: ../index-warming-tier.generated.yaml#/components/schemas/IndexWarmingTier
         topic:
           type: string
         hosts:
@@ -121,6 +115,8 @@ components:
         duration_ms:
           type: integer
           format: int64
+        skip_kind:
+          $ref: ../index-warming-skip-kind.generated.yaml#/components/schemas/IndexWarmingSkipKind
         skip_reason:
           type: string
     WorkflowFeedbackMeta:

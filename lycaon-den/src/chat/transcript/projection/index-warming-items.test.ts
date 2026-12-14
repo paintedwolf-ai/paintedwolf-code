@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { IndexWarmingMeta, Message } from "../../../api/types.ts";
+import { INDEX_WARMING_TIER_GROUPS } from "../../../api/vocab-groups.generated.ts";
+import type { Message } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import { indexWarmingTierDetail, shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
@@ -137,11 +138,21 @@ describe("index_warming transcript visibility", () => {
 });
 
 describe("index warming tier detail", () => {
-  it("describes each declared tier distinctly and leaves an absent or unknown tier without detail", () => {
-    const declared = ["crawl", "crawl+seed"] as const satisfies readonly NonNullable<IndexWarmingMeta["tier"]>[];
-    const details = declared.map((tier) => indexWarmingTierDetail(tier));
-    expect(details.every((detail) => detail)).toBe(true);
-    expect(new Set(details).size).toBe(declared.length);
-    for (const tier of [undefined, "", "seed", "future+seed"]) expect(indexWarmingTierDetail(tier)).toBeNull();
+  it("distinguishes seeded work, crawl-only work, unrecognized tiers and absence", () => {
+    const detailFor = (tier: string) => indexWarmingTierDetail(tier as keyof typeof INDEX_WARMING_TIER_GROUPS);
+    const unknown = detailFor("future+seed");
+    const details = new Map<boolean, string | null>();
+    for (const [tier, groups] of Object.entries(INDEX_WARMING_TIER_GROUPS)) {
+      const seeded = groups.some((group) => group === "seeded");
+      const detail = detailFor(tier);
+      expect(detail).toBeTruthy();
+      expect(detail).not.toBe(unknown);
+      if (details.has(seeded)) expect(detail).toBe(details.get(seeded));
+      details.set(seeded, detail);
+    }
+    expect(details.size).toBe(2);
+    expect(details.get(true)).not.toBe(details.get(false));
+    expect(unknown).toBeTruthy();
+    expect(indexWarmingTierDetail(undefined)).toBeNull();
   });
 });

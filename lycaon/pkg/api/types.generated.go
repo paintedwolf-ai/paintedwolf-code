@@ -1315,7 +1315,9 @@ type BlueprintMeta struct {
 
 // BlueprintSummary
 type BlueprintSummary struct {
-	ID    string `json:"id"`
+	ID string `json:"id"`
+	// Display label resolved from compatible workflows.
+	Label string `json:"label"`
 	Title string `json:"title"`
 	// Project-relative path under the overlay blueprints/ directory
 	Path                string          `json:"path"`
@@ -5741,14 +5743,14 @@ func (v HostSecretRedactionMeta) MarshalJSON() ([]byte, error) {
 
 // IndexWarmingMeta
 type IndexWarmingMeta struct {
-	Trigger string `json:"trigger"`
-	// Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.
-	Tier       string   `json:"tier,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
-	Pages      int      `json:"pages,omitempty"`
-	DurationMs int64    `json:"duration_ms,omitempty"`
-	SkipReason string   `json:"skip_reason,omitempty"`
+	Trigger    IndexWarmingTrigger  `json:"trigger"`
+	Tier       IndexWarmingTier     `json:"tier,omitempty"`
+	Topic      string               `json:"topic,omitempty"`
+	Hosts      []string             `json:"hosts,omitempty"`
+	Pages      int                  `json:"pages,omitempty"`
+	DurationMs int64                `json:"duration_ms,omitempty"`
+	SkipKind   IndexWarmingSkipKind `json:"skip_kind,omitempty"`
+	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
 // InvocationEvidence
@@ -12839,15 +12841,15 @@ func (v WebResearchSettings) MarshalJSON() ([]byte, error) {
 
 // WebResearchWarmActivity
 type WebResearchWarmActivity struct {
-	At         string   `json:"at"`
-	Trigger    string   `json:"trigger"`
-	Tier       string   `json:"tier,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
-	Pages      int      `json:"pages,omitempty"`
-	DurationMs int64    `json:"duration_ms,omitempty"`
-	SkipReason string   `json:"skip_reason,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
+	At         string              `json:"at"`
+	Trigger    IndexWarmingTrigger `json:"trigger"`
+	Tier       IndexWarmingTier    `json:"tier,omitempty"`
+	Topic      string              `json:"topic,omitempty"`
+	Hosts      []string            `json:"hosts,omitempty"`
+	Pages      int                 `json:"pages,omitempty"`
+	DurationMs int64               `json:"duration_ms,omitempty"`
+	SkipReason string              `json:"skip_reason,omitempty"`
+	SessionID  string              `json:"session_id,omitempty"`
 }
 
 // WorkerChangeReport

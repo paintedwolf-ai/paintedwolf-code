@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func docOrigin(t *testing.T, s *Store, url string) string {
@@ -148,14 +149,14 @@ func TestActivityAttributionRoundTrip(t *testing.T) {
 	if len(recent) != 2 {
 		t.Fatalf("recent = %+v want both rows", recent)
 	}
-	byTrigger := map[string]WarmActivity{}
+	byTrigger := map[api.IndexWarmingTrigger]WarmActivity{}
 	for _, a := range recent {
 		byTrigger[a.Trigger] = a
 	}
-	if a := byTrigger["search"]; a.SessionID != "sess-1" || a.ToolCallID != "call-9" {
+	if a := byTrigger[api.IndexWarmingTriggerSearch]; a.SessionID != "sess-1" || a.ToolCallID != "call-9" {
 		t.Fatalf("activity = %+v want attribution round-tripped", a)
 	}
-	if a := byTrigger["history_rewarm"]; a.SessionID != "" || a.ToolCallID != "" {
+	if a := byTrigger[api.IndexWarmingTriggerRewarm]; a.SessionID != "" || a.ToolCallID != "" {
 		t.Fatalf("activity = %+v want empty attribution for scheduler work", a)
 	}
 }
