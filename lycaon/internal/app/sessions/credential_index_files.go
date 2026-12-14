@@ -193,6 +193,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 					stats.candidates.Add(1)
 				}
 				seen[target.rel] = true
+				i.reportWorkUnit(root, 1)
 			}
 		}
 		flushSeeds()
@@ -429,6 +430,7 @@ func (i *credentialIndex) walkAnchoredDir(
 	if stats != nil {
 		stats.directories.Add(1)
 	}
+	i.reportWorkUnit(root, 1)
 	if i.onAnchoredHook != nil {
 		i.onAnchoredHook("before_seed", rel)
 	}
@@ -555,8 +557,19 @@ func (i *credentialIndex) processAnchoredEntry(
 			stats.candidates.Add(1)
 		}
 		seen[entryRel] = true
+		i.reportWorkUnit(root, 1)
 	}
 	return childDirEntry{}, nil
+}
+
+func (i *credentialIndex) reportWorkUnit(root *credentialRoot, units uint64) {
+	if i.onWorkUnit == nil || units == 0 {
+		return
+	}
+	i.mu.Lock()
+	jobSeq := root.trace.owner.jobSeq
+	i.mu.Unlock()
+	i.onWorkUnit(root.projectID, root.id, jobSeq, units)
 }
 
 func (i *credentialIndex) descendAnchoredSubdirs(
