@@ -11,6 +11,9 @@ import type {
 } from "../../components/ContextMenu.tsx";
 import { pathMenuItems } from "../../components/path-menu-items.ts";
 import { projectPathMenuItems } from "../../components/project-path-menu-items.ts";
+import { chatLocationDisplayPath } from "../../files/source/chat-locations.ts";
+import { isOutsideRoot, outsideHostPath } from "../../files/source/outside-namespace.ts";
+import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import type { ChatDestination } from "../composer/shared-composer-document.ts";
 import {
   parseProsePathCandidate,
@@ -60,6 +63,17 @@ type MarkdownProjectPathLinkOptions = {
   target?: ProsePathTarget;
 };
 
+function projectPathTip(
+  projectId: string,
+  rootId: string | undefined,
+  path: string,
+): string {
+  if (isOutsideRoot(projectId, rootId)) {
+    return chatLocationDisplayPath(projectId, path) ?? outsideHostPath(path);
+  }
+  return path;
+}
+
 /** `labelHtml` contains sanitized HTML. */
 export function renderProjectPathButton(opts: ProsePathTarget & {
   projectId: string;
@@ -83,7 +97,7 @@ export function renderProjectPathButton(opts: ProsePathTarget & {
       : opts.endLine && opts.endLine !== opts.line
         ? `:${opts.line}-${opts.endLine}`
         : `:${opts.line}`;
-  const tip = `${opts.path}${tipRange}`;
+  const tip = `${projectPathTip(opts.projectId, opts.rootId, opts.path)}${tipRange}`;
   const clippedAttr = opts.labelText.trim() === tip
     ? " data-tip-when-clipped"
     : "";
@@ -214,20 +228,22 @@ export function markdownProjectPathLinkContextMenu(
 ): { anchor: ContextMenuAnchor; items: ContextMenuItem[] } | null {
   const anchor = event.target instanceof Element ? event.target.closest("[data-den-navigation-reference]") : null;
   const referenceId = anchor?.getAttribute("data-den-navigation-reference");
+  const hit = sourcePathButtonFromEvent(event, opts.projectId);
+  const outside = hit ? isOutsideRoot(hit.projectId, hit.rootId) : false;
   const referenceMenu = () => {
     if (!anchor || !referenceId || !opts.onReferenceAction) return null;
     event.preventDefault();
     event.stopPropagation();
     return { anchor: { x: event.clientX, y: event.clientY }, items: pathMenuItems({
       absoluteTestId: "path-menu-copy-path", relativeTestId: "path-menu-copy-relative-path",
+      copyAbsolute: hit && outside ? () => copyTextToClipboard(outsideHostPath(hit.path)) : undefined,
       open: { testId: "path-menu-open", onSelect: () => opts.onReferenceAction?.(anchor, referenceId, "open") },
       revealInTree: !anchor.getAttribute("data-den-source-job-id") ? {
         testId: "path-menu-reveal-tree", onSelect: () => opts.onReferenceAction?.(anchor, referenceId, "reveal"),
       } : undefined,
     }) };
   };
-  const hit = sourcePathButtonFromEvent(event, opts.projectId);
-  if (!hit) return referenceMenu();
+  if (!hit || outside) return referenceMenu();
 
   const refs = opts.rootRefs ?? [];
   if (refs.length === 0) return referenceMenu();

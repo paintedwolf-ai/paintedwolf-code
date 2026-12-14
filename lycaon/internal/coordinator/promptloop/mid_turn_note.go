@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -44,11 +45,15 @@ func (l *toolBatch) publishMidTurnText(
 	}
 	audit := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID)
 	if audit.Outcome == guidance.MidTurnPublish {
+		var areas projectroot.SessionAreas
+		if l.Closeout != nil && l.Closeout.Model != nil && l.Closeout.Model.Deps.SessionAreasFor != nil {
+			areas = l.Closeout.Model.Deps.SessionAreasFor(ctx, sessionID)
+		}
 		note := api.Message{
 			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
 			Visibility: api.MessageVisibilityTranscript, Content: audit.Content,
 			Grounding: audit.Grounding, ArtifactIDs: audit.ArtifactIDs,
-			SourceContext: sourceref.Mentioned(modelSourceContext(st), audit.Content),
+			SourceContext: sourceref.MentionedWithAreas(modelSourceContext(st), audit.Content, areas),
 		}
 		var err error
 		if history, err = l.commitMidTurnNote(ctx, sessionID, history, note, lastToolTS, st); err != nil {

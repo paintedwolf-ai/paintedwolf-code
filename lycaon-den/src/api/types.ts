@@ -2164,7 +2164,9 @@ export interface paths {
          *     nearest configuration file between the path's directory and the root.
          *     A nearer configuration the host cannot read, such as a JavaScript
          *     file, means that tool declares nothing for the path. The file itself
-         *     need not exist; unrecognized keys and values are ignored.
+         *     need not exist; unrecognized keys and values are ignored. When
+         *     `root_id` matches the project's outside root, returns 200 with empty
+         *     `sources`.
          */
         get: operations["getProjectSourceFormatSettings"];
         put?: never;
@@ -13035,6 +13037,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside target.
+             */
+            location_id?: string;
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
@@ -13104,6 +13111,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside reference.
+             */
+            location_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
             unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];
@@ -25733,13 +25745,15 @@ export interface operations {
     };
     listProjectSourceSymbols: {
         parameters: {
-            query: {
+            query?: {
                 /** @description Optional session whose bound checkout supplies the project roots */
                 session_id?: components["parameters"]["SourceSessionIdQuery"];
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
-                /** @description Root-relative path */
-                path: string;
+                /** @description Recorded file ID. Required for outside files. Use without path or root_id. */
+                file_id?: string;
+                /** @description Attached-root-relative path. Required when file_id is omitted. */
+                path?: string;
                 /** @description Pin the read to one attached root */
                 root_id?: string;
             };

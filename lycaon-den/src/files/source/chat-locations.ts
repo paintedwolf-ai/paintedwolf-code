@@ -55,6 +55,18 @@ export function locationRowPath(location: SourceChatLocation, outsidePath: strin
   return outsidePath.startsWith(`${location.anchor}/`) ? outsidePath.slice(location.anchor.length + 1) : undefined;
 }
 
+/** Display label for an outside path under a known chat location, e.g. `@scratch/dashboard.json`. */
+export function chatLocationDisplayPath(projectId: string, outsidePath: string): string | undefined {
+  const locations = chatLocations(projectId);
+  for (const location of locations) {
+    if (!location.label) continue;
+    const row = locationRowPath(location, outsidePath);
+    if (row === undefined) continue;
+    return row === "." ? location.label : `${location.label}/${row}`;
+  }
+  return undefined;
+}
+
 /** Source history's address for a tree row; project rows pass through. */
 export function ledgerAddress(projectId: string, outsideRootId: string | undefined, rootId: string, path: string): { rootId: string; path: string } {
   const location = chatLocation(projectId, rootId);

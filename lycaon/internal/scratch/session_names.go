@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -66,6 +67,24 @@ func (f *Folders) OwnerForPath(ctx context.Context, path string) (string, string
 	}
 	owner, found, err := f.SessionFor(ctx, name)
 	return folder, owner, err == nil && found
+}
+
+// OutputOwnerForPath resolves a usable session-output area for Files.
+func (f *Folders) OutputOwnerForPath(ctx context.Context, path string) (string, string, bool) {
+	if f == nil {
+		return "", "", false
+	}
+	stateRoot := fspath.CanonicalPath(f.stateRoot)
+	rel, err := filepath.Rel(enginepaths.SessionOutputRootUnder(stateRoot), fspath.CanonicalPath(path))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", false
+	}
+	name, _, _ := strings.Cut(rel, string(filepath.Separator))
+	owner, found, err := f.SessionFor(ctx, name)
+	if err != nil || !found {
+		return "", "", false
+	}
+	return enginepaths.SessionOutputUnder(stateRoot, name), owner, true
 }
 
 // IsLegacySessionName keeps legacy folders until the session is migrated.
