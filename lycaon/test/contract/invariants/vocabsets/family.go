@@ -203,8 +203,8 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	// Account for every occurrence, including branches that have identical
 	// lexical roles. A changed multiplicity retires the old review.
 	type match struct {
-		key string
-		site LiteralSet
+		key   string
+		site  LiteralSet
 		vocab *invariants.Vocabulary
 	}
 	var found []match

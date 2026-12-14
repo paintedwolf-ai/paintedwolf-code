@@ -21,7 +21,7 @@ func independentUses() []invariants.Exemption {
 	review("scripts/linux_release/repository_objects.py", "=ACTIVATION_STATES/set", "set", "completed pending", "The release repository tracks an interrupted or committed activation independently of watch scheduling.", "WatchRunStatus")
 	review("scripts/bialy/custom_model/data.py", "check_capture/any()/comparison_operator/tuple", "tuple", "developer system", "The training capture must contain a nonempty system or developer instruction before it can serve as a supervised example.", "ContentAuthority")
 	reviewed = append(reviewed, invariants.Exemption{
-		Key: reviewedCount(copyIdentity("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "dict", "FindingLevel", []string{"high", "low"}), 2),
+		Key:    reviewedCount(copyIdentity("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "dict", "FindingLevel", []string{"high", "low"}), 2),
 		Reason: "The bootstrap estimates confidence bounds. Its empty and measured results share lower and upper output fields independently of diagnostic severity.",
 	})
 	review("scripts/coordinator-benchmark/catalog_feed_search/families/cf05_generators.py", "generate_f04_case/=routes/tuple", "tuple", "copy create delete rename write", "F04 fixes the ordered mutation sample. Adding a restore or batch route would remap historical seeds.", "SourceMutationKind")
