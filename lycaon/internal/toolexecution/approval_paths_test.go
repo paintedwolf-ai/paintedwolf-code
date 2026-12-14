@@ -1,13 +1,19 @@
 package toolexecution
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolapproval"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -74,4 +80,185 @@ func TestApprovalPathPreservesLiteralDollarFilenameOutsideCwdAndPythonScript(t *
 	if want := filepath.Join(apiDir, "tools", "check.py"); scriptAbs != want {
 		t.Fatalf("ApprovalFolderVariablePath($api/tools/check.py) = %q, want %q", scriptAbs, want)
 	}
+}
+
+type captureApprovalExplainer struct {
+	seen []hitl.ProposedAction
+}
+
+func (c *captureApprovalExplainer) ExplainApproval(action hitl.ProposedAction) toolapproval.ApprovalExplanation {
+	c.seen = append(c.seen, action)
+	return toolapproval.ApprovalExplanation{}
+}
+
+func TestPythonAwaitApprovalBindsScriptCWDAndModulePresentation(t *testing.T) {
+	t.Parallel()
+	rootDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval temp root", err)
+	subDir := filepath.Join(rootDir, "pkg")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(subDir, 0o755))
+	scriptPath := filepath.Join(subDir, "run.py")
+	testutil.FailErr(t, "write script", os.WriteFile(scriptPath, []byte("print('ok')\n"), 0o600))
+
+	newTC := func() tools.ToolContext {
+		return tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots: []projectroot.RootRef{{
+					ID:        "root-1",
+					Label:     "main",
+					Path:      rootDir,
+					IsPrimary: true,
+				}},
+				ActiveRootID: "root-1",
+			},
+		}
+	}
+
+	t.Run("binds cwd and script and presents real script path", func(t *testing.T) {
+		t.Parallel()
+		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+		capture := &captureApprovalExplainer{}
+		exec.Approvals.SetApprovalExplainer(capture)
+
+		tc := newTC()
+		_, err := exec.Approvals.awaitApproval(
+			t.Context(),
+			"python",
+			map[string]any{"cwd": "pkg", "script": "run.py"},
+			&tc,
+			nil,
+			confine.Request{},
+		)
+		if err == nil {
+			t.Fatal("expected checkpoint-not-configured error after explainer capture")
+		}
+		if len(capture.seen) != 1 {
+			t.Fatalf("explainer calls = %d, want 1", len(capture.seen))
+		}
+		wantScript := filepath.ToSlash(scriptPath)
+		wantCWD := filepath.ToSlash(subDir)
+		if capture.seen[0].Presentation.Command != wantScript {
+			t.Fatalf("Presentation.Command = %q, want %q", capture.seen[0].Presentation.Command, wantScript)
+		}
+		bound, ok := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
+		if !ok || bound == nil || !bound.HasCWD || !bound.HasScript {
+			t.Fatalf("BoundPython = %#v, want *projectpaths.PythonBoundInvocation with HasCWD and HasScript", tc.Host.BoundPython)
+		}
+		if bound.CWD.GuestPath != wantCWD {
+			t.Fatalf("BoundPython.CWD.GuestPath = %q, want %q", bound.CWD.GuestPath, wantCWD)
+		}
+		if bound.Script.GuestPath != wantScript {
+			t.Fatalf("BoundPython.Script.GuestPath = %q, want %q", bound.Script.GuestPath, wantScript)
+		}
+	})
+
+	t.Run("presents module invocation when no script is provided", func(t *testing.T) {
+		t.Parallel()
+		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+		capture := &captureApprovalExplainer{}
+		exec.Approvals.SetApprovalExplainer(capture)
+
+		tc := newTC()
+		_, err := exec.Approvals.awaitApproval(
+			t.Context(),
+			"python",
+			map[string]any{"module": "portablepython.help"},
+			&tc,
+			nil,
+			confine.Request{},
+		)
+		if err == nil {
+			t.Fatal("expected checkpoint-not-configured error after explainer capture")
+		}
+		if len(capture.seen) != 1 {
+			t.Fatalf("explainer calls = %d, want 1", len(capture.seen))
+		}
+		if capture.seen[0].Presentation.Command != "-m portablepython.help" {
+			t.Fatalf("Presentation.Command = %q, want %q", capture.seen[0].Presentation.Command, "-m portablepython.help")
+		}
+		bound, ok := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
+		if !ok || bound == nil || bound.HasCWD || bound.HasScript {
+			t.Fatalf("BoundPython = %#v, want non-nil *projectpaths.PythonBoundInvocation without CWD/Script for help module", tc.Host.BoundPython)
+		}
+	})
+}
+
+func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
+	t.Parallel()
+	rootDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval temp root", err)
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(rootDir, "pkg"), 0o755))
+
+	newTC := func() tools.ToolContext {
+		return tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots: []projectroot.RootRef{{
+					ID:        "root-1",
+					Label:     "main",
+					Path:      rootDir,
+					IsPrimary: true,
+				}},
+				ActiveRootID: "root-1",
+			},
+		}
+	}
+
+	t.Run("rejects outside cwd before reaching approval", func(t *testing.T) {
+		t.Parallel()
+		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+		capture := &captureApprovalExplainer{}
+		exec.Approvals.SetApprovalExplainer(capture)
+
+		outsideDir := t.TempDir()
+		tc := newTC()
+		_, err := exec.Approvals.awaitApproval(
+			t.Context(),
+			"python",
+			map[string]any{"cwd": outsideDir, "module": "pytest"},
+			&tc,
+			nil,
+			confine.Request{},
+		)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+			t.Fatalf("outside cwd err = %v, want *toolrejection.ToolReject with Code=CWD_OUT_OF_SCOPE", err)
+		}
+		if len(capture.seen) != 0 {
+			t.Fatalf("explainer called %d times on invalid cwd, want 0", len(capture.seen))
+		}
+		if tc.Host.BoundPython != nil {
+			t.Fatalf("BoundPython = %+v, want nil on cwd binding error", tc.Host.BoundPython)
+		}
+	})
+
+	t.Run("rejects missing script before reaching approval", func(t *testing.T) {
+		t.Parallel()
+		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+		capture := &captureApprovalExplainer{}
+		exec.Approvals.SetApprovalExplainer(capture)
+
+		tc := newTC()
+		_, err := exec.Approvals.awaitApproval(
+			t.Context(),
+			"python",
+			map[string]any{"cwd": "pkg", "script": "missing.py"},
+			&tc,
+			nil,
+			confine.Request{},
+		)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+			t.Fatalf("missing script err = %v, want *toolrejection.ToolReject with Code=TOOL_ARGS_INVALID", err)
+		}
+		reason, _ := rej.Data["reason"].(string)
+		if !strings.Contains(reason, "missing.py") {
+			t.Fatalf("missing script rejection reason = %q, want mention of missing.py", reason)
+		}
+		if len(capture.seen) != 0 {
+			t.Fatalf("explainer called %d times on missing script, want 0", len(capture.seen))
+		}
+		if tc.Host.BoundPython != nil {
+			t.Fatalf("BoundPython = %+v, want nil on script binding error", tc.Host.BoundPython)
+		}
+	})
 }
