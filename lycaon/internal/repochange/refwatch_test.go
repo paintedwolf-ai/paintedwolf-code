@@ -136,7 +136,9 @@ func TestRefWatchReportsIndexChanges(t *testing.T) {
 	testutil.FailErr(t, "write fetch head", os.WriteFile(filepath.Join(gitDir, "FETCH_HEAD"), []byte("x"), 0o644))
 	waitForRefEvent(t, "the index change invalidates status", 15*time.Second,
 		func() bool { return indexChanged.Load() > 0 },
-		func() string { return fmt.Sprintf("indexChanged=%d coverage=%+v", indexChanged.Load(), repochange.Coverage(root)) },
+		func() string {
+			return fmt.Sprintf("indexChanged=%d coverage=%+v", indexChanged.Load(), repochange.Coverage(root))
+		},
 	)
 }
 
