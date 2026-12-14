@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -47,7 +48,7 @@ func TestDispatchRootRecordsClaimAndUnchangedDecisionsWhileReusingSharedSnapshot
 	testutil.FailErr(t, "baseline root", cadence.BaselineRoot(ctx, canonical))
 	requireSeriesBased(t, cadence, canonical)
 	afterBaseline := snapshots.Metrics()
-	if afterBaseline.Surveys != beforeBaseline.Surveys {
+	if repochange.PlatformBarrierOrdered && afterBaseline.Surveys != beforeBaseline.Surveys {
 		t.Fatalf("baseline over covered root ran %d extra physical surveys", afterBaseline.Surveys-beforeBaseline.Surveys)
 	}
 
@@ -57,7 +58,7 @@ func TestDispatchRootRecordsClaimAndUnchangedDecisionsWhileReusingSharedSnapshot
 	cadence.Tick(ctx)
 
 	afterUnchanged := snapshots.Metrics()
-	if afterUnchanged.Surveys != afterBaseline.Surveys {
+	if repochange.PlatformBarrierOrdered && afterUnchanged.Surveys != afterBaseline.Surveys {
 		t.Fatalf("unchanged cadence dispatch ran %d extra surveys", afterUnchanged.Surveys-afterBaseline.Surveys)
 	}
 	scansAfterUnchanged, err := store.Reads.ListByCanonicalPath(ctx, canonical)

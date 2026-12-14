@@ -173,7 +173,9 @@ func TestCadenceBoundedGenerationBasesTheNextDelta(t *testing.T) {
 	cadence, store := newTestCadence(t, clock)
 	root, err := scanbase.CanonicalPath(t.TempDir())
 	testutil.FailErr(t, "canonical root", err)
-	seedSizedProject(t, root, 4)
+	// Seed 2 files in root so root (f00.go, f01.go, bulk/, and later changed.go = 4)
+	// stays within DirectoryEntries=4 while bulk/ (8 files) is bounded.
+	seedSizedProject(t, root, 2)
 	testutil.FailErr(t, "mkdir bulk", os.MkdirAll(filepath.Join(root, "bulk"), 0o755))
 	for i := range 8 {
 		testutil.FailErr(t, "write bulk file", os.WriteFile(filepath.Join(root, "bulk", "f"+strconv.Itoa(i)), []byte("x"), 0o600))

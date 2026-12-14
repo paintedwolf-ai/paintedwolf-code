@@ -535,10 +535,21 @@ func TestCommandWindowStartMeasuredCost(t *testing.T) {
 	repochangetest.Watch(t, root)
 	forceTestPass(t, store, ctx, root)
 
-	t0 := time.Now()
-	window := openTestWindow(t, store, ctx, root, "echo bench")
-	startDur := time.Since(t0)
-	t.Logf("500-file command window start (ordered=%v): duration=%v",
-		repochange.PlatformBarrierOrdered, startDur)
-	closeAndSettle(t, ctx, window)
+	tAnchor := time.Now()
+	_, err := store.Commands.anchorStart(ctx, "p1", onDiskRoots(root))
+	anchorDur := time.Since(tAnchor)
+	testutil.FailErr(t, "anchorStart", err)
+
+	t1 := time.Now()
+	w1 := openTestWindow(t, store, ctx, root, "echo first")
+	firstOpenDur := time.Since(t1)
+	closeAndSettle(t, ctx, w1)
+
+	t2 := time.Now()
+	w2 := openTestWindow(t, store, ctx, root, "echo repeat")
+	repeatOpenDur := time.Since(t2)
+	closeAndSettle(t, ctx, w2)
+
+	t.Logf("500-file command window start (ordered=%v): anchorStart=%v first_open=%v repeat_open=%v",
+		repochange.PlatformBarrierOrdered, anchorDur, firstOpenDur, repeatOpenDur)
 }

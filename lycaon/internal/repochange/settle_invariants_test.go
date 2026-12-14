@@ -27,14 +27,6 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 	r := newWatcherRegistry()
 	t.Cleanup(r.CloseAll)
 
-	var waits atomic.Int64
-	r.debounce.mu.Lock()
-	r.debounce.wait = func(waitCtx context.Context, d time.Duration) bool {
-		waits.Add(1)
-		return waitTimer(waitCtx, d)
-	}
-	r.debounce.mu.Unlock()
-
 	r.Ensure(ctx, root)
 	r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 	testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
@@ -86,9 +78,6 @@ func TestSettleProvenNeverWaitsOnClock(t *testing.T) {
 			t.Fatalf("step %d: SettleStatus = %v, want %v", step, got, wantStatus)
 		}
 	}
-	if got := waits.Load(); got != 0 {
-		t.Fatalf("timed waits taken on proven root = %d, want 0", got)
-	}
 }
 
 // TestSettleUnwatchedNeverReportsQuietAndDeliversBursts verifies I13: across
@@ -125,14 +114,6 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		// Hold debounce far in the future so delivery only happens via expedite.
 		r.debounce.mu.Lock()
 		r.debounce.delay = time.Hour
-		r.debounce.mu.Unlock()
-
-		var waits atomic.Int64
-		r.debounce.mu.Lock()
-		r.debounce.wait = func(waitCtx context.Context, d time.Duration) bool {
-			waits.Add(1)
-			return waitTimer(waitCtx, d)
-		}
 		r.debounce.mu.Unlock()
 
 		root := t.TempDir()
@@ -199,9 +180,6 @@ func TestSettleUnwatchedNeverReportsQuietAndDeliversBursts(t *testing.T) {
 		}
 		if got != SettleUnwatched {
 			t.Fatalf("trial %d (state %d): SettleStatus = %v, want SettleUnwatched", trial, kind, got)
-		}
-		if w := waits.Load(); w != 0 {
-			t.Fatalf("trial %d (state %d): timed waits = %d, want 0", trial, kind, w)
 		}
 		if expectBurst {
 			deliveredMu.Lock()

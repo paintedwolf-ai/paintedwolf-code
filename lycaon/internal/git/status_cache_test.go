@@ -50,6 +50,12 @@ func initWatchedTestRepo(t *testing.T) string {
 	repochange.EnsureRoot(t.Context(), dir)
 	t.Cleanup(func() { repochange.CloseRoot(dir) })
 	repochange.SettleRootStatus(t.Context(), dir, 5*time.Second)
+	if !repochange.PlatformBarrierOrdered {
+		// On platforms without an ordered watcher barrier, drain trailing
+		// FSEvents from initTestRepo's git commit before the test starts.
+		time.Sleep(2 * repochange.DefaultDebounce)
+		repochange.SettleRootStatus(t.Context(), dir, 5*time.Second)
+	}
 	return dir
 }
 
