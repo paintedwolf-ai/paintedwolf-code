@@ -29,6 +29,7 @@ type credentialRoot struct {
 	known                      map[string]bool
 
 	epoch                     repochange.Epoch
+	validatedEpoch            repochange.Epoch
 	credEpoch                 repochange.Epoch
 	lossEpoch                 uint64
 	incarnation               uint64
@@ -722,6 +723,12 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 		case event.Kind == repochange.HeadMoved && cov.Complete:
 			// The watcher delivers the changed worktree paths as their own events.
 			return root.makeStep(epoch, false, nil, nil, cov, "head_covered", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true
+		case event.Kind == repochange.WorktreeChanged && hasResyncChange(event):
+			if opening, ok := canSuppressOpeningLocked(root, event, cov); ok {
+				return root.makeStep(epoch, false, nil, nil, cov, "opening_suppressed", reason, earliest, opening.Epoch.Value, qSize, oldestMS, discarded), true
+			}
+			root.full, root.fullReason, root.fullCause = true, reason, "resync"
+			continue
 		case event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0:
 			return root.makeStep(epoch, false, event.Paths, nil, cov, "worktree_delta", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true
 		}
@@ -758,7 +765,7 @@ func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot, c
 			earliest = epoch.Value
 		}
 		reason := producerReasonForEvent(event)
-		if event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
+		if event.Kind == repochange.WorktreeChanged && !hasResyncChange(event) && len(event.Paths) > 0 {
 			return root.makeCredentialStep(epoch, event.Paths, nil, cov, "credential_delta", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true, false
 		}
 		root.full, root.fullReason, root.fullCause, root.fullStream = true, reason, "full_requested", "credential"
@@ -811,6 +818,7 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 		root.invalidatedRepairs = 0
 		root.failedCoverage = repochange.CredentialWatchCoverage{}
 		root.epoch = step.epoch
+		root.validatedEpoch = step.epoch
 		root.credEpoch = step.credEpoch
 		root.lossEpoch = endCov.LossEpoch
 		root.incarnation = endCov.Incarnation

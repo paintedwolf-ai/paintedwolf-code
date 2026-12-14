@@ -445,8 +445,10 @@ func (w *worktreeWatcher) coveredByRootLocked(path string) bool {
 func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
-		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched, Complete: w.truncated == 0 && !w.startup.starting && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit, Opened: w.opened,
+		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
+		Complete:  w.truncated == 0 && !w.startup.starting && !w.faulted && !w.overflowed && w.opened.Value != 0,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
+		Incarnation: w.incarnation, Opened: w.opened,
 	}
 }
 
@@ -465,11 +467,19 @@ func (w *worktreeWatcher) reportCoverage() {
 	}
 }
 
-func (w *worktreeWatcher) loop(ctx context.Context) {
+func (w *worktreeWatcher) loop(ctx context.Context, initial <-chan struct{}) {
 	for {
 		select {
 		case <-w.done:
 			return
+		case <-initial:
+			initial = nil
+			w.mu.Lock()
+			ready := w.startup.finish()
+			w.mu.Unlock()
+			if ready != nil {
+				close(ready)
+			}
 		case ev, ok := <-w.watcher.EventChannel():
 			if !ok {
 				return
@@ -632,8 +642,12 @@ func (w *worktreeWatcher) close() {
 	w.once.Do(func() {
 		w.mu.Lock()
 		w.closed = true
+		openingReady := w.startup.finishOpening()
 		ready := w.startup.finish()
 		w.mu.Unlock()
+		if openingReady != nil {
+			close(openingReady)
+		}
 		if ready != nil {
 			close(ready)
 		}
