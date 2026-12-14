@@ -1,4 +1,4 @@
-import { type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
+import { COMMAND_SCOPES, type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
 import {
   chordHasNonShiftModifier,
   normalizeBinding,
@@ -9,6 +9,10 @@ import {
 
 /** Command strata, ranked by the dispatcher. */
 export type { CommandScope };
+
+export function isCommandScope(value: string): value is CommandScope {
+  return COMMAND_SCOPES.some((scope) => scope === value);
+}
 
 /** The leader is a rebindable entry in its own right, not a declaration. */
 export const NAV_LEADER_ID = "nav.leader";

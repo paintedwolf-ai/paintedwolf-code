@@ -1,4 +1,6 @@
-export type TauriPlatform = "macos" | "windows" | "linux";
+import type { OS_INTERCEPTED_CHORDS } from "../shortcuts/reserved-chords.generated.ts";
+
+export type TauriPlatform = keyof typeof OS_INTERCEPTED_CHORDS;
 
 /**
  * True inside the desktop webview. The build target alone does not count: a

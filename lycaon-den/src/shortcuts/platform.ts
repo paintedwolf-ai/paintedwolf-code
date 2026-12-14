@@ -8,7 +8,7 @@ import {
   OS_INTERCEPTED_CHORDS,
 } from "./reserved-chords.generated.ts";
 
-export const TAURI_PLATFORMS = ["macos", "windows", "linux"] as const satisfies readonly TauriPlatform[];
+export const TAURI_PLATFORMS = Object.keys(OS_INTERCEPTED_CHORDS) as readonly TauriPlatform[];
 
 /** Test platform override. */
 let injectedPlatform: TauriPlatform | null = null;
