@@ -117,7 +117,7 @@ func projectFallbackRevalidated(ctx context.Context, m *Service, sess *api.Sessi
 // the canonical copies of its retained assistant rows for replay fields. Those
 // copies sit before the opener: the rows after it are the contiguous working tail.
 func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *store.CompactionView, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, error) {
-	covered := view.CoveredThroughOrd
+	covered := viewEffectiveCoveredThrough(view, nil)
 	bounds := canonicalTailBounds(cfg)
 	tail, truncated, limitDim, err := m.readCanonicalTailWithLimit(ctx, sess.ID, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
 	if err != nil {

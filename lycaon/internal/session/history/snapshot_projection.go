@@ -273,7 +273,7 @@ func loadViewHistoryFromSnapshot(
 	}
 	view := snap.View
 	canonical := snap.Canonical
-	covered := view.CoveredThroughOrd
+	covered := viewEffectiveCoveredThrough(view, canonical)
 	bounds := canonicalTailBounds(cfg)
 	tail, truncated, limitDim := trimCanonicalTailWithLimit(canonical, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
 	truncated = truncated || (snap.Truncated && len(tail) > 0 && tail[0].Ord > covered+1)
