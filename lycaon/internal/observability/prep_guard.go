@@ -169,7 +169,11 @@ func BeginPrepProgressMonitorWithClock(ctx context.Context, rootPhase string, cl
 		doneCh:       make(chan struct{}),
 	}
 	monCtx = context.WithValue(monCtx, prepMonitorKey{}, m)
-	go m.run(monCtx)
+	// Arm the initial stall timer synchronously before returning so callers
+	// and deterministic fake-clock tests never race with the monitor goroutine's
+	// first clock.After call.
+	initialTimer := clock.After(PrepStallThreshold)
+	go m.run(monCtx, initialTimer)
 	return monCtx, m
 }
 
@@ -329,30 +333,36 @@ func (m *PrepProgressMonitor) signalWake() {
 	}
 }
 
-func (m *PrepProgressMonitor) run(ctx context.Context) {
+func (m *PrepProgressMonitor) run(ctx context.Context, initialTimer <-chan time.Time) {
 	defer close(m.doneCh)
 	for {
-		m.mu.Lock()
-		if m.stopped {
-			m.mu.Unlock()
-			return
-		}
-		elapsed := max(time.Duration(0), m.clock.Now().Sub(m.lastProgress))
-		var waitFor time.Duration
-		if !m.stalled {
-			waitFor = PrepStallThreshold - elapsed
+		var timerCh <-chan time.Time
+		if initialTimer != nil {
+			timerCh = initialTimer
+			initialTimer = nil
 		} else {
-			waitFor = PrepNoProgressCancelTimeout - elapsed
-		}
-		m.mu.Unlock()
-
-		if waitFor <= 0 {
-			if m.evaluate(ctx) {
+			m.mu.Lock()
+			if m.stopped {
+				m.mu.Unlock()
 				return
 			}
-			continue
+			elapsed := max(time.Duration(0), m.clock.Now().Sub(m.lastProgress))
+			var waitFor time.Duration
+			if !m.stalled {
+				waitFor = PrepStallThreshold - elapsed
+			} else {
+				waitFor = PrepNoProgressCancelTimeout - elapsed
+			}
+			m.mu.Unlock()
+
+			if waitFor <= 0 {
+				if m.evaluate(ctx) {
+					return
+				}
+				continue
+			}
+			timerCh = m.clock.After(waitFor)
 		}
-		timerCh := m.clock.After(waitFor)
 		select {
 		case <-m.stopCh:
 			return

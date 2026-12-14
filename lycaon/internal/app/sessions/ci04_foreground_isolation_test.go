@@ -158,6 +158,12 @@ func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (
 	return srv, &count
 }
 
+type ci04ScreenedRoutingClient struct {
+	*ci01RoutingClient
+}
+
+func (ci04ScreenedRoutingClient) OwnsDispatchObserver() bool { return true }
+
 type ci04Hold struct {
 	name    string
 	entered chan struct{}
@@ -416,7 +422,7 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 					},
 				},
 				Model: promptloop.ModelDeps{
-					LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+					LLM: ci04ScreenedRoutingClient{ci01RoutingClient: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"}},
 					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 							return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
@@ -479,7 +485,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 		{name: "history_read", wantPhase: "history_read"},
 		{name: "budget_calculation", wantPhase: "history_budget_measure"},
 		{name: "scoped_policy", wantPhase: "policy_binding"},
-		{name: "foreground_screen_with_basis", wantPhase: "credential_wait"},
+		{name: "foreground_screen_with_basis", wantPhase: "credential_step"},
 	}
 
 	for _, tc := range requiredCases {
@@ -548,7 +554,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					},
 				},
 				Model: promptloop.ModelDeps{
-					LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+					LLM: ci04ScreenedRoutingClient{ci01RoutingClient: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"}},
 					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(bctx context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 							if tc.name == "budget_calculation" && holdEnabled.Load() {
@@ -603,12 +609,8 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
-			// Ensure the active monitor has registered its 30s timer before advancing fakeClock.
-			wantTimers := 1
-			if tc.name == "foreground_screen_with_basis" {
-				wantTimers = 2
-			}
-			fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, wantTimers)
+			// Initial 30s stall timer is armed synchronously when the active monitor starts.
+			fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
 			if got := coordCount.Load(); got != 0 {
 				t.Fatalf("required child %s dispatched %d writes before release, want 0", tc.name, got)
 			}

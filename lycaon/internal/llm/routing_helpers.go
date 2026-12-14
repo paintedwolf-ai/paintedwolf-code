@@ -35,10 +35,14 @@ func notifyDispatch(ctx context.Context) {
 type dispatchClient struct{ modelcall.LLMClient }
 
 // WithClientDispatch supplies the dispatch boundary for directly injected clients.
-// Registry clients publish at their screened provider boundary instead.
+// Registry clients and clients declaring OwnsDispatchObserver publish at their
+// own post-gate boundary instead.
 func WithClientDispatch(client modelcall.LLMClient) modelcall.LLMClient {
 	if client == nil {
 		return nil
+	}
+	if owned, ok := client.(interface{ OwnsDispatchObserver() bool }); ok && owned.OwnsDispatchObserver() {
+		return client
 	}
 	return &dispatchClient{LLMClient: client}
 }
