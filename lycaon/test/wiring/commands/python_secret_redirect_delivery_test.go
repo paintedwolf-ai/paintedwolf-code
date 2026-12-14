@@ -58,8 +58,8 @@ func checkManagedRedirectDelivery(t *testing.T, status int, tool string) {
 	a.Start()
 	defer a.Close()
 	grantPythonReceiver(t, run, a)
-	const script = `import requests,sys
-u,ref,status=sys.argv[1:]
+	const script = `import requests,json
+u,ref,status=json.load(open("inputs.json"))
 try:
     r=requests.post(u,headers={"X-Api-Key":ref},json={"t":ref})
 except requests.RequestException as err:
@@ -72,7 +72,7 @@ print("redirect-complete")`
 		run.script.Steps = []wiring.CitableStep{{Command: `curl -sL -H 'X-Api-Key: ` + ref + `' -d '{"t":"` + ref + `"}' ` + a.URL + "/first"}}
 	} else {
 		requirePythonHTTPRuntime(t, run)
-		run.script.Steps = []wiring.CitableStep{pythonCall(script, a.URL+"/first", ref, strconv.Itoa(status))}
+		run.script.Steps = []wiring.CitableStep{pythonWithInputs(t, run, script, a.URL+"/first", ref, strconv.Itoa(status))}
 	}
 	promptApprovingRecommended(t, session, "check delivery on a redirect")
 	if tool == "curl" {

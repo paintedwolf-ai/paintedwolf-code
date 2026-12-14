@@ -178,7 +178,7 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 					continue
 				}
 				for _, f := range m.ToolResult.Feedback {
-					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "command" && f.Details["rejection_reason"] == res.Stop.Reason {
+					if f.Code == "TOOL_ARGS_INVALID" && m.ToolResult.Tool == "command" && f.Details["python_guest"] == true && f.Details["rejection_reason"] == res.Stop.Reason {
 						return
 					}
 				}

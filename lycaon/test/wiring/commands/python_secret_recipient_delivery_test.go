@@ -48,7 +48,7 @@ func checkManagedRecipientReview(t *testing.T, frontend, mode string) {
 	defer server.Close()
 	grantPythonReceiver(t, run, server)
 	code := "import requests\nrequests.get(" + strconv.Quote(server.URL+"/resource") + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})\nprint('recipient-approved')"
-	run.script.Steps = []wiring.CitableStep{pythonCall(code)}
+	run.script.Steps = []wiring.CitableStep{pythonFile(t, run, code)}
 	if frontend == "curl" {
 		run.script.Steps = []wiring.CitableStep{{Command: "curl -s -H 'X-Api-Key: " + ref + "' " + server.URL + "/resource"}}
 	}
@@ -170,12 +170,12 @@ func TestPythonManagedDeliveryBeforeBody(t *testing.T) {
 	}))
 	defer server.Close()
 	grantPythonReceiver(t, run, server)
-	code := `import requests, sys
-u,header,body=sys.argv[1:]
+	code := `import requests, json
+u,header,body=json.load(open("inputs.json"))
 r=requests.post(u,headers={"X-Api-Key":header,"Expect":"100-continue","Content-Type":"text/plain"},data=body)
 assert r.status_code==417
 print("headers-only")`
-	run.script.Steps = []wiring.CitableStep{pythonCall(code, server.URL, header, body.Metadata.Reference)}
+	run.script.Steps = []wiring.CitableStep{pythonWithInputs(t, run, code, server.URL, header, body.Metadata.Reference)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check early refusal")
 	assertPythonContainment(t, run, sinkSentinel, "headers-only")
 	for ref, want := range map[string]string{header: secretcap.DeliveryHandedOff, body.Metadata.Reference: secretcap.DeliveryNotDispatched} {
@@ -202,8 +202,8 @@ func TestPythonManagedErrorAfterDelivery(t *testing.T) {
 	}))
 	defer server.Close()
 	grantPythonReceiver(t, run, server)
-	const script = `import requests,sys
-url,ref=sys.argv[1:]
+	const script = `import requests,json
+url,ref=json.load(open("inputs.json"))
 try:
     requests.get(url+"/ended?fixture=query-ignored",headers={"X-Api-Key":ref})
 except requests.RequestException as error:
@@ -212,7 +212,7 @@ except requests.RequestException as error:
     print(str(error), "closed-response")
 else:
     raise AssertionError("incomplete HTTP response was accepted")`
-	run.script.Steps = []wiring.CitableStep{pythonCall(script, server.URL, ref)}
+	run.script.Steps = []wiring.CitableStep{pythonWithInputs(t, run, script, server.URL, ref)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check response error")
 	assertPythonContainment(t, run, sinkSentinel, "closed-response")
 	history, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Uses(t.Context(), sess.ProjectID, ref, 0)

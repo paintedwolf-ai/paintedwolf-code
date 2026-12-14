@@ -67,7 +67,7 @@ func TestCoordinatorPythonOfferTracksInstalledRuntime(t *testing.T) {
 				t.Fatalf("managed pytest status=%d for runtime %s", pytest.Status, state)
 			}
 			help := run.h.SettledCommandOutcome(t, run.session, results[1].Content)
-			if (help.Status == 0) != available || (!available && help.StopCode != "COMMAND_PLATFORM_UNAVAILABLE") || (available && help.Stdout == "") {
+			if (help.Status == 0) != available || (!available && len(help.PythonRuntimes) != 0) || (available && help.Stdout == "") {
 				t.Fatalf("bundled help status=%d stop=%s for runtime %s", help.Status, help.StopCode, state)
 			}
 			curl := run.h.SettledCommandOutcome(t, run.session, results[2].Content)

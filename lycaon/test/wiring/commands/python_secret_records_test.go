@@ -107,7 +107,7 @@ func TestPythonRequestEvidenceContainsOnlyOriginAndPath(t *testing.T) {
 	}
 	request := fmt.Sprintf("import os, requests\nr=requests.get(%q,headers={'X-Api-Key':%q})\nprint(r.status_code)", server.URL+"/path?token=query-marker-789", ref)
 	closed := fmt.Sprintf("import requests\ntry:\n    requests.get(%q)\nexcept requests.RequestException as e:\n    print(str(e))", closedURL+"/path?token=query-marker-789")
-	results := runRecordSteps(t, run, pythonCall(request), pythonCall(closed), pythonCall(fmt.Sprintf("literal=%q\nprint('done')", sinkSentinel)))
+	results := runRecordSteps(t, run, pythonFile(t, run, request), pythonCall(closed), pythonCall(fmt.Sprintf("literal=%q\nprint('done')", sinkSentinel)))
 	if !received.Load() {
 		t.Fatal("receiver missed authorized request")
 	}

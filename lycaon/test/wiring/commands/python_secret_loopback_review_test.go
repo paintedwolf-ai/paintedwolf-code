@@ -46,7 +46,7 @@ func TestPythonOnceReviewsRepeatedManagedLoopback(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			script := fmt.Sprintf("import requests\nurl=%q\nfor _ in range(%d): assert requests.get(url).status_code==204\nfor _ in range(%d): assert requests.get(url,headers={'X-Api-Key':%q}).status_code==204\nprint('complete')", server.URL, tc.plain, tc.protected, ref)
-			run.script.Steps = []wiring.CitableStep{pythonCall(script)}
+			run.script.Steps = []wiring.CitableStep{pythonFile(t, run, script)}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}
 			var reviews loopbackReviewCounts
 			port := server.Listener.Addr().(*net.TCPAddr).Port

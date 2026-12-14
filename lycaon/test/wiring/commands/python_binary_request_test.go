@@ -66,7 +66,7 @@ print("binary-transferred")`
 	}
 	var input []byte
 	err = run.h.DB.QueryRowContext(t.Context(), `SELECT json_extract(call.value, '$.args') FROM messages, json_each(messages.tool_calls_json) call
-WHERE messages.session_id = ? AND json_extract(call.value, '$.name') = 'python'`, run.session).Scan(&input)
+WHERE messages.session_id = ? AND json_extract(call.value, '$.name') = 'command' AND json_extract(call.value, '$.args.python_runtime') = 'bundled'`, run.session).Scan(&input)
 	testutil.FailErr(t, "read stored Python call arguments", err)
 	if !bytes.Contains(input, []byte("binary-transferred")) {
 		t.Fatal("missing stored Python source")

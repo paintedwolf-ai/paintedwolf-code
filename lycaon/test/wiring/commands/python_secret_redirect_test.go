@@ -76,8 +76,8 @@ func runManagedRedirectFixture(t *testing.T, location, value string, follow, cro
 	}))
 	defer server.Close()
 	grantPythonReceiver(t, run, append(listeners, server)...)
-	const script = `import requests, sys
-u, ref, follow=sys.argv[1:]
+	const script = `import requests, json
+u, ref, follow=json.load(open("inputs.json"))
 r=requests.get(u,headers={"X-Api-Key":ref},allow_redirects=follow=="yes")
 assert not r.history and r.status_code==302
 assert r.headers["Location"].endswith(ref)
@@ -86,7 +86,7 @@ print("screened-location")`
 	if follow {
 		flag, marker = "yes", "HTTP_REQUEST_FAILED"
 	}
-	run.script.Steps = []wiring.CitableStep{pythonCall(script, server.URL+"/start", ref, flag)}
+	run.script.Steps = []wiring.CitableStep{pythonWithInputs(t, run, script, server.URL+"/start", ref, flag)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check redirect policy")
 	assertPythonContainment(t, run, value, marker)
 	if initial.Load() != 1 || followed.Load() != 0 {
