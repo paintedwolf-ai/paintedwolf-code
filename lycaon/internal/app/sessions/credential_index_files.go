@@ -442,7 +442,7 @@ func (i *credentialIndex) walkAnchoredDir(
 	subdirs, err := i.streamAnchoredDirEntries(ctx, root, dirRoot, dirFile, rel, abs, batch, stats, seen)
 	_ = dirFile.Close()
 	if err != nil {
-		return qualifyAnchoredPathError(rel, err)
+		return err
 	}
 	walkedDirs[rel] = true
 	return i.descendAnchoredSubdirs(ctx, root, dirRoot, subdirs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
@@ -497,7 +497,7 @@ func (i *credentialIndex) streamAnchoredDirEntries(
 			return subdirs, nil
 		}
 		if readErr != nil {
-			return nil, readErr
+			return nil, qualifyAnchoredPathError(rel, readErr)
 		}
 	}
 }
