@@ -308,6 +308,47 @@ func renderEditorActionsForReps(
 	wReps []workerRep,
 	sum *CartesianSummary,
 ) error {
+	var stockOverlay hoststate.PackOverlay
+	for i := range wReps {
+		if wReps[i].ws.Overlay.ID == "stock" {
+			stockOverlay = wReps[i].ws.Overlay
+			break
+		}
+	}
+	if stockOverlay.ID == "" {
+		return fmt.Errorf("missing stock worker overlay for editor actions")
+	}
+	stockPresetCache := map[string]workerRep{}
+	stockPresetRep := func(profileID string) (workerRep, error) {
+		if cached, ok := stockPresetCache[profileID]; ok {
+			return cached, nil
+		}
+		ws, err := hoststate.BuildWorkerState(ctx, stockOverlay, hoststate.WorkerAgent{
+			ID:          profileID,
+			ToolProfile: profileID,
+		}, hoststate.WorkerSeed{
+			Posture:           api.SessionPostureBuild,
+			BranchView:        hoststate.BranchMainGit,
+			RootCount:         1,
+			Loading:           hoststate.WorkerLoadingAllLoaded,
+			ParentSessionMode: api.SessionModeAgent,
+			WebSearch:         true,
+		})
+		if err != nil {
+			return workerRep{}, err
+		}
+		if ws.Excluded != "" {
+			return workerRep{}, fmt.Errorf("stock editor preset %s excluded: %s", profileID, ws.Excluded)
+		}
+		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
+		if err != nil {
+			return workerRep{}, err
+		}
+		rep := workerRep{ws: ws, auth: auth}
+		stockPresetCache[profileID] = rep
+		return rep, nil
+	}
+
 	occ := closedEditorPromptVars()
 	covered := map[bool]bool{}
 	for _, action := range actions {
@@ -316,7 +357,7 @@ func renderEditorActionsForReps(
 			return fmt.Errorf("missing editor preset %s", action.Execution.Preset)
 		}
 		ref := strings.TrimPrefix(action.Execution.PromptRef, "guidance/")
-		matched := false
+		var reps []workerRep
 		for _, rep := range wReps {
 			if rep.ws.Overlay.ID != "stock" || rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
 				continue
@@ -324,18 +365,27 @@ func renderEditorActionsForReps(
 			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
 				continue
 			}
+			reps = append(reps, rep)
+		}
+		if len(reps) == 0 {
+			rep, err := stockPresetRep(preset.ToolProfile)
+			if err != nil {
+				return fmt.Errorf("editor action %s stock preset %s: %w", ref, preset.ToolProfile, err)
+			}
+			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
+				return fmt.Errorf("editor action %s stock preset %s command_mutation=%t, want %t", ref, preset.ToolProfile, rep.auth.Reader.Held()["command_mutation"], preset.Writes)
+			}
+			reps = append(reps, rep)
+		}
+		for _, rep := range reps {
 			text, err := gr.RenderWithReader(ctx, rep.auth.Reader, ref, occ)
 			if err != nil {
 				return err
 			}
-			matched = true
 			covered[preset.Writes] = true
 			sum.InjectAndGuidanceCount++
 			viols := checkClaimsOnce(s, ref+" ("+rep.ws.ID+")", text, rep.auth, rep.ws.ParentSessionMode, rep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
 			sum.Violations = append(sum.Violations, viols...)
-		}
-		if !matched {
-			return fmt.Errorf("editor action %s lacks a matching %s reader (writes=%t)", ref, preset.ToolProfile, preset.Writes)
 		}
 	}
 	if !covered[true] || !covered[false] {
