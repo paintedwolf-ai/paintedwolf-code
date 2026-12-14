@@ -11,8 +11,8 @@ from checkpoint import atomic_json
 from contracts import check
 
 
-ALLOWED_SOURCES = frozenset({"synthetic", "permitted_repository", "factory_capture", "factory_review"})
 DERIVED_SOURCES = frozenset({"factory_capture", "factory_review"})
+ALLOWED_SOURCES = DERIVED_SOURCES | {"synthetic", "permitted_repository"}
 
 
 def key_bytes(path=None):

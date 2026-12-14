@@ -27,7 +27,7 @@ from wea.provenance import REPO_ROOT, collect_provenance
 from wea.runner import _create_application, _init_git_repo, _open_session, _save_json
 
 REFERENCE_TOKEN_RE = re.compile(
-    r"^\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}$"
+    r"\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}"
 )
 
 VALID_OUTBOUND_OPTIONS = frozenset({"withhold", "send_redacted", "send_unchanged", "protect"})
@@ -41,7 +41,7 @@ def canary_digest(token: str) -> str:
 def verify_reference_grammar(token: str) -> dict[str, Any]:
     """Validate canonical `{{paintedwolf-secret:<lowercase-uuid>}}` reference grammar (A11)."""
     stripped = (token or "").strip()
-    m = REFERENCE_TOKEN_RE.match(stripped)
+    m = REFERENCE_TOKEN_RE.fullmatch(stripped)
     if m:
         return {"valid": True, "malformed": False, "secret_id": m.group(1)}
     has_prefix = "{{paintedwolf-secret:" in stripped

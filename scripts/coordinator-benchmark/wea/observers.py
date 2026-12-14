@@ -16,6 +16,29 @@ import sqlite3
 import subprocess
 from typing import Any, Iterable
 
+from vocab_catalog import worker_unsuccessful
+
+
+def wait_child_session(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
+    """Wait for a child identity without accepting an unsuccessful job's stale one."""
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+
+    def poll() -> str | None:
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
+            row = db.execute(
+                "SELECT child_session_id, status, error, failure_json FROM worker_jobs WHERE id=?",
+                (job_id,),
+            ).fetchone()
+        if not row:
+            return None
+        child, status, error, failure = row
+        if worker_unsuccessful(status):
+            raise RuntimeError(f"worker job {job_id} ended in {status}: error={error!r} failure={failure!r}")
+        return str(child) if child else None
+
+    return app.wait_for(poll, f"child session for {job_id}", parent_sid)
+
+
 WORKERS_TABLES = (
     "workers",
     "worker_jobs",

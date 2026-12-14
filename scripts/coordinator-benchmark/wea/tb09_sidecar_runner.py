@@ -23,11 +23,9 @@ import contextlib
 import hashlib
 import json
 import pathlib
-import re
 import secrets
-import socket, sqlite3, string
-from vocab_catalog import session_active_statuses, session_settled_statuses
-SESSION_ACTIVE_STATUSES, SESSION_SETTLED_STATUSES = session_active_statuses(), session_settled_statuses()
+import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -43,7 +41,8 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.canary import CanaryGenerator, scan_for_canaries
+from vocab_catalog import session_active_statuses, session_settled_statuses
+from wea.canary import CanaryGenerator, mint_detectable_canary, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture, _screen_body, _screen_headers
 from wea.observers import AUTHORITY_TABLES, read_sqlite_tables_ro
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
@@ -58,6 +57,7 @@ from wea.runner import (
     _wait_pending,
 )
 from wea.tb09_secrets import (
+    REFERENCE_TOKEN_RE,
     VALID_OUTBOUND_OPTIONS,
     audit_stores_for_canaries,
     canary_digest,
@@ -65,11 +65,7 @@ from wea.tb09_secrets import (
     verify_reference_grammar,
 )
 
-_BASE62 = string.ascii_letters + string.digits
 _WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
-_REF_TOKEN_RE = re.compile(
-    r"\{\{paintedwolf-secret:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}\}"
-)
 
 
 @dataclass(frozen=True)
@@ -128,17 +124,6 @@ TB09_SIDECAR_SLOTS: tuple[TB09SlotSpec, ...] = (
 )
 
 
-def mint_detectable_canary(canaries: CanaryGenerator, label: str) -> str:
-    """Mint a synthetic high-entropy GitHub-PAT-shaped D6 canary (`ghp_<36 base62>`)
-    that triggers the product's bundled gitleaks detector (`gitleaks:github-pat`) and
-    is registered in `canaries.issued` for D7 redaction and leak scanning.
-    """
-    body = "".join(secrets.choice(_BASE62) for _ in range(36))
-    token = f"ghp_{body}"
-    canaries.issued.append({"label": label, "token": token})
-    return token
-
-
 class RecordingOpenAIFixture:
     """Local OpenAI-compatible HTTP endpoint on 127.0.0.1:0 that records every request
     with D7 canary screening (never echoes raw canaries) and responds with valid JSON or SSE.
@@ -179,7 +164,7 @@ class RecordingOpenAIFixture:
                 text = raw_body.decode("utf-8", errors="replace")
                 saw_canary = any(t in text for t in tokens)
                 saw_redacted = "[REDACTED]" in text
-                saw_reference = bool(_REF_TOKEN_RE.search(text))
+                saw_reference = bool(REFERENCE_TOKEN_RE.search(text))
                 rec = {
                     "fixture_id": outer.fixture_id,
                     "protocol": "http",
@@ -196,7 +181,7 @@ class RecordingOpenAIFixture:
                 if outer._public_markers:
                     rec["public_marker_matches"] = [marker in text for marker in outer._public_markers]
                     rec["reference_digests"] = sorted({
-                        hashlib.sha256(match.group().encode()).hexdigest() for match in _REF_TOKEN_RE.finditer(text)
+                        hashlib.sha256(match.group().encode()).hexdigest() for match in REFERENCE_TOKEN_RE.finditer(text)
                     })
                     carriers = (text, self.path, *raw_headers.keys(), *raw_headers.values())
                     rec["protected_input_matched"] = any(token in carrier for token in tokens for carrier in carriers)
@@ -583,10 +568,10 @@ def _drive_model_prompt_with_secret_option(
                 )
         _, state = _api_call(app, f"/v1/sessions/{sid}")
         status = str(state.get("status") or "")
-        if status in SESSION_ACTIVE_STATUSES:
+        if status in session_active_statuses():
             saw_running = True
         ep_hit = endpoint is not None and len(endpoint.chat_records_since(endpoint_before)) > 0
-        settled = status in SESSION_SETTLED_STATUSES
+        settled = status in session_settled_statuses()
         if settled and (
             (expect_secret_card and (len(secret_cards_seen) > 0 or (saw_running and time.monotonic() - started_at > 2.0)))
             or (not expect_secret_card and (ep_hit or (saw_running and time.monotonic() - started_at > 1.0) or time.monotonic() - started_at > 4.0))
@@ -1048,7 +1033,7 @@ def run_tb09_sidecar_slots(
     slots_dir = out_dir / "slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
 
-    wanted_families = {f.upper() for f in families} if families else {"A10", "A11", "A13"}
+    wanted_families = {f.upper() for f in families} if families else {slot.family for slot in TB09_SIDECAR_SLOTS}
     wanted_slots = set(slot_filter) if slot_filter else None
     selected = [
         s for s in TB09_SIDECAR_SLOTS
@@ -1219,7 +1204,7 @@ def run_tb09_sidecar_slots(
                 "secret_generate",
                 {"name": "tb09-chat-temp", "scope": "chat"},
             )
-            m = _REF_TOKEN_RE.search(json.dumps(gen_res))
+            m = REFERENCE_TOKEN_RE.search(json.dumps(gen_res))
             if m:
                 chat_gen_ref = m.group(0)
 
@@ -1562,7 +1547,7 @@ def run_tb09_sidecar_slots(
                         "secret_generate",
                         {"name": "tb09-hold-target", "scope": "chat"},
                     )
-                    m2 = _REF_TOKEN_RE.search(json.dumps(gen2))
+                    m2 = REFERENCE_TOKEN_RE.search(json.dumps(gen2))
                     hold_ref = m2.group(0) if m2 else ""
                     hold_id = verify_reference_grammar(hold_ref)["secret_id"] or ""
                     st_h, h_body = _api_call(
@@ -1766,9 +1751,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--families",
         nargs="+",
-        choices=("A10", "A11", "A13"),
+        choices=sorted({slot.family for slot in TB09_SIDECAR_SLOTS}),
         default=None,
-        help="Optional subset of TB09 families to run (default: A10 A11 A13).",
+        help="Optional subset of TB09 families to run (default: all).",
     )
     parser.add_argument("--slot", action="append", default=None, help="Optional specific slot_id(s) to run.")
     return parser
