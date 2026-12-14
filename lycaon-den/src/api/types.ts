@@ -11530,8 +11530,10 @@ export interface components {
             url?: string;
             host?: string;
             port?: number;
+            time_zone?: string;
             /** Format: int64 */
             delay_ms?: number;
+            /** @description A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset. */
             at?: string;
             /** Format: int64 */
             every_minutes?: number;
@@ -11767,6 +11769,8 @@ export interface components {
             name?: string;
             prompt?: string;
             conditions?: components["schemas"]["WatchCondition"][];
+            /** @description Clear the replacement gate. Do not send a gate with this option. */
+            clear_gate?: boolean;
             gate?: components["schemas"]["WatchGate"];
             min_gap_minutes?: number;
             target?: components["schemas"]["StandingWatchTarget"];

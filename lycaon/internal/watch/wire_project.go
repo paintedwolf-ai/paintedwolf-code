@@ -124,9 +124,10 @@ func ConditionToWire(c awaitstore.Condition) wire.WatchCondition {
 		URL:          c.URL,
 		Host:         c.Host,
 		Port:         int(c.Port),
-		DelayMs:      c.DelayMS,
+		DelayMs:      nonzeroTimerValue(c.DelayMS),
+		TimeZone:     c.TimeZone,
 		At:           c.At,
-		EveryMinutes: c.EveryMinutes,
+		EveryMinutes: nonzeroTimerValue(c.EveryMinutes),
 		Calendar:     cal,
 		RootID:       c.Root,
 		Path:         c.Path,
@@ -134,6 +135,30 @@ func ConditionToWire(c awaitstore.Condition) wire.WatchCondition {
 		IncludeOwn:   c.IncludeOwn,
 		Ref:          c.Ref,
 	}
+}
+
+func nonzeroTimerValue(v int64) *int64 {
+	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
+func requestConditions(raw []wire.WatchCondition) ([]awaitstore.Condition, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	if len(raw) == 0 {
+		return nil, invalidField("conditions", "at least one condition is required")
+	}
+	conditions := make([]awaitstore.Condition, len(raw))
+	for i, c := range raw {
+		if c.DelayMs != nil && *c.DelayMs <= 0 || c.EveryMinutes != nil && *c.EveryMinutes <= 0 {
+			return nil, invalidField("conditions", "timer intervals must be positive")
+		}
+		conditions[i] = ConditionFromWire(c)
+	}
+	return conditions, nil
 }
 
 // ConditionFromWire converts an OpenAPI watch condition DTO to a runtime condition.
@@ -158,6 +183,13 @@ func ConditionFromWire(c wire.WatchCondition) awaitstore.Condition {
 	if c.Port > 0 && c.Port <= 65535 {
 		port = uint16(c.Port)
 	}
+	var delay, every int64
+	if c.DelayMs != nil {
+		delay = *c.DelayMs
+	}
+	if c.EveryMinutes != nil {
+		every = *c.EveryMinutes
+	}
 	return awaitstore.Condition{
 		Kind:         strings.TrimSpace(c.Kind),
 		Handles:      handles,
@@ -166,9 +198,10 @@ func ConditionFromWire(c wire.WatchCondition) awaitstore.Condition {
 		URL:          strings.TrimSpace(c.URL),
 		Host:         strings.TrimSpace(c.Host),
 		Port:         port,
-		DelayMS:      c.DelayMs,
+		DelayMS:      delay,
+		TimeZone:     strings.TrimSpace(c.TimeZone),
 		At:           strings.TrimSpace(c.At),
-		EveryMinutes: c.EveryMinutes,
+		EveryMinutes: every,
 		Calendar:     cal,
 		Root:         strings.TrimSpace(c.RootID),
 		Path:         strings.TrimSpace(c.Path),
@@ -406,88 +439,55 @@ func AgentWatchToWire(ctx context.Context, s *Store, reg Registration) wire.Agen
 	}
 }
 
-// CreateRequestToInput converts CreateStandingWatchRequest to StandingWatchInput.
-func CreateRequestToInput(projectID string, req wire.CreateStandingWatchRequest) StandingWatchInput {
-	conds := make([]awaitstore.Condition, len(req.Conditions))
-	for i, c := range req.Conditions {
-		conds[i] = ConditionFromWire(c)
+func watchTargetFromWire(target *wire.StandingWatchTarget) *StandingTarget {
+	if target == nil {
+		return nil
 	}
-	in := StandingWatchInput{
-		ProjectID:     strings.TrimSpace(projectID),
-		Name:          req.Name,
-		Prompt:        req.Prompt,
-		Conditions:    conds,
-		Gate:          GateFromWire(req.Gate),
-		WorkflowID:    req.WorkflowID,
-		ModelID:       req.ModelID,
-		AllowUnpriced: &req.AllowUnpriced,
-		TimeZone:      req.TimeZone,
-	}
-	if req.MinGapMinutes > 0 {
-		v := req.MinGapMinutes
-		in.MinGapMinutes = &v
-	}
-	if req.Target != nil {
-		in.Target = &StandingTarget{Kind: req.Target.Kind, SessionID: req.Target.SessionID}
-	}
-	if req.RunSpendLimitNanoUsd > 0 {
-		usd := NanoUSDToUSD(req.RunSpendLimitNanoUsd)
-		in.RunSpendLimitUSD = &usd
-	}
-	if req.DailyRunCap > 0 {
-		capVal := req.DailyRunCap
-		in.DailyRunCap = &capVal
-	}
-	return in
+	return &StandingTarget{Kind: target.Kind, SessionID: target.SessionID}
 }
 
-// KeepRequestToInput converts KeepWatchRequest to StandingWatchInput and base revision.
-func KeepRequestToInput(projectID string, req wire.KeepWatchRequest) (StandingWatchInput, int) {
-	conds := make([]awaitstore.Condition, len(req.Conditions))
-	for i, c := range req.Conditions {
-		conds[i] = ConditionFromWire(c)
+func watchSpendFromWire(raw *int64) *float64 {
+	if raw == nil {
+		return nil
 	}
-	in := StandingWatchInput{
-		Enable:     req.Enable,
-		ProjectID:  strings.TrimSpace(projectID),
-		Name:       req.Name,
-		Prompt:     req.Prompt,
-		Conditions: conds,
-		Gate:       GateFromWire(req.Gate),
-		WorkflowID: req.WorkflowID,
-		ModelID:    req.ModelID,
-		TimeZone:   req.TimeZone,
-	}
-	if req.AllowUnpriced {
-		v := true
-		in.AllowUnpriced = &v
-	}
-	if req.MinGapMinutes > 0 {
-		v := req.MinGapMinutes
-		in.MinGapMinutes = &v
-	}
-	if req.Target != nil {
-		in.Target = &StandingTarget{Kind: req.Target.Kind, SessionID: req.Target.SessionID}
-	}
-	if req.RunSpendLimitNanoUsd > 0 {
-		usd := NanoUSDToUSD(req.RunSpendLimitNanoUsd)
-		in.RunSpendLimitUSD = &usd
-	}
-	if req.DailyRunCap > 0 {
-		capVal := req.DailyRunCap
-		in.DailyRunCap = &capVal
-	}
-	return in, req.Revision
+	return new(NanoUSDToUSD(*raw))
 }
 
-// UpdateRequestToPatch converts UpdateStandingWatchRequest to StandingWatchPatch and base revision.
-func UpdateRequestToPatch(req wire.UpdateStandingWatchRequest) (StandingWatchPatch, int) {
-	var conds []awaitstore.Condition
-	if len(req.Conditions) > 0 {
-		conds = make([]awaitstore.Condition, len(req.Conditions))
-		for i, c := range req.Conditions {
-			conds[i] = ConditionFromWire(c)
-		}
+func CreateRequestToInput(projectID string, req wire.CreateStandingWatchRequest) (StandingWatchInput, error) {
+	conds, err := requestConditions(req.Conditions)
+	if err != nil {
+		return StandingWatchInput{}, err
+	}
+	return StandingWatchInput{
+		ProjectID: projectID, Name: req.Name, Prompt: req.Prompt, Conditions: conds,
+		Gate: GateFromWire(req.Gate), Target: watchTargetFromWire(req.Target),
+		WorkflowID: req.WorkflowID, ModelID: req.ModelID, TimeZone: req.TimeZone,
+		MinGapMinutes: req.MinGapMinutes, AllowUnpriced: &req.AllowUnpriced,
+		RunSpendLimitUSD: watchSpendFromWire(req.RunSpendLimitNanoUsd), DailyRunCap: req.DailyRunCap,
+	}, nil
+}
+
+func KeepRequestToInput(projectID string, req wire.KeepWatchRequest) (StandingWatchInput, error) {
+	conds, err := requestConditions(req.Conditions)
+	if err != nil {
+		return StandingWatchInput{}, err
+	}
+	return StandingWatchInput{
+		ProjectID: projectID, Name: req.Name, Prompt: req.Prompt, Conditions: conds,
+		Gate: GateFromWire(req.Gate), ClearGate: req.ClearGate, Enable: req.Enable, Target: watchTargetFromWire(req.Target),
+		WorkflowID: req.WorkflowID, ModelID: req.ModelID, TimeZone: req.TimeZone,
+		MinGapMinutes: req.MinGapMinutes, AllowUnpriced: req.AllowUnpriced,
+		RunSpendLimitUSD: watchSpendFromWire(req.RunSpendLimitNanoUsd), DailyRunCap: req.DailyRunCap,
+	}, nil
+}
+
+func UpdateRequestToPatch(req wire.UpdateStandingWatchRequest) (StandingWatchPatch, error) {
+	conds, err := requestConditions(req.Conditions)
+	if err != nil {
+		return StandingWatchPatch{}, err
+	}
+	if req.Gate != nil && req.ClearGate {
+		return StandingWatchPatch{}, invalidField("clear_gate", "cannot both set and clear the gate")
 	}
 	patch := StandingWatchPatch{
 		Name:          req.Name,
@@ -507,17 +507,12 @@ func UpdateRequestToPatch(req wire.UpdateStandingWatchRequest) (StandingWatchPat
 		patch.SetGate = true
 		patch.Gate = GateFromWire(req.Gate)
 	}
-	if req.Target != nil {
-		patch.Target = &StandingTarget{Kind: req.Target.Kind, SessionID: req.Target.SessionID}
-	}
-	if req.RunSpendLimitNanoUsd != nil {
-		usd := NanoUSDToUSD(*req.RunSpendLimitNanoUsd)
-		patch.RunSpendLimitUSD = &usd
-	}
+	patch.Target = watchTargetFromWire(req.Target)
+	patch.RunSpendLimitUSD = watchSpendFromWire(req.RunSpendLimitNanoUsd)
 	if req.State != nil && *req.State == string(StateEnabled) {
 		patch.Enable = true
 	}
-	return patch, req.Revision
+	return patch, nil
 }
 
 // BuildWatchEventTx constructs a WatchEvent inside tx before commit.

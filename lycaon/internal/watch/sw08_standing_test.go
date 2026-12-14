@@ -233,7 +233,7 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 	}
 	var spendErr *watch.SpendUnenforceableError
 	if _, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
-		ProjectID: h.projectID, Name: "Unpriced", Prompt: "run", ModelID: "custom:unpriced",
+		ProjectID: h.projectID, Name: "Unpriced", Prompt: "run", ModelID: new("custom:unpriced"),
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
 	}); !errors.As(err, &spendErr) {
 		t.Fatalf("expected SpendUnenforceableError, got %v", err)
@@ -266,7 +266,7 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 	for i := 5; i <= 100; i++ {
 		_, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
 			ProjectID: h.projectID, Name: fmt.Sprintf("Standing #%03d", i), Prompt: "Periodic check.",
-			ModelID: "custom:unpriced", AllowUnpriced: &allowUnpriced,
+			ModelID: new("custom:unpriced"), AllowUnpriced: &allowUnpriced,
 			Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
 		})
 		testutil.FailErr(t, "create standing watch to 100", err)

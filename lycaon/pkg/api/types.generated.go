@@ -3536,13 +3536,13 @@ type CreateStandingWatchRequest struct {
 	Prompt               string               `json:"prompt"`
 	Conditions           []WatchCondition     `json:"conditions"`
 	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        int                  `json:"min_gap_minutes,omitempty"`
+	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
 	Target               *StandingWatchTarget `json:"target,omitempty"`
 	WorkflowID           string               `json:"workflow_id,omitempty"`
-	ModelID              string               `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd,omitempty"`
+	ModelID              *string              `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
 	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
-	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
+	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
 	TimeZone             string               `json:"time_zone,omitempty"`
 }
 
@@ -5801,17 +5801,19 @@ func (v InvocationReceiptList) MarshalJSON() ([]byte, error) {
 
 // KeepWatchRequest
 type KeepWatchRequest struct {
-	Name                 string               `json:"name,omitempty"`
-	Prompt               string               `json:"prompt,omitempty"`
-	Conditions           []WatchCondition     `json:"conditions,omitempty"`
+	Name       string           `json:"name,omitempty"`
+	Prompt     string           `json:"prompt,omitempty"`
+	Conditions []WatchCondition `json:"conditions,omitempty"`
+	// Clear the replacement gate. Do not send a gate with this option.
+	ClearGate            bool                 `json:"clear_gate,omitempty"`
 	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        int                  `json:"min_gap_minutes,omitempty"`
+	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
 	Target               *StandingWatchTarget `json:"target,omitempty"`
 	WorkflowID           string               `json:"workflow_id,omitempty"`
-	ModelID              string               `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd int64                `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
-	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
+	ModelID              *string              `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool                `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
 	TimeZone             string               `json:"time_zone,omitempty"`
 	// Required when replacing a standing watch. Use the revision reviewed by the person.
 	Revision int `json:"revision,omitempty"`
@@ -12620,15 +12622,17 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
-	ProcessID    string                 `json:"process_id,omitempty"`
-	Cursor       int64                  `json:"cursor,omitempty"`
-	URL          string                 `json:"url,omitempty"`
-	Host         string                 `json:"host,omitempty"`
-	Port         int                    `json:"port,omitempty"`
-	DelayMs      int64                  `json:"delay_ms,omitempty"`
+	Kind      string `json:"kind"`
+	ProcessID string `json:"process_id,omitempty"`
+	Cursor    int64  `json:"cursor,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	TimeZone  string `json:"time_zone,omitempty"`
+	DelayMs   *int64 `json:"delay_ms,omitempty"`
+	// A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
 	At           string                 `json:"at,omitempty"`
-	EveryMinutes int64                  `json:"every_minutes,omitempty"`
+	EveryMinutes *int64                 `json:"every_minutes,omitempty"`
 	Calendar     *WatchCalendarSchedule `json:"calendar,omitempty"`
 	RootID       string                 `json:"root_id,omitempty"`
 	Path         string                 `json:"path,omitempty"`

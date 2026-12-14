@@ -21,7 +21,7 @@ const (
 	DefaultRunSpendLimitUSD     = 2.00
 	MinRunSpendLimitUSD         = 0.10
 	MaxRunSpendLimitUSD         = 100.00
-	DefaultDailyRunCap          = 24
+	DefaultDailyRunCap          = 8
 	MinDailyRunCap              = 1
 	MaxDailyRunCap              = 96
 	MinEveryMinutes             = 15
@@ -108,12 +108,13 @@ type StandingWatchInput struct {
 	MinGapMinutes    *int                   `json:"min_gap_minutes,omitempty"`
 	Target           *StandingTarget        `json:"target,omitempty"`
 	WorkflowID       string                 `json:"workflow_id,omitempty"`
-	ModelID          string                 `json:"model_id,omitempty"`
+	ModelID          *string                `json:"model_id,omitempty"`
 	RunSpendLimitUSD *float64               `json:"run_spend_limit_usd,omitempty"`
 	AllowUnpriced    *bool                  `json:"allow_unpriced,omitempty"`
 	DailyRunCap      *int                   `json:"daily_run_cap,omitempty"`
 	TimeZone         string                 `json:"time_zone,omitempty"`
-	Enable           *bool                  `json:"-"`
+	Enable           *bool                  `json:"enable,omitempty"`
+	ClearGate        bool                   `json:"clear_gate,omitempty"`
 }
 
 // StandingWatchPatch carries partial edits to an existing standing watch.
@@ -180,6 +181,7 @@ type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID,
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
+	ResolveExecution   func(context.Context, StandingWatch) (string, error)
 	ModelPriceCheck    ModelPriceCheck
 	SessionTargetCheck SessionTargetCheck
 	ProjectDefaults    ProjectDefaultsFunc
@@ -305,19 +307,16 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 		out.EveryMinutes = mins
 		return out
 	}
-	loc, err := loadConditionLocation(timeZone)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
 	due := anchor.Add(time.Duration(cond.DelayMS) * time.Millisecond)
 	if minDue := now.Add(time.Minute); due.Before(minDue) {
 		due = minDue
 	}
-	localDue := due.In(loc).Truncate(time.Minute)
-	if due.In(loc).After(localDue) {
-		localDue = localDue.Add(time.Minute)
+	// A wall-clock minute can name two different instants during a fall-back.
+	rounded := due.UTC().Truncate(time.Minute)
+	if due.After(rounded) {
+		rounded = rounded.Add(time.Minute)
 	}
-	out.At = localDue.Format("2006-01-02T15:04")
+	out.At = rounded.Format(time.RFC3339)
 	if strings.TrimSpace(timeZone) != "" {
 		out.TimeZone = strings.TrimSpace(timeZone)
 	} else {
