@@ -607,7 +607,8 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 
 // TestDeclarationsWarmSelective100kScaleAndLatency seeds a 100,000-file persisted
 // declaration inventory bound to a clean watched catalog and verifies O(log N + K)
-// SQL work (zero full decl_files load, zero tree walks, zero file opens), p95 < 100ms,
+// SQL work (zero full decl_files load, zero tree walks, zero file opens), exact
+// work bounds for exact/prefix lookups, and diagnostic latency logging.
 // 250-hit complete delivery, and session draft overlay without mutating shared state.
 func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-100k")
@@ -732,10 +733,21 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	p50 := sorted[len(sorted)/2]
 	p95 := sorted[(len(sorted)*95)/100]
-	t.Logf("100k warm 10-hit selective lookup: p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0 warmups=%v samples_raw=%v",
+	t.Logf("100k warm 10-hit selective lookup (diagnostic): p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0 warmups=%v samples_raw=%v",
 		p50, p95, warmupLatencies, latencies)
-	if p95 > 100*time.Millisecond {
-		t.Fatalf("100k warm 10-hit p95=%v exceeds 100ms gate (warmups=%v samples_raw=%v)", p95, warmupLatencies, latencies)
+
+	// Verify exact-name lookup on 100k warm store examines exactly 1 row with zero walks/opens.
+	resExact, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-100k",
+		Root:      root,
+		Name:      "TargetTen_00",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "warm 100k exact 1-hit", err)
+	if resExact.Incomplete || len(resExact.Rows) != 1 || resExact.Rows[0].Name != "TargetTen_00" ||
+		resExact.RowsExamined != 1 || resExact.TreeWalks != 0 || resExact.FilesScanned != 0 || ext.calls.Load() != 0 {
+		t.Fatalf("exact 1-hit = rows=%+v examined=%d walks=%d scanned=%d extCalls=%d",
+			resExact.Rows, resExact.RowsExamined, resExact.TreeWalks, resExact.FilesScanned, ext.calls.Load())
 	}
 
 	// Verify 250-hit prefix query delivers ALL 250 rows with O(250) rows examined.

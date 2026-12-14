@@ -412,20 +412,27 @@ func distinctRunes(s string, maxCount int) []rune {
 }
 
 func runeSubseqMatch(haystack, needle string) bool {
+	ok, _ := runeSubseqMatchSteps(haystack, needle)
+	return ok
+}
+
+func runeSubseqMatchSteps(haystack, needle string) (bool, int64) {
 	if needle == "" {
-		return true
+		return true, 0
 	}
 	nr := []rune(needle)
 	ni := 0
+	var steps int64
 	for _, hr := range haystack {
+		steps++
 		if hr == nr[ni] {
 			ni++
 			if ni == len(nr) {
-				return true
+				return true, steps
 			}
 		}
 	}
-	return false
+	return false, steps
 }
 
 // prefixUpperBound computes the smallest byte string strictly greater than all
@@ -444,7 +451,7 @@ func prefixUpperBound(prefix string) (string, bool) {
 }
 
 // queryPersisted queries persisted decl_rows filtered by req, draftPaths, subtree, and caller admission.
-func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[string]struct{}, subtree string, pathAllowed func(string, Scope) bool) ([]DeclarationRow, int64, error) {
+func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[string]struct{}, subtree string, pathAllowed func(string, Scope) bool) ([]DeclarationRow, int64, int64, error) {
 	var (
 		query      string
 		args       []any
@@ -500,16 +507,17 @@ func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[s
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer func() { _ = rows.Close() }()
 
 	var out []DeclarationRow
 	var examined int64
+	var subseqSteps int64
 	for rows.Next() {
 		var r DeclarationRow
 		if err := rows.Scan(&r.Name, &r.FoldKey, &r.Kind, &r.Path, &r.Line, &r.Ordinal, &r.RevisionKey); err != nil {
-			return nil, examined, err
+			return nil, examined, subseqSteps, err
 		}
 		examined++
 		if subseqNeed != "" {
@@ -517,7 +525,9 @@ func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[s
 			if subseqFold {
 				hay = r.FoldKey
 			}
-			if !runeSubseqMatch(hay, subseqNeed) {
+			ok, steps := runeSubseqMatchSteps(hay, subseqNeed)
+			subseqSteps += steps
+			if !ok {
 				continue
 			}
 		}
@@ -532,10 +542,10 @@ func queryPersisted(ctx context.Context, db *sql.DB, req Query, draftPaths map[s
 		}
 		if req.RowBudget != nil {
 			if err := req.RowBudget(DeclarationRowBytes(r)); err != nil {
-				return nil, examined, err
+				return nil, examined, subseqSteps, err
 			}
 		}
 		out = append(out, r)
 	}
-	return out, examined, rows.Err()
+	return out, examined, subseqSteps, rows.Err()
 }

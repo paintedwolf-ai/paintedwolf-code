@@ -92,6 +92,7 @@ type DeclarationResult struct {
 	FilesErrored      int
 	TreeWalks         int
 	RowsExamined      int64
+	SubseqSteps       int64
 	ParserVersion     string
 	Revision          uint64
 }
