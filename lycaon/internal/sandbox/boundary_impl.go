@@ -106,6 +106,7 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
+	prof.RecallViews = append([]string(nil), prof.RecallViews...)
 	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: prof}), nil
 }
 

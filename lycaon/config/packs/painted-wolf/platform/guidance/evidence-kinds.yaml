@@ -107,7 +107,14 @@ tools:
   scan_compare:  { produces_evidence: { kind: scan } }
   survey_repo:   { produces_evidence: { kind: survey } }
   summarize:     { produces_evidence: { kind: summarize } }
-  recall:        { produces_evidence: { kind: recall } }
+  recall:
+    produces_evidence:
+      kind: recall
+      variants:
+        - when_record_view: [scan.list, scan.summary, scan.findings, scan.compare]
+          kind: scan
+        - when_record_view: [source.history]
+          kind: provenance
   skills_read:   { produces_evidence: { kind: skill } }
   render_view:   { produces_evidence: { kind: render } }
   capture_page:  { produces_evidence: { kind: page } }

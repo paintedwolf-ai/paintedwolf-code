@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_compare
+    - recall
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH"
 effect: block
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: incompatible scans
       path: src/main.go
       profile: coordinator
-      tool: scan_compare
+      tool: recall

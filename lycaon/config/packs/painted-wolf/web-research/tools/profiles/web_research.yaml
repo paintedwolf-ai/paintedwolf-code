@@ -10,7 +10,6 @@ tools:
   complete_leg: sticky
   web_search: sticky
   fetch_url: sticky
-  scan_query: sticky
   skills_read: sticky
   wait: sticky
 deny_tools:
@@ -28,3 +27,4 @@ wait_conditions: [http_ready, port_ready]
 recall_views:
   - shared.findings
   - workflow.review
+  - scan.findings

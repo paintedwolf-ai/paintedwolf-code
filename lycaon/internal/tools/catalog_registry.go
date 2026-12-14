@@ -19,7 +19,7 @@ func RegisteredToolSet(reg *DefaultRegistry) map[string]bool {
 
 // These claims must have handlers before the engine serves tools.
 var bootToolClaimNames = []string{
-	"command", "task", "scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare",
+	"command", "task", "scan_pack",
 	"workflow_compose", "workflow_compose_from_template", "workflow_persist",
 	"workflow_catalog_summaries", "ask_user", "workflow_advance", "fanout_plan", "submit_verdict",
 	"wait",

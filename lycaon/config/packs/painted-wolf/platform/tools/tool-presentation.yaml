@@ -560,29 +560,6 @@ tools:
     running_label: "Running scanners…"
     title_keys: [categories]
     activity: {headline: "scanning security", salience: primary, role: security_scan}
-  scan_query:
-    label: "Scan findings"
-    running_label: "Querying findings…"
-    title_keys: [path, rule_id]
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    title_fallback: "Scan findings"
-  scan_list:
-    label: "Scan list"
-    running_label: "Listing scans…"
-    title_keys: []
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-  scan_summary:
-    label: "Scan results"
-    running_label: "Reading the scan…"
-    title_keys: []
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    title_fallback: "Scan results"
-  scan_compare:
-    label: "Compare scans"
-    running_label: "Comparing scans…"
-    title_keys: []
-    activity: {headline: "scanning security", salience: primary, role: security_scan}
-    title_fallback: "Baseline → current scan"
   git_compare:
     label: "Compare refs"
     title_keys: [base_ref, head_ref]

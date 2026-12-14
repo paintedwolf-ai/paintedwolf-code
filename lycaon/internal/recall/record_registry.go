@@ -106,11 +106,11 @@ func NewRecordRegistry() *RecordRegistry {
 	return &RecordRegistry{views: make(map[string]registeredView)}
 }
 
-// NewStockRecordRegistry builds a registry pre-populated with the five CT09
+// NewStockRecordRegistry builds a registry pre-populated with the CT09 and CT10
 // stock record view specifications compiled from their reader schemas.
 func NewStockRecordRegistry() *RecordRegistry {
 	reg := NewRecordRegistry()
-	for _, spec := range stockViewSpecs() {
+	for _, spec := range allStockViewSpecs() {
 		if err := reg.Register(spec); err != nil {
 			panic(fmt.Sprintf("recall: invalid stock view spec %q: %v", spec.Name, err))
 		}
@@ -462,6 +462,12 @@ func stockViewSpecs() []ViewSpec {
 			Validate:         validateWorkflowReviewParams,
 		},
 	}
+}
+
+// NewStockRecordRegistry builds a registry pre-populated with the CT09 and CT10
+// stock record view specifications compiled from their reader schemas.
+func allStockViewSpecs() []ViewSpec {
+	return append(stockViewSpecs(), scanViewSpecs()...)
 }
 
 func validateSourceHistoryParams(params map[string]any) error {

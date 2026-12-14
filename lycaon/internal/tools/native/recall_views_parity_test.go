@@ -699,8 +699,8 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 }
 
 func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
-	if !isLiveOperation("scan_summary") {
-		t.Fatal("premise failed: scan_summary must be live on pre-CT10 base")
+	if !isLiveOperation("scan_pack") {
+		t.Fatal("premise failed: scan_pack must be live")
 	}
 	if isLiveOperation("source_history") {
 		t.Fatal("premise failed: source_history must be retired and absent from live toolcontract")
@@ -720,14 +720,14 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 			return `{"mode":"lines","rows":[]}`, nil
 		},
 	}))
-	testutil.FailErr(t, "register scan.summary", svc.RecordRegistry().Register(recall.ViewSpec{
-		Name:         "scan.summary",
-		Operation:    "scan_summary",
-		Description:  "Live pre-CT10 view for strict intersection control.",
+	testutil.FailErr(t, "register live.scan", svc.RecordRegistry().Register(recall.ViewSpec{
+		Name:         "live.scan",
+		Operation:    "scan_pack",
+		Description:  "Live view for strict intersection control.",
 		ParamsSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		Handler: func(context.Context, recall.Caller, map[string]any) (*recall.RecordResult, error) {
 			liveCalls++
-			return &recall.RecordResult{View: "scan.summary", Status: "ok", Data: map[string]any{"ok": true}}, nil
+			return &recall.RecordResult{View: "live.scan", Status: "ok", Data: map[string]any{"ok": true}}, nil
 		},
 	}))
 
@@ -768,31 +768,31 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 
 	// 1. Missing-authority negative: unknown reach fails closed even with ViewGrants.
 	missingAuth := tools.InvocationTurn{
-		RecallViewGrants:   map[string]bool{"scan.summary": true, "source.history": true},
+		RecallViewGrants:   map[string]bool{"live.scan": true, "source.history": true},
 		RecallRecordOnly:   true,
 		TurnRootCount:      1,
 		TurnRootCountKnown: true,
 	}
-	assertDenied(t, "missing_authority_live", missingAuth, "scan.summary")
+	assertDenied(t, "missing_authority_live", missingAuth, "live.scan")
 	assertDenied(t, "missing_authority_retired", missingAuth, "source.history")
 
 	// 2. Deferred/unloaded restriction + paired positive controls.
 	liveDeferred := tools.InvocationTurn{
 		TurnOfferedToolNames: []string{"recall"},
-		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, []string{"scan_summary"}),
-		RecallViewGrants:     map[string]bool{"scan.summary": true},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, []string{"scan_pack"}),
+		RecallViewGrants:     map[string]bool{"live.scan": true},
 		TurnRootCount:        1,
 		TurnRootCountKnown:   true,
 	}
-	assertDenied(t, "live_deferred_unloaded", liveDeferred, "scan.summary")
+	assertDenied(t, "live_deferred_unloaded", liveDeferred, "live.scan")
 	liveCallable := tools.InvocationTurn{
-		TurnOfferedToolNames: []string{"recall", "scan_summary"},
-		TurnToolPlan:         toolsurface.Compile([]string{"recall", "scan_summary"}, nil),
-		RecallViewGrants:     map[string]bool{"scan.summary": true},
+		TurnOfferedToolNames: []string{"recall", "scan_pack"},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall", "scan_pack"}, nil),
+		RecallViewGrants:     map[string]bool{"live.scan": true},
 		TurnRootCount:        1,
 		TurnRootCountKnown:   true,
 	}
-	if _, err := callView(liveCallable, "scan.summary"); err != nil {
+	if _, err := callView(liveCallable, "live.scan"); err != nil {
 		t.Fatalf("live_callable positive failed: %v", err)
 	}
 
@@ -822,7 +822,7 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 	// and known zero roots fail closed for retired source.history.
 	rootlessLive := liveCallable
 	rootlessLive.TurnRootCount = 0
-	assertDenied(t, "rootless_live", rootlessLive, "scan.summary")
+	assertDenied(t, "rootless_live", rootlessLive, "live.scan")
 
 	missingRootRetired := retiredCallable
 	missingRootRetired.TurnRootCountKnown = false

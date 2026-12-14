@@ -24,6 +24,7 @@ type ToolProfile struct {
 	WriteGlobs       []string
 	WaitConditions   []string
 	WatchConditions  []string
+	RecallViews      []string
 	CommandEffects   toolcontract.CommandEffects
 	RecallViewGrants map[string]bool
 	RecallViewDenies map[string]bool
@@ -176,6 +177,7 @@ func parseToolProfileWithLiveCheck(data []byte, scopes PathScopeRegistry, liveCh
 		WriteGlobs:       writeGlobs,
 		WaitConditions:   append([]string(nil), raw.WaitConditions...),
 		WatchConditions:  append([]string(nil), raw.WatchConditions...),
+		RecallViews:      append([]string(nil), raw.RecallViews...),
 		CommandEffects:   effects,
 		RecallViewGrants: viewGrants,
 		RecallViewDenies: viewDenies,

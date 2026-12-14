@@ -11,8 +11,6 @@ tools:
   command_stop: sticky
   recall: sticky
   restore_version: sticky
-  scan_query: sticky
-  scan_list: sticky
   record_finding: sticky
   pack_board: sticky
   wait: sticky
@@ -61,3 +59,5 @@ recall_views:
   - shared.findings
   - workflow.review
   - held.call
+  - scan.list
+  - scan.findings

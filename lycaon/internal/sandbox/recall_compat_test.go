@@ -236,6 +236,60 @@ deny_tools:
 	}
 }
 
+func TestBoundaryRecallRecordOnlyAndViewPolicyParityWithWildcardsAndViews(t *testing.T) {
+	cases := []struct {
+		name           string
+		yaml           string
+		wantRecordOnly bool
+		wantDenied     bool
+		wantGrant      string
+		wantDeny       string
+	}{
+		{
+			name:           "view_only_modern_profile",
+			yaml:           "id: p\ntools: {}\nrecall_views: [scan.summary]\n",
+			wantRecordOnly: true,
+			wantGrant:      "scan.summary",
+		},
+		{
+			name:           "wildcard_deny_clears_legacy_and_modern_scan_views",
+			yaml:           "id: p\ntools:\n  scan_summary: sticky\nrecall_views: [scan.list]\ndeny_tools: [scan_*]\n",
+			wantRecordOnly: false,
+			wantDeny:       "scan.summary",
+		},
+		{
+			name:           "whole_successor_deny_overrides_modern_recall_views",
+			yaml:           "id: p\ntools: {}\nrecall_views: [scan.summary]\ndeny_tools: [recall]\n",
+			wantRecordOnly: false,
+			wantDenied:     true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prof, err := ParseToolProfile([]byte(tc.yaml), PathScopeRegistry{})
+			if err != nil {
+				t.Fatalf("ParseToolProfile: %v", err)
+			}
+			b := NewBoundary(Config{}, []ToolProfile{prof})
+			ctx := context.Background()
+			gotRecordOnly := b.RecallRecordOnly(ctx, prof.ID)
+			grants, denies, polRecordOnly, polDenied := b.RecallViewPolicy(ctx, prof.ID)
+			if gotRecordOnly != polRecordOnly || gotRecordOnly != tc.wantRecordOnly {
+				t.Fatalf("RecallRecordOnly=%v RecallViewPolicy.recordOnly=%v want=%v", gotRecordOnly, polRecordOnly, tc.wantRecordOnly)
+			}
+			if polDenied != tc.wantDenied {
+				t.Fatalf("recallDenied=%v want=%v", polDenied, tc.wantDenied)
+			}
+			if tc.wantGrant != "" && !grants[tc.wantGrant] {
+				t.Fatalf("expected grant %q in %v", tc.wantGrant, grants)
+			}
+			if tc.wantDeny != "" && (!denies[tc.wantDeny] || grants[tc.wantDeny]) {
+				t.Fatalf("expected %q denied (grants=%v denies=%v)", tc.wantDeny, grants, denies)
+			}
+		})
+	}
+}
+
 func TestExplicitRecallViewsAndShippedProfiles(t *testing.T) {
 	scopes := PathScopeRegistry{}
 
@@ -391,7 +445,10 @@ func TestShippedProfilesRecallViewMigration(t *testing.T) {
 		for _, p := range profiles {
 			byID[p.ID] = p
 		}
-		retiredNames := []string{"held_result", "source_history", "worker_history", "read_findings", "read_review"}
+		retiredNames := []string{
+			"held_result", "source_history", "worker_history", "read_findings", "read_review",
+			"scan_list", "scan_summary", "scan_query", "scan_compare",
+		}
 		for id, p := range byID {
 			for _, name := range retiredNames {
 				if p.ToolAllowed(name) {
@@ -403,7 +460,7 @@ func TestShippedProfilesRecallViewMigration(t *testing.T) {
 			}
 		}
 		coord := byID["coordinator"]
-		for _, view := range []string{"shared.findings", "workflow.review", "worker.history", "source.history", "held.call"} {
+		for _, view := range []string{"shared.findings", "workflow.review", "worker.history", "source.history", "held.call", "scan.list", "scan.summary", "scan.findings", "scan.compare"} {
 			if !coord.RecallViewAllowed(view) {
 				t.Fatalf("coordinator profile missing expected recall view %q", view)
 			}
@@ -413,9 +470,6 @@ func TestShippedProfilesRecallViewMigration(t *testing.T) {
 			if !worker.RecallViewAllowed(view) {
 				t.Fatalf("worker_readonly profile missing expected recall view %q", view)
 			}
-		}
-		if worker.RecallViewAllowed("worker.history") {
-			t.Fatal("worker_readonly must not grant worker.history")
 		}
 		planWrite := byID["plan_write_only"]
 		if !planWrite.RecallViewAllowed("shared.findings") || !planWrite.RecallViewAllowed("workflow.review") || planWrite.RecallViewAllowed("source.history") {

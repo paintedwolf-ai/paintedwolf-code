@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/recall"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/decisions"
@@ -145,6 +146,18 @@ func (r *Runtime) wireRecallTool() error {
 	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
 		bindings.WorkflowReview = r.deps.Workflows.Manager.Assignments.View
 	}
+	if r.deps.Scanning != nil {
+		var accounting scantoolapi.InventoryAccounting
+		if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
+			accounting = r.deps.Workflows.Manager.Inventory
+		}
+		settingsSvc := r.deps.Settings.Service
+		scanHandlers := r.deps.Scanning.RecordViewHandlers(r.deps.Execution.Rejections, settingsSvc, accounting)
+		bindings.ScanList = scanHandlers.List
+		bindings.ScanSummary = scanHandlers.Summary
+		bindings.ScanFindings = scanHandlers.Findings
+		bindings.ScanCompare = scanHandlers.Compare
+	}
 	if err := native.BindRecallDomainViews(recallSvc, bindings); err != nil {
 		return fmt.Errorf("recall domain views: %w", err)
 	}
@@ -152,6 +165,9 @@ func (r *Runtime) wireRecallTool() error {
 	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
 	recallSvc.SetRecordAuthorizer(turnAuth)
 	recallSvc.SetRecordVisibility(func(ctx context.Context, caller recall.Caller, view string) bool {
+		if !turnAuth(ctx, caller, view) {
+			return false
+		}
 		op, ok := recallSvc.RecordRegistry().OperationForView(view)
 		if !ok || op == "" {
 			return false
@@ -159,6 +175,9 @@ func (r *Runtime) wireRecallTool() error {
 		return r.isRecallOperationVisible(ctx, caller, op)
 	})
 	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, params map[string]any) error {
+		if !turnAuth(ctx, caller, view) {
+			return &recall.ErrRecordDenied{View: view, Reason: "view is not authorized on this turn"}
+		}
 		if op == "" {
 			return &recall.ErrRecordDenied{View: view, Reason: "view has no mapped host operation"}
 		}
@@ -166,6 +185,9 @@ func (r *Runtime) wireRecallTool() error {
 	})
 	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recallSvc); err != nil {
 		return fmt.Errorf("recall tool: %w", err)
+	}
+	if r.deps.Execution.Host.Executor != nil && r.deps.Execution.Host.Executor.Metadata != nil {
+		r.deps.Execution.Host.Executor.Metadata.SetRecallRecordRegistry(recallSvc.RecordRegistry())
 	}
 	return nil
 }

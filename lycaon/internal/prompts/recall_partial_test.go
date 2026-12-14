@@ -2,9 +2,11 @@ package prompts_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -188,5 +190,196 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 		narrowedEnumProj["profile_has_recall_query"] != false {
 		t.Fatalf("narrowed record.view enum must allow only held.call: held=%v source=%v query=%v",
 			narrowedEnumProj["profile_has_recall_held_call"], narrowedEnumProj["profile_has_recall_source_history"], narrowedEnumProj["profile_has_recall_query"])
+	}
+}
+
+type projectedScanRecallViewCase struct {
+	name               string
+	yaml               string
+	offered            []string
+	deferred           []string
+	roots              int
+	proj               map[string]map[string]any
+	wantList           bool
+	wantSummary        bool
+	wantFindings       bool
+	wantCompare        bool
+	wantDrill          bool
+	wantCanReqFindings bool
+}
+
+func projectedScanRecallViewCases() []projectedScanRecallViewCase {
+	return []projectedScanRecallViewCase{
+		{
+			name:      "scan_list_only",
+			yaml:      "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list]\n",
+			offered:   []string{"recall"},
+			roots:     1,
+			wantList:  true,
+			wantDrill: true,
+		},
+		{
+			name:         "scan_findings_only",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.findings]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantFindings: true,
+			wantDrill:    true,
+		},
+		{
+			name:         "no_scan_compare",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantList:     true,
+			wantSummary:  true,
+			wantFindings: true,
+			wantDrill:    true,
+		},
+		{
+			name:         "explicit_deny_recall_views_overrides_grant",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\ndeny_recall_views: [scan.summary, scan.compare]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantList:     true,
+			wantFindings: true,
+			wantDrill:    true,
+		},
+		{
+			name:    "zero_roots_denies_all_scan_views",
+			yaml:    "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered: []string{"recall"},
+			roots:   0,
+		},
+		{
+			name:     "request_tools_with_recall_denied_cannot_load_scan_findings",
+			yaml:     "id: p\ntools:\n  request_tools: sticky\n  command: true\ndeny_tools: [recall]\n",
+			offered:  []string{"request_tools"},
+			deferred: []string{"command"},
+			roots:    1,
+		},
+		{
+			name:     "request_tools_with_generic_only_recall_cannot_load_scan_findings",
+			yaml:     "id: p\ntools:\n  request_tools: sticky\n  recall: true\n",
+			offered:  []string{"request_tools"},
+			deferred: []string{"recall"},
+			roots:    1,
+		},
+		{
+			name:     "request_tools_rootless_with_deferred_recall_cannot_load_scan_findings",
+			yaml:     "id: p\ntools:\n  request_tools: sticky\n  recall: true\nrecall_views: [scan.findings]\n",
+			offered:  []string{"request_tools"},
+			deferred: []string{"recall"},
+			roots:    0,
+		},
+		{
+			name:               "request_tools_legitimately_deferred_recall_can_load_scan_findings",
+			yaml:               "id: p\ntools:\n  request_tools: sticky\n  recall: true\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered:            []string{"request_tools"},
+			deferred:           []string{"recall"},
+			roots:              1,
+			wantCanReqFindings: true,
+		},
+		{
+			name:    "explicit_projected_schema_narrows_to_scan_summary_only",
+			yaml:    "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered: []string{"recall"},
+			roots:   1,
+			proj: map[string]map[string]any{
+				"recall": {
+					"type": "object",
+					"properties": map[string]any{
+						"record": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"view": map[string]any{"type": "string", "enum": []any{"scan.summary"}},
+							},
+						},
+					},
+				},
+			},
+			wantSummary: true,
+			wantDrill:   true,
+		},
+		{
+			name:         "all_authorized",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantList:     true,
+			wantSummary:  true,
+			wantFindings: true,
+			wantCompare:  true,
+			wantDrill:    true,
+		},
+	}
+}
+
+func TestProjectedScanRecallViewAuthority(t *testing.T) {
+	scopes := sandbox.PathScopeRegistry{}
+	parseProfile := func(raw string) sandbox.ToolProfile {
+		t.Helper()
+		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)
+		testutil.FailErr(t, "parse profile", err)
+		return p
+	}
+	factsFor := func(p sandbox.ToolProfile, offered, deferred []string, rootCount int, proj map[string]map[string]any) map[string]any {
+		t.Helper()
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{p},
+			RootCount: rootCount,
+			HasGit:    rootCount > 0,
+		}, prompts.TurnProjection{
+			ProfileID:        p.ID,
+			Plan:             toolsurface.Compile(offered, deferred),
+			Offered:          offered,
+			ProjectedSchemas: proj,
+		})
+		testutil.FailErr(t, "NewReader", err)
+		return reader.Facts()
+	}
+
+	for _, tc := range projectedScanRecallViewCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			p := parseProfile(tc.yaml)
+			f := factsFor(p, tc.offered, tc.deferred, tc.roots, tc.proj)
+			if f["profile_has_recall_scan_list"] != tc.wantList ||
+				f["profile_has_recall_scan_summary"] != tc.wantSummary ||
+				f["profile_has_recall_scan_findings"] != tc.wantFindings ||
+				f["profile_has_recall_scan_compare"] != tc.wantCompare ||
+				f["profile_has_scan_drilldown"] != tc.wantDrill ||
+				f["profile_can_request_recall_scan_findings"] != tc.wantCanReqFindings {
+				t.Fatalf("facts mismatch: list=%v(%v) summary=%v(%v) findings=%v(%v) compare=%v(%v) drill=%v(%v) canReqFindings=%v(%v)",
+					f["profile_has_recall_scan_list"], tc.wantList,
+					f["profile_has_recall_scan_summary"], tc.wantSummary,
+					f["profile_has_recall_scan_findings"], tc.wantFindings,
+					f["profile_has_recall_scan_compare"], tc.wantCompare,
+					f["profile_has_scan_drilldown"], tc.wantDrill,
+					f["profile_can_request_recall_scan_findings"], tc.wantCanReqFindings)
+			}
+		})
+	}
+}
+
+func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
+	cat, err := surfacecatalog.Load()
+	testutil.FailErr(t, "load surfacecatalog", err)
+
+	matched := 0
+	for _, id := range cat.SurfaceIDs() {
+		surf, err := cat.Surface(id)
+		testutil.FailErr(t, "surface "+id, err)
+		if surf.ModeRef != "implement-routing" {
+			continue
+		}
+		matched++
+		for _, name := range slices.Concat(surf.Floor, surf.Loadable) {
+			if name != "command" && prompts.IsProjectFileTool(name) {
+				t.Fatalf("surface %q (mode_ref=implement-routing) exposes non-command project file tool %q; coordinator-mode-implement-routing.md requires command guard", id, name)
+			}
+		}
+	}
+	if matched == 0 {
+		t.Fatal("expected at least one surface with mode_ref=implement-routing")
 	}
 }

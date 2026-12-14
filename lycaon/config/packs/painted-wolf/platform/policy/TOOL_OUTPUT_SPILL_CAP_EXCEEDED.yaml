@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       cap: 67108864
       profile: coordinator
       reason: structured_spill_cap
-      tool: scan_query
+      tool: recall

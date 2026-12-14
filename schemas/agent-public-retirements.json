@@ -1079,6 +1079,18 @@
       "request_budget": [
         "complete_leg"
       ],
+      "scan_compare": [
+        "recall"
+      ],
+      "scan_list": [
+        "recall"
+      ],
+      "scan_query": [
+        "recall"
+      ],
+      "scan_summary": [
+        "recall"
+      ],
       "source_history": [
         "recall"
       ],
