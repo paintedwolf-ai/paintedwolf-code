@@ -1,4 +1,4 @@
-import { navigateFromActivity } from "../../platform/navigation/activity-navigation.ts";
+import { navigateFromActivity, navigateSessionFromActivity } from "../../platform/navigation/activity-navigation.ts";
 import { createEffect, createMemo, untrack } from "solid-js";
 import { chatListSortPref } from "../../settings/chat/chat-list-prefs.ts";
 import { type ShellScope } from "./shell-scope.ts";
@@ -235,7 +235,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   const resumeSession = async (
     row: RecentSession,
     opts?: { kind?: SwitchKind; stageSwitchDone?: boolean; keepStage?: boolean },
-  ) => navigateFromActivity(async () => {
+  ) => navigateSessionFromActivity(async () => {
     const navigationGeneration = shellSessionSwitchGeneration.next();
     // A conversation column keeps its split companion during navigation.
     const keepStage = opts?.keepStage ?? options.conversationInLayout();
@@ -307,7 +307,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   }, (opts?.keepStage ?? options.conversationInLayout()) ? row.projectId : undefined);
 
   /** Resolve a sidebar pick from local and peer visibility. */
-  const selectSidebarSession = async (row: SidebarChatRow) => navigateFromActivity(async () => {
+  const selectSidebarSession = async (row: SidebarChatRow) => navigateSessionFromActivity(async () => {
     void options.revealConversation();
     const subject = activeChatScope();
     const peer = itemWindowViews().find(
@@ -375,7 +375,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
     conversationInLayout: () => options.conversationInLayout(), sessionSwitchDeps: sessionSwitchDeps,
   });
 
-  const startNewChat = async (projectId: string) => navigateFromActivity(async () => {
+  const startNewChat = async (projectId: string) => navigateSessionFromActivity(async () => {
     options.closeSearch();
     void options.revealConversation();
     if (!options.conversationInLayout()) options.showProjects();
