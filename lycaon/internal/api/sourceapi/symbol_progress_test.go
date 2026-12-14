@@ -250,3 +250,54 @@ func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T)
 		t.Fatalf("expected clean recovery without endless refreshing: hits=%d issues=%+v", len(second.Hits), second.Issues)
 	}
 }
+
+func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 2)
+	entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+	testutil.FailErr(t, "acquire progress", err)
+	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{
+					{Reason: projectsource.DeclarationWatchUnproven},
+					{Reason: "catalog_bounded", Count: 3},
+					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
+				},
+			}, nil
+	}
+	release()
+
+	result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+	testutil.FailErr(t, "execute mixed-gap symbol search", err)
+	if result.Exhaustive || result.Status != search.ResultStatusPartial {
+		t.Fatalf("expected partial non-exhaustive result, got exhaustive=%v status=%s", result.Exhaustive, result.Status)
+	}
+	var sawUnproven, sawBounded, sawBudget bool
+	for _, iss := range result.Issues {
+		switch iss.Reason {
+		case search.IssueWatchUnproven:
+			sawUnproven = true
+		case search.IssueCatalogBounded:
+			sawBounded = iss.Count == 3
+		case search.IssueSymbolBudget:
+			sawBudget = iss.Count == 2 && iss.Limit == int(symbolRevalidateByteLimit)
+		}
+	}
+	if !sawUnproven || !sawBounded || !sawBudget {
+		t.Fatalf("mixed gaps lost or conflated: %+v", result.Issues)
+	}
+
+	// Expire/reset the progress entry and confirm watch_unproven does not outlive it.
+	entry, release, err = e.progress.acquire(t.Context(), p, leg, nil, true)
+	testutil.FailErr(t, "reacquire progress", err)
+	entry.used = time.Now().Add(-symbolProgressTTL)
+	release()
+
+	fresh, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+	testutil.FailErr(t, "execute fresh symbol search after expiration", err)
+	if !fresh.Exhaustive || len(fresh.Issues) != 0 || len(fresh.Hits) != 2 {
+		t.Fatalf("expected clean exhaustive result after reset: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
+	}
+}

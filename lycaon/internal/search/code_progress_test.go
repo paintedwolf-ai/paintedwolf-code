@@ -181,8 +181,8 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 		}
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second page after edit", err)
-		if !hasIssueReason(next.Issues, IssueSymbolBudget) || hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
-			t.Fatalf("expected truthful non-retryable gap without false catalog_bounded or endless refreshing: next=%+v", next)
+		if !hasIssueReason(next.Issues, IssueWatchUnproven) || hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueSymbolBudget) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
+			t.Fatalf("expected watch_unproven without conflating catalog_bounded/symbol_budget or endless refreshing: next=%+v", next)
 		}
 	})
 
@@ -214,8 +214,8 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 		testutil.FailErr(t, "create file in previously empty root0", os.WriteFile(filepath.Join(root0, "new.go"), []byte("package p\nfunc Target() {}\n"), 0600))
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second slice after empty root0 create", err)
-		if !hasIssueReason(next.Issues, IssueSymbolBudget) || hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
-			t.Fatalf("expected truthful partial gap when finished empty root is unwatched: next=%+v", next)
+		if !hasIssueReason(next.Issues, IssueWatchUnproven) || hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueSymbolBudget) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
+			t.Fatalf("expected watch_unproven when finished empty root is unwatched: next=%+v", next)
 		}
 	})
 
@@ -284,8 +284,8 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 					t.Fatalf("attempt %d report=%+v", attempt, report)
 				}
 				if attempt > 0 && (!tc.watch || tc.disableSentinel) {
-					if !hasIssueReason(report.Issues, IssueSymbolBudget) || hasIssueReason(report.Issues, IssueCatalogBounded) {
-						t.Fatalf("attempt %d expected truthful partial gap without false catalog_bounded under incomplete/unproven watch: %+v", attempt, report)
+					if !hasIssueReason(report.Issues, IssueWatchUnproven) || hasIssueReason(report.Issues, IssueCatalogBounded) || hasIssueReason(report.Issues, IssueSymbolBudget) {
+						t.Fatalf("attempt %d expected watch_unproven under incomplete/unproven watch: %+v", attempt, report)
 					}
 				}
 				for _, hit := range report.Hits {
@@ -345,12 +345,12 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 			if issue.Reason == IssueCatalogBounded && issue.Count == 4 {
 				sawBounded = true
 			}
-			if issue.Reason == IssueSymbolBudget && issue.Count == 0 && issue.Limit == 0 && issue.Message == unprovenContinuationMessage {
+			if issue.Reason == IssueWatchUnproven && issue.Count == 0 && issue.Limit == 0 {
 				sawUnproven = true
 			}
 		}
 		if !sawBounded || !sawUnproven {
-			t.Fatalf("expected both real catalog_bounded count=4 and unproven continuation gap, got %+v", issues)
+			t.Fatalf("expected both real catalog_bounded count=4 and watch_unproven, got %+v", issues)
 		}
 	})
 

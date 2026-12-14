@@ -50,18 +50,15 @@ func appendFinishedCandidateRoot(base *finishedCandidateRoots, root finishedCand
 	return next
 }
 
-const unprovenContinuationMessage = "watch coverage incomplete or unproven across resumed candidate pages"
-
 func appendUnprovenContinuationGap(report *ExecutorReport) {
 	for _, issue := range report.Issues {
-		if issue.Executor == ExecutorCode && issue.Reason == IssueSymbolBudget && issue.Limit == 0 && issue.Message == unprovenContinuationMessage {
+		if issue.Executor == ExecutorCode && issue.Reason == IssueWatchUnproven {
 			return
 		}
 	}
 	report.Issues = append(report.Issues, Issue{
 		Executor: ExecutorCode,
-		Reason:   IssueSymbolBudget,
-		Message:  unprovenContinuationMessage,
+		Reason:   IssueWatchUnproven,
 	})
 }
 

@@ -312,7 +312,7 @@ func declarationRetryable(reason projectsource.DeclarationGapReason) bool {
 
 func mergeDeclarationGap(gaps []projectsource.DeclarationGap, gap projectsource.DeclarationGap) []projectsource.DeclarationGap {
 	for i := range gaps {
-		if gaps[i].Reason == gap.Reason && gaps[i].Limit == gap.Limit && gaps[i].Message == gap.Message {
+		if gaps[i].Reason == gap.Reason {
 			gaps[i].Count = max(gaps[i].Count, gap.Count)
 			return gaps
 		}
