@@ -2,7 +2,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { recordChatLocations } from "../../files/source/chat-locations.ts";
 import { recordOutsideRoot } from "../../files/source/outside-namespace.ts";
-import { markdownProjectPathLinkContextMenu, renderProjectPathButton } from "./markdown-project-path-link.ts";
+import {
+  markdownProjectPathLinkContextMenu,
+  renderMarkdownProjectPathLink,
+  renderProjectPathButton,
+} from "./markdown-project-path-link.ts";
 
 describe("markdownProjectPathLinkContextMenu", () => {
   it("builds Open / Reveal / Copy / Add to chat for a jailed path button", () => {
@@ -101,7 +105,7 @@ it.each([false, true])("offers reference actions before and after a path is reso
 });
 
 describe("outside-root session-area tooltip and context menu", () => {
-  it("formats tooltip in @scratch/rel form using chat location or session-area mention", () => {
+  it("formats outside tooltips from host chat locations and falls back to the host path", () => {
     recordOutsideRoot("p-out", "outside-1");
     recordChatLocations("p-out", [{
       id: "loc-scratch",
@@ -126,7 +130,7 @@ describe("outside-root session-area tooltip and context menu", () => {
       expect(fromLocation).toContain('data-tip="@scratch/dashboard.json"');
       expect(fromLocation).not.toContain('data-tip="Users/me');
 
-      const fromMention = renderProjectPathButton({
+      const withoutLocation = renderProjectPathButton({
         projectId: "p-out",
         rootId: "outside-1",
         path: "Users/me/.config/paintedwolf-dev/output/u7/cmd.stdout",
@@ -134,9 +138,48 @@ describe("outside-root session-area tooltip and context menu", () => {
         labelHtml: "$output/cmd.stdout",
         labelText: "$output/cmd.stdout",
       });
-      expect(fromMention).toContain('data-tip="@output/cmd.stdout"');
+      expect(withoutLocation).toContain('data-tip="/Users/me/.config/paintedwolf-dev/output/u7/cmd.stdout"');
     } finally {
       recordChatLocations("p-out", []);
+    }
+  });
+
+  it("never lets a misleading display label override the resolved destination tooltip", () => {
+    recordOutsideRoot("p-spoof", "outside-spoof");
+    recordChatLocations("p-spoof", [{
+      id: "loc-scratch",
+      session_id: "sess-1",
+      root_id: "outside-spoof",
+      label: "@scratch",
+      kind: "folder",
+      anchor: "Users/me/.config/paintedwolf-dev/scratch/u7",
+      path: "/Users/me/.config/paintedwolf-dev/scratch/u7",
+      hidden: false,
+      available: true,
+    }]);
+    try {
+      const attachedDollar = renderMarkdownProjectPathLink("real/attached.go", "$scratch/fake.txt", {
+        projectId: "p-spoof",
+        target: { projectId: "p-spoof", rootId: "root-a", path: "real/attached.go", entryKind: "file" },
+      });
+      expect(attachedDollar).toContain('data-tip="real/attached.go"');
+      expect(attachedDollar).not.toContain('data-tip="@scratch/fake.txt"');
+
+      const attachedAt = renderMarkdownProjectPathLink("real/attached.go", "@scratch/other", {
+        projectId: "p-spoof",
+        target: { projectId: "p-spoof", rootId: "root-a", path: "real/attached.go", entryKind: "file" },
+      });
+      expect(attachedAt).toContain('data-tip="real/attached.go"');
+      expect(attachedAt).not.toContain('data-tip="@scratch/other"');
+
+      const outsideSpoof = renderMarkdownProjectPathLink("tmp/other/secret.txt", "$scratch/fake.txt", {
+        projectId: "p-spoof",
+        target: { projectId: "p-spoof", rootId: "outside-spoof", path: "tmp/other/secret.txt", entryKind: "file" },
+      });
+      expect(outsideSpoof).toContain('data-tip="/tmp/other/secret.txt"');
+      expect(outsideSpoof).not.toContain('data-tip="@scratch/fake.txt"');
+    } finally {
+      recordChatLocations("p-spoof", []);
     }
   });
 

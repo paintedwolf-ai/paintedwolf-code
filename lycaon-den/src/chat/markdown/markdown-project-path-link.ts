@@ -63,34 +63,15 @@ type MarkdownProjectPathLinkOptions = {
   target?: ProsePathTarget;
 };
 
-const SESSION_AREA_MENTION_RE = /^(?:@(scratch|output)|\$(scratch|output)|\$\{(scratch|output)\})(?:\/(.*))?$/i;
-
-function sessionAreaTipPath(mention: string): string | undefined {
-  const trimmed = mention.trim();
-  const parsed = parseProsePathCandidate(trimmed);
-  const candidate = parsed?.path ?? trimmed;
-  const match = candidate.match(SESSION_AREA_MENTION_RE);
-  if (!match) return undefined;
-  const area = (match[1] ?? match[2] ?? match[3] ?? "").toLowerCase();
-  if (!area) return undefined;
-  const rel = match[4]?.replace(/\/+$/, "");
-  return rel ? `@${area}/${rel}` : `@${area}`;
-}
-
 function projectPathTip(
   projectId: string,
   rootId: string | undefined,
   path: string,
-  labelText: string,
 ): string {
-  const outside = isOutsideRoot(projectId, rootId);
-  if (outside) {
-    const located = chatLocationDisplayPath(projectId, path);
-    if (located) return located;
+  if (isOutsideRoot(projectId, rootId)) {
+    return chatLocationDisplayPath(projectId, path) ?? outsideHostPath(path);
   }
-  const sessionTip = sessionAreaTipPath(labelText);
-  if (sessionTip) return sessionTip;
-  return outside ? outsideHostPath(path) : path;
+  return path;
 }
 
 /** `labelHtml` contains sanitized HTML. */
@@ -116,7 +97,7 @@ export function renderProjectPathButton(opts: ProsePathTarget & {
       : opts.endLine && opts.endLine !== opts.line
         ? `:${opts.line}-${opts.endLine}`
         : `:${opts.line}`;
-  const tip = `${projectPathTip(opts.projectId, opts.rootId, opts.path, opts.labelText)}${tipRange}`;
+  const tip = `${projectPathTip(opts.projectId, opts.rootId, opts.path)}${tipRange}`;
   const clippedAttr = opts.labelText.trim() === tip
     ? " data-tip-when-clipped"
     : "";

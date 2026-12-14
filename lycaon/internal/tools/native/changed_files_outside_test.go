@@ -72,22 +72,6 @@ func TestRenameListsOnlyDestinationInChangedFiles(t *testing.T) {
 	}
 }
 
-// TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip exercises
-// Card 01 + Card 02 end to end with zero hand-built ProgramOutcome JSON and
-// zero injected SourceContext locations:
-//  1. Real ProgramRuntime command execution calling applyAgentFile to write
-//     docker-compose.yml, prometheus/prometheus.yml, and dashboard.json into
-//     the chat's scratch folder, recording real host FileIDs and producing
-//     real $scratch/... entries in ProgramOutcome.ChangedFiles.
-//  2. Production transcript.ProjectFor(AudiencePublisher, ...).
-//  3. Production context-budget fitting (compaction.DeterministicFitWithReserve)
-//     over the same conversation: generous budget keeps the tool result; tight
-//     budget trims the tool result out.
-//  4. CaptureSourceRequest.WithSessionAreas -> ForCompletion ->
-//     sourceref.MentionedWithAreas -> BuildProjectPathReferences(BuildOptions)
-//     for bare name, absolute host path, $scratch/..., and legacy @scratch/...
-//  5. Stored metadata persistence round-trip (sourceref.EncodeMetadata ->
-//     sourceref.DecodeMetadata).
 func newRealScratchCommandFixture(
 	t *testing.T,
 	ledgerTC tools.ToolContext,
@@ -171,6 +155,10 @@ func fitAndResolveScratchReply(
 	return fittedAPI, replyCtx, refs
 }
 
+// TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip verifies
+// scratch command execution, transcript projection, context-budget fitting,
+// navigation resolution across bare, absolute, $scratch, and @scratch
+// spellings, and metadata persistence round-trips.
 func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testing.T) {
 	ctx := t.Context()
 	_, ledgerTC, inside, outside := outsideNativeFixture(t)
@@ -256,11 +244,11 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	}
 
 	absProm := filepath.Join(scratchAbs, "prometheus", "prometheus.yml")
-	replyCurrent := "Created `docker-compose.yml`, `" + absProm + "`, and `$scratch/dashboard.json`."
-	replyLegacy := "Updated `@scratch/dashboard.json`."
+	replyDollarAndHost := "Created `docker-compose.yml`, `" + absProm + "`, and `$scratch/dashboard.json`."
+	replyAtScratch := "Updated `@scratch/dashboard.json`."
 
-	// Generous budget retains toolMsg -> all current spellings resolve to host FileIDs.
-	fittedFull, replyCtx, refs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyCurrent)
+	// Generous budget retains toolMsg so all referenced spellings resolve to host FileIDs.
+	fittedFull, replyCtx, refs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyDollarAndHost)
 	if len(replyCtx.Locations) != 3 {
 		t.Fatalf("generous budget replyCtx.Locations = %d, want 3 (fitted msgs=%d)", len(replyCtx.Locations), len(fittedFull))
 	}
@@ -293,18 +281,18 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 		}
 	}
 
-	// Legacy @scratch spelling in a separate reply resolves to the exact same host FileID.
-	_, legacyCtx, legacyRefs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyLegacy)
-	if len(legacyCtx.Locations) != 1 || legacyCtx.Locations[0].FileID != fileIDByBase["dashboard.json"] {
-		t.Fatalf("legacyCtx = %+v, want dashboard.json FileID %s", legacyCtx, fileIDByBase["dashboard.json"])
+	// @scratch spelling in a separate reply resolves to the exact same host FileID.
+	_, atScratchCtx, atScratchRefs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyAtScratch)
+	if len(atScratchCtx.Locations) != 1 || atScratchCtx.Locations[0].FileID != fileIDByBase["dashboard.json"] {
+		t.Fatalf("atScratchCtx = %+v, want dashboard.json FileID %s", atScratchCtx, fileIDByBase["dashboard.json"])
 	}
-	if len(legacyRefs) != 1 || legacyRefs[0].Status != api.NavigationResolved || legacyRefs[0].FileID != fileIDByBase["dashboard.json"] {
-		t.Fatalf("legacyRefs = %+v, want 1 resolved ref with FileID %s", legacyRefs, fileIDByBase["dashboard.json"])
+	if len(atScratchRefs) != 1 || atScratchRefs[0].Status != api.NavigationResolved || atScratchRefs[0].FileID != fileIDByBase["dashboard.json"] {
+		t.Fatalf("atScratchRefs = %+v, want 1 resolved ref with FileID %s", atScratchRefs, fileIDByBase["dashboard.json"])
 	}
 
 	// Real budget-driven trimming control: tight budget drops toolMsg from the SAME
 	// conversation -> reply keeps 0 locations and 0 references for both spellings.
-	for _, reply := range []string{replyCurrent, replyLegacy} {
+	for _, reply := range []string{replyDollarAndHost, replyAtScratch} {
 		fittedTrimmed, trimCtx, trimRefs := fitAndResolveScratchReply(projected, proj, areas, 80, reply)
 		for _, m := range fittedTrimmed {
 			if m.ID == toolMsg.ID {

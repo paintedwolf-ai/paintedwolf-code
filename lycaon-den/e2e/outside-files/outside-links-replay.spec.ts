@@ -123,12 +123,11 @@ webE2e("draft project incident replay: outside links open cleanly, dedupe tabs, 
     await expect(prose.getByRole("button", { name: "$scratch/dashboard.json", exact: true })).toBeVisible();
     await expect(prose.getByRole("button", { name: "$scratch/prometheus", exact: true })).toBeVisible();
 
-    // Separate reply exercising legacy @scratch spelling.
     const followUp = await apiPostPrompt(request, sessionId, { text: "Remind me where the dashboard is." });
     expect(followUp.ok(), await followUp.text()).toBe(true);
-    await respondManualReply(request, sessionId, "Legacy reference: `@scratch/dashboard.json`.");
-    const legacyProse = liveChatStage(page).locator(".assistant-prose").last();
-    await expect(legacyProse.getByRole("button", { name: "@scratch/dashboard.json", exact: true })).toBeVisible({ timeout: 15_000 });
+    await respondManualReply(request, sessionId, "Dashboard path: `@scratch/dashboard.json`.");
+    const atScratchProse = liveChatStage(page).locator(".assistant-prose").last();
+    await expect(atScratchProse.getByRole("button", { name: "@scratch/dashboard.json", exact: true })).toBeVisible({ timeout: 15_000 });
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
   }
@@ -137,20 +136,17 @@ webE2e("draft project incident replay: outside links open cleanly, dedupe tabs, 
   const editorContent = page.getByTestId("files-editor-host").filter({ visible: true }).locator(".cm-content");
   const tree = page.getByTestId("files-tree");
 
-  // 1. Bare name: docker-compose.yml
   await stream.getByRole("button", { name: "docker-compose.yml", exact: true }).click();
   await expect(editorContent).toContainText("prom/prometheus:latest", { timeout: 15_000 });
   await expect(tree.getByTestId("files-tree-dir").filter({ hasText: "@scratch" })).toBeVisible();
   await expect(tree.locator('.den-files-tree__label--file[aria-current="true"]').filter({ hasText: "docker-compose.yml" })).toBeVisible({ timeout: 15_000 });
   await page.screenshot({ path: testInfo.outputPath("draft-docker-compose-open.png") });
 
-  // 2. Absolute host path: prometheus/prometheus.yml
   await returnToChat(page, sessionId);
   await stream.getByRole("button", { name: prometheusAbsPath, exact: true }).click();
   await expect(editorContent).toContainText("scrape_interval: 15s", { timeout: 15_000 });
   await expect(tree.locator('.den-files-tree__label--file[aria-current="true"]').filter({ hasText: "prometheus.yml" })).toBeVisible({ timeout: 15_000 });
 
-  // 3. $scratch/dashboard.json -> click twice + open from Files tree -> one tab
   await returnToChat(page, sessionId);
   await stream.getByRole("button", { name: "$scratch/dashboard.json", exact: true }).click();
   await expect(editorContent).toContainText("Metrics Dashboard", { timeout: 15_000 });
@@ -164,25 +160,21 @@ webE2e("draft project incident replay: outside links open cleanly, dedupe tabs, 
   await expect(page.getByTestId("files-tab").filter({ hasText: "dashboard" })).toHaveCount(1);
   await expect(page.getByTestId("files-tab")).toHaveCount(3);
 
-  // 4. Legacy @scratch/dashboard.json -> resolves to the same buffer / one tab
   await returnToChat(page, sessionId);
   await stream.getByRole("button", { name: "@scratch/dashboard.json", exact: true }).click();
   await expect(editorContent).toContainText("Metrics Dashboard", { timeout: 15_000 });
   await expect(page.getByTestId("files-tab").filter({ hasText: "dashboard" })).toHaveCount(1);
   await expect(page.getByTestId("files-tab")).toHaveCount(3);
 
-  // 5. Folder link $scratch/prometheus -> reveals folder row, never opens a tab
   await returnToChat(page, sessionId);
   await stream.getByRole("button", { name: "$scratch/prometheus", exact: true }).click();
   await expect(tree.locator('.den-files-tree__label--dir[aria-current="true"]').filter({ hasText: "prometheus" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("files-tab")).toHaveCount(3);
   await page.screenshot({ path: testInfo.outputPath("draft-folder-reveal.png") });
 
-  // Assert zero 4xx on /source/symbols, /source/format-settings, /source/attribution, /navigation
   const clientErrors = sourceResponses.filter((r) => r.status >= 400 && r.status < 500);
   expect(clientErrors, JSON.stringify(sourceResponses)).toEqual([]);
 
-  // 6. Reload and reopen chat: links persist and still open
   await page.reload();
   await expectShellReady(page);
   await activateProject(page, project.id);
