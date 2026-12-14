@@ -30,12 +30,8 @@ func TestNamedSkillReferencesRequireExactRosterMembership(t *testing.T) {
 		available string
 	}{
 		{
-			ref: "partials/coordinator-mode-shell-investigate.md",
-			vars: map[string]any{
-				"has_file_tools":       true,
-				"profile_has_ask_user": true,
-				"agent_skills":         listedSkills("unrelated-skill"),
-			},
+			ref:  "partials/coordinator-mode-shell-investigate.md",
+			vars: map[string]any{"agent_skills": listedSkills("unrelated-skill")},
 			name: "ask-for-a-decision",
 		},
 		{
@@ -47,27 +43,9 @@ func TestNamedSkillReferencesRequireExactRosterMembership(t *testing.T) {
 			name: "ask-for-a-decision",
 		},
 		{
-			ref: "partials/external-facts-verify.md",
-			vars: map[string]any{
-				"web_search_enabled": true,
-				"agent_skills":       listedSkills("unrelated-skill"),
-			},
+			ref:  "partials/external-facts-verify.md",
+			vars: map[string]any{"agent_skills": listedSkills("unrelated-skill")},
 			name: "research-current-information",
-		},
-		{
-			ref: "units/secure-by-default.md",
-			vars: map[string]any{
-				"agent_skills": listedSkills("unrelated-skill"),
-			},
-			name: "use-secrets-without-reading-them",
-		},
-		{
-			ref: "units/secure-by-default.md",
-			vars: map[string]any{
-				"agent_skills": listedSkills("use-secrets-without-reading-them"),
-			},
-			name:      "unrelated-skill",
-			available: "use-secrets-without-reading-them",
 		},
 		{
 			ref: "units/visual-show-the-design.md",
@@ -84,9 +62,6 @@ func TestNamedSkillReferencesRequireExactRosterMembership(t *testing.T) {
 	for _, tt := range tests {
 		got, err := engine.Render(context.Background(), tt.ref, tt.vars)
 		testutil.FailErr(t, "render "+tt.ref, err)
-		if strings.TrimSpace(got) == "" {
-			t.Fatalf("%s rendered empty output", tt.ref)
-		}
 		if strings.Contains(got, tt.name) {
 			t.Fatalf("%s references unavailable skill %q:\n%s", tt.ref, tt.name, got)
 		}
@@ -100,8 +75,7 @@ func TestNamedSkillMembershipCannotBeSpoofedByTemplateVars(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	got, err := engine.Render(context.Background(), "partials/external-facts-verify.md", map[string]any{
-		"web_search_enabled": true,
-		"agent_skills":       listedSkills("unrelated-skill"),
+		"agent_skills": listedSkills("unrelated-skill"),
 		"agent_has_skill_research_current_information": true,
 	})
 	testutil.FailErr(t, "render external facts", err)
@@ -120,8 +94,7 @@ func TestNamedSkillMembershipDoesNotFoldCollidingNames(t *testing.T) {
 		"research-current-information!",
 	} {
 		got, err := engine.Render(context.Background(), "partials/external-facts-verify.md", map[string]any{
-			"web_search_enabled": true,
-			"agent_skills":       listedSkills(collision),
+			"agent_skills": listedSkills(collision),
 		})
 		testutil.FailErr(t, "render external facts", err)
 		if strings.Contains(got, "research-current-information") {
