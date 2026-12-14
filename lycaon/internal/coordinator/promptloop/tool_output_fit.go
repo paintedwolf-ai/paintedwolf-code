@@ -107,7 +107,7 @@ func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool s
 				// Truncating an already-framed payload would sever its closing delimiter;
 				// unwrap only when the matching closing delimiter is present so we never
 				// drop a prefix from an unclosed payload or strip an original trailing '\n'.
-				if unwrapped, ok := unwrapDatamarkFrame(content); ok {
+				if unwrapped, ok := datamark.Unwrap(content); ok {
 					content = unwrapped
 					alreadyFramed = false
 				}
@@ -145,35 +145,6 @@ func (l *toolBatch) fitToolOutput(ctx context.Context, sess *api.Session, tool s
 	// Compact only after stamping evidence handles.
 	storage := l.Projection.projectToolResultForStorage(ctx, content, args)
 	return l.Tools.truncateToolResultForSession(ctx, tool, storage, content, maxBytes, maxSpillBytes, sess)
-}
-
-// unwrapDatamarkFrame strips a well-formed datamark envelope only when its
-// matching closing delimiter is present, preserving any original trailing '\n'.
-func unwrapDatamarkFrame(text string) (string, bool) {
-	trimmed := strings.TrimSpace(text)
-	if !strings.HasPrefix(trimmed, "⟪external:") {
-		return text, false
-	}
-	closeOpen := strings.Index(trimmed, "⟫\n")
-	if closeOpen < 0 {
-		return text, false
-	}
-	nonce := trimmed[len("⟪external:"):closeOpen]
-	if nonce == "" {
-		return text, false
-	}
-	marker := datamark.UntrustedTeaching + "\n\n"
-	bodyStart := strings.Index(trimmed, marker)
-	if bodyStart < 0 {
-		return text, false
-	}
-	closingTag := "⟪/external:" + nonce + "⟫"
-	if !strings.HasSuffix(trimmed, "\n"+closingTag) {
-		return text, false
-	}
-	// Strip only the closing delimiter tag so an original trailing newline is preserved.
-	body := trimmed[bodyStart+len(marker) : len(trimmed)-len(closingTag)]
-	return body, true
 }
 
 // fitToolOutputToProjectedWire fits run.content and verifies the ACTUAL composed,
