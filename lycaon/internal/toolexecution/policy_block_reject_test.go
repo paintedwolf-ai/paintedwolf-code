@@ -7,7 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/authzcontext"
+	"github.com/lycaon/lycaon/internal/authzcontext/authztest"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -331,5 +335,111 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 				t.Fatalf("reject.Data = %#v, want tool=command and field=%s only", reject.Data, c.field)
 			}
 		})
+	}
+}
+
+type fixedDecisionPolicy struct {
+	decision *platform.PolicyDecision
+}
+
+func (p fixedDecisionPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return p.decision, nil
+}
+
+type fixedDenyGate struct {
+	hitl.ApprovalGate
+	result *hitl.ApprovalResult
+}
+
+func (g fixedDenyGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	return g.result, nil
+}
+
+func TestExecutorRequiresDecisionsOnNativeAndProgramEntries(t *testing.T) {
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"command", map[string]any{"command": "pwd"}},
+		{"write", map[string]any{"path": "a.go", "content": "x"}},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			store := authztest.NewStore(t, "sess-incomplete")
+			reg := tools.NewDefaultRegistry()
+			ran := 0
+			testutil.FailErr(t, "register", reg.Register(tc.tool, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+				ran++
+				return "ran", nil
+			}))
+			for _, decision := range []*platform.PolicyDecision{nil, {Blocked: true}} {
+				exec := NewExecutor(fixedDecisionPolicy{decision: decision}, reg, "implement")
+				exec.SetProgramEntry("command", nil)
+				exec.Approvals.SetAuthzRecorder(authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: store}})
+				tctx := fixtureToolContext(t.TempDir())
+				tctx.Identity.SessionID = "sess-incomplete"
+				tctx.Identity.Agent = "implement"
+				out, err := exec.Invoke(t.Context(), tc.tool, tc.args, tctx)
+				var invalid *toolprofiles.InvalidPolicyDecisionError
+				if !errors.As(err, &invalid) || invalid.Tool != tc.tool || invalid.ProfileID != "implement" {
+					t.Fatalf("decision %+v yielded %T (%v)", decision, err, err)
+				}
+				if _, rendered := guidance.RefusalFromError(err); rendered || toolrejection.AsToolReject(err) != nil || out != "" || ran != 0 {
+					t.Fatalf("incomplete decision yielded refusal or dispatch: %v, output %q, calls %d", err, out, ran)
+				}
+			}
+			rows, err := store.ListEvents(t.Context(), "sess-incomplete")
+			testutil.FailErr(t, "list events", err)
+			if len(rows) != 0 {
+				t.Fatalf("incomplete decisions emitted %d authz events", len(rows))
+			}
+		})
+	}
+}
+
+func TestExecutorInvalidApprovalGateDenyThroughBoundary(t *testing.T) {
+	ledgerStore := authztest.NewStore(t, "sess-invalid-gate-deny")
+	rec := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: ledgerStore}}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"write": true}}})
+	gate := fixedDenyGate{result: &hitl.ApprovalResult{Denied: true}}
+	policy := NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), gate)
+	reg := tools.NewDefaultRegistry()
+	var ran int
+	testutil.FailErr(t, "register write", reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		ran++
+		return "ran", nil
+	}))
+	exec := NewExecutor(policy, reg, "implement")
+	exec.Approvals.approvalGate = gate
+	exec.Approvals.SetAuthzRecorder(rec)
+	tctx := fixtureToolContext(t.TempDir())
+	tctx.Identity.SessionID = "sess-invalid-gate-deny"
+	tctx.Identity.Agent = "implement"
+
+	out, err := exec.Invoke(t.Context(), "write", map[string]any{"path": "a.go", "content": "x"}, tctx)
+	if out != "" || ran != 0 {
+		t.Fatalf("invalid gate deny dispatched tool: out=%q ran=%d", out, ran)
+	}
+	var invalidErr *toolprofiles.InvalidPolicyDecisionError
+	if !errors.As(err, &invalidErr) {
+		t.Fatalf("Invoke err = %T (%v), want *toolprofiles.InvalidPolicyDecisionError", err, err)
+	}
+	if toolrejection.AsToolReject(err) != nil {
+		t.Fatalf("invalid gate deny produced ToolReject: %v", err)
+	}
+
+	stageErr := exec.stageDenyRule(t.Context(), "write", "implement", map[string]any{"path": "a.go"}, tctx, confine.Request{})
+	if !errors.As(stageErr, &invalidErr) || toolrejection.AsToolReject(stageErr) != nil {
+		t.Fatalf("stageDenyRule err = %T (%v), want *toolprofiles.InvalidPolicyDecisionError", stageErr, stageErr)
+	}
+
+	boundaryErr := exec.Approvals.rejectBoundaryPolicyDeny(t.Context(), "write", map[string]any{"path": "a.go"}, tctx, gate.result)
+	if !errors.As(boundaryErr, &invalidErr) || toolrejection.AsToolReject(boundaryErr) != nil {
+		t.Fatalf("rejectBoundaryPolicyDeny err = %T (%v), want *toolprofiles.InvalidPolicyDecisionError", boundaryErr, boundaryErr)
+	}
+
+	rows, listErr := ledgerStore.ListEvents(t.Context(), "sess-invalid-gate-deny")
+	testutil.FailErr(t, "list events", listErr)
+	if len(rows) != 0 {
+		t.Fatalf("invalid gate/stage/boundary denies emitted %d authz events, want 0", len(rows))
 	}
 }
