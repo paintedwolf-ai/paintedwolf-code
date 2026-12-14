@@ -25,27 +25,27 @@ import (
 
 func TestSettleAssistantStreamTurnRetainsSessionAreaAddressesAndDropsToolOnlyMentions(t *testing.T) {
 	areas := projectroot.SessionAreas{
-		Scratch: "/Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq",
-		Output:  "/Users/me/.config/paintedwolf-dev/output/u7jt4kczqq",
+		Scratch: "/tmp/pw-test/scratch/sess-alpha",
+		Output:  "/tmp/pw-test/output/sess-alpha",
 	}
 	dashTarget := api.NavigationTarget{
 		ProjectID: testdbseed.DefaultProjectID,
 		RootID:    "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq/dashboard.json",
+		Path:      "tmp/pw-test/scratch/sess-alpha/dashboard.json",
 		EntryKind: api.NavigationEntryKindFile,
 		FileID:    "fid-dash",
 	}
 	outTarget := api.NavigationTarget{
 		ProjectID: testdbseed.DefaultProjectID,
 		RootID:    "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/output/u7jt4kczqq/prog.stdout",
+		Path:      "tmp/pw-test/output/sess-alpha/prog.stdout",
 		EntryKind: api.NavigationEntryKindFile,
 		FileID:    "fid-out",
 	}
 	toolOnlyTarget := api.NavigationTarget{
 		ProjectID: testdbseed.DefaultProjectID,
 		RootID:    "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq/tool-only.json",
+		Path:      "tmp/pw-test/scratch/sess-alpha/tool-only.json",
 		EntryKind: api.NavigationEntryKindFile,
 		FileID:    "fid-tool-only",
 	}

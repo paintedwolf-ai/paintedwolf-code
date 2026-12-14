@@ -10,31 +10,31 @@ import (
 
 func TestCompactionRetainsRepresentedSessionAreaIdentitiesAndDropsUnrelated(t *testing.T) {
 	parentAreas := projectroot.SessionAreas{
-		Scratch: "/Users/me/.config/paintedwolf-dev/scratch/parent-u7",
-		Output:  "/Users/me/.config/paintedwolf-dev/output/parent-u7",
+		Scratch: "/tmp/pw-test/scratch/parent-sess",
+		Output:  "/tmp/pw-test/output/parent-sess",
 	}
 	workerAreas := projectroot.SessionAreas{
-		Scratch: "/Users/me/.config/paintedwolf-dev/scratch/worker-w9",
-		Output:  "/Users/me/.config/paintedwolf-dev/output/worker-w9",
+		Scratch: "/tmp/pw-test/scratch/worker-sess",
+		Output:  "/tmp/pw-test/output/worker-sess",
 	}
 	dash := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/scratch/parent-u7/dashboard.json",
+		Path:      "tmp/pw-test/scratch/parent-sess/dashboard.json",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-dash",
 	}
 	outFile := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/output/parent-u7/prog.stdout",
+		Path:      "tmp/pw-test/output/parent-sess/prog.stdout",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-out",
 	}
 	unrelated := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/scratch/parent-u7/unrelated.txt",
+		Path:      "tmp/pw-test/scratch/parent-sess/unrelated.txt",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-unrelated",
 	}
 	workerFile := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/me/.config/paintedwolf-dev/scratch/worker-w9/x",
+		Path:      "tmp/pw-test/scratch/worker-sess/x",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-worker-x",
 	}
 

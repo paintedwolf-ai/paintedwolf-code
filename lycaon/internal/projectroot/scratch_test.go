@@ -114,12 +114,12 @@ func TestSessionAddressDollarAndBracedForms(t *testing.T) {
 
 func TestSessionAreasMappingRoundTrip(t *testing.T) {
 	areas := SessionAreas{
-		Scratch: "/Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq",
-		Output:  "/Users/me/.config/paintedwolf-dev/output/u7jt4kczqq",
+		Scratch: "/tmp/pw-test/scratch/sess-alpha",
+		Output:  "/tmp/pw-test/output/sess-alpha",
 	}
 	for _, raw := range []string{"@scratch/dashboard.json", "$scratch/dashboard.json", "${scratch}/dashboard.json"} {
 		got, ok := areas.ToOutsideRel(raw)
-		want := "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq/dashboard.json"
+		want := "tmp/pw-test/scratch/sess-alpha/dashboard.json"
 		if !ok || got != want {
 			t.Errorf("ToOutsideRel(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
 		}
@@ -130,10 +130,10 @@ func TestSessionAreasMappingRoundTrip(t *testing.T) {
 			t.Errorf("DisplayAbs(OutsideAbs(%q), $) = (%q, %v)", got, disp, ok)
 		}
 	}
-	if got, ok := areas.ToOutsideRel("$scratch"); !ok || got != "Users/me/.config/paintedwolf-dev/scratch/u7jt4kczqq" {
+	if got, ok := areas.ToOutsideRel("$scratch"); !ok || got != "tmp/pw-test/scratch/sess-alpha" {
 		t.Errorf("ToOutsideRel($scratch) = (%q, %v)", got, ok)
 	}
-	if got, ok := areas.ToOutsideRel("$output/prog.stdout"); !ok || got != "Users/me/.config/paintedwolf-dev/output/u7jt4kczqq/prog.stdout" {
+	if got, ok := areas.ToOutsideRel("$output/prog.stdout"); !ok || got != "tmp/pw-test/output/sess-alpha/prog.stdout" {
 		t.Errorf("ToOutsideRel($output/prog.stdout) = (%q, %v)", got, ok)
 	}
 	for _, bad := range []string{"@scratch/../other", "$scratch/../other", "@scratch/\x00", "$HOME/foo"} {

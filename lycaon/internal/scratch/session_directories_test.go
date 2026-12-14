@@ -98,13 +98,13 @@ func (m staticNames) SessionFor(_ context.Context, name string) (string, bool, e
 func TestDirectoriesForReadsCanonicalPathsWithoutCreatingFolders(t *testing.T) {
 	state := t.TempDir()
 	folders := scratch.New(state)
-	folders.BindNames(staticNames{"sess-1": "u7jt4kczqq"})
+	folders.BindNames(staticNames{"sess-1": "sess-alpha"})
 
 	areas, err := folders.SessionAreasFor(t.Context(), "sess-1")
 	testutil.FailErr(t, "lookup session areas", err)
 	canonState := fspath.CanonicalPath(state)
-	wantScratch := enginepaths.SessionScratchUnder(canonState, "u7jt4kczqq")
-	wantOutput := enginepaths.SessionOutputUnder(canonState, "u7jt4kczqq")
+	wantScratch := enginepaths.SessionScratchUnder(canonState, "sess-alpha")
+	wantOutput := enginepaths.SessionOutputUnder(canonState, "sess-alpha")
 	if areas.Scratch != wantScratch || areas.Output != wantOutput {
 		t.Fatalf("areas=%+v want scratch=%q output=%q", areas, wantScratch, wantOutput)
 	}

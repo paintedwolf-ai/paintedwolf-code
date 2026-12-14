@@ -73,7 +73,7 @@ async function returnToChat(page: Page, sessionId: string) {
   await expect(liveChatStage(page).getByTestId("chat-stream")).toBeVisible({ timeout: 15_000 });
 }
 
-webE2e("draft project incident replay: outside links open cleanly, dedupe tabs, reveal folders, and persist across reload", async ({ page, request }, testInfo) => {
+webE2e("draft project outside links open cleanly, dedupe tabs, reveal folders, and persist across reload", async ({ page, request }, testInfo) => {
   const project = await createDraftProject(request, e2eUniqueLabel("Outside links draft"));
   await seedAppState(page, { lastActiveProjectId: project.id });
   await gotoShell(page);

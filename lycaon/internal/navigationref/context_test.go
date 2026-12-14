@@ -142,28 +142,27 @@ func TestSessionAreaAddressesBindToOutsideLocations(t *testing.T) {
 		Outside: project.Root{ID: "outside"},
 	}
 	areas := projectroot.SessionAreas{
-		Scratch: "/Users/cdbeckman/.config/paintedwolf-dev/scratch/u7jt4kczqq",
-		Output:  "/Users/cdbeckman/.config/paintedwolf-dev/output/u7jt4kczqq",
+		Scratch: "/tmp/pw-test/scratch/sess-alpha",
+		Output:  "/tmp/pw-test/output/sess-alpha",
 	}
 	dashTarget := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/cdbeckman/.config/paintedwolf-dev/scratch/u7jt4kczqq/dashboard.json",
+		Path:      "tmp/pw-test/scratch/sess-alpha/dashboard.json",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-dash",
 	}
 	outTarget := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/cdbeckman/.config/paintedwolf-dev/output/u7jt4kczqq/prog.stdout",
+		Path:      "tmp/pw-test/output/sess-alpha/prog.stdout",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-out",
 	}
 	dirTarget := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/cdbeckman/.config/paintedwolf-dev/scratch/u7jt4kczqq",
+		Path:      "tmp/pw-test/scratch/sess-alpha",
 		EntryKind: api.NavigationEntryKindFolder,
 	}
 	ctx := &api.SourceContext{Locations: []api.NavigationTarget{dashTarget, outTarget, dirTarget}}
 
-	// Incident reply with @scratch/dashboard.json, $scratch/dashboard.json, ${scratch}/dashboard.json,
-	// @output/prog.stdout, $output/prog.stdout, and bare $scratch / @scratch.
+	// Reply referencing @scratch, $scratch, ${scratch}, @output, $output, and bare $scratch.
 	prose := "Inspect @scratch/dashboard.json, $scratch/dashboard.json, `${scratch}/dashboard.json`, @output/prog.stdout, `$output/prog.stdout`, and $scratch."
 	refs := BuildProjectPathReferences(p, prose, ctx, "", BuildOptions{SessionAreas: areas})
 	if len(refs) != 6 {
@@ -184,7 +183,7 @@ func TestSessionAreaAddressesBindToOutsideLocations(t *testing.T) {
 	}
 
 	// Unbound @scratch/nope.txt, escape @scratch/../x, missing area, and arbitrary $HOME/foo produce no refs.
-	if got := BuildProjectPathReferences(p, "See @scratch/nope.txt, $scratch/nope.txt, @scratch/../u7jt4kczqq/dashboard.json, and $HOME/foo.", ctx, "", BuildOptions{SessionAreas: areas}); len(got) != 0 {
+	if got := BuildProjectPathReferences(p, "See @scratch/nope.txt, $scratch/nope.txt, @scratch/../sess-alpha/dashboard.json, and $HOME/foo.", ctx, "", BuildOptions{SessionAreas: areas}); len(got) != 0 {
 		t.Fatalf("unexpected refs for invalid/unbound addresses: %+v", got)
 	}
 	if got := BuildProjectPathReferences(p, "See @scratch/dashboard.json and $scratch/dashboard.json.", ctx, "", BuildOptions{}); len(got) != 0 {
@@ -192,15 +191,15 @@ func TestSessionAreaAddressesBindToOutsideLocations(t *testing.T) {
 	}
 
 	// Worker vs parent isolation: same relative name @scratch/x resolves to each owner's distinct file.
-	workerAreas := projectroot.SessionAreas{Scratch: "/Users/cdbeckman/.config/paintedwolf-dev/scratch/worker-abc"}
+	workerAreas := projectroot.SessionAreas{Scratch: "/tmp/pw-test/scratch/worker-alpha"}
 	workerX := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/cdbeckman/.config/paintedwolf-dev/scratch/worker-abc/x",
+		Path:      "tmp/pw-test/scratch/worker-alpha/x",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-worker-x",
 	}
 	parentX := api.NavigationTarget{
 		ProjectID: "p", RootID: "outside",
-		Path:      "Users/cdbeckman/.config/paintedwolf-dev/scratch/u7jt4kczqq/x",
+		Path:      "tmp/pw-test/scratch/sess-alpha/x",
 		EntryKind: api.NavigationEntryKindFile, FileID: "fid-parent-x",
 	}
 	bothCtx := &api.SourceContext{Locations: []api.NavigationTarget{workerX, parentX}}
