@@ -76,7 +76,8 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 }
 
 func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
-	parent, err := openParent(req.Location, req.ExpectedParentIdentity == "", req.dirMode())
+	create := req.ExpectedParentIdentity == "" && !req.RequireExistingParent
+	parent, err := openParent(req.Location, create, req.dirMode())
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +216,11 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if err := unix.Renameat(parent.fd, tmpName, parent.fd, parent.name); err != nil {
+		rename := unix.Renameat
+		if req.NoReplace {
+			rename = renameNoReplace
+		}
+		if err := rename(parent.fd, tmpName, parent.fd, parent.name); err != nil {
 			return result, fmt.Errorf("commit replacement: %w", err)
 		}
 		committed = true
@@ -429,7 +434,16 @@ func RelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, false, expected)
+	return relocateEntry(from, to, false, true, expected)
+}
+
+// RelocateGuardedExistingParent moves an identified entry between held roots
+// without replacing a destination and without creating missing destination parents.
+func RelocateGuardedExistingParent(from, to Location, expected string) error {
+	if expected == "" {
+		return ErrPostcondition
+	}
+	return relocateEntry(from, to, false, false, expected)
 }
 
 // ReplaceByRelocateGuarded moves an identified entry over a destination.
@@ -437,14 +451,14 @@ func ReplaceByRelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return relocateEntry(from, to, true, expected)
+	return relocateEntry(from, to, true, true, expected)
 }
 
 func renameEntry(root, fromRel, toRel string, replace bool, expected string) error {
-	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, expected)
+	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, true, expected)
 }
 
-func relocateEntry(source, destination Location, replace bool, expected string) error {
+func relocateEntry(source, destination Location, replace, createDestParent bool, expected string) error {
 	from, err := openParent(source, false, 0)
 	if err != nil {
 		return err
@@ -458,7 +472,7 @@ func relocateEntry(source, destination Location, replace bool, expected string) 
 		cp.name = filepath.Base(cleanDst.Rel)
 		to = &cp
 	} else {
-		to, err = openParent(destination, true, 0o755)
+		to, err = openParent(destination, createDestParent, 0o755)
 		if err != nil {
 			return err
 		}
