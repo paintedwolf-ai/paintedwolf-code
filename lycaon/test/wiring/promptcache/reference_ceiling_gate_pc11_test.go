@@ -499,8 +499,10 @@ func pc11CountAnthropicTurn(counter promptcachesim.UnitCounter, toolUseText stri
 // tool content block and the underlying raw command JSON.
 func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, error) {
 	const (
-		invID  = "inv-h48-000000000001"
-		progID = "prog-h48-000000000001"
+		invID      = "00000000-0000-4000-8000-000000000001"
+		progID     = "00000000-0000-4000-8000-000000000002"
+		msgID      = "00000000-0000-4000-8000-000000000003"
+		rootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 	)
 	status := 0
 	rawObj := map[string]any{
@@ -523,7 +525,7 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		return nil, "", fmt.Errorf("marshal bound command result: %w", err)
 	}
 	msg := api.Message{
-		ID:      "msg-h48-000000000001",
+		ID:      msgID,
 		Role:    api.MessageRoleTool,
 		Origin:  api.MessageOriginTool,
 		Content: string(rawJSON),
@@ -536,11 +538,14 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 			ToolCallID: callID,
 			Tool:       "command",
 			Invocation: &api.InvocationReceipt{
-				ID:         invID,
-				Tool:       "command",
-				ToolCallID: callID,
-				Invoked:    true,
-				Status:     api.InvocationStatusCompleted,
+				ID:               invID,
+				Tool:             "command",
+				ToolCallID:       callID,
+				Invoked:          true,
+				Status:           api.InvocationStatusCompleted,
+				SourceRevision:   "rev-00000001",
+				SourceRootDigest: rootDigest,
+				SourceVerdict:    "clean",
 			},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              progID,
@@ -551,28 +556,39 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		},
 	}
 	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
-	var projectedContent string
-	for _, m := range projected {
-		if m.Role == api.MessageRoleTool {
-			projectedContent = m.Content
+	var toolMsg *api.Message
+	for i := range projected {
+		if projected[i].Role == api.MessageRoleTool {
+			toolMsg = &projected[i]
 			break
 		}
 	}
-	hasMetadata := strings.Contains(projectedContent, "Command result metadata:")
-	hasStreamOrEmpty := stdout == "" || strings.Contains(projectedContent, "Command stdout:")
-	leakedRawReceipt := strings.Contains(projectedContent, `"program_id"`)
-	if projectedContent == "" || !hasMetadata || !hasStreamOrEmpty || leakedRawReceipt {
-		return nil, "", fmt.Errorf("transcript.ProjectFor did not take projectCommandResult branch (metadata=%v stream=%v raw=%v)",
-			hasMetadata, hasStreamOrEmpty, leakedRawReceipt)
+	if toolMsg == nil || !toolMsg.ModelProjected || toolMsg.Content == "" {
+		return nil, "", fmt.Errorf("transcript.ProjectFor produced no projected tool message for command")
 	}
-	return []string{projectedContent}, string(rawJSON), nil
+	leakedRawReceipt := strings.Contains(toolMsg.Content, `"program_id"`)
+	hasStdout := stdout == "" || strings.Contains(toolMsg.Content, strings.TrimSpace(stdout))
+	hasInvocation := strings.Contains(toolMsg.Content, invID)
+	if toolMsg.Content == string(rawJSON) || leakedRawReceipt || !hasStdout || !hasInvocation {
+		return nil, "", fmt.Errorf("transcript.ProjectFor structural check failed (raw=%v stdout=%v invocation=%v)",
+			leakedRawReceipt, hasStdout, hasInvocation)
+	}
+	return []string{toolMsg.Content}, string(rawJSON), nil
 }
 
-// pc11ProjectGenericToolBlocks projects a non-command tool result through the
-// real transcript.ProjectFor path and reads the projected msg.Content.
-func pc11ProjectGenericToolBlocks(toolName, callID, body string) []string {
+// pc11ProjectGenericToolBlocks projects a non-command tool result (with its
+// bound host invocation receipt) through the real transcript.ProjectFor path
+// and returns an error if required tool content or invocation projection is missing.
+func pc11ProjectGenericToolBlocks(toolName, callID, body string) ([]string, error) {
+	if strings.TrimSpace(body) == "" {
+		return nil, fmt.Errorf("empty tool body for %s (%s)", toolName, callID)
+	}
+	const (
+		invID = "00000000-0000-4000-8000-000000000011"
+		msgID = "00000000-0000-4000-8000-000000000012"
+	)
 	msg := api.Message{
-		ID:      "msg-h48-tool-00000001",
+		ID:      msgID,
 		Role:    api.MessageRoleTool,
 		Origin:  api.MessageOriginTool,
 		Content: body,
@@ -584,15 +600,27 @@ func pc11ProjectGenericToolBlocks(toolName, callID, body string) []string {
 		ToolResult: &api.ToolResult{
 			ToolCallID: callID,
 			Tool:       toolName,
+			Invocation: &api.InvocationReceipt{
+				ID:         invID,
+				Tool:       toolName,
+				ToolCallID: callID,
+				Invoked:    true,
+				Status:     api.InvocationStatusCompleted,
+			},
 		},
 	}
 	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
-	for _, m := range projected {
-		if m.Role == api.MessageRoleTool && m.Content != "" {
-			return []string{m.Content}
+	for i := range projected {
+		m := &projected[i]
+		if m.Role != api.MessageRoleTool {
+			continue
 		}
+		if !m.ModelProjected || m.Content == "" || !strings.Contains(m.Content, body) || !strings.Contains(m.Content, invID) {
+			return nil, fmt.Errorf("transcript.ProjectFor structural check failed for %s (%s)", toolName, callID)
+		}
+		return []string{m.Content}, nil
 	}
-	return nil
+	return nil, fmt.Errorf("transcript.ProjectFor produced no projected tool message for %s (%s)", toolName, callID)
 }
 
 func measurePC11ScriptedOccurrences(
@@ -626,14 +654,20 @@ func measurePC11ScriptedOccurrences(
 	}
 
 	reqTaskBody := `{"status":"loaded","need":"task","loaded":["task"],"already_available":[],"tools":[{"name":"task","description":"Dispatch bounded parallel worker legs for focused research or implementation."}]}`
-	reqTaskBlocks := pc11ProjectGenericToolBlocks("request_tools", "call_wf_load_task", datamark.Frame("tool:request_tools", reqTaskBody, fixedTime))
+	reqTaskBlocks, err := pc11ProjectGenericToolBlocks("request_tools", "call_wf_load_task", datamark.Frame("tool:request_tools", reqTaskBody, fixedTime))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	reqTaskTok, err := pc11CountAnthropicTurn(counter, `request_tools:{"need":"task"}`, reqTaskBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	fanoutBody := `{"dispatched":[{"job_id":"job_a","name":"worker-a","profile":"repo-researcher","status":"running"},{"job_id":"job_b","name":"worker-b","profile":"repo-researcher","status":"running"},{"job_id":"job_c","name":"worker-c","profile":"repo-researcher","status":"running"}]}`
-	fanoutBlocks := pc11ProjectGenericToolBlocks("task", "call_wf_a", datamark.Frame("tool:task", fanoutBody, fixedTime))
+	fanoutBlocks, err := pc11ProjectGenericToolBlocks("task", "call_wf_a", datamark.Frame("tool:task", fanoutBody, fixedTime))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	fanoutTok, err := pc11CountAnthropicTurn(counter,
 		`task:{"name":"worker-a","profile":"repo-researcher","prompt":"Inspect worker_a.go and report WorkerAnchorA."}`+
 			`task:{"name":"worker-b","profile":"repo-researcher","prompt":"Inspect worker_b.go and report WorkerAnchorB."}`+
@@ -644,7 +678,10 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	updProgBlocks := pc11ProjectGenericToolBlocks("update_progress", "call_wf_progress_done", datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime))
+	updProgBlocks, err := pc11ProjectGenericToolBlocks("update_progress", "call_wf_progress_done", datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	updProgTok, err := pc11CountAnthropicTurn(counter, `update_progress:{"update":[{"id":"p1","state":"done"}]}`, updProgBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -713,7 +750,10 @@ func measurePC11ScriptedOccurrences(
 	}
 
 	recIdxBody := `{"through_ord":900,"search":"H48Anchor001","total_matches":1,"matches":[{"message_id":"msg-h48-000000000001","ord":2,"source_seq":1,"role":"tool","tool_name":"command","snippet":"func H48Anchor001() string { return \"v-001\" }"}]}`
-	recIdxBlocks := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_idx", datamark.Frame("tool:recall", recIdxBody, fixedTime))
+	recIdxBlocks, err := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_idx", datamark.Frame("tool:recall", recIdxBody, fixedTime))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	recIdxTok, err := pc11CountAnthropicTurn(counter, `recall:{"history":{"search":"H48Anchor001","through_ord":900}}`, recIdxBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -744,7 +784,10 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	recRecordBlocks := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_body", datamark.Frame("tool:recall", string(recRecordJSON), fixedTime))
+	recRecordBlocks, err := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_body", datamark.Frame("tool:recall", string(recRecordJSON), fixedTime))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	recBodyTok, err := pc11CountAnthropicTurn(counter,
 		`recall:{"history":{"body_runes":4096,"format":"record","message_id":"msg-h48-000000000001","source_seq":1,"through_ord":900}}`,
 		recRecordBlocks...,
@@ -763,7 +806,10 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	wCompBlocks := pc11ProjectGenericToolBlocks("complete_leg", "call_w_a_2", datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime))
+	wCompBlocks, err := pc11ProjectGenericToolBlocks("complete_leg", "call_w_a_2", datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	workerCompTok, err := pc11CountAnthropicTurn(counter,
 		`complete_leg:{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}`,
 		wCompBlocks...,
