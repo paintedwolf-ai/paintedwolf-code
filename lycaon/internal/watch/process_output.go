@@ -230,10 +230,10 @@ func coalesceOutputTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registratio
 	if _, err = tx.ExecContext(ctx, `UPDATE watch_registrations SET cursors_json=?,revision=revision+1,updated_at=? WHERE watch_id=?`, string(raw), now.UTC().Format(time.RFC3339Nano), reg.WatchID); err != nil {
 		return true, err
 	}
-	if err = publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
 		return true, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return true, err
 	}
 	NotifyEvents(s)

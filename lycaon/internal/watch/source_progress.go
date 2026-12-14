@@ -96,7 +96,7 @@ func (sample *sourceSample) advance(ctx context.Context, s *Store, updates map[s
 	if _, err = tx.ExecContext(ctx, "UPDATE watch_registrations SET cursors_json=?, updated_at=? WHERE watch_id=?", string(raw), s.clock.Now().UTC().Format(time.RFC3339Nano), current.WatchID); err != nil {
 		return false, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return false, err
 	}
 	return true, nil

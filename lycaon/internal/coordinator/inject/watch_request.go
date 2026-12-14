@@ -17,11 +17,11 @@ func WithWatchRequest(ctx context.Context, request WatchRequest) context.Context
 	return context.WithValue(ctx, watchRequestKey{}, request)
 }
 
-func WatchRequestKey(ctx context.Context) string {
+func WatchRequestKey(ctx context.Context) (string, error) {
 	request, ok := ctx.Value(watchRequestKey{}).(WatchRequest)
 	if !ok || request.AttemptID == "" {
-		return ""
+		return "", nil
 	}
-	key, _ := json.Marshal(request)
-	return string(key)
+	key, err := json.Marshal(request)
+	return string(key), err
 }
