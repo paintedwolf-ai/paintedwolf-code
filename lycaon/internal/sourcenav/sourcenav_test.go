@@ -848,7 +848,9 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	prepareDone := make(chan struct{})
 	var blockedOnce atomic.Bool
+	var releasedBeforeTimeout atomic.Bool
 	manifests := stubManifests{
 		manifest: navcapture.CaptureManifest{
 			ScopeID: "scope-bg", RootID: "r1", ViewID: "primary", Revision: 1, Enumerated: true, Files: files,
@@ -859,6 +861,9 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 				close(entered)
 				select {
 				case <-release:
+					if ctx.Err() == nil {
+						releasedBeforeTimeout.Store(true)
+					}
 				case <-ctx.Done():
 				}
 			}
@@ -885,13 +890,18 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
+		defer close(prepareDone)
 		p, ok := svc.Prepare(t.Context(), writeIn)
 		if ok {
 			svc.Settle(p, true, p.HasNote())
 		}
 	}()
 
-	<-entered
+	select {
+	case <-entered:
+	case <-prepareDone:
+		t.Fatal("Prepare exited before reaching manifest provider")
+	}
 	// Clear the session while the first lookup is in flight, AND recreate the same
 	// session ID with a read observation so a newer sessionGen is active.
 	svc.ClearSession("s-bg")
@@ -915,7 +925,30 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	close(release)
 	wg.Wait()
 
+	if !releasedBeforeTimeout.Load() {
+		t.Fatal("provider timed out before release; ordering race was not exercised")
+	}
 	if st := captures.Stats(); st.BackgroundBuilds != 0 || st.ActiveBuildBytes != 0 {
 		t.Fatalf("stale lookup after ClearSession+reopen installed background build: stats=%+v", st)
 	}
+
+	// Positive admission control: an active (non-stale) write on the reopened session
+	// MUST admit background preparation and warm the capture cache.
+	writeIn.TurnID = "t-active"
+	if ap, aok := svc.Prepare(t.Context(), writeIn); !aok || !ap.HasNote() {
+		t.Fatalf("positive control write failed on active session: ok=%v note=%+v", aok, ap.Note)
+	} else {
+		svc.Settle(ap, true, true)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := captures.Stats(); st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st := captures.Stats(); st.BackgroundBuilds < 1 || st.ActiveBuildBytes != 0 {
+		t.Fatalf("positive control did not admit & finish background build: stats=%+v", st)
+	}
+	svc.ClearSession("s-bg")
 }
