@@ -37,7 +37,7 @@ type Rewind interface {
 	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
 	RewindOperationsForRecovery(ctx context.Context) ([]store.RewindOperation, error)
 	RewindOperationsForRecoverySession(ctx context.Context, sessionID string) ([]store.RewindOperation, error)
-	SetRewindPhase(ctx context.Context, id, status, detail string) error
+	SetRewindPhase(ctx context.Context, id string, status store.RewindStatus, detail string) error
 }
 
 // Capture binds anchor intervals to each session's active workspace.

@@ -40,7 +40,7 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 	}
 	defer func() { _ = lease.Close() }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		if errors.As(err, &refusal) {
 			rejected := f.refuse(refusal.Node, refusal.Code, refusal.Expected, nil)

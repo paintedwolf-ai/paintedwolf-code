@@ -37,7 +37,7 @@ func TestCodeRewriteRecursiveSurveyPreservesCaptureAndPublication(t *testing.T) 
 			}
 			effects := toolcontract.EffectCompleted
 			if dryRun {
-				effects = toolcontract.NoEffect
+				effects = toolcontract.EffectNone
 				if !strings.Contains(result.stdout, "-func f() int { return 1 + 2 }") || !strings.Contains(result.stdout, "+func f() int { return 3 }") {
 					t.Fatalf("missing preview: %q", result.stdout)
 				}
@@ -86,7 +86,7 @@ func TestEditIdenticalReplacementSuppliesConflictFactsWithoutEffects(t *testing.
 	if !ok || detail == "" || reject.Data["conflict"] != true {
 		t.Fatalf("conflict facts %+v", reject.Data)
 	}
-	if result.result.EffectCertainty != toolcontract.NoEffect || len(h.pins.pins[result.execution]) != 0 || h.read("file.txt") != "unchanged\n" {
+	if result.result.EffectCertainty != toolcontract.EffectNone || len(h.pins.pins[result.execution]) != 0 || h.read("file.txt") != "unchanged\n" {
 		t.Fatalf("conflicting edit reached source capture or publication: %+v", result.result)
 	}
 }

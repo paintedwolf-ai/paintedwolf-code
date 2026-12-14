@@ -328,7 +328,7 @@ func TestHostileArchivesRefuseFilesystemEffectsAndBoundOutput(t *testing.T) {
 	r := h.run("", "zcat", "bomb.gz")
 	reject := toolrejection.AsToolReject(r.err)
 	maximum := min(h.owners.limit("archive_extract_bytes"), int64(len(bomb))*h.owners.limit("archive_expansion_ratio"))
-	if reject == nil || reject.Code != policycode.CommandLimitExceeded || len(r.stdout) == 0 || int64(len(r.stdout)) > maximum || r.result.EffectCertainty != toolcontract.NoEffect {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || len(r.stdout) == 0 || int64(len(r.stdout)) > maximum || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("bomb decoded: %v (%d bytes out), result=%+v", r.err, len(r.stdout), r.result)
 	}
 	if reject.Data["maximum"] != maximum || strings.Trim(r.stdout, "\x00") != "" {
@@ -426,7 +426,7 @@ func TestRecursiveMutationCapsAtBoundaryAndOnePast(t *testing.T) {
 					}
 					return
 				}
-				if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != c.limit || r.result.EffectCertainty != toolcontract.NoEffect {
+				if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != c.limit || r.result.EffectCertainty != toolcontract.EffectNone {
 					t.Fatalf("one past: %+v %v", r.result, r.err)
 				}
 				if h.absent("tree") || !h.absent("copy") {

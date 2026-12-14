@@ -103,29 +103,6 @@ func (r Reversibility) String() string {
 	}
 }
 
-// EvidencePolicy names the proof retained by a settled invocation.
-type EvidencePolicy string
-
-const (
-	EvidenceResult  EvidencePolicy = "result"
-	EvidenceCommit  EvidencePolicy = "commit"
-	EvidenceJournal EvidencePolicy = "journal"
-	EvidenceJob     EvidencePolicy = "job"
-	EvidenceAttempt EvidencePolicy = "attempt"
-	EvidenceControl EvidencePolicy = "control"
-)
-
-// RecoveryPolicy names how unfinished work is reconciled after restart.
-type RecoveryPolicy string
-
-const (
-	RecoveryNone    RecoveryPolicy = "none"
-	RecoveryOwner   RecoveryPolicy = "owner"
-	RecoveryJournal RecoveryPolicy = "journal"
-	RecoveryResume  RecoveryPolicy = "resume"
-	RecoveryAbandon RecoveryPolicy = "abandon"
-)
-
 // Capability is a generated execution surface.
 type Capability uint32
 

@@ -22,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func pendingObservationWrite(t *testing.T, status sourceMutationStatus) (*SourceMutationService, *Project, *sourceMutationRow) {
+func pendingObservationWrite(t *testing.T, status SourceMutationStatus) (*SourceMutationService, *Project, *sourceMutationRow) {
 	t.Helper()
 	service, p, root, _ := sourceMutationFixture(t)
 	for _, name := range []string{"a.txt", "unrelated.txt"} {
@@ -62,7 +62,7 @@ func observeMutationPaths(t *testing.T, service *SourceMutationService, p *Proje
 }
 
 func TestPendingMutationDefersOnlyItsAffectedPath(t *testing.T) {
-	for _, status := range []sourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied} {
+	for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied} {
 		t.Run(string(status), func(t *testing.T) {
 			service, p, row := pendingObservationWrite(t, status)
 			testutil.FailErr(t, "write unrelated outside change", os.WriteFile(filepath.Join(p.Roots[0].Path, "unrelated.txt"), []byte("outside"), 0o600))
@@ -103,7 +103,7 @@ func (p *pausedMutationScope) ObservationScope(ctx context.Context, tx *sql.Tx, 
 }
 
 func TestMutationCommitRacingObservationDoesNotCreateOutsideEffect(t *testing.T) {
-	service, p, row := pendingObservationWrite(t, sourceMutationFileApplied)
+	service, p, row := pendingObservationWrite(t, SourceMutationFileApplied)
 	scope := &pausedMutationScope{service: service, observed: make(chan struct{}), resume: make(chan struct{})}
 	service.settlement.recorder.(*sourceledger.Store).SetMutationScopeProvider(scope)
 	type result struct {
@@ -163,7 +163,7 @@ func TestMutationObservationScopeIncludesRenameAndBatchDescendants(t *testing.T)
 func TestRecoveryKeepsAdmissionIdentityAndRefusesDivergedBytes(t *testing.T) {
 	for _, diverged := range []bool{false, true} {
 		t.Run(fmt.Sprintf("diverged=%v", diverged), func(t *testing.T) {
-			service, p, row := pendingObservationWrite(t, sourceMutationFileApplied)
+			service, p, row := pendingObservationWrite(t, SourceMutationFileApplied)
 			personID := row.Plan.PersonID
 			if personID == "" {
 				t.Fatal("admission did not capture a person")
@@ -187,12 +187,12 @@ func TestRecoveryKeepsAdmissionIdentityAndRefusesDivergedBytes(t *testing.T) {
 				t.Fatal("recovery changed admission identity")
 			}
 			if diverged {
-				if loaded.Status != sourceMutationDiverged {
+				if loaded.Status != SourceMutationDiverged {
 					t.Fatalf("diverged status=%s", loaded.Status)
 				}
 				assertSourceHistoryFile(t, p.Roots[0].Path, "a.txt", "later outside edit")
 			} else {
-				if loaded.Status != sourceMutationCommitted {
+				if loaded.Status != SourceMutationCommitted {
 					t.Fatalf("settlement status=%s: %s", loaded.Status, loaded.Error)
 				}
 				var recordedPerson string

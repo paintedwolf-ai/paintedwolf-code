@@ -327,7 +327,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if err != nil {
 		return "", err
 	}
-	if projection.Program.State == "completed" {
+	if projection.Program.State == api.CommandProgramStateCompleted {
 		pending, err := r.Recorder.ProgramPublicationPending(ctx, sessionID, programID)
 		if err != nil {
 			return "", err
@@ -364,7 +364,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if status := projection.Program.StatusCode; status != nil {
 		outcome.Status = *status
 	}
-	if outcome.StopCode == "" && outcome.State != "completed" {
+	if outcome.StopCode == "" && outcome.State != api.CommandProgramStateCompleted {
 		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
 	content, err := literaljson.Marshal(outcome)
@@ -422,7 +422,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, err
 	}
 	outcome.Refusal = refusal
-	if refusal != nil && outcome.State == "rejected" {
+	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
 			BeforeAdmission: !outcome.hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
@@ -489,7 +489,7 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	identity, mixed := verification.result()
 	verdict := api.SourceVerdictPassed
 	switch {
-	case mixed || outcome.Refusal != nil || outcome.State == "interrupted":
+	case mixed || outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted:
 		verdict = api.SourceVerdictUnverifiable
 	case outcome.Status != 0:
 		verdict = api.SourceVerdictFailed

@@ -54,7 +54,7 @@ func TestRemoveTrackedFiles(t *testing.T) {
 				if after := h.git("ls-files", "--stage"); after != before {
 					t.Fatal("no-effect command changed index")
 				}
-				if got.result.EffectCertainty != toolcontract.NoEffect {
+				if got.result.EffectCertainty != toolcontract.EffectNone {
 					t.Fatal("dry run reported effects")
 				}
 			} else if staged := h.git("diff", "--cached", "--name-only"); !strings.Contains(staged, "staged.txt") {
@@ -93,7 +93,7 @@ func TestRemoveSafety(t *testing.T) {
 			}
 			got := h.exec(append(args, "--", "a.txt")...)
 			testutil.FailErr(t, "safety refusal", got.err)
-			if got.result.Status != 1 || !strings.Contains(got.stderr, test.reason) || got.stdout != "" || got.result.EffectCertainty != toolcontract.NoEffect {
+			if got.result.Status != 1 || !strings.Contains(got.stderr, test.reason) || got.stdout != "" || got.result.EffectCertainty != toolcontract.EffectNone {
 				t.Fatalf("got %+v %q %q", got.result, got.stdout, got.stderr)
 			}
 			if h.read("a.txt") != test.work || h.git("ls-files", "--stage") != before {
@@ -160,7 +160,7 @@ func TestFileMutationDenialAndLaterIndexFailure(t *testing.T) {
 				if got.err == nil {
 					t.Fatal("expected review failure")
 				}
-				certainty := toolcontract.NoEffect
+				certainty := toolcontract.EffectNone
 				if later {
 					certainty = toolcontract.EffectCompleted
 				}
@@ -178,12 +178,12 @@ func TestFileMutationDryRunAndPathRefusals(t *testing.T) {
 	original := h.git("ls-files", "--stage")
 	got := h.exec("git", "mv", "-n", "--", "sub/b.txt", "next.txt")
 	testutil.FailErr(t, "dry move", got.err)
-	if got.stdout != "Checking rename of 'sub/b.txt' to 'next.txt'\nRenaming sub/b.txt to next.txt\n" || got.result.EffectCertainty != toolcontract.NoEffect || h.absent("sub/b.txt") || h.git("ls-files", "--stage") != original {
+	if got.stdout != "Checking rename of 'sub/b.txt' to 'next.txt'\nRenaming sub/b.txt to next.txt\n" || got.result.EffectCertainty != toolcontract.EffectNone || h.absent("sub/b.txt") || h.git("ls-files", "--stage") != original {
 		t.Fatalf("dry move %+v %q", got.result, got.stdout)
 	}
 	for _, args := range [][]string{{"git", "rm", "--", ":(glob)*"}, {"git", "mv", "--", "sub/b.txt", "../outside"}, {"git", "rm", "--", "../outside"}} {
 		got := h.exec(args...)
-		if got.err == nil || got.result.EffectCertainty != toolcontract.NoEffect {
+		if got.err == nil || got.result.EffectCertainty != toolcontract.EffectNone {
 			t.Fatalf("path refusal %+v %v", got.result, got.err)
 		}
 	}
@@ -277,7 +277,7 @@ func TestCachedRemovalRechecksSavedContentAtIndexReview(t *testing.T) {
 		return nil
 	}
 	got := h.exec("git", "rm", "--cached", "--", "a.txt")
-	if got.err == nil || got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.NoEffect || h.git("ls-files", "--stage") != before {
+	if got.err == nil || got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.EffectNone || h.git("ls-files", "--stage") != before {
 		t.Fatalf("cached stale safety %+v %v", got.result, got.err)
 	}
 }
@@ -355,9 +355,9 @@ func TestIndexAttemptCertaintyUsesObservedState(t *testing.T) {
 		attempted, observed, changed bool
 		certainty                    toolcontract.EffectCertainty
 	}{
-		{"before-attempt", false, false, false, toolcontract.NoEffect},
+		{"before-attempt", false, false, false, toolcontract.EffectNone},
 		{"unobserved", true, false, false, toolcontract.EffectUnknown},
-		{"observed-unchanged", true, true, false, toolcontract.NoEffect},
+		{"observed-unchanged", true, true, false, toolcontract.EffectNone},
 		{"observed-changed", true, true, true, toolcontract.EffectCompleted},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -387,7 +387,7 @@ func TestMoveRefusesDestinationCreatedDuringReview(t *testing.T) {
 		return nil
 	}
 	got := h.exec("git", "mv", "--", "sub/b.txt", "destination")
-	if got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.NoEffect || h.read("sub/b.txt") != "bee\n" || h.read("destination") != "created during review\n" || h.git("ls-files", "--stage") != before {
+	if got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.EffectNone || h.read("sub/b.txt") != "bee\n" || h.read("destination") != "created during review\n" || h.git("ls-files", "--stage") != before {
 		t.Fatalf("concurrent destination %+v %v", got.result, got.err)
 	}
 }

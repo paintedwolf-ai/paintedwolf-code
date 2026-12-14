@@ -131,6 +131,8 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		case approvalstate.SandboxAskSkipToolCall:
 			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
 			return out, nil
+		case approvalstate.SandboxAskNoChat:
+			return out, approvalstate.ErrNoChatSession
 		case approvalstate.SandboxAskJoin:
 			return settleSandboxAsk(ctx, req, existing, false)
 		case approvalstate.SandboxAskMint:
@@ -163,10 +165,10 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	case approvalstate.SandboxAskJoin:
 		unlock()
 		return settleSandboxAsk(ctx, req, existing, false)
-	case approvalstate.SandboxAskMint:
-	default:
+	case approvalstate.SandboxAskNoChat:
 		unlock()
-		return out, nil
+		return out, approvalstate.ErrNoChatSession
+	case approvalstate.SandboxAskMint:
 	}
 
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {

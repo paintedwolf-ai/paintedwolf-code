@@ -87,7 +87,7 @@ func TestCurlScopedTrustAddsATestCA(t *testing.T) {
 	h.write("unrelated.pem", "-----BEGIN NOTHING-----\n")
 
 	r := h.curl(t.Context(), "-sS", f.server.URL)
-	if r.result.Status != 60 || f.hits.Load() != 0 || !contains(r.stderr, "curl: (60) SSL certificate problem") || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Status != 60 || f.hits.Load() != 0 || !contains(r.stderr, "curl: (60) SSL certificate problem") || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("untrusted CA reached the server: %+v %q hits=%d", r.result, r.stderr, f.hits.Load())
 	}
 	for _, trust := range [][]string{{"--cacert", "ca.pem"}, {"--capath", "certs"}} {
@@ -179,7 +179,7 @@ func TestCurlClientCertificateAndPassphrase(t *testing.T) {
 	presentIdentity = secretmatch.SendUnchanged
 	for _, bad := range [][]string{{"--pass", "wrong"}, {}} {
 		r := h.curl(t.Context(), append(append([]string{"-sS", "--cacert", "ca.pem", "--cert", "client.pem", "--key", "client.key"}, bad...), f.server.URL)...)
-		if r.result.Status != 58 || r.result.EffectCertainty != toolcontract.NoEffect || !contains(r.stderr, "curl: (58) unable to use client certificate") {
+		if r.result.Status != 58 || r.result.EffectCertainty != toolcontract.EffectNone || !contains(r.stderr, "curl: (58) unable to use client certificate") {
 			t.Fatalf("%v opened the key: %+v %q", bad, r.result, r.stderr)
 		}
 		runs = append(runs, r)
@@ -260,7 +260,7 @@ func TestCurlDialOverridesKeepTheURLHost(t *testing.T) {
 		t.Fatalf("override reached loopback without authority: %+v %v", r.result, r.err)
 	}
 	r = h.curl(t.Context(), "-s", "--resolve", "app.example.test:443:10.0.0.7", "https://app.example.test/")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("private override address passed the destination policy: %+v %v", r.result, r.err)
 	}
 	for _, bad := range [][]string{{"--resolve", "app.example.test:443"}, {"--resolve", "app.example.test:443:not-an-ip"}, {"--resolve", "app.example.test:443:10.0.0.1,10.0.0.2"}, {"--connect-to", "a:1:b"}, {"--connect-to", "a:x:b:2"}} {

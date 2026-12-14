@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // exitedLedgerJob waits for the session's one & job to end and returns its
@@ -50,7 +51,7 @@ func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 						return command.NativePrepared{}, err
 					}
 					return command.NativePrepared{Review: bound.Review("grep"), Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.NoEffect}, nil
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.EffectNone}, nil
 					}}, nil
 				}}
 				return map[string]command.NativeOperation{"grep": grep}
@@ -58,7 +59,8 @@ func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 		})}
 	}
 	for _, tc := range []struct {
-		name, source, state string
+		name, source string
+		state        api.CommandActivityState
 	}{
 		{"native no-match", "grep missing file.txt &", "completed"},
 		{"ordinary nonzero", "external -- /bin/sh -c 'exit 1' &", "failed"},

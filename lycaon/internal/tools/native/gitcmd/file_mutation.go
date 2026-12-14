@@ -79,7 +79,7 @@ func moveOperands(spec toolcontract.CommandSpecification, bound commandprogram.B
 
 func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	if p.filesystem == nil {
-		return settleMutationError(unsupportedFileForm(p, p.command.spec.Name, "shared filesystem operations"), toolcontract.NoEffect)
+		return settleMutationError(unsupportedFileForm(p, p.command.spec.Name, "shared filesystem operations"), toolcontract.EffectNone)
 	}
 	r := &fileMutation{ctx: ctx, p: p, tc: tc, dir: dir, repo: repo, out: out, stderr: stderr}
 	var err error
@@ -98,7 +98,7 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 			err = r.move()
 		}
 	}
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if r.effects || r.indexChanged {
 		certainty = toolcontract.EffectCompleted
 	}
@@ -181,7 +181,7 @@ func (r *fileMutation) stage(entries []git.IndexEntry, expected map[string]track
 	if err != nil {
 		return err
 	}
-	if result.Status == "failed" {
+	if result.Status == git.OperationFailed {
 		r.fail(max(result.ExitCode, 1), "%s", result.Diagnostics)
 		return nil
 	}

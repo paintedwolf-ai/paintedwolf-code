@@ -40,7 +40,7 @@ func usageStatus(streams commandprogram.Streams, status int, lines ...string) (t
 			return ownerFailure(err), err
 		}
 	}
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func environmentMap(entries []string) map[string]string {

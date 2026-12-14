@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestRevealRecordsItsVersionBeforeReplacement(t *testing.T) {
@@ -21,7 +21,7 @@ func TestRevealRecordsItsVersionBeforeReplacement(t *testing.T) {
 	key := configureRevealKey(t, service)
 	challenge, err := service.Reveals.BeginReveal(t.Context(), testdbseed.DefaultProjectID, meta.Reference, "main", person)
 	testutil.FailErr(t, "begin reveal", err)
-	proof := signedProof(key, challenge, presence.AuthenticatorMacOS)
+	proof := signedProof(key, challenge, string(api.PresenceAuthenticatorMacOS))
 	stamp := service.repository.now()
 	reachedAudit, resume := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int32

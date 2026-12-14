@@ -33,13 +33,27 @@ func (c ContentChunk) recallPointer() string {
 	return "; recall " + strings.Join(terms, " OR ")
 }
 
+// ChunkStrategy names how one content chunk was compacted.
+type ChunkStrategy string
+
+const (
+	ChunkStrategySummarize              ChunkStrategy = "summarize"
+	ChunkStrategyTruncate               ChunkStrategy = "truncate"
+	ChunkStrategySpillIndex             ChunkStrategy = "spill_index"
+	ChunkStrategySpillStructured        ChunkStrategy = "spill_structured"
+	ChunkStrategySpillSummarize         ChunkStrategy = "spill_summarize"
+	ChunkStrategyOverlayPromotePreserve ChunkStrategy = "overlay_promote_preserve"
+)
+
 // CompactedChunkMeta records in-place chunk compaction metadata.
 type CompactedChunkMeta struct {
 	OriginalTokens  int       `json:"original_tokens"`
 	CompactedTokens int       `json:"compacted_tokens"`
 	Kind            ChunkKind `json:"kind"`
-	Strategy        string    `json:"strategy"`
-	At              time.Time `json:"at"`
+	// Strategy is a ChunkStrategy or the transcript diet that shaped the
+	// chunk; empty means the chunk was kept as is.
+	Strategy string    `json:"strategy"`
+	At       time.Time `json:"at"`
 }
 
 // ChunkCompactor shrinks individual oversized message blocks.
@@ -78,7 +92,7 @@ func (c *ChunkCompactor) CompactChunk(ctx context.Context, chunk ContentChunk, c
 	case evidence.TranscriptDietPreserveStructure:
 		preserved, ok := TrimOverlayPromoteChunk(content)
 		if ok {
-			meta.Strategy = "overlay_promote_preserve"
+			meta.Strategy = string(ChunkStrategyOverlayPromotePreserve)
 			out = preserved
 			if tokenest.EstimateDefault(out) > c.cfg.ChunkTargetTokens {
 				out = truncateHeadTail(out, c.cfg.ChunkTargetTokens)
@@ -113,16 +127,16 @@ func (c *ChunkCompactor) CompactChunk(ctx context.Context, chunk ContentChunk, c
 	}
 
 	strategy := c.strategyFor(chunk, content)
-	meta.Strategy = strategy
+	meta.Strategy = string(strategy)
 	switch strategy {
-	case "truncate":
+	case ChunkStrategyTruncate:
 		out = truncateHeadTail(content, c.cfg.ChunkTargetTokens)
-	case "spill_index":
+	case ChunkStrategySpillIndex:
 		out, meta.Strategy = c.compactSpillIndex(ctx, chunk, content, meta.OriginalTokens)
-	default:
+	case ChunkStrategySummarize:
 		out, err = c.summarizeChunk(ctx, chunk, content)
 		if err != nil {
-			meta.Strategy = "truncate"
+			meta.Strategy = string(ChunkStrategyTruncate)
 			out = truncateHeadTail(content, c.cfg.ChunkTargetTokens)
 			err = nil
 		} else {
@@ -131,6 +145,8 @@ func (c *ChunkCompactor) CompactChunk(ctx context.Context, chunk ContentChunk, c
 				"%s — %d lines → summary; original ~%d tokens%s",
 				chunk.Kind, lines, meta.OriginalTokens, chunk.recallPointer())) + "\n\n" + out
 		}
+	default:
+		return content, meta, fmt.Errorf("unknown chunk strategy %q", strategy)
 	}
 	meta.CompactedTokens = tokenest.EstimateDefault(out)
 	return out, meta, err
@@ -141,7 +157,7 @@ func (c *ChunkCompactor) compactSpillPointer(ctx context.Context, chunk ContentC
 	if tooloutput.IsStructuredToolJSON(content) {
 		out, strategy := c.compactStructuredTool(ctx, chunk, content, originalTokens)
 		if strategy != "" {
-			strategy = "spill_pointer"
+			strategy = string(evidence.TranscriptDietSpillPointer)
 		}
 		return out, strategy
 	}
@@ -172,7 +188,7 @@ func (c *ChunkCompactor) compactSpillIndex(ctx context.Context, chunk ContentChu
 	if tokenest.EstimateDefault(out) >= originalTokens {
 		return content, ""
 	}
-	return out, "spill_index"
+	return out, string(ChunkStrategySpillIndex)
 }
 
 func (c *ChunkCompactor) chunkTargetBytes() int {
@@ -228,23 +244,23 @@ func (c *ChunkCompactor) compactStructuredTool(ctx context.Context, chunk Conten
 	}
 	spillLog.Debug("structured tool output compacted", "original_tokens", originalTokens,
 		"compacted_tokens", tokenest.EstimateDefault(banner+residue), "wire_spill_path", out.SpillPath)
-	return banner + residue, "spill_structured"
+	return banner + residue, string(ChunkStrategySpillStructured)
 }
 
-func (c *ChunkCompactor) strategyFor(chunk ContentChunk, content string) string {
+func (c *ChunkCompactor) strategyFor(chunk ContentChunk, content string) ChunkStrategy {
 	if chunk.Kind == ChunkKindToolResult {
-		return "spill_index"
+		return ChunkStrategySpillIndex
 	}
 	if strings.Contains(content, hostmarker.CompactionBannerOpen) {
-		return "truncate"
+		return ChunkStrategyTruncate
 	}
-	if chunk.Kind == ChunkKindUnknown && c.cfg.ChunkStrategyDefault != "summarize" {
-		return "truncate"
+	if chunk.Kind == ChunkKindUnknown && ChunkStrategy(c.cfg.ChunkStrategyDefault) != ChunkStrategySummarize {
+		return ChunkStrategyTruncate
 	}
-	if c.cfg.ChunkStrategyDefault == "truncate" {
-		return "truncate"
+	if ChunkStrategy(c.cfg.ChunkStrategyDefault) == ChunkStrategyTruncate {
+		return ChunkStrategyTruncate
 	}
-	return "summarize"
+	return ChunkStrategySummarize
 }
 
 func (c *ChunkCompactor) summarizerExcerpt(content string) string {

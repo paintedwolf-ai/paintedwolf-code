@@ -115,7 +115,7 @@ func (o listenerInspection) inspect(ctx context.Context, query lineage.ListenerQ
 		return ownerFailure(err), err
 	}
 	if out.Len() == 0 {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	return readResult(0), nil
 }
