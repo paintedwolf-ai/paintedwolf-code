@@ -31,6 +31,7 @@ describe("selection verbs", () => {
       "rewriteStructurally",
       "fixFinding",
     ]);
+    expect(editorActionOutput("painted-wolf/platform:not-a-command")).toBeUndefined();
   });
 
   it("omits Fix this finding when no finding annotates the range", () => {

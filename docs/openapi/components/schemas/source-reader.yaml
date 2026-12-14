@@ -88,6 +88,9 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
+        checkout:
+          x-go-pointer: true
+          $ref: 'session/tool-results.yaml#/components/schemas/FileEditCheckout'
         reference: {$ref: '#/components/schemas/FileEditReference'}
         added: {type: integer, minimum: 0}
         removed: {type: integer, minimum: 0}

@@ -1,0 +1,15 @@
+# EditorActionPreset — the host-managed execution boundary an editor action selects.
+name: EditorActionPreset
+go_const_prefix: EditorActionPreset
+description: >-
+  The host-managed execution boundary an editor action selects. Packs choose a
+  preset and can never widen its boundary.
+values:
+  - id: inspect_file
+    comment: reads the target file and writes nothing.
+  - id: edit_file
+    comment: writes the target file.
+  - id: edit_sibling
+    comment: writes the target file and files beside it.
+  - id: fix_finding
+    comment: writes the file a recorded finding names.

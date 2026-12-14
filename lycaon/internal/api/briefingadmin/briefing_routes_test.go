@@ -55,7 +55,7 @@ func (p fixtureProfile) Resolve(_ context.Context, target briefing.Target) (brie
 		return briefing.Request{}, fmt.Errorf("read command receipt: %w", invocation.ErrProgramNotFound)
 	}
 	manifest := briefing.Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "outcome", Template: briefing.Template{ID: "outcome", Version: "1"}, Contract: briefing.OneSentence,
-		Items: []briefing.Item{{Key: "receipt", Role: briefing.RoleObservation, SourceKind: "receipt", Inclusion: briefing.IncludedWhole, Text: ref.Text, Audience: ref.Audience}}}
+		Items: []briefing.Item{{Key: "receipt", Role: briefing.RoleObservation, SourceKind: "receipt", TextForm: wire.BriefingTextFormLiteral, Inclusion: briefing.IncludedWhole, Text: ref.Text, Audience: ref.Audience}}}
 	section := briefing.SectionPlan{ID: "outcome", Mode: briefing.Deterministic, Manifest: manifest, Text: ref.Text}
 	if ref.Generate {
 		section.Mode, section.Prompt = briefing.Generated, briefing.Prompt{System: "s", User: ref.Text, MaxTokens: 40}

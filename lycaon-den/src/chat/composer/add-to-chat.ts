@@ -112,7 +112,7 @@ function refuseForBlock(block: ComposerBlockReason): string | null {
     // Soft send holds — stage chips into the draft; Send waits separately.
     case "session_preparing":
     case "workflow_paused":
-    default:
+    case null:
       return null;
   }
 }

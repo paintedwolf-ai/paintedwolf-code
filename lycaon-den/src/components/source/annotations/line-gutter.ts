@@ -51,7 +51,7 @@ import {
 } from "../diff/scope-diff.ts";
 
 import { agentPaint } from "../../../files/documents/document-agent-presence.ts";
-import { lineFactsGutter, lineFactsMarker } from "./line-facts-gutter.ts";
+import { LineFactsMarker, lineFactsGutter, lineFactsMarker } from "./line-facts-gutter.ts";
 import { gutterControl, lineGutterControls, type LineGutterControl } from "./line-gutter-controls.ts";
 import {
   elementUnderPointer,
@@ -739,7 +739,7 @@ function buildCells(view: EditorView): BuiltCells {
   for (const range of view.visibleRanges) {
     const first = doc.lineAt(range.from).number, last = doc.lineAt(range.to).number;
     for (let line = first; line <= last; line++) {
-      if (perLine.get(line)?.some(marker => marker.elementClass.includes("__cell--facts"))) continue;
+      if (perLine.get(line)?.some(marker => marker instanceof LineFactsMarker)) continue;
       const marker = lineFactsMarker(facts, line);
       if (marker) push(line, marker);
     }

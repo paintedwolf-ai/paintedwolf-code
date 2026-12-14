@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // PurposeSectionID is the section every action profile shares with approvals.
@@ -109,27 +110,28 @@ type ActionEvidence struct {
 func PurposeSection(ctx context.Context, ev ActionEvidence) (SectionPlan, error) {
 	vars := map[string]any{}
 	var items []Item
-	add := func(key string, role Role, kind, ref, text string, limit int, gap string) {
+	add := func(key string, role Role, kind, ref, text string, limit int, gap string, form api.BriefingTextForm) {
 		item, clamped := boundedItem(key, role, kind, ref, text, limit, gap, ev.Action.Session)
+		item.TextForm = form
 		if clamped != "" {
 			vars[key] = clamped
 		}
 		items = append(items, item)
 	}
-	add("user_intent", RoleGoal, "message", ev.UserIntent.Ref, ev.UserIntent.Text, sectionRunes, ev.UserIntent.Unavailable)
-	add("worker_brief", RoleGoal, "assignment", ev.WorkerBrief.Ref, ev.WorkerBrief.Text, sectionRunes, ev.WorkerBrief.Unavailable)
-	add("tracked_plan", RoleContext, "progress", "", formatPlan(ev.Plan.Steps), sectionRunes, ev.Plan.Gap)
-	add("recent_results", RoleObservation, "tool_result", resultRefs(ev.Results), formatResults(ev.Results), resultsRunes, "")
-	add("action", RoleAction, "tool_call", ev.Action.CallRef, formatAction(ev.Action), sectionRunes, "")
-	add("host_facts", RoleContext, "approval_request", "", ev.HostFacts.Text, sectionRunes, ev.HostFacts.Unavailable)
-	add("assistant_note", RoleContext, "message", ev.AssistantProse.Ref, ev.AssistantProse.Text, sectionRunes, ev.AssistantProse.Unavailable)
+	add("user_intent", RoleGoal, "message", ev.UserIntent.Ref, ev.UserIntent.Text, sectionRunes, ev.UserIntent.Unavailable, api.BriefingTextFormProse)
+	add("worker_brief", RoleGoal, "assignment", ev.WorkerBrief.Ref, ev.WorkerBrief.Text, sectionRunes, ev.WorkerBrief.Unavailable, api.BriefingTextFormProse)
+	add("tracked_plan", RoleContext, "progress", "", formatPlan(ev.Plan.Steps), sectionRunes, ev.Plan.Gap, api.BriefingTextFormProse)
+	add("recent_results", RoleObservation, "tool_result", resultRefs(ev.Results), formatResults(ev.Results), resultsRunes, "", api.BriefingTextFormRecentResults)
+	add("action", RoleAction, "tool_call", ev.Action.CallRef, formatAction(ev.Action), sectionRunes, "", api.BriefingTextFormAction)
+	add("host_facts", RoleContext, "approval_request", "", ev.HostFacts.Text, sectionRunes, ev.HostFacts.Unavailable, api.BriefingTextFormLiteral)
+	add("assistant_note", RoleContext, "message", ev.AssistantProse.Ref, ev.AssistantProse.Text, sectionRunes, ev.AssistantProse.Unavailable, api.BriefingTextFormProse)
 	reasoning := ReasoningItem(ev.Reasoning, ev.Action.Session)
 	items = append(items, reasoning.Item)
 	if reasoning.Text != "" {
 		vars[reasoning.Item.Key] = reasoning.Text
 	}
 	if strings.TrimSpace(ev.PhaseScope) != "" {
-		add("phase_scope", RoleAction, "activity", "", ev.PhaseScope, sectionRunes, "")
+		add("phase_scope", RoleAction, "activity", "", ev.PhaseScope, sectionRunes, "", api.BriefingTextFormProse)
 	}
 	system, err := prompts.RenderUtilityPrompt(ctx, guidance.UtilityRationaleSystemRef, nil)
 	if err != nil {

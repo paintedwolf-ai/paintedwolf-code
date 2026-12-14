@@ -307,6 +307,7 @@ components:
       - title
       - target_kind
       - preset
+      - writes
       properties:
         id:
           type: string
@@ -318,7 +319,10 @@ components:
         target_required:
           type: boolean
         preset:
-          type: string
+          $ref: './editor-action-preset.generated.yaml#/components/schemas/EditorActionPreset'
+        writes:
+          type: boolean
+          description: True when the preset's boundary lets the action write; a read-only action answers in prose.
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
