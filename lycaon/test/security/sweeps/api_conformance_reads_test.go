@@ -221,9 +221,6 @@ type hostEffects struct {
 	settle func(context.Context) error
 	// projectDir is the watched fixture tree whose change pipeline must drain.
 	projectDir string
-	// quietGrace is how long the tree's changes must stay idle before the host
-	// counts as settled.
-	quietGrace time.Duration
 	// barrierStep numbers barrier files; barrierName is the one in place.
 	barrierStep int
 	barrierName string
@@ -258,10 +255,8 @@ const settlePasses = 64
 // publishes a result.
 const indexPassQuiet = 2 * time.Second
 
-// openConformanceEffects observes a host running with the given change
-// debounce. The quiet grace is two windows, so a write that reached the
-// platform stream late still lands in the same measurement.
-func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string, debounce time.Duration) *hostEffects {
+// openConformanceEffects observes a host for conformance read measurements.
+func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryHub, projectDir string) *hostEffects {
 	t.Helper()
 	ctx := t.Context()
 	database, err := db.OpenReadOnly(ctx, h.DatabasePath())
@@ -276,7 +271,7 @@ func openConformanceEffects(t *testing.T, h *wiring.Harness, hub *events.MemoryH
 		_ = database.Close()
 	})
 	pump := newEventPump(ch)
-	return &hostEffects{conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir, quietGrace: 2 * debounce}
+	return &hostEffects{conn: conn, hub: hub, events: pump.out, pump: pump, settle: hostSettle(h), projectDir: projectDir}
 }
 
 // eventPump keeps reading a subscription so a burst between two reads never
@@ -471,7 +466,7 @@ func (e *hostEffects) since(ctx context.Context, mark int64) ([]string, error) {
 func (e *hostEffects) quiesce(ctx context.Context) error {
 	version, _ := e.dataVersion(ctx)
 	for pass := 0; pass < settlePasses; pass++ {
-		repochange.WaitQuiet(ctx, e.projectDir, e.quietGrace, watcherQuietBound)
+		repochange.SettleRootStatus(ctx, e.projectDir, watcherQuietBound)
 		if err := e.settle(ctx); err != nil {
 			return err
 		}
@@ -686,7 +681,7 @@ func TestConformanceEffectsSettleLandedWritesBeforeMark(t *testing.T) {
 	published, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to source changes", err)
 	defer unsubscribe()
-	effects := openConformanceEffects(t, h, hub, projectDir, repochange.DefaultDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 
 	const landed = "landed.txt"
 	for step := range 3 {
@@ -735,7 +730,7 @@ func TestConformanceEffectsWaitForHeldBackgroundCommitBeforeRead(t *testing.T) {
 	t.Cleanup(h.ProjectLiveness.ClaimWorkspace(project.ID))
 	sess := security.CreateSessionForProjectHTTP(t, h.Server, project.ID, wire.SessionPostureBuild)
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
-	effects := openConformanceEffects(t, h, hub, projectDir, conformanceDebounce)
+	effects := openConformanceEffects(t, h, hub, projectDir)
 
 	body, err := json.Marshal(wire.CreateProjectSourceEntryRequest{
 		OperationID: uuid.NewString(),
