@@ -440,6 +440,7 @@ func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtes
 	rt.Host.Commands.SetBackgroundRegistry(fixture.Background)
 	recallSvc := recall.NewService(fixture.Database, "")
 	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(func(context.Context, recall.RecordOperationRequest) error { return nil })
 	testutil.FailErr(t, "bind recall job.output view", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
 		JobOutput: (&command.CommandOutputTool{Registry: fixture.Background}).Run,
 	}))
