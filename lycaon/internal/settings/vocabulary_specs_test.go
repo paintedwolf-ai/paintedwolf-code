@@ -246,3 +246,55 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 		t.Fatalf("persisted durable grants = %+v, want only grant-host-device", persisted)
 	}
 }
+
+func TestUnknownGrantCategoryRejectedAcrossAllScopesWithoutMutation(t *testing.T) {
+	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	if err != nil {
+		t.Fatalf("NewApprovalStoreAt: %v", err)
+	}
+	gateImpl := NewRuleApprovalGate(store, Sources{}).(*RuleApprovalGate)
+	now := time.Now().UTC()
+	future := now.Add(24 * time.Hour)
+	permit := &hitl.PermitBinding{
+		Identity:     hitl.EffectPermitIdentity{SessionID: "chat-1", ToolCallID: "call-1"},
+		ActionDigest: "digest-1",
+	}
+
+	for _, scope := range []hitl.ApprovalGrantScope{
+		hitl.ApprovalGrantScopeOnce,
+		hitl.ApprovalGrantScopeChat,
+		hitl.ApprovalGrantScopeProject,
+		hitl.ApprovalGrantScopeDevice,
+	} {
+		grantID := "grant-unknown-" + string(scope)
+		grant := hitl.ApprovalGrant{
+			ID:                grantID,
+			Scope:             scope,
+			ChatSessionID:     "chat-1",
+			ProjectID:         "proj-1",
+			Title:             "Unknown category attempt",
+			Predicate:         hitl.ApprovalGrantPredicate{Category: "undeclared_category", Pattern: "sample"},
+			Witness:           hitl.BoundaryWitness(hitl.Contained{}),
+			GrantedByPersonID: "person-1",
+			GrantedAt:         now,
+			ExpiresAt:         &future,
+		}
+		if scope == hitl.ApprovalGrantScopeOnce {
+			grant.Permit = permit.Clone()
+		}
+		applied, err := gateImpl.ApplyGrant(grant)
+		if applied || err == nil {
+			t.Errorf("ApplyGrant(unknown, scope=%s) = (%v, %v), want (false, non-nil error)", scope, applied, err)
+		}
+		if _, found := gateImpl.FindGrantByID(grantID); found {
+			t.Errorf("rejected unknown grant %q found in gate state", grantID)
+		}
+	}
+
+	if live := gateImpl.ListGrants("chat-1"); len(live) != 0 {
+		t.Errorf("session grants mutated after rejected unknown categories: %+v", live)
+	}
+	if persisted := store.GlobalGrants(); len(persisted) != 0 {
+		t.Errorf("durable grants mutated after rejected unknown categories: %+v", persisted)
+	}
+}

@@ -399,6 +399,16 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 	if err := hitl.ValidateElevatedEffects(grant.ElevatedEffects); err != nil {
 		return false, err
 	}
+	var (
+		spec    hitl.ApprovalGrantCategorySpec
+		hasSpec bool
+	)
+	if grant.Predicate.Category != "" {
+		spec, hasSpec = hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category)
+		if !hasSpec {
+			return false, fmt.Errorf("unknown approval category %q", grant.Predicate.Category)
+		}
+	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability {
 		if err := validateExecutionCapabilityGrant(grant); err != nil {
 			return false, err
@@ -428,7 +438,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 			}
 		}
 	}
-	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && spec.StoredInExternalRuntime &&
+	if hasSpec && spec.StoredInExternalRuntime &&
 		grant.Scope != hitl.ApprovalGrantScopeChat && grant.Scope != hitl.ApprovalGrantScopeOnce {
 		// External-runtime boundary leases never reach the durable approvals.yaml store.
 		return false, nil
@@ -443,7 +453,7 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 			return false, fmt.Errorf("control_plane grant must be a valid once grant")
 		}
 	}
-	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && !spec.Reusable &&
+	if hasSpec && !spec.Reusable &&
 		grant.Scope != hitl.ApprovalGrantScopeOnce {
 		return false, fmt.Errorf("non-reusable approval category %q cannot acquire %s authority", grant.Predicate.Category, grant.Scope)
 	}
