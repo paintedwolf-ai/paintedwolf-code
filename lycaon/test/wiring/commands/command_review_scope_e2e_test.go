@@ -1,9 +1,12 @@
 package commands
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
@@ -26,29 +29,41 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 	for _, form := range forms {
 		t.Run(form.name+"/held", func(t *testing.T) {
 			run := newReviewScopeRun(t, form.tool, form.file, form.seed, form.command)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it")
+				_, err := run.h.Sessions.Manager.Submissions.Prompt(ctx, run.session, "change it")
 				done <- err
 			}()
 			kind := wire.CheckpointKindContentApply
-			card := awaitContentApplyCard(t, run.h, run.session, done)
+			card := awaitContentApplyCard(t, ctx, run.h, run.session, done)
+			if card.ContentApply == nil || card.ContentApply.Tool != form.tool || !strings.HasSuffix(card.ContentApply.Path, form.file) {
+				t.Fatalf("content_apply payload = %+v, want tool=%q path ending %q", card.ContentApply, form.tool, form.file)
+			}
 			if got := run.read(t); got != form.seed {
 				t.Fatalf("file changed before the decision: %q", got)
 			}
-			_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, t.Context()), run.session, card, kind, nil, &hitl.ContentApplyResolve{
+			_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, ctx), run.session, card.ID, kind, nil, &hitl.ContentApplyResolve{
 				Decision: wire.ContentApplyReject,
 			})
 			testutil.FailErr(t, "reject the change", err)
-			testutil.FailErr(t, "prompt", <-done)
+			awaitTurnDone(t, ctx, done)
 			if got := run.read(t); got != form.seed {
 				t.Fatalf("rejected change landed: %q", got)
 			}
 		})
 		t.Run(form.name+"/other_tool_rule", func(t *testing.T) {
 			run := newReviewScopeRun(t, form.other, form.file, form.seed, form.command)
-			_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it")
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			_, err := run.h.Sessions.Manager.Submissions.Prompt(ctx, run.session, "change it")
 			testutil.FailErr(t, "prompt", err)
+			pending, listErr := run.h.Sessions.Checkpoints.ListPending(ctx, run.session, nil)
+			testutil.FailErr(t, "list pending checkpoints", listErr)
+			if len(pending) != 0 {
+				t.Fatalf("nonmatching rule %s left pending checkpoints: %+v", form.other, pending)
+			}
 			if got := run.read(t); got == form.seed {
 				t.Fatalf("a rule for %s held %s (%s)", form.other, form.name, form.tool)
 			}
@@ -60,40 +75,47 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 // a content mutation.
 func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 	run := newReviewScopeRun(t, "", "a.yaml", "a: 1\n", "yq -i '.a = 2' a.yaml")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it")
+		_, err := run.h.Sessions.Manager.Submissions.Prompt(ctx, run.session, "change it")
 		done <- err
 	}()
 	kind := wire.CheckpointKindContentApply
-	card := awaitContentApplyCard(t, run.h, run.session, done)
-	_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, t.Context()), run.session, card, kind, nil, &hitl.ContentApplyResolve{
+	card := awaitContentApplyCard(t, ctx, run.h, run.session, done)
+	if card.ContentApply == nil || card.ContentApply.Tool != "write" || !strings.HasSuffix(card.ContentApply.Path, "a.yaml") {
+		t.Fatalf("wildcard content_apply payload = %+v, want tool=write path ending a.yaml", card.ContentApply)
+	}
+	_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, ctx), run.session, card.ID, kind, nil, &hitl.ContentApplyResolve{
 		Decision: wire.ContentApplyReject,
 	})
 	testutil.FailErr(t, "reject the change", err)
-	testutil.FailErr(t, "prompt", <-done)
+	awaitTurnDone(t, ctx, done)
 	if got := run.read(t); got != "a: 1\n" {
 		t.Fatalf("rejected change landed: %q", got)
 	}
 }
 
-func awaitContentApplyCard(t *testing.T, h *wiring.Harness, session string, done <-chan error) string {
+func awaitContentApplyCard(t *testing.T, ctx context.Context, h *wiring.Harness, session string, done <-chan error) wire.CheckpointEvent {
 	t.Helper()
-	var card string
+	var card wire.CheckpointEvent
 	testutil.WaitFor(t, "the content apply card is pending", func() bool {
 		select {
 		case err := <-done:
 			testutil.FailErr(t, "prompt", err)
 			t.Fatal("the turn ended without a content_apply card")
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for content_apply card: %v", ctx.Err())
 		default:
 		}
-		allPending, err := h.Sessions.Checkpoints.ListPending(t.Context(), session, nil)
+		allPending, err := h.Sessions.Checkpoints.ListPending(ctx, session, nil)
 		if err != nil || len(allPending) == 0 {
 			return false
 		}
 		for _, cp := range allPending {
 			if cp.Kind == wire.CheckpointKindContentApply {
-				card = cp.ID
+				card = cp
 				return true
 			}
 		}
@@ -101,6 +123,16 @@ func awaitContentApplyCard(t *testing.T, h *wiring.Harness, session string, done
 		return false
 	})
 	return card
+}
+
+func awaitTurnDone(t *testing.T, ctx context.Context, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		testutil.FailErr(t, "prompt", err)
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for turn completion after checkpoint resolution: %v", ctx.Err())
+	}
 }
 
 type reviewScopeRun struct {

@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -16,7 +17,9 @@ import (
 
 func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 	h := BuildForTest(t)
-	ctx := h.OwnerCtx(t, context.Background())
+	baseCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	ctx := h.OwnerCtx(t, baseCtx)
 	projectDir := t.TempDir()
 	review := mustReviewStore(t, h.ConfigRoot)
 	testutil.FailErr(t, "enable review policy", review.PutProject(projectDir, settings.ReviewConfig{
@@ -59,6 +62,10 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 		if allPending[0].ContentApply == nil || len(allPending[0].ContentApply.Hunks) != 2 {
 			t.Fatalf("content_apply checkpoint missing expected 2 hunks: %+v", allPending[0].ContentApply)
 		}
+		if allPending[0].ContentApply.Tool != "write" || allPending[0].ContentApply.Path != "notes.txt" {
+			t.Fatalf("content_apply payload = (tool=%q path=%q), want (write, notes.txt)",
+				allPending[0].ContentApply.Tool, allPending[0].ContentApply.Path)
+		}
 		checkpointID = allPending[0].ID
 		selectedHunk = allPending[0].ContentApply.Hunks[1].ID
 		return true
@@ -67,7 +74,12 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 		Decision: wire.ContentApplyApprovePartial, ApprovedHunks: []string{selectedHunk},
 	})
 	testutil.FailErr(t, "approve selected host hunk", err)
-	result := <-done
+	var result gateResult
+	select {
+	case result = <-done:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for GateApply completion after partial approval: %v", ctx.Err())
+	}
 	testutil.FailErr(t, "content_apply gate", result.err)
 	if want := "one\nkeep a\nkeep b\nTHREE\n"; result.content != want {
 		t.Fatalf("composed content = %q, want %q", result.content, want)

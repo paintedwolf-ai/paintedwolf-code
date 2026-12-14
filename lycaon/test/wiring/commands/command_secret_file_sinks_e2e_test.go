@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
@@ -186,9 +188,11 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			target := run.seed(t, "config.env", "TOKEN=old\n")
 			run.h.SeedDeliveredEditorReads(t, run.session, "config.env")
 			run.script.Steps = []wiring.CitableStep{{Command: "sed -i 's|^TOKEN=old$|TOKEN=" + reference + "|' config.env"}}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "write the token")
+				_, err := run.h.Sessions.Manager.Submissions.Prompt(ctx, run.session, "write the token")
 				done <- err
 			}()
 			kind := wire.CheckpointKindToolApproval
@@ -199,9 +203,11 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 					testutil.FailErr(t, "prompt", err)
 					run.logResults(t)
 					t.Fatal("the turn ended without a card")
+				case <-ctx.Done():
+					t.Fatalf("timed out waiting for tool_approval card: %v", ctx.Err())
 				default:
 				}
-				allPending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, nil)
+				allPending, err := run.h.Sessions.Checkpoints.ListPending(ctx, run.session, nil)
 				if err != nil || len(allPending) == 0 {
 					return false
 				}
@@ -225,14 +231,14 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 			if !strings.Contains(string(encoded), target) && !strings.Contains(string(encoded), "config.env") {
 				t.Fatalf("card does not name the write target: %s", encoded)
 			}
-			owner := run.h.OwnerCtx(t, t.Context())
+			owner := run.h.OwnerCtx(t, ctx)
 			if approved {
 				_, err = run.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(owner, run.session, card.ID, card.ToolApproval.Plan.RecommendedOptionID)
 			} else {
 				_, err = run.h.Sessions.Checkpoints.ResolveCheckpoint(owner, run.session, card.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
 			}
 			testutil.FailErr(t, "resolve card", err)
-			testutil.FailErr(t, "prompt", <-done)
+			awaitTurnDone(t, ctx, done)
 			want := "TOKEN=old\n"
 			if approved {
 				want = "TOKEN=" + sinkSentinel + "\n"
