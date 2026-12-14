@@ -1,6 +1,8 @@
 """Read bounded nonsecret identities from the captured GUI's disposable profile."""
 from __future__ import annotations
 
+from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES
+
 from contextlib import contextmanager
 import json
 import os
@@ -249,7 +251,7 @@ def invocations(app, session_id, tool_names, *, include_result: bool = False):
         if tool not in tool_names:
             continue
         if (not isinstance(call_id, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', call_id)
-                or outcome not in {'completed', 'rejected', 'error'}):
+                or outcome not in TOOL_RESULT_OUTCOMES):
             raise ValueError('profile observer encountered an undeclared tool identity or outcome')
         row = {'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome}
         if include_result:

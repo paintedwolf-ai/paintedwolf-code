@@ -16,7 +16,7 @@ from application_environment import release_external_resource
 from progress import save
 from snapshot import ROOT
 from fixture_contracts import CONTRACTS, receipt_checks
-from harness_requests import approve_option, reject_with_guidance, tool_call
+from harness_requests import TOOL_RESULT_OUTCOMES, approve_option, reject_with_guidance, tool_call
 
 
 @contextlib.contextmanager
@@ -110,7 +110,7 @@ def probe_denied_service(application, session, owned):
             row=db.execute('SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?',(session,call)).fetchone()
         if not row: return None
         result=json.loads(row[0])
-        if result.get('outcome') not in {'completed','rejected','error'}:
+        if result.get('outcome') not in TOOL_RESULT_OUTCOMES:
             raise RuntimeError('denied online probe has no terminal outcome')
         refused=result.get('checkpoint_decision',{}).get('status')=='rejected'
         invoked=result.get('invocation',{}).get('invoked') is True
