@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import pathlib
@@ -63,6 +62,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    optional_file_sha256,
 )
 
 SIDECAR_SLOTS = (
@@ -88,16 +88,6 @@ LINUX_NOBLE_IMAGE = "pw-bbash-den-noble:20261126-native"
 def _write_json(path: pathlib.Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def _file_sha256(path: pathlib.Path) -> str:
-    if not path.is_file():
-        return ""
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _http_json(
@@ -227,7 +217,7 @@ def _parse_prompt_budgets(path: pathlib.Path = PROMPT_BUDGETS_PATH) -> dict[str,
         raise ValueError(f"prompt budget ceilings must be positive integers in {path}")
     return {
         "source_path": str(path),
-        "source_sha256": _file_sha256(path),
+        "source_sha256": optional_file_sha256(path),
         "limits": limits,
         "exceptions": exceptions,
         "effective_ceilings": ceilings,
@@ -789,7 +779,7 @@ def run_slot_c31_guidance_parity(
             ok = exists and 0 < size <= 12_288
             if not ok:
                 all_skills_ok = False
-            skill_report[name] = {"exists": exists, "bytes": size, "sha256": _file_sha256(skill_md)}
+            skill_report[name] = {"exists": exists, "bytes": size, "sha256": optional_file_sha256(skill_md)}
         checks["bundled_watch_skills_present_and_bounded"] = all_skills_ok
         details["skills"] = skill_report
 
@@ -1002,7 +992,7 @@ def _run_native_den_linux_guest(
         if exe_path.exists():
             resolved = exe_path.resolve()
             exe_path_str = str(resolved)
-            exe_sha = _file_sha256(resolved)
+            exe_sha = optional_file_sha256(resolved)
 
     focus_proc = subprocess.run([xdotool, "getwindowfocus"], capture_output=True, text=True, check=False)
     focused_win = focus_proc.stdout.strip()
@@ -1018,7 +1008,7 @@ def _run_native_den_linux_guest(
         actions=actions,
         after_tree=after_tree,
         screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=_file_sha256(screenshot_path),
+        screenshot_sha256=optional_file_sha256(screenshot_path),
         blocked_reason="" if focus_verified else f"window focus mismatch: focused={focused_win!r}, expected={window_id!r}",
     ).snapshot()
     return {
@@ -1136,7 +1126,7 @@ def _run_native_den_macos(
         ps_proc = subprocess.run(["ps", "-p", str(window_pid), "-o", "comm="], capture_output=True, text=True, check=False)
         if ps_proc.returncode == 0 and ps_proc.stdout.strip():
             exe_path_str = ps_proc.stdout.strip()
-            exe_sha = _file_sha256(pathlib.Path(exe_path_str))
+            exe_sha = optional_file_sha256(pathlib.Path(exe_path_str))
 
     screenshot_path = out_dir / "ww08-native-den-macos.png"
     screencapture = shutil.which("screencapture")
@@ -1161,7 +1151,7 @@ def _run_native_den_macos(
         ],
         after_tree=[["window", win_name]],
         screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
-        screenshot_sha256=_file_sha256(screenshot_path),
+        screenshot_sha256=optional_file_sha256(screenshot_path),
     ).snapshot()
     return {
         "slot_family": "WW02-native-keyboard-smoke",
