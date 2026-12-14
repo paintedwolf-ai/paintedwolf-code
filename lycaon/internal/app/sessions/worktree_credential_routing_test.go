@@ -55,7 +55,9 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	f.Dir = primary
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(primary, "src"), 0o755))
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(primary, "src/item.go"), []byte("package src\n// InitialToken\n"), 0o644))
-	testutil.FailErr(t, "seed env", os.WriteFile(filepath.Join(primary, ".env"), []byte("API_SECRET=primary-initial-4411\n"), 0o600))
+	initialEnv := []byte("API_SECRET=primary-initial-4411\n")
+	primaryEnvPath := filepath.Join(primary, ".env")
+	testutil.FailErr(t, "seed env", os.WriteFile(primaryEnvPath, initialEnv, 0o600))
 	runSessionGit(t, primary, "init", "-q")
 	runSessionGit(t, primary, "add", "src/item.go")
 	runSessionGit(t, primary, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
@@ -128,6 +130,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		ProjectID: testdbseed.DefaultProjectID,
 		Roots:     []sourceledger.RootSpec{{ID: "r1", Path: primary}},
 	}))
+	repochange.SettleRootStatus(t.Context(), primary, 5*time.Second)
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.FailErr(t, "settle initial primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
@@ -167,8 +170,16 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	eventsMu.Lock()
 	gotEvents := slices.Clone(primaryEvents)
 	eventsMu.Unlock()
-	if len(gotScans) != 0 || len(gotEvents) != 0 || repochange.CurrentEpoch(primary) != primaryEpochBefore || len(files.index.roots) != 1 {
-		t.Fatalf("sibling/external write disturbed primary: scans=%v events=%v roots=%d", gotScans, gotEvents, len(files.index.roots))
+	if err := checkPrimaryUntouched(primaryDisturbanceSnapshot{
+		scans:       gotScans,
+		events:      gotEvents,
+		epochBefore: primaryEpochBefore,
+		epochAfter:  repochange.CurrentEpoch(primary),
+		rootCount:   len(files.index.roots),
+		envPath:     primaryEnvPath,
+		wantEnv:     initialEnv,
+	}); err != nil {
+		t.Fatalf("sibling/external write: %v", err)
 	}
 
 	if got := callStdout(fmt.Sprintf("cd %q && grep -rl UpdatedCommandToken src", siblingWT)); got != "src/item.go" {
@@ -191,8 +202,16 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	eventsMu.Lock()
 	gotEvents = slices.Clone(primaryEvents)
 	eventsMu.Unlock()
-	if len(gotScans) != 0 || len(gotEvents) != 0 {
-		t.Fatalf("external process sibling edit disturbed primary: scans=%v events=%v", gotScans, gotEvents)
+	if err := checkPrimaryUntouched(primaryDisturbanceSnapshot{
+		scans:       gotScans,
+		events:      gotEvents,
+		epochBefore: primaryEpochBefore,
+		epochAfter:  repochange.CurrentEpoch(primary),
+		rootCount:   len(files.index.roots),
+		envPath:     primaryEnvPath,
+		wantEnv:     initialEnv,
+	}); err != nil {
+		t.Fatalf("external process sibling edit: %v", err)
 	}
 
 	if got := callStdout(fmt.Sprintf("cd %q && find src -name '*.go' && grep -rl ExternalProcToken src", siblingWT)); !strings.Contains(got, "src/ext_added.go") {
@@ -321,5 +340,73 @@ func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeT
 	}
 	if !foundSecret {
 		t.Fatal("in-root credential edit did not refresh secret evidence")
+	}
+}
+
+type primaryDisturbanceSnapshot struct {
+	scans       []string
+	events      []repochange.Event
+	epochBefore uint64
+	epochAfter  uint64
+	rootCount   int
+	envPath     string
+	wantEnv     []byte
+}
+
+func checkPrimaryUntouched(s primaryDisturbanceSnapshot) error {
+	if len(s.scans) != 0 || len(s.events) != 0 || s.epochAfter != s.epochBefore || s.rootCount != 1 {
+		return fmt.Errorf("primary disturbed: scans=%v events=%v epoch=%d->%d roots=%d", s.scans, s.events, s.epochBefore, s.epochAfter, s.rootCount)
+	}
+	gotEnv, err := os.ReadFile(s.envPath)
+	if err != nil {
+		return fmt.Errorf("read primary .env: %w", err)
+	}
+	if !bytes.Equal(gotEnv, s.wantEnv) {
+		return fmt.Errorf("primary .env content changed (len=%d, want=%d)", len(gotEnv), len(s.wantEnv))
+	}
+	return nil
+}
+
+func TestPrimaryUntouchedGuardRejectsDisturbances(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	initialEnv := []byte("API_SECRET=primary-initial-4411\n")
+	testutil.FailErr(t, "seed env", os.WriteFile(envPath, initialEnv, 0o600))
+
+	base := primaryDisturbanceSnapshot{
+		epochBefore: 7,
+		epochAfter:  7,
+		rootCount:   1,
+		envPath:     envPath,
+		wantEnv:     initialEnv,
+	}
+	if err := checkPrimaryUntouched(base); err != nil {
+		t.Fatalf("untouched baseline rejected: %v", err)
+	}
+
+	siblingEvent := base
+	siblingEvent.events = []repochange.Event{{
+		ProjectDir: dir,
+		Kind:       repochange.WorktreeChanged,
+		Paths:      []string{"../sibling-wt/src/item.go"},
+	}}
+	if err := checkPrimaryUntouched(siblingEvent); err == nil {
+		t.Fatal("expected sibling-only path reported on primary to be rejected")
+	}
+
+	unexpectedScan := base
+	unexpectedScan.scans = []string{dir + ":.env"}
+	if err := checkPrimaryUntouched(unexpectedScan); err == nil {
+		t.Fatal("expected unexpected scan with unchanged content to be rejected")
+	}
+
+	editedSecret := "API_SECRET=primary-edited-9999\n"
+	testutil.FailErr(t, "edit env", os.WriteFile(envPath, []byte(editedSecret), 0o600))
+	err := checkPrimaryUntouched(base)
+	if err == nil {
+		t.Fatal("expected primary .env content edit to be rejected")
+	}
+	if strings.Contains(err.Error(), "primary-initial-4411") || strings.Contains(err.Error(), "primary-edited-9999") {
+		t.Fatalf("primary .env error leaked secret bytes: %v", err)
 	}
 }
