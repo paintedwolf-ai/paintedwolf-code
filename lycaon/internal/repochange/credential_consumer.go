@@ -36,8 +36,23 @@ type credentialWatchState struct {
 	seedActive        uint64
 	seedFailed        bool
 	debounce          *debouncer
+	watchedInfo       map[string]os.FileInfo
 	// Test-only hook invoked just before releasing watches during unregister.
 	beforeReleaseHook func()
+}
+
+func (s *credentialWatchState) setWatchedInfo(path string, info os.FileInfo) {
+	if info == nil {
+		return
+	}
+	if s.watchedInfo == nil {
+		s.watchedInfo = map[string]os.FileInfo{}
+	}
+	s.watchedInfo[path] = info
+}
+
+func (s *credentialWatchState) deleteWatchedInfo(path string) {
+	delete(s.watchedInfo, path)
 }
 
 func (s *credentialWatchState) clearAll() {
@@ -56,6 +71,11 @@ func (s *credentialWatchState) forgetTree(path, prefix string) {
 	for missing := range s.failed {
 		if missing == path || strings.HasPrefix(missing, prefix) {
 			delete(s.failed, missing)
+		}
+	}
+	for watched := range s.watchedInfo {
+		if watched == path || strings.HasPrefix(watched, prefix) {
+			delete(s.watchedInfo, watched)
 		}
 	}
 }
@@ -339,7 +359,10 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 			continue
 		}
 		relSlash := filepath.ToSlash(rel)
-		outcome := w.addAnchoredCredentialDir(rootHandle, directory.path, relSlash, descriptors.DirectoryCost(directory.entryCount), false)
+		dirFile, _, outcome := w.openAndAddAnchoredCredentialDir(rootHandle, directory.path, relSlash, descriptors.DirectoryCost(directory.entryCount), false)
+		if dirFile != nil {
+			_ = dirFile.Close()
+		}
 		switch outcome {
 		case addRegistered:
 			w.clearCredMissing(directory.path)
@@ -354,42 +377,52 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	}
 }
 
-// addAnchoredCredentialDir opens relSlash strictly through rootHandle (never
-// following symlinks) and installs an identity-bound watch on that open
-// directory handle. If the platform backend does not support identity-bound
-// registration, it refuses unsafe path registration and records explicit
-// uncertainty instead of installing an unanchored path.
-func (w *worktreeWatcher) addAnchoredCredentialDir(rootHandle *os.Root, absPath, relSlash string, cost int, measured bool) addOutcome {
-	if _, ok := verifyAnchoredDir(rootHandle, w.root, relSlash); !ok {
-		return addFailed
+// openAndAddAnchoredCredentialDir opens relSlash strictly once by stepping
+// component-by-component through rootHandle without following symlinks, binds
+// an identity-verified watch to that open descriptor, and rechecks the path
+// against the same descriptor after registration. When addRegistered is
+// returned, the caller owns the returned open dirFile (and any preRead entries
+// collected for descriptor pricing) for single-descriptor enumeration.
+func (w *worktreeWatcher) openAndAddAnchoredCredentialDir(rootHandle *os.Root, absPath, relSlash string, cost int, measured bool) (*os.File, []os.DirEntry, addOutcome) {
+	dirFile, info, ok := openAnchoredDir(rootHandle, w.root, relSlash)
+	if !ok {
+		return nil, nil, addFailed
 	}
-	dirFile, err := rootHandle.Open(filepath.FromSlash(relSlash))
-	if err != nil {
-		return addFailed
-	}
-	defer func() { _ = dirFile.Close() }()
-	info, err := dirFile.Stat()
-	if err != nil || !info.IsDir() {
-		return addFailed
-	}
+	var preRead []os.DirEntry
 	if measured {
 		if !descriptors.WatchEntryDescriptors {
 			cost = descriptors.DirectoryCost(0)
 		} else {
 			entries, readErr := dirFile.ReadDir(-1)
 			if readErr != nil {
-				return addFailed
+				_ = dirFile.Close()
+				return nil, nil, addFailed
 			}
 			cost = descriptors.DirectoryCost(len(entries))
 			if cost > descriptors.DirectoryCostCeiling() {
-				return addExhausted
+				_ = dirFile.Close()
+				return nil, nil, addExhausted
 			}
+			preRead = entries
 		}
 	}
-	return w.addAnchoredDirFor(absPath, dirFile, cost, watchConsumerCredential)
+	outcome := w.addAnchoredDirFor(absPath, dirFile, info, cost, watchConsumerCredential)
+	if outcome != addRegistered {
+		_ = dirFile.Close()
+		return nil, nil, outcome
+	}
+	// Recheck live path identity against the open descriptor after registration
+	// so a persistent replacement during AddAnchored cannot leave coverage current.
+	curInfo, curOK := lstatAnchoredDir(rootHandle, w.root, relSlash)
+	if !curOK || !os.SameFile(info, curInfo) {
+		w.bumpLossEpoch()
+		_ = dirFile.Close()
+		return nil, nil, addFailed
+	}
+	return dirFile, preRead, addRegistered
 }
 
-func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, cost int, consumer watchConsumers) addOutcome {
+func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, info os.FileInfo, cost int, consumer watchConsumers) addOutcome {
 	anchored, ok := w.watcher.(anchoredPlatformWatcher)
 	if !ok {
 		w.bumpLossEpoch()
@@ -397,12 +430,38 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, cost int,
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, exists := w.watched[path]; exists {
+	if prevCost, exists := w.watched[path]; exists {
+		prevInfo := w.cred.watchedInfo[path]
+		if prevInfo != nil && info != nil && os.SameFile(prevInfo, info) {
+			if w.watchOwners == nil {
+				w.watchOwners = map[string]watchConsumers{}
+			}
+			w.watchOwners[path] = w.consumersOfLocked(path) | consumer
+			return addRegistered
+		}
+		// Existing watch string points to a different (or unverified) object:
+		// replace the physical watch on the new descriptor while preserving
+		// existing consumers, and invalidate coverage so repair is required.
+		existingOwners := w.consumersOfLocked(path)
+		_ = w.watcher.Remove(path)
+		if err := anchored.AddAnchored(path, dir); err != nil {
+			delete(w.watched, path)
+			delete(w.watchOwners, path)
+			w.cred.deleteWatchedInfo(path)
+			w.refs.forget(path)
+			w.spent -= prevCost
+			w.budget.Give(prevCost)
+			w.noteRegistrationFailureLocked(path, err)
+			w.lossEpoch++
+			return addFailed
+		}
 		if w.watchOwners == nil {
 			w.watchOwners = map[string]watchConsumers{}
 		}
-		w.watchOwners[path] = w.consumersOfLocked(path) | consumer
-		return addRegistered
+		w.watchOwners[path] = existingOwners | consumer
+		w.cred.setWatchedInfo(path, info)
+		w.lossEpoch++
+		return addFailed
 	}
 	if w.recursive {
 		cost = 0
@@ -423,29 +482,93 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, cost int,
 		w.watchOwners = map[string]watchConsumers{}
 	}
 	w.watchOwners[path] = consumer
+	w.cred.setWatchedInfo(path, info)
 	w.spent += cost
 	return addRegistered
 }
 
-func verifyAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (os.FileInfo, bool) {
+// openAnchoredDir walks relSlash component-by-component using os.Root.OpenRoot
+// (which refuses symlinks at each directory component) and opens the final
+// directory once, verifying Lstat and Fstat refer to the exact same object.
+func openAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (*os.File, os.FileInfo, bool) {
+	relSlash = filepath.ToSlash(filepath.Clean(relSlash))
+	if relSlash == "." || relSlash == "" || relSlash == ".." || strings.HasPrefix(relSlash, "../") {
+		return nil, nil, false
+	}
+	segments := strings.Split(relSlash, "/")
+	curRoot := rootHandle
+	var openedRoots []*os.Root
+	defer func() {
+		for _, r := range openedRoots {
+			_ = r.Close()
+		}
+	}()
+	for idx, seg := range segments {
+		prefix := strings.Join(segments[:idx+1], "/")
+		if seg == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
+			return nil, nil, false
+		}
+		segInfo, err := curRoot.Lstat(seg)
+		if err != nil || segInfo.Mode()&os.ModeSymlink != 0 || !segInfo.IsDir() {
+			return nil, nil, false
+		}
+		if idx < len(segments)-1 {
+			nextRoot, err := curRoot.OpenRoot(seg)
+			if err != nil {
+				return nil, nil, false
+			}
+			openedRoots = append(openedRoots, nextRoot)
+			curRoot = nextRoot
+			continue
+		}
+		dirFile, err := curRoot.Open(seg)
+		if err != nil {
+			return nil, nil, false
+		}
+		fstat, err := dirFile.Stat()
+		if err != nil || !fstat.IsDir() || !os.SameFile(segInfo, fstat) {
+			_ = dirFile.Close()
+			return nil, nil, false
+		}
+		return dirFile, fstat, true
+	}
+	return nil, nil, false
+}
+
+func lstatAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (os.FileInfo, bool) {
 	relSlash = filepath.ToSlash(filepath.Clean(relSlash))
 	if relSlash == "." || relSlash == "" || relSlash == ".." || strings.HasPrefix(relSlash, "../") {
 		return nil, false
 	}
 	segments := strings.Split(relSlash, "/")
-	var lastInfo os.FileInfo
-	for idx := range segments {
+	curRoot := rootHandle
+	var openedRoots []*os.Root
+	defer func() {
+		for _, r := range openedRoots {
+			_ = r.Close()
+		}
+	}()
+	for idx, seg := range segments {
 		prefix := strings.Join(segments[:idx+1], "/")
-		info, err := rootHandle.Lstat(filepath.FromSlash(prefix))
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		if seg == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
 			return nil, false
 		}
-		if segments[idx] == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
+		segInfo, err := curRoot.Lstat(seg)
+		if err != nil || segInfo.Mode()&os.ModeSymlink != 0 || !segInfo.IsDir() {
 			return nil, false
 		}
-		lastInfo = info
+		if idx < len(segments)-1 {
+			nextRoot, err := curRoot.OpenRoot(seg)
+			if err != nil {
+				return nil, false
+			}
+			openedRoots = append(openedRoots, nextRoot)
+			curRoot = nextRoot
+			continue
+		}
+		return segInfo, true
 	}
-	return lastInfo, lastInfo != nil
+	return nil, false
 }
 
 func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {
@@ -620,6 +743,7 @@ func (w *worktreeWatcher) releaseSubtreeFor(path string, consumer watchConsumers
 		_ = w.watcher.Remove(watched)
 		delete(w.watched, watched)
 		delete(w.watchOwners, watched)
+		w.cred.deleteWatchedInfo(watched)
 		w.refs.forget(watched)
 		w.spent -= cost
 		w.budget.Give(cost)
@@ -650,6 +774,7 @@ func (w *worktreeWatcher) releaseConsumerLocked(consumer watchConsumers) {
 		_ = w.watcher.Remove(watched)
 		delete(w.watched, watched)
 		delete(w.watchOwners, watched)
+		w.cred.deleteWatchedInfo(watched)
 		w.refs.forget(watched)
 		w.spent -= cost
 		w.budget.Give(cost)
@@ -704,7 +829,8 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 		if isGitMetadataPath(cur.rel) || IsPrivatePath(cur.abs) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
 			continue
 		}
-		switch w.addAnchoredCredentialDir(rootHandle, cur.abs, cur.rel, 0, true) {
+		dirFile, preRead, outcome := w.openAndAddAnchoredCredentialDir(rootHandle, cur.abs, cur.rel, 0, true)
+		switch outcome {
 		case addRegistered:
 			w.clearCredMissing(cur.abs)
 		case addExhausted:
@@ -715,20 +841,13 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 			needsResync = true
 		}
 		if needsResync {
+			if dirFile != nil {
+				_ = dirFile.Close()
+			}
 			break
 		}
 
-		dirFile, openErr := rootHandle.Open(filepath.FromSlash(cur.rel))
-		if openErr != nil {
-			if errors.Is(openErr, os.ErrNotExist) {
-				continue
-			}
-			w.bumpLossEpoch()
-			needsResync = true
-			break
-		}
-		for !needsResync {
-			entries, readErr := dirFile.ReadDir(adoptReadChunk)
+		visitEntries := func(entries []os.DirEntry) {
 			for _, entry := range entries {
 				inspected++
 				if inspected > maxAdoptedChanges {
@@ -755,13 +874,21 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 					queue = append(queue, dirItem{abs: childAbs, rel: childRel})
 				}
 			}
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
-			if readErr != nil {
-				w.bumpLossEpoch()
-				needsResync = true
-				break
+		}
+		if preRead != nil {
+			visitEntries(preRead)
+		} else {
+			for !needsResync {
+				entries, readErr := dirFile.ReadDir(adoptReadChunk)
+				visitEntries(entries)
+				if errors.Is(readErr, io.EOF) {
+					break
+				}
+				if readErr != nil {
+					w.bumpLossEpoch()
+					needsResync = true
+					break
+				}
 			}
 		}
 		_ = dirFile.Close()
