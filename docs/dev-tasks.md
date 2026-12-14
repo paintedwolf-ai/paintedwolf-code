@@ -320,10 +320,10 @@ therefore declare their variables in `FIXTURE_REFRESHES` in
 copies changed files back; a refresh variable missing from that list is a false
 green. Rerun without the variable to prove the new fixture.
 
-Each operation runs under a leased directory with its own home, config and
-temporary directories, reclaimed once no descendant holds the lease, including
-processes stuck on their own FUSE mounts. Publishing evidence takes only a short
-lock. Repository generators take an exclusive writer slot and publish changed
+Each operation runs under a leased directory on the host's configured `TMPDIR`
+volume (shared admission) with its own home, config and temp directories,
+reclaimed once no descendant holds the lease, including stuck FUSE mounts.
+Publishing evidence takes only a short lock. Repository generators take an exclusive writer slot and publish changed
 files under an epoch, while compiles and tests hold nothing and rerun if a real
 publish landed mid-run, so a slow suite never starves code generation
 (`bash scripts/repo-snapshot-lock.sh status` shows the writer and queue). Git
