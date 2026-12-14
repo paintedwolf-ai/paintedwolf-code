@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -787,13 +788,20 @@ func pc11PreviewRunes(s string, maxRunes int) string {
 }
 
 // pc11BuildStoredCommandRecordEnvelope mirrors internal/recall/history_record.go
-// (historyRecord SQL json_object) for a stored command tool message.
+// (historyRecord SQL json_object) for a stored command tool message, including
+// the full api.CommandProgramReceipt populated by program_output_delivery.go.
 func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (string, error) {
 	const (
-		invID  = "00000000-0000-4000-8000-000000000001"
-		progID = "00000000-0000-4000-8000-000000000002"
+		invID         = "00000000-0000-4000-8000-000000000001"
+		progID        = "00000000-0000-4000-8000-000000000002"
+		activityID    = "00000000-0000-4000-8000-000000000004"
+		catalogDigest = "0000000000000000000000000000000000000000000000000000000000000001"
+		sourceDigest  = "0000000000000000000000000000000000000000000000000000000000000002"
 	)
 	status := 0
+	startedAt := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	settledAt := startedAt.Add(10 * time.Millisecond)
+	lineCount := strings.Count(mod001RawJSON, "\n")
 	// Order and fields mirror internal/recall/history_record.go (tool_result
 	// excludes $.content and $.invocation via json_remove).
 	env := struct {
@@ -826,10 +834,42 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 			Outcome:    api.ToolResultOutcomeCompleted,
 			ToolArgs:   map[string]any{"command": "cat pkg/mod001.go"},
 			CommandProgram: &api.CommandProgramReceipt{
-				ID:              progID,
-				ParentReceiptID: invID,
-				State:           "completed",
-				StatusCode:      &status,
+				ID:               progID,
+				ParentReceiptID:  invID,
+				LanguageVersion:  1,
+				CatalogDigest:    catalogDigest,
+				SourceDigest:     sourceDigest,
+				SourceRef:        "program_source:" + progID,
+				State:            "completed",
+				StatusCode:       &status,
+				DetailRef:        "program_receipt:" + progID,
+				ProgressState:    "completed",
+				StartedAt:        startedAt,
+				SettledAt:        &settledAt,
+				ActivityRevision: 1,
+				Activities: []api.CommandActivity{{
+					ID:             activityID,
+					Group:          "inspect",
+					Phase:          "read",
+					Label:          "cat",
+					Subject:        "pkg/mod001.go",
+					Outcome:        "completed",
+					State:          "completed",
+					StatusCode:     &status,
+					Repetitions:    1,
+					ExecutionCount: 1,
+				}},
+				Outputs: []api.CommandProgramOutputWindow{{
+					Stream:      "stdout",
+					Ref:         "stdout:" + progID,
+					OutputPath:  "/tmp/pw-h48-cmd/out-00000001.log",
+					TotalBytes:  int64(len(mod001RawJSON)),
+					TotalLines:  lineCount,
+					Complete:    true,
+					Truncated:   false,
+					HeadEndByte: int64(len(mod001RawJSON)),
+					HeadEndLine: lineCount,
+				}},
 			},
 		},
 		Content: mod001RawJSON,
@@ -1185,6 +1225,11 @@ func pc11RenderWorkerAssignmentPrompt() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("declared reader for worker assignment: %w", err)
 	}
+	scope := api.TaskScope{Mode: "read"}
+	preamble, err := worker.RenderWorkerTaskPreamble(context.Background(), renderer, reader, synthSessionID, "/workspace", nil, &scope)
+	if err != nil {
+		return "", fmt.Errorf("render worker task preamble: %w", err)
+	}
 	in := inject.WorkerTaskAssignmentInput{
 		Reader:      reader,
 		SessionID:   synthSessionID,
@@ -1192,13 +1237,17 @@ func pc11RenderWorkerAssignmentPrompt() (string, error) {
 		WorkerName:  "worker-a",
 		AgentType:   orchestration.ProfileRepoResearcher,
 		WorkerJobID: synthJobID,
-		Scope:       api.TaskScope{Mode: "read"},
+		Scope:       scope,
 		Charter: api.WorkerTaskCharter{
 			Goal:     "Inspect worker_a.go and report WorkerAnchorA.",
 			DoneWhen: []string{"Return grounded results for the focused assignment."},
 		},
 	}
-	return inject.RenderWorkerTaskAssignment(context.Background(), renderer, in)
+	assignment, err := inject.RenderWorkerTaskAssignment(context.Background(), renderer, in)
+	if err != nil {
+		return "", err
+	}
+	return worker.JoinWorkerAssignment(preamble, assignment), nil
 }
 
 func pc11MeasureWorkerTurns(chunkThreshold int, counter promptcachesim.UnitCounter) (promptTok, readTok int, err error) {
@@ -1471,11 +1520,6 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	workerPreambleTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/security/guidance/worker-task-preamble.md")
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
-	}
-
 	// Standing prefix (1h breakpoint) ends BEFORE pre-history AGENTS.md
 	// (assembly/engine.go:290-303), so AGENTS.md is counted strictly in step 1
 	// history (messages[0]) and never double-counted in standing.
@@ -1504,7 +1548,7 @@ func measurePC11ExecutableScriptedSources(
 		occ:                 occ,
 		volatileTailBase:    volatileBase,
 		volatileTailWorkers: volatileBase + boardTok + threeWorkerRowsTok,
-		workerVolatileTail:  workerPreambleTok,
+		workerVolatileTail:  execStateTok,
 	}, nil
 }
 
@@ -1593,9 +1637,26 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	hardCeiling := min(manifest.Window.EffectiveLiveBudgetTokens, maxForeground)
 	fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 	// Row-count compaction bound from canonicalTailBounds (canonical_window.go:21):
-	// min(MaxCompactionRows, max(UncompactedLimit, effectiveLiveBudget/512)).
-	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.EffectiveLiveBudgetTokens/512))
-	rowReserve := min(history.PrefixGridRowStep, maxLiveRows/2)
+	// min(MaxCompactionRows, max(UncompactedLimit, ModelContextWindow/512)).
+	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.PhysicalWindowTokens/512))
+	defaultComp := compaction.DefaultCompactionConfig()
+	budgetTriggerPct := cfg.BudgetTriggerPct
+	if budgetTriggerPct <= 0 {
+		budgetTriggerPct = defaultComp.BudgetTriggerPct
+	}
+	targetTokensPct := defaultComp.TargetTokensPct
+	if targetTokensPct <= 0 {
+		targetTokensPct = 35
+	}
+	protectedTailRows := max(8, defaultComp.PruneProtectTailMessages)
+	keepRecentRows := max(protectedTailRows, defaultComp.KeepRecentMessages)
+	summaryMsgTokens := max(256, defaultComp.SummaryMessageTokens)
+	compCfg := compaction.CompactionConfig{
+		ModelContextWindow: manifest.Window.EffectiveLiveBudgetTokens,
+		BudgetTriggerPct:   budgetTriggerPct,
+		HardCeilingTokens:  hardCeiling,
+		TargetTokens:       manifest.Window.EffectiveLiveBudgetTokens * targetTokensPct / 100,
+	}
 
 	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, routeKind, cfg, profile, counter)
 	if err != nil {
@@ -1676,22 +1737,30 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepPerSendOverhead := stepVolatile + framingAllowance
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
-		tokenOverflow := stepStandingDriver+curHistDriver+stepNewCap+stepPerSendOverhead > hardCeiling
+		budgetEst := stepStandingDriver + curHistDriver + stepNewCap + stepPerSendOverhead
+		tokenOverflow := budgetEst > hardCeiling
 		rowOverflow := curRows+stepRows > maxLiveRows
+		sessionTokenPressure := curRows > protectedTailRows && compaction.ShouldCompactSession(budgetEst, compCfg.ModelContextWindow, compCfg)
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if tokenOverflow || rowOverflow {
+		if tokenOverflow || rowOverflow || sessionTokenPressure {
 			authorizedCut = true
 			cutCount++
 			if firstCutStep == 0 {
 				firstCutStep = step
 			}
-			// Whole-occurrence accounting: drop oldest complete turns from the front
-			// until both token reserve and row reserve (with protectedTailRows floor) hold.
-			const protectedTailRows = 8 // compaction.yaml: prune_protect_tail_messages
+			// Whole-occurrence accounting:
+			// - Foreground fit (tokenOverflow) drops oldest whole turns to targetRoom.
+			// - Background session compaction (rowOverflow or ShouldCompactSession,
+			//   compaction.go:77-105) summarizes older turns down to keepRecentRows
+			//   and TargetTokens, retaining a bounded summary + recent tail.
 			targetRoom := max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead)
-			targetRows := max(protectedTailRows, maxLiveRows-rowReserve-stepRows)
+			targetRows := maxLiveRows - stepRows
+			if !tokenOverflow {
+				targetRoom = min(targetRoom, max(0, compCfg.TargetTokens-summaryMsgTokens-stepNewCap))
+				targetRows = keepRecentRows
+			}
 			for len(histTurns) > 0 {
 				overTokens := curHistDriver > targetRoom
 				overRows := curRows > targetRows && curRows-histTurns[0].rows >= protectedTailRows
@@ -1704,6 +1773,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				curHistCap -= dropped.capTokens
 				curHistMin -= dropped.minTokens
 				curRows -= dropped.rows
+			}
+			if !tokenOverflow {
+				// Account for the bounded compaction summary row replacing dropped prefix.
+				histTurns = append([]pc11HistTurn{{capTokens: summaryMsgTokens, minTokens: 0, rows: 1}}, histTurns...)
+				curHistDriver += summaryMsgTokens
+				curHistCap += summaryMsgTokens
+				curRows++
 			}
 			retCap = curHistCap
 			retMin = curHistMin
@@ -2998,8 +3074,20 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				)
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest 32k_auto", planErr)
 
-				// Derive expected first overflow strictly from scripted token & row fit math.
+				// Derive expected first compaction/overflow strictly from scripted
+				// ShouldCompactSession + token/row fit math.
 				hardCeiling := min(man32k.Window.EffectiveLiveBudgetTokens, plan.inputs.MaxForegroundInputTokens)
+				defaultComp := compaction.DefaultCompactionConfig()
+				budgetTriggerPct := cfg.BudgetTriggerPct
+				if budgetTriggerPct <= 0 {
+					budgetTriggerPct = defaultComp.BudgetTriggerPct
+				}
+				protectedTailRows := max(8, defaultComp.PruneProtectTailMessages)
+				compCfg := compaction.CompactionConfig{
+					ModelContextWindow: man32k.Window.EffectiveLiveBudgetTokens,
+					BudgetTriggerPct:   budgetTriggerPct,
+					HardCeilingTokens:  hardCeiling,
+				}
 				perSendBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
 				expectedFirstCut := 0
 				accHist := 0
@@ -3012,7 +3100,11 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if ps.occurrenceIndex == 1 {
 						stepRows = 1
 					}
-					if perSendBase+accHist+ps.newHistoryCapTokens > hardCeiling || accRows+stepRows > plan.inputs.MaxLiveHistoryRows {
+					budgetEst := perSendBase + accHist + ps.newHistoryCapTokens
+					tokenOverflow := budgetEst > hardCeiling
+					rowOverflow := accRows+stepRows > plan.inputs.MaxLiveHistoryRows
+					sessionPressure := accRows > protectedTailRows && compaction.ShouldCompactSession(budgetEst, compCfg.ModelContextWindow, compCfg)
+					if tokenOverflow || rowOverflow || sessionPressure {
 						expectedFirstCut = ps.occurrenceIndex
 						break
 					}
