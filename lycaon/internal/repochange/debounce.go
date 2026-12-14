@@ -35,8 +35,9 @@ var (
 
 // debouncer coalesces WorktreeChanged Notify calls per project dir.
 type debouncer struct {
-	delay  time.Duration
-	stream debounceStream
+	delay    time.Duration
+	maxPaths int
+	stream   debounceStream
 
 	mu      sync.Mutex
 	pending map[string]*debounceEntry
@@ -143,6 +144,8 @@ type debounceEntry struct {
 	done       chan struct{}
 	changes    map[string]WorktreeChangeKind
 	source     Source
+	cause      ProducerCause
+	collapsed  bool
 	firstEpoch Epoch
 	epochGap   bool
 	epoch      Epoch
@@ -150,6 +153,7 @@ type debounceEntry struct {
 	// stay paths so observers can apply them after the resync.
 	resyncEpoch Epoch
 	after       map[string]WorktreeChangeKind
+	afterCause  ProducerCause
 	afterGap    bool
 }
 
@@ -230,9 +234,9 @@ func NotifyWorktreeDebounced(ctx context.Context, dir string, paths []string, so
 	processWatchers().debounce.NotifyWorktree(ctx, dir, paths, source)
 }
 
-// NotifyWorktreeChangesDebounced merges structured path changes for dir and fires one WorktreeChanged after delay.
-func NotifyWorktreeChangesDebounced(ctx context.Context, dir string, changes []WorktreeChange, source Source) {
-	processWatchers().debounce.NotifyWorktreeChanges(ctx, dir, changes, source)
+// NotifyWorktreeChangesDebouncedWithCause merges structured path changes with an explicit diagnostic cause.
+func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
+	return processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
 }
 
 // NotifyWorktree schedules a coalesced WorktreeChanged for dir.
@@ -246,8 +250,16 @@ func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []stri
 
 // NotifyWorktreeChanges schedules a coalesced WorktreeChanged with structured path facts.
 func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, changes []WorktreeChange, source Source) <-chan struct{} {
+	return d.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, "")
+}
+
+// NotifyWorktreeChangesWithCause schedules a coalesced WorktreeChanged preserving diagnostic producer provenance.
+func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
+	if cause == "" {
+		cause = defaultProducerCause(source, changes)
+	}
 	if d == nil {
-		Notify(ctx, Event{ProjectDir: dir, Kind: WorktreeChanged, Changes: changes, Source: source})
+		Notify(ctx, Event{ProjectDir: dir, Kind: WorktreeChanged, Changes: changes, Source: source, ProducerCause: cause})
 		return nil
 	}
 	stream := d.stream
@@ -277,7 +289,7 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		first := stream.begin(key, done)
 		// Preserve context values after the mutating call returns.
 		flushCtx := context.WithoutCancel(ctx)
-		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, firstEpoch: first, epoch: first}
+		ent = &debounceEntry{ctx: flushCtx, root: key, projectDir: projectDir, done: done, changes: map[string]WorktreeChangeKind{}, source: source, cause: cause, firstEpoch: first, epoch: first}
 		d.pending[key] = ent
 		d.active[ent] = struct{}{}
 		ent.timer = time.AfterFunc(d.delay, func() {
@@ -289,14 +301,20 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		gap := epoch.Value != ent.epoch.Value+1
 		if ent.resyncEpoch.Value != 0 {
 			ent.afterGap = ent.afterGap || gap
+			ent.afterCause = mergeProducerCause(ent.afterCause, cause)
 		} else {
 			ent.epochGap = ent.epochGap || gap
+			ent.cause = mergeProducerCause(ent.cause, cause)
 		}
 		ent.epoch = epoch
 	}
 	// Prefer mutation over watcher when a burst mixes sources.
 	if source == SourceMutation || ent.source == "" {
 		ent.source = source
+	}
+	limit := d.maxPaths
+	if limit <= 0 {
+		limit = maxDebouncePaths
 	}
 	for _, change := range normalized {
 		path := change.Path
@@ -307,13 +325,22 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 			}
 			pending = ent.after
 		}
-		if (path == "." && change.Kind == WorktreeChangeResync) || len(pending) >= maxDebouncePaths {
+		collapsed := len(pending) >= limit
+		if (path == "." && change.Kind == WorktreeChangeResync) || collapsed {
 			// A burst wider than any consumer reconciles path by path is the
 			// whole tree; naming the root says so in one entry.
 			clear(ent.changes)
 			ent.changes["."] = WorktreeChangeResync
+			// Fold represented after-causes before clearing so resync A -> ordinary B -> resync A stays mixed.
+			ent.cause = mergeProducerCause(ent.cause, ent.afterCause)
+			if collapsed {
+				ent.collapsed = true
+				ent.cause = CauseDebounceCollapse
+			} else if !ent.collapsed {
+				ent.cause = mergeProducerCause(ent.cause, cause)
+			}
 			ent.epochGap = ent.epochGap || ent.afterGap
-			ent.resyncEpoch, ent.after, ent.afterGap = ent.epoch, nil, false
+			ent.resyncEpoch, ent.after, ent.afterCause, ent.afterGap = ent.epoch, nil, "", false
 			return ent.done
 		}
 		if previous, found := pending[path]; found {
@@ -362,7 +389,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	}
 	stream.notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
-		Source: ent.source, FirstWorktreeEpoch: first,
+		Source: ent.source, ProducerCause: ent.cause, DebounceCollapsed: ent.collapsed, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID,
 	})
 	if len(ent.after) == 0 {
@@ -374,7 +401,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	}
 	stream.notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.after),
-		Source: ent.source, FirstWorktreeEpoch: first,
+		Source: ent.source, ProducerCause: ent.afterCause, FirstWorktreeEpoch: first,
 		WorktreeEpoch: ent.epoch.Value, EpochBootID: ent.epoch.BootID,
 	})
 }

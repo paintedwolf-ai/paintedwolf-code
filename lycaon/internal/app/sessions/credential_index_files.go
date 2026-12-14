@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -31,6 +32,8 @@ type credentialBatch struct {
 	projectID string
 	capture   *secretharvest.FileCapture
 	size      int
+	stats     *credentialStepStats
+	now       func() time.Time
 }
 
 func (b *credentialBatch) observe(content secretharvest.FileContent) error {
@@ -53,13 +56,23 @@ func (b *credentialBatch) commit() error {
 	}
 	capture := b.capture
 	b.capture, b.size = nil, 0
-	return capture.Commit()
+	var started time.Time
+	if b.stats != nil && b.now != nil {
+		started = b.now()
+	}
+	err := capture.Commit()
+	if !started.IsZero() {
+		elapsed := max(int64(0), b.now().Sub(started).Nanoseconds())
+		b.stats.commitNS.Add(elapsed)
+		b.stats.harvestNS.Add(elapsed)
+	}
+	return err
 }
 
 // refresh walks paths under root. Bindings read before a failure stay
 // published; a root becomes current only through a complete pass.
-func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string) (err error) {
-	batch := &credentialBatch{files: i.files, projectID: root.projectID}
+func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
+	batch := &credentialBatch{files: i.files, projectID: root.projectID, stats: stats, now: i.now}
 	defer func() { err = errors.Join(err, batch.commit()) }()
 	for _, path := range paths {
 		if err := i.scan(ctx, root, path, batch); err != nil {
@@ -70,9 +83,16 @@ func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, pat
 }
 
 func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
+	var stats *credentialStepStats
+	if batch != nil {
+		stats = batch.stats
+	}
 	path = filepath.ToSlash(filepath.Clean(path))
 	if filepath.IsAbs(path) || path == ".." || strings.HasPrefix(path, "../") {
 		return errors.New("credential index path leaves root")
+	}
+	if stats != nil {
+		stats.enumerations.Add(1)
 	}
 	if i.onScan != nil {
 		i.onScan(root.path, path)
@@ -96,7 +116,11 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	var seeds []repochange.WatchDirectory
 	flush := func() {
 		if len(seeds) > 0 {
+			seedStarted := i.now()
 			repochange.SeedCredentialWatch(ctx, root.path, seeds)
+			if stats != nil {
+				stats.seedNS.Add(max(int64(0), i.now().Sub(seedStarted).Nanoseconds()))
+			}
 			seeds = nil
 		}
 	}
@@ -126,13 +150,24 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 					return fs.SkipDir
 				}
 				root.directories.Add(1)
+				if stats != nil {
+					stats.directories.Add(1)
+				}
 				if !descriptors.RecursiveWatch {
 					// On nonrecursive hosts install each directory watch before
 					// WalkDir lists its entries, after confirming root confinement.
 					if rel == "." {
+						seedStarted := i.now()
 						repochange.SeedCredentialWatch(ctx, root.path, []repochange.WatchDirectory{{Path: abs}})
+						if stats != nil {
+							stats.seedNS.Add(max(int64(0), i.now().Sub(seedStarted).Nanoseconds()))
+						}
 					} else if info, statErr := rootHandle.Lstat(filepath.FromSlash(rel)); statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
+						seedStarted := i.now()
 						repochange.SeedCredentialWatch(ctx, root.path, []repochange.WatchDirectory{{Path: abs}})
+						if stats != nil {
+							stats.seedNS.Add(max(int64(0), i.now().Sub(seedStarted).Nanoseconds()))
+						}
 					}
 				} else {
 					seeds = append(seeds, repochange.WatchDirectory{Path: abs})
@@ -149,6 +184,9 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 				return err
 			}
 			root.credentialFiles.Add(1)
+			if stats != nil {
+				stats.candidates.Add(1)
+			}
 			seen[rel], root.known[rel] = true, true
 			return nil
 		})
@@ -173,6 +211,11 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 }
 
 func (i *credentialIndex) read(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
+	var stats *credentialStepStats
+	if batch != nil {
+		stats = batch.stats
+	}
+	readStarted := i.now()
 	file, err := fseffect.OpenRead(fseffect.Location{Root: root.path, Rel: path})
 	if errors.Is(err, fs.ErrNotExist) {
 		return batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: path})
@@ -198,13 +241,26 @@ func (i *credentialIndex) read(ctx context.Context, root *credentialRoot, path s
 	if len(raw) > credentialFileBytes {
 		return fmt.Errorf("credential file %s grew beyond the parsing limit", path)
 	}
+	if stats != nil {
+		stats.bytes.Add(int64(len(raw)))
+	}
 	if text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(credentialFileBytes)); err == nil {
 		raw = []byte(text)
+	}
+	if stats != nil {
+		elapsed := max(int64(0), i.now().Sub(readStarted).Nanoseconds())
+		stats.readNS.Add(elapsed)
+		stats.harvestNS.Add(elapsed)
 	}
 	return i.observe(ctx, root, path, raw, batch)
 }
 
 func (i *credentialIndex) observe(ctx context.Context, root *credentialRoot, path string, raw []byte, batch *credentialBatch) error {
+	var stats *credentialStepStats
+	if batch != nil {
+		stats = batch.stats
+	}
+	authoredStarted := i.now()
 	held := i.files.managedFingerprints(root.projectID)
 	authored, err := i.files.queries.ListCredentialAuthoredValues(ctx, db.ListCredentialAuthoredValuesParams{ProjectID: root.projectID, RootID: root.id, Path: path})
 	if err != nil {
@@ -212,6 +268,11 @@ func (i *credentialIndex) observe(ctx context.Context, root *credentialRoot, pat
 	}
 	for _, fingerprint := range authored {
 		held[secretmatch.SecretFingerprint(fingerprint)] = true
+	}
+	if stats != nil {
+		elapsed := max(int64(0), i.now().Sub(authoredStarted).Nanoseconds())
+		stats.authoredNS.Add(elapsed)
+		stats.harvestNS.Add(elapsed)
 	}
 	return batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: path, Content: raw, Held: func(fp secretmatch.SecretFingerprint) bool { return held[fp] }})
 }

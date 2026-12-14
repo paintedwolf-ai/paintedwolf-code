@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -119,7 +120,7 @@ func NotifyCoverageResync(ctx context.Context, root string) {
 
 // NotifyCoverageResync is the instance form of the package-level NotifyCoverageResync.
 func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string) {
-	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher,
+	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher, ProducerCause: CauseCoverageResync,
 		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}}
 	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 {
 		ev.OpenedEpoch = c.Opened.Value
@@ -270,9 +271,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	r.mu.Unlock()
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
-		"root", key, "recursive", coverage.Recursive, "complete", coverage.Complete)
+		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
 	// Reopening coverage must account for changes from the unwatched interval.
-	initial := w.debounce.NotifyWorktreeChanges(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	initial := w.debounce.NotifyWorktreeChangesWithCause(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
 	w.mu.Lock()
 	w.opened = CurrentEpoch(key)
 	w.mu.Unlock()
