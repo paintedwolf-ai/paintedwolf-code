@@ -1282,6 +1282,86 @@ func pc11RenderRootAgentsMD() (string, error) {
 	return inj.Content, nil
 }
 
+// pc11RenderAgentsMDIndex renders the session-start "## Available AGENTS.md files"
+// standing pre-history inject (pre_history_injects.go:28, governance.BuildIndexInject)
+// for workloads whose fixture writes root AGENTS.md and docs/AGENTS.md
+// (host_48cell_matrix_test.go:1025-1027).
+func pc11RenderAgentsMDIndex() (string, error) {
+	const synthSessionID = "00000000-0000-4000-8000-000000000021"
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	inj, err := governance.BuildIndexInject(context.Background(), renderer, synthSessionID, []governance.ResolvedAgentsMD{
+		{Path: "AGENTS.md"},
+		{Path: "docs/AGENTS.md"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("render AGENTS.md index inject: %w", err)
+	}
+	if strings.TrimSpace(inj.Content) == "" {
+		return "", fmt.Errorf("rendered AGENTS.md index inject returned empty")
+	}
+	return inj.Content, nil
+}
+
+// pc11RenderSeededProgressTurnState renders the dynamic turn-state volatile
+// inject (pre_history_injects.go:187,314-335, inject.RenderTurnStateBlock) for
+// implementation_long's SeedProgress pending checklist (harness.go:297-314).
+func pc11RenderSeededProgressTurnState() (string, error) {
+	const (
+		synthSessionID = "00000000-0000-4000-8000-000000000040"
+		synthScopeID   = "00000000-0000-4000-8000-000000000041"
+	)
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return "", fmt.Errorf("load tool profiles: %w", err)
+	}
+	plan, err := prompts.CompileSurfacePlan("implement_investigate", 1)
+	if err != nil {
+		return "", fmt.Errorf("compile surface plan implement_investigate: %w", err)
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  toolProfiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_investigate",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	if err != nil {
+		return "", fmt.Errorf("new prompt reader implement_investigate: %w", err)
+	}
+	snap := progress.ForRequest(
+		synthScopeID,
+		progress.NewSnapshot("", progress.Row{ID: "p1", State: progress.ProgressStatePending, Label: "wiring test plan"}),
+	)
+	snapJSON, err := literaljson.Marshal(snap)
+	if err != nil {
+		return "", fmt.Errorf("marshal seeded progress snapshot: %w", err)
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	block, err := inject.RenderTurnStateBlock(context.Background(), renderer, synthSessionID, inject.TurnStateInjectInput{
+		Reader:           reader,
+		ProgressSnapshot: string(snapJSON),
+	})
+	if err != nil {
+		return "", fmt.Errorf("render seeded progress turn state: %w", err)
+	}
+	if strings.TrimSpace(block) == "" {
+		return "", fmt.Errorf("rendered seeded progress turn state returned empty")
+	}
+	return block, nil
+}
+
 // pc11MeasureFanoutDispatch3 models the three separate task invocations from
 // host_48cell_matrix_test.go:1281-1291 using wiring.TaskToolArgs, authentic
 // taskEnqueueOutput results (scope_mode="read", [task#N] handle binding), and
@@ -2411,8 +2491,20 @@ func measurePC11ExecutableScriptedSources(
 	}
 
 	renderedRootAgentsMD := ""
+	renderedAgentsMDIndex := ""
 	if workload == "review_short" || workload == "implementation_long" {
 		renderedRootAgentsMD, err = pc11RenderRootAgentsMD()
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedAgentsMDIndex, err = pc11RenderAgentsMDIndex()
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	renderedTurnState := ""
+	if workload == "implementation_long" {
+		renderedTurnState, err = pc11RenderSeededProgressTurnState()
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -2438,6 +2530,20 @@ func measurePC11ExecutableScriptedSources(
 	standingAgentsMDTokens := 0
 	if routeKind == "automatic_prefix" {
 		standingAgentsMDTokens = preHistoryAgentsMDTokens
+	}
+	agentsMDIndexTokens := 0
+	if renderedAgentsMDIndex != "" {
+		agentsMDIndexTokens, err = counter.Count(renderedAgentsMDIndex)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	turnStateTokens := 0
+	if renderedTurnState != "" {
+		turnStateTokens, err = counter.Count(renderedTurnState)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
 	}
 
 	execStateTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/execution-state.md")
@@ -2468,17 +2574,17 @@ func measurePC11ExecutableScriptedSources(
 	// history (messages[0]) and never double-counted in standing.
 	minEligible := profile.Bounds.MinEligible
 	isBuild := workload == "implementation_long" || workload == "worker_fanout"
-	coordPrompt := askPromptTokens
+	coordPrompt := askPromptTokens + agentsMDIndexTokens
 	coordTools := askToolTok
 	coordFitTools := askFitToolTok
 	oaiToolsDelta := askOAIDelta
-	volatileBase := execStateTok
+	volatileBase := execStateTok + turnStateTokens
 	if isBuild {
-		coordPrompt = buildPromptTokens
+		coordPrompt = buildPromptTokens + agentsMDIndexTokens
 		coordTools = buildToolTok
 		coordFitTools = buildFitToolTok
 		oaiToolsDelta = buildOAIDelta
-		volatileBase = execStateTok + spawnInjectTok
+		volatileBase = execStateTok + spawnInjectTok + turnStateTokens
 	}
 
 	coordDriver := coordPrompt + standingAgentsMDTokens + coordTools
@@ -2516,6 +2622,14 @@ func measurePC11ExecutableScriptedSources(
 	if renderedRootAgentsMD != "" {
 		fitPreHistoryAgentsMD = tokenest.EstimateDefault(renderedRootAgentsMD)
 	}
+	fitAgentsMDIndex := 0
+	if renderedAgentsMDIndex != "" {
+		fitAgentsMDIndex = tokenest.EstimateDefault(renderedAgentsMDIndex)
+	}
+	fitTurnState := 0
+	if renderedTurnState != "" {
+		fitTurnState = tokenest.EstimateDefault(renderedTurnState)
+	}
 	fitExecState, err := pc11CountShippedFiles(hostEst, "packs/painted-wolf/platform/guidance/execution-state.md")
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -2544,11 +2658,11 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	fitStandingPrompt := fitAskPrompt
-	fitVolatileBase := fitExecState
+	fitStandingPrompt := fitAskPrompt + fitAgentsMDIndex
+	fitVolatileBase := fitExecState + fitTurnState
 	if isBuild {
-		fitStandingPrompt = fitBuildPrompt
-		fitVolatileBase = fitExecState + fitSpawnInject
+		fitStandingPrompt = fitBuildPrompt + fitAgentsMDIndex
+		fitVolatileBase = fitExecState + fitSpawnInject + fitTurnState
 	}
 	hostEstOcc, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, renderedRootAgentsMD, cfg.ChunkTokenThreshold, hostEst)
 	if err != nil {
