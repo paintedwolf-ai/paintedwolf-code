@@ -100,7 +100,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 		b.recordRuleDeny(ctx, in.identity.SessionID, in.projectDir, capability, action.Invocation.Args, rules)
 		return out, nil
 	}
-	digest := hitl.GrantKey(action)
+	digest := hitl.GrantKey(action).String()
 	if permit := runtime.ControlPlaneAccess(in.identity, binding, digest); permit != nil {
 		out.Authorized, out.permit = true, permit
 		return out, nil
@@ -239,4 +239,10 @@ func controlPlaneWriteConsequence(subject confine.ControlPlaneSubject) string {
 	default:
 		return "The command can change this host-managed entry."
 	}
+}
+
+// controlPlaneTargetKinds names the reviewed target for each control-plane access.
+var controlPlaneTargetKinds = map[confine.FilesystemAccess]api.ApprovalTargetKind{
+	confine.AccessRead:  api.ApprovalTargetKindControlPlaneRead,
+	confine.AccessWrite: api.ApprovalTargetKindControlPlaneWrite,
 }
