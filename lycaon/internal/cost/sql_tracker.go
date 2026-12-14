@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 // SQLTracker persists provider receipts and spend summaries.
@@ -45,7 +45,15 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 	if strings.TrimSpace(evt.ID) == "" {
 		return fmt.Errorf("cost call id is required")
 	}
-	guarded, err := t.checkWatchCall(ledgerCtx(ctx), evt)
+	// Serialize the eligibility decision and trigger attribution with settlement
+	// and chat reuse. The active run cannot change between these two statements.
+	ctx = ledgerCtx(ctx)
+	tx, err := t.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	guarded, err := t.checkWatchCall(ctx, tx, evt)
 	if err != nil {
 		return err
 	}
@@ -53,7 +61,7 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 	if started.IsZero() {
 		started = time.Now().UTC()
 	}
-	_, err = t.db.ExecContext(ledgerCtx(ctx), `
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO llm_calls (
 			id, session_id, parent_session_id, project_id, provider_id, model, caller,
 			status, started_at, no_charge
@@ -61,6 +69,16 @@ func (t *SQLTracker) BeginCall(ctx context.Context, evt UsageEvent) error {
 		ON CONFLICT(id) DO NOTHING
 	`, evt.ID, evt.SessionID, evt.ParentSessionID, evt.ProjectID, evt.ProviderID, evt.Model,
 		normalizeCaller(evt.Caller), timelayout.Format(started), boolInt(t.NoCharge(evt.ProviderID, evt.Model)))
+	if err == nil && guarded {
+		var inserted int64
+		inserted, err = result.RowsAffected()
+		if err == nil && inserted != 1 {
+			return fmt.Errorf("%w: provider call ID already recorded", ErrWatchAccounting)
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil && guarded {
 		return fmt.Errorf("%w: %w", ErrWatchAccounting, err)
 	}
