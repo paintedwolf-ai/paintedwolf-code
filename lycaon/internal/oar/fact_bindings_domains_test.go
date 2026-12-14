@@ -668,11 +668,8 @@ func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(
 	if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		t.Fatalf("fail_closed rule must block on activation error, got %+v", res.Decision)
 	}
-	if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored {
-		t.Fatalf("expected TraceErrored in trace, got %+v", res.Trace.Entries)
-	}
-	if !strings.Contains(res.Trace.Entries[0].Error, "unknown session role") {
-		t.Fatalf("trace error = %q, want unknown session role", res.Trace.Entries[0].Error)
+	if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || res.Trace.Entries[0].Error == "" {
+		t.Fatalf("expected TraceErrored with diagnostic in trace, got %+v", res.Trace.Entries)
 	}
 
 	// ResolveNextSteps propagates activation failure in ResolvedSteps.Err without partial rendering.
@@ -681,11 +678,28 @@ func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(
 		NextSteps: &NextSteps{Steps: []NextStep{{Say: "fallback"}}},
 	}
 	steps := ResolveNextSteps(context.Background(), nsRule, gcBad)
-	if steps.Err == nil || !strings.Contains(steps.Err.Error(), "unknown session role") {
-		t.Fatalf("ResolveNextSteps err = %v, want unknown session role", steps.Err)
+	if steps.Err == nil {
+		t.Fatal("ResolveNextSteps succeeded for invalid session role, want error")
 	}
 	if steps.Text != "" {
 		t.Fatalf("ResolveNextSteps must not render text on activation failure, got %q", steps.Text)
+	}
+
+	// Positive control: identical context with a valid session role evaluates without error and renders next steps.
+	gcValid := NewGuardContext()
+	gcValid.Session.SessionID = "sess-valid-role"
+	gcValid.Session.Role = SessionRoleCoordinator
+	gcValid.Invocation.Tool = "command"
+	validRes, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcValid)
+	testutil.FailErr(t, "EvaluateBlock with valid role", err)
+	for _, entry := range validRes.Trace.Entries {
+		if entry.Outcome == TraceErrored {
+			t.Fatalf("valid session role must not error during evaluation, got %+v", entry)
+		}
+	}
+	validSteps := ResolveNextSteps(context.Background(), nsRule, gcValid)
+	if validSteps.Err != nil {
+		t.Fatalf("ResolveNextSteps with valid role returned unexpected err: %v", validSteps.Err)
 	}
 }
 

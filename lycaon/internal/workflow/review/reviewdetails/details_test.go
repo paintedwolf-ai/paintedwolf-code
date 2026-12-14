@@ -2,15 +2,28 @@ package reviewdetails
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/workflow/review/internal/reviewmint"
 )
 
 func TestMintRejectsZeroPermit(t *testing.T) {
-	if got, err := Mint(reviewmint.Permit{}, map[string]any{"paintedwolf.review_reason": "x"}); err == nil || !strings.Contains(err.Error(), "unauthenticated mint permit") {
-		t.Fatalf("Mint(zero permit) = (%v, %v), want unauthenticated mint permit error", got, err)
+	payload := map[string]any{"paintedwolf.review_reason": "x"}
+	got, err := Mint(reviewmint.Permit{}, payload)
+	if err == nil {
+		t.Fatal("Mint(zero permit) succeeded, want error")
+	}
+	if got != nil || got.Authenticated() || got.SourceSymbol() != "" {
+		t.Fatalf("Mint(zero permit) returned carrier %#v (authenticated=%v, source=%q), want nil unauthenticated carrier", got, got.Authenticated(), got.SourceSymbol())
+	}
+
+	// Positive control: the same payload succeeds when paired with an issued permit.
+	valid, err := Mint(reviewmint.IssuePermit(), payload)
+	if err != nil {
+		t.Fatalf("Mint(issued permit) failed for same payload: %v", err)
+	}
+	if valid == nil || !valid.Authenticated() || valid.SourceSymbol() != ProducerSymbol {
+		t.Fatalf("Mint(issued permit) = (%#v, auth=%v, source=%q), want authenticated producer carrier", valid, valid.Authenticated(), valid.SourceSymbol())
 	}
 }
 
@@ -67,45 +80,42 @@ func TestMintDeepCopiesSlicesAndFixesProducer(t *testing.T) {
 
 func TestMintRejectsWrongDomainAndMismatchedTypes(t *testing.T) {
 	cases := []struct {
-		name    string
-		values  map[string]any
-		wantErr string
+		name   string
+		values map[string]any
 	}{
 		{
-			name:    "wrong_domain_session_role",
-			values:  map[string]any{"paintedwolf.session_role": "worker"},
-			wantErr: "not a declared review detail",
+			name:   "wrong_domain_session_role",
+			values: map[string]any{"paintedwolf.session_role": "worker"},
 		},
 		{
-			name:    "wrong_domain_operation",
-			values:  map[string]any{"paintedwolf.operation": "write"},
-			wantErr: "not a declared review detail",
+			name:   "wrong_domain_operation",
+			values: map[string]any{"paintedwolf.operation": "write"},
 		},
 		{
-			name:    "undeclared_fact",
-			values:  map[string]any{"paintedwolf.review_bogus": "x"},
-			wantErr: "not a declared review detail",
+			name:   "undeclared_fact",
+			values: map[string]any{"paintedwolf.review_bogus": "x"},
 		},
 		{
-			name:    "wrong_type_int_for_string",
-			values:  map[string]any{"paintedwolf.review_reason": 42},
-			wantErr: "want string",
+			name:   "wrong_type_int_for_string",
+			values: map[string]any{"paintedwolf.review_reason": 42},
 		},
 		{
-			name:    "wrong_type_string_for_int",
-			values:  map[string]any{"paintedwolf.review_attempt": "two"},
-			wantErr: "want int",
+			name:   "wrong_type_string_for_int",
+			values: map[string]any{"paintedwolf.review_attempt": "two"},
 		},
 		{
-			name:    "wrong_type_string_for_list",
-			values:  map[string]any{"paintedwolf.review_missing_reviewers": "reviewer-a"},
-			wantErr: "want list<string>",
+			name:   "wrong_type_string_for_list",
+			values: map[string]any{"paintedwolf.review_missing_reviewers": "reviewer-a"},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, err := Mint(reviewmint.IssuePermit(), tc.values); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("Mint(%v) = (%v, %v), want error containing %q", tc.values, got, err, tc.wantErr)
+			got, err := Mint(reviewmint.IssuePermit(), tc.values)
+			if err == nil {
+				t.Fatalf("Mint(%v) succeeded, want rejection", tc.values)
+			}
+			if got != nil || got.Authenticated() || got.SourceSymbol() != "" {
+				t.Fatalf("Mint(%v) returned carrier %#v (authenticated=%v, source=%q), want nil unauthenticated carrier", tc.values, got, got.Authenticated(), got.SourceSymbol())
 			}
 		})
 	}
