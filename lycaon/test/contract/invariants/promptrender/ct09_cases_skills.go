@@ -367,6 +367,13 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		if err != nil {
 			return prompts.Reader{}, false, err
 		}
+		// Resource-exclusive controls enter a coordinator plan only when a live
+		// resource exists; admit implied controls when roots exist so
+		// resource-present turns are witnessable while toolAbsent still removes them.
+		if c.roots > 0 {
+			live := toolcontract.ResourcePresence{CommandJobs: true, Terminals: true, HeldCalls: true}
+			plan = plan.Promote(toolcontract.AppendImplied(nil, live)...)
+		}
 		// A coordinator profile cannot defer a tool its surface lists on the
 		// floor; only the surface's loadable tools load on request.
 		for tool, v := range c.tools {

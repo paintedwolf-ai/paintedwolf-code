@@ -1,6 +1,8 @@
 ---
 name: apply-a-structural-codemod
 description: Rewrite one repeated code shape across many files with a structural pattern, previewed before it is applied.
+metadata:
+  paintedwolf.any_of_tools: command
 ---
 
 # Apply a structural codemod
