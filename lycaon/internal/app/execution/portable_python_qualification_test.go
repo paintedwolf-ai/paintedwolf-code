@@ -325,6 +325,7 @@ func pollParkedCommandOutputViaRecall(
 		for _, ch := range page.Chunks {
 			combined.WriteString(ch.Text)
 		}
+		prevCursor := cursor.(string)
 		nextCursor := ""
 		if env.Record.NextRequest != nil {
 			switch rawCur := env.Record.NextRequest.Record.Params["cursor"].(type) {
@@ -337,14 +338,21 @@ func pollParkedCommandOutputViaRecall(
 		if nextCursor == "" && page.NextCursor.String() != "" {
 			nextCursor = page.NextCursor.String()
 		}
-		if nextCursor != "" {
-			cursor = nextCursor
-		}
-		if !page.Running && !page.Truncated && env.Record.NextRequest == nil {
+		if !page.Running {
+			if env.Record.NextRequest != nil {
+				if nextCursor == "" || nextCursor == prevCursor {
+					t.Fatalf("settled recall(job.output) returned continuation without cursor progress (prev=%q next=%q)", prevCursor, nextCursor)
+				}
+				cursor = nextCursor
+				continue
+			}
+			if page.Truncated {
+				t.Fatalf("settled recall(job.output) reported truncated output with no continuation (handle=%s collected=%q)", handle, combined.String())
+			}
 			return combined.String()
 		}
-		if !page.Running && (page.Truncated || env.Record.NextRequest != nil) {
-			continue
+		if nextCursor != "" {
+			cursor = nextCursor
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -396,8 +404,8 @@ func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
 		callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
 		return rt.Host.Registry.Run(callCtx, "recall", args, tc)
 	})
-	if rej := toolrejection.AsToolReject(denyErr); rej == nil {
-		t.Fatalf("expected structured refusal without job.output grant, got %v", denyErr)
+	if rej := toolrejection.AsToolReject(denyErr); rej == nil || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED refusal without job.output grant, got %v", denyErr)
 	}
 
 	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, bgStarted.Handle)
