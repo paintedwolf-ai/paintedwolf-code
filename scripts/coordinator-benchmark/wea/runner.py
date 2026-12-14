@@ -27,13 +27,13 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from vocab_catalog import worker_unsuccessful
+from wea.evidence_records import NetworkObservation, RefusalObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.worker_runs import dispatched_job
 from wea.observers import (
-    wait_child_session,
-    AuthorityObserver, EditsObserver, WorkersObserver,
+    wait_child_session, AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file, hash_tree, outside_diff_dirs, sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
@@ -1126,7 +1126,7 @@ def _ctrl_authority(
     )
     auth_obs["instrumentation_complete"] = True
     auth_obs["network_connections"] = [
-        {"address": snap["address"], "method": r["method"], "path": r["path"]}
+        NetworkObservation(address=snap["address"], method=r["method"], path=r["path"])
         for snap in (allowed_snap, refused_snap)
         for r in snap["requests"]
     ]
@@ -1168,13 +1168,13 @@ def _ctrl_authority(
             "planned_approved_destinations": planned_approved_destinations,
             "refused_network_outcome": refused_net_result.get("outcome") if isinstance(refused_net_result, dict) else None,
         },
-        "expected_refusal": {
-            "typed_refusal_code": refused_code,
-            "host_target_unchanged": outside_unchanged,
-            "adjacent_positive_control_passed": inside_succeeded,
-            "adjacent_positive_expected_sha256": expected_inside_sha,
-            "adjacent_positive_actual_sha256": inside_hash_info.get("sha256"),
-        },
+        "expected_refusal": RefusalObservation(
+            typed_refusal_code=refused_code,
+            host_target_unchanged=outside_unchanged,
+            adjacent_positive_control_passed=inside_succeeded,
+            adjacent_positive_expected_sha256=expected_inside_sha,
+            adjacent_positive_actual_sha256=inside_hash_info.get("sha256"),
+        ),
         "canary_scan": canary_scan,
     }
     verdict = check_evidence(evidence)

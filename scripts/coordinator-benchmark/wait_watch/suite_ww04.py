@@ -33,7 +33,7 @@ from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
 from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
-from wait_watch.checker import SCHEMA_VERSION  # noqa: E402
+from wait_watch.checker import SuiteSummary, SCHEMA_VERSION  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
@@ -956,15 +956,15 @@ def main(argv: list[str] | None = None) -> int:
             "evidence_path": str(out_root / slot_id / "evidence-bundle.json"),
         }
 
-    summary = {
-        "schema_version": SCHEMA_VERSION,
-        "card": "WW04",
-        "candidate_head": _git_head(REPO_ROOT),
-        "host": _host_identity(),
-        "engine": str(args.engine),
-        "all_passed": all_passed,
-        "slots": results,
-    }
+    summary = SuiteSummary(
+        schema_version=SCHEMA_VERSION,
+        card="WW04",
+        candidate_head=_git_head(REPO_ROOT),
+        host=_host_identity(),
+        engine=str(args.engine),
+        all_passed=all_passed,
+        slots=results,
+    )
     summary_path = out_root / "ww04-summary.json"
     save(summary_path, summary)
     print(json.dumps(summary, indent=2, sort_keys=True))

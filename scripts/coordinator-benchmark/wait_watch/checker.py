@@ -25,6 +25,16 @@ POSITIVE_CONTROL_NAMES = (
 )
 
 
+class SuiteSummary(TypedDict):
+    schema_version: int
+    card: str
+    candidate_head: str
+    host: dict[str, str]
+    engine: str
+    all_passed: bool
+    slots: dict[str, Any] | list[dict[str, Any]]
+
+
 class CoreObservers(TypedDict):
     source: dict
     storage: dict
