@@ -16,11 +16,15 @@ func TestIsOptionalPostInvokeWarnClassification(t *testing.T) {
 		if !guidance.IsOptionalPostInvokeWarn("tool.post_invoke", "warn", "", code) {
 			t.Fatalf("expected %s with empty category to fall back to optional inventory", code)
 		}
-		if got := guidance.OptionalPostInvokeCeiling(code); got != guidance.MaxOptionalPostInvokeWarnBytes {
-			t.Fatalf("ceiling(%s) = %d, want %d", code, got, guidance.MaxOptionalPostInvokeWarnBytes)
+		wantCeiling := guidance.MaxOptionalPostInvokeWarnBytes
+		if guidance.IsSourceNavigationNoteCode(code) {
+			wantCeiling = guidance.MaxSourceNavigationNoteBytes
+		}
+		if got := guidance.OptionalPostInvokeCeiling(code); got != wantCeiling {
+			t.Fatalf("ceiling(%s) = %d, want %d", code, got, wantCeiling)
 		}
 	}
-	for _, note := range []string{"SOURCE_READ_CONTEXT", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT"} {
+	for _, note := range []string{"SOURCE_READ_CONTEXT", "SOURCE_WRITE_CALLS", "SOURCE_WRITE_IMPACT", "SOURCE_AREA_CONTEXT"} {
 		if !guidance.IsOptionalPostInvokeWarn("tool.post_invoke", "warn", "informational", note) {
 			t.Fatalf("expected source note %s to be optional", note)
 		}
