@@ -586,7 +586,8 @@ func sessionPrepareUnlockChallenge(ctx context.Context, s *conformanceSweep, _ *
 		Secrets: []hitl.HeldSecret{{SecretID: uuid.NewString(), Version: 1, Name: "Deploy key"}},
 	}
 	plan, err := hitl.NewUnlockPlan(action, held, &hitl.SecretScreen{
-		Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: recipients,
+		Surface: string(recipients[0].Surface), DestinationKind: recipients[0].Kind,
+		SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: recipients,
 	})
 	if err != nil {
 		return successInputs{}, err
