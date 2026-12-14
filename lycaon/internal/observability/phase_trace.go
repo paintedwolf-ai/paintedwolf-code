@@ -32,6 +32,7 @@ type PhaseState string
 const (
 	PhaseStateEntered   PhaseState = "entered"
 	PhaseStateWaiting   PhaseState = "waiting"
+	PhaseStateStalled   PhaseState = "stalled"
 	PhaseStateCompleted PhaseState = "completed"
 	PhaseStateFailed    PhaseState = "failed"
 	PhaseStateCanceled  PhaseState = "canceled"
@@ -202,6 +203,10 @@ func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs
 	childCtx := WithCallIdentity(ctx, child)
 	span.emit(childCtx, slog.LevelDebug, PhaseStateEntered, "", 0, nil)
 	if blocking {
+		if mon := PrepProgressMonitorFromContext(ctx); mon != nil {
+			ownerSeq, ownerCallID, ownerRole, joinedJobID := extractOwnerAttrs(attrs)
+			mon.EnterChild(phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
+		}
 		span.startHeartbeat(childCtx, heartbeatAttrs)
 	}
 	return childCtx, span
