@@ -1,7 +1,6 @@
 package toolrejection
 
 import (
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
