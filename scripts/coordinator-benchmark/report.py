@@ -6,6 +6,7 @@ from capture import verify_capture_files
 import math
 import pathlib
 import subprocess
+import sys
 from orchestration_evidence import worker_checks, planned_dispatch_checks, decision_checks, question_checks
 import episode_evidence
 from episode_evidence import verify_execution, closeout_checks, progress_checks, method_checks, cited_finding_checks, verify_allowance, allowance_checks
@@ -23,6 +24,17 @@ from fixture_contracts import outside_checks
 import sampling as structure
 import cost_evidence
 from sampling import estimate, reliability, METHOD
+
+if str(ROOT / 'scripts') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'scripts'))
+import vocab_catalog
+
+UTILITY_CALL_KINDS = frozenset({'complete', 'prepare', 'summarize', 'utility'})
+INCOMPLETE_SESSION_STATUSES = (
+    vocab_catalog.session_active_statuses()
+    | vocab_catalog.require_declared_members("SessionStatus", ("error",))
+    | frozenset({"blocked", "running", "awaiting_input", "awaiting_approval"})
+)
 
 MANIFEST = json.loads((pathlib.Path(__file__).parent / 'benchmark.json').read_text())
 CASES = {c['id']: (c['title'], c['grader']) for c in MANIFEST['operations']}
@@ -105,7 +117,13 @@ def observed_controls(case, rows):
         child = row.get('parent_session_id') == case['session_id']
         if not own and not child:
             continue
-        role = ('coordinator' if own else 'worker') if row.get('call') == 'stream' else 'utility'
+        call = row.get('call')
+        if call == 'stream':
+            role = 'coordinator' if own else 'worker'
+        elif call in UTILITY_CALL_KINDS:
+            role = 'utility'
+        else:
+            raise ValueError(f'unknown ledger call kind: {call!r}')
         for wire in row.get('request_controls', []):
             observation = {'role': role, 'provider': row['provider_id'], 'model': row['model'], 'controls': wire}
             controls[json.dumps(observation, sort_keys=True)] = observation
@@ -141,7 +159,7 @@ def evaluate_case(case, config, rows, capture, spec, source):
     route_ok, workers = route_check(case, config, rows)
     if not route_ok or case.get('capture_error'):
         return unmeasured(case['id'], 'Configuration or capture could not be verified.')
-    if case['status'] in {'error', 'blocked', 'running', 'awaiting_input', 'awaiting_approval'}:
+    if case['status'] in INCOMPLETE_SESSION_STATUSES:
         return unmeasured(case['id'], 'The application, provider, or harness did not complete this attempt.')
     from ledger import scripted_execution_errors
     if scripted_execution_errors(capture, case, spec):

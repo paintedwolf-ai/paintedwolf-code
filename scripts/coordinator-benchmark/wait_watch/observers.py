@@ -160,11 +160,6 @@ class StorageObserver:
                     tables[name] = _query_table(db, name, session_id)
                 else:
                     tables_missing.append(name)
-            # Also support legacy/alias table names if present in an older or test DB.
-            for alias in ("await_leases", "watch_occurrences"):
-                if alias not in tables and _table_exists(db, alias):
-                    tables_present.append(alias)
-                    tables[alias] = _query_table(db, alias, session_id)
             # Narrow invocation_programs and invocation_program_outputs to session receipts if session_id given.
             if session_id and "invocation_receipts" in tables:
                 receipt_ids = {r.get("id") for r in tables["invocation_receipts"] if r.get("id")}

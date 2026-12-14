@@ -28,6 +28,13 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[2])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+WORKER_FAILURE_STATUSES = vocab_catalog.worker_terminal_statuses() - frozenset({"complete"})
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -439,7 +446,7 @@ def _wait_child_sid(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: st
         row = _ro_one(db_path, "SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,))
         if not row:
             return None
-        if row["status"] in {"failed", "canceled", "aborted"}:
+        if row["status"] in WORKER_FAILURE_STATUSES:
             raise RuntimeError(f"worker job {job_id} ended early in {row['status']}: {row['error']!r}")
         return str(row["child_session_id"]) if row["child_session_id"] else None
 

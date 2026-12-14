@@ -725,3 +725,51 @@ func renderGroupsTS(enums []EnumDef) ([]byte, bool) {
 	}
 	return b.Bytes(), true
 }
+
+type wireVocabCatalogJSON struct {
+	GeneratedBy  string                        `json:"generated_by"`
+	Source       string                        `json:"source"`
+	Vocabularies map[string]wireVocabEntryJSON `json:"vocabularies"`
+}
+
+type wireVocabEntryJSON struct {
+	Values []string            `json:"values"`
+	Groups map[string][]string `json:"groups,omitempty"`
+}
+
+// renderVocabCatalogJSON emits the complete wire vocabulary and group catalog
+// as JSON so non-Go consumers read declared values and groups without parsing YAML.
+func renderVocabCatalogJSON(enums []EnumDef) ([]byte, error) {
+	catalog := wireVocabCatalogJSON{
+		GeneratedBy:  "codegen-wire-enums",
+		Source:       "docs/openapi/vocab/*.yaml",
+		Vocabularies: make(map[string]wireVocabEntryJSON, len(enums)),
+	}
+	for _, e := range enums {
+		values := make([]string, len(e.Values))
+		for i, v := range e.Values {
+			values[i] = v.ID
+		}
+		entry := wireVocabEntryJSON{Values: values}
+		if groupNames := e.groupNames(); len(groupNames) > 0 {
+			entry.Groups = make(map[string][]string, len(groupNames))
+			for _, group := range groupNames {
+				members, err := e.groupValues(group)
+				if err != nil {
+					return nil, err
+				}
+				ids := make([]string, len(members))
+				for i, m := range members {
+					ids[i] = m.ID
+				}
+				entry.Groups[group] = ids
+			}
+		}
+		catalog.Vocabularies[e.Name] = entry
+	}
+	body, err := json.MarshalIndent(catalog, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
+}
