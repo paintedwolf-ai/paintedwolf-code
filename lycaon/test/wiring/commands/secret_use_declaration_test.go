@@ -297,19 +297,25 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 
 	t.Run("terminal_send_refuses_invalid_service_by_field", func(t *testing.T) {
 		res := runSecretUseSteps(t, func(ref, _ string) []wiring.CitableStep {
-			return []wiring.CitableStep{{
-				Tool: "terminal_send",
-				Args: map[string]any{
-					"id":         "term-missing",
-					"input":      ref,
-					"secret_use": map[string]any{"services": []any{ref}},
+			return []wiring.CitableStep{
+				{
+					Tool: "terminal_open",
+					Args: map[string]any{"command": "/bin/sh -c 'exit 0'"},
 				},
-			}}
+				{
+					Tool: "terminal_send",
+					Args: map[string]any{
+						"id":         "term-missing",
+						"input":      ref,
+						"secret_use": map[string]any{"services": []any{ref}},
+					},
+				},
+			}
 		})
-		if len(res.cards) != 0 || res.useCount != 0 {
-			t.Fatalf("expected pure terminal_send refusal: cards=%d uses=%d", len(res.cards), res.useCount)
+		if res.useCount != 0 {
+			t.Fatalf("expected pure terminal_send refusal: cards=%q uses=%d", res.cards, res.useCount)
 		}
-		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_USE_SERVICE_INVALID") || !strings.Contains(res.toolText[0], "secret_use.services[0]") {
+		if len(res.toolText) != 2 || !strings.Contains(res.toolText[1], "SECRET_USE_SERVICE_INVALID") || !strings.Contains(res.toolText[1], "secret_use.services[0]") {
 			t.Fatalf("expected SECRET_USE_SERVICE_INVALID naming secret_use.services[0], got %q", res.toolText)
 		}
 	})
