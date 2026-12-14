@@ -449,7 +449,7 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 // where its producer renders it.
 var guidanceSiteFixed = map[string][]independence.Fixed{
 	// Inside the references level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L3:C799:elif": {{
+	"guidance/compaction/continuation-record@L3:C802:elif": {{
 		Atom: "through_ord", Value: independence.True,
 		Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
 	}},
