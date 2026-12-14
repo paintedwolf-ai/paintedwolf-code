@@ -2,7 +2,6 @@ package promptloop
 
 import (
 	"context"
-	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -269,7 +268,7 @@ func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 	} {
 		t.Run(tc.kick, func(t *testing.T) {
 			c := newCloseoutContract(t)
-			var sent map[string]any
+			var sent []string
 			engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 			c.loop.Closeout.Deps.RenderRepairKick = func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
 				kick, err := engine.PrepareRepairKick(ctx, reader, id, data)
@@ -277,7 +276,7 @@ func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 					return "", err
 				}
 				if id == tc.kick {
-					sent = kick.Inputs
+					sent = kick.InputNames()
 				}
 				return kick.Render(ctx)
 			}
@@ -287,14 +286,14 @@ func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 			}
 			reads := kickVariables(t, "guidance/"+tc.kick+".md")
 			for name := range reads {
-				if _, ok := sent[name]; !ok {
-					t.Errorf("%s reads %q, which the real path does not send (sent %v)", tc.kick, name, slices.Sorted(maps.Keys(sent)))
+				if !slices.Contains(sent, name) {
+					t.Errorf("%s reads %q, which the real path does not send (sent %v)", tc.kick, name, sent)
 				}
 			}
 			if c.selected == nil {
 				t.Fatalf("%s rendered without a selected refusal", tc.kick)
 			}
-			for name := range sent {
+			for _, name := range sent {
 				if !reads[name] {
 					t.Errorf("%s is sent %q and does not read it", tc.kick, name)
 				}

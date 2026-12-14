@@ -3,6 +3,8 @@ package prompts
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/pongoplain"
@@ -104,7 +106,7 @@ func (e *FileTemplateEngine) kickData(reader Reader, name string, data map[strin
 type RepairKick struct {
 	ref    string
 	graph  *compiledPrompt
-	Inputs map[string]any
+	inputs map[string]any
 }
 
 func (e *FileTemplateEngine) PrepareRepairKick(ctx context.Context, reader Reader, name string, data map[string]any) (*RepairKick, error) {
@@ -123,11 +125,16 @@ func (e *FileTemplateEngine) PrepareRepairKick(ctx context.Context, reader Reade
 			inputs[key] = value
 		}
 	}
-	return &RepairKick{ref: path, graph: graph, Inputs: inputs}, nil
+	return &RepairKick{ref: path, graph: graph, inputs: inputs}, nil
+}
+
+// InputNames reports the bound variables without exposing mutable input data.
+func (kick *RepairKick) InputNames() []string {
+	return slices.Sorted(maps.Keys(kick.inputs))
 }
 
 func (kick *RepairKick) Render(ctx context.Context) (string, error) {
-	out, err := pongoplain.Execute(ctx, kick.graph.template, kick.Inputs)
+	out, err := pongoplain.Execute(ctx, kick.graph.template, kick.inputs)
 	return out, wrapPongoError(kick.ref, err)
 }
 
