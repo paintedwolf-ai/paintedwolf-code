@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -166,6 +167,28 @@ func parseRSSBytes(value string) (int64, error) {
 		return 0, fmt.Errorf("invalid process RSS measurement %q", value)
 	}
 	return kib * 1024, nil
+}
+
+// lsof emits numeric file descriptors alongside process IDs and pseudo-descriptors.
+func parseFDCount(output string) (int, error) {
+	count := 0
+	scanner := bufio.NewScanner(strings.NewReader(output))
+	for scanner.Scan() {
+		value, ok := strings.CutPrefix(scanner.Text(), "f")
+		if !ok {
+			continue
+		}
+		if _, err := strconv.ParseUint(value, 10, 31); err == nil {
+			count++
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, fmt.Errorf("read process descriptor measurement: %w", err)
+	}
+	if count == 0 {
+		return 0, fmt.Errorf("process descriptor measurement has no numeric descriptors")
+	}
+	return count, nil
 }
 
 func tailFile(path string, lines int) string {
