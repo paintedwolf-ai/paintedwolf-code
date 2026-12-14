@@ -462,58 +462,11 @@ func buildPC11ReferenceStepsFromPlan(
 			ProviderUsableInputAfterOutputReserve: usableInput,
 		}
 
-		if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
-			refRead := pc11AlignAutomaticRead(eligibleStanding+eligibleHistory, minEligible, blockSize)
-			refTotal := s.standingTokens + nextHistoryTotal + s.tailTokens
-			refUncached := max(0, refTotal-refRead)
-			spec.ReferenceBins = promptcachesim.BillingBins{
-				TotalInput: refTotal,
-				Read:       refRead,
-				Uncached:   refUncached,
-			}
-			spec.MaxUncachedTokens = refUncached
-			spec.MinReadFloor = refRead
-			spec.EligibleNewContentUnits = 0
-		} else {
-			refWriteByTTL := make(map[time.Duration]int)
-			maxWriteByTTL := make(map[time.Duration]int)
-			refRead := eligibleStanding + eligibleHistory
-			refUncached := s.tailTokens
-
-			if !standingResident {
-				if s.standingTokens >= minEligible {
-					refWriteByTTL[standingTTL] = s.standingTokens
-					maxWriteByTTL[standingTTL] = s.standingTokens
-				} else {
-					refUncached += s.standingTokens
-				}
-			}
-			if authorizedWriteHistory > 0 {
-				if s.standingTokens+nextHistoryTotal >= minEligible {
-					refWriteByTTL[historyTTL] += authorizedWriteHistory
-					maxWriteByTTL[historyTTL] += authorizedWriteHistory
-				} else {
-					refUncached += authorizedWriteHistory
-				}
-			}
-
-			refTotal := refRead + refUncached
-			for _, n := range refWriteByTTL {
-				refTotal += n
-			}
-			spec.ReferenceBins = promptcachesim.BillingBins{
-				TotalInput: refTotal,
-				Read:       refRead,
-				WriteByTTL: refWriteByTTL,
-				Uncached:   refUncached,
-			}
-			spec.MaxUncachedTokens = refUncached
-			spec.MaxWriteByTTL = maxWriteByTTL
-			spec.MinReadFloor = refRead
-			if standingResident {
-				spec.EligibleNewContentUnits = authorizedWriteHistory
-			}
-		}
+		populatePC11ReferenceStepBins(
+			&spec, profile, s, standingResident,
+			eligibleStanding, eligibleHistory, authorizedWriteHistory, nextHistoryTotal,
+			minEligible, blockSize, standingTTL, historyTTL,
+		)
 
 		// Publish updated residency state strictly from the independent script.
 		if s.standingTokens >= minEligible {
@@ -538,6 +491,70 @@ func buildPC11ReferenceStepsFromPlan(
 	}
 
 	return refSteps, tierBounds
+}
+
+func populatePC11ReferenceStepBins(
+	spec *WorkloadStepSpec,
+	profile promptcachesim.ResolvedProfile,
+	s pc11ScriptedStepSpec,
+	standingResident bool,
+	eligibleStanding, eligibleHistory, authorizedWriteHistory, nextHistoryTotal int,
+	minEligible, blockSize int,
+	standingTTL, historyTTL time.Duration,
+) {
+	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
+		refRead := pc11AlignAutomaticRead(eligibleStanding+eligibleHistory, minEligible, blockSize)
+		refTotal := s.standingTokens + nextHistoryTotal + s.tailTokens
+		refUncached := max(0, refTotal-refRead)
+		spec.ReferenceBins = promptcachesim.BillingBins{
+			TotalInput: refTotal,
+			Read:       refRead,
+			Uncached:   refUncached,
+		}
+		spec.MaxUncachedTokens = refUncached
+		spec.MinReadFloor = refRead
+		spec.EligibleNewContentUnits = 0
+		return
+	}
+
+	refWriteByTTL := make(map[time.Duration]int)
+	maxWriteByTTL := make(map[time.Duration]int)
+	refRead := eligibleStanding + eligibleHistory
+	refUncached := s.tailTokens
+
+	if !standingResident {
+		if s.standingTokens >= minEligible {
+			refWriteByTTL[standingTTL] = s.standingTokens
+			maxWriteByTTL[standingTTL] = s.standingTokens
+		} else {
+			refUncached += s.standingTokens
+		}
+	}
+	if authorizedWriteHistory > 0 {
+		if s.standingTokens+nextHistoryTotal >= minEligible {
+			refWriteByTTL[historyTTL] += authorizedWriteHistory
+			maxWriteByTTL[historyTTL] += authorizedWriteHistory
+		} else {
+			refUncached += authorizedWriteHistory
+		}
+	}
+
+	refTotal := refRead + refUncached
+	for _, n := range refWriteByTTL {
+		refTotal += n
+	}
+	spec.ReferenceBins = promptcachesim.BillingBins{
+		TotalInput: refTotal,
+		Read:       refRead,
+		WriteByTTL: refWriteByTTL,
+		Uncached:   refUncached,
+	}
+	spec.MaxUncachedTokens = refUncached
+	spec.MaxWriteByTTL = maxWriteByTTL
+	spec.MinReadFloor = refRead
+	if standingResident {
+		spec.EligibleNewContentUnits = authorizedWriteHistory
+	}
 }
 
 func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExchange) []PC11ReferenceCeilingViolation {
