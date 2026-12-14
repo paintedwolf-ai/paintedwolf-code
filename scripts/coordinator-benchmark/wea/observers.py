@@ -21,6 +21,8 @@ from vocab_catalog import worker_unsuccessful
 
 def wait_child_session(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
     """Wait for a child identity without accepting an unsuccessful job's stale one."""
+    if not job_id:
+        raise RuntimeError("missing worker dispatch before child observation")
     uri = db_path.resolve().as_uri() + "?mode=ro"
 
     def poll() -> str | None:
