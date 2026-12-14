@@ -282,3 +282,286 @@ func TestDeterministicFitBlockRoundingStopsAtActiveTurnBoundary(t *testing.T) {
 	}
 	t.Fatalf("block rounding crossed active turn boundary and dropped ord=22: %+v", out)
 }
+
+func fitExchangePair(ord int64, bodyLen int) []ContextMessage {
+	id := strconv.FormatInt(ord, 10)
+	callID := "call-" + id
+	content := strings.Repeat("d", bodyLen)
+	return []ContextMessage{
+		{
+			Ord:       ord,
+			ID:        "a-" + id,
+			Role:      string(api.MessageRoleAssistant),
+			Content:   content,
+			ToolCalls: []api.ToolCall{{ID: callID, Name: "read"}},
+		},
+		{
+			Ord:        ord + 1,
+			ID:         "t-" + id,
+			Role:       string(api.MessageRoleTool),
+			ToolCallID: callID,
+			Content:    content,
+		},
+	}
+}
+
+func assertCompleteToolExchanges(t *testing.T, msgs []ContextMessage) {
+	t.Helper()
+	calls := make(map[string]bool)
+	for _, msg := range msgs {
+		for _, call := range msg.ToolCalls {
+			calls[call.ID] = true
+		}
+		if msg.Role == string(api.MessageRoleTool) && msg.ToolCallID != "" && !calls[msg.ToolCallID] {
+			t.Fatalf("orphaned tool row %q (call %q) after fit", msg.ID, msg.ToolCallID)
+		}
+	}
+}
+
+func TestDeterministicFitWithReserveFeasibleBounds(t *testing.T) {
+	noticeCost := EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+
+	t.Run("feasible 16-message collision achieves reserve without blockCap clamp or extra loss", func(t *testing.T) {
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		var msgs []ContextMessage
+		for i := range 11 {
+			msgs = append(msgs, fitExchangePair(int64(1+i*2), 620)...)
+		}
+		last16Cost := EstimateMessagesTokens(msgs[len(msgs)-16:])
+		last14Cost := EstimateMessagesTokens(msgs[len(msgs)-14:])
+		last12Cost := EstimateMessagesTokens(msgs[len(msgs)-12:])
+		allCost := EstimateMessagesTokens(msgs)
+
+		// 16 messages fit in bodyBudget, all 22 exceed it, and bodyBudget-reserve
+		// fits 12 messages (6 whole exchanges) but not 14 or 16.
+		bodyBudget := last16Cost + (allCost-last16Cost)/2
+		reserveTarget := (last12Cost + last14Cost) / 2
+		reserve := bodyBudget - reserveTarget
+		maxTokens := bodyBudget + noticeCost
+		if allCost <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", allCost, maxTokens)
+		}
+
+		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+		assertCompleteToolExchanges(t, out)
+		if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
+			t.Fatalf("fit kept %d tokens, want <= %d (maxTokens=%d reserve=%d); KeepRecentMessages/blockCap defeated reserve",
+				got, maxTokens-reserve, maxTokens, reserve)
+		}
+		retained := len(out) - countTrimNotices(out)
+		if retained != 12 {
+			t.Fatalf("retained %d body messages, want exact 12 (minimal whole exchanges for reserve)", retained)
+		}
+		if got := EstimateMessagesTokens(msgs[len(msgs)-14:]) + noticeCost; got <= maxTokens-reserve {
+			t.Fatalf("fixture sanity: 14 messages (%d) should exceed reserve target %d", got, maxTokens-reserve)
+		}
+	})
+
+	t.Run("preserves checkpoint head pinned rows and notice overhead while achieving reserve", func(t *testing.T) {
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		head := []ContextMessage{
+			{ID: "ckpt", Role: string(api.MessageRoleUser), Content: "checkpoint", ContextMessageCompaction: ContextMessageCompaction{CompactionCheckpoint: true}},
+			{ID: "sum", Role: string(api.MessageRoleAssistant), Content: strings.Repeat("summary ", 40)},
+		}
+		pinnedIntent := ContextMessage{
+			Ord:           1,
+			ID:            "pinned-intent",
+			Role:          string(api.MessageRoleUser),
+			Content:       strings.Repeat("goal ", 30),
+			ContextPinned: true,
+			ContextMessageProvenance: ContextMessageProvenance{
+				Origin: api.MessageOriginUser,
+			},
+		}
+		var body []ContextMessage
+		body = append(body, pinnedIntent)
+		for i := range 10 {
+			body = append(body, fitExchangePair(int64(2+i*2), 620)...)
+		}
+		msgs := append(append([]ContextMessage(nil), head...), body...)
+
+		headCost := EstimateMessagesTokens(head)
+		pinCost := EstimateMessagesTokens([]ContextMessage{pinnedIntent})
+		last16BodyCost := pinCost + EstimateMessagesTokens(body[len(body)-16:])
+		last12BodyCost := pinCost + EstimateMessagesTokens(body[len(body)-12:])
+		last14BodyCost := pinCost + EstimateMessagesTokens(body[len(body)-14:])
+		allBodyCost := EstimateMessagesTokens(body)
+
+		bodyBudget := last16BodyCost + (allBodyCost-last16BodyCost)/2
+		reserve := bodyBudget - (last12BodyCost+last14BodyCost)/2
+		maxTokens := headCost + noticeCost + bodyBudget
+		if got := EstimateMessagesTokens(msgs); got <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
+		}
+
+		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+		assertCompleteToolExchanges(t, out)
+		if len(out) < 3 || !out[0].CompactionCheckpoint || out[1].ID != "sum" {
+			t.Fatalf("checkpoint head not preserved: %+v", out[:min(3, len(out))])
+		}
+		foundPin := false
+		for _, msg := range out {
+			if msg.ID == "pinned-intent" {
+				foundPin = true
+			}
+		}
+		if !foundPin {
+			t.Fatal("pinned user intent row was evicted")
+		}
+		if countTrimNotices(out) != 1 {
+			t.Fatalf("trim notices = %d, want 1", countTrimNotices(out))
+		}
+		if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
+			t.Fatalf("fit kept %d tokens, want <= %d (maxTokens=%d reserve=%d)",
+				got, maxTokens-reserve, maxTokens, reserve)
+		}
+	})
+
+	t.Run("variable-size whole exchanges never split parallel tool batches", func(t *testing.T) {
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		var msgs []ContextMessage
+		ord := int64(1)
+		// Mix 2-row and 3-row (parallel tool call) exchanges of varying sizes.
+		bodyLens := []int{200, 900, 300, 1200, 400, 1000, 350, 700, 250}
+		for i, bl := range bodyLens {
+			if i%3 == 1 {
+				id := strconv.FormatInt(ord, 10)
+				c1, c2 := "call-"+id+"-a", "call-"+id+"-b"
+				msgs = append(msgs,
+					ContextMessage{Ord: ord, ID: "a-" + id, Role: string(api.MessageRoleAssistant), Content: strings.Repeat("p", bl/2), ToolCalls: []api.ToolCall{{ID: c1, Name: "read"}, {ID: c2, Name: "read"}}},
+					ContextMessage{Ord: ord + 1, ID: "t1-" + id, Role: string(api.MessageRoleTool), ToolCallID: c1, Content: strings.Repeat("r", bl)},
+					ContextMessage{Ord: ord + 2, ID: "t2-" + id, Role: string(api.MessageRoleTool), ToolCallID: c2, Content: strings.Repeat("r", bl)},
+				)
+				ord += 3
+			} else {
+				msgs = append(msgs, fitExchangePair(ord, bl)...)
+				ord += 2
+			}
+		}
+		allCost := EstimateMessagesTokens(msgs)
+		// Over budget by 100 tokens; derive body budget net of notice.
+		maxTokens := allCost - 100
+		bodyBudget := maxTokens - noticeCost
+		reserve := bodyBudget * 4 / 10
+		if allCost <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", allCost, maxTokens)
+		}
+
+		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+		assertCompleteToolExchanges(t, out)
+		if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
+			t.Fatalf("variable-size fit kept %d tokens, want <= %d", got, maxTokens-reserve)
+		}
+		// Latest exchange must survive whole.
+		lastID := msgs[len(msgs)-1].ID
+		if out[len(out)-1].ID != lastID {
+			t.Fatalf("latest exchange lost: last=%q want %q", out[len(out)-1].ID, lastID)
+		}
+	})
+
+	t.Run("infeasible reserve degrades gracefully to hard budget while preserving intent and latest exchange", func(t *testing.T) {
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		opener := ContextMessage{
+			Ord:           1,
+			ID:            "opener",
+			Role:          string(api.MessageRoleUser),
+			Content:       strings.Repeat("u", 800),
+			ContextPinned: true,
+			ContextMessageProvenance: ContextMessageProvenance{
+				Origin: api.MessageOriginUser,
+			},
+		}
+		msgs := []ContextMessage{opener}
+		for i := range 6 {
+			msgs = append(msgs, fitExchangePair(int64(2+i*2), 800)...)
+		}
+		minSurviving := EstimateMessagesTokens([]ContextMessage{opener}) + EstimateMessagesTokens(msgs[len(msgs)-2:]) + noticeCost
+		// Hard budget comfortably fits opener + 3 exchanges, but reserve leaves
+		// target below opener + latest exchange (infeasible).
+		maxTokens := minSurviving + EstimateMessagesTokens(msgs[len(msgs)-6:len(msgs)-2])
+		reserve := maxTokens - minSurviving/2
+
+		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+		assertCompleteToolExchanges(t, out)
+		if got := EstimateMessagesTokens(out); got > maxTokens {
+			t.Fatalf("infeasible reserve exceeded hard budget: %d > %d", got, maxTokens)
+		}
+		hasOpener, hasLast := false, false
+		for _, msg := range out {
+			if msg.ID == "opener" {
+				hasOpener = true
+			}
+			if msg.ID == msgs[len(msgs)-1].ID {
+				hasLast = true
+			}
+		}
+		if !hasOpener || !hasLast {
+			t.Fatalf("infeasible reserve lost protected rows: opener=%v last=%v", hasOpener, hasLast)
+		}
+	})
+
+	t.Run("no premature movement when history fits within maxTokens", func(t *testing.T) {
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		var msgs []ContextMessage
+		for i := range 10 {
+			msgs = append(msgs, fitExchangePair(int64(1+i*2), 600)...)
+		}
+		total := EstimateMessagesTokens(msgs)
+		// Fits within maxTokens, even though total > maxTokens - reserve.
+		maxTokens := total + 50
+		reserve := total / 2
+
+		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
+		if len(out) != len(msgs) || countTrimNotices(out) != 0 {
+			t.Fatalf("premature cut when under maxTokens: got %d msgs (%d notices), want %d (0 notices)",
+				len(out), countTrimNotices(out), len(msgs))
+		}
+	})
+
+	t.Run("reserve does not round down to lower grid anchor or over-drop to next anchor", func(t *testing.T) {
+		// Equal-cost standalone rows Ord 1..80, KeepRecentMessages=16, no intent boundary.
+		// Budget after notice fits 78 rows, reserve is 37 row costs -> minimum drop 2,
+		// target 39 (Ord 40, leaving 41 rows), blockCap 64. Nearest anchor Ord 32 (drop 31)
+		// would leave 49 rows (short of reserve), while jumping to Ord 64 (drop 63) would
+		// leave just 17 rows (gratuitous loss). Must retain exact 41 rows starting at Ord 40.
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		rows := make([]ContextMessage, 0, 80)
+		// Use equal-cost rows larger than noticeCost/2 (~100 tokens each) so
+		// 80 rows strictly exceed 78*perRow + noticeCost and trigger fitting.
+		rowPrefix := strings.Repeat("x", 300)
+		for i := range 80 {
+			rows = append(rows, ContextMessage{
+				Ord:     int64(i + 1),
+				ID:      strconv.Itoa(i + 1),
+				Role:    string(api.MessageRoleAssistant),
+				Content: rowPrefix + fitDistinctBody(i),
+			})
+		}
+		perRow := EstimateMessagesTokens(rows[:1])
+		bodyBudget := 78 * perRow
+		reserve := 37 * perRow
+		maxTokens := bodyBudget + noticeCost
+		if got := EstimateMessagesTokens(rows); got <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
+		}
+
+		out := DeterministicFitWithReserve(cfg, rows, maxTokens, reserve)
+		if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
+			t.Fatalf("fit kept %d tokens, want <= %d (lower grid anchor Ord 32 defeated reserve)", got, maxTokens-reserve)
+		}
+		retained := len(out) - countTrimNotices(out)
+		if retained != 41 {
+			t.Fatalf("retained %d rows, want exact 41 (neither 49 from Ord 32 nor 17 from Ord 64)", retained)
+		}
+		firstOrd := int64(0)
+		for _, msg := range out {
+			if msg.ID != contextTrimNoticeID {
+				firstOrd = msg.Ord
+				break
+			}
+		}
+		if firstOrd != 40 {
+			t.Fatalf("first retained Ord = %d, want 40", firstOrd)
+		}
+	})
+}
