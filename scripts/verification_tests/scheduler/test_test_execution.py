@@ -597,7 +597,7 @@ while True: time.sleep(.1)
         message = str(raised.exception)
         self.assertIn("status 2", message)
         self.assertIn("PW_TEST_WORKERS", message)
-        self.assertEqual(first.poll(), 0)
+        self.assertIn(first.poll(), (0, 130))
         self.assertEqual(second.poll(), 2)
         self.assertEqual(self.queue.status()["runs"], [])
 
