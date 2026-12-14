@@ -63,7 +63,7 @@ schema:
                 description: Deliverable outcome.
               state:
                 type: string
-                enum: [pending, optional]
+                enum: [pending, optional]  # codegen:ProgressItemState.initial
                 default: pending
                 description: Initial row state.
               after_id:
