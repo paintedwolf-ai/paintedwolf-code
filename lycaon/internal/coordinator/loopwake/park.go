@@ -66,10 +66,19 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 		// The durable worker queue schedules its own deadline.
 		triggers = removeWaitTrigger(triggers, WaitTriggerTimer)
 	}
+	holdKind := SleepHoldExplicitWait
+	trigger := "wait_tool"
+	if _, isProgram := leaseProgram(lease); isProgram {
+		holdKind = SleepHoldParkedProgram
+		trigger = "program_park"
+	}
 	l.Waits.enterSleep(ctx, sessionID, sleepArm{
 		until: request.until, untilComplete: request.untilComplete, reason: request.reason, triggers: triggers,
 		processHandles: request.processHandles, workerHandles: request.workerHandles, mover: SleepMoverHost,
-		caller: waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
+		caller:   waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
+		holdKind: holdKind,
+		trigger:  trigger,
+		leaseID:  lease.ID,
 	})
 	l.Waits.MarkWaitCalled(sessionID)
 	if tctx.Effects.Out != nil {

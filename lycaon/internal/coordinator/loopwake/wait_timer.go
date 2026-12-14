@@ -46,8 +46,25 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	st.refusalHandles = normalizeProcessHandles(arm.refusalHandles)
 	st.mover = arm.mover
 	st.caller = arm.caller
+	st.holdKind = arm.holdKind
+	st.origin = arm.origin
+	st.trigger = strings.TrimSpace(arm.trigger)
+	st.leaseID = strings.TrimSpace(arm.leaseID)
+	st.turnID = strings.TrimSpace(arm.turnID)
+	st.observedGen = arm.observedGen
+	st.hasObservedGen = arm.hasObservedGen
 	opened := openWaitLeaseLocked(st, sessionID, arm.mover)
-	loopLogSleep(sessionID, "arm", arm.reason, st.until)
+	loopLogSleepDecision(sessionID, "arm", sleepLogFields{
+		origin:     st.origin,
+		holdOwner:  st.mover,
+		holdKind:   st.holdKind,
+		trigger:    st.trigger,
+		leaseID:    st.leaseID,
+		turnID:     st.turnID,
+		toolCallID: st.caller.toolCallID,
+		reason:     st.reason,
+		until:      st.until,
+	})
 	l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason)
 	st.mu.Unlock()
 	l.sleep.mu.Unlock()

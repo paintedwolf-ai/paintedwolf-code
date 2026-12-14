@@ -182,7 +182,7 @@ func TestDeniedWakeRestoresTheParkItBroke(t *testing.T) {
 	loop.SetDeps(deps)
 
 	// A host observer holds the phase.
-	loop.Waits.OnTurnComplete(context.Background(), "sess", true)
+	loop.Waits.OnTurnComplete(context.Background(), "sess", HostTurnFacts())
 	leaseMatchesSleep(t, "parked on the obligation", loop, rec, "sess")
 	if !waitLeaseOpenForTest(loop.Waits, "sess") {
 		t.Fatal("a phase held by a host observer is host work, so it holds a lease")
@@ -335,7 +335,7 @@ func TestOnTurnCompleteAwaitUserParkPublishesNoLease(t *testing.T) {
 	loop := NewLoopEngine()
 	loop.SetDeps(leaseTestDeps(rec))
 
-	loop.Waits.OnTurnComplete(context.Background(), "sess", true)
+	loop.Waits.OnTurnComplete(context.Background(), "sess", HostTurnFacts())
 
 	if !loop.Waits.IsSleeping("sess") {
 		t.Fatal("an idle host turn parks awaiting the user")
@@ -352,7 +352,7 @@ func TestOnTurnCompleteWithWorkersDoesNotInventWaitLease(t *testing.T) {
 	deps := leaseTestDeps(rec)
 	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
 	loop.SetDeps(deps)
-	if loop.Waits.OnTurnComplete(t.Context(), "sess", true) != UserTurnContinues {
+	if loop.Waits.OnTurnComplete(t.Context(), "sess", HostTurnFacts()) != UserTurnContinues {
 		t.Fatal("unfinished workers settled the visible turn")
 	}
 	if loop.Waits.IsSleeping("sess") || rec.edgeCount() != 0 {

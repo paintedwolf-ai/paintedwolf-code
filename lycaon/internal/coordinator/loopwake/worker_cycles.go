@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -41,6 +42,12 @@ func (l *WorkerCycles) hasWorkerStateSource() bool {
 	}
 	deps := l.loopDeps()
 	return deps.ParentWorkerReading != nil || deps.WorkerCycleIdle != nil
+}
+func (l *WorkerCycles) hasParentWorkerReading() bool {
+	if l == nil {
+		return false
+	}
+	return l.loopDeps().ParentWorkerReading != nil
 }
 
 // ReadParent returns the parent-scoped worker reading and whether its durable
@@ -162,6 +169,31 @@ func unknownReadError(err error, existing *workeroutcomes.ReadUnknownError, sess
 func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) bool {
 	return l.workerCycleIdle(ctx, sessionID, "")
 }
+
+// workerWakeProjectionAdmissible reports whether a whole-set projection admits
+// ordinary coordinator wakes (either the cycle is satisfied or an actionable
+// decision or prerequisite interrupt is open). Strict idle checks (quiescence
+// and timer disarm) continue to use workerCycleIdle (proj.Satisfied only).
+func workerWakeProjectionAdmissible(proj workeroutcomes.WholeSetProjection) bool {
+	return proj.Satisfied ||
+		proj.InterruptReason == workeroutcomes.WaitInterruptDecision ||
+		proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction
+}
+
+func (l *WorkerCycles) wakeAdmissionState(ctx context.Context, sessionID, completingJobID string) (admissible bool, readErr error) {
+	proj, _, err := l.WholeSetWait(ctx, sessionID, completingJobID)
+	if err != nil {
+		return false, err
+	}
+	if !proj.Known {
+		if proj.Unknown != nil {
+			return false, proj.Unknown
+		}
+		return false, fmt.Errorf("worker cycle state unknown")
+	}
+	return workerWakeProjectionAdmissible(proj), nil
+}
+
 func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completingJobID string) bool {
 	proj, _, err := l.WholeSetWait(ctx, sessionID, completingJobID)
 	if err != nil || !proj.Known {

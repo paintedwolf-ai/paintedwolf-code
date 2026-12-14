@@ -5,7 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -96,5 +98,94 @@ func TestSettlingIdleReleasesTheSessionsWaitsFromTheTurnClock(t *testing.T) {
 		if progress.Clock(sess.ID).Running() {
 			t.Fatalf("done edge %v: the clock outlived the settled turn", doneEdge)
 		}
+	}
+}
+
+type stubProgressReader struct {
+	snap progress.Snapshot
+	err  error
+}
+
+func (s stubProgressReader) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	return s.snap, s.err
+}
+
+func TestFinishHostTurnWithOpenOrUnknownProgressDoesNotArmUserSleep(t *testing.T) {
+	cases := []struct {
+		name string
+		prog stubProgressReader
+	}{
+		{
+			name: "open required progress row",
+			prog: stubProgressReader{snap: progress.NewSnapshot("run-1",
+				progress.Row{ID: "p1", Label: "done work", State: progress.ProgressStateDone},
+				progress.Row{ID: "p2", Label: "pending work", State: progress.ProgressStatePending},
+			)},
+		},
+		{
+			name: "progress read failure",
+			prog: stubProgressReader{err: errors.New("progress db unavailable")},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionStore := storetest.New(t, "proj-1")
+			sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+			testutil.FailErr(t, "create session", err)
+
+			status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+			status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+			svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+			svc.SetRuntime(rt)
+			svc.SetProgress(tc.prog)
+
+			svc.Begin(sess.ID)
+			testutil.FailErr(t, "finish host turn", svc.Finish(t.Context(), sess.ID, false, true, ""))
+			if rt.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+				t.Fatal("ineligible host turn armed awaiting-user sleep")
+			}
+			if svc.Pending(sess.ID) {
+				t.Fatal("ineligible host turn should keep visible turn open, not queue idle settlement")
+			}
+		})
+	}
+}
+
+func TestFinishSettledHostTurnRecordsHostDerivedReasonAndNoFabricatedToolID(t *testing.T) {
+	sessionStore := storetest.New(t, "proj-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+	testutil.FailErr(t, "create session", err)
+
+	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	svc.SetRuntime(rt)
+	svc.SetProgress(stubProgressReader{snap: progress.NewSnapshot("run-1",
+		progress.Row{ID: "p1", Label: "all done", State: progress.ProgressStateDone},
+	)})
+
+	records := rt.CoordinatorLoop().Outcomes.For(sess.ID)
+	turnCtx, _ := actionoutcome.BeginTurn(t.Context(), records.Turns, sess.ID, "turn-real-42")
+	svc.Begin(sess.ID)
+	testutil.FailErr(t, "finish settled host turn", svc.Finish(turnCtx, sess.ID, false, true, "closeout-1"))
+
+	rec, ok := rt.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
+	if !ok {
+		t.Fatal("expected idle-after-host sleep record")
+	}
+	if rec.Kind != loopwake.SleepHoldIdleAfterHost || rec.Origin != loopwake.TurnOriginHost ||
+		rec.HoldOwner != loopwake.SleepMoverUser || rec.Trigger != "turn_settlement" {
+		t.Fatalf("unexpected sleep record metadata: %+v", rec)
+	}
+	if rec.TurnID != "turn-real-42" {
+		t.Fatalf("TurnID = %q, want turn-real-42", rec.TurnID)
+	}
+	if rec.Tool != "" || rec.ToolCallID != "" || rec.LeaseID != "" {
+		t.Fatalf("host turn settlement must not fabricate tool/lease IDs: %+v", rec)
+	}
+	if rec.DecisionReason != "awaiting user after idle host turn" {
+		t.Fatalf("DecisionReason = %q", rec.DecisionReason)
 	}
 }
