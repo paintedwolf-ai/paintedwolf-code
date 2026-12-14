@@ -22,8 +22,8 @@ func vocabulary(t *testing.T) *policycode.Vocabulary {
 
 func outcomes(t *testing.T) *approvaloutcome.Config {
 	t.Helper()
-	cfg, err := approvaloutcome.Load()
-	testutil.FailErr(t, "approvaloutcome.Load failed", err)
+	cfg, err := stockOutcomes()
+	testutil.FailErr(t, "stockOutcomes failed", err)
 	return cfg
 }
 
@@ -37,14 +37,14 @@ func TestDeclaredCodesCarryDeclaredVisibility(t *testing.T) {
 	for _, c := range got {
 		byID[c.id] = c
 	}
-	if c := byID["QUIET_GUARD"]; c.ident != "QuietGuard" || c.visibility != api.ToolResultUiVisibilityBenign {
+	if c := byID["QUIET_GUARD"]; c.approval || c.ident != "QuietGuard" || c.visibility != api.ToolResultUiVisibilityBenign {
 		t.Errorf("QUIET_GUARD = %+v", c)
 	}
 	if c := byID["LOUD_RULE"]; c.ident != "LoudRule" || c.visibility != api.ToolResultUiVisibilityNormal {
 		t.Errorf("LOUD_RULE = %+v", c)
 	}
 	for id, entry := range outcomes(t).Outcomes {
-		if byID[id].visibility != entry.UIVisibility {
+		if !byID[id].approval || byID[id].visibility != entry.UIVisibility {
 			t.Errorf("%s = %+v, catalog declares %q", id, byID[id], entry.UIVisibility)
 		}
 	}

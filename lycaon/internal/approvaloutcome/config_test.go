@@ -2,9 +2,11 @@ package approvaloutcome_test
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -55,13 +57,23 @@ func TestUnknownCodeFallsBackToCode(t *testing.T) {
 }
 
 func TestApprovalOutcomesRequireCopyForEveryHostDecision(t *testing.T) {
-	cfg, err := approvaloutcome.Load()
-	testutil.FailErr(t, "load approval-outcome catalog", err)
-	for code := range cfg.Outcomes {
-		without := &approvaloutcome.Config{Outcomes: maps.Clone(cfg.Outcomes)}
-		delete(without.Outcomes, code)
-		if err := approvaloutcome.Validate(without); err == nil {
-			t.Errorf("catalog without shipped approval outcome %q was accepted", code)
+	raw, err := config.ReadEmbedded(config.ApprovalOutcomeCodes)
+	testutil.FailErr(t, "read stock approval outcomes", err)
+	var stock approvaloutcome.Config
+	testutil.FailErr(t, "decode stock approval outcomes", config.DecodeYAML(raw, &stock))
+	testutil.FailErr(t, "validate stock approval outcomes", approvaloutcome.Validate(&stock))
+	required := approvaloutcome.RequiredCodes()
+	slices.Sort(required)
+	if stockIDs := slices.Sorted(maps.Keys(stock.Outcomes)); !slices.Equal(stockIDs, required) {
+		t.Fatalf("stock approval outcomes %v differ from the required outcomes %v", stockIDs, required)
+	}
+	for code, entry := range stock.Outcomes {
+		overlay := &approvaloutcome.Config{Outcomes: maps.Clone(stock.Outcomes)}
+		overlay.Outcomes["additional_outcome"] = entry
+		testutil.FailErr(t, "validate extended approval outcomes", approvaloutcome.Validate(overlay))
+		delete(overlay.Outcomes, code)
+		if err := approvaloutcome.Validate(overlay); err == nil {
+			t.Errorf("overlay replacing stock approval outcome %q was accepted", code)
 		}
 	}
 }
