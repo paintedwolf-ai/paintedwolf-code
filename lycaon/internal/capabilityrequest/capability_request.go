@@ -376,6 +376,11 @@ func parseHostResourceIDs(raw any) ([]string, *toolrejection.ToolReject) {
 			"reason": parseErr.Error(),
 		})
 	}
+	if len(ids) == 0 {
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
+			"reason": "host_resources must contain 1 to 16 ids",
+		})
+	}
 	return ids, nil
 }
 

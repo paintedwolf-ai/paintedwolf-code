@@ -118,7 +118,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	workerRule := &oar.Rule{
-		ID:          "WORKER_TURN_NO_PROSE",
+		ID:          policycode.ApprovalRuleDenied.String(),
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorWorkerReportCheck,
 		Effect:      oarcore.EffectBlock,
@@ -138,7 +138,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"worker_report_acceptance rejected by OAR rule",
 		err,
-		"WORKER_TURN_NO_PROSE",
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/session/workercompletion.WorkerSummaryEvalResult.HintCode",
 	)
 

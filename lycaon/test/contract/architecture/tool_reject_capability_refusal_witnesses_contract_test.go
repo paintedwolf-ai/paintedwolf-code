@@ -194,11 +194,12 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	const requestArgs = "param github.com/lycaon/lycaon/internal/capabilityrequest.ParseCapabilityRequest.args"
 	parse("empty capability object", map[string]any{}, policycode.SandboxCapabilityRequestInvalid.String(), requestArgs,
 		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if =="})
-	parse("inactive credential request", map[string]any{"credential_store": false}, policycode.SandboxCapabilityRequestInvalid.String(), requestArgs,
-		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if ||"})
+	parse("inactive credential request", map[string]any{"credential_store": false}, policycode.SandboxCapabilityRequestInvalid.String(),
+		"param (*github.com/lycaon/lycaon/internal/capabilityrequest.fieldParser).CredentialStore.raw",
+		rejectinventory.Source{Function: "(*github.com/lycaon/lycaon/internal/capabilityrequest.fieldParser).CredentialStore", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if ||"})
 	parse("no resource after normalization", map[string]any{"host_resources": []string{" "}}, policycode.SandboxCapabilityRequestInvalid.String(),
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.HostResources",
-		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
+		"github.com/lycaon/lycaon/internal/hostresources.ParseRequirements",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseHostResourceIDs", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if =="})
 	parse("empty write roots", map[string]any{"write_root": []any{}}, policycode.SandboxCapabilityRequestInvalid.String(),
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePathSet.limit")
 	parse("empty socket paths", map[string]any{"socket_paths": []string{}}, policycode.SandboxSocketPathInvalid.String(),
