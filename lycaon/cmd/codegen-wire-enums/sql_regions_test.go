@@ -343,13 +343,37 @@ func TestRealSchemaGeneratedCheckDriftIsCaughtAndRestored(t *testing.T) {
 	}
 	testutil.FailErr(t, "checkOutputs on clean real schema.sql", checkOutputs(cleanOutputs))
 
-	// Mutate a real generated CHECK member inside -- codegen:WorkerStatus:start..end.
-	target := []byte("-- codegen:WorkerStatus:start\n            'pending', 'running'")
-	mutated := []byte("-- codegen:WorkerStatus:start\n            'bogus_status', 'running'")
-	if !bytes.Contains(realSchema, target) {
-		t.Fatal("real schema.sql does not contain expected WorkerStatus generated CHECK region")
+	// Programmatically locate a real generated SQL region in schema.sql and
+	// replace its first quoted SQL literal without depending on indentation or order.
+	lines := bytes.SplitAfter(realSchema, []byte("\n"))
+	firstLiteral := regexp.MustCompile(`'[^']+'`)
+	mutated := false
+	for i := 0; i < len(lines); i++ {
+		if !sqlRegionStart.MatchString(strings.TrimRight(string(lines[i]), "\n")) {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			if sqlRegionEnd.MatchString(strings.TrimRight(string(lines[j]), "\n")) {
+				break
+			}
+			if loc := firstLiteral.FindIndex(lines[j]); loc != nil {
+				var replaced bytes.Buffer
+				replaced.Write(lines[j][:loc[0]])
+				replaced.WriteString("'__drift_member__'")
+				replaced.Write(lines[j][loc[1]:])
+				lines[j] = replaced.Bytes()
+				mutated = true
+				break
+			}
+		}
+		if mutated {
+			break
+		}
 	}
-	corruptedSchema := bytes.Replace(realSchema, target, mutated, 1)
+	if !mutated {
+		t.Fatal("real schema.sql contains no generated SQL region with a quoted literal")
+	}
+	corruptedSchema := bytes.Join(lines, nil)
 	testutil.FailErr(t, "write mutated schema.sql", os.WriteFile(tmpSchemaPath, corruptedSchema, 0o600))
 
 	driftOutputs, err := planSQLOutputs(tmpRoot, enums, predicates)
