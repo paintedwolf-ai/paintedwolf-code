@@ -128,6 +128,28 @@
             "TestLocalProcessEscapeL2_ProfilingEndpointsRequireBearerToken",
             "TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce"
           ]
+        },
+        "c11-ft-escapes": {
+          "tests": [
+            "TestBlueprintConfinementRefusesEscapingSymlinkF1",
+            "TestListBlueprintsAPINeverLeaksOutsideSentinel",
+            "TestBlueprintDeleteRefusesSwappedAncestorSymlinkF2",
+            "TestConditionalLinkRemoveDeletesMatchingLinkWithoutAffectingTargetF3",
+            "TestConditionalLinkRemovePreservesRegularReplacementF3",
+            "TestConditionalLinkRemovePreservesChangedLinkTargetF3",
+            "TestConditionalLinkRemoveRaceBeforeStagePreservesReplacementF3",
+            "TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacementF3",
+            "TestConditionalLinkRemoveRaceBeforeStageDirectoryRestoredF3",
+            "TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement",
+            "TestStreamBoundedSHA256StopsAtLimitPlusOneF4",
+            "TestVerifyAndCreateBoundedDigestF4",
+            "TestRemoveTreeDoesNotTraverseSymlinkToOutsideFolder",
+            "TestRemoveTreeRejectsSymlinkParentAndToleratesMissing",
+            "TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces",
+            "TestHTTPWaitPortBoundsAndAuthority",
+            "TestBlobBatchOversizedDeclaredHeaderDoesNotAllocate",
+            "TestImportBoundsNoPartialInstall"
+          ]
         }
       }
     },
@@ -1443,6 +1465,37 @@
             "lycaon/internal/hostproxy/*",
             "lycaon/internal/protectedpath/*",
             "lycaon/internal/toolexecution/*"
+          ]
+        },
+        {
+          "run": [
+            "test:digest",
+            "--",
+            "./internal/api/workflowadmin",
+            "./internal/bloblifecycle",
+            "./internal/blueprint",
+            "./internal/coordinator/loopwake",
+            "./internal/detectionpack",
+            "./internal/fseffect",
+            "./internal/git",
+            "./internal/projectsource",
+            "./internal/session/checkpoint",
+            "--named-tests",
+            "test:digest/c11-ft-escapes"
+          ],
+          "inputs": [
+            "lycaon/internal/api/workflowadmin/*",
+            "lycaon/internal/bloblifecycle/*",
+            "lycaon/internal/blueprint/*",
+            "lycaon/internal/confine/*",
+            "lycaon/internal/coordinator/loopwake/*",
+            "lycaon/internal/detectionpack/*",
+            "lycaon/internal/fseffect/*",
+            "lycaon/internal/git/*",
+            "lycaon/internal/projectsource/*",
+            "lycaon/internal/protectedpath/*",
+            "lycaon/internal/session/checkpoint/*",
+            "lycaon/internal/tools/*"
           ]
         }
       ],

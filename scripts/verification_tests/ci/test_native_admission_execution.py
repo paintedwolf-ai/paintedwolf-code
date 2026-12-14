@@ -21,13 +21,20 @@ class NativeAdmissionTests(unittest.TestCase):
         escape_suite = ['./task', 'test:digest', '--', './test/security/escape/...']
         escape_owning = ['./task', 'test:digest', '--', './internal/api', './internal/app', './internal/toolexecution',
                          '--named-tests', 'test:digest/c11-owning-package-escapes']
+        ft_escapes = [
+            './task', 'test:digest', '--',
+            './internal/api/workflowadmin', './internal/bloblifecycle', './internal/blueprint',
+            './internal/coordinator/loopwake', './internal/detectionpack', './internal/fseffect',
+            './internal/git', './internal/projectsource', './internal/session/checkpoint',
+            '--named-tests', 'test:digest/c11-ft-escapes',
+        ]
+        broad_expected = [['./task', 'test:confine:linux', '--', 'supervisor'],
+                          ['./task', 'release:rehearse:deb-metadata'],
+                          ['./task', 'release:rehearse:rpm-metadata'],
+                          escape_suite, escape_owning, ft_escapes]
         for scope, frontend, expected in (
-                (None, True, [['./task', 'test:confine:linux', '--', 'supervisor'],
-                              ['./task', 'release:rehearse:deb-metadata'],
-                              ['./task', 'release:rehearse:rpm-metadata'], escape_suite, escape_owning]),
-                ({'full': True, 'paths': []}, True, [['./task', 'test:confine:linux', '--', 'supervisor'],
-                                                     ['./task', 'release:rehearse:deb-metadata'],
-                                                     ['./task', 'release:rehearse:rpm-metadata'], escape_suite, escape_owning]),
+                (None, True, broad_expected),
+                ({'full': True, 'paths': []}, True, broad_expected),
                 ({'full': False, 'paths': ['lycaon-den/src-tauri/src/main.rs']}, True, [escape_suite]),
                 ({'full': False, 'paths': ['lycaon/internal/decide/native/src/main.rs']}, False, [])):
             broad = scope is None or scope['full']
