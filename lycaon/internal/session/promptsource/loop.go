@@ -2,6 +2,7 @@ package promptsource
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -289,17 +290,25 @@ func (m *Loop) CoordinatorSession(_ context.Context, sess *api.Session) bool {
 	return surface.IsCoordinatorSession(sess)
 }
 
-func (m *Loop) PublishRecoveredWaitFailure(ctx context.Context, failure loopwake.RecoveredWaitFailure) {
+func (m *Loop) PublishRecoveredWaitFailure(ctx context.Context, failure loopwake.RecoveredWaitFailure) error {
 	if m == nil || m.Events == nil {
-		return
+		return nil
 	}
 	projectID := strings.TrimSpace(failure.ProjectID)
-	if projectID == "" && m.SessionStore != nil {
-		if sess, err := m.SessionStore.Get(ctx, failure.SessionID); err == nil && sess != nil {
-			projectID = strings.TrimSpace(sess.ProjectID)
+	if projectID == "" {
+		if m.SessionStore == nil {
+			return fmt.Errorf("recovered wait failure for session %q missing project scope", failure.SessionID)
 		}
+		sess, err := m.SessionStore.Get(ctx, failure.SessionID)
+		if err != nil {
+			return fmt.Errorf("resolve project scope for recovered wait failure session %q: %w", failure.SessionID, err)
+		}
+		if sess == nil || strings.TrimSpace(sess.ProjectID) == "" {
+			return fmt.Errorf("recovered wait failure for session %q has empty project scope", failure.SessionID)
+		}
+		projectID = strings.TrimSpace(sess.ProjectID)
 	}
-	m.Events.PublishSessionHostError(ctx, projectID, failure.SessionID, api.SessionHostError{
+	return m.Events.PublishSessionHostErrorErr(ctx, projectID, failure.SessionID, api.SessionHostError{
 		Title:   "Worker state unavailable",
 		Message: failure.Condition.Report,
 		Tier:    api.NoticeTierNonCatastrophic,
