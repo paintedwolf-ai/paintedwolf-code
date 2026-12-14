@@ -158,6 +158,9 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 	} else {
 		screened, err = p.screen.Screen(ctx, dest, prepared)
 	}
+	if err == nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
 	span.End(err)
 	lifecycleFromContext(ctx).record(ctx, "screened", "screen_ms", time.Since(started).Milliseconds(), "failed", err != nil)
 	return screened, basis, err
@@ -239,6 +242,10 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 			rawCancel()
 			release()
 		}
+	}
+	if err := admittedCtx.Err(); err != nil {
+		fullRelease()
+		return nil, modelcall.CompletionRequest{}, nil, nil, context.Cause(admittedCtx)
 	}
 	return admittedCtx, screened, adm, fullRelease, nil
 }
