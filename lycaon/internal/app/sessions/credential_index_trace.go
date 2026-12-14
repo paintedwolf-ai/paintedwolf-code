@@ -359,7 +359,7 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		i.mu.Lock()
 		curOwner := root.trace.owner
 		curStep := root.trace.stepSeq
-		qSize := len(root.queue) + len(root.credQueue)
+		qSize := root.pending.len() + root.credPending.len()
 		i.mu.Unlock()
 		return []any{
 			"owner_job_seq", curOwner.jobSeq,

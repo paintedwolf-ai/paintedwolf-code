@@ -189,8 +189,14 @@ func namesEpoch(expr ast.Expr) bool {
 // epochTrustExemptions compare epochs that are not watch-observation freshness.
 var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/app/sessions/credential_index.go:nextLocked", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
-	{Key: "internal/app/sessions/credential_index.go:nextCredentialStreamStepLocked", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
-	{Key: "internal/app/sessions/credential_index.go:nextCredentialStreamStepLocked#credential", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked#credential", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:collapseToOverflow", Reason: "records high-water epoch cut on pending batch overflow; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:recordOverflowEpoch", Reason: "updates high-water epoch cut on pending batch overflow; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:discardUpTo", Reason: "discards pre-cut queued events during a fresh full scan cut; does not trust epoch equality for freshness"},
+	{Key: "internal/app/sessions/credential_index_batch.go:freezeContiguousBatchLocked", Reason: "helper called solely from nextStreamStepLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
+	{Key: "internal/app/sessions/credential_index_batch.go:drainIrrelevantPrefixLocked", Reason: "advances contiguous proven-irrelevant content-only events without renewing coverage validation; currentLocked and nextLocked always verify CredentialWatchCoverage"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:currentLocked", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:currentLocked#credential", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:coverageInvalid", Reason: "evaluates CredentialWatchCoverage.LossEpoch on a sampled CredentialWatchCoverage snapshot; does not trust worktree epoch equality"},
