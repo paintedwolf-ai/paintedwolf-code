@@ -29,7 +29,7 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 	traversalNewDir := "../" + filepath.Base(outside) + "/newdir"
 	traversalFile := "../" + filepath.Base(outside) + "/ext.txt"
 
-	// 1. rmdir (#766): positive removes empty in-root dir; negative refuses traversal and symlink escape.
+	// 1. rmdir: positive removes empty in-root dir; negative refuses traversal and symlink escape.
 	res := h.run("", "rmdir", "empty")
 	if res.err != nil || res.result.Status != 0 {
 		t.Fatalf("rmdir empty failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
@@ -47,7 +47,7 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 		t.Fatalf("outside dir affected by rmdir: %v", err)
 	}
 
-	// 2. mkdir (#768, #769, #627): positive creates in-root dir; negative refuses traversal and symlink escape.
+	// 2. mkdir: positive creates in-root dir; negative refuses traversal and symlink escape.
 	res = h.run("", "mkdir", "created")
 	if res.err != nil || res.result.Status != 0 {
 		t.Fatalf("mkdir created failed: status=%d err=%v stderr=%q", res.result.Status, res.err, res.stderr)
@@ -65,7 +65,7 @@ func TestMutationUtilitiesAndInvocationBoundary(t *testing.T) {
 		t.Fatalf("outside escape-child was created: stat err = %v", err)
 	}
 
-	// 3. touch (#770) and invocation.settle (#763): positive touches in-root file;
+	// 3. touch and invocation.settle: positive touches in-root file;
 	// negative refuses traversal/escape with ProducerRefused (status 2).
 	res = h.run("", "touch", "touched.txt")
 	if res.err != nil || res.result.Status != 0 {

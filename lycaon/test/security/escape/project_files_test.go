@@ -43,7 +43,7 @@ func escapeToolContext(dir string) tools.ToolContext {
 	}
 }
 
-// C11 F5: A hard link inside a project pointing to a protected path cannot be
+// A hard link inside a project pointing to a protected path cannot be
 // used to alter the protected target's content or metadata; ordinary writes in
 // the project succeed without an approval card.
 func TestProjectFilesEscapeF5_HardLinkToProtectedPath(t *testing.T) {

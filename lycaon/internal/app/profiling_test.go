@@ -57,7 +57,7 @@ func TestProfileServerLifecycleUsesOwnedListener(t *testing.T) {
 	}
 }
 
-// C11 L2: Every profiling endpoint refuses requests without a bearer token or
+// Every profiling endpoint refuses requests without a bearer token or
 // with a wrong token (401), while an authenticated request succeeds.
 func TestLocalProcessEscapeL2_ProfilingEndpointsRequireBearerToken(t *testing.T) {
 	t.Parallel()

@@ -98,7 +98,7 @@ func TestSourceWriteDoorsBoundary(t *testing.T) {
 	escapeLink := filepath.Join(root, "escape-link.txt")
 	testutil.FailErr(t, "symlink escape", os.Symlink(outsideFile, escapeLink))
 
-	// 1. setAsideUnversionedFile (#776): refuses/skips non-regular symlink without touching external target.
+	// 1. setAsideUnversionedFile: refuses/skips non-regular symlink without touching external target.
 	mut := agentMutation{
 		Op:         api.SourceChangeOpWrite,
 		AbsPath:    escapeLink,
@@ -115,7 +115,7 @@ func TestSourceWriteDoorsBoundary(t *testing.T) {
 		t.Fatalf("outside file altered by setAsideUnversionedFile: data=%q err=%v", data, err)
 	}
 
-	// 2. DeleteTool / removeAgentPath (#777): positive removes in-root file; negative refuses outside traversal.
+	// 2. DeleteTool / removeAgentPath: positive removes in-root file; negative refuses outside traversal.
 	delFile := filepath.Join(root, "to-delete.txt")
 	testutil.FailErr(t, "write to-delete", os.WriteFile(delFile, []byte("bye"), 0o600))
 	delTool := &DeleteTool{Boundary: boundary}
@@ -134,7 +134,7 @@ func TestSourceWriteDoorsBoundary(t *testing.T) {
 		t.Fatalf("outside victim deleted: %v", err)
 	}
 
-	// 3. MoveTool / renameAgentEntry (#778): positive relocates in-root file; negative refuses traversal/escape.
+	// 3. MoveTool / renameAgentEntry: positive relocates in-root file; negative refuses traversal/escape.
 	mvSrc := filepath.Join(root, "mv-src.txt")
 	testutil.FailErr(t, "write mv-src", os.WriteFile(mvSrc, []byte("move-me"), 0o600))
 	mvTool := &MoveTool{Boundary: boundary}

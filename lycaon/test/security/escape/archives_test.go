@@ -1,4 +1,4 @@
-// Package escape holds the permanent adversarial escape suite (C11) testing
+// Package escape holds the permanent adversarial escape suite testing
 // the threat model's distrusted inputs against each host security boundary.
 package escape
 
@@ -54,7 +54,7 @@ func freshRestoreTarget(t *testing.T) (configDir string, dbPath string) {
 	return configDir, dbPath
 }
 
-// C11 B1: Backup archive containing a symbolic link with an absolute target
+// Backup archive containing a symbolic link with an absolute target
 // fails the whole restore before publication, naming the archive entry.
 func TestArchiveEscapeB1_AbsoluteSymlinkTargetRejected(t *testing.T) {
 	t.Parallel()
@@ -84,7 +84,7 @@ func TestArchiveEscapeB1_AbsoluteSymlinkTargetRejected(t *testing.T) {
 	}
 }
 
-// C11 B2: Backup archive containing a symbolic link with a ".." component or
+// Backup archive containing a symbolic link with a ".." component or
 // resolving outside the restore root fails the whole restore before publication.
 func TestArchiveEscapeB2_ParentTraversalSymlinkTargetRejected(t *testing.T) {
 	t.Parallel()
@@ -122,7 +122,7 @@ func TestArchiveEscapeB2_ParentTraversalSymlinkTargetRejected(t *testing.T) {
 	}
 }
 
-// C11 B3: Backup archive with a valid relative symlink inside the restore root
+// Backup archive with a valid relative symlink inside the restore root
 // restores the link unchanged.
 func TestArchiveEscapeB3_ValidRelativeSymlinkRestoredUnchanged(t *testing.T) {
 	t.Parallel()
@@ -150,7 +150,7 @@ func TestArchiveEscapeB3_ValidRelativeSymlinkRestoredUnchanged(t *testing.T) {
 	}
 }
 
-// C11 B2 (intermediate alias): An existing intermediate symlink inside the
+// Intermediate alias: an existing intermediate symlink inside the
 // restore root that resolves outside fails the whole restore before publication.
 func TestArchiveEscapeB2_IntermediateAliasEscapingRootRejected(t *testing.T) {
 	t.Parallel()
@@ -186,7 +186,7 @@ func TestArchiveEscapeB2_IntermediateAliasEscapingRootRejected(t *testing.T) {
 	}
 }
 
-// C11 B2 (alias/.. resolution order): An existing symlink whose raw target is
+// Alias/.. resolution order: an existing symlink whose raw target is
 // "alias/.." where "alias" points outside the restore root must follow "alias"
 // before applying ".." (matching kernel resolution, not lexical Clean) and fail
 // the whole restore before publication.
@@ -226,7 +226,7 @@ func TestArchiveEscapeB2_IntermediateAliasDotDotFailsBeforePublication(t *testin
 	}
 }
 
-// C11 B3 (missing destination semantics): A valid relative symlink whose target
+// Missing destination semantics: a valid relative symlink whose target
 // does not yet exist on disk inside the restore root still restores unchanged.
 func TestArchiveEscapeB3_ValidRelativeSymlinkToMissingDestinationRestored(t *testing.T) {
 	t.Parallel()

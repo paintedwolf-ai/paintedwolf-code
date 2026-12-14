@@ -8,7 +8,7 @@ import (
 func TestCommandIdentityRejectsBraceAndDollarEscapeExpansion(t *testing.T) {
 	t.Parallel()
 
-	// Negative (#230): huge/overflowing brace sequences must NOT enter expand.Fields / bracesSeqRec;
+	// Negative: huge/overflowing brace sequences must NOT enter expand.Fields / bracesSeqRec;
 	// CommandIdentity must classify them as non-static "program:" without expanding.
 	for _, cmd := range []string{
 		"echo {1..99999999999999999999}",
@@ -21,7 +21,7 @@ func TestCommandIdentityRejectsBraceAndDollarEscapeExpansion(t *testing.T) {
 		}
 	}
 
-	// Negative (#232): ANSI-C dollar-single-quoted escapes must NOT enter expand.Fields / expand.Format;
+	// Negative: ANSI-C dollar-single-quoted escapes must NOT enter expand.Fields / expand.Format;
 	// CommandIdentity must classify them as non-static "program:".
 	for _, cmd := range []string{
 		`echo $'\U00110000'`,

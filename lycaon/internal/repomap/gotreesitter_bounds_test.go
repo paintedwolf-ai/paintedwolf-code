@@ -6,9 +6,8 @@ import (
 )
 
 // TestGotreesitterProductionCallerByteBounds covers the repomap 256 KiB
-// source-size boundary guarding gotreesitter parser calls for Go (#409-#413),
-// C# (#401,#402,#405,#406), PHP (#414), Rust (#415-#417), SQL (#418), and
-// Swift (#419). (#400 gotreesitter.Highlighter is unreachable in lycaon/.)
+// source-size boundary guarding gotreesitter parser calls for Go, C#, PHP,
+// Rust, SQL, and Swift.
 func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 	t.Parallel()
 
@@ -18,32 +17,32 @@ func TestGotreesitterProductionCallerByteBounds(t *testing.T) {
 		validSrc string
 	}{
 		{
-			name:     "go (#409-#413)",
+			name:     "go",
 			rel:      "sample.go",
 			validSrc: "package p\nfunc Demo(xs []int) int { total := 0; for i := 0; i < len(xs); i++ { total += xs[i] }; return total }\n",
 		},
 		{
-			name:     "csharp (#401,#402,#405,#406)",
+			name:     "csharp",
 			rel:      "Sample.cs",
 			validSrc: "namespace Demo { public class Widget { public int Run() { int x = 1; int Local() => x; return Local(); } } }\n",
 		},
 		{
-			name:     "php (#414)",
+			name:     "php",
 			rel:      "sample.php",
 			validSrc: "<?php\nfunction demo($x) { return $x + 1; }\n",
 		},
 		{
-			name:     "rust (#415-#417)",
+			name:     "rust",
 			rel:      "sample.rs",
 			validSrc: "pub fn demo(v: i32) -> i32 { let f = |x: i32| x + v; match v { 0 => 0, n => f(n) } }\n",
 		},
 		{
-			name:     "sql (#418)",
+			name:     "sql",
 			rel:      "sample.sql",
 			validSrc: "CREATE TABLE items (id INT PRIMARY KEY, name TEXT);\nSELECT id, name FROM items WHERE id > 0;\n",
 		},
 		{
-			name:     "swift (#419)",
+			name:     "swift",
 			rel:      "Sample.swift",
 			validSrc: "struct Widget { func run(flag: Bool) -> Int { if (flag) { return 1 }; return 0 } }\n",
 		},

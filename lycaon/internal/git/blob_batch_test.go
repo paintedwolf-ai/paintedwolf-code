@@ -26,7 +26,7 @@ func TestReadBlobsRequiresPositiveBudget(t *testing.T) {
 func TestBlobBatchOversizedDeclaredHeaderDoesNotAllocate(t *testing.T) {
 	t.Parallel()
 
-	t.Run("T3 huge declared blob size discards without allocation", func(t *testing.T) {
+	t.Run("huge declared blob size discards without allocation", func(t *testing.T) {
 		t.Parallel()
 		const maxBytes = 64
 		const declaredHuge = int64(1) << 40 // 1 TiB declared in header

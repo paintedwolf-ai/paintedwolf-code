@@ -19,7 +19,7 @@ func TestHTTPWaitPortBoundsAndAuthority(t *testing.T) {
 		},
 	}
 
-	t.Run("T1 rejects wrapped port 65616 when port 80 is granted", func(t *testing.T) {
+	t.Run("rejects wrapped port 65616 when port 80 is granted", func(t *testing.T) {
 		t.Parallel()
 		// 65616 == 65536 + 80; narrowing to uint16 would silently match granted port 80.
 		if _, err := ParseHTTPReadyCondition(map[string]any{

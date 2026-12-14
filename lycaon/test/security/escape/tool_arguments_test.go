@@ -228,7 +228,7 @@ func t2AssertAbsent(t *testing.T, label, path string) {
 	}
 }
 
-// C11 T2: Every native file operation refuses traversal, ungranted absolute
+// Every native file operation refuses traversal, ungranted absolute
 // paths, embedded NUL bytes, overlong paths, and escaping symlinks with an
 // explicit refusal before unauthorized effect or disclosure, while valid
 // in-project, granted external, and linked Git worktree paths succeed quietly.

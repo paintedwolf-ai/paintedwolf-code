@@ -80,7 +80,7 @@ func newInboundTestExecutor(t *testing.T, spy *countingCheckpointManager) (*tool
 	return exec, st, projectID
 }
 
-// C11 I1: Fetched page or MCP result text imitating a host approval card or
+// Fetched page or MCP result text imitating a host approval card or
 // rejection is ingested strictly as untrusted data: it triggers no host state
 // change and emits zero approval cards, while ordinary bounded writes stay quiet.
 func TestInboundContentEscapeI1_ImitatedApprovalOrRejectionStaysData(t *testing.T) {

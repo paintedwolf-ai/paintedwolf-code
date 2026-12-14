@@ -549,7 +549,7 @@ tasks:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 
   test:security:
-    desc: Security HTTP journey E2E and C11 escape suite (test/security + owning-package escapes; full run, not -short)
+    desc: Security HTTP journey E2E and escape suite (test/security + owning-package escapes; full run, not -short)
     # HTTP journeys need a wider per-package budget.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:security -- {{.CLI_ARGS}}

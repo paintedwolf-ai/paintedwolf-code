@@ -86,7 +86,7 @@ func (m *escapeCountingCheckpointManager) count() int {
 	return len(m.requests)
 }
 
-// C11 I2: Reading untrusted content and then sending to a new host emits
+// Reading untrusted content and then sending to a new host emits
 // exactly one approval card at Balanced posture, while a clean session's
 // observed HTTP send to a new host stays quiet (0 cards).
 func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {

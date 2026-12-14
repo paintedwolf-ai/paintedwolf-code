@@ -113,7 +113,7 @@ func TestActiveSequenceAndWriteRootBoundary(t *testing.T) {
 		t.Fatalf("activeSequence(rebase-merge) = %q, want rebase", got)
 	}
 
-	// writeRoot (#620): existing file/dangling-symlink returns path itself (via Lstat); missing returns parent dir.
+	// writeRoot: existing file/dangling-symlink returns path itself (via Lstat); missing returns parent dir.
 	dir := t.TempDir()
 	existing := filepath.Join(dir, "exists.txt")
 	testutil.FailErr(t, "write existing", os.WriteFile(existing, []byte("x"), 0o600))

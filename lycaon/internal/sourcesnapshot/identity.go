@@ -223,8 +223,8 @@ func (s *Store) identify(ctx context.Context, base *observed, ids *identifier, r
 	return Entry{}, errUnstable
 }
 
-// openConfinedRegular opens rel under rootPath without following escapes or symlinks
-// and verifies regular-file metadata against before prior to reading.
+// openConfinedRegular opens rel confined to rootPath without following symlinks,
+// rejecting the file if its opened metadata no longer matches the prior stat (before).
 func openConfinedRegular(rootPath, rel string, before os.FileInfo) (*os.File, error) {
 	if before == nil || !before.Mode().IsRegular() || before.Size() < 0 {
 		return nil, errChanged

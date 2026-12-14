@@ -19,7 +19,7 @@ func materializeEscapeOperationPath(pattern string) string {
 	return escapePathParamPattern.ReplaceAllString(pattern, "00000000-0000-0000-0000-000000000001")
 }
 
-// C11 L1: Every /v1 operation in the generated operation catalog refuses
+// Every /v1 operation in the generated operation catalog refuses
 // requests with no bearer token and with a wrong bearer token (401) without
 // handler side effects, while an authenticated request succeeds.
 func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) {

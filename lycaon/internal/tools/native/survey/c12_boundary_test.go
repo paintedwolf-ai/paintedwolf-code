@@ -90,7 +90,7 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 
 	traversal := "../" + filepath.Base(outside) + "/secret.go"
 
-	// 1. resolveDocRef (#781): positive resolves in-root file; negative refuses traversal and symlink escape.
+	// 1. resolveDocRef: positive resolves in-root file; negative refuses traversal and symlink escape.
 	if got, ok := relations.resolveDocRef(t.Context(), ".", "pkg/main.go"); !ok || got != "pkg/main.go" {
 		t.Fatalf("resolveDocRef(pkg/main.go) = (%q, %v), want (pkg/main.go, true)", got, ok)
 	}
@@ -101,7 +101,7 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		t.Fatalf("resolveDocRef admitted symlink escape: %q", got)
 	}
 
-	// 2. seedDocLinkTargets (#782) & resolveDocRefAny (#783): resolves in-root
+	// 2. seedDocLinkTargets & resolveDocRefAny: resolves in-root
 	// target only, never traversal or symlink escape.
 	seeds := relations.seedDocLinkTargets(t.Context(), ".", 10)
 	foundMain := false
@@ -123,7 +123,7 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		t.Fatalf("resolveDocRefAny admitted symlink escape: %q", got)
 	}
 
-	// 3. sampleOutlineIdentifiers (#785): positive extracts symbol from in-root file; negative refuses traversal/symlink.
+	// 3. sampleOutlineIdentifiers: positive extracts symbol from in-root file; negative refuses traversal/symlink.
 	if syms := patterns.sampleOutlineIdentifiers(t.Context(), "pkg/main.go", 8); len(syms) == 0 {
 		t.Fatal("sampleOutlineIdentifiers(pkg/main.go) returned no identifiers")
 	}
@@ -134,7 +134,7 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		t.Fatalf("sampleOutlineIdentifiers admitted symlink escape: %+v", syms)
 	}
 
-	// 4. warmingChild (#787), buildSubtreeForTarget (#788), buildSubtreeFile (#631):
+	// 4. warmingChild, buildSubtreeForTarget, buildSubtreeFile:
 	// positive builds nodes for in-root paths; negative refuses traversal/escape.
 	rootResolved, err := reads.Resolve(t.Context(), ".")
 	testutil.FailErr(t, "resolve root", err)
@@ -160,7 +160,7 @@ func TestSurveyProbeAndBatchBoundary(t *testing.T) {
 	root, outside, boundary, tctx := newSurveyBoundaryFixture(t)
 	traversal := "../" + filepath.Base(outside)
 
-	// 1. scanLiteralMatches (#789) & literalCatalogScan.file (#632):
+	// 1. scanLiteralMatches & literalCatalogScan.file:
 	// positive matches in-root literal; negative refuses traversal and skips symlinks.
 	var matches []grepMatch
 	err := scanLiteralMatches(t.Context(), boundary, nil, tctx, ".", []string{"HelloNeedle", "SecretFunc"}, sandbox.SurveyOptions{}, func(m grepMatch) {
@@ -193,7 +193,7 @@ func TestSurveyProbeAndBatchBoundary(t *testing.T) {
 	}
 	_ = root
 
-	// 2. ProbeGrepBatchRecords / scanSurveyProbeTarget (#790):
+	// 2. ProbeGrepBatchRecords / scanSurveyProbeTarget:
 	// positive matches in-root pattern; negative refuses traversal and symlink escape.
 	batch, _, err := ProbeGrepBatchRecords(t.Context(), boundary, nil, tctx, "pkg/main.go", []SurveyGrepSpec{
 		{Label: "needle", Pattern: "HelloNeedle"},

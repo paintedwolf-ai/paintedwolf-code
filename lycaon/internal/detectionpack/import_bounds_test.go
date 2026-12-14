@@ -28,7 +28,7 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		}
 	}
 
-	t.Run("T4 rejects oversized pack.yaml without partial install", func(t *testing.T) {
+	t.Run("rejects oversized pack.yaml without partial install", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
 		src := filepath.Join(t.TempDir(), "src")
@@ -43,7 +43,7 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		assertNoInstalledPack(t, cfg, "big-manifest")
 	})
 
-	t.Run("T4 rejects oversized fixtures.yaml without partial install", func(t *testing.T) {
+	t.Run("rejects oversized fixtures.yaml without partial install", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
 		src := filepath.Join(t.TempDir(), "src")
@@ -58,7 +58,7 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		assertNoInstalledPack(t, cfg, "big-fixtures")
 	})
 
-	t.Run("T4 rejects oversized total pack on commit without partial install", func(t *testing.T) {
+	t.Run("rejects oversized total pack on commit without partial install", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
 		src := filepath.Join(t.TempDir(), "src")
@@ -88,7 +88,7 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("T4 installs exact validated snapshot even if source mutates before commit", func(t *testing.T) {
+	t.Run("installs exact validated snapshot even if source mutates before commit", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
 		src := filepath.Join(t.TempDir(), "src")
@@ -123,7 +123,7 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("T4 valid pack imports cleanly alongside bounds", func(t *testing.T) {
+	t.Run("valid pack imports cleanly alongside bounds", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
 		src := filepath.Join(t.TempDir(), "src")
@@ -135,7 +135,7 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("T4/#443 rejects relative, non-directory, and symlinked source roots", func(t *testing.T) {
+	t.Run("rejects relative, non-directory, and symlinked source roots", func(t *testing.T) {
 		t.Parallel()
 		cfg := t.TempDir()
 		realSrc := filepath.Join(t.TempDir(), "real-pack")

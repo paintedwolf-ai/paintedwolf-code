@@ -189,7 +189,7 @@ fn wait_for_watcher(cache: &ProjectRootsCache) {
     panic!("SSE watcher did not connect in time");
 }
 
-/// C11 W1: read_path_bytes for /etc/passwd with a forged project ID is refused;
+/// read_path_bytes for /etc/passwd with a forged project ID is refused;
 /// only engine-provided roots apply.
 #[test]
 fn c11_w1_forged_project_id_refuses_outside_read() {
@@ -221,7 +221,7 @@ fn c11_w1_forged_project_id_refuses_outside_read() {
     assert_eq!(engine.fetches(), before);
 }
 
-/// C11 W2: Path inside a real root reached through a symbolic link is refused by the jailed walk.
+/// Path inside a real root reached through a symbolic link is refused by the jailed walk.
 #[test]
 #[cfg(unix)]
 fn c11_w2_symlink_inside_real_root_refused() {
@@ -249,7 +249,7 @@ fn c11_w2_symlink_inside_real_root_refused() {
     assert!(err.message.contains("symbolic"), "got {:?}", err);
 }
 
-/// C11 W3: Ordinary attachment inside a project succeeds without an approval card.
+/// Ordinary attachment inside a project succeeds without an approval card.
 #[test]
 fn c11_w3_ordinary_attachment_inside_project_succeeds() {
     let engine = MockEngine::start("secret-token");

@@ -7,9 +7,8 @@ import (
 )
 
 // TestChangedLinesPreservesLineBounds verifies ChangedLines on empty, identical,
-// and edited resident strings. For #357 (offsets := make([]int, 0, len(lines)+1)),
-// lines comes from strings.SplitAfter on an already-resident Go string, so
-// len(lines) <= len(text)+1 << math.MaxInt on 64-bit targets.
+// and edited resident strings. Because lines comes from strings.SplitAfter on an
+// already-resident Go string, len(lines)+1 stays well below math.MaxInt on 64-bit targets.
 func TestChangedLinesPreservesLineBounds(t *testing.T) {
 	t.Parallel()
 
