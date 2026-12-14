@@ -56,7 +56,7 @@ func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 		nativeBase:        discovery.OllamaNativeBase(baseURL),
 		apiKey:            apiKey,
 		streamClient:      providerhttp.NewStreamingClient(profile.StreamResponseHeaderTimeout),
-		completeClient:    providerhttp.NewStreamingClient(profile.CompleteResponseHeaderTimeout),
+		completeClient:    providerhttp.NewCompleteClient(profile.CompleteResponseHeaderTimeout),
 		Catalog:           modelcall.NewCatalog("ollama", models),
 		profile:           profile,
 		capCache:          make(map[string]int),
