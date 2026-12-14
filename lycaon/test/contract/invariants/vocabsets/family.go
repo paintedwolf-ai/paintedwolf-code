@@ -29,7 +29,7 @@ var Family = invariants.Family{
 				invariants.Dir("lycaon-den/src"),
 				invariants.Dir("scripts"),
 			},
-			Exempt: slices.Concat(vocabCopyExemptions, scannerChoices(), formatterPriorities(), independentConfiguration()),
+			Exempt: slices.Concat(vocabCopyExemptions, scannerChoices(), independentUses(), formatterPriorities(), independentConfiguration()),
 			Check:  literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{
@@ -49,15 +49,21 @@ var Family = invariants.Family{
 // whose members happen to coincide with a declared vocabulary. A stale row
 // fails the contract.
 var vocabCopyExemptions = []invariants.Exemption{
-	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "", "TaskScopeMode", []string{"read", "write"}), Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
-	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "", "evidence-kinds", []string{"read", "write"}), Reason: "ToolPartKind activity verbs do not classify evidence."},
-	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "TaskScopeMode", []string{"read", "write"}), Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "evidence-kinds", []string{"read", "write"}), Reason: "ToolPartKind activity verbs do not classify evidence."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "DEFAULT_TAB", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "lastTabBySurface", "EventTopic", []string{"project", "settings"}), Reason: "Per-surface tab choices are local state indexed by ExtensionsSurface."},
+	{Key: copyIdentity("lycaon-den/src/platform/windows/window-chrome-layout.ts", "WINDOW_CHROME_SIDES", "BrowserButton", []string{"left", "right"}), Reason: "Desktop control placement is independent of mouse input."},
 }
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
 // three-or-more-member literal sets appearing in multiple files. A stale row
 // fails the contract.
 var duplicateSetExemptions = []invariants.Exemption{
+	{Key: duplicateIdentity([]string{"127.0.0.1", "::1", "localhost"}, "lycaon-den/src/settings/mcp/mcp-http-url.ts", "scripts/harness/manual.py"), Reason: "The manual harness accepts one literal IPv4 loopback address. MCP accepts all parsed loopback addresses."},
+	{Key: duplicateIdentity([]string{"ai-pricing-fyi", "litellm", "models-dev"}, "lycaon-den/src/api/mocks/handlers.ts", "lycaon/internal/pricing/source.go"), Reason: "A simulated installation may expose any subset of price sources independently of host factory registration."},
+	{Key: duplicateIdentity([]string{"licenses", "notices", "open source"}, "lycaon-den/src/settings/settings-registry.ts", "lycaon/config/packs/painted-wolf/platform/contributions/commands/help-third-party-software.yaml#/keywords"), Reason: "Settings must stay searchable before the installed command frame is available."},
+	{Key: duplicateIdentity([]string{"video/mp4", "video/quicktime", "video/webm"}, "lycaon-den/src/api/mocks/fixtures.ts", "lycaon/internal/promptattach/format/tables.go"), Reason: "A sample client attachment limit can differ from the server format policy."},
 	{Key: duplicateIdentity([]string{"denied", "runtime", "socket", "workspace"}, "lycaon/internal/pythonruntime/wasi_imports.go", "scripts/portable-python/build-image.py"), Reason: "The builder and runtime independently reject incomplete WASI policy records. They read function membership from one shared declaration."},
 	{Key: duplicateIdentity([]string{"add", "agent", "agent-pending", "current", "del", "match", "symbol", "window"}, "lycaon-den/src/components/source/annotations/overview-ruler-model.ts", "lycaon-den/src/components/source/annotations/overview-ruler.ts"), Reason: "OverviewKind is a closed local type. Priority and geometry are total projections with different outputs."},
 	{Key: duplicateIdentity([]string{"briefing", "chat", "diff", "diffs", "image", "info", "text", "trust", "walk"}, "lycaon-den/src/files/components/files-pane-chrome.ts", "lycaon-den/src/files/documents/project-files-buffer-kind.ts"), Reason: "The pane chrome record covers the FileBufferKind union derived from the adjacent buffer catalog."},

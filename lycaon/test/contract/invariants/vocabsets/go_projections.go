@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -63,6 +64,46 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			shapes[strings.TrimSpace(entry.FamilyParams["shape"])] = true
 		}
 	}
+	language, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		r.Fatalf("load command form catalog: %v", err)
+	}
+	forms := map[string]bool{}
+	for _, item := range language.Tools {
+		if item.Disposition == toolcontract.DispositionToolAndCommandForm {
+			forms[item.Tool] = true
+		}
+	}
+	for _, projection := range []struct{ file, binding, domain, group string }{
+		{"tools/native/command/program_child_output.go", "*programRun.childOutputs", "InvocationOutputStream", "process"},
+		{"workflow/definition/phase_config.go", "SecretScopes", "ManagedSecretScope", ""},
+	} {
+		v, ok := r.Vocabularies().ByName(projection.domain)
+		if !ok {
+			r.Fatalf("missing %s vocabulary", projection.domain)
+		}
+		values := v.Values
+		if projection.group != "" {
+			values = v.Groups[projection.group]
+		}
+		want := slices.Sorted(maps.Keys(values))
+		observed := 0
+		for i := range sets {
+			s := &sets[i]
+			if s.File != "lycaon/internal/"+projection.file || s.Location != projection.binding {
+				continue
+			}
+			observed++
+			if len(want) == 0 || s.Shape != "slice" || !slices.Equal(s.Members, want) {
+				r.Report("%s:%d %s covers %q, want %q", s.File, s.Line, projection.binding, s.Members, want)
+				continue
+			}
+			s.NonSet = "full projection checked against its catalog"
+		}
+		if observed != 1 {
+			r.Report("%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
+		}
+	}
 	errors, ok := r.Vocabularies().ByName("ApiErrorCode")
 	if !ok {
 		r.Fatalf("missing API error vocabulary")
@@ -78,6 +119,7 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 		path, binding, domain, value string
 		keys                         map[string]bool
 	}{
+		{"toolreach/form.go", "=formArgv", "", "function", forms},
 		{"webresearch/registry.go", "=customBuilders", "", "function", custom},
 		{"webresearch/package_registry.go", "=packageRegistryShapes", "", "function", shapes},
 		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", "internal/policycode.Code", errors.Groups["socket_resolution"]},

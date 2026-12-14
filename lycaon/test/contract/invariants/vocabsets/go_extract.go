@@ -62,6 +62,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 // assignments. An unrelated use in the same file must remain visible.
 func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
 	var scope, name string
+	var fields []string
 	for _, node := range parents {
 		switch p := node.(type) {
 		case *ast.FuncDecl:
@@ -70,8 +71,12 @@ func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
 				scope = types.ExprString(p.Recv.List[0].Type) + "." + scope
 			}
 		case *ast.ValueSpec:
-			if len(p.Names) == 1 && len(p.Values) == 1 && p.Values[0] == lit {
+			if len(p.Names) == 1 && len(p.Values) == 1 {
 				name = p.Names[0].Name
+			}
+		case *ast.KeyValueExpr:
+			if name != "" && p.Value != nil {
+				fields = append(fields, types.ExprString(p.Key))
 			}
 		case *ast.AssignStmt:
 			if len(p.Lhs) == 1 && len(p.Rhs) == 1 && p.Rhs[0] == lit {
@@ -82,7 +87,7 @@ func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
 	if name == "" {
 		return scope
 	}
-	return scope + "=" + name
+	return strings.Join(append([]string{scope + "=" + name}, fields...), "/")
 }
 
 func goDomain(info *types.Info, lit *ast.CompositeLit, vocabs *invariants.VocabIndex, module string) string {

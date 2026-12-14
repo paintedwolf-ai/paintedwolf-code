@@ -65,7 +65,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				Line:     int(node.StartPoint().Row) + 1,
 				Lang:     "ts",
 				Shape:    "array",
-				Location: tsArrayBinding(node, lang, src),
+				Location: tsCollectionBinding(node, lang, src),
 				Members:  members,
 			})
 		}
@@ -81,6 +81,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				Line:       int(node.StartPoint().Row) + 1,
 				Lang:       "ts",
 				Shape:      shape,
+				Location:   tsCollectionBinding(node, lang, src),
 				Domain:     domain,
 				Exhaustive: full,
 				Members:    members,
@@ -221,18 +222,45 @@ func unquoteJSString(raw string) (string, bool) {
 	return inner, true
 }
 
-func tsArrayBinding(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
+func tsCollectionBinding(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
 	p := n.Parent()
 	for p != nil && (p.Type(lang) == "as_expression" || p.Type(lang) == "satisfies_expression") {
 		p = p.Parent()
+	}
+	suffix := ""
+	if p != nil && p.Type(lang) == "pair" {
+		key := p.ChildByFieldName("key", lang)
+		if key == nil || key.Type(lang) != "property_identifier" || p.Parent() == nil || p.Parent().Type(lang) != "object" {
+			return ""
+		}
+		suffix = "." + key.Text(src)
+		p = p.Parent().Parent()
 	}
 	if p == nil || p.Type(lang) != "variable_declarator" {
 		return ""
 	}
 	name := p.ChildByFieldName("name", lang)
 	decl := p.Parent()
-	if name == nil || decl == nil || decl.Parent() == nil || decl.Parent().Type(lang) != "program" {
+	if name == nil || decl == nil || decl.Parent() == nil {
 		return ""
 	}
-	return name.Text(src)
+	container := decl.Parent()
+	if container.Type(lang) == "export_statement" {
+		container = container.Parent()
+	}
+	if container != nil && container.Type(lang) == "program" {
+		return name.Text(src) + suffix
+	}
+	for enclosing := container; enclosing != nil; enclosing = enclosing.Parent() {
+		switch enclosing.Type(lang) {
+		case "function_declaration":
+			if fn := enclosing.ChildByFieldName("name", lang); fn != nil {
+				return fn.Text(src) + "/" + name.Text(src) + suffix
+			}
+			return ""
+		case "arrow_function", "function_expression", "method_definition":
+			return ""
+		}
+	}
+	return ""
 }
