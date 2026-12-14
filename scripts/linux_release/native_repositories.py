@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 
+from .native_package_records import SignedPackage
 from .support_matrix import setup_packages
 from .support_matrix import architectures as supported_architectures
 from .signing import CATALOG, digest, sign, verify
@@ -173,9 +174,11 @@ def assemble(family: str, manifest: dict, inputs: Path, destination: Path, chann
         target = destination / "pool" / digest(stage) / source.name
         target.parent.mkdir()
         stage.replace(target)
-        final.append({"architecture": row["architecture"], "native_version": row["native_version"],
-                      "input_sha256": row["sha256"], "sha256": digest(target),
-                      "file": target.relative_to(destination).as_posix()})
+        final.append(SignedPackage(
+            architecture=row["architecture"], native_version=row["native_version"],
+            input_sha256=row["sha256"], sha256=digest(target),
+            file=target.relative_to(destination).as_posix(),
+        ))
     if final:
         (destination / ".signing").rmdir()
     if family == "deb":

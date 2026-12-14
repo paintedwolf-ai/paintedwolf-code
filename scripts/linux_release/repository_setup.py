@@ -10,6 +10,7 @@ import tempfile
 from urllib.parse import urlsplit
 
 from scripts.release_semver import release_channels, linux_package_version, parse
+from .rpm_build import prepare_tree
 from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_objects import encoded, immutable
@@ -83,8 +84,7 @@ def build(manifest, directory, catalog, destination, base_url, private=None, reh
             subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(tree), str(artifact)], check=True)
         else:
             top = work / "rpmbuild"
-            for name in ["BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"]:
-                (top / name).mkdir(parents=True)
+            prepare_tree(top)
             spec = top / "SPECS/setup.spec"
             # A validated semantic version and private temporary paths are the only substitutions.
             spec.write_text(f"""Name: {PACKAGE}

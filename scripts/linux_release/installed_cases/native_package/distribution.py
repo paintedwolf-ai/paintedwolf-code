@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import tempfile
 
+from ...native_package_records import PackageIdentity, package_manifest
+from ...rpm_build import prepare_tree
 from ...native_repositories import assemble as assemble_native
 from ...openpgp import ephemeral, keyring, run as gpg_run, selection
 from ...pacman_publication import configuration as pacman_configuration, publish as publish_pacman
@@ -149,8 +151,7 @@ def _build_fixture(family: str, work: Path, version: str) -> tuple[Path, str, st
     if family == "rpm":
         machine = platform.machine()
         top = work / "rpmbuild"
-        for name in ("BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"):
-            (top / name).mkdir(parents=True)
+        prepare_tree(top)
         spec = top / "SPECS/fixture.spec"
         spec.write_text(
             f"Name: {PACKAGE}\nVersion: {version}\nRelease: 1\nSummary: Disposable repository fixture\n"
@@ -184,8 +185,8 @@ def _build_fixture(family: str, work: Path, version: str) -> tuple[Path, str, st
 def _assemble(family: str, source: Path, arch: str, version: str, native_version: str,
               destination: Path, catalog: Path, channel: str = "preview") -> dict:
     private = catalog.parent / "rehearsal-secret.asc"
-    row = {"file": source.name, "sha256": digest(source), "architecture": arch, "native_version": native_version}
-    manifest = {"format_version": 1, "source_commit": "f" * 40, "version": version, "packages": [row]}
+    row = PackageIdentity(file=source.name, sha256=digest(source), architecture=arch, native_version=native_version)
+    manifest = package_manifest("f" * 40, version, [row])
     if family == "pacman":
         manifest["architecture"] = arch
         return assemble_pacman(manifest, source.parent, destination, channel, catalog, private, True, PACKAGE)

@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 
+from .native_package_records import PackageIdentity
 from .support_matrix import machines
 from .openpgp import keyring, run, selection
 from .signing import CATALOG, digest, sign, verify
@@ -108,7 +109,8 @@ def assemble(manifest: dict, inputs: Path, destination: Path, channel: str,
     return {"format_version": 1, "family": "pacman", "source_commit": source,
             "signing_generation": signer["generation"], "key_fingerprint": signer["fingerprint"],
             "inventory_sha256": hashlib.sha256(json.dumps(objects, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-            "packages": [{"file": path.name, "sha256": digest(path), "native_version": package_info(path)["pkgver"], "architecture": architecture}
+            "packages": [PackageIdentity(file=path.name, sha256=digest(path),
+                                         native_version=package_info(path)["pkgver"], architecture=architecture)
                          for path in packages], "version": version,
             "architecture": architecture, "channel": channel, "repository": repository,
             "rehearsal": rehearsal, "objects": objects,

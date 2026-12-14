@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import uuid
 
+from .native_package_records import PackageIdentity, package_manifest
+from .rpm_build import prepare_tree
 from .native_repositories import assemble
 from .candidate_inventory import retain as retain_candidates
 from .openpgp import ephemeral
@@ -45,8 +47,7 @@ def fixtures(work: Path, version: str) -> dict:
     deb = work / f"{PACKAGE}_{version}-1_{native}.deb"
     subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(debroot), str(deb)], check=True)
     top = work / "rpmbuild"
-    for name in ["BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"]:
-        (top / name).mkdir(parents=True)
+    prepare_tree(top)
     spec = top / "SPECS/fixture.spec"
     spec.write_text(f"""Name: {PACKAGE}
 Version: {version}
@@ -104,9 +105,9 @@ def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin:
         packages = fixtures(fixture_work, version)
         for family in ["deb", "rpm"]:
             source = packages[family]
-            row = {"file": source.name, "sha256": digest(source), "architecture": packages["architecture"],
-                   "native_version": version + "-1"}
-            manifest = {"format_version": 1, "source_commit": "f" * 40, "version": version, "packages": [row]}
+            row = PackageIdentity(file=source.name, sha256=digest(source),
+                                  architecture=packages["architecture"], native_version=version + "-1")
+            manifest = package_manifest("f" * 40, version, [row])
             destination = work / (family + "-" + version)
             receipt = assemble(family, manifest, source.parent, destination, "preview", catalog, private, True, PACKAGE)
             admit(receipt, destination, catalog, True)
@@ -202,8 +203,9 @@ def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin:
     packages = fixtures(third, "0.0.3")
     for family in ["deb", "rpm"]:
         source = packages[family]
-        manifest = {"format_version": 1, "source_commit": "f" * 40, "version": "0.0.3", "packages": [{
-            "file": source.name, "sha256": digest(source), "architecture": packages["architecture"], "native_version": "0.0.3-1"}]}
+        row = PackageIdentity(file=source.name, sha256=digest(source),
+                              architecture=packages["architecture"], native_version="0.0.3-1")
+        manifest = package_manifest("f" * 40, "0.0.3", [row])
         setup_previous = work / (family + "-setup-before-rotation")
         setup_manifest = assemble(family, manifest, source.parent, setup_previous, "preview", catalog, private, True, PACKAGE)
         destination = work / (family + "-rotated")

@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import xml.etree.ElementTree as ET
 
+from .native_package_records import SignedPackage
 from .support_matrix import architectures, setup_packages
 from .signing import verify
 from .openpgp import selection
@@ -130,8 +131,8 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if len(names) != len(set(names)):
         raise ValueError("repository inventory repeats an object")
     packages = receipt.get("packages")
-    if (not isinstance(packages, list) or any(not isinstance(row, dict) or set(row) != {
-            'file', 'sha256', 'architecture', 'native_version', 'input_sha256'} for row in packages)
+    if (not isinstance(packages, list) or any(
+            not isinstance(row, dict) or set(row) != SignedPackage.__required_keys__ for row in packages)
             or len({row['file'] for row in packages}) != len(packages) or {row["file"] for row in packages} != {
             name for name in names if name.endswith("." + receipt["family"])}):
         raise ValueError("repository final package inventory is incomplete")

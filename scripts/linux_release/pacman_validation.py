@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 import tarfile
 
+from .native_package_records import PackageIdentity
 from .support_matrix import machines
 from .pacman_repository import NAME, package_info
 from .signing import digest, verify
@@ -65,8 +66,8 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if not rows or len(set(names)) != len(names):
         raise ValueError("pacman generation inventory repeats or omits selected objects")
     packages = receipt.get("packages")
-    if (not isinstance(packages, list) or any(not isinstance(row, dict) or set(row) != {
-            'file', 'sha256', 'architecture', 'native_version'} for row in packages)
+    if (not isinstance(packages, list) or any(
+            not isinstance(row, dict) or set(row) != PackageIdentity.__required_keys__ for row in packages)
             or len({row['file'] for row in packages}) != len(packages) or {row["file"] for row in packages} != {
             name for name in names if name.endswith(".pkg.tar.zst")}):
         raise ValueError("pacman final package inventory is incomplete")
