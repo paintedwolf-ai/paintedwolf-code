@@ -24,11 +24,6 @@ func isCoverageFailure(err error) bool {
 	return errors.Is(err, errCredentialCoverageLost) || errors.Is(err, errCredentialCoverageUnavailable)
 }
 
-func startingHealthy(cov repochange.CredentialWatchCoverage) bool {
-	return cov.Starting && cov.Watching && cov.Registered && !cov.Faulted && !cov.Overflowed &&
-		!cov.RegistrationFailed && cov.Truncated == 0 && !cov.WatchLimit
-}
-
 func coverageRestored(failed, current repochange.CredentialWatchCoverage) bool {
 	if current.Faulted || current.Overflowed || !current.Watching || !current.Registered {
 		return false
@@ -61,19 +56,19 @@ func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.Cre
 }
 
 // coverageInvalid reports whether root's watcher coverage requires a full
-// repair pass. Only Complete coverage, a healthy starting stream on the same
-// incarnation, or explicit StableIncomplete capacity exhaustion may reuse a
-// prior validation. Unwatched roots, registration failures, faults, overflows,
-// incarnation changes, and newly detected shortfalls invalidate immediately
-// and never inherit the 15-minute exception.
+// repair pass. Only Complete coverage or explicit StableIncomplete capacity
+// exhaustion may reuse a prior validation. Starting, unwatched, or faulted
+// bindings, registration failures, overflows, incarnation changes, and newly
+// detected shortfalls invalidate immediately and never inherit the 15-minute
+// exception.
 func (r *credentialRoot) coverageInvalid(cov repochange.CredentialWatchCoverage, now time.Time) bool {
-	if cov.Faulted || cov.Overflowed {
+	if cov.Faulted || cov.Overflowed || cov.Starting {
 		return true
 	}
 	if cov.Complete {
 		return r.incarnation != 0 && cov.Incarnation != 0 && (cov.Incarnation != r.incarnation || cov.LossEpoch != r.lossEpoch)
 	}
-	if !cov.StableIncomplete && !startingHealthy(cov) {
+	if !cov.StableIncomplete {
 		return true
 	}
 	if r.incarnation != 0 && cov.Incarnation != r.incarnation {

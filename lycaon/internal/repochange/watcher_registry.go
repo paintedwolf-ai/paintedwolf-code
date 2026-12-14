@@ -36,6 +36,7 @@ type watcherRegistry struct {
 	// budget is process-wide: one descriptor pool for every worktree watcher.
 	budget         *descriptors.WatchRegistrations
 	credConsumers  map[string]int
+	credRegGen     map[string]uint64
 	incarnationSeq uint64
 	closed         bool
 	work           workscope.Group
@@ -49,6 +50,7 @@ func newWatcherRegistry() *watcherRegistry {
 		byDir:         map[string]*worktreeWatcher{},
 		replacing:     map[string]*replacementFence{},
 		credConsumers: map[string]int{},
+		credRegGen:    map[string]uint64{},
 		maxDirs:       descriptors.MaxWatchDirectories,
 		budget:        descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
 		debounce:      newDebouncer(DefaultDebounce),
@@ -235,12 +237,13 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		}
 		return
 	}
-	w.starting = true
+	w.startup.begin()
 	w.refs.work = &r.work
 	r.incarnationSeq++
 	w.incarnation = r.incarnationSeq
 	if r.credConsumers[key] > 0 {
 		w.cred.registered = true
+		w.cred.appliedGen = r.credRegGen[key]
 		if _, ok := w.watched[key]; ok {
 			if w.watchOwners == nil {
 				w.watchOwners = map[string]watchConsumers{}
@@ -281,8 +284,11 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 			return
 		}
 		w.mu.Lock()
-		w.starting = false
+		ready := w.startup.finish()
 		w.mu.Unlock()
+		if ready != nil {
+			close(ready)
+		}
 		w.loop(loopCtx)
 	}()
 }

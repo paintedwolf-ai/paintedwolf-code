@@ -150,6 +150,15 @@ func (c *credentialFiles) closeCredentialIndex(ctx context.Context) error {
 	return err
 }
 
+// RetryCoverage explicitly clears preserved coverage failures for projectID so
+// a deliberate user retry can attempt a fresh full pass on the same binding.
+func (c *credentialFiles) RetryCoverage(projectID string) {
+	if !c.indexing() || projectID == "" {
+		return
+	}
+	c.index.RetryCoverage(projectID)
+}
+
 // Start begins indexing the project's roots without waiting for them.
 func (c *credentialFiles) Start(projectID string) {
 	if !c.indexing() || projectID == "" {
@@ -524,6 +533,17 @@ func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 		var endCov repochange.CredentialWatchCoverage
 		if err == nil && step.full {
 			endCov = i.sampleCoverage(root.path)
+			for endCov.Starting && endCov.Ready != nil && !endCov.Faulted && !endCov.Overflowed {
+				select {
+				case <-endCov.Ready:
+					endCov = i.sampleCoverage(root.path)
+				case <-ctx.Done():
+					err = ctx.Err()
+				}
+				if err != nil {
+					break
+				}
+			}
 		}
 		i.mu.Lock()
 		i.settle(root, step, endCov, err)
@@ -650,7 +670,7 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 		root.err, root.ready = err, false
 	} else if step.full {
 		lossDuring := scanLossOccurred(step, endCov)
-		unavailable := !endCov.Complete && !endCov.StableIncomplete && !startingHealthy(endCov)
+		unavailable := !endCov.Complete && !endCov.StableIncomplete
 		if lossDuring || unavailable {
 			root.invalidatedRepairs++
 			root.ready = false
