@@ -65,14 +65,20 @@ func TestDraftStepVisibilityRewritesOnlyProvenReleasedToolSteps(t *testing.T) {
 			INSERT INTO session_entries(id, session_id, ord, resource_kind, resource_id, created_at)
 			VALUES (?, ?, ?, 'utterance', ?, '2026-01-01T00:00:00Z')`, id, sessionID, ord, id)
 		testutil.FailErr(t, "insert slot "+id, err)
-		var cr any
+		var callsVal, toolResultVal, cr any
+		if calls != "" {
+			callsVal = calls
+		}
+		if toolResult != "" {
+			toolResultVal = toolResult
+		}
 		if completionReport != "" {
 			cr = completionReport
 		}
 		_, err = tx.ExecContext(t.Context(), `
 			INSERT INTO messages(id, entry_id, session_id, ord, role, content, origin, authority, trust_tier, kind, visibility, draft_version_count, draft_status, tool_calls_json, tool_result_json, completion_report_json, ts)
 			VALUES (?, ?, ?, ?, ?, ?, ?, 'none', 'trusted', ?, ?, ?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')`,
-			id, id, sessionID, ord, role, id, origin, kind, visibility, dvc, draftStatus, calls, toolResult, cr)
+			id, id, sessionID, ord, role, id, origin, kind, visibility, dvc, draftStatus, callsVal, toolResultVal, cr)
 		testutil.FailErr(t, "insert message "+id, err)
 		return draftSearchHits(t, tx, id)
 	}
