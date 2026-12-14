@@ -1964,7 +1964,9 @@
       "generator": "./cmd/codegen-credential-names",
       "inputs": [
         "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
-        "lycaon/internal/credentialname/*"
+        "lycaon/internal/credentialname/*",
+        "lycaon/internal/secretmatch/variable.go",
+        "lycaon-den/src/api/secret-variable-names.generated.ts"
       ]
     },
     "codegen:detection-packs:check": {
