@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -83,21 +84,30 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		}
 		files.startCredentialIndex()
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-		testutil.FailErr(t, "cold admit", awaitCredentials(t.Context(), files))
-		files.index.mu.Lock()
-		r := files.index.roots[credentialRootKey("proj-1", "r1")]
-		files.index.mu.Unlock()
+		// Admit without binding a competing real OS filesystem watcher so exact
+		// synthetic visit/open counts are deterministic across platforms.
+		rows, err := files.queries.ListProjectRoots(t.Context(), "proj-1")
+		testutil.FailErr(t, "list fixture roots", err)
+		r := files.index.reconcileRootsWithRegistrations(t.Context(), "proj-1", rows, nil)[0]
+		_, err = files.index.await(t.Context(), r, nil, time.Time{}, nil)
+		testutil.FailErr(t, "cold admit", err)
 		return files, rootDir, r, inc
 	}
 
+	awaitReplay := func(t *testing.T, label string, files *credentialFiles, r *credentialRoot) {
+		t.Helper()
+		_, err := files.index.await(t.Context(), r, nil, time.Time{}, nil)
+		testutil.FailErr(t, label, err)
+	}
+
 	t.Run("quiet", func(t *testing.T) {
-		files, _, _, _ := setup(t)
+		files, _, r, _ := setup(t)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("quiet counters = %+v, want baseline=1 repair=0 scope=0 dirs=8 opens=3", got)
 		}
 		// Warm re-await adds zero walks or opens.
-		testutil.FailErr(t, "warm await", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "warm await", files, r)
 		got2 := rootCounters(files, "proj-1", "r1")
 		if got2 != got {
 			t.Fatalf("warm await changed counters: before=%+v after=%+v", got, got2)
@@ -105,7 +115,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("irrelevant-leaf-content", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
+		files, rootDir, r, _ := setup(t)
 		testutil.FailErr(t, "edit status.md", os.WriteFile(filepath.Join(rootDir, "status.md"), []byte("updated\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir: rootDir,
@@ -113,7 +123,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Source:     repochange.SourceWatcher,
 			Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 		})
-		testutil.FailErr(t, "await irrelevant leaf", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await irrelevant leaf", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("leaf counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
@@ -121,7 +131,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("one-subtree-rotation", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
+		files, rootDir, r, _ := setup(t)
 		envPath := filepath.Join(rootDir, "worktrees", "a", "deep", ".env")
 		testutil.FailErr(t, "rotate a/.env", os.WriteFile(envPath, []byte("TOKEN=checkout-a-rotated-2222\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
@@ -130,7 +140,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Source:     repochange.SourceWatcher,
 			Changes:    []repochange.WorktreeChange{{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural}},
 		})
-		testutil.FailErr(t, "await subtree rotation", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await subtree rotation", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 10 || got.TotalCandidateOpens != 4 {
 			t.Fatalf("one-subtree counters = %+v, want baseline=1 repair=0 scope=1 dirs=10 opens=4", got)
@@ -163,7 +173,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Opening:       repochange.OpeningProvenance{Incarnation: inc, Epoch: valEpoch},
 			OpenedEpoch:   valEpoch.Value,
 		})
-		testutil.FailErr(t, "await covered opening", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await covered opening", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("covered opening counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
@@ -171,7 +181,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("gap-triggers-repair", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
+		files, rootDir, r, _ := setup(t)
 		// Create an unexplained epoch gap before delivering an event.
 		repochange.Advance(rootDir)
 		ep := repochange.Advance(rootDir)
@@ -183,7 +193,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			EpochBootID:   ep.BootID,
 			WorktreeEpoch: ep.Value,
 		})
-		testutil.FailErr(t, "await gap repair", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await gap repair", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
 			t.Fatalf("gap counters = %+v, want baseline=1 repair=1 dirs=16", got)
@@ -219,7 +229,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		files.index.schedule(t.Context(), r)
 		files.index.mu.Unlock()
 
-		testutil.FailErr(t, "await deduped burst", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await deduped burst", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 15 {
 			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=15 (8+7)", got)
@@ -232,7 +242,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Source:     repochange.SourceWatcher,
 			Changes:    []repochange.WorktreeChange{{Path: "worktrees/b/deep/.env", Kind: repochange.WorktreeChangeContent}},
 		})
-		testutil.FailErr(t, "await post-cut edit", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await post-cut edit", files, r)
 		found := false
 		for _, v := range files.harvest.FileValues("proj-1") {
 			if v.Secret() == "post-cut-3333" && !v.Retired {
@@ -272,7 +282,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		files.index.schedule(t.Context(), r)
 		files.index.mu.Unlock()
 
-		testutil.FailErr(t, "await folded resync burst", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await folded resync burst", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
 			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
@@ -1187,31 +1197,48 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 
 	// Hold an active scan on worktrees/c so overlapping scopes published via
 	// normal repochange.Notify accumulate into one pending batch.
-	atInitialHold, releaseInitialHold := make(chan struct{}), make(chan struct{})
-	var holdInitialOnce sync.Once
-	atFrozenBatch, releaseFrozenBatch := make(chan struct{}), make(chan struct{})
-	var holdFrozenOnce sync.Once
+	atInitialHold, releaseInitialHoldCh := make(chan struct{}), make(chan struct{})
+	releaseInitialHold := sync.OnceFunc(func() { close(releaseInitialHoldCh) })
+	t.Cleanup(releaseInitialHold)
+
+	atFrozenBatch, releaseFrozenBatchCh := make(chan struct{}), make(chan struct{})
+	releaseFrozenBatch := sync.OnceFunc(func() { close(releaseFrozenBatchCh) })
+	t.Cleanup(releaseFrozenBatch)
+
+	var holdInitialOnce, holdFrozenOnce sync.Once
 	var worktreesScans atomic.Int32
+	var rotatedRelMu sync.Mutex
+	var rotatedRel string
+	var postCutScans atomic.Int32
 
 	files.index.onScan = func(_, rel string) {
 		if rel == "worktrees/c" {
 			holdInitialOnce.Do(func() {
 				close(atInitialHold)
-				<-releaseInitialHold
+				<-releaseInitialHoldCh
 			})
 		}
 		if rel == "worktrees" {
 			worktreesScans.Add(1)
 		}
+		rotatedRelMu.Lock()
+		target := rotatedRel
+		rotatedRelMu.Unlock()
+		if target != "" && rel == target {
+			postCutScans.Add(1)
+		}
 	}
 	files.index.onAnchoredHook = func(stage, rel string) {
-		// Once the frozen "worktrees" batch has read worktrees/a/deep/.env,
-		// hold inside before_list of worktrees/c while we publish a post-cut
-		// rotation on worktrees/a/deep/.env via normal repochange.Notify.
-		if stage == "before_list" && rel == "worktrees/c" && worktreesScans.Load() > 0 {
+		// Select whichever candidate actually completed observation first in
+		// filesystem order during the frozen "worktrees" batch, and hold
+		// BEFORE that batch settles so the rotation is published mid-batch.
+		if stage == "after_observe" && worktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
 			holdFrozenOnce.Do(func() {
+				rotatedRelMu.Lock()
+				rotatedRel = rel
+				rotatedRelMu.Unlock()
 				close(atFrozenBatch)
-				<-releaseFrozenBatch
+				<-releaseFrozenBatchCh
 			})
 		}
 	}
@@ -1239,37 +1266,48 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 			Changes:    []repochange.WorktreeChange{ch},
 		})
 	}
-	close(releaseInitialHold)
+	releaseInitialHold()
 
-	// Wait until the frozen "worktrees" batch is actively executing, then
-	// rotate worktrees/a/deep/.env and publish via normal repochange.Notify
-	// BEFORE the frozen batch finishes.
-	testutil.AwaitClosed(t, "frozen worktrees batch active", atFrozenBatch)
-	testutil.FailErr(t, "rotate worktrees/a/.env mid-batch", os.WriteFile(
-		filepath.Join(rootDir, "worktrees", "a", "deep", ".env"),
+	// Wait until an actual candidate observation completes inside the frozen
+	// "worktrees" batch, then rotate THAT candidate and publish via normal
+	// repochange.Notify BEFORE the frozen batch settles.
+	testutil.AwaitClosed(t, "frozen worktrees batch observed candidate", atFrozenBatch)
+	rotatedRelMu.Lock()
+	chosenRel := rotatedRel
+	rotatedRelMu.Unlock()
+	if chosenRel == "" {
+		t.Fatal("no observed candidate recorded during frozen worktrees batch")
+	}
+	checkoutName := strings.Split(chosenRel, "/")[1]
+	testutil.FailErr(t, "rotate observed candidate mid-batch", os.WriteFile(
+		filepath.Join(rootDir, filepath.FromSlash(chosenRel)),
 		[]byte("TOKEN=mid-batch-rotated-7777\n"), 0o600,
 	))
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: rootDir,
 		Kind:       repochange.WorktreeChanged,
 		Source:     repochange.SourceWatcher,
-		Changes:    []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
+		Changes:    []repochange.WorktreeChange{{Path: chosenRel, Kind: repochange.WorktreeChangeContent}},
 	})
-	close(releaseFrozenBatch)
+	releaseFrozenBatch()
 
-	// Admission must wait for the post-cut rotation reconciliation and retain
-	// both the retired initial value and the active rotated value.
+	// Admission must wait for a distinct subsequent reconciliation of chosenRel
+	// and retain both its retired initial value and its active rotated value.
 	testutil.FailErr(t, "await post-cut rotation", awaitCredentials(t.Context(), files))
 	if got := worktreesScans.Load(); got != 1 {
 		t.Fatalf("overlapping burst scanned worktrees %d times, want 1", got)
+	}
+	if got := postCutScans.Load(); got != 1 {
+		t.Fatalf("post-cut rotation scans of %q = %d, want 1 distinct subsequent reconciliation", chosenRel, got)
 	}
 	counters := rootCounters(files, "proj-1", "r1")
 	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 {
 		t.Fatalf("overlapping burst triggered unexpected full rebuild: %+v", counters)
 	}
+	wantRetired := "checkout-" + checkoutName + "-initial-1111"
 	var sawRetired, sawRotated bool
 	for _, v := range files.harvest.FileValues("proj-1") {
-		if v.Secret() == "checkout-a-initial-1111" && v.Retired {
+		if v.Secret() == wantRetired && v.Retired {
 			sawRetired = true
 		}
 		if v.Secret() == "mid-batch-rotated-7777" && !v.Retired {
@@ -1277,155 +1315,285 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 		}
 	}
 	if !sawRetired || !sawRotated {
-		t.Fatalf("post-cut rotation missing retired/active bindings: %+v", files.harvest.FileValues("proj-1"))
+		t.Fatalf("post-cut rotation missing retired(%q)/active bindings: %+v", wantRetired, files.harvest.FileValues("proj-1"))
 	}
 }
 
-func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	rootDir := attachCredentialRoot(t, files)
-	buildEightDirNestedCheckoutFixture(t, rootDir)
-	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
-	}
-	files.startCredentialIndex()
-	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-	})
+type awaitingSignalCredentialFiles struct {
+	*credentialFiles
+	onAwait func()
+}
 
-	// Synchronized continuous unrelated writer at 80ms cadence + deterministic
-	// unrelated sibling structural create/rename/delete, kept running through
-	// BOTH coordinator and command dispatches (never stopped before dispatch).
-	stopWriter := make(chan struct{})
-	writerReady := make(chan struct{})
-	writerDone := make(chan struct{})
-	var contentEvents atomic.Int64
-	var structuralEvents atomic.Int64
-	var readyOnce sync.Once
-	go func() {
-		defer close(writerDone)
-		ticker := time.NewTicker(80 * time.Millisecond)
-		defer ticker.Stop()
-		step := 0
-		emit := func() {
-			repochange.Notify(context.Background(), repochange.Event{
+func (a *awaitingSignalCredentialFiles) Await(ctx context.Context, wait tools.CredentialWait) error {
+	if a.onAwait != nil {
+		a.onAwait()
+	}
+	return a.credentialFiles.Await(ctx, wait)
+}
+
+func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
+	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
+		t.Run(mode, func(t *testing.T) {
+			repochangetest.Acquire(t)
+			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+			f := programtest.New(t, programtest.Options{})
+			rootDir := f.Dir
+			buildEightDirNestedCheckoutFixture(t, rootDir)
+
+			files := credentialFilesFixture(t)
+			testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+				ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+			}))
+			files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+				return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
+			}
+			files.startCredentialIndex()
+			t.Cleanup(func() {
+				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+			})
+
+			cmdEnteredAwait := make(chan struct{})
+			var cmdAwaitOnce sync.Once
+			cmdFiles := &awaitingSignalCredentialFiles{
+				credentialFiles: files,
+				onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
+			}
+			prevConfigure := f.Configure
+			f.Configure = func(tc *tools.ToolContext) {
+				if prevConfigure != nil {
+					prevConfigure(tc)
+				}
+				tc.Identity.ProjectID = "proj-1"
+				tc.Effects.CredentialFiles = cmdFiles
+			}
+
+			// Synchronized writer goroutine — ONLY the writer increments counters
+			// and every filesystem write/rename/remove error is checked.
+			stopWriter := make(chan struct{})
+			stopOnce := sync.OnceFunc(func() { close(stopWriter) })
+			writerReady := make(chan struct{})
+			writerDone := make(chan struct{})
+			pulse := make(chan chan struct{}, 8)
+			var contentEvents, structuralEvents atomic.Int64
+			var writerErrMu sync.Mutex
+			var writerErr error
+			setWriterErr := func(err error) {
+				if err == nil {
+					return
+				}
+				writerErrMu.Lock()
+				if writerErr == nil {
+					writerErr = err
+				}
+				writerErrMu.Unlock()
+			}
+			sendPulse := func(label string) {
+				ack := make(chan struct{})
+				select {
+				case pulse <- ack:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out sending writer pulse", label)
+				}
+				select {
+				case <-ack:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out waiting for writer pulse completion", label)
+				}
+			}
+			var readyOnce sync.Once
+			go func() {
+				defer close(writerDone)
+				step := 0
+				emit := func() {
+					repochange.Notify(context.Background(), repochange.Event{
+						ProjectDir: rootDir,
+						Kind:       repochange.WorktreeChanged,
+						Source:     repochange.SourceWatcher,
+						Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+					})
+					contentEvents.Add(1)
+					step++
+					a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
+					b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
+					if err := os.WriteFile(a, []byte("churn"), 0o600); err != nil {
+						setWriterErr(err)
+					} else if err := os.Rename(a, b); err != nil {
+						setWriterErr(err)
+					} else if err := os.Remove(b); err != nil {
+						setWriterErr(err)
+					} else {
+						repochange.Notify(context.Background(), repochange.Event{
+							ProjectDir: rootDir,
+							Kind:       repochange.WorktreeChanged,
+							Source:     repochange.SourceWatcher,
+							Changes: []repochange.WorktreeChange{
+								{Path: filepath.Base(a), Kind: repochange.WorktreeChangeStructural},
+								{Path: filepath.Base(b), Kind: repochange.WorktreeChangeStructural},
+							},
+						})
+						structuralEvents.Add(1)
+					}
+					readyOnce.Do(func() { close(writerReady) })
+				}
+				if mode == "80ms-cadence" {
+					ticker := time.NewTicker(80 * time.Millisecond)
+					defer ticker.Stop()
+					emit()
+					for {
+						select {
+						case <-stopWriter:
+							return
+						case <-ticker.C:
+							emit()
+						}
+					}
+				}
+				// Deterministic mode: emit immediately, then on each pulse until stopped.
+				emit()
+				for {
+					select {
+					case <-stopWriter:
+						return
+					case ack := <-pulse:
+						emit()
+						close(ack)
+					}
+				}
+			}()
+			t.Cleanup(func() {
+				stopOnce()
+				select {
+				case <-writerDone:
+				case <-time.After(5 * time.Second):
+					t.Error("unrelated writer did not stop within cleanup bound")
+				}
+			})
+			testutil.AwaitClosed(t, "writer started", writerReady)
+
+			// 1. Focused control for screened provider admission through llm.Registry +
+			// ModelSecretScreen + recording provider, synchronized on the admission barrier.
+			var withhold atomic.Bool
+			admitted := make(chan struct{})
+			provider, sent := replayProvider(t, files, admitted, &withhold)
+			atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
+			releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
+			t.Cleanup(releaseBaseline)
+
+			atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
+			releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
+			t.Cleanup(releaseCmdHold)
+			var cmdHoldArmed atomic.Bool
+			var holdBaselineOnce, holdCmdOnce sync.Once
+			files.index.onScan = func(_, rel string) {
+				if rel == "." {
+					holdBaselineOnce.Do(func() {
+						close(atBaseline)
+						<-releaseBaselineCh
+					})
+				}
+				if cmdHoldArmed.Load() && rel == "worktrees/b" {
+					holdCmdOnce.Do(func() {
+						close(atCmdHold)
+						<-releaseCmdHoldCh
+					})
+				}
+			}
+
+			req := modelcall.CompletionRequest{
+				Model: "replay-model",
+				Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "coord-a4", RootSessionID: "coord-a4", CallID: "call-a4"},
+				Messages: []api.Message{{
+					Role:    api.MessageRoleUser,
+					Content: "Status check with synthetic secret checkout-a-initial-1111 in prompt.",
+				}},
+			}
+			coordDone := make(chan error, 1)
+			go func() {
+				_, err := provider.Complete(t.Context(), req)
+				coordDone <- err
+			}()
+			testutil.AwaitClosed(t, "provider entered credential admission", admitted)
+			testutil.AwaitClosed(t, "baseline scan active during provider admission", atBaseline)
+			beforeCoordContent := contentEvents.Load()
+			beforeCoordStruct := structuralEvents.Load()
+			if mode == "deterministic-writer" {
+				sendPulse("provider admission overlap")
+			} else {
+				testutil.WaitFor(t, "80ms writer published during provider admission", func() bool {
+					return contentEvents.Load() > beforeCoordContent && structuralEvents.Load() > beforeCoordStruct
+				})
+			}
+			releaseBaseline()
+			testutil.FailErr(t, "screened provider dispatch under active churn", testutil.Receive(t, "provider completion", coordDone))
+			sentReq := testutil.Receive(t, "recorded provider request", sent)
+			if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
+				t.Fatalf("provider request screening failed: %+v", sentReq.Messages)
+			}
+
+			// 2. Real programtest command held inside CredentialFiles.Await while a
+			// writer publication completes INSIDE the command's admission window.
+			cmdHoldArmed.Store(true)
+			repochange.Notify(t.Context(), repochange.Event{
 				ProjectDir: rootDir,
 				Kind:       repochange.WorktreeChanged,
 				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+				Changes:    []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
 			})
-			contentEvents.Add(1)
-			step++
-			if step%2 == 0 {
-				a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
-				b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
-				_ = os.WriteFile(a, []byte("churn"), 0o600)
-				_ = os.Rename(a, b)
-				_ = os.Remove(b)
-				repochange.Notify(context.Background(), repochange.Event{
-					ProjectDir: rootDir,
-					Kind:       repochange.WorktreeChanged,
-					Source:     repochange.SourceWatcher,
-					Changes: []repochange.WorktreeChange{
-						{Path: filepath.Base(a), Kind: repochange.WorktreeChangeStructural},
-						{Path: filepath.Base(b), Kind: repochange.WorktreeChangeStructural},
-					},
-				})
-				structuralEvents.Add(1)
+			testutil.AwaitClosed(t, "pending reconciliation active for command admission", atCmdHold)
+
+			type cmdResult struct {
+				out string
+				err error
 			}
-			readyOnce.Do(func() { close(writerReady) })
-		}
-		emit()
-		for {
+			cmdDone := make(chan cmdResult, 1)
+			go func() {
+				out, err := f.Call(t, t.Context(), `printf "command-probe-ok\n"`)
+				cmdDone <- cmdResult{out: out, err: err}
+			}()
 			select {
-			case <-stopWriter:
-				return
-			case <-ticker.C:
-				emit()
+			case <-cmdEnteredAwait:
+			case <-time.After(5 * time.Second):
+				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
 			}
-		}
-	}()
-	t.Cleanup(func() {
-		select {
-		case <-stopWriter:
-		default:
-			close(stopWriter)
-		}
-		<-writerDone
-	})
-	testutil.AwaitClosed(t, "unrelated writer active before dispatch", writerReady)
+			beforeCmdContent := contentEvents.Load()
+			beforeCmdStruct := structuralEvents.Load()
+			if mode == "deterministic-writer" {
+				sendPulse("command admission overlap")
+			} else {
+				testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
+					return contentEvents.Load() > beforeCmdContent && structuralEvents.Load() > beforeCmdStruct
+				})
+			}
+			releaseCmdHold()
+			select {
+			case res := <-cmdDone:
+				testutil.FailErr(t, "real command dispatch under active churn", res.err)
+				if !strings.Contains(res.out, "command-probe-ok") {
+					t.Fatalf("command output = %q, want command-probe-ok", res.out)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("real command did not complete within timeout after releasing admission hold")
+			}
 
-	// 1. Real screened coordinator dispatch through llm.Registry + ModelSecretScreen
-	// + recording provider while writer is continuously active.
-	var withhold atomic.Bool
-	admitted := make(chan struct{})
-	provider, sent := replayProvider(t, files, admitted, &withhold)
-	beforeCoord := contentEvents.Load()
-	req := modelcall.CompletionRequest{
-		Model: "replay-model",
-		Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "coord-a4", RootSessionID: "coord-a4", CallID: "call-a4"},
-		Messages: []api.Message{{
-			Role:    api.MessageRoleUser,
-			Content: "Status check with synthetic secret checkout-a-initial-1111 in prompt.",
-		}},
-	}
-	// Trigger an overlapping content publication while coordinator admission is running.
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: rootDir,
-		Kind:       repochange.WorktreeChanged,
-		Source:     repochange.SourceWatcher,
-		Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-	})
-	contentEvents.Add(1)
+			// Only stop writer AFTER both dispatches finished.
+			stopOnce()
+			select {
+			case <-writerDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("unrelated writer did not shut down within timeout")
+			}
+			writerErrMu.Lock()
+			wErr := writerErr
+			writerErrMu.Unlock()
+			testutil.FailErr(t, "unrelated writer filesystem operations", wErr)
 
-	_, err := provider.Complete(t.Context(), req)
-	testutil.FailErr(t, "coordinator dispatch under active churn", err)
-	sentReq := testutil.Receive(t, "recorded coordinator request", sent)
-	if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
-		t.Fatalf("coordinator request screening failed: %+v", sentReq.Messages)
-	}
-	if contentEvents.Load() <= beforeCoord {
-		t.Fatal("expected overlapping publications during coordinator dispatch")
-	}
-
-	// 2. Real tool/command admission through toolexecution.Executor while writer
-	// is STILL continuously active (no stop-before-dispatch, no quiet wait).
-	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register wait tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return "command-dispatched", nil
-	}))
-	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	beforeCmd := contentEvents.Load()
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: rootDir,
-		Kind:       repochange.WorktreeChanged,
-		Source:     repochange.SourceWatcher,
-		Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-	})
-	contentEvents.Add(1)
-	out, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "coord-a4", ToolCallID: "tc-a4", Agent: "implement"},
-		Effects:  tools.InvocationEffects{CredentialFiles: files},
-	})
-	testutil.FailErr(t, "command admission under active churn", err)
-	if out != "command-dispatched" {
-		t.Fatalf("tool output = %q, want command-dispatched", out)
-	}
-	if contentEvents.Load() <= beforeCmd {
-		t.Fatal("expected overlapping publications during command dispatch")
-	}
-
-	// Wait for at least one 80ms structural churn cycle before stopping the writer.
-	testutil.WaitFor(t, "structural churn emitted", func() bool { return structuralEvents.Load() >= 1 })
-	close(stopWriter)
-	<-writerDone
-
-	testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
-	counters := rootCounters(files, "proj-1", "r1")
-	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
-		t.Fatalf("A4 counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", counters)
+			testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
+			counters := rootCounters(files, "proj-1", "r1")
+			if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
+				t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", mode, counters)
+			}
+		})
 	}
 }
