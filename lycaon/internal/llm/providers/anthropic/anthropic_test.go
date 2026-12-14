@@ -22,7 +22,7 @@ func TestAnthropicMessagesFromHostSplitsSystemAndPairsTools(t *testing.T) {
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "host-1", Content: "package main"}},
 	}
 
-	system, out := projectMessagesWith(nil, msgs, nil, false, "", "", "")
+	system, out := ProjectMessagesWith(nil, msgs, nil, false, "", "", "")
 	if len(system) != 2 {
 		t.Fatalf("system blocks = %d, want 2", len(system))
 	}
@@ -59,14 +59,14 @@ func TestAnthropicMessagesCoalesceConsecutiveUser(t *testing.T) {
 		{Role: api.MessageRoleUser, Content: "one"},
 		{Role: api.MessageRoleUser, Content: "two"},
 	}
-	_, out := projectMessagesWith(nil, msgs, nil, false, "", "", "")
+	_, out := ProjectMessagesWith(nil, msgs, nil, false, "", "", "")
 	if len(out) != 1 || len(out[0].Content) != 2 {
 		t.Fatalf("want one coalesced user turn with 2 blocks, got %+v", out)
 	}
 }
 
 func TestAnthropicMessagesDropOrphanToolResult(t *testing.T) {
-	_, out := projectMessagesWith(nil, []api.Message{
+	_, out := ProjectMessagesWith(nil, []api.Message{
 		{Role: api.MessageRoleUser, Content: "hello"},
 		{Role: api.MessageRoleTool, Content: "stray output"},
 	}, nil, false, "", "", "")
@@ -171,7 +171,7 @@ func TestAnthropicMessagesKeepMidConversationSystemInPlace(t *testing.T) {
 		{Role: api.MessageRoleUser, Content: "next"},
 	}
 
-	system, out := projectMessagesWith(nil, msgs, nil, false, "", "", "")
+	system, out := ProjectMessagesWith(nil, msgs, nil, false, "", "", "")
 
 	// The preamble remains standing instruction.
 	if len(system) != 1 || system[0].Text != "be terse" {
