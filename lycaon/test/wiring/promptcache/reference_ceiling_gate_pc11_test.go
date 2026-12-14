@@ -551,29 +551,25 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		},
 	}
 	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
-	var blocks []string
-	sawMetadata := false
+	var projectedContent string
 	for _, m := range projected {
-		if m.Role != api.MessageRoleTool {
-			continue
-		}
-		for _, p := range m.ContentParts {
-			if p.Source == "command_metadata" {
-				sawMetadata = true
-			}
-			if p.Content != "" {
-				blocks = append(blocks, p.Content)
-			}
+		if m.Role == api.MessageRoleTool {
+			projectedContent = m.Content
+			break
 		}
 	}
-	if !sawMetadata || len(blocks) == 0 {
-		return nil, "", fmt.Errorf("transcript.ProjectFor did not take projectCommandResult branch (blocks=%d)", len(blocks))
+	hasMetadata := strings.Contains(projectedContent, "Command result metadata:")
+	hasStreamOrEmpty := stdout == "" || strings.Contains(projectedContent, "Command stdout:")
+	leakedRawReceipt := strings.Contains(projectedContent, `"program_id"`)
+	if projectedContent == "" || !hasMetadata || !hasStreamOrEmpty || leakedRawReceipt {
+		return nil, "", fmt.Errorf("transcript.ProjectFor did not take projectCommandResult branch (metadata=%v stream=%v raw=%v)",
+			hasMetadata, hasStreamOrEmpty, leakedRawReceipt)
 	}
-	return blocks, string(rawJSON), nil
+	return []string{projectedContent}, string(rawJSON), nil
 }
 
 // pc11ProjectGenericToolBlocks projects a non-command tool result through the
-// real transcript.ProjectFor path.
+// real transcript.ProjectFor path and reads the projected msg.Content.
 func pc11ProjectGenericToolBlocks(toolName, callID, body string) []string {
 	msg := api.Message{
 		ID:      "msg-h48-tool-00000001",
@@ -591,22 +587,12 @@ func pc11ProjectGenericToolBlocks(toolName, callID, body string) []string {
 		},
 	}
 	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
-	var blocks []string
 	for _, m := range projected {
-		if m.Role != api.MessageRoleTool {
-			continue
-		}
-		if len(m.ContentParts) > 0 {
-			for _, p := range m.ContentParts {
-				if p.Content != "" {
-					blocks = append(blocks, p.Content)
-				}
-			}
-		} else if m.Content != "" {
-			blocks = append(blocks, m.Content)
+		if m.Role == api.MessageRoleTool && m.Content != "" {
+			return []string{m.Content}
 		}
 	}
-	return blocks
+	return nil
 }
 
 func measurePC11ScriptedOccurrences(
