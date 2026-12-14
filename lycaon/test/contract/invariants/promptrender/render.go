@@ -217,12 +217,12 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	}
 	slices.Sort(audit.AllStockSkillNames)
 
-	processState := func(label, overlayID, profileID string, profiles []sandbox.ToolProfile, sessionMode api.SessionMode, posture api.SessionPosture, auth hoststate.TurnAuthority, effectiveSkills []skills.Skill, recordImplement bool) error {
+	processState := func(label, overlayID, catalogRev, profileID string, profiles []sandbox.ToolProfile, sessionMode api.SessionMode, posture api.SessionPosture, auth hoststate.TurnAuthority, effectiveSkills []skills.Skill, recordImplement bool) error {
 		activeSkills := loaded
 		if effectiveSkills != nil {
 			activeSkills = effectiveSkills
 		}
-		fp := auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + string(sessionMode) + "|" + string(posture) + "|" + profileID + "|" + skillsKey(activeSkills)
+		fp := auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + string(sessionMode) + "|" + string(posture) + "|" + profileID + "|" + catalogRev
 		if seenReaderFP[fp] {
 			return nil
 		}
@@ -268,15 +268,15 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 				audit.DeferredCommandImplementSkills[sk.Name] = true
 			}
 
-			parts, rErr := renderSkillCachedWithDigest(ctx, cache, stock.Catalog.Revision, sk, varsWithCfg)
+			parts, rErr := renderSkillCachedWithDigest(ctx, cache, catalogRev, sk, varsWithCfg)
 			if rErr != nil {
 				return rErr
 			}
 			if len(parts) > 0 {
 				renderedBody[sk.Name] = parts[0].Text
 			}
-			pairKey := fmt.Sprintf("%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
-				sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
+			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
+				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
 				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
 				vars["session_scratch_dir"], vars["on_worker_branch"])
 			if !seenRenderAuth[pairKey] {
@@ -291,7 +291,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			}
 		}
 
-		preloadKey := profileID + "|" + auth.Reader.Fingerprint() + "|" + skillsKey(admitted)
+		preloadKey := profileID + "|" + auth.Reader.Fingerprint() + "|" + catalogRev + "|" + skillNamesKey(admitted)
 		var preloadInj *prompts.InjectRenderer
 		if !seenPreloadFP[preloadKey] {
 			seenPreloadFP[preloadKey] = true
@@ -306,30 +306,34 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		return audit, err
 	}
 	overlaySkillsCache := map[string][]skills.Skill{}
-	effectiveSkillsOf := func(overlay hoststate.PackOverlay) ([]skills.Skill, error) {
+	effectiveSkillsOf := func(overlay hoststate.PackOverlay) ([]skills.Skill, string, error) {
 		if overlay.Catalog == nil || overlay.ID == "stock" {
-			return nil, nil
+			return nil, stock.Catalog.Revision, nil
+		}
+		rev := overlay.Catalog.Revision
+		if rev == "" {
+			rev = "overlay:" + overlay.ID
 		}
 		if cached, found := overlaySkillsCache[overlay.ID]; found {
-			return cached, nil
+			return cached, rev, nil
 		}
 		cached, diags := extpacks.LoadEffectiveSkills(overlay.Catalog)
 		if extpacks.HasErrorDiagnostic(diags) {
-			return nil, fmt.Errorf("load skills for overlay %s: %+v", overlay.ID, diags)
+			return nil, "", fmt.Errorf("load skills for overlay %s: %+v", overlay.ID, diags)
 		}
 		if cached == nil {
 			cached = []skills.Skill{}
 		}
 		overlaySkillsCache[overlay.ID] = cached
-		return cached, nil
+		return cached, rev, nil
 	}
 	for _, cp := range coordPairs {
 		st := cp.state
-		overlaySkills, err := effectiveSkillsOf(st.Overlay)
+		overlaySkills, catalogRev, err := effectiveSkillsOf(st.Overlay)
 		if err != nil {
 			return audit, err
 		}
-		if err := processState(st.ID, st.PackOverlayID, prompts.CoordinatorProfileID, overlayProfiles(stock, st.Overlay), st.SessionMode, st.Posture, cp.auth, overlaySkills, false); err != nil {
+		if err := processState(st.ID, st.PackOverlayID, catalogRev, prompts.CoordinatorProfileID, overlayProfiles(stock, st.Overlay), st.SessionMode, st.Posture, cp.auth, overlaySkills, false); err != nil {
 			return audit, err
 		}
 	}
@@ -339,7 +343,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		return audit, err
 	}
 	for _, wp := range workerPairs {
-		overlaySkills, err := effectiveSkillsOf(wp.ws.Overlay)
+		overlaySkills, catalogRev, err := effectiveSkillsOf(wp.ws.Overlay)
 		if err != nil {
 			return audit, err
 		}
@@ -348,7 +352,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			wp.ws.Loading == hoststate.WorkerLoadingStickyOnly &&
 			wp.ws.Posture == api.SessionPostureBuild && wp.ws.ParentSessionMode == api.SessionModeAgent &&
 			wp.ws.RootCount == 1 && wp.ws.HasGit && !wp.ws.CommandExternalHidden
-		if err := processState(wp.ws.ID, overlayID, wp.ws.ToolProfile, overlayProfiles(stock, wp.ws.Overlay), wp.ws.ParentSessionMode, wp.ws.Posture, wp.auth, overlaySkills, recImpl); err != nil {
+		if err := processState(wp.ws.ID, overlayID, catalogRev, wp.ws.ToolProfile, overlayProfiles(stock, wp.ws.Overlay), wp.ws.ParentSessionMode, wp.ws.Posture, wp.auth, overlaySkills, recImpl); err != nil {
 			return audit, err
 		}
 	}
@@ -358,7 +362,11 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		return audit, err
 	}
 	for _, sb := range boundaryAuths {
-		if err := processState(sb.label, "", sb.profileID, stock.Profiles, sb.mode, sb.posture, sb.auth, sb.onlySkills, false); err != nil {
+		rev := stock.Catalog.Revision
+		if sb.onlySkills != nil {
+			rev = boundarySkillsRevision(stock.Catalog.Revision, sb.onlySkills)
+		}
+		if err := processState(sb.label, "", rev, sb.profileID, stock.Profiles, sb.mode, sb.posture, sb.auth, sb.onlySkills, false); err != nil {
 			return audit, err
 		}
 	}
@@ -420,8 +428,8 @@ func compileSkillTemplateCached(unitID, text string) (compiledSkillUnit, error) 
 	return entry, nil
 }
 
-func skillMarkdownResourcesCached(sk skills.Skill) ([]cachedSkillResource, error) {
-	key := sk.Name + "\x00" + sk.PackID + "\x00" + sk.UnitID + "\x00" + sk.Dir
+func skillMarkdownResourcesCached(catalogRev string, sk skills.Skill) ([]cachedSkillResource, error) {
+	key := catalogRev + "\x00" + sk.Name + "\x00" + sk.PackID + "\x00" + sk.UnitID + "\x00" + sk.Dir
 	if v, ok := skillResourcesCache.Load(key); ok {
 		return v.([]cachedSkillResource), nil
 	}
@@ -493,7 +501,7 @@ func renderSkillCachedWithDigest(
 	if err != nil {
 		return nil, err
 	}
-	resources, err := skillMarkdownResourcesCached(sk)
+	resources, err := skillMarkdownResourcesCached(catalogRev, sk)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
@@ -257,5 +258,70 @@ func TestEditorActionRecipientBindingControls(t *testing.T) {
 	var missingInspectSum CartesianSummary
 	if err := renderEditorActionsForReps(t.Context(), stock, actions, withoutExplore, &missingInspectSum); err == nil {
 		t.Fatal("missing explore_readonly recipient was accepted")
+	}
+}
+
+func TestOverlayCacheDistinguishesSameNameReplacements(t *testing.T) {
+	makeSkill := func(body, resText, desc string) skills.Skill {
+		sk := skills.Skill{
+			Name:        "same-name-skill",
+			Description: desc,
+			PackID:      "painted-wolf/platform",
+			UnitID:      "skills/same-name-skill",
+			Dir:         "skills/same-name-skill",
+			Body:        body,
+			Resources:   []string{"references/detail.md"},
+		}
+		fsys := fstest.MapFS{
+			"skills/same-name-skill/references/detail.md": &fstest.MapFile{Data: []byte(resText)},
+		}
+		sk.BindResources(fsys, "skills/same-name-skill", skills.DiscoverBundledResources(fsys, "skills/same-name-skill"), "")
+		return sk
+	}
+
+	skA := makeSkill("Body A {% if has_git %}git{% endif %}", "Resource A {% if has_git %}git{% endif %}", "Desc A")
+	skB := makeSkill("Body B {% if has_git %}git{% endif %}", "Resource B {% if has_git %}git{% endif %}", "Desc A")
+	vars := map[string]any{"has_git": true}
+
+	// Bidirectional same-name body and resource replacement through a shared RenderCache.
+	for _, order := range [][]struct {
+		rev  string
+		sk   skills.Skill
+		body string
+		res  string
+	}{
+		{
+			{rev: "rev-a", sk: skA, body: "Body A git", res: "Resource A git"},
+			{rev: "rev-b", sk: skB, body: "Body B git", res: "Resource B git"},
+		},
+		{
+			{rev: "rev-b", sk: skB, body: "Body B git", res: "Resource B git"},
+			{rev: "rev-a", sk: skA, body: "Body A git", res: "Resource A git"},
+		},
+	} {
+		cache := hoststate.NewRenderCache()
+		for _, step := range order {
+			parts, err := renderSkillCached(t.Context(), cache, step.rev, step.sk, vars)
+			contractcheck.FailErr(t, "render "+step.rev, err)
+			if len(parts) != 2 || parts[0].Text != step.body || parts[1].Text != step.res {
+				t.Fatalf("%s rendered %+v, want body=%q res=%q", step.rev, parts, step.body, step.res)
+			}
+		}
+	}
+
+	// Negative control: sharing the same catalog revision across two different same-name bodies collides.
+	sharedRevCache := hoststate.NewRenderCache()
+	partsA, err := renderSkillCached(t.Context(), sharedRevCache, "same-rev", skA, vars)
+	contractcheck.FailErr(t, "render shared rev A", err)
+	partsB, err := renderSkillCached(t.Context(), sharedRevCache, "same-rev", skB, vars)
+	contractcheck.FailErr(t, "render shared rev B", err)
+	if partsA[0].Text != partsB[0].Text {
+		t.Fatalf("expected shared revision cache key to collide for negative control, got %q vs %q", partsA[0].Text, partsB[0].Text)
+	}
+
+	// Description-only replacement must produce a distinct skillsKey.
+	skDescB := makeSkill(skA.Body, "Resource A {% if has_git %}git{% endif %}", "Desc B")
+	if skillsKey([]skills.Skill{skA}) == skillsKey([]skills.Skill{skDescB}) {
+		t.Fatal("description-only replacement produced identical skillsKey")
 	}
 }

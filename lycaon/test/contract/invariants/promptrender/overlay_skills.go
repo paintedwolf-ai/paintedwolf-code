@@ -1,12 +1,13 @@
 package promptrender
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -34,12 +35,51 @@ func overlaySkills(s *Stock, overlay hoststate.PackOverlay) ([]skills.Skill, err
 	return loaded, nil
 }
 
-// skillsKey identifies a skill list for memo keys, distinguishing same-name
-// overlay replacements by pack, unit, body digest, and declared resources.
+// skillsKey identifies a skill roster for memo keys, covering identity,
+// description, declared resources, and admission metadata without hashing full
+// procedure bodies on every recipient lookup.
 func skillsKey(list []skills.Skill) string {
-	parts := make([]string, len(list))
-	for i, sk := range list {
-		parts[i] = sk.Name + "|" + sk.PackID + "|" + sk.UnitID + "|" + pongoplain.InlineTemplateID(sk.Body) + "|" + strings.Join(sk.Resources, ";")
+	h := sha256.New()
+	for _, sk := range list {
+		h.Write([]byte(sk.Name))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Description))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.PackID))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.UnitID))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["host_resources"]))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["any_of_tools"]))
+		h.Write([]byte{0})
+		for _, res := range sk.Resources {
+			h.Write([]byte(res))
+			h.Write([]byte{0})
+		}
+		h.Write([]byte{1})
 	}
-	return strings.Join(parts, ",")
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func skillNamesKey(list []skills.Skill) string {
+	names := make([]string, len(list))
+	for i, sk := range list {
+		names[i] = sk.Name
+	}
+	return strings.Join(names, ",")
+}
+
+func boundarySkillsRevision(baseRev string, list []skills.Skill) string {
+	h := sha256.New()
+	h.Write([]byte(baseRev))
+	h.Write([]byte{0})
+	h.Write([]byte(skillsKey(list)))
+	for _, sk := range list {
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Body))
+	}
+	return baseRev + ":subset:" + hex.EncodeToString(h.Sum(nil)[:12])
 }
