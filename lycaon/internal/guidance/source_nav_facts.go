@@ -1,5 +1,7 @@
 package guidance
 
+import "time"
+
 // SourceNavReadWindow describes one exact contiguous source slice delivered to
 // the model from one authorized file revision.
 type SourceNavReadWindow struct {
@@ -56,12 +58,13 @@ type SourceNavAreaRead struct {
 // attribution to one tool call; TurnID and CallerID scope per-turn read unions
 // and deduplication independently of InvocationID.
 type SourceNavObservation struct {
-	InvocationID string
-	TurnID       string
-	CallerID     string
-	Reads        []SourceNavReadWindow
-	Writes       []SourceNavCommittedWrite
-	AreaReads    []SourceNavAreaRead
+	InvocationID    string
+	TurnID          string
+	CallerID        string
+	Reads           []SourceNavReadWindow
+	Writes          []SourceNavCommittedWrite
+	AreaReads       []SourceNavAreaRead
+	CaptureDeadline time.Time
 }
 
 // Empty reports whether no source navigation observations were recorded.
