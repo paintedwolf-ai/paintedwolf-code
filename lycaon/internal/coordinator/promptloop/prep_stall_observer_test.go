@@ -85,7 +85,7 @@ func (c *prepGateStreamClient) Complete(context.Context, modelcall.CompletionReq
 	return &modelcall.Completion{Content: "ok", ProviderID: "test", Model: "test-model", FinishReason: "end_turn"}, nil
 }
 
-func (c *prepGateStreamClient) Stream(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *prepGateStreamClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	if c.beforeDispatch != nil {
 		if err := c.beforeDispatch(ctx); err != nil {
 			return nil, err
@@ -94,13 +94,25 @@ func (c *prepGateStreamClient) Stream(ctx context.Context, _ modelcall.Completio
 	if ctx.Err() != nil {
 		return nil, context.Cause(ctx)
 	}
-	llm.NotifyDispatch(ctx)
-	c.dispatches.Add(1)
-	if c.onDispatch != nil {
-		c.onDispatch(ctx)
+	inner := llm.WithClientDispatch(prepStreamSink{parent: c})
+	return inner.Stream(ctx, req)
+}
+
+type prepStreamSink struct {
+	parent *prepGateStreamClient
+}
+
+func (s prepStreamSink) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return s.parent.Complete(ctx, req)
+}
+
+func (s prepStreamSink) Stream(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	s.parent.dispatches.Add(1)
+	if s.parent.onDispatch != nil {
+		s.parent.onDispatch(ctx)
 	}
 	ch := make(chan modelcall.StreamChunk, 2)
-	ch <- modelcall.StreamChunk{Delta: "ok", ProviderID: "test", Model: "test-model"}
+	ch <- modelcall.StreamChunk{Content: "ok", ProviderID: "test", Model: "test-model"}
 	ch <- modelcall.StreamChunk{Done: true, FinishReason: "end_turn", ProviderID: "test", Model: "test-model"}
 	close(ch)
 	return ch, nil

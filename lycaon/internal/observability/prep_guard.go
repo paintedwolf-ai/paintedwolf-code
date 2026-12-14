@@ -222,14 +222,17 @@ func (m *PrepProgressMonitor) EnterChild(spanID, phase string, ownerJobSeq uint6
 		joinedJobID: strings.TrimSpace(joinedJobID),
 	})
 	forward := !m.seenPhases[phase]
+	shouldWake := false
 	if forward {
+		now := m.clock.Now()
+		shouldWake = m.stalled || !now.Equal(m.lastProgress)
 		m.seenPhases[phase] = true
-		m.lastProgress = m.clock.Now()
+		m.lastProgress = now
 		m.progressSeq++
 		m.stalled = false
 	}
 	m.mu.Unlock()
-	if forward {
+	if shouldWake {
 		m.signalWake()
 	}
 }
