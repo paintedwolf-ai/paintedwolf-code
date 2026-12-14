@@ -66,7 +66,7 @@ type EnumValue struct {
 	// AppStoreActions; "subscriber" delivers it only to per-topic handlers.
 	DenDispatch string `yaml:"den_dispatch"`
 	Deprecated  bool   `yaml:"deprecated"`
-	Successor       string `yaml:"successor"`
+	Successor   string `yaml:"successor"`
 	// Retired marks a value with no writer, kept so values a published build
 	// stored stay readable.
 	Retired bool `yaml:"retired"`
