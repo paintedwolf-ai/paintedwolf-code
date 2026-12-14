@@ -61,11 +61,7 @@ class VocabCatalogTests(unittest.TestCase):
         self.assertEqual(local_kinds | cloud_kinds, all_kinds)
 
         self.assertIn("turn-load", vc.decision_head_names())
-        self.assertEqual(vc.decision_preload_head_name(), "turn-load")
-        self.assertEqual(vc.decision_required_head_names(), ("turn-load", "unit-rank", "code-rank"))
-        self.assertEqual(vc.decision_optional_head_names(), ("web-rank",))
         self.assertIn("answer_only", vc.decision_kind_names())
-        self.assertEqual(vc.decision_veto_kind_name(), "answer_only")
         self.assertEqual(vc.nativegen_tier_short_names(), ("e4b", "12b", "26b"))
         self.assertIn("gemma4-e4b-paintedwolf", vc.nativegen_tier_ids())
         self.assertIn("provider_rate_limited", vc.provider_transient_error_codes())

@@ -21,6 +21,18 @@ type decisionReleaseRolesContract struct {
 	VetoKind      string        `json:"veto_kind"`
 }
 
+func headSet(t *testing.T, label string, list []decide.Head) map[decide.Head]bool {
+	t.Helper()
+	out := make(map[decide.Head]bool, len(list))
+	for _, head := range list {
+		if out[head] {
+			t.Fatalf("%s contains duplicate head %q", label, head)
+		}
+		out[head] = true
+	}
+	return out
+}
+
 // TestDecisionReleaseRolesContractParity verifies that schemas/decision-release-roles.json
 // matches the typed Go decision head and turn-kind constants as well as the shipped
 // decisions.yaml and decision-release.json catalogs.
@@ -36,21 +48,49 @@ func TestDecisionReleaseRolesContractParity(t *testing.T) {
 		t.Fatalf("version = %d, want 1", roles.Version)
 	}
 
-	knownHeads := decide.Heads()
-	wantRequired := []decide.Head{decide.HeadTurnLoad, decide.HeadUnitRank, decide.HeadCodeRank}
-	wantOptional := []decide.Head{decide.HeadWebRank}
-
-	if !slices.Equal(roles.RequiredHeads, wantRequired) {
-		t.Fatalf("required_heads = %v, want %v", roles.RequiredHeads, wantRequired)
-	}
-	if !slices.Equal(roles.OptionalHeads, wantOptional) {
-		t.Fatalf("optional_heads = %v, want %v", roles.OptionalHeads, wantOptional)
-	}
-	for _, head := range append(slices.Clone(roles.RequiredHeads), roles.OptionalHeads...) {
-		if !slices.Contains(knownHeads, head) {
-			t.Fatalf("contract head %q is not in decide.Heads() (%v)", head, knownHeads)
+	requiredSet := headSet(t, "required_heads", roles.RequiredHeads)
+	optionalSet := headSet(t, "optional_heads", roles.OptionalHeads)
+	for head := range optionalSet {
+		if requiredSet[head] {
+			t.Fatalf("head %q is listed in both required_heads and optional_heads", head)
 		}
 	}
+
+	wantRequired := map[decide.Head]bool{
+		decide.HeadTurnLoad: true,
+		decide.HeadUnitRank: true,
+		decide.HeadCodeRank: true,
+	}
+	wantOptional := map[decide.Head]bool{
+		decide.HeadWebRank: true,
+	}
+	nonReleaseHeads := map[decide.Head]bool{
+		decide.HeadRetention: true,
+	}
+
+	if !maps.Equal(requiredSet, wantRequired) {
+		t.Fatalf("required_heads set = %v, want %v", slices.Sorted(maps.Keys(requiredSet)), slices.Sorted(maps.Keys(wantRequired)))
+	}
+	if !maps.Equal(optionalSet, wantOptional) {
+		t.Fatalf("optional_heads set = %v, want %v", slices.Sorted(maps.Keys(optionalSet)), slices.Sorted(maps.Keys(wantOptional)))
+	}
+
+	knownSet := headSet(t, "decide.Heads()", decide.Heads())
+	allowedSet := make(map[decide.Head]bool, len(requiredSet)+len(optionalSet))
+	maps.Copy(allowedSet, requiredSet)
+	maps.Copy(allowedSet, optionalSet)
+
+	for head := range allowedSet {
+		if !knownSet[head] {
+			t.Fatalf("contract head %q is not in decide.Heads() (%v)", head, slices.Sorted(maps.Keys(knownSet)))
+		}
+	}
+	for head := range knownSet {
+		if !allowedSet[head] && !nonReleaseHeads[head] {
+			t.Fatalf("decide.Heads() includes unclassified head %q; classify it in schemas/decision-release-roles.json or nonReleaseHeads", head)
+		}
+	}
+
 	if roles.PreloadHead != decide.HeadTurnLoad {
 		t.Fatalf("preload_head = %q, want %q", roles.PreloadHead, decide.HeadTurnLoad)
 	}
@@ -81,15 +121,14 @@ func TestDecisionReleaseRolesContractParity(t *testing.T) {
 	if err := json.Unmarshal(releaseRaw, &release); err != nil {
 		t.Fatalf("parse %s: %v", config.DecisionRelease, err)
 	}
-	allowed := append(slices.Clone(roles.RequiredHeads), roles.OptionalHeads...)
-	for _, req := range roles.RequiredHeads {
+	for req := range requiredSet {
 		if _, ok := release.Heads[req]; !ok {
 			t.Fatalf("%s missing required head %q", config.DecisionRelease, req)
 		}
 	}
 	for head := range release.Heads {
-		if !slices.Contains(allowed, head) {
-			t.Fatalf("%s pins head %q outside contract allowed heads %v", config.DecisionRelease, head, allowed)
+		if !allowedSet[head] {
+			t.Fatalf("%s pins head %q outside contract allowed heads %v", config.DecisionRelease, head, slices.Sorted(maps.Keys(allowedSet)))
 		}
 	}
 }

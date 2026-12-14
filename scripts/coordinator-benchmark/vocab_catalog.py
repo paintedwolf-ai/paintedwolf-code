@@ -286,29 +286,9 @@ def decision_head_names() -> tuple[str, ...]:
     return tuple(str(k) for k in heads.keys())
 
 
-def decision_preload_head_name() -> str:
-    """Return the semantic preload head name (``decide.HeadTurnLoad``)."""
-    return decision_head_contract.preload_head_name()
-
-
-def decision_required_head_names() -> tuple[str, ...]:
-    """Return mandatory decision release head names from ``decide.go``."""
-    return decision_head_contract.required_release_head_names()
-
-
-def decision_optional_head_names() -> tuple[str, ...]:
-    """Return optional decision release head names from ``decide.go``."""
-    return decision_head_contract.optional_release_head_names()
-
-
 def decision_kind_names() -> tuple[str, ...]:
     """Return declared turn decision kind names from the structured release-role contract."""
     return decision_head_contract.turn_kind_names()
-
-
-def decision_veto_kind_name() -> str:
-    """Return the validated semantic veto turn-kind (``turnload.KindAnswerOnly``)."""
-    return decision_head_contract.veto_kind_name()
 
 
 @lru_cache(maxsize=1)
