@@ -90,6 +90,14 @@ func (s *BindingSet) Environment() *oarcore.Environment {
 	return s.env
 }
 
+// Anchors returns the sorted declared anchors of this binding set's environment.
+func (s *BindingSet) Anchors() []string {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.sortedAnchors)
+}
+
 // FactBindings returns a copy of the registered bindings for a declared fact name.
 func (s *BindingSet) FactBindings(name string) []BindingRegistration {
 	if s == nil {
