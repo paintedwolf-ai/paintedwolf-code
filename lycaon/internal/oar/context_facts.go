@@ -293,6 +293,7 @@ type providerState struct {
 	computed          map[string]bool
 	providerRunning   map[string]chan struct{}
 	providerErrors    map[string]error
+	version           int
 	mcpSchemaComputed bool
 	mcpSchemaError    error
 }
