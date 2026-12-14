@@ -1424,6 +1424,22 @@ func AllApiErrorCodeValues() []ApiErrorCode {
 	return append([]ApiErrorCode(nil), allApiErrorCodeValues...)
 }
 
+// IsSocketResolution reports whether the value is in the socket_resolution
+// group: Socket resolution failures translated to typed sandbox policy
+// refusals.
+func (v ApiErrorCode) IsSocketResolution() bool {
+	switch v {
+	case ApiErrorCodeSandboxSocketPathInvalid, ApiErrorCodeSandboxSocketPathNotFound, ApiErrorCodeSandboxSocketPathNotSocket, ApiErrorCodeSandboxSocketPathRefused, ApiErrorCodeSandboxSocketPathLimit, ApiErrorCodeSandboxSocketPathChanged:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSocketResolutionValues returns the socket_resolution group in vocab order.
+func ApiErrorCodeSocketResolutionValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSandboxSocketPathInvalid, ApiErrorCodeSandboxSocketPathNotFound, ApiErrorCodeSandboxSocketPathNotSocket, ApiErrorCodeSandboxSocketPathRefused, ApiErrorCodeSandboxSocketPathLimit, ApiErrorCodeSandboxSocketPathChanged}
+}
+
 // HTTPStatus returns the HTTP status declared for c. A value outside the
 // vocabulary answers 500: no handler may invent a code.
 func (c ApiErrorCode) HTTPStatus() int {

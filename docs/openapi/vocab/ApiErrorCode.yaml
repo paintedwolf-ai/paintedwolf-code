@@ -2,6 +2,8 @@ name: ApiErrorCode
 description: Closed machine-readable error identity emitted by the private Den-sidecar API.
 go_const_prefix: ApiErrorCode
 http_status: true
+groups:
+  socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
 values:
   - id: approval_capacity_exceeded
     status: 422
@@ -1343,26 +1345,32 @@ values:
     comment: >-
       pricing source or cost tracking is disabled
   - id: sandbox_socket_path_invalid
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not an absolute, clean path
   - id: sandbox_socket_path_not_found
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path does not exist
   - id: sandbox_socket_path_not_socket
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not a Unix socket
   - id: sandbox_socket_path_refused
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path could not be inspected
   - id: sandbox_socket_path_limit
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant exceeded the socket path limit
   - id: sandbox_socket_path_changed
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path changed identity while it was resolved

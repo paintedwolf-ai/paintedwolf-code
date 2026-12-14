@@ -437,7 +437,17 @@
         "watch_not_person_owned",
         "watch_keep_unavailable",
         "watch_condition_invalid"
-      ]
+      ],
+      "groups": {
+        "socket_resolution": [
+          "sandbox_socket_path_invalid",
+          "sandbox_socket_path_not_found",
+          "sandbox_socket_path_not_socket",
+          "sandbox_socket_path_refused",
+          "sandbox_socket_path_limit",
+          "sandbox_socket_path_changed"
+        ]
+      }
     },
     "ApprovalGate": {
       "values": [
@@ -1015,6 +1025,26 @@
         "host_lookup_failed",
         "host_invariant_failed"
       ]
+    },
+    "InvocationOutputStream": {
+      "values": [
+        "stdout",
+        "stderr",
+        "detail",
+        "source",
+        "arguments"
+      ],
+      "groups": {
+        "awaits_publication": [
+          "stdout",
+          "stderr",
+          "detail"
+        ],
+        "process": [
+          "stdout",
+          "stderr"
+        ]
+      }
     },
     "InvocationStatus": {
       "values": [
