@@ -207,9 +207,9 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	})
 	testutil.FailErr(t, "withoutHeld reader", err)
 
-	if !withHeld.Bool("profile_has_recall_held_call") || withoutHeld.Bool("profile_has_recall_held_call") {
+	if withHeld.Facts()["profile_has_recall_held_call"] != true || withoutHeld.Facts()["profile_has_recall_held_call"] == true {
 		t.Fatalf("unexpected held.call reader reach: withHeld=%v withoutHeld=%v",
-			withHeld.Bool("profile_has_recall_held_call"), withoutHeld.Bool("profile_has_recall_held_call"))
+			withHeld.Facts()["profile_has_recall_held_call"], withoutHeld.Facts()["profile_has_recall_held_call"])
 	}
 	deniedProfiles := make([]sandbox.ToolProfile, len(profiles))
 	copy(deniedProfiles, profiles)
@@ -236,9 +236,9 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 		Offered:   (plans["implement_investigate"].Promote("recall", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "heldViewDenied reader", err)
-	if !heldViewDenied.Bool("profile_has_recall_query") || heldViewDenied.Bool("profile_has_recall_held_call") {
+	if heldViewDenied.Facts()["profile_has_recall_query"] != true || heldViewDenied.Facts()["profile_has_recall_held_call"] == true {
 		t.Fatalf("expected generic recall without held.call view: query=%v held_call=%v",
-			heldViewDenied.Bool("profile_has_recall_query"), heldViewDenied.Bool("profile_has_recall_held_call"))
+			heldViewDenied.Facts()["profile_has_recall_query"], heldViewDenied.Facts()["profile_has_recall_held_call"])
 	}
 
 	held := []heldcall.Running{{Handle: "held-1", Tool: "find", Elapsed: 14 * time.Minute}}

@@ -209,11 +209,13 @@ func TestTruncatedLineAndMutationWarningFollowReaderState(t *testing.T) {
 	offeredReader := sourceChangesTestReader(t, true, true)
 	viewDeniedReader := sourceChangesTestReaderWithViewDeny(t, true, true, true)
 	withheldReader := sourceChangesTestReader(t, false, false)
-	if !offeredReader.Bool("profile_has_recall_source_history") || viewDeniedReader.Bool("profile_has_recall_source_history") || withheldReader.Bool("profile_has_recall_source_history") {
+	if offeredReader.Facts()["profile_has_recall_source_history"] != true ||
+		viewDeniedReader.Facts()["profile_has_recall_source_history"] == true ||
+		withheldReader.Facts()["profile_has_recall_source_history"] == true {
 		t.Fatalf("unexpected reader source.history reach: offered=%v viewDenied=%v withheld=%v",
-			offeredReader.Bool("profile_has_recall_source_history"),
-			viewDeniedReader.Bool("profile_has_recall_source_history"),
-			withheldReader.Bool("profile_has_recall_source_history"))
+			offeredReader.Facts()["profile_has_recall_source_history"],
+			viewDeniedReader.Facts()["profile_has_recall_source_history"],
+			withheldReader.Facts()["profile_has_recall_source_history"])
 	}
 	offered := inject.RenderSourceChangesBlock(context.Background(), renderer, offeredReader, "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
 	viewDenied := inject.RenderSourceChangesBlock(context.Background(), renderer, viewDeniedReader, "sess-brief-test", inject.SourceChangeBrief{Truncated: true})

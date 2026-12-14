@@ -33,7 +33,7 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"auth.go"}},
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
-	if !workerReader.Bool("profile_has_recall_shared_findings") {
+	if workerReader.Facts()["profile_has_recall_shared_findings"] != true {
 		t.Fatal("expected worker reader to permit shared.findings recall view")
 	}
 	for _, want := range []string{
@@ -74,9 +74,9 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 		Declared:  true,
 	})
 	testutil.FailErr(t, "deniedReader", err)
-	if !deniedReader.Bool("profile_has_recall_query") || deniedReader.Bool("profile_has_recall_shared_findings") {
+	if deniedReader.Facts()["profile_has_recall_query"] != true || deniedReader.Facts()["profile_has_recall_shared_findings"] == true {
 		t.Fatalf("expected generic recall without shared.findings: query=%v shared_findings=%v",
-			deniedReader.Bool("profile_has_recall_query"), deniedReader.Bool("profile_has_recall_shared_findings"))
+			deniedReader.Facts()["profile_has_recall_query"], deniedReader.Facts()["profile_has_recall_shared_findings"])
 	}
 	deniedOut, err := RenderWorkerTaskAssignment(context.Background(), testInjectRenderer(t), WorkerTaskAssignmentInput{
 		Reader:      deniedReader,
