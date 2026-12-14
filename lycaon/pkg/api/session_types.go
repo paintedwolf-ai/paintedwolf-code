@@ -330,11 +330,6 @@ const (
 	PromptCacheTierHistory PromptCacheTier = "history"
 )
 
-// IsChoice reports whether the response is one of the structured-option types.
-func (t FeedbackResponseType) IsChoice() bool {
-	return t == FeedbackResponseSingleChoice || t == FeedbackResponseMultiChoice
-}
-
 // MaxMessageNavigationRefs bounds durable interaction metadata per message.
 const MaxMessageNavigationRefs = 128
 

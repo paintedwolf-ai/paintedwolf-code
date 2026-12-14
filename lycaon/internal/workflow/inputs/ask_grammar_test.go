@@ -159,7 +159,7 @@ func TestAskUserOptionsTooManyReportsCounts(t *testing.T) {
 	for i := range opts {
 		opts[i] = fmt.Sprintf("option %d", i+1)
 	}
-	for _, rt := range []api.FeedbackResponseType{api.FeedbackResponseSingleChoice, api.FeedbackResponseMultiChoice} {
+	for _, rt := range api.FeedbackResponseTypeChoiceValues() {
 		_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "Pick", ResponseType: rt, Options: opts})
 		reject := &AskUserReject{}
 		ok := errors.As(err, &reject)

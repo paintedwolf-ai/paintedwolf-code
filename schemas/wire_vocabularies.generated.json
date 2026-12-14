@@ -1377,7 +1377,17 @@
         "single_choice",
         "multi_choice",
         "secret"
-      ]
+      ],
+      "groups": {
+        "artifact_compatible": [
+          "text",
+          "single_choice"
+        ],
+        "choice": [
+          "single_choice",
+          "multi_choice"
+        ]
+      }
     },
     "FindingDisposition": {
       "values": [

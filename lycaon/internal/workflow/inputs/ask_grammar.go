@@ -167,9 +167,9 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 			options = synthesizeCompareOptions(n)
 		} else {
 			purpose = "review"
-			if rawRT == api.FeedbackResponseMultiChoice {
+			if rawRT != "" && !rawRT.IsArtifactCompatible() {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserReviewOptions, map[string]any{
-					"detail": "review does not support multi_choice",
+					"detail": "review does not support " + string(rawRT),
 					"count":  n,
 				})
 			}
