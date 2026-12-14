@@ -16,27 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-type staticActivation struct {
-	loaded map[string]bool
-}
-
-func (a *staticActivation) Activate(_ string, names []string, _ string) {
-	if a.loaded == nil {
-		a.loaded = map[string]bool{}
-	}
-	for _, n := range names {
-		a.loaded[n] = true
-	}
-}
-
-func (a *staticActivation) Active(_ string) map[string]bool {
-	out := make(map[string]bool, len(a.loaded))
-	for k, v := range a.loaded {
-		out[k] = v
-	}
-	return out
-}
-
 type staticRequestBoundary struct {
 	allowed  map[string]bool
 	deferred map[string]bool
@@ -73,7 +52,7 @@ func TestCommandRuntimeDiscoveryAndActivation(t *testing.T) {
 	if !ok || !toolschema.SchemaAcceptsEnumValue(ProjectProviderToolMeta(def.Meta).ArgsSchema, "python_runtime", "bundled") {
 		t.Fatal("registered command cannot select the bundled runtime")
 	}
-	act := &staticActivation{}
+	act := NewMemoryActivation()
 	boundary := staticRequestBoundary{allowed: map[string]bool{"request_tools": true, "command": true}, deferred: map[string]bool{"command": true}}
 	testutil.FailErr(t, "register request_tools", RegisterRequestTools(reg, RequestToolsDeps{Activation: act, Boundary: boundary}))
 	for _, tc := range []struct {
