@@ -181,7 +181,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		{"editor_file", "", "code-rewrite", false},
 		{"editor_file", "", "repo-map", false},
 		{"editor_file", "", "summarize", false},
-		{"plan_write_only", "", "tee", false},
+		{"plan_write_only", "", "tee", true},
 		{"plan_write_only", "", "code-rewrite", false},
 		{"plan_write_only", "", "repo-map", false},
 		{"plan_write_only", "", "summarize", false},
