@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -127,17 +128,35 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 	_, err = ws.Cancel(t.Context(), workerOwner, workerWatch.Handle)
 	testutil.FailErr(t, "cancel worker watch", err)
 
+	entered := make(chan struct{})
+	drained := make(chan struct{})
+	ws.SetAmbientWakeGate(watch.AmbientWakeGate{
+		SessionEligible: func(ctx context.Context, _ string) (bool, bool) {
+			close(entered)
+			<-ctx.Done()
+			close(drained)
+			return false, false
+		},
+		DispatchTurn: func(context.Context, string, string, string, *sessionstore.SubmissionAdmission) error {
+			t.Error("ineligible wake dispatched")
+			return nil
+		},
+	})
+	ws.Heap().Upsert(watch.KindTimerTick, "wake-retry:"+owner.SessionID, ws.Clock().Now())
 	schedCtx, cancel := context.WithCancel(t.Context())
 	doneCh := make(chan error, 1)
 	go func() {
 		doneCh <- runWatchScheduler(schedCtx, ws, time.Millisecond)
 	}()
-	// Wait until AdvanceDue has had at least one tick by cancelling after a timer channel fires.
-	tickTimer := time.NewTimer(15 * time.Millisecond)
-	<-tickTimer.C
+	<-entered
 	cancel()
 	if err := <-doneCh; !errors.Is(err, context.Canceled) {
 		t.Fatalf("scheduler exit err = %v, want context.Canceled", err)
+	}
+	select {
+	case <-drained:
+	default:
+		t.Fatal("scheduler exited before the ambient worker drained")
 	}
 }
 

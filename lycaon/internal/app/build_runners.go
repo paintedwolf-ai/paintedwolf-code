@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bootrecovery"
@@ -233,9 +234,16 @@ func runWatchScheduler(ctx context.Context, ws *watch.Store, maxIdle time.Durati
 	if maxIdle <= 0 {
 		maxIdle = time.Second
 	}
-	drained := make(chan struct{})
-	go func(workerCtx context.Context) { defer close(drained); ws.RunAmbientWakes(workerCtx) }(ctx)
-	defer func() { <-drained }()
+	workerCtx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ws.RunAmbientWakes(workerCtx)
+	}()
+	defer wg.Wait()
+	defer cancel()
+
 	wait := ws.NextDueWait(maxIdle)
 	timer := time.NewTimer(wait)
 	defer timer.Stop()

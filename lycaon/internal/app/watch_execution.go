@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
 func watchChoiceError(field, message string) error {
@@ -63,8 +64,18 @@ func watchWorkflow(ctx context.Context, ambient *workflow.Ambient, projectDir, s
 		return "", "", err
 	}
 	id, version, pinned := strings.Cut(selection, "@")
-	for _, manifest := range registry.List() {
-		if manifest.ID != id || pinned && manifest.Version != version || manifest.Retired {
+	var candidates []workflowdef.Manifest
+	if pinned {
+		manifest, err := registry.Get(id, version)
+		if err != nil {
+			return "", "", unavailable
+		}
+		candidates = []workflowdef.Manifest{manifest}
+	} else {
+		candidates = registry.List()
+	}
+	for _, manifest := range candidates {
+		if manifest.ID != id || manifest.Retired {
 			continue
 		}
 		if err := ambient.Resolver.ValidateUserFacingStart(ctx, projectDir, sessionID, id, manifest.Version); err == nil {
@@ -87,8 +98,9 @@ func attachWatchWorkflow(ctx context.Context, ambient *workflow.Ambient, session
 	if err != nil {
 		return err
 	}
+	key := workflowdef.ManifestKey(id, version)
 	if active != nil {
-		if active.WorkflowID == id && active.WorkflowVersion == version {
+		if workflowdef.ManifestKey(active.WorkflowID, active.WorkflowVersion) == key {
 			return nil
 		}
 		return watchChoiceError("workflow_id", "the new chat is already using a different workflow")
@@ -97,7 +109,7 @@ func attachWatchWorkflow(ctx context.Context, ambient *workflow.Ambient, session
 	if err != nil {
 		return err
 	}
-	if started == nil || started.WorkflowID != id || started.WorkflowVersion != version {
+	if started == nil || workflowdef.ManifestKey(started.WorkflowID, started.WorkflowVersion) != key {
 		return watchChoiceError("workflow_id", "the selected workflow could not start")
 	}
 	return nil
