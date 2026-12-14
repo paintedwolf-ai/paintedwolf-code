@@ -360,8 +360,8 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			continue
 		}
 		settled := root.settled
-		owner := root.owner
-		stepSeq := root.stepSeq
+		owner := root.trace.owner
+		stepSeq := root.trace.stepSeq
 		i.mu.Unlock()
 		if waitSpan == nil || joinedJobSeq != owner.jobSeq {
 			if unregisterWaiter != nil {
