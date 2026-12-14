@@ -27,7 +27,6 @@ tools:
   fanout_plan: sticky
   submit_verdict: sticky
   state_start: sticky
-  source_history: sticky
   scan_pack: sticky
   scan_list: true
   scan_summary: true
