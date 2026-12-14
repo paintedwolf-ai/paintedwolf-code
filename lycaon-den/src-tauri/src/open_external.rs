@@ -176,6 +176,7 @@ fn spawn_preset_editor(preset: &str, path: &str, line: &str) -> Result<(), Prese
     spawn_preset_editor_entry(entry, preset, path, line).map_err(PresetEditorError::LaunchFailed)
 }
 
+#[allow(unused_variables)]
 fn spawn_preset_editor_entry(
     entry: &crate::detect_editors::catalog::EditorCatalogEntry,
     preset: &str,

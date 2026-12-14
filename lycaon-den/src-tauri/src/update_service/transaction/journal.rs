@@ -14,6 +14,7 @@ pub(super) enum Phase {
 }
 
 impl Phase {
+    #[allow(dead_code)]
     pub(super) const ALL: [Self; 5] = [
         Self::Prepared,
         Self::Committed,

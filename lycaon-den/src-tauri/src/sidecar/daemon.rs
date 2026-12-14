@@ -70,6 +70,7 @@ pub(super) enum TokenPrintError {
     #[cfg(unix)]
     FcntlSetFlagsFailed(String),
     #[cfg(unix)]
+    #[allow(dead_code)]
     SetupFailed(String),
     ReadStdoutFailed(String),
     WaitFailed(String),

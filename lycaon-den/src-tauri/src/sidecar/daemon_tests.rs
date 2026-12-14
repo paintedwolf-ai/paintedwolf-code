@@ -54,7 +54,7 @@ fn external_daemon_token_print_handles_success_failure_timeout_and_never_leaks_s
     let mut ok_cmd = Command::new("sh");
     ok_cmd.args(["-c", "printf 'vault-token-abc_123\\n'"]);
     let token = resolve_external_daemon_token_with(None, || {
-        run_token_print_command(ok_cmd, NO_DEADLINE)
+        run_token_print_command(ok_cmd, NO_DEADLINE).map_err(|e| e.to_string())
     })
     .expect("read token from command");
     assert_eq!(token, "vault-token-abc_123");
