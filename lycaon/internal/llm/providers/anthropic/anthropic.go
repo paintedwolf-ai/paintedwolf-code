@@ -79,7 +79,7 @@ func (p *Provider) Prepare(req modelcall.CompletionRequest, stream bool) Request
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	rules := providerprofile.ActiveCatalogRules()
+	rules := req.EffectiveCatalogRules()
 	proj := providerwire.ProjectPromptCacheWith(rules, req, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 	system, messages := projectMessagesWith(rules, req.Messages, breakpoints, vision, req.Debug.SessionID, p.id, model)

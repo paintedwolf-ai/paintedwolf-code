@@ -313,7 +313,11 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		limit:              limit,
 		capacity:           capacity,
 	}
-	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
+	var snapRules *providerprofile.CatalogRules
+	if snapshot != nil {
+		snapRules = snapshot.rules
+	}
+	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r, rules: snapRules}, capacity: capacity}
 }
 
 // Catalog exposes the underlying catalog.
@@ -326,10 +330,15 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	if r == nil || r.catalog == nil {
 		return "", nil, fmt.Errorf("render request: no provider catalog")
 	}
-	entry, ok := r.catalog.Get(providerID)
+	state := r.catalog.currentState()
+	if state == nil || state.entries == nil {
+		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
+	}
+	item, ok := state.entries.Get(providerID)
 	if !ok {
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
+	entry := cloneCatalogEntry(item.Spec)
 	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry})
 	if err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
@@ -341,7 +350,7 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	if !ok {
 		return entry.Kind, nil, fmt.Errorf("render request: provider kind %q has no offline request serializer", entry.Kind)
 	}
-	req.Model, req.ControlCapture = model, nil
+	req.Model, req.ControlCapture, req.CatalogRules = model, nil, state.rules
 	var declared modelinfo.Entry
 	for _, candidate := range entry.Models {
 		if candidate.ID == model {

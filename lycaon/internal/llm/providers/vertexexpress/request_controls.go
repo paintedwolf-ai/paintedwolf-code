@@ -7,7 +7,7 @@ import (
 )
 
 func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model string) (cfg vertexExpressGenerationConfig) {
-	return p.resolveRequestControlsWith(providerprofile.ActiveCatalogRules(), req, model)
+	return p.resolveRequestControlsWith(req.EffectiveCatalogRules(), req, model)
 }
 
 func (p *Provider) resolveRequestControlsWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string) (cfg vertexExpressGenerationConfig) {

@@ -194,7 +194,7 @@ func encodeChatCompletionRequest(req modelcall.CompletionRequest, p *Provider, s
 		req.Messages = providerwire.SystemPreamble(req.Messages)
 	}
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	rules := providerprofile.ActiveCatalogRules()
+	rules := req.EffectiveCatalogRules()
 	controls := p.resolveRequestControlsWith(rules, req, model, opts)
 	// Cache gates use the resolved wire model id and its catalog facts.
 	req.Model = model

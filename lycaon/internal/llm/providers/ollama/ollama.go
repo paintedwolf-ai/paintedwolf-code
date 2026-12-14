@@ -243,7 +243,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	rules := providerprofile.ActiveCatalogRules()
+	rules := req.EffectiveCatalogRules()
 	var temperature *float64
 	if entry.Temperature != nil {
 		t := *entry.Temperature

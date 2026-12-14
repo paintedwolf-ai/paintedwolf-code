@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -111,7 +110,8 @@ func (r *RegistrySummarizer) Curate(ctx context.Context, snapshot evidence.Ledge
 
 func (r *RegistrySummarizer) curateComplete(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string) (string, error) {
 	format := CurateResponseFormat()
-	today, err := guidance.RenderTodayLine(ctx, time.Now(), modelinfo.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
+	rules := r.catalogRules()
+	today, err := guidance.RenderTodayLine(ctx, time.Now(), rules.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +123,8 @@ func (r *RegistrySummarizer) curateComplete(ctx context.Context, p modelcall.Pro
 		}),
 		// The purpose label plus the session identity stamped at the utility
 		// funnel make this call's capture row self-attributing.
-		Debug: modelcall.RequestDebug{Purpose: "curate"},
+		Debug:        modelcall.RequestDebug{Purpose: "curate"},
+		CatalogRules: rules,
 		// Structured selection over a bounded snapshot: thinking-mode
 		// deliberation only adds latency and cost.
 		Think:          modelcall.ThinkOff,

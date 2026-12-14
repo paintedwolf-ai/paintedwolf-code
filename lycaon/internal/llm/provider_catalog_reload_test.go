@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -483,5 +484,171 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		if seenRevs[want] == 0 {
 			t.Fatalf("never observed valid complete revision %s (seen=%v)", want, seenRevs)
 		}
+	}
+}
+
+func TestRoutedCallStaysOnRegistrySnapshotRevisionAcrossCatalogReload(t *testing.T) {
+	t.Setenv("PW_TEST_COHERENCE_KEY", "test-key")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		resp := struct {
+			ID      string `json:"id"`
+			Choices []struct {
+				Index   int `json:"index"`
+				Message struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+		}{
+			ID: "chatcmpl-coherence",
+			Choices: []struct {
+				Index   int `json:"index"`
+				Message struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
+			}{{
+				Index: 0,
+				Message: struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				}{Role: "assistant", Content: string(body)},
+				FinishReason: "stop",
+			}},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	revA := fmt.Sprintf(`providers:
+  - id: openai-1
+    kind: openai
+    base_url: %s
+    api_key_env: PW_TEST_COHERENCE_KEY
+    reasoning_wire: reasoning_content
+model_thinking:
+  - models: [coherence-probe]
+    style: none
+    continuation_policy: strip_reasoning
+model_prompt_cache:
+  - profiles: [openai]
+    models: [coherence-probe]
+    mode: none
+`, srv.URL)
+	revB := fmt.Sprintf(`providers:
+  - id: openai-1
+    kind: openai
+    base_url: %s
+    api_key_env: PW_TEST_COHERENCE_KEY
+    reasoning_wire: reasoning_content
+model_thinking:
+  - models: [coherence-probe]
+    style: thinking_type
+    continuation_policy: retain_blocks
+model_prompt_cache:
+  - profiles: [openai]
+    models: [coherence-probe]
+    mode: automatic_prefix
+    retention: 24h
+`, srv.URL)
+
+	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
+	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(revA), 0o600))
+	cat, err := NewProviderCatalogAt(localPath)
+	testutil.FailErr(t, "load revA", err)
+	t.Cleanup(func() {
+		if kinds, kErr := providerkind.Load(); kErr == nil {
+			if cfg, cErr := LoadProviderConfig(); cErr == nil {
+				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
+			}
+		}
+	})
+
+	reg, err := NewRegistry(t.Context(), cat, nil, nil)
+	testutil.FailErr(t, "new registry", err)
+	defer reg.Close()
+
+	// Reload catalog to revB BEFORE rebuilding reg: ActiveCatalogRules is now revB,
+	// while reg's snapshot (route planning + routed provider) is still revA.
+	testutil.FailErr(t, "write revB", os.WriteFile(localPath, []byte(revB), 0o600))
+	testutil.FailErr(t, "reload catalog to revB", cat.Reload())
+
+	plannedA, ok := reg.PromptCachePolicy("openai-1", "coherence-probe")
+	if !ok || plannedA.Mode != providerprofile.PromptCacheNone {
+		t.Fatalf("planned policy before registry rebuild = (%+v, %v), want revA mode=none", plannedA, ok)
+	}
+	if activeB := providerprofile.ActiveCatalogRules().PromptCacheForModel(providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheAutomaticPrefix}, "coherence-probe"); activeB.Retention != "24h" {
+		t.Fatalf("active catalog rules after cat.Reload = %+v, want revB retention=24h", activeB)
+	}
+
+	req := modelcall.CompletionRequest{
+		Model: "coherence-probe",
+		Think: modelcall.ThinkMedium,
+		Debug: modelcall.RequestDebug{SessionID: "sess-coherence"},
+		Messages: []api.Message{
+			{Role: api.MessageRoleUser, Content: "first", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{
+				Role:    api.MessageRoleAssistant,
+				Content: "working",
+				ModelReasoning: &api.ModelReasoning{
+					ProviderID: "openai-1",
+					Model:      "coherence-probe",
+					Text:       "prior thought",
+				},
+			},
+			{Role: api.MessageRoleUser, Content: "continue"},
+		},
+	}
+	type wireBody struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+		Thinking        *struct {
+			Type string `json:"type"`
+		} `json:"thinking"`
+		PromptCacheKey       string `json:"prompt_cache_key"`
+		PromptCacheRetention string `json:"prompt_cache_retention"`
+		Messages             []struct {
+			Role             string `json:"role"`
+			ReasoningContent string `json:"reasoning_content"`
+		} `json:"messages"`
+	}
+	decodeWire := func(raw string) (wireBody, bool) {
+		var w wireBody
+		testutil.FailErr(t, "decode wire JSON", json.Unmarshal([]byte(raw), &w))
+		replayed := false
+		for _, m := range w.Messages {
+			if m.Role == "assistant" && m.ReasoningContent == "prior thought" {
+				replayed = true
+			}
+		}
+		return w, replayed
+	}
+
+	// Routed call before registry rebuild MUST encode revA (matching route planning), NOT revB.
+	pA, err := reg.Provider("openai-1")
+	testutil.FailErr(t, "routed provider revA", err)
+	compA, err := pA.Complete(t.Context(), req)
+	testutil.FailErr(t, "complete revA", err)
+	wireA, replayedA := decodeWire(compA.Content)
+	if wireA.ReasoningEffort != "" || wireA.Thinking != nil || wireA.PromptCacheKey != "" || wireA.PromptCacheRetention != "" || replayedA {
+		t.Fatalf("routed call diverged from registry snapshot revA: wire=%+v replayed=%v", wireA, replayedA)
+	}
+
+	// After reg.Reload rebuilds the registry snapshot to revB, both route planning and wire encoding move to revB together.
+	testutil.FailErr(t, "reload registry to revB", reg.Reload(t.Context()))
+	plannedB, ok := reg.PromptCachePolicy("openai-1", "coherence-probe")
+	if !ok || plannedB.Mode != providerprofile.PromptCacheAutomaticPrefix || plannedB.Retention != "24h" {
+		t.Fatalf("planned policy after registry rebuild = (%+v, %v), want revB automatic_prefix/24h", plannedB, ok)
+	}
+	pB, err := reg.Provider("openai-1")
+	testutil.FailErr(t, "routed provider revB", err)
+	compB, err := pB.Complete(t.Context(), req)
+	testutil.FailErr(t, "complete revB", err)
+	wireB, replayedB := decodeWire(compB.Content)
+	if wireB.ReasoningEffort != "" || wireB.Thinking == nil || wireB.Thinking.Type != "enabled" || wireB.PromptCacheKey != "sess-coherence" || wireB.PromptCacheRetention != "24h" || !replayedB {
+		t.Fatalf("routed call after registry rebuild did not encode revB: wire=%+v replayed=%v", wireB, replayedB)
 	}
 }

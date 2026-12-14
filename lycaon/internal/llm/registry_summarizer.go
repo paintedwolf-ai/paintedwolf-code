@@ -155,8 +155,17 @@ func (r *RegistrySummarizer) answerTokensWith(ctx context.Context, rules *provid
 	return maxTokens + allowance
 }
 
+func (r *RegistrySummarizer) catalogRules() *providerprofile.CatalogRules {
+	if r != nil && r.Registry != nil {
+		if snap := r.Registry.snapshot.Load(); snap != nil && snap.rules != nil {
+			return snap.rules
+		}
+	}
+	return providerprofile.ActiveCatalogRules()
+}
+
 func (r *RegistrySummarizer) summarizeWith(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int) (string, error) {
-	rules := providerprofile.ActiveCatalogRules()
+	rules := r.catalogRules()
 	today, err := guidance.RenderTodayLine(ctx, time.Now(), rules.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if err != nil {
 		return "", err
@@ -166,9 +175,10 @@ func (r *RegistrySummarizer) summarizeWith(ctx context.Context, p modelcall.Prov
 		{Role: api.MessageRoleUser, Content: userPrompt, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted},
 	}
 	req := modelcall.CompletionRequest{
-		Model:    model,
-		Messages: transcript.Project(rawMessages),
-		Debug:    modelcall.RequestDebug{Purpose: r.Purpose},
+		Model:        model,
+		Messages:     transcript.Project(rawMessages),
+		Debug:        modelcall.RequestDebug{Purpose: r.Purpose},
+		CatalogRules: rules,
 		// Short utility outputs use the configured no-reasoning mode.
 		Think:     modelcall.ThinkOff,
 		MaxTokens: r.answerTokensWith(ctx, rules, p, model, maxTokens),
