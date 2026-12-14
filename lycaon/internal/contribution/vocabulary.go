@@ -83,11 +83,6 @@ var menuSlots = map[MenuSlot]bool{
 	"app_menu.help":      true,
 }
 
-// Keybinding scopes follow descending dispatch precedence.
-var keybindingScopes = map[string]bool{
-	"global": true, "files": true, "composer": true, "overlay": true,
-}
-
 // TargetKind is the closed editor-action target vocabulary.
 type TargetKind string
 

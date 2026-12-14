@@ -394,7 +394,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 	if strings.TrimSpace(k.Command) == "" {
 		return fmt.Errorf("command is required")
 	}
-	if !keybindingScopes[k.Scope] {
+	if !commandScopes[k.Scope] {
 		return fmt.Errorf("unknown scope %q", k.Scope)
 	}
 	if len(k.Bindings) == 0 {
