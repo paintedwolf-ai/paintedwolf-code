@@ -154,14 +154,14 @@ type stubBarrierWatcher struct {
 	flush  func(context.Context) SettleStatus
 }
 
-func (s *stubBarrierWatcher) Add(string) error                { return nil }
-func (s *stubBarrierWatcher) Remove(string) error             { return nil }
-func (s *stubBarrierWatcher) Close() error                    { return nil }
-func (s *stubBarrierWatcher) WatchList() []string             { return nil }
-func (s *stubBarrierWatcher) HasWatch(string) bool            { return true }
+func (s *stubBarrierWatcher) Add(string) error                    { return nil }
+func (s *stubBarrierWatcher) Remove(string) error                 { return nil }
+func (s *stubBarrierWatcher) Close() error                        { return nil }
+func (s *stubBarrierWatcher) WatchList() []string                 { return nil }
+func (s *stubBarrierWatcher) HasWatch(string) bool                { return true }
 func (s *stubBarrierWatcher) EventChannel() <-chan fsnotify.Event { return s.events }
-func (s *stubBarrierWatcher) ResyncChannel() <-chan struct{}  { return s.resync }
-func (s *stubBarrierWatcher) ErrorChannel() <-chan error      { return s.errs }
+func (s *stubBarrierWatcher) ResyncChannel() <-chan struct{}      { return s.resync }
+func (s *stubBarrierWatcher) ErrorChannel() <-chan error          { return s.errs }
 func (s *stubBarrierWatcher) Flush(ctx context.Context) SettleStatus {
 	return s.flush(ctx)
 }

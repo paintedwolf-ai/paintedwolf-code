@@ -84,15 +84,30 @@ func TestFSEventsWatcherCloseDoesNotDependOnConsumerDrain(t *testing.T) {
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 	t.Helper()
 	var seen []fsnotify.Event
+	resyncs := 0
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
 	for {
 		select {
-		case event := <-w.EventChannel():
-			seen = append(seen, event)
+		case event, ok := <-w.EventChannel():
+			if !ok {
+				t.Fatalf("event channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+			}
+			if len(seen) < 64 {
+				seen = append(seen, event)
+			}
 			if event.Name == target && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
 				return
 			}
+		case _, ok := <-w.ResyncChannel():
+			if !ok {
+				t.Fatalf("resync channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+			}
+			resyncs++
+		case <-timer.C:
+			t.Fatalf("timed out after 30s waiting for event for %q; resyncs=%d received=%+v", target, resyncs, seen)
 		case <-t.Context().Done():
-			t.Fatalf("no event for %q; received %+v", target, seen)
+			t.Fatalf("test context ended before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
 		}
 	}
 }

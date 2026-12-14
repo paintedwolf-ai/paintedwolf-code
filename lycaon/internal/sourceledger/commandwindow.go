@@ -657,10 +657,10 @@ type Commands struct {
 	recordMu    *sync.Mutex
 	retention   *startRetention
 	// startQuietWait bounds a window start's watcher barrier settle.
-	startQuietWait time.Duration
-	sqlDB                              db.Handle
-	windowRecoveryMu                   sync.Mutex
-	windowsRecovered                   bool
+	startQuietWait   time.Duration
+	sqlDB            db.Handle
+	windowRecoveryMu sync.Mutex
+	windowsRecovered bool
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex
