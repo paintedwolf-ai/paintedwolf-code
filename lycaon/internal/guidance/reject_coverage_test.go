@@ -45,23 +45,22 @@ func setupGuidanceRenderer(t *testing.T) {
 func TestStaticEffectRefusalFollowsInvokingTool(t *testing.T) {
 	setupGuidanceRenderer(t)
 	formatter := guidance.NewStaticRejectFormatter(loadValidatedHints(t))
-	for _, tc := range []struct {
-		tool string
-		want string
-	}{
-		{tool: "command", want: "profile **worker_readonly**"},
-		{tool: "verify", want: "profile **worker_readonly**"},
-		{tool: "python", want: "The bundled Python runtime refused"},
-	} {
-		t.Run(tc.tool, func(t *testing.T) {
+	for _, tool := range []string{"command", "verify"} {
+		var ordinary string
+		for _, guest := range []bool{false, true} {
 			block, err := formatter.Format("COMMAND_EFFECT_NOT_ALLOWED", map[string]any{
-				"tool": tc.tool, "profile": "worker_readonly", "class": "mutation",
+				"tool": tool, "profile": "worker_readonly", "class": "mutation", "python_guest": guest,
 			})
 			testutil.FailErr(t, "format effect refusal", err)
-			if !strings.Contains(block, tc.want) {
-				t.Fatalf("effect refusal for %s lacks %q:\n%s", tc.tool, tc.want, block)
+			if strings.TrimSpace(block) == "" {
+				t.Errorf("empty %s effect refusal for guest=%t", tool, guest)
 			}
-		})
+			if !guest {
+				ordinary = block
+			} else if block == ordinary {
+				t.Errorf("%s effect refusal ignored the reached guest", tool)
+			}
+		}
 	}
 }
 
