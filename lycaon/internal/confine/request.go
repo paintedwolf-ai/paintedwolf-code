@@ -47,13 +47,14 @@ type SocketGrant struct {
 type SocketGrantDropReason string
 
 const (
-	SocketDropNotAbsolute   SocketGrantDropReason = "not_absolute"
-	SocketDropInvalidUTF8   SocketGrantDropReason = "invalid_utf8"
-	SocketDropNUL           SocketGrantDropReason = "nul"
-	SocketDropTooLong       SocketGrantDropReason = "too_long"
-	SocketDropResolveFailed SocketGrantDropReason = "resolve_failed"
-	SocketDropRepointed     SocketGrantDropReason = "repointed"
-	SocketDropNotSocket     SocketGrantDropReason = "not_socket"
+	SocketDropNotAbsolute     SocketGrantDropReason = "not_absolute"
+	SocketDropSocketReference SocketGrantDropReason = "socket_reference_in_path"
+	SocketDropInvalidUTF8     SocketGrantDropReason = "invalid_utf8"
+	SocketDropNUL             SocketGrantDropReason = "nul"
+	SocketDropTooLong         SocketGrantDropReason = "too_long"
+	SocketDropResolveFailed   SocketGrantDropReason = "resolve_failed"
+	SocketDropRepointed       SocketGrantDropReason = "repointed"
+	SocketDropNotSocket       SocketGrantDropReason = "not_socket"
 )
 
 // SocketGrantDrop records a grant that was refused or dropped at the choke point.
@@ -398,6 +399,9 @@ func validateSocketGrants(grants []SocketGrant) ([]SocketGrant, []SocketGrantDro
 }
 
 func socketPathSyntaxReason(p string) SocketGrantDropReason {
+	if strings.Contains(p, socketReferencePrefix) {
+		return SocketDropSocketReference
+	}
 	if p == "" || !filepath.IsAbs(p) {
 		return SocketDropNotAbsolute
 	}

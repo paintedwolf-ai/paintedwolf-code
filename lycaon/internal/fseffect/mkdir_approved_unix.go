@@ -3,7 +3,9 @@
 package fseffect
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"golang.org/x/sys/unix"
@@ -162,4 +164,46 @@ func approvedDirectoryIdentity(parent *openedParent) (string, error) {
 		return "", ErrPostcondition
 	}
 	return fspath.FileIdentity(file)
+}
+
+// InspectApprovedDirectory opens dir using the same symlink-safe ancestor walk
+// and O_RDONLY|O_DIRECTORY open requirements as revalidateCheckedPath, without
+// mutating the filesystem, and returns its platform identity via fstat on the
+// held open descriptor so a 0400 read-only directory succeeds without requiring
+// search (+x) permission on itself.
+func InspectApprovedDirectory(dir string) (string, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return "", ErrInvalidPath
+	}
+	root, err := walkRootNoFollow(dir, dir, unix.O_RDONLY)
+	if err != nil {
+		return "", err
+	}
+	fd := root.fd
+	root.fd = -1
+	file := os.NewFile(uintptr(fd), dir)
+	defer func() { _ = file.Close() }()
+	return fspath.FileIdentity(file)
+}
+
+// InspectApprovedCreationParent opens parent using the same symlink-safe
+// ancestor walk, O_RDONLY|O_DIRECTORY open, "." lookup, and effective
+// write+search creation-eligibility check as MkdirApproved and
+// CreateApprovedFile, without mutating the filesystem, and returns its
+// platform identity from the held open descriptor.
+func InspectApprovedCreationParent(parent string) (string, error) {
+	if !filepath.IsAbs(parent) || filepath.Clean(parent) != parent {
+		return "", ErrInvalidPath
+	}
+	root, err := walkRootNoFollow(parent, parent, unix.O_RDONLY)
+	if err != nil {
+		return "", err
+	}
+	defer root.close()
+	if err := unix.Faccessat(root.fd, ".", unix.W_OK|unix.X_OK, unix.AT_EACCESS); err != nil {
+		if !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EOPNOTSUPP) && !errors.Is(err, unix.EINVAL) {
+			return "", err
+		}
+	}
+	return fspath.EntryIdentityAt(root.fd, ".")
 }

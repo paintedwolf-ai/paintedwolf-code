@@ -142,6 +142,16 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 			seen[entry.Path] = true
 		}
 	}
+	if len(d.CheckedPathIdentities) != 0 || d.RequireCheckedPathIdentity {
+		if d.Kind != AuthorityGrant || !d.hasGrant() || d.Grant.Predicate.Category != ApprovalGrantCategoryPath || d.Grant.Predicate.Path == nil {
+			return fmt.Errorf("checked path identities require a path grant predicate")
+		}
+		for path, identity := range d.CheckedPathIdentities {
+			if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.TrimSpace(identity) == "" {
+				return fmt.Errorf("checked path identity entry is invalid")
+			}
+		}
+	}
 	return nil
 }
 
@@ -254,10 +264,21 @@ func validGrantPath(path string) bool {
 	return false
 }
 
+func isStructurallyCanonicalPath(path string) bool {
+	if path == "" || strings.TrimSpace(path) != path || strings.ContainsRune(path, 0) {
+		return false
+	}
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
+}
+
 // validatePathSubjects enforces I9 on path_access plans and any plan carrying path_subjects:
 // every subject path is canonical and <= 1023 bytes, every create entry stays within the
 // subject's own missing parents, and every option's path-grant templates match the subjects' access.
-func (p *ApprovalPlan) validatePathSubjects() error {
+// When checkLiveFS is false (reloading a previously validated stored plan), structural
+// canonicality remains strict while live filesystem resolution is deferred to submission-time
+// revalidation so post-offer permission, deletion, or symlink changes produce typed recovery errors
+// and do not block dismissal or selecting a still-bound accessible ancestor.
+func (p *ApprovalPlan) validatePathSubjects(checkLiveFS bool) error {
 	if len(p.PathSubjects) == 0 {
 		if p.Subject.Kind == ApprovalSubjectPathAccess {
 			return fmt.Errorf("path_access plan requires at least one path subject")
@@ -265,20 +286,30 @@ func (p *ApprovalPlan) validatePathSubjects() error {
 		return nil
 	}
 	for i, subj := range p.PathSubjects {
-		canon := pathgrant.Canonical(subj.Path)
-		if canon == "" || canon != subj.Path || filepath.Clean(subj.Path) != subj.Path {
+		if !isStructurallyCanonicalPath(subj.Path) {
 			return fmt.Errorf("path subject %d %q is not canonical", i, subj.Path)
 		}
 		if len(subj.Path) > pathgrant.MaxCanonicalPathBytes {
 			return fmt.Errorf("path subject %d exceeds %d bytes", i, pathgrant.MaxCanonicalPathBytes)
 		}
+		if checkLiveFS {
+			canon := pathgrant.Canonical(subj.Path)
+			if canon == "" || canon != subj.Path {
+				return fmt.Errorf("path subject %d %q is not canonical", i, subj.Path)
+			}
+		}
 		if !subj.Access.Valid() {
 			return fmt.Errorf("path subject %d has invalid access %q", i, subj.Access)
 		}
 		for _, entry := range subj.Create {
-			entryCanon := pathgrant.Canonical(entry)
-			if entryCanon == "" || entryCanon != entry || len(entry) > pathgrant.MaxCanonicalPathBytes || !confine.PathAtOrUnder(subj.Path, entry) {
+			if !isStructurallyCanonicalPath(entry) || len(entry) > pathgrant.MaxCanonicalPathBytes || !confine.PathAtOrUnder(subj.Path, entry) {
 				return fmt.Errorf("path subject %d create entry %q is outside requested path", i, entry)
+			}
+			if checkLiveFS {
+				entryCanon := pathgrant.Canonical(entry)
+				if entryCanon == "" || entryCanon != entry {
+					return fmt.Errorf("path subject %d create entry %q is outside requested path", i, entry)
+				}
 			}
 		}
 	}
