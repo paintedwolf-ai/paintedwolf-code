@@ -32,6 +32,15 @@ type standingDispatchTracker struct {
 	active   map[string]int
 }
 
+// A checkpoint can outlive the request that started the run. Host shutdown
+// still has to release any resume waiting on a project slot.
+func (t *standingDispatchTracker) onShutdown(cancel context.CancelFunc) func() bool {
+	if t == nil || t.lifetime == nil {
+		return func() bool { return false }
+	}
+	return context.AfterFunc(t.lifetime, cancel)
+}
+
 func (t *standingDispatchTracker) enter(sessionID string) {
 	if t == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -318,13 +327,10 @@ func dispatchStandingWatchRun(
 			return nil, err
 		}
 		return func(resumeCtx context.Context) error {
-			if tracker != nil && tracker.lifetime != nil {
-				var cancel context.CancelFunc
-				resumeCtx, cancel = context.WithCancel(resumeCtx)
-				defer cancel()
-				detach := context.AfterFunc(tracker.lifetime, cancel)
-				defer detach()
-			}
+			resumeCtx, cancel := context.WithCancel(resumeCtx)
+			defer cancel()
+			detach := tracker.onShutdown(cancel)
+			defer detach()
 			return engine.AwaitResume(resumeCtx, sw.ProjectID, run.RunID, sessionID)
 		}, nil
 	})
