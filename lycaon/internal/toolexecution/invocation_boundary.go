@@ -321,8 +321,8 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	if decision.Blocked {
-		return nil, e.Approvals.rejectPolicyBlock(ctx, policyEval, decision)
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
@@ -376,8 +376,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if decision.Blocked {
-			return nil, e.Approvals.rejectPolicyBlock(ctx, policyEval, decision)
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+			return nil, err
 		}
 	}
 	return args, nil

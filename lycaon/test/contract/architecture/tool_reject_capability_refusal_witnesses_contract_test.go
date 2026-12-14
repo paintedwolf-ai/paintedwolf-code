@@ -53,17 +53,20 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		})
 	}
 
-	policyRej, err := toolprofiles.PolicyBlockReject(
-		&platform.PolicyDecision{Blocked: true, RejectCode: policycode.ToolProfileDenied},
-		"write",
-		"explore_readonly",
-	)
-	if err != nil {
-		t.Fatalf("profile refusal: %v", err)
+	profile := toolprofiles.NewProfilePolicyEngine(nil)
+	profile.SetRuntimeToolDeny(func(name string) bool { return name == "web_search" })
+	eval := platform.PolicyContext{ToolName: "web_search", ProfileID: "implement"}
+	decision, err := profile.Evaluate(t.Context(), eval)
+	if err != nil || decision == nil || !decision.Blocked {
+		t.Fatalf("runtime exclusion: decision %+v, error %v", decision, err)
 	}
-	add("policy_block_reject", "write",
+	policyRej, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
+	if err != nil {
+		t.Fatalf("runtime refusal: %v", err)
+	}
+	add("policy_block_reject", eval.ToolName,
 		"param github.com/lycaon/lycaon/internal/toolprofiles.PolicyBlockReject.decision",
-		"TOOL_PROFILE_DENIED", policyRej)
+		policycode.WebSearchDisabled.String(), policyRej)
 
 	baseDirect := tools.ToolContext{}
 	baseDirect.Direct.DirectIPRequested = true

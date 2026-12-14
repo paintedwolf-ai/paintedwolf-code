@@ -10,15 +10,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// InvalidPolicyDecisionError reports a blocked policy decision that omitted
-// its typed policycode reason.
+// InvalidPolicyDecisionError reports an absent policy decision or an incomplete refusal.
 type InvalidPolicyDecisionError struct {
 	Tool      string
 	ProfileID string
 }
 
 func (e *InvalidPolicyDecisionError) Error() string {
-	return fmt.Sprintf("policy blocked tool %q for profile %q without a reject code", e.Tool, e.ProfileID)
+	return fmt.Sprintf("invalid policy decision for tool %q and profile %q", e.Tool, e.ProfileID)
 }
 
 // PolicyBlockReject validates a blocked policy decision and returns the refusal
