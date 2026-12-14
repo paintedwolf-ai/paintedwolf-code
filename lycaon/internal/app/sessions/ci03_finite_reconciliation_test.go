@@ -719,3 +719,179 @@ func TestCI03AnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
 		t.Fatalf("known after case rename: sub/.env=%v sub/.ENV=%v, want false/true", hasLower, hasUpper)
 	}
 }
+
+func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	t.Run("swap-before-open-invalidates-and-repairs-without-counting-unproven-open", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 31}
+		}
+		files.index.transientBackoff = time.Millisecond
+		envPath := filepath.Join(rootDir, ".env")
+		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=before-swap-1111\n"), 0o600))
+
+		// Deterministically replace .env with a new inode between Lstat and Open
+		// on the first attempt so readAnchoredFile detects the identity mismatch
+		// and repairs cleanly on the automatic retry.
+		var swapped atomic.Bool
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_open" && rel == ".env" && swapped.CompareAndSwap(false, true) {
+				tmp := envPath + ".swap"
+				_ = os.WriteFile(tmp, []byte("TOKEN=after-swap-2222\n"), 0o600)
+				_ = os.Rename(tmp, envPath)
+			}
+		}
+
+		testutil.FailErr(t, "await after deterministic open swap", awaitCredentials(t.Context(), files))
+		if !swapped.Load() {
+			t.Fatal("deterministic before_open hook did not fire")
+		}
+		got := rootCounters(files, "proj-1", "r1")
+		if got.TotalCandidateOpens != 1 {
+			t.Fatalf("totalCandidateOpens = %d, want 1 (unproven swapped open must not be counted)", got.TotalCandidateOpens)
+		}
+		var sawAfter bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "after-swap-2222" && !v.Retired {
+				sawAfter = true
+			}
+		}
+		if !sawAfter {
+			t.Fatalf("repaired pass did not harvest post-swap value: %+v", files.harvest.FileValues("proj-1"))
+		}
+	})
+
+	t.Run("swap-dir-before-seed-blocks-uncertain-admission", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 32}
+		}
+		files.index.transientBackoff = time.Millisecond
+		subDir := filepath.Join(rootDir, "swapdir")
+		outsideDir := t.TempDir()
+		testutil.FailErr(t, "mkdir swapdir", os.MkdirAll(subDir, 0o700))
+		testutil.FailErr(t, "write outside .env", os.WriteFile(filepath.Join(outsideDir, ".env"), []byte("TOKEN=outside-swapped-9999\n"), 0o600))
+
+		// Replace swapdir with a symlink to outsideDir right before watch seeding.
+		var swapped atomic.Bool
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_seed" && rel == "swapdir" && swapped.CompareAndSwap(false, true) {
+				_ = os.RemoveAll(subDir)
+				_ = os.Symlink(outsideDir, subDir)
+			}
+		}
+
+		// Automatic repair pass re-walks root, sees swapdir is now a symlink,
+		// skips it safely without reading outsideDir/.env, and settles cleanly.
+		testutil.FailErr(t, "await after dir-to-symlink swap", awaitCredentials(t.Context(), files))
+		if !swapped.Load() {
+			t.Fatal("before_seed hook did not fire")
+		}
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "outside-swapped-9999" {
+				t.Fatalf("swapped directory leaked outside credential: %+v", v)
+			}
+		}
+	})
+
+	t.Run("large-directory-streaming-and-cancellation", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
+		}
+		// Create > credentialDirReadBatch (256) ordinary entries plus one .env
+		// to exercise multi-chunk streaming ReadDir.
+		bigDir := filepath.Join(rootDir, "big")
+		testutil.FailErr(t, "mkdir big", os.MkdirAll(bigDir, 0o700))
+		for idx := range 300 {
+			testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
+		}
+		testutil.FailErr(t, "write big/.env", os.WriteFile(filepath.Join(bigDir, ".env"), []byte("TOKEN=streamed-big-dir-5555\n"), 0o600))
+
+		testutil.FailErr(t, "stream large dir", awaitCredentials(t.Context(), files))
+		var found bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "streamed-big-dir-5555" && !v.Retired {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("streaming ReadDir missed big/.env")
+		}
+	})
+
+	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
+		}
+		files.index.transientBackoff = time.Millisecond
+		subDir := filepath.Join(rootDir, "aliasdir")
+		testutil.FailErr(t, "mkdir aliasdir", os.MkdirAll(subDir, 0o700))
+		testutil.FailErr(t, "write aliasdir/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=alias-initial-1111\n"), 0o600))
+
+		files.startCredentialIndex()
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+		testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
+
+		// Rename .env -> .ENV and make aliasdir unreadable right before alias lookup.
+		testutil.FailErr(t, "rename to .ENV", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
+		testutil.FailErr(t, "write .ENV", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=alias-upper-2222\n"), 0o600))
+
+		// Probe whether chmod 0 enforces permission errors under current user.
+		probeDir := filepath.Join(rootDir, "permprobe")
+		testutil.FailErr(t, "mkdir permprobe", os.Mkdir(probeDir, 0o700))
+		testutil.FailErr(t, "chmod 0 permprobe", os.Chmod(probeDir, 0))
+		_, permErr := os.ReadDir(probeDir)
+		_ = os.Chmod(probeDir, 0o700)
+		_ = os.Remove(probeDir)
+		if !errors.Is(permErr, os.ErrPermission) {
+			t.Skip("test identity bypasses mode-0 directory permissions")
+		}
+
+		var deniedOnce atomic.Bool
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_alias_lookup" && rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
+				_ = os.Chmod(subDir, 0)
+			}
+		}
+		t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
+
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "aliasdir/.ENV", Kind: repochange.WorktreeChangeStructural}},
+		})
+		err := awaitCredentials(t.Context(), files)
+		var issue *projectroot.CoverageIssue
+		if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonPermissionDenied {
+			t.Fatalf("failed alias lookup error = %v, want CoverageIssue(permission_denied)", err)
+		}
+		// Committed membership must NOT have silently dropped aliasdir/.env.
+		files.index.mu.Lock()
+		stillKnown := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.env"]
+		files.index.mu.Unlock()
+		if !stillKnown {
+			t.Fatal("failed alias lookup prematurely retired committed known path")
+		}
+
+		// Restore permissions and retry: must recover, retire aliasdir/.env, and keep aliasdir/.ENV.
+		testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
+		testutil.FailErr(t, "recover after alias permission restore", awaitCredentials(t.Context(), files))
+		files.index.mu.Lock()
+		r := files.index.roots[credentialRootKey("proj-1", "r1")]
+		hasLower := r.known["aliasdir/.env"]
+		hasUpper := r.known["aliasdir/.ENV"]
+		files.index.mu.Unlock()
+		if hasLower || !hasUpper {
+			t.Fatalf("known after recovery: aliasdir/.env=%v aliasdir/.ENV=%v, want false/true", hasLower, hasUpper)
+		}
+	})
+}

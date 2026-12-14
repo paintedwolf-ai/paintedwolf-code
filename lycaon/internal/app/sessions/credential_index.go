@@ -146,6 +146,7 @@ type credentialIndex struct {
 	transientBackoff time.Duration
 	stop             func()
 	onScan           func(rootPath, path string)
+	onAnchoredHook   func(stage, rel string)
 	onStep           func(credentialStepRecord)
 	onWait           func(rootID, waitMode string)
 	onPubWait        func(stream string)

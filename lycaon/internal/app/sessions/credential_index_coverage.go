@@ -2,10 +2,7 @@ package sessions
 
 import (
 	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -162,42 +159,4 @@ type scanTargetOutcome uint8
 const (
 	scanTargetTraverse scanTargetOutcome = iota
 	scanTargetRetireOnly
-	scanTargetError
 )
-
-// inspectCredentialScanTarget validates every component along rel through an
-// open root-anchored handle without following symlinks. It separates:
-//   - scanTargetTraverse: safe to walk under rootHandle
-//   - scanTargetRetireOnly: missing, symlink, .git dir, or private ancestor
-//     (must retire known descendants without enumerating outside/private paths)
-//   - scanTargetError: permission or OS access failure (must fail closed)
-func inspectCredentialScanTarget(rootHandle *os.Root, rootPath, rel string) (scanTargetOutcome, error) {
-	rel = filepath.ToSlash(filepath.Clean(rel))
-	if rel == "." {
-		return scanTargetTraverse, nil
-	}
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
-		return scanTargetError, errors.New("credential index path leaves root")
-	}
-	segments := strings.Split(rel, "/")
-	for idx := range segments {
-		prefix := strings.Join(segments[:idx+1], "/")
-		info, lstatErr := rootHandle.Lstat(filepath.FromSlash(prefix))
-		if lstatErr != nil {
-			if errors.Is(lstatErr, fs.ErrNotExist) {
-				return scanTargetRetireOnly, nil
-			}
-			return scanTargetError, lstatErr
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return scanTargetRetireOnly, nil
-		}
-		if segments[idx] == ".git" && info.IsDir() {
-			return scanTargetRetireOnly, nil
-		}
-		if repochange.IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
-			return scanTargetRetireOnly, nil
-		}
-	}
-	return scanTargetTraverse, nil
-}

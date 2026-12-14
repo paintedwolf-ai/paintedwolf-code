@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -55,7 +54,7 @@ func (e *credentialOversizeBlocked) ProbeChanged() bool {
 		return false
 	}
 	defer func() { _ = rootHandle.Close() }()
-	info, err := rootHandle.Lstat(filepath.FromSlash(e.rel))
+	info, err := anchoredLstatByComponents(rootHandle, e.rel)
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
 	}
