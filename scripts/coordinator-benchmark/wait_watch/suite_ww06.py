@@ -35,7 +35,7 @@ from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
 from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
-from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _confirm_parked_lease  # noqa: E402
+from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _confirm_parked_lease, _git_head, _host_identity  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
     DenObserver,
@@ -54,30 +54,6 @@ WW06_SIDECAR_SLOTS = (
     "C20-stop-command-observation",
     "C21-budget-sidecar-restart",
 )
-
-
-def _git_head() -> str:
-    try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return proc.stdout.strip()
-    except Exception:
-        return "unknown"
-
-
-def _host_identity() -> dict[str, str]:
-    return {
-        "hostname": socket.gethostname(),
-        "os": platform.system(),
-        "release": platform.release(),
-        "arch": platform.machine(),
-        "python": platform.python_version(),
-    }
 
 
 def _write_json(path: pathlib.Path, payload: dict[str, Any]) -> None:
@@ -1125,7 +1101,7 @@ def run_suite(
     summary = {
         "schema_version": 1,
         "card": "WW06",
-        "candidate_head": _git_head(),
+        "candidate_head": _git_head(REPO_ROOT),
         "host": _host_identity(),
         "engine_bin": str(engine_bin),
         "engine_meta": engine_meta,

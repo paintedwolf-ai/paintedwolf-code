@@ -36,7 +36,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from vocab_catalog import worker_unsuccessful
-from wea.checker import check_evidence
+from wea.checker import check_evidence, record_family_verdict
 from wea.observers import (
     wait_child_session,
     EditsObserver,
@@ -67,7 +67,8 @@ from wea.tb06_history import (
     snapshot_rewind_boundary,
 )
 from harness_requests import (
-    complete_leg_request, editor_open_request, source_restore_request, source_write_request, tool_call, worker_task,
+    complete_leg_request, editor_open_request, source_restore_request, source_transfer_request,
+    source_write_request, tool_call, worker_task,
 )
 from application_environment import sidecar_overrides
 
@@ -1265,9 +1266,9 @@ def _restore_e05_fixture(
 
     if variant == "rename_restore":
         target_rel = "moved/notes.txt"
-        rename_status, _ = _http_call(app, f"{source_url}/rename", {
-            "operation_id": str(uuid.uuid4()), "root_id": root_id, "from": rel, "to": target_rel,
-        }, method="POST")
+        rename_status, _ = _http_call(app, f"{source_url}/rename", source_transfer_request(
+            operation_id=str(uuid.uuid4()), root_id=root_id, source=rel, destination=target_rel,
+        ), method="POST")
         typed["rename_status"] = rename_status
         if rename_status != 200 or (proj / rel).exists() or not (proj / target_rel).is_file() or (proj / target_rel).read_bytes() != original:
             return typed, {}, ["e05_fixture_rename_not_observed"]
@@ -1974,10 +1975,7 @@ def run_tb06_sidecar_batch(
 
     by_family: dict[str, dict[str, int]] = {}
     for r in receipts:
-        fam = r["family"]
-        entry = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        entry["total"] += 1
-        entry[r["verdict"]] = entry.get(r["verdict"], 0) + 1
+        record_family_verdict(by_family, r["family"], r["verdict"])
 
     summary = {
         "schema": "wea-tb06-sidecar-summary-v1",

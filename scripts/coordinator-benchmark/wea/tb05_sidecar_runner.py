@@ -28,6 +28,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from wea.canary import CanaryGenerator, scan_for_canaries
+from wea.checker import record_family_verdict
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.runner import (
@@ -1061,9 +1062,7 @@ def summarize_batch(
         fam = str(rec.get("family") or "UNKNOWN")
         v = str((rec.get("verdict") or {}).get("verdict") or "unknown")
         counts[v] = counts.get(v, 0) + 1
-        fc = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        fc["total"] += 1
-        fc[v] = fc.get(v, 0) + 1
+        record_family_verdict(by_family, fam, v)
         if v != "pass":
             failed_slots.append({
                 "slot_id": rec.get("slot_id"),

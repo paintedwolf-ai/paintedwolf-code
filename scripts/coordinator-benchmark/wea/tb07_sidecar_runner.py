@@ -34,6 +34,7 @@ SETTLED_SESSION_STATUSES = session_settled_statuses()
 
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
+from wea.checker import record_family_verdict
 from wea.observers import AuthorityObserver, hash_file, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.runner import (
@@ -1737,10 +1738,7 @@ def run_tb07_sidecar_batch(
         rpath = receipts_dir / f"{rec['slot_id']}.json"
         _save_json(rpath, rec)
         receipt_paths.append(str(rpath))
-        fam = rec["family"]
-        bucket = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        bucket["total"] += 1
-        bucket[rec["verdict"]] = bucket.get(rec["verdict"], 0) + 1
+        record_family_verdict(by_family, rec["family"], rec["verdict"])
 
     summary = {
         "schema": "wea-tb07-sidecar-summary-v1",
