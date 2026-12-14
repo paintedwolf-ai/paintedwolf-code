@@ -338,17 +338,22 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 		t.Fatalf("expected ask before chat grant: res=%+v err=%v", resBefore, err)
 	}
 
-	chatGrant := hitl.ApprovalGrant{
-		ID:                "grant-chat-deploy",
-		Scope:             hitl.ApprovalGrantScopeChat,
-		ChatSessionID:     "chat-alpha",
-		ProjectID:         "proj-a",
-		ProjectDir:        projADir,
-		Predicate:         hitl.ApprovalGrantPredicate{Category: string(settings.ApprovalCategoryCommand), Pattern: "deploy staging"},
-		Witness:           witnessA,
-		GrantedAt:         time.Now().UTC(),
-		GrantedByPersonID: "person-owner",
+	offers := ruleGate.GrantOffers(chatAction, resBefore)
+	var chatOffer *hitl.ApprovalGrantOffer
+	for i := range offers {
+		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Scope == hitl.ApprovalGrantScopeChat {
+			chatOffer = &offers[i]
+			break
+		}
 	}
+	if chatOffer == nil {
+		t.Fatalf("GrantOffers(%+v) returned no chat-scoped offer: %+v", chatAction, offers)
+	}
+	if chatOffer.Grant.Predicate.Category != hitl.ApprovalGrantCategoryActionSet {
+		t.Fatalf("command chat offer category = %q, want %q", chatOffer.Grant.Predicate.Category, hitl.ApprovalGrantCategoryActionSet)
+	}
+	chatGrant := chatOffer.Grant
+	chatGrant.GrantedByPersonID = "person-owner"
 	if _, err := ruleGate.ApplyGrant(chatGrant); err != nil {
 		t.Fatalf("ApplyGrant chat: %v", err)
 	}
@@ -387,6 +392,37 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 	ruleGate.ForgetSession("chat-alpha")
 	if ruleGate.GrantCovers(chatAction) {
 		t.Fatalf("chat grant MUST NOT match after ForgetSession")
+	}
+
+	// Raw command predicates cannot acquire reusable authority at any scope (chat, project, or device).
+	rawCommandExpiry := time.Now().UTC().Add(24 * time.Hour)
+	for _, scope := range []hitl.ApprovalGrantScope{
+		hitl.ApprovalGrantScopeChat,
+		hitl.ApprovalGrantScopeProject,
+		hitl.ApprovalGrantScopeDevice,
+	} {
+		applied, err := ruleGate.ApplyGrant(hitl.ApprovalGrant{
+			ID:                "grant-raw-command-" + string(scope),
+			Scope:             scope,
+			ChatSessionID:     "chat-alpha",
+			ProjectID:         "proj-a",
+			ProjectDir:        projADir,
+			Title:             "Raw command attempt",
+			Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryCommand, Pattern: "deploy staging"},
+			Witness:           witnessA,
+			GrantedAt:         time.Now().UTC(),
+			ExpiresAt:         &rawCommandExpiry,
+			GrantedByPersonID: "person-owner",
+		})
+		if applied || err == nil {
+			t.Fatalf("raw command ApplyGrant(scope=%s) = (%v, %v), want (false, non-nil error)", scope, applied, err)
+		}
+	}
+	if ruleGate.GrantCovers(chatAction) {
+		t.Fatalf("rejected raw command grant must not cover action")
+	}
+	if persisted := store.GlobalGrants(); len(persisted) != 0 {
+		t.Fatalf("rejected raw command durable grants persisted: %+v", persisted)
 	}
 
 	// 2. Project-scoped grant: matches proj-a, NEVER matches proj-b, and revoking stops reuse.
