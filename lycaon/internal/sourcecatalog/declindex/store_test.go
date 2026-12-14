@@ -766,15 +766,6 @@ func TestManagerConcurrentForegroundOverflowConvergesOnRelease(t *testing.T) {
 	}
 }
 
-type metadataOverrideFileInfo struct {
-	os.FileInfo
-	size    int64
-	modTime time.Time
-}
-
-func (m metadataOverrideFileInfo) Size() int64        { return m.size }
-func (m metadataOverrideFileInfo) ModTime() time.Time { return m.modTime }
-
 func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *testing.T) {
 	root := t.TempDir()
 	rel := "a.go"
@@ -785,48 +776,11 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	openedInfo, err := os.Lstat(abs)
 	testutil.FailErr(t, "lstat original", err)
 
-	// 1. Deterministic metadata-snapshot boundary checks (same inode, unchanged lstatInfo,
-	//    differing reopened fInfo size or stamp).
-	stampFn := func(fi os.FileInfo) FileStamp {
-		return FileStamp{
-			Modified: fi.ModTime().UnixNano(),
-		}
-	}
-
-	diffSizeFInfo := metadataOverrideFileInfo{
-		FileInfo: openedInfo,
-		size:     openedInfo.Size() + 5,
-		modTime:  openedInfo.ModTime(),
-	}
-	if !os.SameFile(openedInfo, diffSizeFInfo) {
-		t.Fatalf("expected metadataOverrideFileInfo to preserve same-inode identity")
-	}
-	reason, valErr := validateRecheckedMetadata(rel, openedInfo, int64(len(origContent)), openedInfo, diffSizeFInfo, stampFn)
-	if reason != "concurrent_modification" || valErr == nil {
-		t.Fatalf("differing reopened size = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
-	}
-
-	diffStampFInfo := metadataOverrideFileInfo{
-		FileInfo: openedInfo,
-		size:     openedInfo.Size(),
-		modTime:  openedInfo.ModTime().Add(time.Second),
-	}
-	if !os.SameFile(openedInfo, diffStampFInfo) {
-		t.Fatalf("expected metadataOverrideFileInfo to preserve same-inode identity for stamp check")
-	}
-	reason, valErr = validateRecheckedMetadata(rel, openedInfo, int64(len(origContent)), openedInfo, diffStampFInfo, stampFn)
-	if reason != "concurrent_modification" || valErr == nil {
-		t.Fatalf("differing reopened stamp = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
-	}
-
-	reason, valErr = validateRecheckedMetadata(rel, openedInfo, int64(len(origContent)), openedInfo, openedInfo, stampFn)
-	if reason != "" || valErr != nil {
+	// Unchanged control passes with real *os.fileStat snapshots.
+	if reason, valErr := validateRecheckedMetadata(rel, openedInfo, int64(len(origContent)), openedInfo, openedInfo, defaultFileStamp); reason != "" || valErr != nil {
 		t.Fatalf("unchanged metadata = (%q, %v), want (\"\", nil)", reason, valErr)
 	}
 
-	// 2. End-to-end recheckBeforePublish + store verification: same-inode edits
-	//    (differing size, and same size with differing stamp) return concurrent_modification
-	//    and prevent stale publication into SQLite.
 	osRoot, err := os.OpenRoot(root)
 	testutil.FailErr(t, "OpenRoot", err)
 	defer func() { _ = osRoot.Close() }()
@@ -840,19 +794,33 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 		decls:       []Declaration{{Path: rel, Name: "Old", Kind: "function", Line: 1}},
 	}
 
-	// Same-inode overwrite with differing size.
-	f, err := os.OpenFile(abs, os.O_WRONLY|os.O_TRUNC, 0o600)
-	testutil.FailErr(t, "open same-inode overwrite", err)
-	_, err = f.Write([]byte("DECL function UpdatedLonger\n"))
-	testutil.FailErr(t, "write same-inode overwrite", err)
-	testutil.FailErr(t, "close same-inode overwrite", f.Close())
+	// 1. Same-inode overwrite with differing size: capture real reopened f.Stat()
+	//    and verify validateRecheckedMetadata catches the reopened change even when
+	//    lstatInfo still holds the pre-edit snapshot, and recheckBeforePublish excludes it.
+	f1, err := os.OpenFile(abs, os.O_WRONLY|os.O_TRUNC, 0o600)
+	testutil.FailErr(t, "open same-inode size overwrite", err)
+	_, err = f1.Write([]byte("DECL function UpdatedLonger\n"))
+	testutil.FailErr(t, "write same-inode size overwrite", err)
+	testutil.FailErr(t, "close same-inode size overwrite", f1.Close())
 
+	rf1, err := osRoot.Open(rel)
+	testutil.FailErr(t, "reopen after size overwrite", err)
+	diffSizeFInfo, err := rf1.Stat()
+	_ = rf1.Close()
+	testutil.FailErr(t, "stat reopened after size overwrite", err)
+	if !os.SameFile(openedInfo, diffSizeFInfo) {
+		t.Fatalf("expected same-inode overwrite to preserve os.SameFile identity")
+	}
+	if reason, valErr := validateRecheckedMetadata(rel, openedInfo, int64(len(origContent)), openedInfo, diffSizeFInfo, defaultFileStamp); reason != "concurrent_modification" || valErr == nil {
+		t.Fatalf("differing reopened size = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
+	}
 	verified, pubErrs, pubReasons := recheckBeforePublish(osRoot, []fileUpdate{staleUpdate}, defaultFileStamp, 1)
 	if len(verified) != 0 || len(pubErrs) != 1 || len(pubReasons) != 1 || pubReasons[0] != "concurrent_modification" {
-		t.Fatalf("same-inode size edit: verified=%d errs=%+v reasons=%+v, want 0 verified and concurrent_modification", len(verified), pubErrs, pubReasons)
+		t.Fatalf("same-inode size edit recheck: verified=%d errs=%+v reasons=%+v, want 0 verified and concurrent_modification", len(verified), pubErrs, pubReasons)
 	}
 
-	// Restore exact original byte length on the same inode but advance mtime deterministically.
+	// 2. Same-inode overwrite restoring exact original byte length with a deterministically
+	//    advanced mtime via os.Chtimes: verify real identity, unchanged size, differing stamp.
 	f2, err := os.OpenFile(abs, os.O_WRONLY|os.O_TRUNC, 0o600)
 	testutil.FailErr(t, "open same-size overwrite", err)
 	_, err = f2.Write([]byte("DECL function New\n"))
@@ -861,8 +829,35 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	future := openedInfo.ModTime().Add(2 * time.Second)
 	testutil.FailErr(t, "chtimes", os.Chtimes(abs, future, future))
 
+	rf2, err := osRoot.Open(rel)
+	testutil.FailErr(t, "reopen after stamp overwrite", err)
+	diffStampFInfo, err := rf2.Stat()
+	_ = rf2.Close()
+	testutil.FailErr(t, "stat reopened after stamp overwrite", err)
+	if !os.SameFile(openedInfo, diffStampFInfo) {
+		t.Fatalf("expected same-size overwrite to preserve os.SameFile identity")
+	}
+	if diffStampFInfo.Size() != openedInfo.Size() {
+		t.Fatalf("expected same size (%d == %d) for stamp-only check", diffStampFInfo.Size(), openedInfo.Size())
+	}
+	if reason, valErr := validateRecheckedMetadata(rel, openedInfo, int64(len(origContent)), openedInfo, diffStampFInfo, defaultFileStamp); reason != "concurrent_modification" || valErr == nil {
+		t.Fatalf("differing reopened stamp = (%q, %v), want (concurrent_modification, non-nil)", reason, valErr)
+	}
 	verified2, pubErrs2, pubReasons2 := recheckBeforePublish(osRoot, []fileUpdate{staleUpdate}, defaultFileStamp, 1)
 	if len(verified2) != 0 || len(pubErrs2) != 1 || len(pubReasons2) != 1 || pubReasons2[0] != "concurrent_modification" {
-		t.Fatalf("same-inode stamp edit: verified=%d errs=%+v reasons=%+v, want 0 verified and concurrent_modification", len(verified2), pubErrs2, pubReasons2)
+		t.Fatalf("same-inode stamp edit recheck: verified=%d errs=%+v reasons=%+v, want 0 verified and concurrent_modification", len(verified2), pubErrs2, pubReasons2)
+	}
+
+	// 3. Exercise the real SQLite store: applying only verified updates (empty after concurrent_modification)
+	//    leaves zero stale "Old" declarations published in SQLite.
+	db, err := openDB(t.Context(), filepath.Join(t.TempDir(), "decl.db"))
+	testutil.FailErr(t, "openDB", err)
+	t.Cleanup(func() { _ = db.Close() })
+	_, _, err = applyUpdates(t.Context(), db, "v1", 1, verified2, nil, false)
+	testutil.FailErr(t, "applyUpdates", err)
+	var declCount int
+	testutil.FailErr(t, "count declarations", db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM declarations`).Scan(&declCount))
+	if declCount != 0 {
+		t.Fatalf("expected 0 published declarations after concurrent_modification exclusion, got %d", declCount)
 	}
 }
