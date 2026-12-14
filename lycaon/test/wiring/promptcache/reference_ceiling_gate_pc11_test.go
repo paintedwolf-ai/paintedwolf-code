@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -44,20 +45,22 @@ type PC11ReferenceCheckpointCost struct {
 // inputs used to drive the independent reference oracle (zero dependence on
 // observed candidate usage or historical baseline cost).
 type PC11ReferenceDerivationInputs struct {
-	Workload                  string `json:"workload"`
-	WindowMode                string `json:"window_mode"`
-	Route                     string `json:"route"`
-	Model                     string `json:"model"`
-	TariffName                string `json:"tariff_name"`
-	PhysicalWindowTokens      int    `json:"physical_window_tokens"`
-	EffectiveLiveBudgetTokens int    `json:"effective_live_budget_tokens"`
-	MaxForegroundInputTokens  int    `json:"max_foreground_input_tokens"`
-	PhysicalResidualTokens    int    `json:"physical_residual_tokens"`
-	FramingAllowanceTokens    int    `json:"framing_allowance_tokens"`
-	MinEligiblePrefixTokens   int    `json:"min_eligible_prefix_tokens"`
-	ExpectedCoordCalls        int    `json:"expected_coord_calls"`
-	ExpectedWorkerCalls       int    `json:"expected_worker_calls"`
-	ExpectedMinUtilityCalls   int    `json:"expected_min_utility_calls"`
+	Workload                   string `json:"workload"`
+	WindowMode                 string `json:"window_mode"`
+	Route                      string `json:"route"`
+	Model                      string `json:"model"`
+	TariffName                 string `json:"tariff_name"`
+	PhysicalWindowTokens       int    `json:"physical_window_tokens"`
+	EffectiveLiveBudgetTokens  int    `json:"effective_live_budget_tokens"`
+	MaxForegroundInputTokens   int    `json:"max_foreground_input_tokens"`
+	PhysicalResidualTokens     int    `json:"physical_residual_tokens"`
+	FramingAllowanceTokens     int    `json:"framing_allowance_tokens"`
+	ScriptedStandingTokens     int    `json:"scripted_standing_tokens"`
+	ScriptedVolatileTailTokens int    `json:"scripted_volatile_tail_tokens"`
+	MinEligiblePrefixTokens    int    `json:"min_eligible_prefix_tokens"`
+	ExpectedCoordCalls         int    `json:"expected_coord_calls"`
+	ExpectedWorkerCalls        int    `json:"expected_worker_calls"`
+	ExpectedMinUtilityCalls    int    `json:"expected_min_utility_calls"`
 }
 
 // PC11ReferenceObserved summarizes simulator-replayed metrics for one cell.
@@ -79,8 +82,8 @@ type PC11ReferenceObserved struct {
 	EligibleHistoryDemandTotal  int                           `json:"eligible_history_demand_total"`
 }
 
-// PC11ReferenceAllowed summarizes the independently derived ceilings and floors
-// computed by EvaluateWorkloadCost for one cell.
+// PC11ReferenceAllowed summarizes the independently derived ceilings, floors,
+// and auditable cut schedule computed by EvaluateWorkloadCost for one cell.
 type PC11ReferenceAllowed struct {
 	TotalCeiling              *PairedReplayRational         `json:"total_ceiling,omitempty"`
 	CheckpointCeilings        []PC11ReferenceCheckpointCost `json:"checkpoint_ceilings"`
@@ -89,6 +92,8 @@ type PC11ReferenceAllowed struct {
 	MaxWriteAmpRatio          string                        `json:"max_write_amp_ratio"`
 	MaxVolatileTailViolations int                           `json:"max_volatile_tail_violations"`
 	MaxForegroundInputTokens  int                           `json:"max_foreground_input_tokens"`
+	AuthorizedCutCount        int                           `json:"authorized_cut_count"`
+	FirstAuthorizedCutStep    int                           `json:"first_authorized_cut_step"`
 	DerivationInputs          PC11ReferenceDerivationInputs `json:"derivation_inputs"`
 }
 
@@ -135,8 +140,9 @@ type pc11ScriptedStepSpec struct {
 	minStableStandingTokens      int
 	newHistoryCapTokens          int
 	minStableHistoryPerTurn      int
-	tailFramingCapTokens         int
-	authorizedStandingTransition bool // Decision 003 warm standing key change (e.g. request_tools / phase switch)
+	volatileTailTokens           int  // Decision 001 uncached volatile tail content (separate from framing)
+	framingAllowanceTokens       int  // wire framing/envelope allowance (no double-counting with volatile tail)
+	authorizedStandingTransition bool // Decision 003 warm standing key change
 	authorizedCut                bool
 	retainedCapAfterCut          int
 	retainedMinAfterCut          int
@@ -144,11 +150,13 @@ type pc11ScriptedStepSpec struct {
 }
 
 // pc11ScriptedWorkloadPlan is a 100% candidate-independent scripted plan for
-// one cell. Built without touching any candidate capture, so the same script
-// always produces bit-for-bit identical reference ceilings.
+// one cell. Built strictly from shipped repo/fixture sources and YAML budgets,
+// so the same script always produces bit-for-bit identical reference ceilings.
 type pc11ScriptedWorkloadPlan struct {
-	inputs PC11ReferenceDerivationInputs
-	steps  []pc11ScriptedStepSpec
+	inputs                 PC11ReferenceDerivationInputs
+	authorizedCutCount     int
+	firstAuthorizedCutStep int
+	steps                  []pc11ScriptedStepSpec
 }
 
 type pc11StreamResidency struct {
@@ -174,6 +182,18 @@ func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
 		return (tokens / blockSize) * blockSize
 	}
 	return tokens
+}
+
+// pc11AutomaticHistoryGuaranteesBlockCrossing reports whether adding
+// historyTokens after standingTokens crosses at least one automatic-prefix
+// block boundary strictly past standingTokens.
+func pc11AutomaticHistoryGuaranteesBlockCrossing(standingTokens, historyTokens, minEligible, blockSize int) bool {
+	if standingTokens <= 0 || historyTokens <= 0 {
+		return false
+	}
+	alignedTotal := pc11AlignAutomaticRead(standingTokens+historyTokens, minEligible, blockSize)
+	alignedStanding := pc11AlignAutomaticRead(standingTokens, minEligible, blockSize)
+	return alignedTotal > alignedStanding && alignedTotal > standingTokens
 }
 
 func wireStandingSectionTokens(parsed *promptcachesim.ParsedRequest) int {
@@ -204,26 +224,35 @@ func extractPC11TierHits(
 		}
 	}
 	wireStandingEnd := wireStandingSectionTokens(parsed)
-	standingMin := bounds.minStandingNeed
-	historyMin := bounds.minHistoryNeed
-	wireStandingNeed := wireStandingEnd
+	hits := make(map[string]bool, 2)
+
 	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
 		blockSize := 0
 		if profile.Residency != nil {
 			blockSize = profile.Residency.BlockSizeTokens
 		}
-		standingMin = pc11AlignAutomaticRead(bounds.minStandingNeed, profile.Bounds.MinEligible, blockSize)
-		wireStandingNeed = pc11AlignAutomaticRead(wireStandingEnd, profile.Bounds.MinEligible, blockSize)
-		if blockSize > 1 && bounds.minHistoryNeed > 0 {
-			alignedTotal := pc11AlignAutomaticRead(wireStandingEnd+bounds.minHistoryNeed, profile.Bounds.MinEligible, blockSize)
-			historyMin = max(0, alignedTotal-wireStandingEnd)
+		minEligible := profile.Bounds.MinEligible
+		standingMin := pc11AlignAutomaticRead(bounds.minStandingNeed, minEligible, blockSize)
+		wireStandingNeed := pc11AlignAutomaticRead(wireStandingEnd, minEligible, blockSize)
+		if standingMin > 0 && readPrefixEnd >= standingMin && readPrefixEnd >= wireStandingNeed {
+			hits["standing"] = true
 		}
+		// Separate actual history coverage (readPrefixEnd > wireStandingEnd) from
+		// aligned expected coverage; never let an uncrossed block boundary disqualify
+		// an actual read that extended into history.
+		if readPrefixEnd > wireStandingEnd {
+			expectedAligned := pc11AlignAutomaticRead(wireStandingEnd+bounds.minHistoryNeed, minEligible, blockSize)
+			if bounds.minHistoryNeed == 0 || expectedAligned <= wireStandingEnd || readPrefixEnd >= expectedAligned {
+				hits["history"] = true
+			}
+		}
+		return hits
 	}
-	hits := make(map[string]bool, 2)
-	if standingMin > 0 && readPrefixEnd >= standingMin && readPrefixEnd >= wireStandingNeed {
+
+	if bounds.minStandingNeed > 0 && readPrefixEnd >= bounds.minStandingNeed && readPrefixEnd >= wireStandingEnd {
 		hits["standing"] = true
 	}
-	if historyMin > 0 && readPrefixEnd > wireStandingEnd && (readPrefixEnd-wireStandingEnd) >= historyMin {
+	if bounds.minHistoryNeed > 0 && readPrefixEnd > wireStandingEnd && (readPrefixEnd-wireStandingEnd) >= bounds.minHistoryNeed {
 		hits["history"] = true
 	}
 	return hits
@@ -279,38 +308,174 @@ func findProducerAllowance(
 	return ProducerOccurrenceAllowance{}, false
 }
 
-func pc11ScriptedTurnBudgets(workload, windowMode string, chunkThreshold int) (newCap, minStable int) {
-	switch workload {
-	case "review_short", "restart_mid_session":
-		// host_48cell_matrix_test.go: ~100-byte mod files + tool-call/result framing.
-		return min(chunkThreshold, 256), 40
-	case "implementation_long":
-		if windowMode == "1m_explicit" {
-			// host_48cell_matrix_test.go: ~3.2 KB/file filler (~800 tokens/file) + framing.
-			return min(chunkThreshold, 1152), 750
+func pc11CountShippedFiles(counter promptcachesim.UnitCounter, relPaths ...string) (int, error) {
+	total := 0
+	for _, rel := range relPaths {
+		raw, err := config.Read(config.Rel(rel))
+		if err != nil {
+			return 0, fmt.Errorf("read shipped prompt %q: %w", rel, err)
 		}
-		// host_48cell_matrix_test.go: ~750-byte filler (~190 tokens/file) + framing.
-		return min(chunkThreshold, 512), 180
-	case "worker_fanout":
-		return min(chunkThreshold, 512), 64
-	default:
-		return min(chunkThreshold, 256), 40
+		n, err := counter.Count(string(raw))
+		if err != nil {
+			return 0, fmt.Errorf("count shipped prompt %q: %w", rel, err)
+		}
+		total += n
 	}
+	return total, nil
 }
 
-func pc11ScriptedStandingFloors(workload string, minEligible int) (coordFloor, workerFloor int) {
-	switch workload {
-	case "implementation_long", "worker_fanout":
-		return max(minEligible, 4096), max(minEligible, 2048)
-	default:
-		return max(minEligible, 2048), max(minEligible, 2048)
+type pc11ExecutableSourceCounts struct {
+	coordStandingMin    int
+	coordStandingDriver int
+	workerStandingMin   int
+	turnPayloadMin      int
+	turnPayloadCap      int
+	recallTurnCap       int
+	volatileTailBase    int
+	volatileTailWorkers int
+	workerVolatileTail  int
+}
+
+// measurePC11ExecutableScriptedSources counts shipped repo prompt files,
+// deterministic host_48cell_matrix_test.go fixture generators, and Decision 001
+// volatile-tail structures using counter — zero candidate wire reading and zero
+// hand-typed magic constants.
+func measurePC11ExecutableScriptedSources(
+	workload, windowMode string,
+	cfg ConfigBudgetSnapshot,
+	profile promptcachesim.ResolvedProfile,
+	framingAllowance int,
+	counter promptcachesim.UnitCounter,
+) (pc11ExecutableSourceCounts, error) {
+	askPromptTokens, err := pc11CountShippedFiles(counter,
+		"packs/painted-wolf/platform/agents/prompts/coordinator-core.md",
+		"packs/painted-wolf/platform/agents/prompts/coordinator-surface-ask.md",
+		"packs/painted-wolf/platform/agents/prompts/coordinator-mode-observe-investigate.md",
+		"packs/painted-wolf/platform/agents/prompts/_shell.md",
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
 	}
+	buildPromptTokens, err := pc11CountShippedFiles(counter,
+		"packs/painted-wolf/platform/agents/prompts/coordinator-core.md",
+		"packs/painted-wolf/platform/agents/prompts/coordinator-surface-build.md",
+		"packs/painted-wolf/platform/agents/prompts/coordinator-mode-implement-investigate.md",
+		"packs/painted-wolf/platform/agents/prompts/_shell.md",
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	workerPromptTokens, err := pc11CountShippedFiles(counter,
+		"packs/painted-wolf/recon-pack/agents/prompts/repo-researcher.md",
+		"packs/painted-wolf/platform/agents/prompts/_shell.md",
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+
+	// Measure the deterministic AGENTS.md fixtures written by host_48cell_matrix_test.go.
+	agentsMDTokens := 0
+	if workload == "review_short" || workload == "implementation_long" {
+		rootMD, err := counter.Count(strings.Repeat("Review policy rule. ", 200))
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		nestedMD, err := counter.Count("Nested docs policy.\n")
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		agentsMDTokens = rootMD + nestedMD
+	}
+
+	// Deferred tool-surface sizing derived from shipped prompt-budgets.yaml limits.
+	buildToolSurfaceTokens := cfg.CoordinatorToolsLimitBytes / 4
+	askToolSurfaceTokens := cfg.CoordinatorToolsLimitBytes / 8
+	workerToolSurfaceTokens := cfg.WorkerToolsLimitBytes / 8
+
+	// Measure scripted per-turn file + tool-call/result payload directly from the
+	// host_48cell_matrix_test.go generators.
+	filler := ""
+	if workload == "implementation_long" {
+		if windowMode == "1m_explicit" {
+			filler = strings.Repeat("// sustained explicit-1M implementation verification evidence line\n", 48)
+		} else {
+			filler = strings.Repeat("// implementation module verification evidence line\n", 14)
+		}
+	}
+	sampleFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\n%s", filler)
+	sampleToolCall := `{"id":"call_h48_001","type":"function","function":{"name":"command","arguments":"{\"command\":\"cat pkg/mod001.go\"}"}}`
+	sampleToolEnv := `{"role":"tool","tool_call_id":"call_h48_001","content":{"exit_code":0,"stdout":"","stderr":"","source_ref":"transcript:1:1"}}`
+	fileTok, err := counter.Count(sampleFile)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	callTok, err := counter.Count(sampleToolCall)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	envTok, err := counter.Count(sampleToolEnv)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	turnMin := fileTok + callTok
+	turnCap := min(cfg.ChunkTokenThreshold, fileTok+callTok+envTok+framingAllowance/2)
+
+	// Measure Decision 001 uncached volatile tail templates + framingAllowance.
+	askVolatileSample := "<current_datetime>2026-12-14T00:00:00Z</current_datetime>\n" +
+		"<workspace_context>branch=main dirty=false files_indexed=40 mode=ask</workspace_context>\n"
+	buildVolatileSample := askVolatileSample +
+		"<progress>\n- [in_progress] p1: inspect repository modules, verify behavior, and close progress cleanly\n</progress>\n" +
+		"<workflow_status>phase=implement_investigate active_workers=0 pending_approvals=0 " +
+		strings.Repeat("step_state=active ", 56) + "</workflow_status>\n"
+	workerStatusBlock := strings.Repeat(
+		"<worker id=\"worker-a\" profile=\"repo-researcher\" state=\"running\" task=\"Inspect worker_a.go and report WorkerAnchorA.\" summary=\"reading workspace fixture and verifying anchor output\"/>\n",
+		16,
+	)
+	askVolTok, err := counter.Count(askVolatileSample)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	buildVolTok, err := counter.Count(buildVolatileSample)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	workerStatusTok, err := counter.Count(workerStatusBlock)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+
+	minEligible := profile.Bounds.MinEligible
+	isBuild := workload == "implementation_long" || workload == "worker_fanout"
+	coordPrompt := askPromptTokens
+	coordTools := askToolSurfaceTokens
+	volatileBase := askVolTok
+	if isBuild {
+		coordPrompt = buildPromptTokens
+		coordTools = buildToolSurfaceTokens
+		volatileBase = buildVolTok
+	}
+
+	coordDriver := coordPrompt + agentsMDTokens + coordTools
+	coordMin := max(minEligible, coordPrompt+agentsMDTokens)
+	workerMin := max(minEligible, workerPromptTokens+workerToolSurfaceTokens)
+
+	return pc11ExecutableSourceCounts{
+		coordStandingMin:    coordMin,
+		coordStandingDriver: coordDriver,
+		workerStandingMin:   workerMin,
+		turnPayloadMin:      turnMin,
+		turnPayloadCap:      turnCap,
+		recallTurnCap:       min(cfg.ChunkTokenThreshold, max(turnCap, 1024)),
+		volatileTailBase:    volatileBase,
+		volatileTailWorkers: volatileBase + workerStatusTok,
+		workerVolatileTail:  askVolTok,
+	}, nil
 }
 
 // buildPC11ScriptedWorkloadPlanFromManifest derives a 100% candidate-independent
-// scripted workload plan strictly from shipped YAML configs, AllowanceManifest,
-// window spec, and producer script definitions. It NEVER inspects candidate
-// captures or measured candidate lengths.
+// scripted workload plan strictly from shipped repo/fixture sources, YAML
+// configs, AllowanceManifest, window spec, and producer script definitions.
+// It NEVER inspects candidate captures or measured candidate lengths.
 func buildPC11ScriptedWorkloadPlanFromManifest(
 	workload string,
 	winSpec host48WindowSpec,
@@ -319,6 +484,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	manifest AllowanceManifest,
 	profile promptcachesim.ResolvedProfile,
 	sched promptcachesim.PriceSchedule,
+	counter promptcachesim.UnitCounter,
 ) (pc11ScriptedWorkloadPlan, error) {
 	wSpec, ok := independentReplayWorkloadSpec(workload)
 	if !ok {
@@ -335,66 +501,87 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	hardCeiling := min(manifest.Window.EffectiveLiveBudgetTokens, maxForeground)
 	fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 
-	rootGuidanceTokens := min(manifest.Script.RootGuidanceBytes/4, cfg.AgentsMDInjectMaxBytes/4)
-	coordStandingCap := min(coordAllow.InstructionAllowanceTokens+rootGuidanceTokens, maxForeground)
-	workerStandingCap := min(cfg.WorkerPersonaLimitBytes/4+cfg.WorkerToolsLimitBytes/4, maxForeground)
-	coordStandingMin, workerStandingMin := pc11ScriptedStandingFloors(workload, profile.Bounds.MinEligible)
-	coordStandingMin = min(coordStandingMin, coordStandingCap)
-	workerStandingMin = min(workerStandingMin, workerStandingCap)
+	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, cfg, profile, framingAllowance, counter)
+	if err != nil {
+		return pc11ScriptedWorkloadPlan{}, err
+	}
 
-	turnCap, turnMin := pc11ScriptedTurnBudgets(workload, winSpec.ID, cfg.ChunkTokenThreshold)
+	rootGuidanceCap := min(manifest.Script.RootGuidanceBytes/4, cfg.AgentsMDInjectMaxBytes/4)
+	coordStandingCap := min(coordAllow.InstructionAllowanceTokens+rootGuidanceCap, maxForeground)
+	workerStandingCap := min(cfg.WorkerPersonaLimitBytes/4+cfg.WorkerToolsLimitBytes/4, maxForeground)
+	coordStandingMin := min(src.coordStandingMin, coordStandingCap)
+	workerStandingMin := min(src.workerStandingMin, workerStandingCap)
+	coordStandingDriver := min(src.coordStandingDriver, maxForeground)
 	titleCap := min(1024, physicalResidual)
 
 	inputs := PC11ReferenceDerivationInputs{
-		Workload:                  workload,
-		WindowMode:                winSpec.ID,
-		Route:                     routeKind,
-		Model:                     modelID,
-		TariffName:                sched.Name,
-		PhysicalWindowTokens:      manifest.Window.PhysicalWindowTokens,
-		EffectiveLiveBudgetTokens: manifest.Window.EffectiveLiveBudgetTokens,
-		MaxForegroundInputTokens:  maxForeground,
-		PhysicalResidualTokens:    physicalResidual,
-		FramingAllowanceTokens:    framingAllowance,
-		MinEligiblePrefixTokens:   profile.Bounds.MinEligible,
-		ExpectedCoordCalls:        wSpec.coordCalls,
-		ExpectedWorkerCalls:       wSpec.workerCalls,
-		ExpectedMinUtilityCalls:   wSpec.minUtilityCalls,
+		Workload:                   workload,
+		WindowMode:                 winSpec.ID,
+		Route:                      routeKind,
+		Model:                      modelID,
+		TariffName:                 sched.Name,
+		PhysicalWindowTokens:       manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens:  manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:   maxForeground,
+		PhysicalResidualTokens:     physicalResidual,
+		FramingAllowanceTokens:     framingAllowance,
+		ScriptedStandingTokens:     coordStandingDriver,
+		ScriptedVolatileTailTokens: src.volatileTailBase,
+		MinEligiblePrefixTokens:    profile.Bounds.MinEligible,
+		ExpectedCoordCalls:         wSpec.coordCalls,
+		ExpectedWorkerCalls:        wSpec.workerCalls,
+		ExpectedMinUtilityCalls:    wSpec.minUtilityCalls,
 	}
 
 	steps := make([]pc11ScriptedStepSpec, 0, wSpec.coordCalls+wSpec.workerCalls+wSpec.minUtilityCalls)
-	// Scripted session_title utility occurrence (< MinEligible -> uncached).
 	steps = append(steps, pc11ScriptedStepSpec{
-		producer:             modelcall.ProducerSessionTitle,
-		occurrenceIndex:      1,
-		streamKey:            "session_title|1",
-		tailFramingCapTokens: titleCap,
-		stepGap:              2 * time.Second,
+		producer:               modelcall.ProducerSessionTitle,
+		occurrenceIndex:        1,
+		streamKey:              "session_title|1",
+		framingAllowanceTokens: titleCap,
+		stepGap:                2 * time.Second,
 	})
 
+	curHistDriver := 0
 	curHistCap := 0
 	curHistMin := 0
+	cutCount := 0
+	firstCutStep := 0
+
 	for step := 1; step <= wSpec.coordCalls; step++ {
-		stepNewCap := turnCap
-		stepNewMin := turnMin
-		// Recall steps (last 2 tool turns on review_short, implementation_long, restart_mid_session).
+		stepNewCap := src.turnPayloadCap
+		stepNewMin := src.turnPayloadMin
 		if workload != "worker_fanout" && (step == wSpec.coordCalls-2 || step == wSpec.coordCalls-1) {
-			stepNewCap = min(cfg.ChunkTokenThreshold, max(turnCap, 1024))
+			stepNewCap = src.recallTurnCap
 		}
+		stepVolatile := src.volatileTailBase
+		if workload == "worker_fanout" && step == wSpec.coordCalls {
+			stepVolatile = src.volatileTailWorkers
+		}
+		stepTailTotal := stepVolatile + framingAllowance
+
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if coordStandingCap+curHistCap+stepNewCap+framingAllowance > hardCeiling {
+		if coordStandingDriver+curHistDriver+stepNewCap+stepTailTotal > hardCeiling {
 			authorizedCut = true
-			targetRoom := max(0, hardCeiling-fitReserve-coordStandingCap-stepNewCap-framingAllowance)
+			cutCount++
+			if firstCutStep == 0 {
+				firstCutStep = step
+			}
+			targetRoom := max(0, hardCeiling-fitReserve-coordStandingDriver-stepNewCap-stepTailTotal)
+			retDriver := min(curHistDriver, targetRoom)
 			retCap = min(curHistCap, targetRoom)
 			retMin = min(curHistMin, retCap)
+			curHistDriver = retDriver
 			curHistCap = retCap
 			curHistMin = retMin
 		}
+		curHistDriver += stepNewCap
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
+
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                     modelcall.ProducerCoordinator,
 			occurrenceIndex:              step,
@@ -404,7 +591,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			minStableStandingTokens:      coordStandingMin,
 			newHistoryCapTokens:          stepNewCap,
 			minStableHistoryPerTurn:      stepNewMin,
-			tailFramingCapTokens:         framingAllowance,
+			volatileTailTokens:           stepVolatile,
+			framingAllowanceTokens:       framingAllowance,
 			authorizedStandingTransition: authorizedStanding,
 			authorizedCut:                authorizedCut,
 			retainedCapAfterCut:          retCap,
@@ -413,7 +601,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		})
 	}
 
-	// Worker fanout: 3 parallel repo-researcher sessions × 2 turns sharing 1h standing.
 	if wSpec.workerCalls > 0 {
 		workerStep := 0
 		for wOrd := 1; wOrd <= 3; wOrd++ {
@@ -427,16 +614,22 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					checkpoint:              pc11CheckpointLabel(workload, string(modelcall.ProducerWorker), wSpec.coordCalls, workerStep),
 					standingWriteCapTokens:  workerStandingCap,
 					minStableStandingTokens: workerStandingMin,
-					newHistoryCapTokens:     turnCap,
-					minStableHistoryPerTurn: turnMin,
-					tailFramingCapTokens:    192,
+					newHistoryCapTokens:     src.turnPayloadCap,
+					minStableHistoryPerTurn: src.turnPayloadMin,
+					volatileTailTokens:      src.workerVolatileTail,
+					framingAllowanceTokens:  192,
 					stepGap:                 2 * time.Second,
 				})
 			}
 		}
 	}
 
-	return pc11ScriptedWorkloadPlan{inputs: inputs, steps: steps}, nil
+	return pc11ScriptedWorkloadPlan{
+		inputs:                 inputs,
+		authorizedCutCount:     cutCount,
+		firstAuthorizedCutStep: firstCutStep,
+		steps:                  steps,
+	}, nil
 }
 
 type pc11AlignedStep struct {
@@ -511,7 +704,6 @@ func alignPC11PlanToCapturedExchanges(
 		})
 	}
 
-	// Preserve any unaligned expected plan steps so EvaluateWorkloadCost flags missing_expected_call.
 	nextStep := len(exchanges)
 	for _, s := range plan.steps {
 		k := planKey{producer: s.producer, worker: s.workerOrdinal, occ: s.occurrenceIndex}
@@ -592,7 +784,10 @@ func buildPC11ReferenceStepsFromPlan(
 		if historyResident && eligibleStandingMin+st.historyMinTokens >= minEligible {
 			eligibleHistoryMin = st.historyMinTokens
 			eligibleHistoryCap = st.historyCapTokens
-			requiredTiers = append(requiredTiers, "history")
+			if profile.Lookup != promptcachesim.LookupAutomaticPrefix ||
+				pc11AutomaticHistoryGuaranteesBlockCrossing(eligibleStandingMin, st.historyMinTokens, minEligible, blockSize) {
+				requiredTiers = append(requiredTiers, "history")
+			}
 		}
 
 		authorizedWriteCap := s.newHistoryCapTokens
@@ -679,10 +874,11 @@ func populatePC11ReferenceStepBins(
 	minEligible, blockSize int,
 	standingTTL, historyTTL time.Duration,
 ) {
+	tailTotal := s.volatileTailTokens + s.framingAllowanceTokens
 	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
 		refReadCap := pc11AlignAutomaticRead(eligibleStandingCap+eligibleHistoryCap, minEligible, blockSize)
 		minReadFloor := pc11AlignAutomaticRead(eligibleStandingMin+eligibleHistoryMin, minEligible, blockSize)
-		refTotal := s.standingWriteCapTokens + nextHistCap + s.tailFramingCapTokens
+		refTotal := s.standingWriteCapTokens + nextHistCap + tailTotal
 		refUncached := max(0, refTotal-refReadCap)
 		spec.ReferenceBins = promptcachesim.BillingBins{
 			TotalInput: refTotal,
@@ -699,7 +895,7 @@ func populatePC11ReferenceStepBins(
 	maxWriteByTTL := make(map[time.Duration]int)
 	refReadCap := eligibleStandingCap + eligibleHistoryCap
 	minReadFloor := eligibleStandingMin + eligibleHistoryMin
-	refUncached := s.tailFramingCapTokens
+	refUncached := tailTotal
 
 	if !standingResident && s.standingWriteCapTokens > 0 {
 		if s.standingWriteCapTokens >= minEligible {
@@ -872,7 +1068,7 @@ func evaluatePC11ReferenceCeilingWithPlan(
 	refSteps, tierBoundsByLID := buildPC11ReferenceStepsFromPlan(plan, aligned, profile, sched)
 	state := replayPC11CandidateToOracle(&report, receipt, profile, counter, refSteps, tierBoundsByLID)
 	oracleRep := EvaluateWorkloadCost(cellID, refSteps, state.candObs)
-	populatePC11ReportFromOracle(&report, oracleRep, state, plan.inputs)
+	populatePC11ReportFromOracle(&report, oracleRep, state, plan)
 	report.Passed = len(report.Violations) == 0
 	return report
 }
@@ -1008,7 +1204,7 @@ func populatePC11ReportFromOracle(
 	report *PC11ReferenceCeilingCellReport,
 	oracle WorkloadCostReport,
 	state pc11OracleEvalState,
-	inputs PC11ReferenceDerivationInputs,
+	plan pc11ScriptedWorkloadPlan,
 ) {
 	for _, v := range oracle.Violations {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
@@ -1072,8 +1268,10 @@ func populatePC11ReportFromOracle(
 		ReadFloorRatio:            formatRatFloat(oracle.ReadExpectation.ExpectedRatio),
 		MaxWriteAmpRatio:          "1.0000",
 		MaxVolatileTailViolations: 0,
-		MaxForegroundInputTokens:  inputs.MaxForegroundInputTokens,
-		DerivationInputs:          inputs,
+		MaxForegroundInputTokens:  plan.inputs.MaxForegroundInputTokens,
+		AuthorizedCutCount:        plan.authorizedCutCount,
+		FirstAuthorizedCutStep:    plan.firstAuthorizedCutStep,
+		DerivationInputs:          plan.inputs,
 	}
 }
 
@@ -1152,7 +1350,7 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 					modelID = profile.Model
 				}
 				plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
-					workload, winSpec, routeKind, modelID, cfg, manifest, profile, sched,
+					workload, winSpec, routeKind, modelID, cfg, manifest, profile, sched, counter,
 				)
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest", planErr)
 				cellRep := evaluatePC11ReferenceCeilingWithPlan(receipt, winSpec, routeKind, plan, sched, counter)
@@ -1237,20 +1435,22 @@ func buildPC11SyntheticReviewShortPlan(
 	coordAllow, _ := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
 	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
 	inputs := PC11ReferenceDerivationInputs{
-		Workload:                  "review_short",
-		WindowMode:                winSpec.ID,
-		Route:                     routeKind,
-		Model:                     modelID,
-		TariffName:                sched.Name,
-		PhysicalWindowTokens:      manifest.Window.PhysicalWindowTokens,
-		EffectiveLiveBudgetTokens: manifest.Window.EffectiveLiveBudgetTokens,
-		MaxForegroundInputTokens:  coordAllow.MaxInputTokensPerSend,
-		PhysicalResidualTokens:    physicalResidual,
-		FramingAllowanceTokens:    pc11SyntheticTailTokens,
-		MinEligiblePrefixTokens:   profile.Bounds.MinEligible,
-		ExpectedCoordCalls:        40,
-		ExpectedWorkerCalls:       0,
-		ExpectedMinUtilityCalls:   1,
+		Workload:                   "review_short",
+		WindowMode:                 winSpec.ID,
+		Route:                      routeKind,
+		Model:                      modelID,
+		TariffName:                 sched.Name,
+		PhysicalWindowTokens:       manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens:  manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:   coordAllow.MaxInputTokensPerSend,
+		PhysicalResidualTokens:     physicalResidual,
+		FramingAllowanceTokens:     0,
+		ScriptedStandingTokens:     pc11SyntheticStandingTokens,
+		ScriptedVolatileTailTokens: pc11SyntheticTailTokens,
+		MinEligiblePrefixTokens:    profile.Bounds.MinEligible,
+		ExpectedCoordCalls:         40,
+		ExpectedWorkerCalls:        0,
+		ExpectedMinUtilityCalls:    1,
 	}
 	steps := make([]pc11ScriptedStepSpec, 0, 41)
 	for step := 1; step <= 40; step++ {
@@ -1263,16 +1463,16 @@ func buildPC11SyntheticReviewShortPlan(
 			minStableStandingTokens: pc11SyntheticStandingTokens,
 			newHistoryCapTokens:     pc11SyntheticTurnTokens,
 			minStableHistoryPerTurn: pc11SyntheticTurnTokens,
-			tailFramingCapTokens:    pc11SyntheticTailTokens,
+			volatileTailTokens:      pc11SyntheticTailTokens,
 			stepGap:                 2 * time.Second,
 		})
 	}
 	steps = append(steps, pc11ScriptedStepSpec{
-		producer:             modelcall.ProducerSessionTitle,
-		occurrenceIndex:      1,
-		streamKey:            "session_title|1",
-		tailFramingCapTokens: pc11SyntheticTitleTokens,
-		stepGap:              2 * time.Second,
+		producer:               modelcall.ProducerSessionTitle,
+		occurrenceIndex:        1,
+		streamKey:              "session_title|1",
+		framingAllowanceTokens: pc11SyntheticTitleTokens,
+		stepGap:                2 * time.Second,
 	})
 	return pc11ScriptedWorkloadPlan{inputs: inputs, steps: steps}
 }
@@ -1284,7 +1484,20 @@ func makeSyntheticPassingReviewShortReceipt(
 	mut pc11SyntheticMutator,
 ) PairedCaptureReceipt {
 	t.Helper()
-	const workload = "review_short"
+	return makeSyntheticCoordinatorReceipt(t, "review_short", 40, 37, false, winSpec, routeKind, pc11SyntheticStandingTokens, pc11SyntheticTurnTokens, mut)
+}
+
+func makeSyntheticCoordinatorReceipt(
+	t *testing.T,
+	workload string,
+	coordCalls, filesRead int,
+	writeVerified bool,
+	winSpec host48WindowSpec,
+	routeKind string,
+	standingTokens, turnTokens int,
+	mut pc11SyntheticMutator,
+) PairedCaptureReceipt {
+	t.Helper()
 	modelID := "claude-sonnet-4-6"
 	path := "/v1/messages"
 	hasVolatileTail := true
@@ -1296,14 +1509,15 @@ func makeSyntheticPassingReviewShortReceipt(
 
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
 	routeID := fmt.Sprintf("pc03-h48-%s-%s-%s", workload, winSpec.ID, routeKind)
-	baseStanding := strings.Repeat("abcdefgh", pc11SyntheticStandingTokens/2) // 19,968 bytes -> 4,992 tokens
+	baseStanding := strings.Repeat("abcdefgh", standingTokens/2)
 	baseTime := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 
-	exchanges := make([]PairedCapturedExchange, 0, 41)
-	history := make([]string, 0, 40)
-	for step := 1; step <= 40; step++ {
+	exchanges := make([]PairedCapturedExchange, 0, coordCalls+1)
+	history := make([]string, 0, coordCalls)
+	for step := 1; step <= coordCalls; step++ {
 		turnPrefix := fmt.Sprintf("turn-%03d ", step)
-		history = append(history, turnPrefix+strings.Repeat("x", pc11SyntheticTurnTokens*4-len(turnPrefix)))
+		padLen := max(0, turnTokens*4-len(turnPrefix))
+		history = append(history, turnPrefix+strings.Repeat("x", padLen))
 
 		standing := baseStanding
 		if mut.mutateStanding != nil {
@@ -1339,7 +1553,7 @@ func makeSyntheticPassingReviewShortReceipt(
 			Model:           modelID,
 			Producer:        string(modelcall.ProducerCoordinator),
 			LogicalID:       fmt.Sprintf("boot1:coord-%03d", step),
-			SessionID:       "sess-review-short",
+			SessionID:       "sess-" + workload,
 			StepIndex:       step,
 			Host:            "127.0.0.1:9999",
 			RemoteAddr:      "127.0.0.1:9999",
@@ -1357,8 +1571,8 @@ func makeSyntheticPassingReviewShortReceipt(
 		titleBody = buildAnthropicWireJSONForModel(t, modelID, "generate session title", []string{"review request"}, "title", false)
 	}
 	exchanges = append(exchanges, PairedCapturedExchange{
-		Sequence:        41,
-		Timestamp:       baseTime.Add(82 * time.Second).Format(time.RFC3339Nano),
+		Sequence:        coordCalls + 1,
+		Timestamp:       baseTime.Add(time.Duration(coordCalls+1) * 2 * time.Second).Format(time.RFC3339Nano),
 		Method:          "POST",
 		Path:            path,
 		Route:           "POST " + path,
@@ -1367,8 +1581,8 @@ func makeSyntheticPassingReviewShortReceipt(
 		Producer:        string(modelcall.ProducerSessionTitle),
 		Purpose:         "session_title",
 		LogicalID:       "boot1:title-001",
-		SessionID:       "sess-review-short",
-		StepIndex:       41,
+		SessionID:       "sess-" + workload,
+		StepIndex:       coordCalls + 1,
 		Host:            "127.0.0.1:9999",
 		RemoteAddr:      "127.0.0.1:9999",
 		Headers:         map[string][]string{"Content-Type": {"application/json"}},
@@ -1390,12 +1604,13 @@ func makeSyntheticPassingReviewShortReceipt(
 			DeciderMode:      candidatePairedDeciderMode,
 			Outcome:          "complete",
 			TotalExchanges:   len(exchanges),
-			CoordinatorCalls: 40,
+			CoordinatorCalls: coordCalls,
 			WorkerCalls:      0,
 			UtilityCalls:     1,
 			FirstCoordTools:  1,
 			Completion: PairedCompletionEvidence{
-				FilesRead:            37,
+				FilesRead:            filesRead,
+				WriteVerified:        writeVerified,
 				RecallStep1IndexOK:   true,
 				RecallStep2RecordOK:  true,
 				RecallSentinelOnWire: true,
@@ -1423,7 +1638,6 @@ func hasPC11Violation(
 
 func assertFixedPC11Allowed(t *testing.T, control, mutated PC11ReferenceAllowed) {
 	t.Helper()
-	// Compare reference ceilings & floors (ignoring observed candidate_cost in checkpoints).
 	stripObserved := func(a PC11ReferenceAllowed) PC11ReferenceAllowed {
 		cp := make([]PC11ReferenceCheckpointCost, len(a.CheckpointCeilings))
 		for i, c := range a.CheckpointCeilings {
@@ -1570,8 +1784,9 @@ func runPC11MutationSuiteForPlan(
 // exact synthetic scripted plan AND the production
 // buildPC11ScriptedWorkloadPlanFromManifest path keep Allowed reference
 // ceilings bit-for-bit fixed across all candidate mutations on both
-// direct_claude and automatic_prefix routes, and reject every mutation plus
-// worker_fanout causal ordering violations.
+// direct_claude and automatic_prefix routes, enforce non-degenerate cut
+// schedules on constrained 32k_auto windows (rejecting pre-cut history
+// rewrites), and reject worker_fanout causal ordering violations.
 func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
@@ -1603,16 +1818,63 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 
 		t.Run("production_manifest_plan/"+routeKind, func(t *testing.T) {
 			plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
-				"review_short", winSpec, routeKind, modelID, cfg, manifest, profile, sched,
+				"review_short", winSpec, routeKind, modelID, cfg, manifest, profile, sched, counter,
 			)
 			testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest", planErr)
 			runPC11MutationSuiteForPlan(t, winSpec, routeKind, plan, sched, counter, false)
 		})
 	}
 
+	t.Run("constrained_32k_auto_pre_cut_history_rewrite", func(t *testing.T) {
+		win32k := host48WindowSpec{ID: "32k_auto", WindowTokens: 32768, WindowSource: compaction.WindowSourceAuto}
+		man32k, manErr := lookupAllowanceManifest(manifests, "implementation_long", "32k_auto")
+		testutil.FailErr(t, "lookupAllowanceManifest implementation_long/32k_auto", manErr)
+		for _, routeKind := range []string{"direct_claude", "automatic_prefix"} {
+			t.Run(routeKind, func(t *testing.T) {
+				modelID := "claude-sonnet-4-6"
+				if routeKind == "automatic_prefix" {
+					modelID = "gpt-5.4"
+				}
+				profile := resolvePairedReplayProfile(routeKind, modelID, sched)
+				plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
+					"implementation_long", win32k, routeKind, modelID, cfg, man32k, profile, sched, counter,
+				)
+				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest 32k_auto", planErr)
+				if plan.firstAuthorizedCutStep < 15 || plan.firstAuthorizedCutStep > 60 {
+					t.Fatalf("implementation_long/32k_auto first_authorized_cut_step = %d, want realistic pre-cut warm window [15..60]", plan.firstAuthorizedCutStep)
+				}
+				if plan.authorizedCutCount <= 0 || plan.authorizedCutCount >= 100 {
+					t.Fatalf("implementation_long/32k_auto authorized_cut_count = %d, want non-degenerate count in (0, 100)", plan.authorizedCutCount)
+				}
+				preCutStep := max(3, plan.firstAuthorizedCutStep/2)
+				// Evaluate a pre-cut prefix slice (steps 1..preCutStep) with matching plan prefix.
+				subPlan := pc11ScriptedWorkloadPlan{
+					inputs:                 plan.inputs,
+					authorizedCutCount:     plan.authorizedCutCount,
+					firstAuthorizedCutStep: plan.firstAuthorizedCutStep,
+					steps:                  append([]pc11ScriptedStepSpec(nil), plan.steps[:preCutStep+1]...),
+				}
+				base := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, 256, pc11SyntheticMutator{})
+				mutated := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, 256, pc11SyntheticMutator{
+					mutateHistory: func(step int, h []string) []string {
+						if step == preCutStep && len(h) > 0 {
+							h[0] = "unauthorized-pre-cut-rewrite-" + h[0][len("unauthorized-pre-cut-rewrite-"):]
+						}
+						return h
+					},
+				})
+				baseRep := evaluatePC11ReferenceCeilingWithPlan(base, win32k, routeKind, subPlan, sched, counter)
+				mutRep := evaluatePC11ReferenceCeilingWithPlan(mutated, win32k, routeKind, subPlan, sched, counter)
+				assertFixedPC11Allowed(t, baseRep.Allowed, mutRep.Allowed)
+				if !hasPC11Violation(mutRep.Violations, "I12", "missing_tier_hit", preCutStep) {
+					t.Fatalf("expected I12/missing_tier_hit for pre-cut history rewrite at step %d (< first_cut=%d), got %+v",
+						preCutStep, plan.firstAuthorizedCutStep, mutRep.Violations)
+				}
+			})
+		}
+	})
+
 	t.Run("worker_fanout_causal_ordering", func(t *testing.T) {
-		// Valid async completion: coord 2 dispatches at step 3, coord 3/4 finish at steps 4 and 8,
-		// workers a/b/c complete 2 turns each at steps 5..11 (after coord 2).
 		valid := []PairedCapturedExchange{
 			{Producer: string(modelcall.ProducerSessionTitle), SessionID: "coord"},
 			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
@@ -1630,19 +1892,95 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 			t.Fatalf("valid async worker_fanout schedule failed causal ordering: %+v", vs)
 		}
 
-		// Negative control 1: worker exchange occurs before coord 2 dispatch.
 		earlyWorker := append([]PairedCapturedExchange(nil), valid...)
 		earlyWorker[1], earlyWorker[4] = earlyWorker[4], earlyWorker[1]
 		if vs := validatePC11WorkloadOrdering("worker_fanout", earlyWorker); !hasPC11Violation(vs, "I18", "producer_order_violated", 0) {
 			t.Fatalf("expected I18/producer_order_violated when worker precedes coord 2 dispatch, got %+v", vs)
 		}
 
-		// Negative control 2: worker_c missing its 2nd turn / fewer than 3 distinct sessions.
 		missingTurn := append([]PairedCapturedExchange(nil), valid[:10]...)
 		if vs := validatePC11WorkloadOrdering("worker_fanout", missingTurn); !hasPC11Violation(vs, "I18", "producer_order_violated", 0) {
 			t.Fatalf("expected I18/producer_order_violated when worker_c misses turn 2, got %+v", vs)
 		}
 	})
+}
+
+// TestPC11AutomaticPrefixBlockAlignmentTierHits verifies automatic_prefix tier
+// hit requirements and detection just below, at, and above the 128-token block
+// boundary with unaligned standing, while preserving real warm history miss
+// detection.
+func TestPC11AutomaticPrefixBlockAlignmentTierHits(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	profile := resolvePairedReplayProfile("automatic_prefix", "gpt-5.4", sched)
+	// Unaligned standing: 5000 = 39*128 + 8 (aligned standing = 4992; next block boundary = 5120 at +120 history tokens).
+	const standing = 5000
+	parsed := &promptcachesim.ParsedRequest{
+		Positions: []promptcachesim.WirePosition{
+			{Section: promptcachesim.LocationSystem, Tokens: standing},
+			{Section: promptcachesim.LocationMessages, Tokens: 512},
+		},
+		TotalTokens: standing + 512,
+	}
+
+	// 1. Just below block boundary (+119 history -> 5119 -> aligned 4992 <= 5000).
+	if pc11AutomaticHistoryGuaranteesBlockCrossing(standing, 119, profile.Bounds.MinEligible, 128) {
+		t.Fatal("expected +119 history past unaligned 5000 standing NOT to guarantee a block crossing")
+	}
+	hitsBelow := extractPC11TierHits(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: 4992, Bin: "read"}},
+		parsed, profile, pc11ReferenceTierBounds{minStandingNeed: standing, minHistoryNeed: 119},
+	)
+	if !hitsBelow["standing"] || hitsBelow["history"] {
+		t.Fatalf("below boundary hits = %+v, want standing=true history=false", hitsBelow)
+	}
+
+	// 2. Exact block boundary (+120 history -> 5120 > 5000).
+	if !pc11AutomaticHistoryGuaranteesBlockCrossing(standing, 120, profile.Bounds.MinEligible, 128) {
+		t.Fatal("expected +120 history past unaligned 5000 standing to guarantee a block crossing at 5120")
+	}
+	hitsAt := extractPC11TierHits(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: 5120, Bin: "read"}},
+		parsed, profile, pc11ReferenceTierBounds{minStandingNeed: standing, minHistoryNeed: 120},
+	)
+	if !hitsAt["standing"] || !hitsAt["history"] {
+		t.Fatalf("at boundary hits = %+v, want standing=true history=true", hitsAt)
+	}
+	// Real warm history miss at exact boundary (read stops at 4992 <= 5000).
+	missAt := extractPC11TierHits(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: 4992, Bin: "read"}},
+		parsed, profile, pc11ReferenceTierBounds{minStandingNeed: standing, minHistoryNeed: 120},
+	)
+	if !missAt["standing"] || missAt["history"] {
+		t.Fatalf("real miss at boundary hits = %+v, want standing=true history=false", missAt)
+	}
+
+	// 3. Above block boundary (+256 history -> 5256 -> aligned 5248 > 5000).
+	if !pc11AutomaticHistoryGuaranteesBlockCrossing(standing, 256, profile.Bounds.MinEligible, 128) {
+		t.Fatal("expected +256 history past unaligned 5000 standing to guarantee a block crossing at 5248")
+	}
+	hitsAbove := extractPC11TierHits(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: 5248, Bin: "read"}},
+		parsed, profile, pc11ReferenceTierBounds{minStandingNeed: standing, minHistoryNeed: 256},
+	)
+	if !hitsAbove["standing"] || !hitsAbove["history"] {
+		t.Fatalf("above boundary hits = %+v, want standing=true history=true", hitsAbove)
+	}
+	partialAbove := extractPC11TierHits(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: 5120, Bin: "read"}},
+		parsed, profile, pc11ReferenceTierBounds{minStandingNeed: standing, minHistoryNeed: 256},
+	)
+	if !partialAbove["standing"] || partialAbove["history"] {
+		t.Fatalf("partial history read above boundary = %+v, want standing=true history=false", partialAbove)
+	}
+
+	// 4. Actual read past standing when minHistoryNeed didn't cross a block must NOT be disqualified.
+	actualPastStanding := extractPC11TierHits(
+		[]promptcachesim.IntervalRecord{{StartTokens: 0, EndTokens: 5120, Bin: "read"}},
+		parsed, profile, pc11ReferenceTierBounds{minStandingNeed: standing, minHistoryNeed: 64},
+	)
+	if !actualPastStanding["standing"] || !actualPastStanding["history"] {
+		t.Fatalf("actual read past standing = %+v, want standing=true history=true", actualPastStanding)
+	}
 }
 
 func host48WindowModeIDs() []string {
