@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -47,15 +48,11 @@ func TestCompatibleWorkflowIDsConvention(t *testing.T) {
 
 func TestBlueprintLabelsFollowCompatibleWorkflowDeclarations(t *testing.T) {
 	catalog, _, err := workflowdef.LoadPackManifestsForCatalog(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "workflowdef.LoadPackManifestsForCatalog failed", err)
 	path := blueprint.ConventionPath("source.md")
 	for key, manifest := range catalog {
 		resolved, err := workflowdef.ResolveManifestChain(manifest, catalog)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "workflowdef.ResolveManifestChain failed", err)
 		for _, declares := range []bool{false, true} {
 			for _, additional := range []bool{false, true} {
 				m := resolved
