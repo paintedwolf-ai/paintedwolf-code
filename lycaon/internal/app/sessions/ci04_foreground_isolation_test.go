@@ -959,9 +959,16 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	}
 	workCh := make(chan workUnitEvent, 32)
 	stepGate := make(chan struct{})
+	cleanupCh := make(chan struct{})
 	var closeStepGateOnce sync.Once
-	releaseAllWork := func() { closeStepGateOnce.Do(func() { close(stepGate) }) }
-	defer releaseAllWork()
+	releaseAllWork := func() {
+		closeStepGateOnce.Do(func() {
+			holdEnabled.Store(false)
+			bgHold.releaseOnce()
+			close(cleanupCh)
+			close(stepGate)
+		})
+	}
 
 	type waitEnteredEvent struct {
 		rootID      string
@@ -978,9 +985,16 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		}
 	}
 	files.index.onWorkUnit = func(_, _, joinedJobID string, cumulative uint64) {
-		workCh <- workUnitEvent{joinedJobID: joinedJobID, cumulative: cumulative}
+		select {
+		case <-cleanupCh:
+			return
+		case <-t.Context().Done():
+			return
+		case workCh <- workUnitEvent{joinedJobID: joinedJobID, cumulative: cumulative}:
+		}
 		select {
 		case <-stepGate:
+		case <-cleanupCh:
 		case <-t.Context().Done():
 		}
 	}
@@ -997,8 +1011,14 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		}
 	}
 	files.startCredentialIndex()
-	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
-	defer bgHold.releaseOnce()
+	t.Cleanup(func() {
+		// Release both scan and batch holds before bounded index shutdown so
+		// an early assertion failure can never hang closeCredentialIndex.
+		releaseAllWork()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(ctx))
+	})
 
 	// Start a background-owned cold scan first so the foreground coordinator joins as a waiter.
 	files.Start("proj-1")
@@ -1137,7 +1157,12 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		default:
 		}
 		if step < 5 {
-			stepGate <- struct{}{}
+			select {
+			case stepGate <- struct{}{}:
+			case <-cleanupCh:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("timed out releasing stepGate after real batch %d", step+1)
+			}
 		}
 	}
 	if got := coordCount.Load(); got != 0 {
