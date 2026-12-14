@@ -39,7 +39,7 @@ func (t Transport) Opaque() bool {
 	switch t {
 	case TransportSocksTCP, TransportHTTPConnect:
 		return true
-	case TransportHTTPRequest:
+	case "", TransportHTTPRequest:
 		return false
 	default:
 		return true

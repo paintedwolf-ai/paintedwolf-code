@@ -98,7 +98,7 @@ func TestPrerequisitesRejectCrossSessionAndResumedConsumers(t *testing.T) {
 	producer := api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture"}
 	id, err := q.Enqueue(t.Context(), producer)
 	testutil.FailErr(t, "enqueue producer", err)
-	for _, task := range []api.WorkerTask{
+	for _, task := range []api.WorkerTask{AgentType: "implementer",
 		{ParentSessionID: "other", ProjectID: producer.ProjectID, AfterWorkers: []string{id}},
 		{ParentSessionID: "parent", ProjectID: producer.ProjectID, AfterWorkers: []string{id}, ChildSessionID: "old-child"},
 		{ParentSessionID: "parent", ProjectID: producer.ProjectID, AfterWorkers: []string{id, id}},
