@@ -18,6 +18,8 @@ type VocabDeclaration = {
   name?: unknown;
   values?: Array<string | { id?: unknown }>;
   policy_family?: unknown;
+  go_package?: string;
+  openapi?: boolean;
 };
 
 /**
@@ -65,6 +67,8 @@ function loadVocabDeclarations(): Map<string, string[] | null> {
     if (typeof decl?.name !== "string") {
       throw new Error(`invalid vocab declaration in docs/openapi/vocab/${file}`);
     }
+    // Storage vocabularies enter the wire contract only when explicitly projected.
+    if (decl.go_package && decl.openapi !== true) continue;
     if (typeof decl.policy_family === "string" && decl.policy_family.length > 0 && decl.values === undefined) {
       // Values come from the stock policy family via codegen-wire-enums.
       out.set(decl.name, null);
@@ -91,7 +95,7 @@ describe("generated Den vocab value constants", () => {
     expect(openapiEnums.size).toBeGreaterThan(0);
     expect(vocabDecls.size).toBeGreaterThan(0);
 
-    // Every docs/openapi/vocab/*.yaml declaration must match docs/openapi.yaml.
+    // Every wire declaration must match the OpenAPI bundle.
     for (const [name, declaredValues] of vocabDecls) {
       if (declaredValues === null) {
         expect(
