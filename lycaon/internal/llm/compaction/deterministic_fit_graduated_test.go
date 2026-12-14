@@ -338,6 +338,9 @@ func TestDeterministicFitWithReserveFeasibleBounds(t *testing.T) {
 		reserveTarget := (last12Cost + last14Cost) / 2
 		reserve := bodyBudget - reserveTarget
 		maxTokens := bodyBudget + noticeCost
+		if allCost <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", allCost, maxTokens)
+		}
 
 		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
 		assertCompleteToolExchanges(t, out)
@@ -387,6 +390,9 @@ func TestDeterministicFitWithReserveFeasibleBounds(t *testing.T) {
 		bodyBudget := last16BodyCost + (allBodyCost-last16BodyCost)/2
 		reserve := bodyBudget - (last12BodyCost+last14BodyCost)/2
 		maxTokens := headCost + noticeCost + bodyBudget
+		if got := EstimateMessagesTokens(msgs); got <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
+		}
 
 		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
 		assertCompleteToolExchanges(t, out)
@@ -433,10 +439,13 @@ func TestDeterministicFitWithReserveFeasibleBounds(t *testing.T) {
 			}
 		}
 		allCost := EstimateMessagesTokens(msgs)
-		// Over budget by 100 tokens, reserve aims to free ~40% of history.
-		bodyBudget := allCost - 100
+		// Over budget by 100 tokens; derive body budget net of notice.
+		maxTokens := allCost - 100
+		bodyBudget := maxTokens - noticeCost
 		reserve := bodyBudget * 4 / 10
-		maxTokens := bodyBudget + noticeCost
+		if allCost <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", allCost, maxTokens)
+		}
 
 		out := DeterministicFitWithReserve(cfg, msgs, maxTokens, reserve)
 		assertCompleteToolExchanges(t, out)
@@ -517,18 +526,24 @@ func TestDeterministicFitWithReserveFeasibleBounds(t *testing.T) {
 		// leave just 17 rows (gratuitous loss). Must retain exact 41 rows starting at Ord 40.
 		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
 		rows := make([]ContextMessage, 0, 80)
+		// Use equal-cost rows larger than noticeCost/2 (~100 tokens each) so
+		// 80 rows strictly exceed 78*perRow + noticeCost and trigger fitting.
+		rowPrefix := strings.Repeat("x", 300)
 		for i := range 80 {
 			rows = append(rows, ContextMessage{
 				Ord:     int64(i + 1),
 				ID:      strconv.Itoa(i + 1),
 				Role:    string(api.MessageRoleAssistant),
-				Content: fitDistinctBody(i),
+				Content: rowPrefix + fitDistinctBody(i),
 			})
 		}
 		perRow := EstimateMessagesTokens(rows[:1])
 		bodyBudget := 78 * perRow
 		reserve := 37 * perRow
 		maxTokens := bodyBudget + noticeCost
+		if got := EstimateMessagesTokens(rows); got <= maxTokens {
+			t.Fatalf("fixture sanity: input (%d) must exceed maxTokens (%d)", got, maxTokens)
+		}
 
 		out := DeterministicFitWithReserve(cfg, rows, maxTokens, reserve)
 		if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
