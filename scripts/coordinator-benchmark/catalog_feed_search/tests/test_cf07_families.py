@@ -240,11 +240,26 @@ class TestCF07HarnessParsing(unittest.TestCase):
         self.assertIn("catalog_refreshing", parsed.declared_gaps)
         self.assertIn("catalog_bounded", parsed.declared_gaps)
 
-    def test_parse_captured_tool_call_extracts_grep_refusal_code(self) -> None:
-        raw = {"outcome": "rejected", "rejection": {"code": "GREP_MATCH_BUDGET"}, "stderr": "regex_work_steps exceeded"}
-        parsed = parse_captured_tool_call("command", {"command": "rg -P '(a+)+b' f"}, "c2", raw, "GREP_MATCH_BUDGET")
-        self.assertEqual(parsed.rejection_code, "GREP_MATCH_BUDGET")
-        self.assertIn("GREP_MATCH_BUDGET", parsed.declared_gaps)
+    def test_grep_ceiling_requires_host_evidence_even_when_the_output_quotes_a_refusal(self) -> None:
+        for expected in ("GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
+            quoted = json.dumps({"code": expected, "stop_code": expected, "rejection": {"code": expected}})
+            for fields in ({"stdout": quoted}, {"content": quoted}, {"codes": expected}, {},
+                           {"feedback": [{"code": [expected]}]}, {"codes": ["OTHER", expected]}):
+                with self.subTest(expected=expected, fields=fields):
+                    raw = {"outcome": "completed", **fields}
+                    parsed = parse_captured_tool_call("command", {}, "c2", raw, quoted)
+                    self.assertNotIn(expected, parsed.declared_gaps)
+                    self.assertIsNone(parsed.stop_code)
+                    result = evaluate_g03_refusal(parsed, expected_code=expected, allow_partial_stdout=True)
+                    self.assertEqual(result["verdict"], "DEFECT")
+            for fields in ({"codes": [expected]}, {"rejection": {"code": expected}},
+                           {"feedback": [{"code": expected}]}, {"invocation": {"failure": {"code": expected}}},
+                           {"command_program": {"stop_code": expected}}):
+                with self.subTest(expected=expected, fields=fields):
+                    raw = {"outcome": "rejected", "stderr": "limit reached", **fields}
+                    parsed = parse_captured_tool_call("command", {}, "c2", raw, "request stopped")
+                    self.assertIn(expected, parsed.declared_gaps)
+                    self.assertEqual(evaluate_g03_refusal(parsed, expected_code=expected)["verdict"], "PASS")
 
     def test_parse_captured_tool_call_unwraps_d1_command_envelope(self) -> None:
         inner = json.dumps(

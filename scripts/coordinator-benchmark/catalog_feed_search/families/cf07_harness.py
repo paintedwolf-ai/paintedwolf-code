@@ -81,6 +81,35 @@ def _extract_json_object(text: str) -> dict[str, object] | None:
     return None
 
 
+def _host_refusal(result: dict[str, object]) -> str | None:
+    """Use the persisted host result. Command output and displayed content are untrusted."""
+    def code(value: object) -> str | None:
+        return value if isinstance(value, str) and value and value == value.strip() else None
+
+    codes = result.get("codes")
+    if isinstance(codes, list) and codes:
+        return code(codes[0])
+    feedback = result.get("feedback")
+    if isinstance(feedback, list) and feedback and isinstance(feedback[0], dict):
+        return code(feedback[0].get("code"))
+    invocation = result.get("invocation")
+    failure = invocation.get("failure") if isinstance(invocation, dict) else None
+    if isinstance(failure, dict) and failure.get("code"):
+        return code(failure["code"])
+    program = result.get("command_program")
+    if isinstance(program, dict) and program.get("stop_code"):
+        return code(program["stop_code"])
+    # The D1 adapter also exposes explicit refusal fields outside the command body.
+    for key in ("rejection_code", "code", "error_code"):
+        if result.get(key):
+            return code(result[key])
+    for key in ("rejection", "error"):
+        record = result.get(key)
+        if isinstance(record, dict) and record.get("code"):
+            return code(record["code"])
+    return None
+
+
 def parse_captured_tool_call(
     tool_name: str,
     args: dict[str, object],
@@ -93,23 +122,7 @@ def parse_captured_tool_call(
     content_str = str(tool_result_json.get("content") or "")
     envelope = _extract_json_object(content_str) or {}
 
-    rejection_code: str | None = None
-    for src in (tool_result_json, envelope):
-        if rejection_code is not None:
-            break
-        for key in ("rejection_code", "code", "error_code"):
-            val = src.get(key)
-            if val:
-                rejection_code = str(val)
-                break
-        if rejection_code is None:
-            rej = src.get("rejection")
-            if isinstance(rej, dict) and rej.get("code"):
-                rejection_code = str(rej["code"])
-        if rejection_code is None:
-            err = src.get("error")
-            if isinstance(err, dict) and err.get("code"):
-                rejection_code = str(err["code"])
+    rejection_code = _host_refusal(tool_result_json)
 
     stdout = str(tool_result_json.get("stdout") or envelope.get("stdout") or "")
     stderr = str(tool_result_json.get("stderr") or envelope.get("stderr") or "")
@@ -129,18 +142,12 @@ def parse_captured_tool_call(
         raw_status = envelope.get("status_code")
     status_code = int(raw_status) if isinstance(raw_status, (int, float)) else None
 
-    raw_stop = tool_result_json.get("stop_code") or envelope.get("stop_code")
+    program = tool_result_json.get("command_program")
+    raw_stop = program.get("stop_code") if isinstance(program, dict) else tool_result_json.get("stop_code")
     stop_code = str(raw_stop) if raw_stop else None
 
     # Inspect structured JSON inside stdout, envelope, or model_facing_message for inventory/coverage facts.
     embedded = _extract_json_object(stdout) or envelope or _extract_json_object(model_facing_message) or {}
-    if rejection_code is None and embedded.get("code"):
-        rejection_code = str(embedded["code"])
-    if rejection_code is None and "GREP_MATCH_BUDGET" in model_facing_message:
-        rejection_code = "GREP_MATCH_BUDGET"
-    if rejection_code is None and "GREP_REGEX_UNSUPPORTED" in model_facing_message:
-        rejection_code = "GREP_REGEX_UNSUPPORTED"
-
     gaps: list[str] = []
     fresh: bool | None = None
     generation_id: str | None = None
