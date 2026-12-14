@@ -315,14 +315,18 @@ func TestPolicyBindingUsesTheFinalFittedRequest(t *testing.T) {
 
 type selectedProviderClient struct {
 	modelcall.LLMClient
-	providerID string
-	model      string
-	think      modelcall.ThinkLevel
+	providerID   string
+	model        string
+	think        modelcall.ThinkLevel
+	catalogRules *providerprofile.CatalogRules
 }
 
 func (c *selectedProviderClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	req.Model = c.model
 	req.Think = c.think
+	if c.catalogRules != nil {
+		req.CatalogRules = c.catalogRules
+	}
 	ch, err := c.LLMClient.Stream(ctx, req)
 	if err != nil {
 		return nil, err
@@ -345,8 +349,7 @@ func (c *selectedProviderClient) Stream(ctx context.Context, req modelcall.Compl
 func TestLoopAnthropicOmittedThinkingMultiTurnToolContinuation(t *testing.T) {
 	catalog, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider catalog", err)
-	providerprofile.PublishCatalogRules(nil, catalog.ModelThinking, nil, nil)
-	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
+	rules := providerprofile.NewCatalogRules(nil, catalog.ModelThinking, catalog.ModelCutoff, catalog.ModelPromptCache)
 
 	var turnCount atomic.Int32
 	var sawReplayedThinking atomic.Bool
@@ -436,9 +439,10 @@ func TestLoopAnthropicOmittedThinkingMultiTurnToolContinuation(t *testing.T) {
 			MaxTokens:     16384,
 			ThinkStyle:    string(modelinfo.ThinkStyleAdaptive),
 		}}),
-		providerID: "anthropic",
-		model:      "claude-opus-4-7",
-		think:      modelcall.ThinkHigh,
+		providerID:   "anthropic",
+		model:        "claude-opus-4-7",
+		think:        modelcall.ThinkHigh,
+		catalogRules: rules,
 	}
 	deps := PromptLoopDeps{
 		Context: ContextDeps{

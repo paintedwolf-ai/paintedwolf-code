@@ -23,6 +23,20 @@ var (
 	activeCatalogRules  atomic.Pointer[CatalogRules]
 )
 
+// NewCatalogRules constructs one immutable generation of namespaces, thinking
+// rules, cutoff rules, and prompt-cache rules without publishing it globally.
+func NewCatalogRules(
+	namespaces []providerkind.ModelIDNamespace,
+	thinking []modelinfo.ThinkingRule,
+	cutoffs []modelinfo.CutoffRule,
+	promptCache []PromptCacheRule,
+) *CatalogRules {
+	return &CatalogRules{
+		model:       modelinfo.NewCatalogSnapshot(namespaces, thinking, cutoffs),
+		promptCache: ClonePromptCacheRules(promptCache),
+	}
+}
+
 // PublishCatalogRules atomically publishes one validated generation of
 // namespaces, thinking rules, cutoff rules, and prompt-cache rules and returns
 // the immutable snapshot.
@@ -32,15 +46,10 @@ func PublishCatalogRules(
 	cutoffs []modelinfo.CutoffRule,
 	promptCache []PromptCacheRule,
 ) *CatalogRules {
-	modelSnap := modelinfo.NewCatalogSnapshot(namespaces, thinking, cutoffs)
-	clonedCache := ClonePromptCacheRules(promptCache)
+	rules := NewCatalogRules(namespaces, thinking, cutoffs, promptCache)
 	catalogRulesWriteMu.Lock()
-	rules := &CatalogRules{
-		model:       modelSnap,
-		promptCache: clonedCache,
-	}
 	activeCatalogRules.Store(rules)
-	modelinfo.StoreCatalogSnapshot(modelSnap)
+	modelinfo.StoreCatalogSnapshot(rules.model)
 	catalogRulesWriteMu.Unlock()
 	return rules
 }
