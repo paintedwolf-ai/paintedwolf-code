@@ -31,7 +31,8 @@ func recordSourceNavReadDelivery(run *programRun, pin toolcontract.SourcePin, ca
 	if !ok {
 		return
 	}
-	root, rel, inside := run.tc.SourceLocation(location.Disk)
+	absPath := filepath.Join(location.Disk.Root, location.Disk.Rel)
+	root, rel, inside := run.tc.SourceLocation(absPath)
 	if !inside || rel == "" {
 		return
 	}
@@ -39,7 +40,10 @@ func recordSourceNavReadDelivery(run *programRun, pin toolcontract.SourcePin, ca
 	if fact.StartLine < 1 || fact.EndLine < fact.StartLine {
 		return
 	}
-	viewID := run.tc.Source.WorkspaceBranch
+	viewID := strings.TrimSpace(string(run.tc.Source.ProjectRootBranches[root.ID]))
+	if viewID == "" {
+		viewID = strings.TrimSpace(string(run.tc.Source.ProjectSourceBranch))
+	}
 	if viewID == "" {
 		viewID = "primary"
 	}

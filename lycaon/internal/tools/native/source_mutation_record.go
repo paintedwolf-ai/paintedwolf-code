@@ -349,7 +349,10 @@ func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
 	if len(m.Before) > sourcenav.MaxRevisionBytes || len(m.After) > sourcenav.MaxRevisionBytes {
 		return
 	}
-	viewID := tctx.Source.WorkspaceBranch
+	viewID := strings.TrimSpace(string(tctx.Source.ProjectRootBranches[root.ID]))
+	if viewID == "" {
+		viewID = strings.TrimSpace(string(tctx.Source.ProjectSourceBranch))
+	}
 	if viewID == "" {
 		viewID = "primary"
 	}
