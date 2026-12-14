@@ -103,7 +103,7 @@ func newPythonCommandFixture(t *testing.T, runner command.PythonRunner) *program
 	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{{
 			ID:             "fixture",
-			Tools:          map[string]bool{"command": true, "python": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true},
+			Tools:          map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true},
 			CommandEffects: classes,
 		}}
 	})
@@ -170,69 +170,86 @@ func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
 func TestCommandPythonUsesAuthorizedEnvironment(t *testing.T) {
 	interpreter, err := exec.LookPath("python3")
 	testutil.FailErr(t, "locate test interpreter", err)
-	for _, offered := range []bool{false, true} {
-		runner := &recordingPythonRunner{}
-		fx := newPythonCommandFixture(t, runner)
-		fx.Configure = func(tc *tools.ToolContext) {
-			tc.Turn.TurnOfferedToolNames = []string{"command"}
-			if offered {
-				tc.Turn.TurnOfferedToolNames = append(tc.Turn.TurnOfferedToolNames, "python")
+	for _, active := range []bool{false, true} {
+		t.Run(fmt.Sprintf("active=%t", active), func(t *testing.T) {
+			runner := &recordingPythonRunner{}
+			fx := newPythonCommandFixture(t, runner)
+			fx.Configure = func(tc *tools.ToolContext) {
+				tc.Turn.TurnOfferedToolNames = []string{"command"}
 			}
-		}
-		bin := filepath.Join(fx.Dir, ".venv", "bin")
-		testutil.FailErr(t, "create environment", os.MkdirAll(bin, 0755))
-		for _, alias := range []string{"python", "python3"} {
-			testutil.FailErr(t, "install interpreter marker", os.WriteFile(filepath.Join(bin, alias), []byte("#!/bin/sh\necho selected-"+alias+" >&2\nexec '"+interpreter+"' \"$@\"\n"), 0755))
-		}
-		testutil.FailErr(t, "install local module", os.WriteFile(filepath.Join(fx.Dir, "fixture.py"), []byte("print('local-fixture')\n"), 0600))
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		for _, tc := range []struct {
-			src, want, marker string
-			status            int
-		}{
-			{`python -c 'print(31)'`, "31", "selected-python", 0},
-			{"python3 <<'PYCODE'\nprint(42)\nPYCODE", "42", "selected-python3", 0},
-			{"python3 -m fixture", "local-fixture", "selected-python3", 0},
-			{"python fixture.py", "local-fixture", "selected-python", 0},
-			{"external -- python3 fixture.py", "local-fixture", "selected-python3", 0},
-			{"./.venv/bin/python fixture.py", "local-fixture", "selected-python", 0},
-			{"python3 -m nonexistent_preview_module", "No module named", "selected-python3", 1},
-		} {
-			out, err := fx.Call(t, t.Context(), tc.src)
-			testutil.FailErr(t, "run selected interpreter", err)
-			var outcome command.ProgramOutcome
-			testutil.FailErr(t, "decode Python result", json.Unmarshal([]byte(out), &outcome))
-			if outcome.Refusal != nil || outcome.Status != tc.status || !strings.Contains(outcome.Stdout+outcome.Stderr, tc.want) || strings.Count(outcome.Stderr, tc.marker) != 1 || runner.count() != 0 {
-				t.Fatalf("offered=%t command=%s: %s", offered, tc.src, out)
+			root := filepath.Join(fx.Dir, ".venv")
+			bin := filepath.Join(root, "bin")
+			if active {
+				t.Setenv("VIRTUAL_ENV", root)
+			} else {
+				t.Setenv("VIRTUAL_ENV", "")
 			}
-		}
-		// An Ask call cannot run an arbitrary installed process. A subsequent
-		// Agent call on the same fixture gets ordinary external admission.
-		fx.Configure = func(tc *tools.ToolContext) {
-			tc.Source.AskMode = true
-			tc.Source.ReadOnly = true
-			tc.Turn.TurnOfferedToolNames = []string{"python", "command"}
-		}
-		out, err := fx.Call(t, t.Context(), "python3 fixture.py")
-		testutil.FailErr(t, "run read-only control", err)
-		var denied command.ProgramOutcome
-		testutil.FailErr(t, "decode read-only control", json.Unmarshal([]byte(out), &denied))
-		if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") || denied.StopCode == "PYTHON_TOOL_REQUIRED" {
-			t.Fatalf("read-only external execution: %s", out)
-		}
-		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"command"} }
-		out, err = fx.Call(t, t.Context(), "python3 fixture.py")
-		testutil.FailErr(t, "run after mode switch", err)
-		if !strings.Contains(out, "local-fixture") || runner.count() != 0 {
-			t.Fatalf("unexpected environment after mode switch: %s", out)
-		}
-		out, err = fx.Call(t, t.Context(), "./missing/bin/python3 fixture.py")
-		testutil.FailErr(t, "run missing interpreter", err)
-		var missing command.ProgramOutcome
-		testutil.FailErr(t, "decode missing interpreter", json.Unmarshal([]byte(out), &missing))
-		if missing.Status != 127 || missing.Refusal != nil || missing.ExecutedChildren != 1 || runner.count() != 0 {
-			t.Fatalf("missing interpreter: %s", out)
-		}
+			testutil.FailErr(t, "create environment", os.MkdirAll(bin, 0755))
+			for _, alias := range []string{"python", "python3"} {
+				testutil.FailErr(t, "install interpreter marker", os.WriteFile(filepath.Join(bin, alias), []byte("#!/bin/sh\necho selected-"+alias+" >&2\nexec '"+interpreter+"' \"$@\"\n"), 0755))
+			}
+			testutil.FailErr(t, "install local module", os.WriteFile(filepath.Join(fx.Dir, "fixture.py"), []byte("print('local-fixture')\n"), 0600))
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			// Only an activated environment takes precedence over bundled inline code.
+			bundled := 0
+			for _, tc := range []struct {
+				src, want, marker string
+				status            int
+				inline            bool
+			}{
+				{`python -c 'print(31)'`, "31", "selected-python", 0, true},
+				{"python3 <<'PYCODE'\nprint(42)\nPYCODE", "42", "selected-python3", 0, true},
+				{"python3 -m fixture", "local-fixture", "selected-python3", 0, false},
+				{"python fixture.py", "local-fixture", "selected-python", 0, false},
+				{"external -- python3 fixture.py", "local-fixture", "selected-python3", 0, false},
+				{"./.venv/bin/python fixture.py", "local-fixture", "selected-python", 0, false},
+				{"python3 -m nonexistent_preview_module", "No module named", "selected-python3", 1, false},
+			} {
+				out, err := fx.Call(t, t.Context(), tc.src)
+				testutil.FailErr(t, "run selected interpreter", err)
+				outcome := decodeOutcome(t, out)
+				if tc.inline && !active {
+					bundled++
+					if outcome.Refusal != nil || outcome.Status != 0 || outcome.Stdout != "wasi\n" || outcome.Stderr != "" || runner.count() != bundled {
+						t.Fatalf("dormant environment intercepted %q: %s", tc.src, out)
+					}
+					continue
+				}
+				if tc.inline && (len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "active_venv" || outcome.PythonRuntimes[0].ActiveVenv != root) {
+					t.Fatalf("missing active environment identity: %s", out)
+				}
+				if outcome.Refusal != nil || outcome.Status != tc.status || !strings.Contains(outcome.Stdout+outcome.Stderr, tc.want) || strings.Count(outcome.Stderr, tc.marker) != 1 || runner.count() != bundled {
+					t.Fatalf("command=%s: %s", tc.src, out)
+				}
+			}
+			// An Ask call cannot run an arbitrary installed process. A subsequent
+			// Agent call on the same fixture gets ordinary external admission.
+			fx.Configure = func(tc *tools.ToolContext) {
+				tc.Source.AskMode = true
+				tc.Source.ReadOnly = true
+				tc.Turn.TurnOfferedToolNames = []string{"command"}
+			}
+			out, err := fx.Call(t, t.Context(), "python3 fixture.py")
+			testutil.FailErr(t, "run read-only control", err)
+			var denied command.ProgramOutcome
+			testutil.FailErr(t, "decode read-only control", json.Unmarshal([]byte(out), &denied))
+			if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") || denied.StopCode == "" || runner.count() != bundled {
+				t.Fatalf("read-only external execution: %s", out)
+			}
+			fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"command"} }
+			out, err = fx.Call(t, t.Context(), "python3 fixture.py")
+			testutil.FailErr(t, "run after mode switch", err)
+			if agent := decodeOutcome(t, out); agent.Refusal != nil || agent.Status != 0 || strings.TrimSpace(agent.Stdout) != "local-fixture" || runner.count() != bundled {
+				t.Fatalf("unexpected environment after mode switch: %s", out)
+			}
+			out, err = fx.Call(t, t.Context(), "./missing/bin/python3 fixture.py")
+			testutil.FailErr(t, "run missing interpreter", err)
+			var missing command.ProgramOutcome
+			testutil.FailErr(t, "decode missing interpreter", json.Unmarshal([]byte(out), &missing))
+			if missing.Status != 127 || missing.Refusal != nil || missing.ExecutedChildren != 1 || runner.count() != bundled {
+				t.Fatalf("missing interpreter: %s", out)
+			}
+		})
 	}
 }
 
@@ -242,7 +259,7 @@ func TestPortablePythonReadOnlyUsesFrozenCommandEffects(t *testing.T) {
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "compile read-only profile effects", err)
 	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: classes}}
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: classes}}
 	})
 	testutil.FailErr(t, "create command working directory", os.Mkdir(filepath.Join(fx.Dir, "nested"), 0o755))
 	out, err := fx.Call(t, t.Context(), "cd nested && pytest -q")
