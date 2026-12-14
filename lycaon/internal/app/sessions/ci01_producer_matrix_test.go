@@ -45,17 +45,10 @@ type ci01ProducerMatrixReport struct {
 	FitMeasureCalls  int
 }
 
-func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
-	buildEightDirFixture(t, root)
-	repochange.EnsureRoot(t.Context(), root)
-
+func measureCI01WalkMatrix(t *testing.T, files *credentialFiles, root string) ci01ProducerMatrixReport {
+	t.Helper()
 	var report ci01ProducerMatrixReport
 	totalStart := time.Now()
-
-	// Measure each stage separately on the tiny real root.
 	scope := sourcescope.New(root, sourcescope.Options{})
 	var seeds []repochange.WatchDirectory
 	capture := files.harvest.CaptureFiles("proj-1")
@@ -149,12 +142,51 @@ func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
 	childWorkNS := report.ClassificationNS + report.BoundaryProbeNS + report.ReadNS + report.AuthoredLookupNS + report.ParseNS + report.VaultCommitNS
 	report.EnumerationNS = max(int64(0), walkTotalNS-childWorkNS)
 	report.ExclusiveOtherNS = max(int64(0), report.InclusiveNS-(report.EnumerationNS+childWorkNS+report.WatchRegNS+report.LockWaitNS))
+	return report
+}
 
+func verifyCI01QueueAgeBacklog(t *testing.T) int {
+	t.Helper()
+	baseTime := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var qAge credentialQueueAge
+	seqs := make([]uint64, 0, 2000)
+	peak := 0
+	for n := 0; n < 2000; n++ {
+		offset := time.Duration(2000-n) * time.Millisecond
+		seqs = append(seqs, qAge.push(baseTime.Add(offset)))
+		if len(qAge.live) > peak {
+			peak = len(qAge.live)
+		}
+	}
+	now := baseTime.Add(5000 * time.Millisecond)
+	if got := qAge.oldestAgeMS(now); got != 4999 {
+		t.Fatalf("oldestAgeMS with out-of-order backlog = %d, want 4999", got)
+	}
+	qAge.remove(seqs[len(seqs)-1])
+	if got := qAge.oldestAgeMS(now); got != 4998 {
+		t.Fatalf("oldestAgeMS after removing oldest = %d, want 4998", got)
+	}
+	for _, seq := range seqs[:len(seqs)-1] {
+		qAge.remove(seq)
+	}
+	if got := qAge.oldestAgeMS(now); got != 0 {
+		t.Fatalf("oldestAgeMS after drain = %d, want 0", got)
+	}
+	return peak
+}
+
+func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	buildEightDirFixture(t, root)
+	repochange.EnsureRoot(t.Context(), root)
+
+	report := measureCI01WalkMatrix(t, files, root)
 	if report.Directories != 8 || report.Candidates != 3 || report.ProbeCalls != 8 || report.BytesRead == 0 {
 		t.Fatalf("unexpected producer matrix counts: %+v", report)
 	}
 
-	// Exercise fitted request budget work under a tight budget forcing multi-step fitting.
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	var msgs []api.Message
 	for idx := 0; idx < 16; idx++ {
@@ -183,36 +215,7 @@ func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
 		t.Fatalf("expected multi-step budget fitting: measureCalls=%d before=%d after=%d", report.FitMeasureCalls, len(req.Messages), len(fitted.Messages))
 	}
 
-	// Exercise O(log n) credentialQueueAge under out-of-order arrival and large backlog (2000 items),
-	// plus verify a second root makes independent progress.
-	baseTime := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	var qAge credentialQueueAge
-	seqs := make([]uint64, 0, 2000)
-	// Insert out-of-order timestamps: older timestamps arriving later.
-	for n := 0; n < 2000; n++ {
-		offset := time.Duration(2000-n) * time.Millisecond
-		seqs = append(seqs, qAge.push(baseTime.Add(offset)))
-		if len(qAge.live) > report.PeakQueueSize {
-			report.PeakQueueSize = len(qAge.live)
-		}
-	}
-	now := baseTime.Add(5000 * time.Millisecond)
-	if got := qAge.oldestAgeMS(now); got != 4999 {
-		t.Fatalf("oldestAgeMS with out-of-order backlog = %d, want 4999", got)
-	}
-	// Remove the oldest item (last pushed) and verify next oldest advances cleanly.
-	qAge.remove(seqs[len(seqs)-1])
-	if got := qAge.oldestAgeMS(now); got != 4998 {
-		t.Fatalf("oldestAgeMS after removing oldest = %d, want 4998", got)
-	}
-	// Drain all remaining items and verify age returns to 0.
-	for _, seq := range seqs[:len(seqs)-1] {
-		qAge.remove(seq)
-	}
-	if got := qAge.oldestAgeMS(now); got != 0 {
-		t.Fatalf("oldestAgeMS after drain = %d, want 0", got)
-	}
-
+	report.PeakQueueSize = verifyCI01QueueAgeBacklog(t)
 	t.Logf("CI01_PRODUCER_MATRIX inclusive_us=%d enum_us=%d classify_us=%d boundary_us=%d watch_reg_us=%d read_us=%d authored_us=%d parse_us=%d vault_commit_us=%d lock_wait_us=%d exclusive_other_us=%d probes=%d dirs=%d candidates=%d bytes=%d peak_queue=%d fit_measures=%d",
 		report.InclusiveNS/1000, report.EnumerationNS/1000, report.ClassificationNS/1000, report.BoundaryProbeNS/1000,
 		report.WatchRegNS/1000, report.ReadNS/1000, report.AuthoredLookupNS/1000, report.ParseNS/1000,

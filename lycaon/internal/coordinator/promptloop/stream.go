@@ -283,6 +283,27 @@ func currentModelIteration(st *promptLoopTurnState, iterIndex int) int {
 	return iterIndex + 1
 }
 
+func withTurnCallIdentity(ctx context.Context, sessionID string, isCoordinatorTurn bool, st *promptLoopTurnState) (context.Context, string, observability.CallRole, string, string) {
+	llmCallID := uuid.NewString()
+	callRole := observability.CallRoleCoordinator
+	if !isCoordinatorTurn {
+		callRole = observability.CallRoleWorker
+	}
+	turnID, attemptID := "", ""
+	if st != nil {
+		turnID, attemptID = st.turnID, st.attemptID
+	}
+	ctx = observability.WithCallIdentity(ctx, observability.CallIdentity{
+		SessionID: sessionID,
+		TurnID:    turnID,
+		AttemptID: attemptID,
+		CallID:    llmCallID,
+		Role:      callRole,
+		Purpose:   "model_turn",
+	})
+	return ctx, llmCallID, callRole, turnID, attemptID
+}
+
 func (l *modelTurn) completeStream(
 	ctx context.Context,
 	sess *api.Session,
@@ -324,23 +345,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		finishPreparing = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "").finish
 	}
 	defer finishPreparing()
-	llmCallID := uuid.NewString()
-	callRole := observability.CallRoleCoordinator
-	if !isCoordinatorTurn {
-		callRole = observability.CallRoleWorker
-	}
-	turnID, attemptID := "", ""
-	if st != nil {
-		turnID, attemptID = st.turnID, st.attemptID
-	}
-	ctx = observability.WithCallIdentity(ctx, observability.CallIdentity{
-		SessionID: sessionID,
-		TurnID:    turnID,
-		AttemptID: attemptID,
-		CallID:    llmCallID,
-		Role:      callRole,
-		Purpose:   "model_turn",
-	})
+	ctx, llmCallID, callRole, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, isCoordinatorTurn, st)
 	preparationStarted := time.Now()
 	prepCtx, prepSpan := observability.BeginBlockingPhase(ctx, "turn_preparation", nil)
 	prepSpan.MarkInfoTerminal()

@@ -547,12 +547,13 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	var r1Steps, r2Steps int
 	for _, rec := range recorded {
 		reasons[rec.ProducerReason] = true
-		if rec.RootID == "r1" {
+		switch rec.RootID {
+		case "r1":
 			r1Steps++
 			if rec.RootIncluded && rec.SelectedScope != scopeWholeWalk {
 				t.Fatalf("dot/root step reported selected_scope=%q, want whole_walk", rec.SelectedScope)
 			}
-		} else if rec.RootID == "r2" {
+		case "r2":
 			r2Steps++
 		}
 	}
@@ -607,212 +608,176 @@ func hasSanitizedFrame(funcs []string, substrings ...string) bool {
 	return false
 }
 
-func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
-	repochangetest.Acquire(t)
-	profiler := startCI01AuthProfiler(t)
+type ci01HoldOutcome struct {
+	name           string
+	blockedCoord   bool
+	goroutineFuncs []string
+}
 
-	// Record concrete blocking edges vs explicit non-reproduction for each dependency hold.
-	type holdOutcome struct {
-		name           string
-		blockedCoord   bool
-		goroutineFuncs []string
-	}
-	var outcomes []holdOutcome
+func runCI01DependencyHoldCase(t *testing.T, profiler *ci01AuthProfiler, name, holdKind string, wantBlocked bool, expectedFrames []string) ci01HoldOutcome {
+	t.Helper()
+	files := credentialFilesFixture(t)
+	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	buildEightDirFixture(t, root)
+	files.startCredentialIndex()
+	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 
-	runHoldCase := func(name string, holdKind string, wantBlocked bool, expectedFrames []string) holdOutcome {
-		files := credentialFilesFixture(t)
-		root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
-		buildEightDirFixture(t, root)
-		files.startCredentialIndex()
-		defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
-
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		releaseOnce := sync.OnceFunc(func() { close(release) })
-		defer releaseOnce()
-		var once sync.Once
-		triggerHold := func() {
-			once.Do(func() {
-				close(entered)
-				<-release
-			})
-		}
-
-		if holdKind == "credential_capture" {
-			files.index.onScan = func(_, _ string) { triggerHold() }
-		}
-
-		coordReached := make(chan struct{})
-		var coordReachedOnce sync.Once
-		coordSrv, coordCount := startAnthropicRecorder(t, func() { coordReachedOnce.Do(func() { close(coordReached) }) })
-		utilSrv, _ := startUtilityRecorder(t, func() {
-			if holdKind == "title_utility" {
-				triggerHold()
-			}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+	var once sync.Once
+	triggerHold := func() {
+		once.Do(func() {
+			close(entered)
+			<-release
 		})
-		coordProvider := buildScreenedAnthropicProvider(t, coordSrv.URL, files)
-		utilProvider := buildScreenedAnthropicProvider(t, utilSrv.URL, files)
+	}
 
-		sess := &api.Session{ID: "sess-hold-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-		polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
-		if holdKind == "policy_metadata" {
-			polSvc.SetListIndex(func(string) ([]governance.ResolvedAgentsMD, error) {
-				triggerHold()
-				return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
-			})
-		}
-		histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	if holdKind == "credential_capture" {
+		files.index.onScan = func(_, _ string) { triggerHold() }
+	}
 
-		// Real production source catalog inventory on the same project root (A8 control).
-		catalog := sourcecatalog.New()
-		t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
-		invErrCh := make(chan error, 1)
-		if holdKind == "source_inventory" {
-			releaseScopes := catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: triggerHold})
-			t.Cleanup(func() { _ = releaseScopes(context.Background()) })
-			go func() {
-				_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
-				invErrCh <- invErr
-			}()
-			// Prove real source inventory hold is active BEFORE requesting coordinator dispatch.
-			testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)
-		} else {
-			invErrCh <- nil
-		}
-
-		// Concurrent title utility goroutine.
-		utilErrCh := make(chan error, 1)
+	coordReached := make(chan struct{})
+	var coordReachedOnce sync.Once
+	coordSrv, coordCount := startAnthropicRecorder(t, func() { coordReachedOnce.Do(func() { close(coordReached) }) })
+	utilSrv, _ := startUtilityRecorder(t, func() {
 		if holdKind == "title_utility" {
-			go func() {
-				utilCtx, utilID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
-				_, uErr := utilProvider.Complete(utilCtx, modelcall.CompletionRequest{
-					Model:    "claude-opus-4-7",
-					Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: utilID.CallID, Purpose: "session_title"},
-					Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Title"}},
-				})
-				utilErrCh <- uErr
-			}()
-			// Prove title utility transport hold is active BEFORE requesting coordinator dispatch.
-			testutil.AwaitClosed(t, "title_utility transport hold entered", entered)
-		} else {
-			utilErrCh <- nil
+			triggerHold()
 		}
+	})
+	coordProvider := buildScreenedAnthropicProvider(t, coordSrv.URL, files)
+	utilProvider := buildScreenedAnthropicProvider(t, utilSrv.URL, files)
 
-		reg := toolstest.NewRegistry()
-		deps := promptloop.PromptLoopDeps{
-			Context: promptloop.ContextDeps{
-				Tools:  reg,
-				Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
-					return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
-				},
-				BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-					// Consume the non-blocking published snapshot of the same project catalog.
-					_ = catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
-					if holdKind == "policy_metadata" {
-						// Exercise the real policyindex.Service metadata load path.
-						polSvc.Warm(ctx, s)
-					}
-					return h, nil
-				},
-				PrepareAgentPolicy: func(ctx context.Context, s *api.Session, msgs []api.Message) (tools.AgentPolicyBinding, error) {
-					return polSvc.PrepareBinding(ctx, s, msgs)
-				},
-			},
-			Model: promptloop.ModelDeps{
-				LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
-				FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-					return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
-						if holdKind == "history_fit" {
-							triggerHold()
-						}
-						return modelcall.RequestBudget{Window: 200000, Input: 128, Output: 1024, Headroom: 512}
-					}), nil)
-				},
-			},
-			Projection: promptloop.ProjectionDeps{
-				AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
-				UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
-			},
-		}
+	sess := &api.Session{ID: "sess-hold-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
+	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
+	if holdKind == "policy_metadata" {
+		polSvc.SetListIndex(func(string) ([]governance.ResolvedAgentsMD, error) {
+			triggerHold()
+			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
+		})
+	}
+	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
-		turnDone := make(chan error, 1)
+	// Real production source catalog inventory on the same project root (A8 control).
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
+	invErrCh := make(chan error, 1)
+	if holdKind == "source_inventory" {
+		releaseScopes := catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: triggerHold})
+		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-				SessionID: sess.ID, Session: sess, TurnID: "turn-" + name, AttemptID: "att-" + name,
-				History:   []api.Message{{Role: api.MessageRoleUser, Content: "Check hold"}},
-				ProfileID: "explore_readonly",
-				ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
-			})
-			turnDone <- err
+			_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+			invErrCh <- invErr
 		}()
-
-		testutil.AwaitClosed(t, name+" hold entered", entered)
-		funcs := profiler.captureSanitizedFunctions(t)
-		if len(expectedFrames) > 0 && !hasSanitizedFrame(funcs, expectedFrames...) {
-			t.Fatalf("hold %s goroutine dump missing expected blocked child frame %v (captured %d funcs)", name, expectedFrames, len(funcs))
-		}
-
-		blocked := false
-		if wantBlocked {
-			// Prove zero transport writes while the required dependency hold is active.
-			if coordCount.Load() != 0 {
-				t.Fatalf("hold %s dispatched to transport (%d) before hold release", name, coordCount.Load())
-			}
-			select {
-			case <-coordReached:
-				blocked = false
-			default:
-				blocked = true
-			}
-		} else {
-			// Positive bound timeout: non-blocking hold must allow coordinator dispatch while still held.
-			select {
-			case <-coordReached:
-				blocked = false
-			case <-time.After(5 * time.Second):
-				blocked = true
-			}
-			if !blocked && coordCount.Load() != 1 {
-				t.Fatalf("hold %s coordinator dispatch count = %d while held, want 1", name, coordCount.Load())
-			}
-		}
-		releaseOnce()
-		testutil.FailErr(t, name+" turn", <-turnDone)
-		testutil.FailErr(t, name+" background inventory", <-invErrCh)
-		testutil.FailErr(t, name+" title utility", <-utilErrCh)
-		if coordCount.Load() != 1 {
-			t.Fatalf("hold %s final coordinator dispatch count = %d, want 1", name, coordCount.Load())
-		}
-		return holdOutcome{name: name, blockedCoord: blocked, goroutineFuncs: funcs}
+		testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)
+	} else {
+		invErrCh <- nil
 	}
 
-	for _, tc := range []struct {
-		name           string
-		wantBlocked    bool
-		expectedFrames []string
-	}{
-		{"source_inventory", false, []string{"sourcecatalog.(*Catalog)"}},
-		{"title_utility", false, []string{"startUtilityRecorder"}},
-		{"policy_metadata", true, []string{"policyindex.(*Service).ensureState", "policyindex.(*Service).buildIndex"}},
-		{"credential_capture", true, []string{"credentialIndex).scan", "credentialIndex).await"}},
-		{"history_fit", true, []string{"FitRequest", "fitRequest"}},
-	} {
-		out := runHoldCase(tc.name, tc.name, tc.wantBlocked, tc.expectedFrames)
-		outcomes = append(outcomes, out)
-		if out.blockedCoord != tc.wantBlocked {
-			t.Fatalf("hold %s blockedCoord=%v, want %v", tc.name, out.blockedCoord, tc.wantBlocked)
-		}
-		if len(out.goroutineFuncs) == 0 {
-			t.Fatalf("hold %s captured zero sanitized goroutine functions", tc.name)
-		}
-		t.Logf("CI01 hold=%s blocked_coordinator=%v captured_goroutine_funcs=%d", out.name, out.blockedCoord, len(out.goroutineFuncs))
-	}
-	if len(outcomes) != 5 {
-		t.Fatalf("outcomes=%d, want 5", len(outcomes))
+	utilErrCh := make(chan error, 1)
+	if holdKind == "title_utility" {
+		go func() {
+			utilCtx, utilID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
+			_, uErr := utilProvider.Complete(utilCtx, modelcall.CompletionRequest{
+				Model:    "claude-opus-4-7",
+				Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: utilID.CallID, Purpose: "session_title"},
+				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Title"}},
+			})
+			utilErrCh <- uErr
+		}()
+		testutil.AwaitClosed(t, "title_utility transport hold entered", entered)
+	} else {
+		utilErrCh <- nil
 	}
 
-	// Verify A9 fake-clock cancellation on blocked credential wait emits a terminal canceled record.
+	reg := toolstest.NewRegistry()
+	deps := promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{
+			Tools:  reg,
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+			},
+			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				_ = catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+				if holdKind == "policy_metadata" {
+					polSvc.Warm(ctx, s)
+				}
+				return h, nil
+			},
+			PrepareAgentPolicy: func(ctx context.Context, s *api.Session, msgs []api.Message) (tools.AgentPolicyBinding, error) {
+				return polSvc.PrepareBinding(ctx, s, msgs)
+			},
+		},
+		Model: promptloop.ModelDeps{
+			LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+					if holdKind == "history_fit" {
+						triggerHold()
+					}
+					return modelcall.RequestBudget{Window: 200000, Input: 128, Output: 1024, Headroom: 512}
+				}), nil)
+			},
+		},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
+		},
+	}
+
+	turnDone := make(chan error, 1)
+	go func() {
+		_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-" + name, AttemptID: "att-" + name,
+			History:   []api.Message{{Role: api.MessageRoleUser, Content: "Check hold"}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
+		turnDone <- err
+	}()
+
+	testutil.AwaitClosed(t, name+" hold entered", entered)
+	funcs := profiler.captureSanitizedFunctions(t)
+	if len(expectedFrames) > 0 && !hasSanitizedFrame(funcs, expectedFrames...) {
+		t.Fatalf("hold %s goroutine dump missing expected blocked child frame %v (captured %d funcs)", name, expectedFrames, len(funcs))
+	}
+
+	var blocked bool
+	if wantBlocked {
+		if coordCount.Load() != 0 {
+			t.Fatalf("hold %s dispatched to transport (%d) before hold release", name, coordCount.Load())
+		}
+		select {
+		case <-coordReached:
+			blocked = false
+		default:
+			blocked = true
+		}
+	} else {
+		select {
+		case <-coordReached:
+			blocked = false
+		case <-time.After(5 * time.Second):
+			blocked = true
+		}
+		if !blocked && coordCount.Load() != 1 {
+			t.Fatalf("hold %s coordinator dispatch count = %d while held, want 1", name, coordCount.Load())
+		}
+	}
+	releaseOnce()
+	testutil.FailErr(t, name+" turn", <-turnDone)
+	testutil.FailErr(t, name+" background inventory", <-invErrCh)
+	testutil.FailErr(t, name+" title utility", <-utilErrCh)
+	if coordCount.Load() != 1 {
+		t.Fatalf("hold %s final coordinator dispatch count = %d, want 1", name, coordCount.Load())
+	}
+	return ci01HoldOutcome{name: name, blockedCoord: blocked, goroutineFuncs: funcs}
+}
+
+func assertCI01CanceledCredentialWait(t *testing.T) {
+	t.Helper()
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
@@ -853,4 +818,36 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 	if !sawCanceled {
 		t.Fatal("expected terminal canceled record on canceled credential_wait")
 	}
+}
+
+func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
+	repochangetest.Acquire(t)
+	profiler := startCI01AuthProfiler(t)
+
+	var outcomes []ci01HoldOutcome
+	for _, tc := range []struct {
+		name           string
+		wantBlocked    bool
+		expectedFrames []string
+	}{
+		{"source_inventory", false, []string{"sourcecatalog.(*Catalog)"}},
+		{"title_utility", false, []string{"startUtilityRecorder"}},
+		{"policy_metadata", true, []string{"policyindex.(*Service).ensureState", "policyindex.(*Service).buildIndex"}},
+		{"credential_capture", true, []string{"credentialIndex).scan", "credentialIndex).await"}},
+		{"history_fit", true, []string{"FitRequest", "fitRequest"}},
+	} {
+		out := runCI01DependencyHoldCase(t, profiler, tc.name, tc.name, tc.wantBlocked, tc.expectedFrames)
+		outcomes = append(outcomes, out)
+		if out.blockedCoord != tc.wantBlocked {
+			t.Fatalf("hold %s blockedCoord=%v, want %v", tc.name, out.blockedCoord, tc.wantBlocked)
+		}
+		if len(out.goroutineFuncs) == 0 {
+			t.Fatalf("hold %s captured zero sanitized goroutine functions", tc.name)
+		}
+		t.Logf("CI01 hold=%s blocked_coordinator=%v captured_goroutine_funcs=%d", out.name, out.blockedCoord, len(out.goroutineFuncs))
+	}
+	if len(outcomes) != 5 {
+		t.Fatalf("outcomes=%d, want 5", len(outcomes))
+	}
+	assertCI01CanceledCredentialWait(t)
 }

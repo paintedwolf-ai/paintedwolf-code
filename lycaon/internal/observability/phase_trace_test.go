@@ -133,8 +133,16 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	clock := newFakePhaseClock()
-	baseCtx := WithPhaseClock(t.Context(), PhaseClock{Now: clock.Now, After: clock.After})
-	coordCtx := WithCallIdentity(baseCtx, CallIdentity{
+	phaseClockMu.Lock()
+	prevClock := activePhaseClock
+	activePhaseClock = PhaseClock{Now: clock.Now, After: clock.After}
+	phaseClockMu.Unlock()
+	t.Cleanup(func() {
+		phaseClockMu.Lock()
+		activePhaseClock = prevClock
+		phaseClockMu.Unlock()
+	})
+	coordCtx := WithCallIdentity(t.Context(), CallIdentity{
 		SessionID: "1234567890abcdef",
 		TurnID:    "turn-1",
 		AttemptID: "attempt-1",
@@ -151,7 +159,7 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	if utilID.ParentSpanID != "" {
 		t.Fatalf("utility ParentSpanID = %q, want empty for independent call", utilID.ParentSpanID)
 	}
-	_, utilSpan := BeginPhase(utilCtx, "utility_call")
+	_, utilSpan := BeginBlockingPhase(utilCtx, "utility_call", nil)
 	utilSpan.End(nil)
 
 	// Coordinator blocking phase emits entered, 5s heartbeat, 30s heartbeat, and canceled terminal record.
