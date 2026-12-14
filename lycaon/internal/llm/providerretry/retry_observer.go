@@ -35,7 +35,6 @@ type RetryReason string
 const (
 	RetryReasonStatus   RetryReason = "status"
 	RetryReasonCapacity RetryReason = "capacity"
-	RetryReasonHold     RetryReason = "hold"
 	RetryReasonCooldown RetryReason = "cooldown"
 	// RetryReasonUnreachable is a request that never reached the provider.
 	RetryReasonUnreachable RetryReason = "unreachable"

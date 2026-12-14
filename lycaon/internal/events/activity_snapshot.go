@@ -157,10 +157,3 @@ func (p *Publisher) SessionLLMCallSnapshot(sessionID string) (active *api.LLMCal
 	}
 	return active, seq, epoch
 }
-
-// SessionLLMCall returns the current active logical model call snapshot for
-// sessionID at a bootstrap boundary, or nil when no model call is active.
-func (p *Publisher) SessionLLMCall(sessionID string) *api.LLMCallEvent {
-	active, _, _ := p.SessionLLMCallSnapshot(sessionID)
-	return active
-}

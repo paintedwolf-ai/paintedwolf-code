@@ -109,7 +109,7 @@ function projectLlmCallEvent(event: LLMCallEvent): LlmTurnActivity {
 }
 
 /**
- * Applies a live or snapshot LLMCallEvent onto a session's activity entry,
+ * Applies a live LLMCallEvent onto a session's activity entry,
  * discarding stale/out-of-order deliveries and preventing terminated or
  * replaced calls from being resurrected.
  */
@@ -118,7 +118,6 @@ function applyLlmCallToEntry(
   sessionId: string,
   entry: SessionActivity,
   event: LLMCallEvent,
-  fromSnapshot = false,
 ): boolean {
   const order = orderStateFor(tracker, sessionId);
   const callId = event.call_id?.trim() || undefined;
@@ -142,9 +141,6 @@ function applyLlmCallToEntry(
     return false;
   }
   if (seq !== undefined && order.highWaterSeq !== undefined && seq <= order.highWaterSeq) {
-    return false;
-  }
-  if (fromSnapshot && seq === undefined && order.highWaterSeq !== undefined) {
     return false;
   }
 
@@ -223,8 +219,8 @@ export function reconcileBootstrapLlmCall(
     }
   }
 
-  // Reject stale snapshots captured before events we have already applied.
-  if (snapSeq !== undefined && order.highWaterSeq !== undefined && snapSeq < order.highWaterSeq) {
+  // Reject stale or unsequenced snapshots behind sequenced events in the same epoch.
+  if (order.highWaterSeq !== undefined && (snapSeq === undefined || snapSeq < order.highWaterSeq)) {
     return;
   }
 
@@ -235,7 +231,7 @@ export function reconcileBootstrapLlmCall(
     const floorAdvances =
       snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq);
     if (!alreadyTerminated) {
-      if (callSeq === undefined || order.highWaterSeq === undefined || callSeq > order.highWaterSeq || floorAdvances) {
+      if (order.highWaterSeq === undefined || (callSeq !== undefined && callSeq > order.highWaterSeq) || floorAdvances) {
         const prevCallId = entry.llmTurn?.callId?.trim();
         if (prevCallId && callId && prevCallId !== callId) {
           rememberTerminatedCallId(order, prevCallId);
@@ -248,11 +244,7 @@ export function reconcileBootstrapLlmCall(
     return;
   }
 
-  // Empty snapshot (no active call): only clear if not behind live state.
-  if (snapSeq === undefined && order.highWaterSeq !== undefined && entry.llmTurn?.status === "active") {
-    // Unsequenced empty snapshot cannot clobber a sequenced live active call.
-    return;
-  }
+  // Empty snapshot (no active call): advance sequence floor and clear stale call state.
   if (snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq)) {
     order.highWaterSeq = snapSeq;
   }
@@ -372,7 +364,7 @@ export function createSessionActivityActions(
         const foreground = draft.currentSession?.id === sessionId;
         let applied = false;
         mutateSessionActivity(draft, sessionId, (entry) => {
-          applied = applyLlmCallToEntry(llmCallOrder, sessionId, entry, event, false);
+          applied = applyLlmCallToEntry(llmCallOrder, sessionId, entry, event);
         });
         if (!applied) return;
         if (event.status === "active" && event.coordinator_loop && foreground) {

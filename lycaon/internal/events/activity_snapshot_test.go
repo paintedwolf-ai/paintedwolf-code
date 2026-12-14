@@ -58,9 +58,12 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 		Attempt:          2,
 		RetryReason:      api.LLMRetryReasonCapacity,
 	})
-	snap := pub.SessionLLMCall("sess-1")
+	snap, seq, epoch := pub.SessionLLMCallSnapshot("sess-1")
 	if snap == nil {
 		t.Fatal("expected active LLM call snapshot")
+	}
+	if seq != 1 || epoch == "" {
+		t.Fatalf("unexpected snapshot floor/epoch: seq=%d epoch=%q", seq, epoch)
 	}
 	if snap.CallID != "call-1" || snap.WaitPhase != api.LLMCallWaitPhaseCapacityBackoff || snap.Seq != 1 || snap.Writes != 1 || snap.MaxAttempts != 0 {
 		t.Fatalf("unexpected snapshot: %+v", snap)
@@ -70,7 +73,7 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 	}
 	// Mutating returned snapshot must not mutate stored state.
 	*snap.NextRetryAt = started.Add(time.Hour)
-	if !pub.SessionLLMCall("sess-1").NextRetryAt.Equal(nextRetry) {
+	if cur, _, _ := pub.SessionLLMCallSnapshot("sess-1"); !cur.NextRetryAt.Equal(nextRetry) {
 		t.Fatal("snapshot mutation leaked into publisher state")
 	}
 
@@ -84,9 +87,9 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 		StartedAt: &started,
 		Writes:    1,
 	})
-	snap2 := pub.SessionLLMCall("sess-1")
-	if snap2 == nil || snap2.CallID != "call-2" || snap2.Seq <= snap.Seq {
-		t.Fatalf("expected call-2 with higher seq, got %+v", snap2)
+	snap2, seq2, epoch2 := pub.SessionLLMCallSnapshot("sess-1")
+	if snap2 == nil || snap2.CallID != "call-2" || snap2.Seq <= snap.Seq || seq2 != snap2.Seq || epoch2 != epoch {
+		t.Fatalf("expected call-2 with higher seq and same epoch, got snap=%+v seq=%d epoch=%q", snap2, seq2, epoch2)
 	}
 
 	// Terminal event for old call-1 must NOT clear active call-2.
@@ -95,7 +98,7 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 		Status:        api.LLMCallStatusError,
 		TerminalCause: api.LLMCallTerminalCauseCanceled,
 	})
-	if cur := pub.SessionLLMCall("sess-1"); cur == nil || cur.CallID != "call-2" {
+	if cur, _, _ := pub.SessionLLMCallSnapshot("sess-1"); cur == nil || cur.CallID != "call-2" {
 		t.Fatalf("stale terminal call-1 cleared call-2: %+v", cur)
 	}
 
@@ -106,7 +109,7 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 		TerminalCause:     api.LLMCallTerminalCauseResponseHeaderTimeout,
 		UncertainDelivery: true,
 	})
-	if cur := pub.SessionLLMCall("sess-1"); cur != nil {
+	if cur, _, _ := pub.SessionLLMCallSnapshot("sess-1"); cur != nil {
 		t.Fatalf("expected cleared snapshot after terminal event, got %+v", cur)
 	}
 
@@ -118,7 +121,7 @@ func TestSessionLLMCallSnapshotAndMonotonicSeq(t *testing.T) {
 		WaitPhase: api.LLMCallWaitPhaseAwaitingResponse,
 		Writes:    1,
 	})
-	if cur := pub.SessionLLMCall("sess-1"); cur != nil {
+	if cur, _, _ := pub.SessionLLMCallSnapshot("sess-1"); cur != nil {
 		t.Fatalf("late active callback resurrected terminated call-2: %+v", cur)
 	}
 	if pub.llmCallSeq.Load() != seqBefore {
@@ -171,7 +174,7 @@ func TestSessionLLMCallConcurrentTransitionsAndReplacement(t *testing.T) {
 
 	// After concurrent Stop/replacement, call-A must never be active in the snapshot;
 	// either call-B is active or snapshot is nil if call-B ran before call-A's replacement.
-	if cur := pub.SessionLLMCall("sess-race"); cur != nil && cur.CallID == "call-A" {
+	if cur, _, _ := pub.SessionLLMCallSnapshot("sess-race"); cur != nil && cur.CallID == "call-A" {
 		t.Fatalf("terminated/replaced call-A remained active in snapshot: %+v", cur)
 	}
 }

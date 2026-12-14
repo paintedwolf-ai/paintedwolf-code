@@ -638,4 +638,100 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
     expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-active");
     expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
   });
+
+  it("ignores unsequenced active or empty snapshots after a newer sequenced live event", () => {
+    const store = createAppStore();
+    store.actions.setLLMCallStatus({
+      call_id: "call-live",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 10,
+      wait_phase: "awaiting_response",
+      writes: 1,
+      tokens: {},
+    });
+
+    // Unsequenced active snapshot must not overwrite or tombstone the newer live call.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "busy"), {
+        call_id: "call-unseq",
+        session_id: "sess-1",
+        provider: "openai-1",
+        model: "gpt-5",
+        status: "active",
+        wait_phase: "capacity_backoff",
+        next_retry_at: "2026-12-13T05:00:20Z",
+        writes: 1,
+        tokens: {},
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-live");
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
+
+    // Subsequent live terminal event for call-live still applies cleanly.
+    store.actions.setLLMCallStatus({
+      call_id: "call-live",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "error",
+      epoch: "ep-1",
+      seq: 11,
+      terminal_cause: "response_header_timeout",
+      uncertain_delivery: true,
+      writes: 1,
+      tokens: {},
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-live",
+      status: "error",
+      terminalCause: "response_header_timeout",
+      uncertainDelivery: true,
+    });
+
+    // Unsequenced active snapshot after a sequenced terminal event must not overwrite terminal state.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "busy"), {
+        call_id: "call-unseq-2",
+        session_id: "sess-1",
+        provider: "openai-1",
+        model: "gpt-5",
+        status: "active",
+        wait_phase: "awaiting_response",
+        writes: 1,
+        tokens: {},
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-live",
+      status: "error",
+      terminalCause: "response_header_timeout",
+      uncertainDelivery: true,
+    });
+
+    // Unsequenced empty snapshot in the same epoch must not clear sequenced terminal state.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "idle"), undefined, {
+        active_llm_call_epoch: "ep-1",
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toMatchObject({
+      callId: "call-live",
+      status: "error",
+      terminalCause: "response_header_timeout",
+      uncertainDelivery: true,
+    });
+
+    // Authoritative host restart epoch still resets the floor and clears old state.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "idle"), undefined, {
+        active_llm_call_seq: 0,
+        active_llm_call_epoch: "ep-2",
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+  });
 });
