@@ -29,6 +29,7 @@ var Family = invariants.Family{Name: "fail-closed", NeedsTypes: true, Invariants
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Exempt: []invariants.Exemption{
 			{Key: "internal/authzcontext", Reason: "the host file is the module checkout's own copy of the bundled audit catalog, read in place of the embedded one in a source checkout; nothing layers over it"},
+			{Key: "internal/layeredfs/privategit", Reason: "reads the bundled git-config allowlist alone to sanitize host repository config files; nothing overlays the allowlist"},
 			{Key: "internal/sandbox", Reason: "the sandbox profile is read from the bundled catalog alone; the host file reads are the filesystem survey of attached roots"},
 			{Key: "internal/scan/catalog", Reason: "the scanner catalog chooses which installed scanners run, not an approval floor; the user layer is the person's own device choice and the project layer can only enable, through its trust gate"},
 			{Key: "internal/secretmatch", Reason: "secret patterns load from the bundled layer alone: no production caller builds a host-directory layer, so the host file reads in the layer reader never run outside tests"},

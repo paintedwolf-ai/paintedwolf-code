@@ -150,7 +150,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 			out = append(out, msg)
 			continue
 		}
-		if msg.Origin == api.MessageOriginHost && msg.Authority == api.ContentAuthoritySystem &&
+		if msg.Origin == api.MessageOriginHost && msg.Authority.Effective() == api.ContentAuthoritySystem &&
 			msg.Role == api.MessageRoleUser && msg.Visibility == api.MessageVisibilityInternal {
 			msg.Role = api.MessageRoleSystem
 		}
@@ -176,7 +176,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 	if !hasNotice {
 		for i := range out {
 			if out[i].Role == api.MessageRoleSystem && out[i].Origin == api.MessageOriginHost &&
-				out[i].Authority == api.ContentAuthoritySystem {
+				out[i].Authority.Effective() == api.ContentAuthoritySystem {
 				out[i] = mergeContentAuthorityNotice(audience, out[i])
 				return out
 			}
@@ -322,7 +322,7 @@ func contentPartModelVisible(part api.MessageContentPart) bool {
 // Assistant roles structurally identify model output without a transport label.
 func contentPartUsesNativeRole(role api.MessageRole, part api.MessageContentPart) bool {
 	return role == api.MessageRoleAssistant &&
-		part.Origin == api.MessageOriginModel && part.Authority == api.ContentAuthorityNone
+		part.Origin == api.MessageOriginModel && part.Authority.Effective() == api.ContentAuthorityNone
 }
 
 // dataHeader is the one host-authored line above an authority-none part. It names
