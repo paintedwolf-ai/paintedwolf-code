@@ -1075,6 +1075,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 		tc.Source.WorkerBranchRoot = f.Dir
+		tc.Source.WorkerSourceRoots = []string{f.Dir}
 		tc.Source.BranchWorkspace = validBranchWorkspace{}
 		tc.Host.SessionScratchDir = scratchDir
 	}
