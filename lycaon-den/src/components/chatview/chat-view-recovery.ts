@@ -8,6 +8,7 @@ import { copyTextToClipboard } from "../../utils/clipboard.ts";
 import type { Accessor, Setter } from "solid-js";
 import type { ChatViewProps } from "./chat-view-props.ts";
 import type { ComposerSendPayload } from "./Composer.tsx";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 type RecoveryOptions = {
   chatLive: Accessor<boolean>;
@@ -55,7 +56,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
     if (anchorIdx === -1) return false;
     for (let i = anchorIdx + 1; i < messages.length; i++) {
       const m = messages[i];
-      if (m && (m.role === "assistant" || m.role === "tool" || (m.tool_calls && m.tool_calls.length > 0))) {
+      if (m && (m.role === MESSAGE_ROLE.ASSISTANT || m.role === MESSAGE_ROLE.TOOL || (m.tool_calls && m.tool_calls.length > 0))) {
         return true;
       }
     }

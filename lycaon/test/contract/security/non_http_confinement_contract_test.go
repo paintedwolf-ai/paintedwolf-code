@@ -15,7 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -220,8 +221,8 @@ func TestNonHTTPContractStaleSymlinkGrantRevalidateDenies(t *testing.T) {
 	contractcheck.FailErr(t, "remove link", os.Remove(link))
 	contractcheck.FailErr(t, "repoint symlink", os.Symlink(realB, link))
 	got, reject := tools.FinalizeSocketGrantsForSpawn(ctx, tctx)
-	if reject == nil || reject.Code != isolation.CodeSocketPathChanged {
-		t.Fatalf("repointed grant = grants %+v reject %+v, want %s", got, reject, isolation.CodeSocketPathChanged)
+	if reject == nil || reject.Code != policycode.SandboxSocketPathChanged {
+		t.Fatalf("repointed grant = grants %+v reject %+v, want %s", got, reject, policycode.SandboxSocketPathChanged)
 	}
 }
 

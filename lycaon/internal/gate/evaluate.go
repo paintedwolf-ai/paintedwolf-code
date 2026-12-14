@@ -12,6 +12,9 @@ import (
 // Verdict reports whether an action proceeds silently or requires review.
 type Verdict string
 
+// ExecutionBoundaryFact is the cited fact key naming the execution boundary.
+const ExecutionBoundaryFact = FactBoundaryExecution
+
 const (
 	// Silent means no live gate fired. The action proceeds and is recorded.
 	Silent Verdict = "silent"
@@ -65,12 +68,14 @@ func (d *Decision) Reuse() Reuse {
 	}
 	out := Reuse{Shape: ReusePredicate, Scope: ScopeDevice, DayCarrier: ScopeDevice}
 	for _, cited := range d.Cited {
-		if cited.Key == "secret.issuer_unverified" {
+		n, ok := reuseCatalog.facts[cited.Key]
+		if !ok {
+			continue
+		}
+		if !n.reuse.Offered() {
 			return Reuse{}
 		}
-		if cited.Key == "boundary.execution" {
-			out = Reuse{Shape: ReusePredicate, Scope: ScopeChat, DayCarrier: ScopeChat}
-		}
+		out = Reuse{Shape: n.reuse.Shape, Scope: n.reuse.Scope, DayCarrier: n.reuse.Scope}
 	}
 	for _, g := range d.Gates() {
 		r := ReuseFor(g)
@@ -258,7 +263,7 @@ func packageExecutionKnown(execution *PackageExecution) bool {
 		return false
 	}
 	for _, pkg := range execution.Packages {
-		if pkg.Status != "resolved" || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
+		if pkg.Status != api.PackageIdentityResolved || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
 			return false
 		}
 	}
@@ -270,7 +275,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 		fact("package.manager", execution.Manager, "package_execution_catalog"),
 		fact("package.operation", execution.Operation, "package_execution_catalog"),
 		fact("boundary.ambient_secrets", "removed", "confinement"),
-		fact("boundary.egress", "registry-only without another decision", "confinement"),
+		fact(FactBoundaryEgress, "registry-only without another decision", "confinement"),
 	}
 	for _, pkg := range execution.Packages {
 		cited = append(cited, fact("package.system", pkg.System, "registry_identity"))
@@ -282,7 +287,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 		if pkg.AgeDays != nil {
 			cited = append(cited, fact("package.age_days", strconv.Itoa(*pkg.AgeDays), "registry_identity"))
 		}
-		cited = append(cited, fact("package.identity_status", pkg.Status, "registry_identity"))
+		cited = append(cited, fact("package.identity_status", string(pkg.Status), "registry_identity"))
 		if pkg.SourceRepository != "" {
 			cited = append(cited, fact("package.source_repository", pkg.SourceRepository, "registry_identity"))
 		}
@@ -493,7 +498,7 @@ func secretOutbound(f Facts, p Posture) (bool, []Fact, string) {
 		fact("secret.source", secretSourceValue(f.Payload.Source), "payload_provenance"),
 	}
 	if f.Payload.IssuerUnverified {
-		cited = append(cited, fact("secret.issuer_unverified", "true", "managed_response"))
+		cited = append(cited, fact(FactSecretIssuerUnverified, "true", "managed_response"))
 	}
 	if f.Payload.SourceKind != "" {
 		cited = append(cited, fact("secret.source_kind", f.Payload.SourceKind, "payload_provenance"))
@@ -545,7 +550,7 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 			if f.Containment.HostExecution {
 				subject = "host_execution"
 			}
-			return true, []Fact{fact("boundary.execution", subject, "host")}, subject
+			return true, []Fact{fact(FactBoundaryExecution, subject, "host")}, subject
 		}
 		if f.Containment.HostExecution || f.ProcessAccess != "" {
 			return false, nil, ""
@@ -566,7 +571,7 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 	switch {
 	case f.Containment.DirectIP && !f.Leased:
 		return true, []Fact{
-			fact("boundary.egress", EgressDirectIP, "confine"),
+			fact(FactBoundaryEgress, EgressDirectIP, "confine"),
 			fact("boundary.visibility", "destinations are not observed", "confine"),
 		}, EgressDirectIP
 	case f.Containment.SocketCount > 0:
@@ -590,20 +595,12 @@ func authorityMisuse(f Facts) (bool, []Fact, string) {
 	if !reaches && !f.Detection.Local {
 		return false, nil, ""
 	}
-	location := "local_machine"
-	if reaches {
-		location = "external_system"
-	}
-	recovery := "unknown"
-	if f.Detection.Unrecoverable {
-		recovery = "unrecoverable"
-	}
 	return true, []Fact{
 		fact("detection.rule", firstNonEmpty(f.Detection.RuleTitle, f.Detection.RuleID), "detection_pack"),
 		fact("detection.pack", f.Detection.PackID, "detection_pack"),
 		fact("effect.class", detectionEffectClass(*f.Detection, reaches), "detection_pack"),
-		fact("effect.location", location, "detection_pack"),
-		fact("effect.recovery", recovery, "detection_pack"),
+		fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
+		fact("effect.recovery", string(EffectRecoveryOf(f.Detection.Unrecoverable)), "detection_pack"),
 	}, f.Detection.PackID + "/" + f.Detection.RuleID
 }
 

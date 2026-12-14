@@ -10,14 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // hostSecret stores value as a host-generated project secret. Its release
@@ -79,7 +80,7 @@ func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
 			if tc.unlocked {
 				unlocks.Open(presence.NewUnlock("chat-1", presence.Verified{
 					ChallengeID: "11111111-1111-4111-8111-111111111111", PersonID: owner,
-					Authenticator: presence.AuthenticatorMacOS, WindowLabel: "main", VerifiedAt: time.Now(),
+					Authenticator: string(api.PresenceAuthenticatorMacOS), WindowLabel: "main", VerifiedAt: time.Now(),
 				}))
 			}
 			service.SetUnlocks(unlocks)
@@ -93,7 +94,7 @@ func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
 			resolved.Finish(t.Context())
 			if tc.fault != "" {
 				reject := toolrejection.AsToolReject(runErr)
-				if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != tc.fault {
+				if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != tc.fault {
 					t.Fatalf("release result = %v, want %s", runErr, tc.fault)
 				}
 				if received.Load() != 0 {

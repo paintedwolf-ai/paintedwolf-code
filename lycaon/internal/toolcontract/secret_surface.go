@@ -1,6 +1,15 @@
 package toolcontract
 
-import "github.com/lycaon/lycaon/pkg/api"
+import (
+	"regexp"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// SecretReferenceTokenPattern is the managed-secret reference token grammar,
+// the host's value-free handle written wherever a secret's value would appear.
+// Secret screening, command evaluation and the Python guest all read it here.
+var SecretReferenceTokenPattern = regexp.MustCompile(`\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}`)
 
 // SecretSurface names the outbound screen that reviews a tool's resolved
 // managed-secret references. Values equal secretmatch screen surfaces.

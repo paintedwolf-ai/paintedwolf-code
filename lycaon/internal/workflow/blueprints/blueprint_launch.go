@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/blueprintfile"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,6 +34,7 @@ func CompatibleWorkflowIDs(sourcePath string, manifests []workflowdef.Manifest) 
 		return nil
 	}
 	seen := map[string]struct{}{}
+	featured := map[string]bool{}
 	var ids []string
 	for _, m := range manifests {
 		if !workflowdef.SupportsBlueprints(m) {
@@ -53,14 +55,13 @@ func CompatibleWorkflowIDs(sourcePath string, manifests []workflowdef.Manifest) 
 			continue
 		}
 		seen[id] = struct{}{}
+		featured[id] = m.Featured != nil && *m.Featured
 		ids = append(ids, id)
 	}
+	// Featured workflows come first; the first entry is the default target.
 	sort.SliceStable(ids, func(i, j int) bool {
-		if ids[i] == "plan" {
-			return true
-		}
-		if ids[j] == "plan" {
-			return false
+		if featured[ids[i]] != featured[ids[j]] {
+			return featured[ids[i]]
 		}
 		return ids[i] < ids[j]
 	})
@@ -127,11 +128,8 @@ func (m *Service) LaunchFromBlueprint(
 	}
 
 	title := strings.TrimSpace(source.Title)
-	if title == "" {
-		title = strings.TrimSpace(target.ID)
-	}
-	if title == "" || strings.EqualFold(title, "plan") {
-		title = "blueprint"
+	if blueprintfile.IsPlaceholderTitle(title) {
+		title = blueprintfile.PlaceholderTitle
 	}
 	content := blueprint.ResetToDraftFrontmatter(source.Content)
 	seed, err := seeders.Create(ctx, source.ProjectID, title, "", target.ID, content)

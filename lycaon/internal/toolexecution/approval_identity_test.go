@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -28,9 +29,9 @@ type identityCoalescer struct {
 	called bool
 }
 
-func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string) {
+func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, error) {
 	c.called = true
-	return approvalstate.ToolApprovalCoalesceMint, ""
+	return approvalstate.ToolApprovalCoalesceMint, "", nil
 }
 
 func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
@@ -62,6 +63,78 @@ func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
 			}
 			if key := capabilitygrants.SocketSetCoalesceKey(action, []confine.SocketGrant{{ApprovedPath: "/socket", ResolvedPath: "/socket"}}); key != "" {
 				t.Fatalf("socket suffix made an unusable identity usable: %q", key)
+			}
+		})
+	}
+}
+
+type chatScopeSpyCheckpoints struct {
+	hitl.CheckpointManager
+	suppressedCalls int
+	requestCalls    int
+	pollCalls       int
+}
+
+func (c *chatScopeSpyCheckpoints) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	c.suppressedCalls++
+	return false, nil
+}
+
+func (c *chatScopeSpyCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	c.requestCalls++
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+}
+
+func (c *chatScopeSpyCheckpoints) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
+	c.pollCalls++
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+}
+
+// For each blank or whitespace chat session, an approval is refused at the
+// boundary before quiet suppression or any checkpoint access, whether or not
+// optional coalescing is installed, while a valid chat session proceeds.
+func TestApprovalWithoutAChatSessionIsRefusedBeforeMinting(t *testing.T) {
+	modes := []struct {
+		name      string
+		coalescer func() toolapproval.ToolApprovalCoalesce
+	}{
+		{name: "with_coalescer", coalescer: func() toolapproval.ToolApprovalCoalesce { return approvalstate.NewToolApprovalCoalesce() }},
+		{name: "without_coalescer", coalescer: func() toolapproval.ToolApprovalCoalesce { return nil }},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			for _, chat := range []string{"", " ", "\t", "\n "} {
+				spy := &chatScopeSpyCheckpoints{}
+				e := NewExecutor(nil, nil, "")
+				e.Approvals.checkpointMgr = spy
+				e.Approvals.approvalCoalesce = mode.coalescer()
+				action := hitl.ProposedAction{
+					Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "true"}},
+					Scope:      hitl.ActionScope{SessionID: chat},
+				}
+				response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: action})
+				if !errors.Is(err, approvalstate.ErrNoChatSession) || response != nil {
+					t.Fatalf("chat %q: response=%+v err=%v, want ErrNoChatSession", chat, response, err)
+				}
+				if spy.suppressedCalls != 0 || spy.requestCalls != 0 || spy.pollCalls != 0 {
+					t.Fatalf("chat %q accessed checkpoints before refusal: suppressed=%d request=%d poll=%d", chat, spy.suppressedCalls, spy.requestCalls, spy.pollCalls)
+				}
+			}
+
+			validSpy := &chatScopeSpyCheckpoints{}
+			e := NewExecutor(nil, nil, "")
+			e.Approvals.checkpointMgr = validSpy
+			e.Approvals.approvalCoalesce = mode.coalescer()
+			validAction := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "true"}},
+				Scope:      hitl.ActionScope{SessionID: "chat-1"},
+			}
+			response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: validAction})
+			if err != nil || response == nil || response.Status != hitl.DecisionStatusApproved {
+				t.Fatalf("valid chat: response=%+v err=%v, want approved", response, err)
+			}
+			if validSpy.requestCalls != 1 {
+				t.Fatalf("valid chat requestCalls = %d, want 1", validSpy.requestCalls)
 			}
 		})
 	}
@@ -132,23 +205,23 @@ func TestApprovalRefusalRejectKeepsDeniedCodesForPeopleOnly(t *testing.T) {
 		code       string
 		fact       string
 	}{
-		{"person declined", isolation.PathDenialUserDeclined, "", isolation.CodeLoopbackConnectDenied, ""},
-		{"person declined earlier", isolation.PathDenialPriorUserDeclined, "", isolation.CodeLoopbackConnectDenied, ""},
-		{"policy", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByPolicy, isolation.CodeApprovalUnavailable, "approval_refused_automatically"},
-		{"system deny", isolation.PathDenialNonHumanRejected, authzledger.ResolvedBySystemDeny, isolation.CodeApprovalUnavailable, "approval_refused_automatically"},
-		{"user stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByUserStop, isolation.CodeApprovalUnavailable, "approval_stopped_by_user"},
-		{"host stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByHostStop, isolation.CodeApprovalUnavailable, "approval_stopped_by_host"},
-		{"expiry", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByExpiry, isolation.CodeApprovalUnavailable, "approval_expired"},
-		{"unclassified", isolation.PathDenialNone, "", isolation.CodeApprovalUnavailable, ""},
+		{"person declined", isolation.PathDenialUserDeclined, "", policycode.SandboxLoopbackConnectDenied.String(), ""},
+		{"person declined earlier", isolation.PathDenialPriorUserDeclined, "", policycode.SandboxLoopbackConnectDenied.String(), ""},
+		{"policy", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByPolicy, policycode.SandboxApprovalUnavailable.String(), "approval_refused_automatically"},
+		{"system deny", isolation.PathDenialNonHumanRejected, authzledger.ResolvedBySystemDeny, policycode.SandboxApprovalUnavailable.String(), "approval_refused_automatically"},
+		{"user stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByUserStop, policycode.SandboxApprovalUnavailable.String(), "approval_stopped_by_user"},
+		{"host stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByHostStop, policycode.SandboxApprovalUnavailable.String(), "approval_stopped_by_host"},
+		{"expiry", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByExpiry, policycode.SandboxApprovalUnavailable.String(), "approval_expired"},
+		{"unclassified", isolation.PathDenialNone, "", policycode.SandboxApprovalUnavailable.String(), ""},
 	} {
-		reject := approvalRefusalReject(isolation.CodeLoopbackConnectDenied, tc.cause, tc.resolvedBy, "direction")
-		if reject.Code != tc.code {
+		reject := approvalRefusalReject(policycode.SandboxLoopbackConnectDenied, tc.cause, tc.resolvedBy, "direction")
+		if reject.Code.String() != tc.code {
 			t.Errorf("%s: code = %s, want %s", tc.name, reject.Code, tc.code)
 		}
 		if tc.fact != "" && reject.Data[tc.fact] != true {
 			t.Errorf("%s: data = %v, want %s", tc.name, reject.Data, tc.fact)
 		}
-		if _, guided := reject.Data[toolrejection.UserGuidanceKey]; guided != (tc.code != isolation.CodeApprovalUnavailable) {
+		if _, guided := reject.Data[toolrejection.UserGuidanceKey]; guided != (tc.code != policycode.SandboxApprovalUnavailable.String()) {
 			t.Errorf("%s: user guidance carried = %t", tc.name, guided)
 		}
 	}
@@ -160,8 +233,8 @@ func TestPathRuleDenialCitesEveryMatchedRule(t *testing.T) {
 		{Category: "path", Pattern: "/x/**", Effect: "deny", UnitID: "rules/b"},
 	}
 	reject := pathPreflightReject("command", map[string]any{"command": "cp out /x"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "implement"}},
-		"write_root", "/x", isolation.CodeWriteRootDenied, PathPreflightResult{DenialCause: isolation.PathDenialApprovalRule, DeniedRules: rules})
-	if reject.Code != hitl.CodeApprovalRuleDenied || reject.Data["rule_match_count"] != "2" || reject.Data["rule_unit_id"] != "rules/a" ||
+		"write_root", "/x", policycode.SandboxWriteRootDenied, PathPreflightResult{DenialCause: isolation.PathDenialApprovalRule, DeniedRules: rules})
+	if reject.Code != policycode.ApprovalRuleDenied || reject.Data["rule_match_count"] != "2" || reject.Data["rule_unit_id"] != "rules/a" ||
 		reject.Data["command"] != "cp out /x" || reject.Data["path"] != "/x" {
 		t.Fatalf("reject = %+v", reject)
 	}
@@ -189,14 +262,14 @@ func TestLoopbackDenialCodeFollowsWhoRefused(t *testing.T) {
 		result tools.LoopbackConnectResult
 		code   string
 	}{
-		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialUserDeclined}, isolation.CodeLoopbackConnectDenied},
-		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialNonHumanRejected, ApprovalResolvedBy: authzledger.ResolvedByPolicy}, isolation.CodeApprovalUnavailable},
+		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialUserDeclined}, policycode.SandboxLoopbackConnectDenied.String()},
+		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialNonHumanRejected, ApprovalResolvedBy: authzledger.ResolvedByPolicy}, policycode.SandboxApprovalUnavailable.String()},
 	} {
 		executor := NewExecutor(nil, nil, "")
 		executor.Capabilities.SetLoopbackConnectGate(answeringLoopbackGate{result: tc2.result})
 		_, err := executor.Capabilities.preflightLoopbackConnectCapability(t.Context(), "command", args, tc)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != tc2.code {
+		if !errors.As(err, &reject) || reject.Code.String() != tc2.code {
 			t.Errorf("result %+v: err = %v, want %s", tc2.result, err, tc2.code)
 		}
 	}

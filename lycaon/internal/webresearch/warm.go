@@ -45,8 +45,6 @@ const (
 	warmTierCrawlSeed = "crawl+seed"
 )
 
-const sourceDeclaredPage = "declared_page"
-
 // Warmer builds and records the web index off the search path.
 type Warmer struct {
 	discovery *Discovery
@@ -334,7 +332,7 @@ func (w *Warmer) warmAsync(sessionID string, onDone func(api.IndexWarmingMeta), 
 		defer w.wg.Done()
 		defer w.finishWarm(sessionID, work)
 		meta := run(ctx)
-		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || strings.Contains(meta.Tier, "seed")) {
+		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || meta.Tier == warmTierCrawlSeed) {
 			onDone(meta)
 		}
 	}()

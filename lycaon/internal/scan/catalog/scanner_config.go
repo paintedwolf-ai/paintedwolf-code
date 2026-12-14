@@ -108,6 +108,9 @@ type ScannerEntry struct {
 	Description         string        `yaml:"description,omitempty"`
 	// OkExitCodes lists completed-run exit codes. Empty accepts every code.
 	OkExitCodes []int `yaml:"ok_exit_codes,omitempty"`
+	// ClaimLast queues this scanner's pending jobs after every other
+	// scanner's. Only the bundled catalog may set it.
+	ClaimLast bool `yaml:"claim_last,omitempty"`
 	// CatalogSource records the merged layer.
 	CatalogSource CatalogSource `yaml:"-" json:"catalog_source,omitempty"`
 }
@@ -172,6 +175,17 @@ func LoadScannerConfig() (*ScannerConfig, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// ClaimLastScannerIDs lists the scanners whose pending jobs are claimed last.
+func (c *ScannerConfig) ClaimLastScannerIDs() []string {
+	var ids []string
+	for _, entry := range c.Scanners {
+		if entry.ClaimLast {
+			ids = append(ids, entry.ID)
+		}
+	}
+	return ids
 }
 
 // ValidateScannerConfig checks the scanner catalog shape.

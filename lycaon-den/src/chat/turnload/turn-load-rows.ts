@@ -1,4 +1,5 @@
 import type { Message, TurnLoad, TurnLoadBoundary, TurnLoadTool } from "../../api/types.ts";
+import { isDraftStatusDiscarded } from "../../api/vocab-groups.generated.ts";
 import { formatDuration } from "../../time/time-copy.ts";
 import { isInternalTranscriptUserMessage } from "../transcript/projection/message-transcript.ts";
 
@@ -26,12 +27,12 @@ function orderMessages(messages: readonly Message[]): Message[] {
 }
 
 /** A person's prompt opens a turn the way the host's turn ledger keys it. */
-function messageOpensLoadTurn(message: Message): boolean {
+export function messageOpensLoadTurn(message: Message): boolean {
   return message.role === "user" && message.origin === "user" && !isInternalTranscriptUserMessage(message);
 }
 
 function hasLiveToolCalls(message: Message): boolean {
-  return message.role === "assistant" && (message.tool_calls?.length ?? 0) > 0 && message.draft_status !== "withdrawn";
+  return message.role === "assistant" && (message.tool_calls?.length ?? 0) > 0 && !isDraftStatusDiscarded(message.draft_status);
 }
 
 /** Where each turn's first tool activity and each model call live. */

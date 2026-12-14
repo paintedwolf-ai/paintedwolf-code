@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/theme"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runExtensions(ctx context.Context, args []string) error {
@@ -65,24 +66,24 @@ func runExtensions(ctx context.Context, args []string) error {
 }
 
 type commandInspection struct {
-	ID                 string                       `json:"id"`
-	Provider           string                       `json:"provider"`
-	Palette            bool                         `json:"palette"`
-	When               *contribution.Condition      `json:"when,omitempty"`
-	Enablement         *contribution.Condition      `json:"enablement,omitempty"`
-	Input              []contribution.InputField    `json:"input"`
-	Output             []contribution.OutputField   `json:"output,omitempty"`
-	Interaction        *contribution.Interaction    `json:"interaction,omitempty"`
-	Executor           contribution.Executor        `json:"executor"`
-	Invocation         contribution.InvocationScope `json:"invocation"`
-	Action             contribution.Action          `json:"action"`
-	Result             contribution.ResultTreatment `json:"result"`
-	Icon               string                       `json:"icon"`
-	Menus              []*contribution.Menu         `json:"menus"`
-	Keybindings        []*contribution.Keybinding   `json:"keybindings"`
-	OperationChain     []string                     `json:"operation_chain,omitempty"`
-	OperationConsumers map[string][]string          `json:"operation_consumers,omitempty"`
-	CatalogRevision    string                       `json:"catalog_revision"`
+	ID                 string                          `json:"id"`
+	Provider           string                          `json:"provider"`
+	Palette            bool                            `json:"palette"`
+	When               *contribution.Condition         `json:"when,omitempty"`
+	Enablement         *contribution.Condition         `json:"enablement,omitempty"`
+	Input              []contribution.InputField       `json:"input"`
+	Output             []contribution.OutputField      `json:"output,omitempty"`
+	Interaction        *contribution.Interaction       `json:"interaction,omitempty"`
+	Executor           api.ContributionExecutor        `json:"executor"`
+	Invocation         api.ContributionInvocationScope `json:"invocation"`
+	Action             contribution.Action             `json:"action"`
+	Result             api.ContributionResultTreatment `json:"result"`
+	Icon               string                          `json:"icon"`
+	Menus              []*contribution.Menu            `json:"menus"`
+	Keybindings        []*contribution.Keybinding      `json:"keybindings"`
+	OperationChain     []string                        `json:"operation_chain,omitempty"`
+	OperationConsumers map[string][]string             `json:"operation_consumers,omitempty"`
+	CatalogRevision    string                          `json:"catalog_revision"`
 }
 
 func runExtInspectCommand(ctx context.Context, args []string) error {

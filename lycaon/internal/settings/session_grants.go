@@ -32,8 +32,8 @@ type sessionGrants struct {
 func newSessionGrants() *sessionGrants { return &sessionGrants{} }
 
 func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
-	sessionID := grant.ChatSessionID
-	if sessionID == "" || grant.ID == "" {
+	sessionID := strings.TrimSpace(grant.ChatSessionID)
+	if sessionID == "" || strings.TrimSpace(grant.ID) == "" {
 		return false
 	}
 	s.mu.Lock()
@@ -271,7 +271,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryEgressCommand {
 		// The command's mediated network: any host, this exact command text.
-		return action.Invocation.Tool == "network" && strings.TrimSpace(action.Presentation.Command) != "" &&
+		return action.Invocation.Tool == hitl.NetworkEgressTool && strings.TrimSpace(action.Presentation.Command) != "" &&
 			strings.TrimSpace(action.Presentation.Command) == strings.TrimSpace(rule.Pattern)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryPackageCoordinate {

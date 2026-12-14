@@ -235,7 +235,7 @@ func TestBeforeFinishReadsVerificationFromTheDraft(t *testing.T) {
 		draft := guidance.ParseCloseoutDraft(markdown, citationmd.Options{})
 		reject, blocked := mgr.Coordinator.Guards.BeforeFinish(t.Context(), sess, history, markdown, draft, "implement_investigate", true, nil, true)
 		if reject != nil {
-			return reject.Code(), blocked
+			return reject.Code().String(), blocked
 		}
 		return "", blocked
 	}

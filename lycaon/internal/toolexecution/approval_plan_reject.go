@@ -1,16 +1,15 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/platform"
 )
 
@@ -32,9 +31,9 @@ func (e *Approvals) rejectApprovalErr(
 	return err
 }
 
-func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
+func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
 	if final == nil {
-		return &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 			"reason": "capability approval returned no decision",
 		}}
 	}
@@ -45,7 +44,7 @@ func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse
 		}
 		return reject
 	}
-	return &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 		"reason": "capability approval ended with status " + string(final.Status),
 	}}
 }
@@ -62,11 +61,9 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 	}
-	decision := &platform.PolicyDecision{
-		Blocked: true, RejectCode: approval.DenyCode,
-		RejectData: denyRejectData(eval, approval), BlockReason: approval.DenyCode,
-		Approval: approval,
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
 	}
-	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolprofiles.PolicyBlockReject(decision, tool, tc.Identity.Agent))
+	return e.rejectPolicyBlock(ctx, eval, decision)
 }

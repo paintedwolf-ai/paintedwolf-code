@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const MaxConsecutive = 2
@@ -44,12 +45,12 @@ func (s *State) Decide(f Facts) Decision {
 	var protocol *failure.ProviderOutputProtocolError
 	if errors.As(f.Cause, &protocol) {
 		if protocol != nil && protocol.Kind == failure.MalformedEnvelope {
-			return Decision{Code: "MODEL_RESPONSE_INVALID", ProviderID: protocol.ProviderID, Model: protocol.Model}
+			return Decision{Code: policycode.ModelResponseInvalid.String(), ProviderID: protocol.ProviderID, Model: protocol.Model}
 		}
 		return Decision{}
 	}
 	if dropped, ok := failure.AsProviderToolCallUnparsed(f.Cause); ok && dropped != nil && f.NativeTools && !f.StructuredOutput {
-		return Decision{Code: "TOOL_CALL_UNPARSED", ProviderID: dropped.ProviderID, Model: dropped.Model, Diagnostic: dropped.Diagnostic}
+		return Decision{Code: policycode.ToolCallUnparsed.String(), ProviderID: dropped.ProviderID, Model: dropped.Model, Diagnostic: dropped.Diagnostic}
 	}
 	return Decision{}
 }

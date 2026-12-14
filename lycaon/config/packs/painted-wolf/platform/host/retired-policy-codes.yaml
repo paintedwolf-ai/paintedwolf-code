@@ -1,0 +1,72 @@
+# Policy codes a published build raised that no policy row declares any
+# longer. Codes are never reused, so a receipt, lease or verdict persisted with
+# one still resolves to it and renders with it. Each entry declares the result
+# visibility its released category, severity and emit channel give in the
+# policy vocabulary. The policy code generator refuses an entry that a live row
+# or an approval outcome also declares.
+
+retired_codes:
+  BANNER_OVERLAY_MERGE_PLAN: {ui_visibility: benign}
+  BANNER_PROMOTE_CONFLICT_DIGEST: {ui_visibility: benign}
+  BANNER_PROMOTE_HIGH_CONFLICT: {ui_visibility: benign}
+  BANNER_PROMOTE_HUNK_PICK: {ui_visibility: benign}
+  BANNER_PROMOTE_ORDER: {ui_visibility: benign}
+  BANNER_PROMOTE_OVERLAY_BODY: {ui_visibility: benign}
+  BANNER_PROMOTE_PARTIAL_PATH: {ui_visibility: benign}
+  BANNER_PROMOTE_SCOPED_HUNKS: {ui_visibility: benign}
+  BANNER_PROMOTE_SPILL_FIRST: {ui_visibility: benign}
+  BANNER_TAKE_BRANCH_OVERLAP: {ui_visibility: benign}
+  BANNER_TASK_QUEUED: {ui_visibility: benign}
+  BANNER_WORKER_INFLIGHT_ROSTER: {ui_visibility: benign}
+  COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign}
+  COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign}
+  DECISION_JOB_ID_MISMATCH: {ui_visibility: benign}
+  DECISION_SESSION_MISMATCH: {ui_visibility: benign}
+  DELEGATE_DISPATCH_LEG_NOT_PENDING: {ui_visibility: benign}
+  DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign}
+  GIT_OPERATION_FAILED: {ui_visibility: benign}
+  GREP_SCOPE_REQUIRED: {ui_visibility: benign}
+  HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign}
+  PROGRESS_NESTED_LINE: {ui_visibility: benign}
+  PROGRESS_TOO_MANY_LINES: {ui_visibility: benign}
+  REQUEST_BUDGET_ADDRESSED_SESSION: {ui_visibility: benign}
+  SANDBOX_REFUSAL_REPORT_SILENT: {ui_visibility: benign}
+  SURFACE_NOTE_ARTIFACT_UNKNOWN: {ui_visibility: benign}
+  SURFACE_NOTE_HANDLE_UNGROUND: {ui_visibility: benign}
+  SURFACE_NOTE_INVALID_ARGS: {ui_visibility: benign}
+  SURFACE_NOTE_UNGROUNDED: {ui_visibility: benign}
+  SURFACE_NOTE_URL_ONLY_UNGROUND: {ui_visibility: benign}
+  SURFACE_NOTE_WORKER_SESSION: {ui_visibility: benign}
+  TASK_DECISION_PENDING: {ui_visibility: benign}
+  TASK_MAX_TOOL_LOOPS_INVALID: {ui_visibility: benign}
+  USE_CHMOD_NATIVE: {ui_visibility: benign}
+  USE_CHOWN_NATIVE: {ui_visibility: benign}
+  USE_COPY_NATIVE: {ui_visibility: benign}
+  USE_DELETE_NATIVE: {ui_visibility: benign}
+  USE_FIND_NOT_COMMAND: {ui_visibility: benign}
+  USE_GIT_DIFF_NATIVE: {ui_visibility: benign}
+  USE_GIT_STATUS_NATIVE: {ui_visibility: benign}
+  USE_GREP_REGEX: {ui_visibility: benign}
+  USE_HTTP_REQUEST_NATIVE: {ui_visibility: benign}
+  USE_JQ_NATIVE: {ui_visibility: benign}
+  USE_LIST_DIR_NATIVE: {ui_visibility: benign}
+  USE_MKDIR_NATIVE: {ui_visibility: benign}
+  USE_MOVE_NATIVE: {ui_visibility: benign}
+  USE_NATIVE_TOOL: {ui_visibility: benign}
+  USE_READ_NATIVE: {ui_visibility: benign}
+  USE_STAT_NATIVE: {ui_visibility: benign}
+  USE_WC_NATIVE: {ui_visibility: benign}
+  USE_WRITE_NATIVE: {ui_visibility: benign}
+  WORKER_BUDGET_DECLINE_NO_REQUEST: {ui_visibility: benign}
+  WORKER_BUDGET_DECLINE_SESSION_MISMATCH: {ui_visibility: benign}
+  WORKER_BUDGET_EXHAUSTED: {ui_visibility: benign}
+  WORKER_BUDGET_EXTEND_INVALID: {ui_visibility: benign}
+  WORKER_BUDGET_EXTEND_NOT_INCREASE: {ui_visibility: benign}
+  WORKER_BUDGET_EXTEND_NOT_RUNNING: {ui_visibility: benign}
+  WORKER_BUDGET_EXTEND_SESSION_MISMATCH: {ui_visibility: benign}
+  WORKER_BUDGET_REQUEST_AT_HOST_MAX: {ui_visibility: benign}
+  WORKER_BUDGET_REQUEST_OPEN: {ui_visibility: benign}
+  WORKER_RESUME_CHILD_UNKNOWN: {ui_visibility: benign}
+  WORKER_RESUME_MISMATCH: {ui_visibility: benign}
+  WORKER_RESUME_OVERLAY_DISCARDED: {ui_visibility: benign}
+  WORKFLOW_REVIEW_VIEW_INVALID: {ui_visibility: benign}

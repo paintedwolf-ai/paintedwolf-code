@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -106,8 +107,8 @@ func newCompletionCueHarness(t *testing.T, withFeature bool, steps []scriptedSte
 	anchors, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load stock hint rules", err)
 	rules := anchors.Rules()
-	outcomeHint, _ := rules.RenderHint(completioncue.CodeOutcomeCoverage)
-	finalHint, _ := rules.RenderHint(completioncue.CodeFinalItemCoverage)
+	outcomeHint, _ := rules.RenderHint(policycode.PlanOutcomeCoverage.String())
+	finalHint, _ := rules.RenderHint(policycode.PlanFinalItemCoverage.String())
 
 	ctx := t.Context()
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
@@ -416,15 +417,15 @@ func TestCompletionCueAcceptanceRequestSequenceAndBaselineParity(t *testing.T) {
 
 	// Exact decision-index cue sequence.
 	wantCodes := []string{
-		"",                                  // 0: initial
-		"",                                  // 1: after seed
-		"",                                  // 2: after read
-		"",                                  // 3: after launch-only
-		completioncue.CodeOutcomeCoverage,   // 4: after passing check (3 pending)
-		"",                                  // 5: unrelated decision
-		"",                                  // 6: outcome already delivered (2 pending)
-		completioncue.CodeFinalItemCoverage, // 7: closed to 1 pending
-		"",                                  // 8: closed to 0 pending
+		"",                                      // 0: initial
+		"",                                      // 1: after seed
+		"",                                      // 2: after read
+		"",                                      // 3: after launch-only
+		policycode.PlanOutcomeCoverage.String(), // 4: after passing check (3 pending)
+		"",                                      // 5: unrelated decision
+		"",                                      // 6: outcome already delivered (2 pending)
+		policycode.PlanFinalItemCoverage.String(), // 7: closed to 1 pending
+		"", // 8: closed to 0 pending
 	}
 	gotCodes := cueCodesInRequests(candidate.llm.requests)
 	if !slices.Equal(gotCodes, wantCodes) {
@@ -491,7 +492,7 @@ func TestCompletionCueNestedProgramFailurePreservesCommittedProgress(t *testing.
 	testutil.FailErr(t, "loop.Run", err)
 
 	gotCodes := cueCodesInRequests(h.llm.requests)
-	wantCodes := []string{"", "", completioncue.CodeFinalItemCoverage}
+	wantCodes := []string{"", "", policycode.PlanFinalItemCoverage.String()}
 	if !slices.Equal(gotCodes, wantCodes) {
 		t.Fatalf("cue sequence = %v, want %v", gotCodes, wantCodes)
 	}
@@ -595,7 +596,7 @@ func TestCompletionCueOneItemPlanCheckVsInspectionOnly(t *testing.T) {
 		ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: hA.sess.ID}},
 	})
 	testutil.FailErr(t, "loop.Run case A", err)
-	wantA := []string{"", "", completioncue.CodeFinalItemCoverage, ""}
+	wantA := []string{"", "", policycode.PlanFinalItemCoverage.String(), ""}
 	if got := cueCodesInRequests(hA.llm.requests); !slices.Equal(got, wantA) {
 		t.Fatalf("case A cues = %v, want %v", got, wantA)
 	}
@@ -711,7 +712,7 @@ func TestCompletionCueBackgroundAndWorkerChecks(t *testing.T) {
 		ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID}},
 	})
 	testutil.FailErr(t, "loop.Run background check", err)
-	want := []string{"", completioncue.CodeOutcomeCoverage}
+	want := []string{"", policycode.PlanOutcomeCoverage.String()}
 	if got := cueCodesInRequests(h.llm.requests); !slices.Equal(got, want) {
 		t.Fatalf("background check cues = %v, want %v", got, want)
 	}
@@ -734,7 +735,7 @@ func TestCompletionCueRebuildStability(t *testing.T) {
 	testutil.FailErr(t, "loop.Run", err)
 
 	// Confirm the check decision delivered PLAN_OUTCOME_COVERAGE.
-	if got := cueCodesInRequests(h.llm.requests); !slices.Equal(got, []string{"", "", completioncue.CodeOutcomeCoverage}) {
+	if got := cueCodesInRequests(h.llm.requests); !slices.Equal(got, []string{"", "", policycode.PlanOutcomeCoverage.String()}) {
 		t.Fatalf("cues = %v", got)
 	}
 	// Confirm the cue text is non-empty and matches the registered OAR hint.
@@ -742,7 +743,7 @@ func TestCompletionCueRebuildStability(t *testing.T) {
 	if !ok {
 		t.Fatal("missing cue on decision 2")
 	}
-	wantText, _ := h.hintRules.RenderHint(completioncue.CodeOutcomeCoverage)
+	wantText, _ := h.hintRules.RenderHint(policycode.PlanOutcomeCoverage.String())
 	if strings.TrimSpace(cueMsg.Content) != wantText {
 		t.Fatalf("cue content = %q, want %q", cueMsg.Content, wantText)
 	}
@@ -761,7 +762,7 @@ func TestCompletionCueReadsCommittedCountAtDecisionAfterIntermediateChange(t *te
 		{
 			name:         "second_change_leaves_one_pending_selects_final_item_cue",
 			secondUpdate: []any{map[string]any{"id": "p2", "state": "na"}},
-			wantCue:      completioncue.CodeFinalItemCoverage,
+			wantCue:      policycode.PlanFinalItemCoverage.String(),
 		},
 		{
 			name: "second_change_leaves_zero_pending_emits_no_cue",

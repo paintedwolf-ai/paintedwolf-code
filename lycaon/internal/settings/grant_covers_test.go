@@ -151,7 +151,7 @@ func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	pattern := hitl.PackageCoordinatePattern(pkgExecBase)
@@ -189,7 +189,7 @@ func TestPackageCoordinateLeaseCoversFlagAndEnvVariants(t *testing.T) {
 		Manager:   "npm",
 		Operation: packageexec.OperationDependencyInstall,
 		Packages: []packageexec.Package{
-			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: packageexec.IdentityResolved},
+			{System: "npm", Name: "lodash", RequestedVersion: "4.17.21", Status: api.PackageIdentityResolved},
 		},
 	}
 	action2 := hitl.ProposedAction{

@@ -7,8 +7,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,6 +80,10 @@ func TestInventoryAccountingRequiresBoundScansAndPreservesRevision(t *testing.T)
 		if _, err := mgr.Inventory.QueryWorkflowInventory(t.Context(), run.SessionID, args); err == nil {
 			t.Fatalf("accepted invalid inventory query: %+v", args)
 		}
+	}
+	_, err = mgr.Inventory.QueryWorkflowInventory(t.Context(), "session-without-run", map[string]any{"scan_ids": []string{"scan"}, "view": "accounting"})
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ScanQueryAccountingInactive {
+		t.Fatalf("accounting outside a run = %v", err)
 	}
 }
 

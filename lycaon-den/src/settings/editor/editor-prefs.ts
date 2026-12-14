@@ -1,5 +1,6 @@
 import { createEditorPreference } from "./editor-preference.ts";
 import { DEN_FILES_TREE_LEVELS } from "../../../shared/app-state-types.ts";
+import type { EditorLineLayout } from "../../../shared/shell-vocabulary.generated.ts";
 import type {
   DenEditorAgentActivityKinds,
   DenEditorIndentStyle,
@@ -172,8 +173,6 @@ export function editorWordWrapPref(): boolean {
 export function editorPrettyPref(): boolean {
   return pretty();
 }
-/** Off, Wrap or Pretty; Pretty wraps text it cannot lay out. */
-export type EditorLineLayout = "off" | "wrap" | "pretty";
 export function editorLineLayoutPref(): EditorLineLayout {
   return pretty() ? "pretty" : wordWrap() ? "wrap" : "off";
 }

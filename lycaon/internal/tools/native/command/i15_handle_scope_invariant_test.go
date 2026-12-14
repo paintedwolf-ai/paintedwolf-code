@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -79,12 +80,12 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 	// Second session cannot read or stop hA1 (typed cross-session refusal).
 	if _, err := outTool.Run(ctx, map[string]any{"handle": hA1, "cursor": float64(0)}, tcB); err == nil {
 		t.Fatal("session B read session A handle")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "BACKGROUND_HANDLE_NOT_FOUND" {
+	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.BackgroundHandleNotFound {
 		t.Fatalf("cross-session output refusal = %v, want BACKGROUND_HANDLE_NOT_FOUND", err)
 	}
 	if _, err := stopTool.Run(ctx, map[string]any{"handle": hA1}, tcB); err == nil {
 		t.Fatal("session B stopped session A handle")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "BACKGROUND_HANDLE_NOT_FOUND" {
+	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.BackgroundHandleNotFound {
 		t.Fatalf("cross-session stop refusal = %v, want BACKGROUND_HANDLE_NOT_FOUND", err)
 	}
 
@@ -131,7 +132,7 @@ func TestI15_HandleScopeIsolationAndUnrelatedJobUsability(t *testing.T) {
 
 	if _, err := outTool.Run(ctx, map[string]any{"handle": "nonexistent"}, tcA); err == nil {
 		t.Fatal("nonexistent handle succeeded")
-	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "COMMAND_OUTPUT_NO_LIVE_JOB" {
+	} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.CommandOutputNoLiveJob {
 		t.Fatalf("empty-session missing handle refusal = %v, want COMMAND_OUTPUT_NO_LIVE_JOB", err)
 	}
 }
@@ -183,7 +184,7 @@ func TestI15_CancelDuringWaitKeepsPendingInterruptedDistinctFromExit(t *testing.
 	recPark := <-parking.parked
 	interrupted := decodeOutcome(t, recPark.park.Interrupt(ctx))
 	if interrupted.ProgramID != parked.ProgramID || interrupted.State != "interrupted" ||
-		interrupted.Status != 130 || interrupted.StopCode != toolrejection.ToolOwnerInterruptedCode {
+		interrupted.Status != 130 || interrupted.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted wait outcome = %+v", interrupted)
 	}
 	<-recPark.settled

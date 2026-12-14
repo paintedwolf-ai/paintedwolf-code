@@ -133,7 +133,7 @@ describe("live file references", () => {
 
   it("restores uploaded image blobs once, preserving an unrelated artifact", () => {
     const parts = [{ content: "upload", origin: "attachment" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-      source: "shot.png", media_type: "image/png", blob_id: "a".repeat(64), size_bytes: 10, artifact_id: "upload-derived" }];
+      source: "shot.png", media_type: "image/png", attachment_kind: "image" as const, blob_id: "a".repeat(64), size_bytes: 10, artifact_id: "upload-derived" }];
     const pending = pendingAttachmentsFromRestore({ ...destination, project: undefined, contentParts: parts, artifactIds: ["upload-derived", "independent"] });
     expect(pending).toMatchObject([{ kind: "artifact", artifactId: "independent" }, { kind: "image", blobId: "a".repeat(64) }]);
   });

@@ -4,20 +4,20 @@ import (
 	"context"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func mcpDefinitionUnavailable(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: MCPConsentStateUnavailableCode,
+		Code: policycode.McpConsentStateUnavailable,
 		Data: map[string]any{"provider": providerID, "tool": toolName},
 	}
 }
 
 func askModeMCPReadOnlyReject(providerID, toolName string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: tools.AskModeActiveCode,
+		Code: policycode.SessionAskModeActive,
 		Data: map[string]any{
 			"tool":     QualifiedToolName(providerID, toolName),
 			"provider": providerID,

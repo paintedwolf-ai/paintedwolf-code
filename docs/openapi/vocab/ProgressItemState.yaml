@@ -1,0 +1,12 @@
+# ProgressItemState: stored in session_progress_items.state.
+name: ProgressItemState
+go_package: lycaon/internal/progress
+go_untyped: true
+go_const_prefix: ProgressState
+description: The state of one session progress item.
+values:
+  - id: pending
+  - id: done
+  - id: na
+    go: NA
+  - id: optional

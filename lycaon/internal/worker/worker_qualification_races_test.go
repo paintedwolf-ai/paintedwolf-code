@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -359,7 +360,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 
 	var receipt2 map[string]any
 	testutil.FailErr(t, "decode r2", json.Unmarshal([]byte(instructOut), &receipt2))
-	if receipt2["outcome"] != string(workerops.OutcomeStarted) || receipt2["round"] != float64(2) {
+	if receipt2["outcome"] != string(api.WorkerInstructOutcomeStarted) || receipt2["round"] != float64(2) {
 		t.Fatalf("round 2 receipt = %s", instructOut)
 	}
 	job2 := e.claimAndBranch(t, instructEffects.Dispatch.WorkerID, "")
@@ -398,9 +399,9 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 	_, _, err = e.invoke(t, "reject_overlay", "reject-while-working", map[string]any{"overlay_id": names2.Handle})
 	wantReject(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = e.merge.PromoteOverlay(t.Context(), "coord", job2.ID, api.PromoteOverlayInput{})
-	wantReject(t, err, OverlayPromoteNotPendingCode)
+	wantReject(t, err, policycode.OverlayPromoteNotPending.String())
 	_, err = e.merge.RejectOverlay(t.Context(), "coord", job2.ID, "discard")
-	wantReject(t, err, OverlayRejectWorkerWorkingCode)
+	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 }
 
 func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
@@ -494,8 +495,8 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 		}(i, text)
 	}
 	wg.Wait()
-	if !((outcomes[0] == string(workerops.OutcomeStarted) && outcomes[1] == string(workerops.OutcomeQueued)) ||
-		(outcomes[1] == string(workerops.OutcomeStarted) && outcomes[0] == string(workerops.OutcomeQueued))) {
+	if !((outcomes[0] == string(api.WorkerInstructOutcomeStarted) && outcomes[1] == string(api.WorkerInstructOutcomeQueued)) ||
+		(outcomes[1] == string(api.WorkerInstructOutcomeStarted) && outcomes[0] == string(api.WorkerInstructOutcomeQueued))) {
 		t.Fatalf("concurrent idle instructions outcomes = %v, want one started and one queued", outcomes)
 	}
 
@@ -664,7 +665,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	// Unshown question is refused with DECISION_NOT_SHOWN; instruct_worker while asking is refused.
 	e.shown.hidden[askJob.ID] = true
 	_, _, err = e.invoke(t, "answer_decision", "ans-hidden", map[string]any{"worker": "asker", "answer": "UTF-8"})
-	wantReject(t, err, DecisionNotShownCode)
+	wantReject(t, err, policycode.DecisionNotShown.String())
 	_, _, err = e.invoke(t, InstructWorkerTool, "instruct-while-asking", map[string]any{"worker": "asker", "instructions": "guess UTF-8"})
 	wantReject(t, err, "INSTRUCT_WORKER_ASKING")
 
@@ -673,7 +674,7 @@ func TestBlockingQuestionStopLineageAndOrdinaryPathContracts(t *testing.T) {
 	_, _, err = e.invoke(t, "answer_decision", "ans-ok", map[string]any{"worker": "asker", "answer": "Use UTF-8 everywhere"})
 	testutil.FailErr(t, "answer asking worker", err)
 	_, _, err = e.invoke(t, "answer_decision", "ans-twice", map[string]any{"worker": "asker", "answer": "Actually Latin-1"})
-	wantReject(t, err, DecisionNotFoundCode)
+	wantReject(t, err, policycode.DecisionNotFound.String())
 
 	resumed, ok := e.queue.Get(askJob.ID)
 	if !ok || resumed.Status != api.WorkerStatusPending {

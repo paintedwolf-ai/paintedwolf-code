@@ -15,7 +15,24 @@ pub(super) const STARTUP_RECORD_MAX_BYTES: usize = 16 * 1024;
 pub(super) const STARTUP_RECV_POLL: Duration = Duration::from_millis(100);
 pub(super) const STARTUP_STALL_AFTER: Duration = Duration::from_secs(5);
 pub(super) const STARTUP_STALL_UPDATE: Duration = Duration::from_secs(1);
-pub(super) const STORE_INSTANCE_LOCKED_EXIT: i32 = 69;
+
+/// Values the engine and shell agree on; the engine embeds the same file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ShellContract {
+    pub(super) store_instance_locked_exit: i32,
+    pub(super) shutdown_budget_seconds: u64,
+}
+
+pub(super) fn shell_contract() -> &'static ShellContract {
+    static CONTRACT: std::sync::OnceLock<ShellContract> = std::sync::OnceLock::new();
+    CONTRACT.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../../lycaon/internal/shellcontract/contract.json"
+        ))
+        .expect("embedded engine shell contract")
+    })
+}
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -94,34 +111,55 @@ pub(super) struct StartupProgress {
     pub(super) silence_ms: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum StartupLineError {
+    Io(String),
+    ClosedMidRecord,
+    RecordTooLarge { max_bytes: usize },
+    InvalidUtf8(String),
+}
+
+impl std::fmt::Display for StartupLineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(msg) => write!(f, "read engine startup protocol: {msg}"),
+            Self::ClosedMidRecord => f.write_str("engine closed the startup protocol mid-record"),
+            Self::RecordTooLarge { max_bytes } => {
+                write!(f, "engine startup record exceeded {max_bytes} bytes")
+            }
+            Self::InvalidUtf8(msg) => write!(f, "engine startup record is not UTF-8: {msg}"),
+        }
+    }
+}
+
 pub(super) fn read_bounded_startup_line<R: BufRead>(
     reader: &mut R,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, StartupLineError> {
     let mut bytes = Vec::with_capacity(512);
     loop {
         let available = reader
             .fill_buf()
-            .map_err(|err| format!("read engine startup protocol: {err}"))?;
+            .map_err(|err| StartupLineError::Io(err.to_string()))?;
         if available.is_empty() {
             return if bytes.is_empty() {
                 Ok(None)
             } else {
-                Err("engine closed the startup protocol mid-record".into())
+                Err(StartupLineError::ClosedMidRecord)
             };
         }
         let newline = available.iter().position(|byte| *byte == b'\n');
         let take = newline.map_or(available.len(), |index| index + 1);
         if bytes.len() + take > STARTUP_RECORD_MAX_BYTES {
-            return Err(format!(
-                "engine startup record exceeded {STARTUP_RECORD_MAX_BYTES} bytes"
-            ));
+            return Err(StartupLineError::RecordTooLarge {
+                max_bytes: STARTUP_RECORD_MAX_BYTES,
+            });
         }
         bytes.extend_from_slice(&available[..take]);
         reader.consume(take);
         if newline.is_some() {
             return String::from_utf8(bytes)
                 .map(Some)
-                .map_err(|err| format!("engine startup record is not UTF-8: {err}"));
+                .map_err(|err| StartupLineError::InvalidUtf8(err.to_string()));
         }
     }
 }
@@ -163,7 +201,7 @@ pub(super) fn read_startup_records<R: Read>(
                 }
             },
             Err(err) => {
-                let _ = tx.send(Err(err));
+                let _ = tx.send(Err(err.to_string()));
                 return;
             }
         }
@@ -220,7 +258,7 @@ pub(super) fn validate_startup_record(
 }
 
 pub(super) fn startup_exit_error(code: Option<i32>) -> SidecarStartError {
-    if code == Some(STORE_INSTANCE_LOCKED_EXIT) {
+    if code == Some(shell_contract().store_instance_locked_exit) {
         return SidecarStartError::StoreLocked(engine_failure_message(
             "another engine is already serving this store".to_string(),
         ));

@@ -29,6 +29,7 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 		Charter:     testWorkerCharter("Add auth middleware"),
 		AgentType:   "implementer",
 		WorkerJobID: "job-login-7",
+		ViewKind:    "materialized",
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"auth.go"}},
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)

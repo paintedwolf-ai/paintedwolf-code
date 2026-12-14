@@ -12,16 +12,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type sourceMutationStatus string
-
-const (
-	sourceMutationPrepared    sourceMutationStatus = "prepared"
-	sourceMutationFileApplied sourceMutationStatus = "file_applied"
-	sourceMutationCommitted   sourceMutationStatus = "committed"
-	sourceMutationDiverged    sourceMutationStatus = "diverged"
-	sourceMutationFailed      sourceMutationStatus = "failed"
-)
-
 // Disposal selects the filesystem effect; recovery is described by the plan.
 type sourceDisposal string
 
@@ -94,7 +84,7 @@ type sourceMutationPlan struct {
 	sourceMutationRecovery
 	sourceMutationAttribution
 	AgentEffect       *sourceeffect.Plan   `json:"agent_effect,omitempty"`
-	Kind              string               `json:"kind"`
+	Kind              sourcePlanKind       `json:"kind"`
 	RootID            string               `json:"root_id"`
 	RootPath          string               `json:"root_path"`
 	Path              string               `json:"path,omitempty"`
@@ -119,7 +109,7 @@ type sourceMutationRow struct {
 	freshOperation                   bool
 	ID, ProjectID, Kind, InputDigest string
 	Plan                             sourceMutationPlan
-	Status                           sourceMutationStatus
+	Status                           SourceMutationStatus
 	Response                         json.RawMessage
 	Error                            string
 	CreatedAt, UpdatedAt             time.Time

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, watchID string) (WatchRun, error) {
@@ -29,7 +32,7 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 		return WatchRun{}, &NotOwnerError{WatchID: watchID}
 	}
 	if sw.State != StateEnabled && sw.State != StatePaused {
-		return WatchRun{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "state", Message: "run now requires an enabled or paused standing watch"}
+		return WatchRun{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "state", Message: "run now requires an enabled or paused standing watch"}
 	}
 
 	now := e.store.clock.Now()
@@ -186,7 +189,7 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) map[string]bool {
 	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running')`)
+	rRows, rErr := s.db.QueryContext(ctx, busyStandingRunProjectsSQL)
 	if rErr != nil {
 		return projects
 	}
@@ -241,7 +244,7 @@ func reconcileMissedStandingTimersOnStart(ctx context.Context, e *StandingEngine
 			"kind": "timer", "scheduled_for": latest.UTC().Format(time.RFC3339), "catch_up": true, "missed_count": missedCount,
 		}, now)
 	}
-	if isAtOnlyStandingWatch(sw.Conditions) {
+	if isOneShotStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -391,7 +394,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err != nil {
 		return err
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_busy', ended_at = ? WHERE watch_id = ? AND status = 'pending'`, nowStr, sw.WatchID); err != nil {
 			return err
 		}
@@ -424,7 +427,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
-	if status != RunPending && isAtOnlyStandingWatch(sw.Conditions) {
+	if status != RunPending && isOneShotStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, scheduledFor, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -563,7 +566,7 @@ func enqueueStandingChangeRun(ctx context.Context, e *StandingEngine, sw Standin
 			}
 			return commitStandingTx(e, tx)
 		}
-		if sw.Target.Kind == "existing_chat" {
+		if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_busy', ended_at = ? WHERE run_id = ?`, nowStr, pendingID); err != nil {
 				return err
 			}
@@ -609,7 +612,7 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedSt
 		return nil, "", err
 	}
 	if sourceLost {
-		return nil, "", &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "watch root or repository is unavailable"}
+		return nil, "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "conditions", Message: "watch root or repository is unavailable"}
 	}
 	var gateBaseline string
 	if in.Gate != nil {
@@ -629,27 +632,27 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedSt
 func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string, auth Authority, gate awaitstore.Condition) (persistedGateBaseline, error) {
 	grant, ok := resolveWatchRootGrant(auth, gate.Root)
 	if !ok || grant.Path == "" {
-		return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.root", Message: "gate root is unavailable"}
+		return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.root", Message: "gate root is unavailable"}
 	}
 	switch gate.Kind {
 	case "git_ref":
 		oid, exists, err := git.ResolveFullRef(grant.Path, gate.Ref)
 		if err != nil {
-			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.ref", Message: err.Error()}
+			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.ref", Message: err.Error()}
 		}
 		return persistedGateBaseline{Kind: "git_ref", GitState: formatGitRefState(oid, exists)}, nil
 	case "file_change":
 		snap, exceeded, reason, err := scanBoundedManifest(grant.Path, gate.Path, gate.Glob)
 		if err != nil {
-			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: err.Error()}
+			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.path", Message: err.Error()}
 		}
 		if exceeded {
-			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: "gate scope exceeded manifest budget: " + reason}
+			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.path", Message: "gate scope exceeded manifest budget: " + reason}
 		}
 		ord, _ := currentProjectLedgerOrdinal(s, ctx, projectID)
 		return persistedGateBaseline{Kind: "file_change", Manifest: snap, LedgerOrd: ord}, nil
 	default:
-		return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.kind", Message: "unsupported gate kind"}
+		return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.kind", Message: "unsupported gate kind"}
 	}
 }
 
@@ -732,13 +735,7 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	var matched int
 	if sessionID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
-			SELECT session_id FROM standing_watch_chat_provenance WHERE watch_id = ? AND session_id = ?
-			UNION ALL
-			SELECT st.id FROM sessions st JOIN standing_watch_chat_provenance p ON p.session_id = st.parent_session_id WHERE p.watch_id = ? AND st.id = ?
-			UNION ALL
-			SELECT r.session_id FROM watch_runs r WHERE r.watch_id = ? AND r.session_id = ? AND r.status IN ('running', 'waiting_for_owner')
-		)`, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
+		err := s.db.QueryRowContext(ctx, standingRunSessionSQL, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
 		if err == nil && matched > 0 {
 			return true
 		}
@@ -753,3 +750,9 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	return false
 }
+
+//go:embed standing_run_session.sql
+var standingRunSessionSQL string
+
+//go:embed busy_standing_run_projects.sql
+var busyStandingRunProjectsSQL string

@@ -80,7 +80,7 @@ function programOutcome(part: ToolPartView, program: CommandProgramReceipt): Com
     ? `Exited ${program.status_code}`
     : { running: "Running", waiting: "Waiting", refused: "Refused", failed: "Failed", interrupted: "Interrupted", completed: "Completed" }[state];
   return {
-    id: `${program.id}:result`, group: "Running commands", label: "Run command",
+    id: `${program.id}:result`, group: "Running commands", headline_tier: 0, label: "Run command",
     subject: program.stop_code ?? part.title ?? "Recorded command", phase: "execute", state, outcome,
     status_code: program.status_code, execution_ids: [], spans: [],
   };

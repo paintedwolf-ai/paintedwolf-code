@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -30,7 +31,7 @@ type reviewLoopFixture struct {
 }
 
 var reviewLoopFixtures = []reviewLoopFixture{
-	{"options", "1.0.0", "judge", "options_judge", "options_judge.json"},
+	{"options", "1.0.1", "judge", "options_judge", "options_judge.json"},
 	{"security-survey", "2.0.1", "claims", "survey_claims", "survey_claims.json"},
 	{"security-survey", "2.0.1", "challenge", "survey_challenged", "survey_challenged.json"},
 	{"plan", "1.0.0", "review", "plan_review", "plan_review.json"},
@@ -439,7 +440,7 @@ func TestObservedUnclosedCoverageSubmissionNamesItsDefect(t *testing.T) {
 	testutil.FailErr(t, "decode observed submission", json.Unmarshal(raw, &call))
 
 	reject := tools.ValidateCallArguments("submit_verdict", call, offeredVerdictSchema(t, reviewLoopFixtures[1]), tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("observed submission was not refused as invalid arguments: %#v", reject)
 	}
 	data := reject.Data

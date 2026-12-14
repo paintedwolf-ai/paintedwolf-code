@@ -288,7 +288,7 @@ func (m *Approvals) currentPhaseHasHumanApproval(ctx context.Context, run *api.W
 }
 
 func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, def workflowdef.PhaseDef, vars map[string]any) (map[string]any, error) {
-	if def.ID != "approve" || def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
+	if def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
 		return vars, nil
 	}
 	projectDir := ""

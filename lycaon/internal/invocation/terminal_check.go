@@ -3,18 +3,9 @@ package invocation
 import (
 	"context"
 	"strings"
-)
 
-// isTerminalReceiptStatus reports whether a durable invocation receipt status
-// belongs to the receipt owner's terminal status set.
-func isTerminalReceiptStatus(status string) bool {
-	switch status {
-	case "completed", "failed", "canceled", "interrupted":
-		return true
-	default:
-		return false
-	}
-}
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // AllToolCallsEnded reports whether every distinct requested tool_call_id in
 // the session has positive durable terminal evidence in invocation_receipts
@@ -52,11 +43,12 @@ func (r *SQLRecorder) AllToolCallsEnded(ctx context.Context, sessionID string, t
 
 	terminal := make(map[string]bool, len(requested))
 	for rows.Next() {
-		var toolCallID, status string
+		var toolCallID string
+		var status api.InvocationStatus
 		if err := rows.Scan(&toolCallID, &status); err != nil {
 			return false, err
 		}
-		if !isTerminalReceiptStatus(status) {
+		if !status.IsTerminal() {
 			return false, nil
 		}
 		terminal[toolCallID] = true

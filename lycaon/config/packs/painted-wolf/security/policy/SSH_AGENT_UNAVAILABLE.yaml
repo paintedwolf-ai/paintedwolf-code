@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [sandbox_post_invoke]
 message: SSH public-key authentication failed with no host signing agent available
 what: SSH authentication failed{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} to `{{ paintedwolf.ssh_destination }}`{% endif %}.
 cause: Host-key verification completed, public-key authentication was required, and no active SSH signing agent socket (`SSH_AUTH_SOCK`) is available on the host.

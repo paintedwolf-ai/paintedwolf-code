@@ -45,7 +45,7 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 		for path, lines := range rec.grepLines {
 			path = fileNorm.Normalize(path)
 			ptier := pathTrustOnRecord(rec, path)
-			if ptier == FidelityStructured {
+			if ptier == FidelityStructured || ptier == "" {
 				ptier = tier
 			}
 			for line := range lines {
@@ -66,6 +66,9 @@ func ObservedCitations(ev Ledger) []ObservedCitation {
 		for _, path := range IndexedPathsForRecord(rec) {
 			path = fileNorm.Normalize(path)
 			ptier := pathTrustOnRecord(rec, path)
+			if ptier == "" {
+				ptier = tier
+			}
 			if ev.PathFidelity != nil {
 				if t, ok := ev.PathFidelity[path]; ok && t != "" {
 					ptier = t
