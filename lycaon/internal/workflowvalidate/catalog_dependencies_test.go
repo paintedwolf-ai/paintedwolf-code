@@ -28,7 +28,7 @@ func TestCatalogReportsEachUnresolvedDependencyAtItsSource(t *testing.T) {
 		{"extends_error", "extends: no-such-workflow@1.0.0\n" + thirdPartyGolden},
 		{"missing_surface_template", strings.Replace(thirdPartyGolden, "agents/coordinator-surface-plan.md", "agents/unavailable.md", 1)},
 		{"topology_missing", "topology: absent-topology\n" + strings.Replace(thirdPartyGolden, "    next: done", "    bind_topology_stage: missing\n    next: done", 1)},
-		{"invoke_unresolved", strings.Replace(thirdPartyGolden, "    next: done", "    invoke_workflow: {workflow_id: unavailable, version: 1.0.0, blueprint: inherit}\n    invoke_trigger: phase_enter\n    next: done", 1)},
+		{"invoke_unresolved", strings.Replace(thirdPartyGolden, "    gates: [hitl_consulted:intake]", "    gates: [child_run_complete]\n    invoke_workflow: {workflow_id: unavailable, version: 1.0.0, blueprint: inherit}\n    invoke_trigger: phase_enter", 1)},
 	} {
 		path := filepath.Join(dir, "workflow-"+tc.code+".yaml")
 		testutil.FailErr(t, "write workflow", os.WriteFile(path, []byte(tc.body), 0o600))
