@@ -71,7 +71,7 @@ import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import { createShellAttention } from "./shell-attention.ts";
 import { traceShellPresentation } from "./shell-presentation-trace.ts";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
-import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();
@@ -130,7 +130,7 @@ export function Shell(props: ShellProps) {
   const search = createShellSearchState({
     ...scope, showSearch: () => setNav("search"), closeLauncher: () => setLauncherOpen(false),
     routeToSearch: (open) => routeToStage("search", open),
-    searchIsSplitCompanion: () => companionStageId() === "search" && splitLive(),
+    searchIsSplitCompanion: () => companionStageId() === CONTEXT_NAV_ITEM_ID.SEARCH && splitLive(),
   });
   const { searchArgs,
     closeSearch, openSearch, closeCrossbar, openCrossbar} = search;

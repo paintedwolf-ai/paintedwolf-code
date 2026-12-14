@@ -20,7 +20,7 @@ import { STAGE_REGISTRY, stageDefinition } from "../stage/stage-registry.tsx";
 import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { standingWatchNeedsAttentionFor } from "../../watches/watches-store.ts";
-import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = {
   projectId?: string | null;
@@ -181,7 +181,7 @@ function ContextNavRowBody(
           }]}
           data-testid={meta().navTestId}
           data-first-time-tip-anchor={
-            props.id === "files" ? "files-ai-editor" : undefined
+            props.id === CONTEXT_NAV_ITEM_ID.FILES ? "files-ai-editor" : undefined
           }
           data-detached={props.detached ? "true" : undefined}
           aria-label={ariaLabel()}
@@ -348,7 +348,7 @@ export function ProjectContextZone(props: Props) {
     entryActive: props.isStageActive(id) && !isDetached(id),
     detached: isDetached(id),
     attentionDot:
-      id === "running" && props.projectId
+      id === CONTEXT_NAV_ITEM_ID.RUNNING && props.projectId
         ? standingWatchNeedsAttentionFor(props.projectId)
         : false,
     onOpen: () => openEntry(id),

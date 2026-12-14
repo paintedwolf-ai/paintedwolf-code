@@ -51,7 +51,7 @@ import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellStagePlacement } from "./shell-stage-placement.ts";
 import { WindowControls } from "./WindowControls.tsx";
 import { windowEdgeAttributes } from "./window-edges.ts";
-import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** Entering the sidebar lands on the current chat, then any chat, then any rail control. */
 const SIDEBAR_ENTRY_PRIORITY = [
@@ -360,7 +360,7 @@ export function WorkspaceSidebar(props: Props) {
                 onDetachFolder={(rootId) => void detachFolderFromActiveProject(rootId)}
                 onOpenStage={goToContextStage}
                 isStageActive={(id) =>
-                  crossbarOpen() ? id === "search" : stageEntryActive(id)
+                  crossbarOpen() ? id === CONTEXT_NAV_ITEM_ID.SEARCH : stageEntryActive(id)
                 }
                 isStageAvailable={(id) =>
                   stageAvailable(id)

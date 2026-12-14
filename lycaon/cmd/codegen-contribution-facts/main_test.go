@@ -14,7 +14,9 @@ import (
 
 func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 	vocabulary := contribution.Shell()
-	body := string(renderShellVocabulary(vocabulary))
+	raw, err := renderShellVocabulary(vocabulary)
+	testutil.FailErr(t, "render shell vocabulary", err)
+	body := string(raw)
 	for _, list := range [][]string{
 		vocabulary.Views, vocabulary.FocusRegions, vocabulary.WorkspaceKinds, vocabulary.LineLayouts,
 		vocabulary.ContextFeatures, vocabulary.SettingsSections, vocabulary.NavigateDestinations,
@@ -31,5 +33,13 @@ func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 	testutil.FailErr(t, "read committed shell vocabulary", err)
 	if string(committed) != body {
 		t.Fatal("committed shell vocabulary is stale — run ./task codegen:contribution-facts")
+	}
+}
+
+func TestShellVocabularyRefusesAmbiguousDeclarations(t *testing.T) {
+	vocabulary := contribution.Shell()
+	vocabulary.FocusRegions = []string{"filesTree", "files-tree"}
+	if _, err := renderShellVocabulary(vocabulary); err == nil {
+		t.Fatal("ambiguous focus region constants accepted")
 	}
 }
