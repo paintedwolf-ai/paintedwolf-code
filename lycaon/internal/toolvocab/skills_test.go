@@ -719,8 +719,8 @@ func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "skills", "apply-a-structural-codemod", "SKILL.md"))
 	testutil.FailErr(t, "read stock apply-a-structural-codemod skill", err)
 	parsed := skills.Parse("apply-a-structural-codemod", raw)
-	if parsed.Error != "" {
-		t.Fatalf("parse stock skill: %s", parsed.Error)
+	if len(parsed.Notes) != 0 || parsed.Skill.Name == "" {
+		t.Fatalf("parse stock skill: notes=%v name=%q", parsed.Notes, parsed.Skill.Name)
 	}
 	codemod := parsed.Skill
 
