@@ -9,9 +9,9 @@ import (
 // A resolved import from the generated Den types is evidence of a wire
 // domain. Local aliases and arbitrary type assertions cannot prove coverage.
 type tsImports struct {
-	types  map[string]string
-	values tsConstants
-	tables map[string]string
+	types       map[string]string
+	values      tsConstants
+	tables      map[string]string
 	groupHelper string
 }
 
@@ -44,7 +44,9 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				}
 				switch resolved {
 				case "lycaon-den/src/api/vocab-group.ts":
-					if name.Text(src)=="VocabGroupMembers" {imports.groupHelper=local.Text(src)}
+					if name.Text(src) == "VocabGroupMembers" {
+						imports.groupHelper = local.Text(src)
+					}
 				case "lycaon-den/src/api/vocab-groups.generated.ts":
 					imports.tables[local.Text(src)] = modules[resolved][name.Text(src)]
 				case "lycaon-den/src/api/types.ts":
@@ -52,7 +54,9 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				case "lycaon-den/src/api/vocab.generated.ts":
 					imports.values[local.Text(src)] = generated[name.Text(src)]
 				default:
-					if domain:=modules[resolved][name.Text(src)];domain!="" {imports.types[local.Text(src)]=domain}
+					if domain := modules[resolved][name.Text(src)]; domain != "" {
+						imports.types[local.Text(src)] = domain
+					}
 				}
 				return
 			}
@@ -63,7 +67,7 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		visit(stmt)
 	}
 	for alias, domain := range modules[rel] {
-		imports.types[alias]=domain
+		imports.types[alias] = domain
 	}
 	return imports
 }
@@ -83,8 +87,8 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 	if parent != nil && parent.Type(lang) == "satisfies_expression" && parent.NamedChildCount() == 2 {
 		annotation = parent.NamedChild(1)
 		parent = parent.Parent()
-		for parent!=nil && (parent.Type(lang)=="pair" || parent.Type(lang)=="object") {
-			parent=parent.Parent()
+		for parent != nil && (parent.Type(lang) == "pair" || parent.Type(lang) == "object") {
+			parent = parent.Parent()
 		}
 	}
 	if parent == nil || parent.Type(lang) != "variable_declarator" {
