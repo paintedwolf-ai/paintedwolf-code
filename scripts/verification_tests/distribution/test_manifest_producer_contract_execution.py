@@ -59,10 +59,18 @@ class ProducerReaderContractTests(unittest.TestCase):
             seen = set()
             for index, row in enumerate(document['payload']):
                 self.assertEqual(set(row), required)
+                if row['kind'] == 'file' and row['mode'] & 0o111:
+                    continue  # Zero mode is legal only for non-executable files.
                 if row['kind'] in seen:
                     continue
                 seen.add(row['kind'])
                 variants = [('unknown key', dict(row, extra=True))]
+                if row['kind'] == 'file':
+                    payload = document['payload'].copy()
+                    payload[index] = dict(row, mode=0)
+                    PRODUCER.validate({**document, 'payload': payload})
+                    variants.extend((f'mode {invalid!r}', dict(row, mode=invalid))
+                                    for invalid in (-1, 512, 0.5, '0'))
                 for field, value in row.items():
                     variants.append(('missing ' + field, {k: v for k, v in row.items() if k != field}))
                     variants.append(('boolean ' + field, {**row, field: True}))

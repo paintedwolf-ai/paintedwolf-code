@@ -132,6 +132,9 @@ func checkPayloadFieldAdmission(t *testing.T, raw []byte) {
 	for index, entry := range rows {
 		row := entry.(map[string]any)
 		kind := row["kind"].(string)
+		if kind == "file" && uint32(row["mode"].(float64))&0o111 != 0 {
+			continue // Check zero mode independently of executable eligibility.
+		}
 		if seen[kind] {
 			continue
 		}
@@ -147,6 +150,20 @@ func checkPayloadFieldAdmission(t *testing.T, raw []byte) {
 			testutil.FailErr(t, "encode changed payload", err)
 			if _, err := pkgmanifest.Read(bytes.NewReader(bad)); err == nil {
 				t.Fatalf("accepted %s payload with %s", kind, label)
+			}
+		}
+		if kind == "file" {
+			file := maps.Clone(row)
+			file["mode"] = 0
+			rows[index] = file
+			encoded, err := json.Marshal(document)
+			rows[index] = row
+			testutil.FailErr(t, "encode file with no permissions", err)
+			_, err = pkgmanifest.Read(bytes.NewReader(encoded))
+			testutil.FailErr(t, "accept explicit file mode zero", err)
+			for _, invalid := range []any{-1, 512, 0.5, "0"} {
+				file["mode"] = invalid
+				reject("invalid mode", file)
 			}
 		}
 		extra := maps.Clone(row)
@@ -169,5 +186,8 @@ func checkPayloadFieldAdmission(t *testing.T, raw []byte) {
 				reject("null "+key, changed)
 			}
 		}
+	}
+	if !seen["file"] || !seen["directory"] || !seen["symlink"] {
+		t.Fatalf("incomplete payload kinds in shared producer corpus: %v", seen)
 	}
 }
