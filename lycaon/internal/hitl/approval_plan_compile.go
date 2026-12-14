@@ -19,6 +19,11 @@ import (
 // CompileCheckpointApprovalPlan composes every contribution already resolved
 // for a checkpoint into the single plan persisted, rendered and applied.
 func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error) {
+	if req.SecretScreen != nil {
+		if err := req.SecretScreen.validateDestinations(); err != nil {
+			return nil, err
+		}
+	}
 	if req.ApprovalPlan != nil {
 		return req.ApprovalPlan, nil
 	}
