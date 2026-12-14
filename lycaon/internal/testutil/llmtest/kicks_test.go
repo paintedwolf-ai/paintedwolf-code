@@ -85,6 +85,11 @@ func TestKickDrivenMockDispatchesByKickID(t *testing.T) {
 			want: "fallback",
 		},
 		{
+			name: "unknown-kick-uses-fallback",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: "unknown.kick", Content: "arbitrary body"},
+			want: "fallback",
+		},
+		{
 			name: "prose-without-kick-metadata-uses-fallback",
 			msg:  api.Message{Role: api.MessageRoleUser, Content: "Phase advanced — plain user text without host kick metadata"},
 			want: "fallback",

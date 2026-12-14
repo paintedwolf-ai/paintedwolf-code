@@ -11,7 +11,8 @@ import (
 
 // KickDrivenMock selects responses from the latest host kick.
 type KickDrivenMock struct {
-	cfg KickDrivenConfig
+	handlers map[anchor.ID]KickHandler
+	fallback KickHandler
 }
 
 // KickDrivenConfig maps detected kicks to handlers; unhandled kicks use Fallback.
@@ -43,7 +44,23 @@ type Snapshot struct {
 
 // NewKickDrivenMock builds a kick-driven mock client.
 func NewKickDrivenMock(cfg KickDrivenConfig) *KickDrivenMock {
-	return &KickDrivenMock{cfg: cfg}
+	handlers := make(map[anchor.ID]KickHandler, 6)
+	for _, entry := range []struct {
+		id      anchor.ID
+		handler KickHandler
+	}{
+		{anchor.PhaseAdvanced, cfg.OnPhaseAdvanced},
+		{anchor.LegFinished, cfg.OnLegFinished},
+		{anchor.WorkerTaskFinished, cfg.OnWorkerTaskFinished},
+		{anchor.GateBlocked, cfg.OnGateBlocked},
+		{anchor.FeedbackPending, cfg.OnFeedbackPending},
+		{anchor.ComposeDone, cfg.OnComposeDone},
+	} {
+		if entry.handler != nil {
+			handlers[entry.id] = entry.handler
+		}
+	}
+	return &KickDrivenMock{handlers: handlers, fallback: cfg.Fallback}
 }
 
 // Complete dispatches to the configured handler for the detected kick.
@@ -80,33 +97,10 @@ func (m *KickDrivenMock) Stream(ctx context.Context, req modelcall.CompletionReq
 }
 
 func (m *KickDrivenMock) selectHandler(kickID anchor.ID) KickHandler {
-	switch kickID {
-	case anchor.PhaseAdvanced:
-		if m.cfg.OnPhaseAdvanced != nil {
-			return m.cfg.OnPhaseAdvanced
-		}
-	case anchor.LegFinished:
-		if m.cfg.OnLegFinished != nil {
-			return m.cfg.OnLegFinished
-		}
-	case anchor.WorkerTaskFinished:
-		if m.cfg.OnWorkerTaskFinished != nil {
-			return m.cfg.OnWorkerTaskFinished
-		}
-	case anchor.GateBlocked:
-		if m.cfg.OnGateBlocked != nil {
-			return m.cfg.OnGateBlocked
-		}
-	case anchor.FeedbackPending:
-		if m.cfg.OnFeedbackPending != nil {
-			return m.cfg.OnFeedbackPending
-		}
-	case anchor.ComposeDone:
-		if m.cfg.OnComposeDone != nil {
-			return m.cfg.OnComposeDone
-		}
+	if handler, ok := m.handlers[kickID]; ok && handler != nil {
+		return handler
 	}
-	return m.cfg.Fallback
+	return m.fallback
 }
 
 // The snapshot retains the latest summary, user message, and structured host kick.
