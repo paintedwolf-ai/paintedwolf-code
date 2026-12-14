@@ -149,7 +149,7 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", true); block {
 		t.Fatal("the closeout must be let through once the per-prompt delay cap is reached")
 	}
-	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
+	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "continue"})
 	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", true); !block {
 		t.Fatal("reset should re-arm the push for the next prompt")
 	}

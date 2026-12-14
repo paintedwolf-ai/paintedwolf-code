@@ -33,12 +33,7 @@ func fillOccurrenceIdentity(ctx context.Context, gc *oar.GuardContext) {
 	gc.Session.SessionPosture = sess.Posture
 	gc.Session.SessionMode = sess.Mode
 	gc.Session.Surface = sess.Surface
-	gc.Session.WorkerLeg = strings.TrimSpace(sess.ParentSessionID) != ""
-	if gc.Session.WorkerLeg {
-		gc.Session.Role = "worker"
-	} else if sess.SessionID != "" || sess.Posture != "" || sess.Mode != "" {
-		gc.Session.Role = "coordinator"
-	}
+	gc.ObserveSessionRole(sess.SessionID, sess.ParentSessionID)
 	if caller, ok := people.Caller(ctx); ok {
 		gc.Session.Principal = caller.ID
 		gc.Session.PrincipalRoles = []string{string(caller.Role)}

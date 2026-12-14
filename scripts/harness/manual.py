@@ -12,6 +12,13 @@ import urllib.parse
 import urllib.request
 import uuid
 
+_BENCH_DIR = str(Path(__file__).resolve().parent.parent / "coordinator-benchmark")
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
+import vocab_catalog
+
+SETTLED_SESSION_STATUSES = vocab_catalog.session_settled_statuses()
+
 
 class Client:
     def __init__(self, url, token):
@@ -81,7 +88,7 @@ class Driver:
                 self.last = pending
                 return pending
             state = self.client.request("/v1/sessions/" + self.session)
-            if state["status"] in ("idle", "error") and not state.get("prompt_pending"):
+            if state["status"] in SETTLED_SESSION_STATUSES and not state.get("prompt_pending"):
                 raise RuntimeError("turn ended before a model request; inspect the chat transcript")
             self.output("Waiting for the host. Resolve any approval or question in Den; Ctrl-C stops this session.")
 
@@ -105,7 +112,7 @@ class Driver:
             # Closing the response is asynchronous; leave no pending turn between inputs.
             while True:
                 state = self.client.request("/v1/sessions/" + self.session)
-                if state["status"] in ("idle", "error"):
+                if state["status"] in SETTLED_SESSION_STATUSES:
                     break
                 time.sleep(0.1)
 

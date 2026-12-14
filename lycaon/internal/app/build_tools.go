@@ -491,11 +491,7 @@ func (a derivedCommandWatchAdapter) HandoffCommand(
 	if !a.store.Configured() {
 		return command.DerivedCommandHandoff{}, false, nil
 	}
-	owner := watch.Owner{
-		ProjectID:   tc.Identity.ProjectID,
-		SessionID:   tc.Identity.SessionID,
-		WorkerJobID: tc.Identity.WorkerJobID,
-	}.Normalized()
+	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	var rootPaths []string
 	for _, root := range tc.Source.Roots {
 		if root.Path != "" {
@@ -523,10 +519,6 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 	if !a.store.Configured() {
 		return nil
 	}
-	owner := watch.Owner{
-		ProjectID:   tc.Identity.ProjectID,
-		SessionID:   tc.Identity.SessionID,
-		WorkerJobID: tc.Identity.WorkerJobID,
-	}.Normalized()
+	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }

@@ -139,6 +139,7 @@ func buildHostBindingRegistrations(
 		}
 		regs = append(regs, b.registration)
 	}
+	regs = append(regs, SessionRoleBindingRegistrations(env)...)
 	reviewRegs, err := reviewDetailRegistrations(decl, env)
 	if err != nil {
 		return nil, err

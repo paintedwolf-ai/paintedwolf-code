@@ -29,10 +29,6 @@ const (
 	MaxConsecutiveFailures      = 3
 	CompletedRetentionWindow    = 30 * 24 * time.Hour
 	MaxCatchupWindow            = 24 * time.Hour
-	standingTimerPrefix         = "standing-timer:"
-	standingGapPrefix           = "standing-gap:"
-	standingRetryPrefix         = "standing-retry:"
-	standingRetentionKey        = "standing-retention"
 	standingLastEvalCursorKey   = "standing:last_eval"
 	standingPendingChangeKey    = "standing:pending_change"
 	NoticeStandingWatchPaused   = "standing_watch_paused"

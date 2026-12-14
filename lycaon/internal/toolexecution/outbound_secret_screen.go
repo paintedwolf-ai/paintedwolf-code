@@ -165,7 +165,7 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 		GrantOffers:            grantOffers,
 		SecretScreenHit:        true,
 		SkipGrantOfferAutofill: true,
-		SecretScreen:           payload,
+		Payload:                payload,
 		CoalesceKey:            coalesceKey,
 	})
 	if err != nil {

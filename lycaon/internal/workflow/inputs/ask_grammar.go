@@ -1,6 +1,7 @@
 package inputs
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -8,16 +9,17 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func askUserInputDigest(norm normalizedAskUser) (string, error) {
 	return runstate.CommandDigest("ask_user", struct {
-		Prompt    string                           `json:"prompt"`
-		Purpose   string                           `json:"purpose"`
-		Type      workflowdef.FeedbackResponseType `json:"response_type"`
-		Options   []string                         `json:"options"`
-		Artifacts []string                         `json:"artifacts"`
-		Secret    *workflowdef.SecretInputSpec     `json:"secret,omitempty"`
+		Prompt    string                       `json:"prompt"`
+		Purpose   string                       `json:"purpose"`
+		Type      api.FeedbackResponseType     `json:"response_type"`
+		Options   []string                     `json:"options"`
+		Artifacts []string                     `json:"artifacts"`
+		Secret    *workflowdef.SecretInputSpec `json:"secret,omitempty"`
 	}{
 		Prompt: norm.prompt, Purpose: norm.purpose, Type: norm.rt,
 		Options: append([]string(nil), norm.options...), Artifacts: append([]string(nil), norm.artifactRefs...), Secret: norm.secret,
@@ -38,7 +40,7 @@ func replayUserInputFromVars(
 	if ask.InputDigest == "" || ask.InputDigest != inputDigest {
 		return UserInputHandle{}, false, askUserReject(policycode.AskUserOperationConflict, map[string]any{"tool_call_id": toolCallID})
 	}
-	return UserInputHandle{PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: requestedResponseType(ask), Purpose: ask.Purpose, RunID: runID, IssuedRevision: ask.IssuedRevision, Secret: ask.Secret}, true, nil
+	return UserInputHandle{PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: ask.ResponseType, Purpose: ask.Purpose, RunID: runID, IssuedRevision: ask.IssuedRevision, Secret: ask.Secret}, true, nil
 }
 func pendingCoordinatorAskFromVars(vars map[string]any) (string, *workflowdef.UserFeedbackPrompt, bool) {
 	if ask, ok := runstate.CoordinatorAskPendingFromVars(vars); ok {
@@ -70,15 +72,13 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	}
 
 	rawRT := req.ResponseType
-	switch rawRT {
-	case "", workflowdef.FeedbackResponseText, workflowdef.FeedbackResponseSingleChoice, workflowdef.FeedbackResponseMultiChoice, workflowdef.FeedbackResponseSecret:
-	default:
+	if rawRT != "" && !slices.Contains(api.AllFeedbackResponseTypeValues(), rawRT) {
 		return normalizedAskUser{}, askUserReject(policycode.AskUserResponseTypeInvalid, map[string]any{"response_type": string(rawRT)})
 	}
-	if rawRT == workflowdef.FeedbackResponseSecret && n > 0 {
+	if rawRT == api.FeedbackResponseSecret && n > 0 {
 		return normalizedAskUser{}, askUserReject(policycode.AskUserSecretArtifactsForbidden, map[string]any{"count": n})
 	}
-	if rawRT != workflowdef.FeedbackResponseSecret && req.Secret != nil {
+	if rawRT != api.FeedbackResponseSecret && req.Secret != nil {
 		return normalizedAskUser{}, askUserReject(policycode.AskUserSecretMetadataForbidden, map[string]any{"response_type": string(rawRT)})
 	}
 	reqPurpose := strings.ToLower(strings.TrimSpace(req.Purpose))
@@ -88,18 +88,18 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 
 	options := runstate.CleanAskOptions(req.Options)
 	purpose := "clarify"
-	var rt workflowdef.FeedbackResponseType
+	var rt api.FeedbackResponseType
 
 	switch n {
 	case 0:
 		rt = rawRT
 		if rt == "" {
-			rt = workflowdef.FeedbackResponseText
+			rt = api.FeedbackResponseText
 		}
 		if reqPurpose == "compare" {
 			return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": 0, "ask_artifact_count": 0, "ask_artifact_limit": askUserCompareMax})
 		}
-		if rt == workflowdef.FeedbackResponseSecret {
+		if rt == api.FeedbackResponseSecret {
 			if len(options) > 0 {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserOptionsForbidden, map[string]any{"response_type": string(rt)})
 			}
@@ -160,30 +160,30 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 					"count":  n,
 				})
 			}
-			if rawRT != "" && rawRT != workflowdef.FeedbackResponseSingleChoice {
+			if rawRT != "" && rawRT != api.FeedbackResponseSingleChoice {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserCompareOptions, map[string]any{
 					"detail": "compare requires single_choice",
 					"count":  n,
 				})
 			}
-			rt = workflowdef.FeedbackResponseSingleChoice
+			rt = api.FeedbackResponseSingleChoice
 			options = synthesizeCompareOptions(n)
 		} else {
 			purpose = "review"
-			if rawRT == workflowdef.FeedbackResponseMultiChoice {
+			if rawRT == api.FeedbackResponseMultiChoice {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserReviewOptions, map[string]any{
 					"detail": "review does not support multi_choice",
 					"count":  n,
 				})
 			}
-			if rawRT == workflowdef.FeedbackResponseText {
+			if rawRT == api.FeedbackResponseText {
 				if len(options) > 0 {
 					return normalizedAskUser{}, askUserReject(policycode.AskUserOptionsForbidden, map[string]any{"response_type": string(rawRT)})
 				}
-				rt = workflowdef.FeedbackResponseText
+				rt = api.FeedbackResponseText
 				options = nil
 			} else {
-				rt = workflowdef.FeedbackResponseSingleChoice
+				rt = api.FeedbackResponseSingleChoice
 				if len(options) > 0 {
 					return normalizedAskUser{}, askUserReject(policycode.AskUserReviewOptions, map[string]any{
 						"detail": "host synthesizes review options",
@@ -289,7 +289,7 @@ func invalidSecretMetadataField(secret workflowdef.SecretInputSpec) string {
 type normalizedAskUser struct {
 	prompt       string
 	purpose      string
-	rt           workflowdef.FeedbackResponseType
+	rt           api.FeedbackResponseType
 	options      []string
 	artifactID   string
 	artifactIDs  []string

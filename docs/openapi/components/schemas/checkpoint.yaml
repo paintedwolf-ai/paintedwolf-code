@@ -1,10 +1,7 @@
 components:
   schemas:
     CheckpointKind:
-      type: string
-      enum:
-      - tool_approval
-      - content_apply
+      $ref: './checkpoint-kind.generated.yaml#/components/schemas/CheckpointKind'
     ContentApplyDecision:
       type: string
       enum:

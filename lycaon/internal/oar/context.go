@@ -89,10 +89,13 @@ type GuardContext struct {
 	FromScenario bool
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
-	ReviewObservation   *reviewdetails.Details
-	fixtureReviewValues map[string]any
-	fixtureInputs       map[string]any
-	capturedDecl        *EngineDeclaration
+	ReviewObservation *reviewdetails.Details
+	// SessionRoleObservation carries the authoritative session role projected by
+	// the session-role producer, isolated from generic ObservationData and Published maps.
+	SessionRoleObservation *SessionRoleObservation
+	fixtureReviewValues    map[string]any
+	fixtureInputs          map[string]any
+	capturedDecl           *EngineDeclaration
 }
 
 // CaptureDeclaration pins the engine declaration captured at the start of an occurrence
@@ -370,6 +373,6 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	gc.Invocation.ToolChangesFiles = classes.ChangesFiles
 	if gc.Session.PermissionProfile == "" {
-		gc.Session.PermissionProfile = gc.Session.Role
+		gc.Session.PermissionProfile = gc.SessionRole()
 	}
 }

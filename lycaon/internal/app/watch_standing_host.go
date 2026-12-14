@@ -359,6 +359,7 @@ func dispatchStandingWatchRun(
 	}
 
 	in := promptinput.Input{
+		TurnKind:       promptinput.TurnHostSignal,
 		SubmissionID:   run.RunID,
 		AuthorPersonID: sw.OwnerPersonID,
 		Text:           promptText,

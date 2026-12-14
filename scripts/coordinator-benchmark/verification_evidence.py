@@ -8,6 +8,7 @@ import yaml
 import ledger
 from ledger import instant
 from episode_evidence import read, member
+from grounding.delivery_log import GROUNDED_VERDICTS
 
 _NATIVE_TOOLS_YAML = pathlib.Path(__file__).resolve().parents[2] / 'lycaon' / 'config' / 'packs' / 'painted-wolf' / 'platform' / 'tools' / 'native-tools.yaml'
 with _NATIVE_TOOLS_YAML.open('r', encoding='utf-8') as _f:
@@ -89,7 +90,7 @@ def matches(facts, record, session_id, lineage):
 
 
 def citation_matches(actual, required):
-    return (actual.get('verdict') in {'matched', 'traced'}
+    return (actual.get('verdict') in GROUNDED_VERDICTS
             and actual.get('path') == required['path']
             and (not actual.get('line') or 'line' not in required or actual['line'] == required['line']))
 

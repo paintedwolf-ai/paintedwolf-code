@@ -81,7 +81,7 @@ func TestHTTPRequestUnixSocketAsksForExactSocketAuthority(t *testing.T) {
 		t.Fatal("handler ran before the socket was approved")
 	default:
 	}
-	card := manager.request.SocketCapability
+	card := hitl.PayloadAs[*hitl.SocketCapability](manager.request.Payload)
 	if card == nil || len(card.Targets) != 1 || card.Targets[0].ResolvedPath != grant.ResolvedPath {
 		t.Fatalf("socket card = %+v, want %s", card, grant.ResolvedPath)
 	}
@@ -211,8 +211,8 @@ func TestOwnSocketCommandUsesZeroCardsWhileOtherChatSocketRequestsReviewCard(t *
 		t.Fatalf("other-chat command entered handler %+v before socket review", entry)
 	default:
 	}
-	if manager.request.SocketCapability == nil || len(manager.request.SocketCapability.Targets) != 1 || manager.request.SocketCapability.Targets[0].ResolvedPath != grant.ResolvedPath {
-		t.Fatalf("other-chat socket card = %+v, want %s", manager.request.SocketCapability, grant.ResolvedPath)
+	if hitl.PayloadAs[*hitl.SocketCapability](manager.request.Payload) == nil || len(hitl.PayloadAs[*hitl.SocketCapability](manager.request.Payload).Targets) != 1 || hitl.PayloadAs[*hitl.SocketCapability](manager.request.Payload).Targets[0].ResolvedPath != grant.ResolvedPath {
+		t.Fatalf("other-chat socket card = %+v, want %s", hitl.PayloadAs[*hitl.SocketCapability](manager.request.Payload), grant.ResolvedPath)
 	}
 	if manager.request.ApprovalPlan == nil {
 		t.Fatal("other-chat socket review card has nil ApprovalPlan")

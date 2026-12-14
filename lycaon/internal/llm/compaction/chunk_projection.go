@@ -101,7 +101,7 @@ func applyChunkProjection(msg ContextMessage, projection messageview.ChunkProjec
 	}
 	msg.Authority = api.ContentAuthorityNone
 	msg.ContentParts = []api.MessageContentPart{{Content: msg.Content, Origin: msg.Origin,
-		Authority: msg.Authority, TrustTier: msg.TrustTier, Source: "compacted_chunk"}}
+		Authority: msg.Authority, TrustTier: msg.TrustTier, Source: messageview.CompactedChunkSource}}
 	msg.ModelProjected = false
 	msg.CompactedChunk = &CompactedChunkMeta{OriginalTokens: meta.OriginalTokens,
 		CompactedTokens: meta.CompactedTokens, Kind: ChunkKind(meta.Kind), Strategy: meta.Strategy, At: meta.CompactedAt}

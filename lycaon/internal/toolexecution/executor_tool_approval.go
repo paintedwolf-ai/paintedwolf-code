@@ -27,20 +27,18 @@ type toolApprovalRaise struct {
 	Explanation     *hitl.ApprovalExplanation
 	Decision        *gate.Decision
 
-	Detection              *hitl.DetectionMatch
-	DetectionEndpoints     []authzledger.CapabilityEndpoint
-	SecretScreenHit        bool
-	AIRationalePending     bool
-	AttachRationale        bool
-	Rationale              toolapproval.AIRationaleAttachRequest
-	GrantOffers            []hitl.ApprovalGrantOffer
-	GrantDelta             string
-	ReviewKeys             []string
-	CoalesceKey            string
-	SocketCapability       *hitl.SocketCapability
-	DirectIPCapability     *hitl.DirectIPCapability
-	DeclaredEndpoints      *hitl.DeclaredEndpoints
-	SecretScreen           *hitl.SecretScreen
+	Detection          *hitl.DetectionMatch
+	DetectionEndpoints []authzledger.CapabilityEndpoint
+	SecretScreenHit    bool
+	AIRationalePending bool
+	AttachRationale    bool
+	Rationale          toolapproval.AIRationaleAttachRequest
+	GrantOffers        []hitl.ApprovalGrantOffer
+	GrantDelta         string
+	ReviewKeys         []string
+	CoalesceKey        string
+	// Payload is the card's typed subject, when it has one.
+	Payload                hitl.ApprovalPayload
 	ConsequenceBand        api.ConsequenceBand
 	ConsequenceCode        api.ConsequenceCode
 	SkipGrantOfferAutofill bool
@@ -57,10 +55,14 @@ func (in toolApprovalRaise) held() *hitl.HeldRelease {
 	if in.Plan != nil && in.Plan.Held != nil {
 		return in.Plan.Held
 	}
-	if in.SecretScreen != nil {
-		return in.SecretScreen.Held
+	if screen := in.secretScreen(); screen != nil {
+		return screen.Held
 	}
 	return nil
+}
+
+func (in toolApprovalRaise) secretScreen() *hitl.SecretScreen {
+	return hitl.PayloadAs[*hitl.SecretScreen](in.Payload)
 }
 
 func (e *Approvals) grantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
@@ -106,8 +108,11 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			}
 		}
 	}
-	if hitl.HasPreparedApprovalAnswers(ctx) && (in.SocketCapability != nil || in.DirectIPCapability != nil) {
-		return nil, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
+	if hitl.HasPreparedApprovalAnswers(ctx) {
+		switch in.Payload.(type) {
+		case *hitl.SocketCapability, *hitl.DirectIPCapability:
+			return nil, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
+		}
 	}
 	actionKey := hitl.GrantKey(in.Action)
 	if actionKey == "" {
@@ -188,10 +193,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		CoalesceGrantKey:   grantKey,
 		ConsequenceBand:    band,
 		ConsequenceCode:    code,
-		SocketCapability:   in.SocketCapability,
-		DirectIPCapability: in.DirectIPCapability,
-		DeclaredEndpoints:  in.DeclaredEndpoints,
-		SecretScreen:       in.SecretScreen,
+		Payload:            in.Payload,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
 	if hitl.ApprovalPreparing(ctx) && checkpoint.ApprovalPlan == nil {
@@ -262,12 +264,9 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		DetectionEndpoints: append([]authzledger.CapabilityEndpoint(nil), in.DetectionEndpoints...),
 		ConsequenceBand:    band,
 		ConsequenceCode:    code,
-		SocketCapability:   in.SocketCapability,
-		DirectIPCapability: in.DirectIPCapability,
+		Payload:            in.Payload,
 		AIRationalePending: in.AIRationalePending,
 		ReviewKeys:         in.ReviewKeys,
-		DeclaredEndpoints:  in.DeclaredEndpoints,
-		SecretScreen:       in.SecretScreen,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
 	plan, err := hitl.CompileCheckpointApprovalPlan(checkpoint)

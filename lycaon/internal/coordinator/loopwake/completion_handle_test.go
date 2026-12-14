@@ -23,7 +23,7 @@ func TestWaitRepairsOwnedWatchConditionAndParks(t *testing.T) {
 	loop.SetDeps(deps)
 	watches := watch.NewStore(leases.DB, clock)
 	loop.Subscriptions.SetWatchStore(watches)
-	owner := watch.Owner{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}
+	owner := watch.Owner{Kind: watch.OwnerSession, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID}
 	handoff, err := watches.HandoffDerivedCommand(ctx, owner, watch.Authority{RootSessionID: owner.SessionID}, "command-1", 0)
 	testutil.FailErr(t, "handoff running command", err)
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: owner.ProjectID, Agent: "coordinator", ToolCallID: "wait-1"}}

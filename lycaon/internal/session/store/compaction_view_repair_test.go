@@ -35,7 +35,7 @@ func TestDamagedCurrentFormatViewRejectedForCanonicalRebuild(t *testing.T) {
 			Ord:            last.Ord,
 			Role:           api.MessageRoleAssistant,
 			Content:        "compacted ordinary row",
-			ContentParts:   []api.MessageContentPart{{Content: "compacted ordinary row", Source: "compacted_chunk"}},
+			ContentParts:   []api.MessageContentPart{{Content: "compacted ordinary row", Source: messageview.CompactedChunkSource}},
 			CompactedChunk: &api.CompactedChunkMeta{OriginalTokens: 2000, CompactedTokens: 200, Strategy: "truncate"},
 		}},
 	}
@@ -67,7 +67,7 @@ func TestDamagedCurrentFormatViewRejectedForCanonicalRebuild(t *testing.T) {
 				ID:             "sum-1",
 				Role:           api.MessageRoleAssistant,
 				Content:        "truncated continuation",
-				ContentParts:   []api.MessageContentPart{{Content: "truncated continuation", Source: "compacted_chunk"}},
+				ContentParts:   []api.MessageContentPart{{Content: "truncated continuation", Source: messageview.CompactedChunkSource}},
 				CompactedChunk: &api.CompactedChunkMeta{OriginalTokens: 2000, CompactedTokens: 200, Strategy: "truncate"},
 			},
 		},

@@ -44,7 +44,7 @@ func (s *SQLStore) commitApprovalOperation(
 	resolution Resolution,
 	seal func(*sql.Tx) error,
 ) (bool, error) {
-	resultJSON, err := db.MarshalJSON(map[string]any{"tool": result})
+	resultJSON, err := checkpointResultJSON(result, nil)
 	if err != nil {
 		return false, err
 	}

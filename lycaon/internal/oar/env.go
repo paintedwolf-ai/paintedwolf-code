@@ -169,7 +169,7 @@ func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) 
 				var anchor, role string
 				if gc != nil {
 					anchor = gc.Anchor
-					role = gc.Session.Role
+					role = gc.SessionRole()
 				}
 				return bindings.CallFunction(name, EvaluationContext{
 					Anchor:        anchor,

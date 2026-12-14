@@ -250,20 +250,20 @@ func (s *Store) AdvanceDue(ctx context.Context) error {
 			if err := settleDueLease(ctx, s, entry.Key.ID, now); err != nil {
 				return err
 			}
-		case KindTimerTick:
-			if sessionID, ok := strings.CutPrefix(entry.Key.ID, "wake-retry:"); ok && sessionID != "" {
-				_, _ = s.TriggerAmbientWake(ctx, sessionID)
-			} else if watchID, ok := strings.CutPrefix(entry.Key.ID, watchTimerPrefix); ok && watchID != "" {
-				if err := fireWatchTimer(ctx, s, watchID, now); err != nil {
-					return err
-				}
+		case KindWakeRetry:
+			_, _ = s.TriggerAmbientWake(ctx, entry.Key.ID)
+		case KindWatchTimer:
+			if err := fireWatchTimer(ctx, s, entry.Key.ID, now); err != nil {
+				return err
 			}
 		case KindSamplerProbe:
 			dueProbeGroups = append(dueProbeGroups, entry.Key.ID)
-		case KindScheduleRun:
-			if err := handleStandingScheduleEntry(ctx, s.Standing(), entry.Key.ID, now); err != nil {
+		case KindStandingTimer, KindStandingGap, KindStandingRetry, KindStandingRetention:
+			if err := handleStandingScheduleEntry(ctx, s.Standing(), entry.Key, now); err != nil {
 				return err
 			}
+		default:
+			return fmt.Errorf("unknown deadline kind %d", entry.Key.Kind)
 		}
 	}
 	if len(dueProbeGroups) > 0 {
@@ -412,7 +412,7 @@ func recoverWakeRetries(ctx context.Context, s *Store) error {
 			return err
 		}
 		if retryAt, err := time.Parse(time.RFC3339Nano, retryStr); err == nil {
-			s.heap.Upsert(KindTimerTick, "wake-retry:"+sessionID, retryAt)
+			s.heap.Upsert(KindWakeRetry, sessionID, retryAt)
 		}
 	}
 	return retryRows.Err()

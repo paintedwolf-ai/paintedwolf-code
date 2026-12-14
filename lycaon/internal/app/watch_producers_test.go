@@ -171,7 +171,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	bindWorkerOutcomeWatches(b, bridge)
 	bridge.OnJobRetired(t.Context(), "child-bridge-1", "job-1")
 	probe := watchIngressProbe{
-		store: ws, owner: watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID},
+		store: ws, owner: watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: parent.ID},
 		matched: map[string]bool{},
 	}
 	failure := probe.register(t, awaitstore.Condition{Kind: "worker_failed", Handles: []string{"job-failed"}}, watch.Authority{})

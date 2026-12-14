@@ -294,11 +294,6 @@ func engineIdentityDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Anchor }),
 		bindScalar(KeyRejectionCode, srcReject, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.ObservedRejectCode.String() }),
-		bindOptionalScalar(KeySessionRole, srcGuard, allAnchorsApp, CaptureOccurrence, AuthorityEngine,
-			func(gc *GuardContext) (string, bool) {
-				role := strings.TrimSpace(gc.Session.Role)
-				return role, role != ""
-			}),
 		bindScalar(KeyToolProfile, srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.Session.PermissionProfile }),
 		bindScalar(KeySessionPosture, srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,

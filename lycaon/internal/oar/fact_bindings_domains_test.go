@@ -295,7 +295,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 			gc := NewGuardContext()
 			gc.Anchor = AnchorToolPreInvoke
 			gc.Session.SessionID = "sess-" + tc.name
-			gc.Session.Role = SessionRoleCoordinator
+			gc.ObserveCoordinatorSessionRole()
 			gc.Invocation.Tool = tc.tool
 			gc.Invocation.NativeOperation = tc.nativeOp
 			gc.DeriveToolClassFacts()
@@ -353,7 +353,7 @@ func TestSiblingSameTypeFieldSwapBreaksCompiledRule(t *testing.T) {
 	gcSwapped := NewGuardContext()
 	gcSwapped.Anchor = AnchorToolPreInvoke
 	gcSwapped.Session.SessionID = "sess-swapped"
-	gcSwapped.Session.Role = SessionRoleCoordinator
+	gcSwapped.ObserveCoordinatorSessionRole()
 	gcSwapped.Invocation.Tool = "command"
 	gcSwapped.Invocation.NativeOperation = "survey_repo"
 	gcSwapped.DeriveToolClassFacts()
@@ -381,7 +381,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	decl := InstalledEngineDeclaration()
 	gc := NewGuardContext()
 	gc.Anchor = AnchorToolRejected
-	gc.Session.Role = SessionRoleWorker
+	gc.ObserveWorkerSessionRole()
 	gc.Session.PermissionProfile = "worker_ro"
 	gc.ObservedRejectCode = policycode.WritePathDenied
 	gc.Workflow.BatchPhase = batch.PhaseSynthesize
@@ -538,12 +538,12 @@ func TestContextFreeProjectionRejectsScopedFactsAndUnknownRolesAcrossAnchorOrder
 	// Unknown session role must be rejected, never rewritten to empty.
 	gcBadRole := NewGuardContext()
 	gcBadRole.Anchor = AnchorToolPreInvoke
-	gcBadRole.Session.Role = "invented_role"
+	gcBadRole.SessionRoleObservation = &SessionRoleObservation{sourceSymbol: SessionRoleSourceSymbol, role: "invented_role", authenticated: true}
 	if act, err := ProjectActivation(gcBadRole); err == nil || act != nil {
 		t.Fatalf("unknown session role at anchor must fail with nil map, got act=%v err=%v", act != nil, err)
 	}
 	gcBadRoleNoAnchor := NewGuardContext()
-	gcBadRoleNoAnchor.Session.Role = "invented_role"
+	gcBadRoleNoAnchor.SessionRoleObservation = &SessionRoleObservation{sourceSymbol: SessionRoleSourceSymbol, role: "invented_role", authenticated: true}
 	if act, err := ProjectActivation(gcBadRoleNoAnchor); err == nil || act != nil {
 		t.Fatalf("unknown session role in context-free projection must fail with nil map, got act=%v err=%v", act != nil, err)
 	}
@@ -659,7 +659,7 @@ func TestActivationFailurePropagatesAtActualConsumptionWithoutPartialEvaluation(
 	// error/on_error diagnostic path rather than silently evaluating a partial map.
 	gcBad := NewGuardContext()
 	gcBad.Session.SessionID = "sess-bad-role"
-	gcBad.Session.Role = "unknown_role"
+	gcBad.SessionRoleObservation = &SessionRoleObservation{sourceSymbol: SessionRoleSourceSymbol, role: "unknown_role", authenticated: true}
 	gcBad.Invocation.Tool = "command"
 
 	res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcBad)

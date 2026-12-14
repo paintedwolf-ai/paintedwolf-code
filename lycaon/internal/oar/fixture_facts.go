@@ -37,7 +37,7 @@ func factsToContext(facts map[string]any) *GuardContext {
 		gc.Session.PermissionProfile = v
 	}
 	if v, ok := facts["session_role"].(string); ok {
-		gc.Session.Role = v
+		gc.SessionRoleObservation = newFixtureSessionRoleObservation(v)
 	}
 	if v, ok := facts["surface"].(string); ok {
 		gc.Session.Surface = v

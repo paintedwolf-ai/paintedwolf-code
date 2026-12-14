@@ -24,7 +24,8 @@ var factValues = map[string]map[string]struct{}{
 		string(api.WorkerPromoteOrderSequential),
 		string(api.WorkerPromoteOrderCleanAfter),
 	),
-	"profile": setOf("coordinator", "worker", "implementer", "reviewer"),
+	"profile":      setOf("coordinator", "worker", "implementer", "reviewer"),
+	"session_role": setOf(AllSessionRoles()...),
 }
 
 func surfaceFactVocabulary() map[string]struct{} {

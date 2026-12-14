@@ -44,12 +44,12 @@ func (m *Journal) Begin(ctx context.Context, sess *api.Session, in promptinput.I
 
 func durableTurnOrigin(sess *api.Session, in promptinput.Input) store.TurnOrigin {
 	if sess != nil && sess.IsWorkerChild() {
-		if in.HostSignal != nil {
+		if in.IsHostTurn() {
 			return store.TurnOriginWorkerCloseout
 		}
 		return store.TurnOriginWorker
 	}
-	if in.HostSignal == nil {
+	if !in.IsHostTurn() {
 		return store.TurnOriginUser
 	}
 	switch in.HostSignal.Kind {

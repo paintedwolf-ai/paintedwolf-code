@@ -34,7 +34,7 @@ func TestNormalizeAskUserSecretVariableValidation(t *testing.T) {
 			t.Parallel()
 			_, err := normalizeAskUserRequest(UserInputRequest{
 				Prompt:       "Provide credential",
-				ResponseType: workflowdef.FeedbackResponseSecret,
+				ResponseType: api.FeedbackResponseSecret,
 				Secret:       &workflowdef.SecretInputSpec{Name: "API Key", Variable: tc.variable},
 			})
 			var reject *AskUserReject
@@ -57,7 +57,7 @@ func TestAskUserRequestSecretVariableCheck(t *testing.T) {
 
 	req := UserInputRequest{
 		Prompt:       "Provide API key",
-		ResponseType: workflowdef.FeedbackResponseSecret,
+		ResponseType: api.FeedbackResponseSecret,
 		Secret:       &workflowdef.SecretInputSpec{Name: "API Key", Variable: "MY_API_KEY"},
 	}
 

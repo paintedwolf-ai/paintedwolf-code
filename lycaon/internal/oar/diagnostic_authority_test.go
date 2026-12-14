@@ -498,12 +498,12 @@ what: %s fired
 	// 3. Invalid role fails closed during publication.
 	gcInvalid := NewGuardContext()
 	gcInvalid.Anchor = AnchorToolPreInvoke
-	gcInvalid.Session.Role = "rogue"
+	gcInvalid.SessionRoleObservation = newFixtureSessionRoleObservation("rogue")
 	if _, _, err := publishOccurrence(gcInvalid, decl); err == nil {
 		t.Fatal("invalid session role must fail closed during publication")
 	}
 
-	// 4. Real role marks Present with GuardContextSourceSymbol and evaluates accurately.
+	// 4. Real role marks Present with SessionRoleSourceSymbol and evaluates accurately.
 	for _, tc := range []struct {
 		role       string
 		matchPipe  *GuardPipeline
@@ -515,13 +515,17 @@ what: %s fired
 	} {
 		gcReal := NewGuardContext()
 		gcReal.Anchor = AnchorToolPreInvoke
-		gcReal.Session.Role = tc.role
+		parent := ""
+		if tc.role == SessionRoleWorker {
+			parent = "parent"
+		}
+		gcReal.ObserveSessionRole("session", parent)
 		pubReal, _, err := publishOccurrence(gcReal, decl)
 		testutil.FailErr(t, "publishOccurrence "+tc.role, err)
 		if !pubReal.Present(KeySessionRole.Name) {
 			t.Fatalf("real role %q must mark %s Present", tc.role, KeySessionRole.Name)
 		}
-		const guardSource = "github.com/lycaon/lycaon/internal/oar.GuardContext"
+		const guardSource = SessionRoleSourceSymbol
 		if src := pubReal.writtenBy[KeySessionRole.Name]; src != guardSource {
 			t.Fatalf("real role %q source = %q, want %q", tc.role, src, guardSource)
 		}

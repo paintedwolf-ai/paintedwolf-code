@@ -30,6 +30,9 @@ type EnumDef struct {
 	// same membership as the host.
 	TSGroups     *TSGroups     `yaml:"ts_groups"`
 	StateMachine *StateMachine `yaml:"state_machine"`
+	// ToolSchemas are repository paths of pack tool schemas whose lines marked
+	// "# codegen:<Name>" carry the complete value list as a flow sequence.
+	ToolSchemas []string `yaml:"tool_schemas"`
 	// GoPackage is the repository directory of the package that owns a
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.
@@ -223,6 +226,13 @@ func (e *EnumDef) validate(fileName string) error {
 	}
 	if err := e.validateTSLabels(); err != nil {
 		return err
+	}
+	for i, path := range e.ToolSchemas {
+		path = strings.TrimSpace(path)
+		if path == "" || filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
+			return fmt.Errorf("tool_schemas[%d]: repository-relative path required", i)
+		}
+		e.ToolSchemas[i] = path
 	}
 	if err := e.validateGroups(); err != nil {
 		return err

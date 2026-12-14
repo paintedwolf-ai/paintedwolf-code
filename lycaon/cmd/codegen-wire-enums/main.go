@@ -82,6 +82,19 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
 		}
 
+		for _, rel := range e.ToolSchemas {
+			schemaPath := filepath.Join(absRoot, filepath.FromSlash(rel))
+			source, err := os.ReadFile(schemaPath) // #nosec G304 -- vocabulary-declared repository path
+			if err != nil {
+				return nil, err
+			}
+			schemaBody, err := renderToolSchemaEnum(e, source)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", rel, err)
+			}
+			outputs = append(outputs, outputFile{path: schemaPath, body: schemaBody, hint: "tool schema " + e.Name})
+		}
+
 		if e.TSGroups != nil {
 			body, err := renderTSGroups(e)
 			if err != nil {
@@ -119,6 +132,16 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "vocab-groups.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: body, hint: "Den vocabulary groups"})
 	}
+
+	vocabJSON, err := renderVocabCatalogJSON(enums)
+	if err != nil {
+		return nil, err
+	}
+	outputs = append(outputs, outputFile{
+		path: filepath.Join(absRoot, "schemas", "wire_vocabularies.generated.json"),
+		body: vocabJSON,
+		hint: "JSON wire vocabulary catalog",
+	})
 	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})

@@ -8,6 +8,9 @@ import (
 // CompactionSummarySource identifies the continuation part stored in history.
 const CompactionSummarySource = "compaction_summary"
 
+// CompactedChunkSource identifies the single part of a row compacted in place.
+const CompactedChunkSource = "compacted_chunk"
+
 // IsCompactionSummary identifies a single continuation summary part.
 func IsCompactionSummary(parts []api.MessageContentPart) bool {
 	return len(parts) == 1 && parts[0].Source == CompactionSummarySource

@@ -62,7 +62,6 @@ type SessionFacts struct {
 	SessionPosture           string
 	SessionMode              string
 	Surface                  string
-	Role                     string
 	Phase                    string
 	WorkerLeg                bool
 	SurfaceMayFinish         bool

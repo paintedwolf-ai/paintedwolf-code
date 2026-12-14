@@ -49,7 +49,7 @@ func (m *denySocketHITL) socketCards() int {
 	defer m.mu.Unlock()
 	n := 0
 	for _, request := range m.requests {
-		if request.SocketCapability != nil {
+		if hitl.PayloadAs[*hitl.SocketCapability](request.Payload) != nil {
 			n++
 		}
 	}

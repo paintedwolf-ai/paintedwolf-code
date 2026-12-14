@@ -224,8 +224,9 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 	}
 	action := cpReq.ProposedAction
 	action.Invocation.Tool = hitl.NetworkEgressTool
-	cpReq.DeclaredEndpoints, action.Invocation.Args = hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
-	count := cpReq.DeclaredEndpoints.HostCount
+	declared, args := hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
+	action.Invocation.Args = args
+	count := declared.HostCount
 	noun := "endpoints"
 	if count == 1 {
 		noun = "endpoint"
@@ -242,6 +243,7 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 			"so this is where a planted instruction could carry data out inside a query.",
 		AllowLine: "connections to these " + countedNoun,
 	}
+	cpReq.Payload = declared
 }
 
 func applyHarnessDirectIPCapability(
@@ -290,7 +292,7 @@ func applyHarnessDirectIPCapability(
 			CommandSummary:       command,
 		},
 	)
-	cpReq.DirectIPCapability = &hitl.DirectIPCapability{
+	cpReq.Payload = &hitl.DirectIPCapability{
 		Visibility:           hitl.DirectIPVisibilityUnobserved,
 		AFUnix:               hitl.DirectIPAFUnixExactGrantsOnly,
 		DeclaredDestinations: append([]string(nil), req.DeclaredDestinations...),
@@ -333,7 +335,7 @@ func applyHarnessSecretScreen(
 		cpReq.Title = title
 	}
 	destination := strings.TrimSpace(req.Secret.Destination)
-	cpReq.SecretScreen = &hitl.SecretScreen{
+	screen := &hitl.SecretScreen{
 		Surface: string(surface), SurfaceLabel: label,
 		CanRedact: surface.CanRedact(), CanTrack: surface == secretmatch.SurfaceModel,
 		RedactionNote:    surface.RedactionNote(),
@@ -353,6 +355,7 @@ func applyHarnessSecretScreen(
 		OriginKind:      secretmatch.OriginField,
 		ToolCallID:      cpReq.ToolCallID,
 	}
+	cpReq.Payload = screen
 	if req.Secret.Managed && len(req.Secret.Recipients) > 0 {
 		grant := hitl.ApprovalGrant{
 			ID: "grant_harness_secret_" + cpReq.ToolCallID, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: cpReq.SessionID, ProjectID: cpReq.ProjectID,
@@ -364,7 +367,7 @@ func applyHarnessSecretScreen(
 	}
 	// Matches the live screen's copy when the approval catalog has no entry.
 	cpReq.Explanation = &hitl.ApprovalExplanation{
-		What:      hitl.SecretImpact(cpReq.SecretScreen),
+		What:      hitl.SecretImpact(screen),
 		Who:       "An external destination would receive this content if you allow this request.",
 		IfWrong:   "Denying only blocks this request; the secret stays on your machine.",
 		AllowLine: "sending this outbound request despite the match",

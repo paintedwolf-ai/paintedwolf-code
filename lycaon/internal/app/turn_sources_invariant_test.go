@@ -40,7 +40,7 @@ func TestBuildScreensWorkflowRequestAndTurnReceiptBeforeStorage(t *testing.T) {
 		t.Fatal("preparing the workflow lost the live user input")
 	}
 	loading := app.Sessions.Manager.Coordinator.Loading
-	decision := loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{Text: prepared}, nil, "implement", "coordinator", "")
+	decision := loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, Text: prepared}, nil, "implement", "coordinator", "")
 	if decision == nil {
 		t.Fatal("expected a turn-load decision")
 	}

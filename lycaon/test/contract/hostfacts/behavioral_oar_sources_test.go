@@ -345,7 +345,7 @@ func TestOARExtensionRules(t *testing.T) {
 		pipe.EnableAnchor(oar.AnchorToolPreInvoke)
 
 		gc := oar.NewGuardContext()
-		gc.Session.Role = "worker"
+		gc.ObserveSessionRole("child", "parent")
 		gc.Session.Principal = "alice"
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gc)
 		contractcheck.FailErr(t, "evaluate extension rule", err)

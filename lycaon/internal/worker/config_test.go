@@ -137,7 +137,7 @@ func TestWorkerPolicyFeedbackSurvivesQueueReopen(t *testing.T) {
 	if feedback.Copy["what"] != "Literal {{ value }}" || feedback.Details["observed"].([]any)[0] != "before" {
 		t.Fatal("feedback retained mutable evaluation data")
 	}
-	result := api.WorkerResult{Status: "partial", Summary: "Original brief", HintCode: feedback.Code, PolicyFeedback: feedback, Grounding: &api.CitationGrounding{Traced: false}}
+	result := api.WorkerResult{Status: "partial", Summary: "Original brief", HintCode: feedback.Code, PolicyFeedback: feedback, Grounding: &api.CitationGrounding{Traced: false}, ReportEvaluated: true}
 	won, err := queue.Complete(t.Context(), claimed, result)
 	testutil.FailErr(t, "commit worker result", err)
 	if !won {

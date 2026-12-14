@@ -76,7 +76,7 @@ func (f heldFixture) requestHeld(t *testing.T) string {
 				SessionID: f.sessionID,
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true,
 			DestinationID: heldRecipients[0].ID, DestinationLabel: heldRecipients[0].Label, Recipients: heldRecipients,
 			RuleID: secretmatch.ManagedRuleID, RuleTitle: secretmatch.ManagedRuleTitle, GenericShape: "Protected value",

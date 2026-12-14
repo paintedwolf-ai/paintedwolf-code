@@ -260,7 +260,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 	}
 
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	owner := Owner{ProjectID: projectID, SessionID: sessionID, WorkerJobID: workerJobID}.Normalized()
+	owner := ScopeOwner(projectID, sessionID, workerJobID)
 	if len(regs) > 0 {
 		res, ready, err := claimSelectedImmediateTx(ctx, s, tx, owner, regs, DestinationLease, leaseID, now)
 		if err != nil {

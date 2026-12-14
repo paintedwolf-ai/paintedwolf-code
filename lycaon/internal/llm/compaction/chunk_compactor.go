@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // spillLog records agent-readable spill paths created during compaction.
@@ -45,7 +46,8 @@ const (
 	ChunkStrategyOverlayPromotePreserve ChunkStrategy = "overlay_promote_preserve"
 )
 
-// CompactedChunkMeta records in-place chunk compaction metadata.
+// CompactedChunkMeta records in-place chunk compaction metadata. Only the
+// chunk compactor writes it, so a row carrying it is a compacted row.
 type CompactedChunkMeta struct {
 	OriginalTokens  int       `json:"original_tokens"`
 	CompactedTokens int       `json:"compacted_tokens"`
@@ -54,6 +56,12 @@ type CompactedChunkMeta struct {
 	// chunk; empty means the chunk was kept as is.
 	Strategy string    `json:"strategy"`
 	At       time.Time `json:"at"`
+}
+
+// Reduced reports whether the row was compacted and its compaction saved
+// tokens, so compacting it again cannot help.
+func (m *CompactedChunkMeta) Reduced() bool {
+	return m != nil && m.CompactedTokens < m.OriginalTokens
 }
 
 // ChunkCompactor shrinks individual oversized message blocks.
@@ -202,7 +210,7 @@ func (c *ChunkCompactor) chunkTargetBytes() int {
 func toolOutputIndex(ctx context.Context, content string, maxBytes int) string {
 	outline := fileoutline.AnalyzeText(ctx, "", []byte(content))
 	var b strings.Builder
-	if outline.LogDigest != nil {
+	if outline.Kind == api.OutlineKindLogDigest {
 		fmt.Fprintf(&b, "log digest (format %s, %d/%d records parsed)\n",
 			outline.LogDigest.Format, outline.LogDigest.ParsedCount, outline.LogDigest.RecordCount)
 	} else if len(outline.Symbols) > 0 {

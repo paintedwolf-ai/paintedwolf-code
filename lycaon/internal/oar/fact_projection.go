@@ -37,11 +37,11 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 	if strings.TrimSpace(gc.Anchor) != "" {
 		pub, err = bindings.NewPublisher(EvaluationContext{
 			Anchor:      gc.Anchor,
-			SessionRole: gc.Session.Role,
+			SessionRole: gc.SessionRole(),
 			Guard:       gc,
 		})
 	} else {
-		pub, err = bindings.NewContextFreePublisher(gc.Session.Role, gc)
+		pub, err = bindings.NewContextFreePublisher(gc.SessionRole(), gc)
 	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("oar activation: %w", err)
@@ -65,6 +65,9 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 		if err := publishFixtureObservations(pub, gc, decl, reservedReview); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := publishTypedSessionRoleFactOnPublisher(gc, pub); err != nil {
+		return nil, nil, err
 	}
 	if err := publishTypedReviewFactsOnPublisher(gc, pub, reservedReview); err != nil {
 		return nil, nil, err
