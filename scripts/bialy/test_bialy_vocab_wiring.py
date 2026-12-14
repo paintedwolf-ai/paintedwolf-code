@@ -11,8 +11,7 @@ import unittest
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent
 SCRIPTS_DIR = THIS_DIR.parent
-BENCH_DIR = SCRIPTS_DIR / "coordinator-benchmark"
-for d in (str(THIS_DIR), str(SCRIPTS_DIR), str(BENCH_DIR)):
+for d in (str(THIS_DIR), str(SCRIPTS_DIR)):
     if d not in sys.path:
         sys.path.insert(0, d)
 
@@ -20,7 +19,6 @@ import adopt_heads
 import corpus
 import decision_head_contract
 import replay_eval
-import vocab_catalog
 
 
 class _FakeCorpus:
@@ -103,35 +101,24 @@ class BialyVocabWiringTests(unittest.TestCase):
         self.assertEqual(mod.PRELOAD_HEAD, expected_preload)
 
     def test_veto_kind_ignores_option_order_and_requires_declared_identity(self) -> None:
-        reordered_yaml = (
-            "version: 3\n"
-            "turn:\n"
-            "  kind:\n"
-            "    options:\n"
-            "      inspect: reading\n"
-            "      change: editing\n"
-            "      answer_only: no tools\n"
-            "      run: running\n"
-            "      delegate: delegating\n"
-        )
-        missing_veto_yaml = (
-            "version: 3\n"
-            "turn:\n"
-            "  kind:\n"
-            "    options:\n"
-            "      inspect: reading\n"
-            "      change: editing\n"
-        )
+        reordered = {
+            "version": 1,
+            "required_heads": ["unit-rank", "turn-load", "code-rank"],
+            "optional_heads": ["web-rank"],
+            "preload_head": "turn-load",
+            "turn_kinds": ["inspect", "change", "answer_only", "run", "delegate"],
+            "veto_kind": "answer_only",
+        }
         with tempfile.TemporaryDirectory() as tmp:
-            reordered_path = pathlib.Path(tmp) / "reordered.yaml"
-            reordered_path.write_text(reordered_yaml, encoding="utf-8")
-            self.assertEqual(vocab_catalog.decision_kind_names(decisions_path=reordered_path)[0], "inspect")
-            self.assertEqual(vocab_catalog.decision_veto_kind_name(decisions_path=reordered_path), "answer_only")
-
-            missing_path = pathlib.Path(tmp) / "missing.yaml"
-            missing_path.write_text(missing_veto_yaml, encoding="utf-8")
+            reordered_path = pathlib.Path(tmp) / "reordered.json"
+            reordered_path.write_text(json.dumps(reordered), encoding="utf-8")
+            self.assertEqual(decision_head_contract.turn_kind_names(contract_path=reordered_path)[0], "inspect")
+            self.assertEqual(decision_head_contract.veto_kind_name(contract_path=reordered_path), "answer_only")
             with self.assertRaisesRegex(ValueError, "answer_only"):
-                vocab_catalog.decision_veto_kind_name(decisions_path=missing_path)
+                decision_head_contract.veto_kind_name(
+                    contract_path=reordered_path,
+                    declared_kinds=("inspect", "change"),
+                )
 
     def test_structured_release_role_contract_fails_closed(self) -> None:
         valid = {
@@ -139,6 +126,7 @@ class BialyVocabWiringTests(unittest.TestCase):
             "required_heads": ["unit-rank", "turn-load", "code-rank"],
             "optional_heads": ["web-rank"],
             "preload_head": "turn-load",
+            "turn_kinds": ["inspect", "change", "answer_only", "run", "delegate"],
             "veto_kind": "answer_only",
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,7 +151,8 @@ class BialyVocabWiringTests(unittest.TestCase):
                 ("duplicate_head", {**valid, "required_heads": ["turn-load", "turn-load"]}),
                 ("overlap", {**valid, "optional_heads": ["unit-rank"]}),
                 ("preload_not_required", {**valid, "preload_head": "web-rank"}),
-                ("empty_veto", {**valid, "veto_kind": ""}),
+                ("empty_turn_kinds", {**valid, "turn_kinds": []}),
+                ("veto_not_in_turn_kinds", {**valid, "veto_kind": "unknown_kind"}),
             ]
             for label, payload in invalid_cases:
                 with self.subTest(case=label):

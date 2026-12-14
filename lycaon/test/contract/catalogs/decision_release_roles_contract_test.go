@@ -2,6 +2,7 @@ package contract
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"testing"
 
@@ -16,6 +17,7 @@ type decisionReleaseRolesContract struct {
 	RequiredHeads []decide.Head `json:"required_heads"`
 	OptionalHeads []decide.Head `json:"optional_heads"`
 	PreloadHead   decide.Head   `json:"preload_head"`
+	TurnKinds     []string      `json:"turn_kinds"`
 	VetoKind      string        `json:"veto_kind"`
 }
 
@@ -62,6 +64,11 @@ func TestDecisionReleaseRolesContractParity(t *testing.T) {
 	}
 	if _, ok := spec.Kind.Options[roles.VetoKind]; !ok {
 		t.Fatalf("decisions.yaml turn.kind.options does not declare veto_kind %q", roles.VetoKind)
+	}
+	gotKinds := slices.Sorted(slices.Values(roles.TurnKinds))
+	wantKinds := slices.Sorted(maps.Keys(spec.Kind.Options))
+	if !slices.Equal(gotKinds, wantKinds) {
+		t.Fatalf("turn_kinds = %v, want decisions.yaml turn.kind.options keys %v", gotKinds, wantKinds)
 	}
 
 	releaseRaw, err := config.Read(config.DecisionRelease)

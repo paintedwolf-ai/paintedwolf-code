@@ -54,14 +54,16 @@ def _load_contract_cached(path_str: str) -> dict:
     preload_head = data.get("preload_head")
     if not isinstance(preload_head, str) or preload_head not in required:
         raise ValueError("decision release roles contract preload_head must be a member of required_heads")
+    turn_kinds = _require_head_list(data, "turn_kinds")
     veto_kind = data.get("veto_kind")
-    if not isinstance(veto_kind, str) or not veto_kind.strip():
-        raise ValueError("decision release roles contract veto_kind must be a non-empty string")
+    if not isinstance(veto_kind, str) or veto_kind not in turn_kinds:
+        raise ValueError("decision release roles contract veto_kind must be a member of turn_kinds")
     return {
         "version": 1,
         "required_heads": required,
         "optional_heads": optional,
         "preload_head": preload_head,
+        "turn_kinds": turn_kinds,
         "veto_kind": veto_kind,
     }
 
@@ -107,6 +109,11 @@ def allowed_release_heads(*, contract_path: Path | None = None) -> frozenset[str
     return required_release_heads(contract_path=contract_path) | optional_release_heads(
         contract_path=contract_path
     )
+
+
+def turn_kind_names(*, contract_path: Path | None = None) -> tuple[str, ...]:
+    """Return declared turn decision kind names from the structured contract."""
+    return load_contract(contract_path=contract_path)["turn_kinds"]
 
 
 def veto_kind_name(

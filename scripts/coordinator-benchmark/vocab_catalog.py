@@ -301,35 +301,14 @@ def decision_optional_head_names() -> tuple[str, ...]:
     return decision_head_contract.optional_release_head_names()
 
 
-@lru_cache(maxsize=8)
-def decision_kind_names(*, decisions_path: Path | None = None) -> tuple[str, ...]:
-    """Return declared turn decision kind options from ``decisions.yaml``."""
-    import yaml
-
-    path = decisions_path if decisions_path is not None else (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "decisions.yaml"
-    )
-    if not path.is_file():
-        raise FileNotFoundError(f"decisions catalog not found: {path}")
-    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    options = (((doc.get("turn") or {}).get("kind") or {}).get("options"))
-    if not isinstance(options, dict) or not options:
-        raise ValueError(f"no turn.kind.options declared in {path}")
-    return tuple(str(key) for key in options.keys())
+def decision_kind_names() -> tuple[str, ...]:
+    """Return declared turn decision kind names from the structured release-role contract."""
+    return decision_head_contract.turn_kind_names()
 
 
-def decision_veto_kind_name(*, decisions_path: Path | None = None) -> str:
+def decision_veto_kind_name() -> str:
     """Return the validated semantic veto turn-kind (``turnload.KindAnswerOnly``)."""
-    return decision_head_contract.veto_kind_name(
-        declared_kinds=decision_kind_names(decisions_path=decisions_path)
-    )
+    return decision_head_contract.veto_kind_name()
 
 
 @lru_cache(maxsize=1)

@@ -9,5 +9,12 @@
     "web-rank"
   ],
   "preload_head": "turn-load",
+  "turn_kinds": [
+    "answer_only",
+    "inspect",
+    "change",
+    "run",
+    "delegate"
+  ],
   "veto_kind": "answer_only"
 }
