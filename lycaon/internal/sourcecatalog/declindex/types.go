@@ -139,6 +139,7 @@ type Host struct {
 	AdmitBackground func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
 	StampOf         func(os.FileInfo) FileStamp
 	PathAllowed     func(rel string, scope Scope) bool
+	MaxOpenStores   int
 }
 
 // Query selects declarations from a root's declaration inventory.
@@ -195,10 +196,10 @@ type fileUpdate struct {
 	path        string
 	revisionKey string
 	state       DeclarationState
-	errorMsg      string
-	verifiedSeq   uint64
-	writeGen      uint64
-	rows          []DeclarationRow
+	errorMsg    string
+	verifiedSeq uint64
+	writeGen    uint64
+	rows        []DeclarationRow
 	// openedInfo and readBytes are held for pre-publish identity/revision recheck.
 	openedInfo os.FileInfo
 	readBytes  int64
