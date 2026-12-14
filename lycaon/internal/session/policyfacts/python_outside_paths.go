@@ -17,11 +17,11 @@ const (
 	maxPythonOutsidePathsDisplayBytes = 128
 	maxPythonFoldersDisplayBytes      = 80
 
-	pythonDisplaySep             = ", "
-	pythonDisplayOmission        = "…"
-	pythonDisplayListOmission    = ", …"
-	pythonFoldersFallbackLabel   = "its mounted folders"
-	pythonWithheldOverlongLabel  = "(path over length limit)"
+	pythonDisplaySep            = ", "
+	pythonDisplayOmission       = "…"
+	pythonDisplayListOmission   = ", …"
+	pythonFoldersFallbackLabel  = "its mounted folders"
+	pythonWithheldOverlongLabel = "(path over length limit)"
 )
 
 // ObservePythonOutsidePaths projects a tool invocation's aggregated

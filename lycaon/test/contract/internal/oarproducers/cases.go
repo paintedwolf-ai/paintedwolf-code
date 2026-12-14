@@ -658,27 +658,27 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 
 // occurrence is one generated case's producer inputs.
 type occurrence struct {
-	rule      *oar.Rule
-	recipient string
-	cell      AuthCell
-	sessID    string
-	tool      string
-	code      string
-	data      map[string]any
-	fields    []fieldValue
-	confine   confine.Observation
-	refusals  []int
-	doomCount int
-	doomCode  string
-	noSession bool
-	args      map[string]any
+	rule          *oar.Rule
+	recipient     string
+	cell          AuthCell
+	sessID        string
+	tool          string
+	code          string
+	data          map[string]any
+	fields        []fieldValue
+	confine       confine.Observation
+	refusals      []int
+	doomCount     int
+	doomCode      string
+	noSession     bool
+	args          map[string]any
 	worktree      string
 	pythonOutside bool
 	count         int
-	content   string
-	harvested bool
-	ignored   bool
-	repeat    int
+	content       string
+	harvested     bool
+	ignored       bool
+	repeat        int
 }
 
 type fieldValue struct {
