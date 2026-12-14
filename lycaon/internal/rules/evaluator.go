@@ -19,17 +19,6 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-func truthy(v any) bool {
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return t != "" && t != "false"
-	default:
-		return v != nil
-	}
-}
-
 // fileChangingWorkerTask reports a worker-round call whose named agent's
 // tool profile grants a tool that changes files.
 func fileChangingWorkerTask(tool string, args map[string]any) bool {
