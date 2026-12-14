@@ -4,7 +4,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { ProjectWatchListResponse, StandingWatch } from "../../src/api/types.ts";
 import {
   activateProject, apiAttachProjectRoot, apiConfig, apiCreateProjectWithRoot,
-  apiJson, apiPostPrompt, e2eTempDir, e2eUniqueLabel, gotoShell,
+  apiJson, apiPostPrompt, e2eTempDir, e2eUniqueLabel, expectShellReady, gotoShell,
 } from "../helpers.ts";
 import { manualHarnessTools } from "../manual-harness-tools.ts";
 
@@ -18,8 +18,13 @@ export async function projectWithFolders(request: APIRequestContext) {
   return { project: updated, reports };
 }
 
-export async function openActivity(page: Page, projectId: string) {
-  await gotoShell(page);
+export async function openActivity(page: Page, projectId: string, navigation: "open" | "reload" = "open") {
+  if (navigation === "reload") {
+    await page.reload();
+    await expectShellReady(page);
+  } else {
+    await gotoShell(page);
+  }
   await activateProject(page, projectId);
   await page.getByTestId("project-running-entry").press("Enter");
   const stage = page.getByTestId("project-running-view");
