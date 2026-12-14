@@ -316,13 +316,6 @@ func callIdentityForWait(ctx context.Context, wait tools.CredentialWait) observa
 	return id
 }
 
-func (i *credentialIndex) phaseClockContext(ctx context.Context) context.Context {
-	return observability.WithPhaseClock(ctx, observability.PhaseClock{
-		Now:   i.now,
-		After: i.after,
-	})
-}
-
 func (i *credentialIndex) recordStep(rec credentialStepRecord) {
 	if i.onStep != nil {
 		i.onStep(rec)
@@ -342,7 +335,7 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 	if i.onWait != nil {
 		i.onWait(root.id, waitMode)
 	}
-	_, span := observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_wait", func() []any {
+	_, span := observability.BeginBlockingPhase(ctx, "credential_wait", func() []any {
 		i.mu.Lock()
 		curOwner := root.owner
 		curStep := root.stepSeq
@@ -402,7 +395,7 @@ func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []
 
 func (i *credentialIndex) awaitPublication(ctx context.Context, root *credentialRoot, step credentialStep) {
 	pubStarted := i.now()
-	_, pubSpan := observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_publication_wait", nil,
+	_, pubSpan := observability.BeginBlockingPhase(ctx, "credential_publication_wait", nil,
 		"project_id", root.projectID, "root_id", root.id,
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
 		"input_epoch", step.inputEpoch.Value, "producer_reason", step.producerReason,
@@ -453,7 +446,7 @@ func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepS
 }
 
 func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRoot, step credentialStep, stats *credentialStepStats) (context.Context, *observability.PhaseSpan) {
-	return observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_build", func() []any {
+	return observability.BeginBlockingPhase(ctx, "credential_build", func() []any {
 		return []any{
 			"enumerations", stats.enumerations.Load(), "directories", stats.directories.Load(),
 			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
