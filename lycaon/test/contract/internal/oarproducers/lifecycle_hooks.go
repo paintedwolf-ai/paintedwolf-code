@@ -118,11 +118,11 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		_, _ = h.Policy.FormatDoomLoopReject(cctx, sessID, tool, nil, 1, "")
 		h.EvalCount++
 		// Repeat with handle and without handle.
-		if slices.Contains(cell.Auth.Offered, "recall") || cell.IsBoundary {
-			jobOutputArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
-			refH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, "recall", jobOutputArgs, 9, "")
+		canJobOutput := cellCanCallJobOutput(cell)
+		if canJobOutput || cell.IsBoundary {
+			refH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, "recall", recallJobOutputArgs("cmd-1"), 9, "")
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, slices.Contains(cell.Auth.Offered, "recall"))
+			h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, canJobOutput)
 		}
 		refNoH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, tool, map[string]any{"query": "x"}, 9, "")
 		h.EvalCount++
@@ -376,18 +376,22 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 						continue
 					}
 					toolName := "command"
-					if rIdx == len(refusalSets)-1 && slices.Contains(cell.Auth.Offered, "recall") {
+					toolArgs := map[string]any{"command": "run"}
+					reachable := hasCapRunner
+					if rIdx == len(refusalSets)-1 && cellCanCallJobOutput(cell) {
 						toolName = "recall"
+						toolArgs = recallJobOutputArgs("cmd-1")
+						reachable = true
 					}
 					_ = h.takeAdvisories()
-					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
+					_, _ = h.Policy.AfterTool(cctx, sess, toolName, toolArgs, "ok", 1, guidance.ToolResultFacts{
 						Confine: confine.Observation{
 							Applied: true, Running: running, FailedStages: []string{"run"},
 							Refusals: confine.SandboxRefusals{Refusals: refs},
 						},
 					})
 					h.EvalCount++
-					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t]", rIdx, running), cell, hasCapRunner)
+					h.drainAdvisoriesTo(&out, oar.AnchorToolPost, fmt.Sprintf("tool.post_invoke/confine[%d,run=%t]", rIdx, running), cell, reachable)
 				}
 			}
 		}
@@ -404,12 +408,12 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})
 			h.EvalCount++
 			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn", cell, hasCmd)
-			if slices.Contains(cell.Auth.Offered, "recall") || cell.IsBoundary {
+			canJobOutput := cellCanCallJobOutput(cell)
+			if canJobOutput || cell.IsBoundary {
 				_ = h.takeAdvisories()
-				jobOutputArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
-				_, _ = h.Policy.AfterTool(cctx, sess, "recall", jobOutputArgs, "ok", 4, guidance.ToolResultFacts{})
+				_, _ = h.Policy.AfterTool(cctx, sess, "recall", recallJobOutputArgs("cmd-1"), "ok", 4, guidance.ToolResultFacts{})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "recall"))
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, canJobOutput)
 			}
 		}
 	}
@@ -682,4 +686,17 @@ func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCe
 		h.drainAdvisoriesTo(&out, oar.AnchorCoordinatorPostTurn, "post_turn/escalated", cell, len(cell.Auth.Offered) > 0)
 	}
 	return out
+}
+
+func cellCanCallJobOutput(cell AuthCell) bool {
+	return cell.Reach.Status("recall") == toolreach.Callable && cell.Reach.RecallViewAllowed("job.output")
+}
+
+func recallJobOutputArgs(handle string) map[string]any {
+	return map[string]any{
+		"record": map[string]any{
+			"view":   "job.output",
+			"params": map[string]any{"handle": handle, "cursor": 0},
+		},
+	}
 }
