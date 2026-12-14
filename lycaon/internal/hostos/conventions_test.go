@@ -31,7 +31,7 @@ func TestConventionsComeFromThePlatformDeclaration(t *testing.T) {
 // Mode checks apply permission bits exactly where the platform declares them.
 func TestModeChecksFollowPermissionBits(t *testing.T) {
 	for platform, c := range conventions {
-		if c.Shell.Default == "" || c.Shell.CommandFlag == "" || c.Shell.Variable == "" || c.ArgumentBatchBytes <= 0 {
+		if c.Shell.Default == "" || c.Shell.CommandFlag == "" || c.Shell.Variable == "" || c.ArgumentBatchBytes <= 0 || c.PythonVenvBinDir == "" {
 			t.Errorf("%s declares an incomplete convention: %+v", platform, c)
 		}
 		if got := c.ExecutableName("tool"); got != "tool"+c.ExecutableSuffix {
