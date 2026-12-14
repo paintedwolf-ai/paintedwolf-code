@@ -568,4 +568,81 @@ describe("session selection persistence across switches and lifecycle", () => {
       }),
     ).toBeNull();
   });
+
+  it("delayed session_not_found cleanup for A cannot erase or reset C when C commits before cleanup finishes", async () => {
+    const projectId = "proj-1";
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+    const recents = createRecentsStore();
+    const generation = createSessionSwitchGeneration();
+    const deps = makeDeps(appStore, shell);
+
+    let releaseCleanup!: () => void;
+    const cleanupGate = new Promise<void>((resolve) => {
+      releaseCleanup = resolve;
+    });
+
+    const client = withBootstrap({
+      getSession: vi.fn(async (sid: string) => {
+        if (sid === "sess-a") {
+          throw new LycaonApiError("not found", 404, "session_not_found");
+        }
+        return makeSession(projectId, sid, `Session ${sid}`);
+      }),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+      listWorkers: vi.fn(async () => []),
+      listWorkflowRuns: vi.fn(async () => []),
+      listWorkflowCatalog: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+      listCheckpoints: vi.fn(async () => []),
+    });
+
+    // Start resuming missing session A; its async onSessionNotFound cleanup pauses at cleanupGate.
+    const switchA = runResumeSession({
+      generation,
+      kind: "same-project",
+      scope: { projectId, sessionId: "sess-a" },
+      deps,
+      hasClient: true,
+      onSessionNotFound: async (missing) => {
+        await cleanupGate;
+        await forgetPersistedLastSessionSnapshot(missing);
+      },
+      hydrate: async ({ shouldApply, signal }) => {
+        await resumeChatSession(appStore, client, "sess-a", emptyProjects, recents, {
+          projectId,
+          shouldApply,
+          signal,
+        });
+      },
+    });
+
+    // Before A's cleanup completes, user switches to C and C commits + hydrates.
+    await runResumeSession({
+      generation,
+      kind: "same-project",
+      scope: { projectId, sessionId: "sess-c" },
+      deps,
+      hasClient: true,
+      hydrate: async ({ shouldApply, signal }) => {
+        await resumeChatSession(appStore, client, "sess-c", emptyProjects, recents, {
+          projectId,
+          shouldApply,
+          signal,
+        });
+      },
+    });
+
+    // Now let A's delayed cleanup finish.
+    releaseCleanup();
+    await switchA;
+    await flushAppState();
+
+    // C remains live in UI and preserved in durable selection + snapshot.
+    expect(shell.state.foreground).toEqual({ projectId, sessionId: "sess-c" });
+    expect(appStore.state.currentSession?.id).toBe("sess-c");
+    expect(durableDoc.lastActiveProjectId).toBe(projectId);
+    expect(durableDoc.lastActiveSessionId).toBe("sess-c");
+    expect(parsePersistedSessionSnapshot(durableDoc.lastSessionSnapshot)?.scope.sessionId).toBe("sess-c");
+  });
 });

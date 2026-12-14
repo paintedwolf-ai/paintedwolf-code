@@ -46,6 +46,7 @@ import { isSessionNotFoundError } from "../../chat/session/session-not-found.ts"
 import { SESSION_CREATE_PENDING_ID } from "../../chat/session/session-scope.ts";
 import {
   clearPersistedLastSessionSnapshot,
+  forgetPersistedLastSessionSnapshot,
   parsePersistedSessionSnapshot,
   persistedSnapshotMatchesRevision,
   seedSessionChatCacheFromPersisted,
@@ -127,14 +128,21 @@ async function clearStaleBootScope(stores: AppBootStores, signal?: AbortSignal):
 
 async function abandonPersistedBootScope(stores: AppBootStores, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return;
-  await clearPersistedLastSessionSnapshot();
-  if (signal?.aborted) return;
+  const fg = stores.shell.state.foreground;
+  const activeProjectId = stores.shell.state.activeProjectId?.trim();
   await persistAppState({
     lastActiveProjectId: undefined,
     lastActiveSessionId: undefined,
+    lastSessionSnapshot: undefined,
     cachedProjects: undefined,
   });
   if (signal?.aborted) return;
+  if (
+    stores.shell.state.activeProjectId?.trim() !== activeProjectId ||
+    stores.shell.state.foreground?.sessionId !== fg?.sessionId
+  ) {
+    return;
+  }
   stores.appStore.actions.resetChatForSessionSwitch();
   stores.shell.clearToHome({ preservePersistedSelection: true });
 }
@@ -217,19 +225,28 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
     if (isSessionNotFoundError(err)) {
       const missing = { projectId, sessionId: fg.sessionId };
       handleSessionGone(missing);
-      await clearPersistedLastSessionSnapshot();
-      if (signal?.aborted) return;
-      await persistAppState({ lastActiveSessionId: undefined });
-      if (signal?.aborted) return;
-      stores.appStore.actions.resetChatForSessionSwitch();
-      stores.shell.evictConversation(projectId, fg.sessionId);
+      void forgetPersistedLastSessionSnapshot(missing).catch(() => undefined);
+      if (
+        !signal?.aborted &&
+        stores.shell.state.foreground?.projectId === projectId &&
+        stores.shell.state.foreground?.sessionId === fg.sessionId
+      ) {
+        stores.appStore.actions.resetChatForSessionSwitch();
+        stores.shell.evictConversation(projectId, fg.sessionId);
+      }
       return;
     }
     if (!stores.projects.byId(projectId)) {
       await abandonPersistedBootScope(stores, signal);
       return;
     }
-    resetTransientBootScope(stores);
+    if (
+      !signal?.aborted &&
+      stores.shell.state.foreground?.projectId === projectId &&
+      stores.shell.state.foreground?.sessionId === fg.sessionId
+    ) {
+      resetTransientBootScope(stores);
+    }
   }
 }
 
@@ -273,12 +290,9 @@ async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSig
       kind: "cross-project",
       deps,
       hasClient: true,
-      onSessionNotFound: async (missing) => {
+      onSessionNotFound: (missing) => {
         handleSessionGone(missing);
-        await persistAppState({
-          lastActiveSessionId: undefined,
-          lastSessionSnapshot: undefined,
-        });
+        void forgetPersistedLastSessionSnapshot(missing).catch(() => undefined);
       },
       hydrate: async ({ shouldApply }) => {
         await resumeChatSession(

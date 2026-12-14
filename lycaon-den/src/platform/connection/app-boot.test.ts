@@ -57,6 +57,7 @@ vi.mock("../../chat/session/session-chat-persist.ts", () => ({
   persistedSnapshotMatchesRevision: vi.fn().mockReturnValue(true),
   seedSessionChatCacheFromPersisted: vi.fn().mockReturnValue(null),
   clearPersistedLastSessionSnapshot: vi.fn().mockResolvedValue(undefined),
+  forgetPersistedLastSessionSnapshot: vi.fn().mockResolvedValue(undefined),
   toSessionChatSnapshot: vi.fn((snap: unknown) => snap),
 }));
 
@@ -406,9 +407,9 @@ describe("startAppBoot", () => {
     expect(persistAppState).toHaveBeenCalledWith({
       lastActiveProjectId: undefined,
       lastActiveSessionId: undefined,
+      lastSessionSnapshot: undefined,
       cachedProjects: undefined,
     });
-    expect(clearPersistedLastSessionSnapshot).toHaveBeenCalled();
   });
 
   it("still marks projects loaded when backend connect fails at boot", async () => {
