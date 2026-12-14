@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // resolvedHostBindings is the immutable validated snapshot of one EngineDeclaration's
@@ -36,7 +37,7 @@ func (h *hostBindingsInit) get(build func() *resolvedHostBindings) *resolvedHost
 }
 
 // ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
-const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
+const ReviewDetailSourceSymbol = reviewdetails.ProducerSymbol
 
 // HostBindings assembles and validates the host's typed OAR bindings against decl.
 // Required facts and functions are derived independently from decl and its resolved
@@ -457,6 +458,9 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	default:
 		return nil
 	}
+	if strings.TrimSpace(sourceSymbol) == "" || sourceSymbol != ReviewDetailSourceSymbol {
+		return fmt.Errorf("oar review binding: unexpected producer %q", sourceSymbol)
+	}
 	srcPub, err := pub.ForSource(sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
@@ -467,6 +471,9 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	}
 	sort.Strings(names)
 	for _, name := range names {
+		if !reserved[name] {
+			return fmt.Errorf("oar review binding: fact %s is not a declared review detail", name)
+		}
 		raw := values[name]
 		var pubErr error
 		if typed, ok := shippedReviewDetailBindings[name]; ok {
@@ -478,6 +485,5 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 			return fmt.Errorf("oar review binding: %w", pubErr)
 		}
 	}
-	_ = reserved
 	return nil
 }

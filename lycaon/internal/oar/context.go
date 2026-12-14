@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -87,7 +88,7 @@ type GuardContext struct {
 	FromScenario bool
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
-	ReviewObservation   *oarcopy.ReviewDetails
+	ReviewObservation   *reviewdetails.Details
 	fixtureReviewValues map[string]any
 	fixtureInputs       map[string]any
 	capturedDecl        *EngineDeclaration
