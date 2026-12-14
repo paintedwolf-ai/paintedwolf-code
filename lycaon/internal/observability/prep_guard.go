@@ -402,10 +402,12 @@ func (m *PrepProgressMonitor) evaluate(ctx context.Context) bool {
 				JoinedJobID:   active.joinedJobID,
 				NoProgressFor: noProgress,
 				Cancel: func() {
+					// Hold m.mu across the staleness check and cancel call so Stop() or
+					// forward progress can never interleave and let a stale callback
+					// cancel live transport.
 					m.mu.Lock()
-					stale := m.stopped || m.progressSeq != stallSeq
-					m.mu.Unlock()
-					if stale {
+					defer m.mu.Unlock()
+					if m.stopped || m.progressSeq != stallSeq {
 						return
 					}
 					m.cancel(context.Canceled)

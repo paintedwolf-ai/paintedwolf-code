@@ -315,4 +315,103 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 			t.Fatalf("dispatches = %d, want 1", got)
 		}
 	})
+
+	t.Run("dispatch_interleaving_stale_cancel_preserves_normal_provider_stream", func(t *testing.T) {
+		clock := newPrepTestClock(time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC))
+		gateEntered := make(chan struct{})
+		proceedGate := make(chan struct{})
+		streamChunkReady := make(chan struct{})
+		streamProceed := make(chan struct{})
+		closeGate := sync.OnceFunc(func() { close(proceedGate) })
+		closeStream := sync.OnceFunc(func() { close(streamProceed) })
+		defer closeGate()
+		defer closeStream()
+
+		client := &prepGateStreamClient{
+			beforeDispatch: func(ctx context.Context) error {
+				_, span := observability.BeginBlockingPhase(ctx, "outbound_gate_race", nil,
+					"owner_job_seq", uint64(19), "joined_job_id", "gate-race-19")
+				defer span.End(nil)
+				close(gateEntered)
+				<-proceedGate
+				return nil
+			},
+			onDispatch: func(ctx context.Context) {
+				close(streamChunkReady)
+				<-streamProceed
+				if ctx.Err() != nil {
+					t.Errorf("live provider stream context canceled by stale stall callback: %v", context.Cause(ctx))
+				}
+			},
+		}
+
+		sess := &api.Session{ID: "sess-dispatch-race", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
+		stalledCh := make(chan observability.PrepStallSnapshot, 2)
+		deps := PromptLoopDeps{
+			Context: ContextDeps{
+				Tools:  toolstest.NewRegistry(),
+				Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+					return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+				},
+				BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+					return h, nil
+				},
+			},
+			Model: ModelDeps{
+				LLM:         client,
+				PrepClock:   clock.PhaseClock(),
+				OnPrepStall: func(snap observability.PrepStallSnapshot) { stalledCh <- snap },
+			},
+			Projection: ProjectionDeps{
+				AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+				UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
+			},
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := NewPromptLoop(deps).Run(t.Context(), PromptRunInput{
+				SessionID: sess.ID, Session: sess, TurnID: "turn-dispatch-race", AttemptID: "att-1",
+				History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "dispatch race"}},
+				ProfileID: "explore_readonly",
+				ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+			})
+			done <- err
+		}()
+
+		testutil.AwaitClosed(t, "outbound gate entered", gateEntered)
+		clock.advance(30 * time.Second)
+		var snap observability.PrepStallSnapshot
+		select {
+		case snap = <-stalledCh:
+		case <-time.After(3 * time.Second):
+			t.Fatal("expected outbound gate stall at 30s")
+		}
+
+		// Release gate so NotifyDispatch -> gateMon.Stop() runs, then fire concurrent stale Cancel()s
+		// while the provider stream is live.
+		closeGate()
+		testutil.AwaitClosed(t, "provider stream dispatched", streamChunkReady)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				snap.Cancel()
+			}()
+		}
+		wg.Wait()
+		closeStream()
+
+		select {
+		case err := <-done:
+			testutil.FailErr(t, "normal provider stream must survive stale cancellation", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("turn did not complete")
+		}
+		if got := client.dispatches.Load(); got != 1 {
+			t.Fatalf("dispatches = %d, want 1", got)
+		}
+	})
 }
