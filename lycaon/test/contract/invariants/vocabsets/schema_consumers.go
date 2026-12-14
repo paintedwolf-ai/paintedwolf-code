@@ -87,11 +87,7 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 		goTable("browser/video_decode", "*Pool.DecodeVideo=crop", "map"))
 	link(collectionRole{"lycaon/config/runtime/ocrengine/pin.yaml", "/recognition_languages", "sequence"},
 		collectionRole{"scripts/linux_release/installed_cases/document_suite/rasters/generate.py", "=LANGUAGES/dictionary", "dict"})
-	// Native manifests require every field, including nulls for fields that
-	// do not apply to a regular file, symlink or synthesized parent directory.
-	const inventory = "scripts/linux_release/payload_inventory.py"
-	link(collectionRole{inventory, "=PAYLOAD_KEYS/set", "set"},
-		collectionRole{inventory, "record/=row/dictionary", "dict"},
-		collectionRole{inventory, "collect/for_statement/for_statement/rows.setdefault()/dictionary", "dict"},
-		goTable("pkgmanifest/payload", "*PayloadEntry.UnmarshalJSON", "slice"))
+	if decoder := one(goTable("pkgmanifest/payload", "*PayloadEntry.UnmarshalJSON", "slice")); decoder != nil {
+		verifyPayloadRecords(r, decoder.Members)
+	}
 }
