@@ -62,11 +62,11 @@ func TestDecisionReleaseRolesContractParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("turnload.LoadCatalog: %v", err)
 	}
-	if _, ok := spec.Kind.Options[roles.VetoKind]; !ok {
+	if _, ok := spec.Turn.Kind.Options[roles.VetoKind]; !ok {
 		t.Fatalf("decisions.yaml turn.kind.options does not declare veto_kind %q", roles.VetoKind)
 	}
 	gotKinds := slices.Sorted(slices.Values(roles.TurnKinds))
-	wantKinds := slices.Sorted(maps.Keys(spec.Kind.Options))
+	wantKinds := slices.Sorted(maps.Keys(spec.Turn.Kind.Options))
 	if !slices.Equal(gotKinds, wantKinds) {
 		t.Fatalf("turn_kinds = %v, want decisions.yaml turn.kind.options keys %v", gotKinds, wantKinds)
 	}
