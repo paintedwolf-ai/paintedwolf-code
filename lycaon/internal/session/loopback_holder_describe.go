@@ -647,7 +647,7 @@ func wireLoopbackHolder(h LoopbackHolder) api.LoopbackListenerHolder {
 		addr = h.Addr.String()
 	}
 	return api.LoopbackListenerHolder{
-		Kind:          string(h.Kind),
+		Kind:          h.Kind,
 		Address:       addr,
 		PID:           h.PID,
 		ProcessName:   h.ProcessName,
