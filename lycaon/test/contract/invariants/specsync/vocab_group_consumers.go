@@ -153,12 +153,20 @@ func importsGroupModule(rel, specifier string) bool {
 // Bindings are local to the containing lexical scope, except var, which
 // belongs to the surrounding function even inside a nested statement block.
 func denBindingScope(n *gotreesitter.Node, lang *gotreesitter.Language) (*gotreesitter.Node, *gotreesitter.Node) {
+	field := "name"
 	functionScoped := false
 	switch n.Type(lang) {
 	case "arrow_function", "catch_clause":
 		return n.ChildByFieldName("parameter", lang), n
 	case "for_in_statement":
-		return n.ChildByFieldName("left", lang), n
+		kind := n.ChildByFieldName("kind", lang)
+		if kind == nil {
+			return nil, nil
+		}
+		if kind.Type(lang) != "var" {
+			return n.ChildByFieldName("left", lang), n
+		}
+		field, functionScoped = "left", true
 	case "function_expression", "generator_function", "class":
 		return n.ChildByFieldName("name", lang), n
 	case "required_parameter", "optional_parameter":
@@ -179,7 +187,7 @@ func denBindingScope(n *gotreesitter.Node, lang *gotreesitter.Language) (*gotree
 		default:
 			continue
 		}
-		return n.ChildByFieldName("name", lang), scope
+		return n.ChildByFieldName(field, lang), scope
 	}
 	return nil, nil
 }
