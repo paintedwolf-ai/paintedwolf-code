@@ -236,7 +236,7 @@ func TestNewServiceUsesSuppliedModelFeed(t *testing.T) {
 	testutil.FailErr(t, "create fixture feed", err)
 	svc, err := NewService(t.Context(), nil, nil, feed)
 	testutil.FailErr(t, "create service with fixture feed", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close service", svc.Close(t.Context())) })
+	t.Cleanup(func() { testutil.FailErr(t, "close service", svc.Close(context.Background())) })
 	if got := svc.Registry.ModelFeed(); got != feed {
 		t.Fatalf("registry model feed = %p, want supplied %p", got, feed)
 	}
