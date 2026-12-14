@@ -14,10 +14,10 @@ import (
 // ReachListInput holds the verified facts formatted into one atomic generation
 // of a progressive reach list (@output/reach/<host-id>.txt).
 type ReachListInput struct {
-	Policy        string
-	TargetPath    string
-	TargetNames   []string
-	Result        navcapture.ReachResult
+	Policy          string
+	TargetPath      string
+	TargetNames     []string
+	Result          navcapture.ReachResult
 	AreaDir         string
 	DirectFiles     int
 	DirectDirs      int
