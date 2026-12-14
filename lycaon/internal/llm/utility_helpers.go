@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/llm/failure"
-	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/observability"
 	"strings"
 	"time"
 )

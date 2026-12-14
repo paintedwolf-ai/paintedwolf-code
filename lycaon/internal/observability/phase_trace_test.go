@@ -133,8 +133,8 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	clock := newFakePhaseClock()
-	baseCtx := WithPhaseClock(t.Context(), PhaseClock{Now: clock.Now, After: clock.After})
-	coordCtx := WithCallIdentity(baseCtx, CallIdentity{
+	spanClock := PhaseClock{Now: clock.Now, After: clock.After}
+	coordCtx := WithCallIdentity(t.Context(), CallIdentity{
 		SessionID: "1234567890abcdef",
 		TurnID:    "turn-1",
 		AttemptID: "attempt-1",
@@ -151,13 +151,13 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	if utilID.ParentSpanID != "" {
 		t.Fatalf("utility ParentSpanID = %q, want empty for independent call", utilID.ParentSpanID)
 	}
-	_, utilSpan := BeginPhase(utilCtx, "utility_call")
+	_, utilSpan := BeginBlockingPhase(utilCtx, "utility_call", nil)
 	utilSpan.End(nil)
 
 	// Coordinator blocking phase emits entered, 5s heartbeat, 30s heartbeat, and canceled terminal record.
 	// Also verifies duplicate key collapse (owner_job_seq updated from 1 to 2) and full redaction of sensitive counts.
 	var heartbeatCount int
-	_, span := BeginBlockingPhase(coordCtx, "credential_wait", func() []any {
+	_, span := beginBlockingPhaseWithClock(coordCtx, "credential_wait", spanClock, func() []any {
 		heartbeatCount++
 		return []any{
 			"owner_job_seq", heartbeatCount + 1,

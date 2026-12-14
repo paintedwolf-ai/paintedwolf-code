@@ -116,12 +116,11 @@ func TestPrepProgressMonitor30sStalledAnd90sCancelWithFakeClock(t *testing.T) {
 		Role:      CallRoleCoordinator,
 		Purpose:   "model_turn",
 	})
-	baseCtx = WithPhaseClock(baseCtx, clock.PhaseClock())
 	baseCtx = WithPrepStallObserver(baseCtx, func(snap PrepStallSnapshot) {
 		stalledCh <- snap
 	})
 
-	monCtx, mon := BeginPrepProgressMonitor(baseCtx, "turn_preparation")
+	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clock.PhaseClock())
 	defer mon.Stop()
 	clock.waitArmed(t)
 
@@ -210,8 +209,7 @@ func TestPrepProgressMonitor30sStalledAnd90sCancelWithFakeClock(t *testing.T) {
 
 func TestPrepProgressMonitorIntermittentProgressAndShorterDeadline(t *testing.T) {
 	clock := newFakePrepClock(time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC))
-	baseCtx := WithPhaseClock(t.Context(), clock.PhaseClock())
-	monCtx, mon := BeginPrepProgressMonitor(baseCtx, "turn_preparation")
+	monCtx, mon := BeginPrepProgressMonitorWithClock(t.Context(), "turn_preparation", clock.PhaseClock())
 	defer mon.Stop()
 	clock.waitArmed(t)
 
@@ -259,7 +257,6 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 		CallID:    "coord-call-1",
 		Role:      CallRoleCoordinator,
 	})
-	baseCtx = WithPhaseClock(baseCtx, clock.PhaseClock())
 	baseCtx = WithPrepStallObserver(baseCtx, func(snap PrepStallSnapshot) {
 		observedMu.Lock()
 		observedPhase = snap.Phase
@@ -270,7 +267,7 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 		<-observerBlock
 	})
 
-	monCtx, mon := BeginPrepProgressMonitor(baseCtx, "turn_preparation")
+	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clock.PhaseClock())
 	defer mon.Stop()
 	clock.waitArmed(t)
 

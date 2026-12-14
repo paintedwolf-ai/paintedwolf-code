@@ -73,12 +73,19 @@ type PhaseClock struct {
 	After func(time.Duration) <-chan time.Time
 }
 
-type (
-	callIdentityKey struct{}
-	phaseClockKey   struct{}
-)
+type callIdentityKey struct{}
 
 var spanSequence atomic.Uint64
+
+func normalizePhaseClock(clock PhaseClock) PhaseClock {
+	if clock.Now == nil {
+		clock.Now = time.Now
+	}
+	if clock.After == nil {
+		clock.After = time.After
+	}
+	return clock
+}
 
 // NextSpanID returns a process-local opaque span identifier.
 func NextSpanID() string {
@@ -131,38 +138,9 @@ func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID 
 	return ctx, id
 }
 
-// WithAttachedParentSpan explicitly links a demonstrated dependency parent span.
-func WithAttachedParentSpan(ctx context.Context, parentSpanID string) context.Context {
-	id := CallIdentityFromContext(ctx)
-	id.ParentSpanID = strings.TrimSpace(parentSpanID)
-	return WithCallIdentity(ctx, id)
-}
-
-// WithPhaseClock attaches an injectable clock for phase durations and wait heartbeats.
-func WithPhaseClock(ctx context.Context, clock PhaseClock) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	return context.WithValue(ctx, phaseClockKey{}, clock)
-}
-
-// PhaseClockFromContext returns the active phase clock, defaulting to stdlib time.
-func PhaseClockFromContext(ctx context.Context) PhaseClock {
-	var clock PhaseClock
-	if ctx != nil {
-		clock, _ = ctx.Value(phaseClockKey{}).(PhaseClock)
-	}
-	if clock.Now == nil {
-		clock.Now = time.Now
-	}
-	if clock.After == nil {
-		clock.After = time.After
-	}
-	return clock
-}
-
 // PhaseSpan tracks one instrumented execution or wait phase with optional periodic heartbeats.
 type PhaseSpan struct {
+	ctx          context.Context
 	phase        string
 	identity     CallIdentity
 	clock        PhaseClock
@@ -179,17 +157,12 @@ type PhaseSpan struct {
 	endOnce sync.Once
 }
 
-// BeginPhase opens a child phase span and emits its entered record.
-func BeginPhase(ctx context.Context, phase string, attrs ...any) (context.Context, *PhaseSpan) {
-	return beginPhase(ctx, phase, false, nil, attrs...)
-}
-
 // BeginBlockingPhase opens a child phase span, emits entered, and schedules 5s/30s wait heartbeats.
 func BeginBlockingPhase(ctx context.Context, phase string, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
-	return beginPhase(ctx, phase, true, heartbeatAttrs, attrs...)
+	return beginBlockingPhaseWithClock(ctx, phase, PhaseClock{}, heartbeatAttrs, attrs...)
 }
 
-func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
+func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseClock, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -197,24 +170,30 @@ func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs
 	child := parent
 	child.ParentSpanID = parent.SpanID
 	child.SpanID = NextSpanID()
-	clock := PhaseClockFromContext(ctx)
+	childCtx := WithCallIdentity(ctx, child)
+	var mon *PrepProgressMonitor
+	if m := PrepProgressMonitorFromContext(ctx); m != nil && m.ownsContext(childCtx) {
+		mon = m
+		if clock.Now == nil && clock.After == nil {
+			clock = m.clock
+		}
+	}
+	clock = normalizePhaseClock(clock)
 	span := &PhaseSpan{
+		ctx:       context.WithoutCancel(childCtx),
 		phase:     phase,
 		identity:  child,
 		clock:     clock,
 		started:   clock.Now(),
 		baseAttrs: append([]any(nil), attrs...),
+		monitor:   mon,
 	}
-	childCtx := WithCallIdentity(ctx, child)
 	span.emit(childCtx, slog.LevelDebug, PhaseStateEntered, "", 0, nil)
-	if blocking {
-		if mon := PrepProgressMonitorFromContext(ctx); mon != nil && mon.ownsContext(childCtx) {
-			ownerSeq, ownerCallID, ownerRole, joinedJobID := extractOwnerAttrs(attrs)
-			mon.EnterChild(child.SpanID, phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
-			span.monitor = mon
-		}
-		span.startHeartbeat(childCtx, heartbeatAttrs)
+	if mon != nil {
+		ownerSeq, ownerCallID, ownerRole, joinedJobID := extractOwnerAttrs(attrs)
+		mon.EnterChild(child.SpanID, phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
 	}
+	span.startHeartbeat(childCtx, heartbeatAttrs)
 	return childCtx, span
 }
 
@@ -302,6 +281,8 @@ func (s *PhaseSpan) EndWithResult(result PhaseResult, err error, extraAttrs ...a
 			state = PhaseStateCanceled
 		case PhaseResultError:
 			state = PhaseStateFailed
+		case PhaseResultOK, PhaseResultWithdrawn:
+			state = PhaseStateCompleted
 		}
 		level := slog.LevelDebug
 		if s.infoTerminal || state != PhaseStateCompleted || s.waited.Load() || elapsed >= slowLatencyInfoMs {
@@ -309,7 +290,7 @@ func (s *PhaseSpan) EndWithResult(result PhaseResult, err error, extraAttrs ...a
 		}
 		attrs := append([]any(nil), extraAttrs...)
 		attrs = append(attrs, "failed", result == PhaseResultError || result == PhaseResultCanceled || err != nil)
-		s.emit(context.Background(), level, state, result, elapsed, attrs)
+		s.emit(s.ctx, level, state, result, elapsed, attrs)
 	})
 }
 
@@ -355,11 +336,6 @@ func dedupeKeyValues(kvs []any) []any {
 		out = append(out, kvs[len(kvs)-1])
 	}
 	return out
-}
-
-// IdentityAttrs returns structured slog key-value pairs for id.
-func IdentityAttrs(id CallIdentity) []any {
-	return appendIdentityAttrs(make([]any, 0, 16), id)
 }
 
 func appendIdentityAttrs(dst []any, id CallIdentity) []any {

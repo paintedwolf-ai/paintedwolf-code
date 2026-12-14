@@ -539,9 +539,9 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			}
 
 			fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
+			deps.Model.PrepClock = fakeClock.PhaseClock()
 			stalledCh := make(chan observability.PrepStallSnapshot, 2)
-			runCtx := observability.WithPhaseClock(t.Context(), fakeClock.PhaseClock())
-			runCtx = observability.WithPrepStallObserver(runCtx, func(snap observability.PrepStallSnapshot) {
+			runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) {
 				stalledCh <- snap
 			})
 
@@ -604,6 +604,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			// Release hold & verify clean retry succeeds with 1 transport write.
 			holdEnabled.Store(false)
 			hold.releaseOnce()
+			deps.Model.PrepClock = observability.PhaseClock{}
 			_, retryErr := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 				SessionID: sess.ID, Session: sess, TurnID: "turn-req-" + tc.name, AttemptID: "att-req-2",
 				History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Check required hold"}},
@@ -771,9 +772,9 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 	}
 
 	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = fakeClock.PhaseClock()
 	stalledCh := make(chan observability.PrepStallSnapshot, 2)
-	runCtx := observability.WithPhaseClock(t.Context(), fakeClock.PhaseClock())
-	runCtx = observability.WithPrepStallObserver(runCtx, func(snap observability.PrepStallSnapshot) {
+	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) {
 		stalledCh <- snap
 	})
 
@@ -816,6 +817,7 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 
 	// Stale Snapshot.Cancel invoked after completion must be a harmless no-op on subsequent turn.
 	returnNilOnCancel.Store(false)
+	deps.Model.PrepClock = observability.PhaseClock{}
 	snap.Cancel()
 	_, retryErr := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess, TurnID: "turn-snap-cancel", AttemptID: "att-2",

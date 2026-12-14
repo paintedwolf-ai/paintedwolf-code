@@ -284,6 +284,27 @@ func currentModelIteration(st *promptLoopTurnState, iterIndex int) int {
 	return iterIndex + 1
 }
 
+func withTurnCallIdentity(ctx context.Context, sessionID string, isCoordinatorTurn bool, st *promptLoopTurnState) (context.Context, string, observability.CallRole, string, string) {
+	llmCallID := uuid.NewString()
+	callRole := observability.CallRoleCoordinator
+	if !isCoordinatorTurn {
+		callRole = observability.CallRoleWorker
+	}
+	turnID, attemptID := "", ""
+	if st != nil {
+		turnID, attemptID = st.turnID, st.attemptID
+	}
+	ctx = observability.WithCallIdentity(ctx, observability.CallIdentity{
+		SessionID: sessionID,
+		TurnID:    turnID,
+		AttemptID: attemptID,
+		CallID:    llmCallID,
+		Role:      callRole,
+		Purpose:   "model_turn",
+	})
+	return ctx, llmCallID, callRole, turnID, attemptID
+}
+
 func (l *modelTurn) completeStream(
 	ctx context.Context,
 	sess *api.Session,
@@ -325,23 +346,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		finishPreparing = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "").finish
 	}
 	defer finishPreparing()
-	llmCallID := uuid.NewString()
-	callRole := observability.CallRoleCoordinator
-	if !isCoordinatorTurn {
-		callRole = observability.CallRoleWorker
-	}
-	turnID, attemptID := "", ""
-	if st != nil {
-		turnID, attemptID = st.turnID, st.attemptID
-	}
-	ctx = observability.WithCallIdentity(ctx, observability.CallIdentity{
-		SessionID: sessionID,
-		TurnID:    turnID,
-		AttemptID: attemptID,
-		CallID:    llmCallID,
-		Role:      callRole,
-		Purpose:   "model_turn",
-	})
+	ctx, llmCallID, callRole, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, isCoordinatorTurn, st)
 	preparationStarted := time.Now()
 	prepBaseCtx := ctx
 	if observability.PrepProgressMonitorFromContext(ctx) == nil {
@@ -353,7 +358,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 				"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
 		})
 	}
-	prepCtx, prepMon := observability.BeginPrepProgressMonitor(prepBaseCtx, "turn_preparation")
+	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
 	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
 	prepSpan.MarkInfoTerminal()
 	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
@@ -404,7 +409,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	// Measure the coordinator's outbound gate separately from local assembly
 	// and stop the local no-progress monitor as soon as transport dispatch begins.
-	gateCtx, gateMon := observability.BeginPrepProgressMonitor(ctx, "outbound_gate")
+	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(ctx, "outbound_gate", l.Deps.PrepClock)
 	defer gateMon.Stop()
 	var dispatched atomic.Bool
 	finishGateAndPreparing := func() {
