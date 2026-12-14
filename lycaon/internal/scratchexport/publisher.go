@@ -54,6 +54,7 @@ type PublicationIntent struct {
 	Continuation      any         `json:"continuation,omitempty"`
 	Origin            OriginInput `json:"origin"`
 	State             intentState `json:"state"`
+	PostRename        bool        `json:"post_rename,omitempty"`
 	QuotaSettled      bool        `json:"quota_settled,omitempty"`
 	StagedCleanupDone bool        `json:"staged_cleanup_done,omitempty"`
 	Receipt           *Receipt    `json:"receipt,omitempty"`
@@ -466,13 +467,21 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 }
 
 func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
-	// Transition durably to intentFailed so recovery across restart never
-	// contradicts the failure outcome already delivered, while preserving
-	// conservative custody for any file present at the destination.
+	// Transition durably to intentFailed with PostRename=true so recovery across
+	// restart never contradicts the failure outcome already delivered, while
+	// ensuring retained bytes are charged once and conservative custody persists
+	// durably even after the failed intent is cleared.
 	intent.State = intentFailed
+	intent.PostRename = true
 	intent.StagedCleanupDone = true
 	intent.FailureCode = ErrorCode(cause)
 	intent.FailureDetail = cause.Error()
+
+	// Best-effort durable conservative provenance now; recoverFailedIntent
+	// enforces it before clearing the intent if this write also fails.
+	if matches, _ := verifyFileMatchesIntent(req.ScratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
+		_ = p.recordConservativePostRenameProvenance(req.HostMetaRoot, req.ScratchRoot, intent)
+	}
 	if persistErr := writeIntent(req.HostMetaRoot, intentRel, intent); persistErr != nil {
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: persist post-rename failure intent: %w", ErrOutcomePersistence, persistErr))
 	}
@@ -480,6 +489,20 @@ func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, int
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}
 	return Receipt{}, cause
+}
+
+func (p *Publisher) recordConservativePostRenameProvenance(hostMetaRoot, scratchRoot string, intent PublicationIntent) error {
+	version, err := verifyPublishedRegularFile(scratchRoot, intent.DestRel, intent.Bytes, intent.StagedIdentity, intent.SHA256)
+	if err != nil {
+		version = FileVersion{EntryIdentity: intent.StagedIdentity}
+	}
+	rec := buildOriginRecord(intent, version)
+	rec.ExactMappingValid = false
+	rec.Custody = conservativeMutatedCustody(rec.Custody, rec.ExternalUntrusted)
+	for i := range rec.Ranges {
+		rec.Ranges[i].ExactMapping = false
+	}
+	return p.Provenance.Record(hostMetaRoot, rec)
 }
 
 func (p *Publisher) recordOutcome(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error {

@@ -170,6 +170,28 @@ func (p *Publisher) recoverFailedIntent(
 			report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
 		}
 	}
+	// If failure happened after rename and our exact file is still retained at
+	// DestRel (never touching a subsequent unrelated replacement), ensure
+	// durable conservative custody and exact-once quota settlement BEFORE
+	// clearing the failed intent.
+	if intent.PostRename {
+		if matches, _ := verifyFileMatchesIntent(scratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
+			if err := p.recordConservativePostRenameProvenance(hostMetaRoot, scratchRoot, intent); err != nil {
+				report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+				return &intent, nil
+			}
+			if !intent.QuotaSettled && p.Quota != nil {
+				if err := p.Quota.Settle(ctx, intent.SessionID, intent.InvocationID, intent.Bytes); err != nil {
+					report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+					return &intent, nil
+				}
+				intent.QuotaSettled = true
+				if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+					return &intent, err
+				}
+			}
+		}
+	}
 	outcome := ExportOutcome{
 		Destination: intent.DisplayPath,
 		Succeeded:   false,

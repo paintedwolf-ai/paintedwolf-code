@@ -641,12 +641,30 @@ func TestPublisherPostRenameSettlementFailureAcrossRestartConsistent(t *testing.
 	}
 
 	// Simulate restart with healthy quota: Recover must NOT contradict the
-	// delivered failure outcome by turning intentFailed into a success.
-	restartedPub := &Publisher{Quota: NewSessionQuota(4096), Outcomes: outcomes}
+	// delivered failure outcome, MUST charge retained bytes exactly once, MUST
+	// persist conservative custody durably AFTER the failed intent is removed,
+	// and must never double-charge on repeated Recover calls.
+	restartedQuota := NewSessionQuota(4096)
+	restartedPub := &Publisher{Quota: restartedQuota, Outcomes: outcomes}
 	rep, err := restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
 	testutil.FailErr(t, "Recover after post-rename failure", err)
 	if len(rep.CompletedPublications) != 0 {
 		t.Fatalf("recovery contradicted delivered post-rename failure: %+v", rep)
+	}
+	wantBytes := int64(len("external-postfail"))
+	if restartedQuota.Used("sess-postfail") != wantBytes {
+		t.Fatalf("retained post-rename bytes escaped quota accounting: used=%d want %d", restartedQuota.Used("sess-postfail"), wantBytes)
+	}
+	// Confirm failed intent is cleared and second Recover does not double-charge.
+	intentEntries, err := os.ReadDir(filepath.Join(hostMetaRoot, intentsSubdir))
+	testutil.FailErr(t, "readdir intents after post-rename recovery", err)
+	if len(intentEntries) != 0 {
+		t.Fatalf("expected failed intent cleared after settlement, found %d", len(intentEntries))
+	}
+	_, err = restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
+	testutil.FailErr(t, "Second Recover after post-rename failure", err)
+	if restartedQuota.Used("sess-postfail") != wantBytes {
+		t.Fatalf("quota double-charged on second Recover: used=%d want %d", restartedQuota.Used("sess-postfail"), wantBytes)
 	}
 	afterRec, found, lookupErr := outcomes.LookupExportOutcome(ctx, "sess-postfail", "inv-postfail-1")
 	testutil.FailErr(t, "lookup outcome after restart recovery", lookupErr)
@@ -654,11 +672,22 @@ func TestPublisherPostRenameSettlementFailureAcrossRestartConsistent(t *testing.
 		t.Fatalf("outcome contradicted after restart recovery: %+v", afterRec)
 	}
 
-	// Custody must still be preserved for the file present at destination.
+	// AFTER recovery (with failed intent removed!), conservative external custody
+	// must still be durably enforced with exact mapping invalidated.
 	assess, err := restartedPub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-postfail", "postfail.txt", true)
-	testutil.FailErr(t, "Inspect post-rename file custody", err)
-	if !assess.Found || !assess.ExternalUntrusted || !slices.Equal(assess.SourceURLs, []string{"https://example.test/postfail"}) {
-		t.Fatalf("custody lost after post-rename failure: %+v", assess)
+	testutil.FailErr(t, "Inspect post-rename file custody after recovery", err)
+	if !assess.Found || assess.PendingIntent || assess.ExactMappingValid || !assess.ExternalUntrusted || !slices.Equal(assess.SourceURLs, []string{"https://example.test/postfail"}) {
+		t.Fatalf("durable conservative custody lost after recovery: %+v", assess)
+	}
+
+	// Subsequent unrelated replacement at the same path stays untouched by recovery.
+	testutil.FailErr(t, "replace with unrelated file", os.WriteFile(filepath.Join(scratchRoot, "postfail.txt"), []byte("user-replacement"), 0o600))
+	_, err = restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
+	testutil.FailErr(t, "Recover with unrelated replacement", err)
+	got, err := os.ReadFile(filepath.Join(scratchRoot, "postfail.txt"))
+	testutil.FailErr(t, "read unrelated replacement", err)
+	if string(got) != "user-replacement" {
+		t.Fatalf("unrelated replacement altered: %q", string(got))
 	}
 }
 
