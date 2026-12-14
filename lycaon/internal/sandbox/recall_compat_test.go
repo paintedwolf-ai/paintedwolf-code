@@ -398,6 +398,9 @@ func TestShippedProfilesRecallViewMigration(t *testing.T) {
 					t.Fatalf("shipped profile %q still allows retired tool %q", id, name)
 				}
 			}
+			if id != "coordinator" && p.RecallViewAllowed("worker.history") {
+				t.Fatalf("non-coordinator shipped profile %q must not grant worker.history", id)
+			}
 		}
 		coord := byID["coordinator"]
 		for _, view := range []string{"shared.findings", "workflow.review", "worker.history", "source.history", "held.call"} {

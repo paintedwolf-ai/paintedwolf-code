@@ -857,3 +857,51 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 		t.Fatalf("unexpected handler counts: liveCalls=%d (want 1) sourceCalls=%d (want 2)", liveCalls, sourceCalls)
 	}
 }
+
+func TestNativeRecallRecordOnlyRejectsNonRecordSelectors(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "recall_record_only_native.db")
+	dir := t.TempDir()
+	svc := recall.NewService(sqlDB, dir)
+	testutil.FailErr(t, "bind domain views", BindRecallDomainViews(svc, DomainViewBindings{
+		SourceHistory: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return `{"mode":"overview","rows":[]}`, nil
+		},
+	}))
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
+	def, ok := reg.Definition(recall.ToolName)
+	if !ok {
+		t.Fatal("recall tool missing")
+	}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-rec-only"},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
+			RecallViewGrants:     map[string]bool{"source.history": true},
+			RecallRecordOnly:     true,
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"query", map[string]any{"query": "handle:read#1"}},
+		{"history", map[string]any{"history": map[string]any{"through_ord": 1}}},
+		{"window", map[string]any{"query": "handle:read#1", "window": map[string]any{"start_line": 1}}},
+		{"widen", map[string]any{"query": "handle:read#1", "widen": "project"}},
+	} {
+		_, err := def.Handler(t.Context(), tc.args, tctx)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+			t.Fatalf("%s: expected RECALL_SCOPE_NOT_PERMITTED in record-only mode, got %v", tc.name, err)
+		}
+	}
+	if _, err := def.Handler(t.Context(), map[string]any{"record": map[string]any{"view": "source.history"}}, tctx); err != nil {
+		t.Fatalf("record-only positive source.history failed: %v", err)
+	}
+}

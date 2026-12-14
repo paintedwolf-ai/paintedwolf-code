@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -32,6 +33,9 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"auth.go"}},
 	})
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
+	if !workerReader.Bool("profile_has_recall_shared_findings") {
+		t.Fatal("expected worker reader to permit shared.findings recall view")
+	}
 	for _, want := range []string{
 		"record_finding",
 		"shared.findings",
@@ -43,6 +47,52 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 	}
 	if strings.Contains(out, "read_findings") {
 		t.Fatalf("worker assignment still names retired read_findings: %s", out)
+	}
+
+	// Generic recall present with shared.findings view denied must omit shared.findings advice.
+	deniedProfiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	for i := range deniedProfiles {
+		if deniedProfiles[i].ID == "implement" {
+			p := deniedProfiles[i]
+			denies := map[string]bool{}
+			for k, v := range p.RecallViewDenies {
+				denies[k] = v
+			}
+			denies["shared.findings"] = true
+			p.RecallViewDenies = denies
+			deniedProfiles[i] = p
+		}
+	}
+	deniedReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  deniedProfiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: "implement",
+		Offered:   []string{"recall", "record_finding", "command"},
+		Declared:  true,
+	})
+	testutil.FailErr(t, "deniedReader", err)
+	if !deniedReader.Bool("profile_has_recall_query") || deniedReader.Bool("profile_has_recall_shared_findings") {
+		t.Fatalf("expected generic recall without shared.findings: query=%v shared_findings=%v",
+			deniedReader.Bool("profile_has_recall_query"), deniedReader.Bool("profile_has_recall_shared_findings"))
+	}
+	deniedOut, err := RenderWorkerTaskAssignment(context.Background(), testInjectRenderer(t), WorkerTaskAssignmentInput{
+		Reader:      deniedReader,
+		SessionID:   "sess-inject-test",
+		ProjectDir:  t.TempDir(),
+		Charter:     testWorkerCharter("Add auth middleware"),
+		AgentType:   "implementer",
+		WorkerJobID: "job-login-7",
+		Scope:       api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"auth.go"}},
+	})
+	testutil.FailErr(t, "RenderWorkerTaskAssignment denied shared.findings", err)
+	if strings.Contains(deniedOut, "shared.findings") || strings.Contains(deniedOut, "read_findings") {
+		t.Fatalf("worker assignment with shared.findings denied leaked findings reader advice: %s", deniedOut)
+	}
+	if !strings.Contains(deniedOut, "record_finding") {
+		t.Fatalf("worker assignment with shared.findings denied dropped record_finding: %s", deniedOut)
 	}
 	if strings.Contains(out, "pack_board(finding") {
 		t.Fatalf("worker assignment still teaches pack_board findings: %s", out)

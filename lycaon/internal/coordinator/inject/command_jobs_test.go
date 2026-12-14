@@ -207,6 +207,40 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	})
 	testutil.FailErr(t, "withoutHeld reader", err)
 
+	if !withHeld.Bool("profile_has_recall_held_call") || withoutHeld.Bool("profile_has_recall_held_call") {
+		t.Fatalf("unexpected held.call reader reach: withHeld=%v withoutHeld=%v",
+			withHeld.Bool("profile_has_recall_held_call"), withoutHeld.Bool("profile_has_recall_held_call"))
+	}
+	deniedProfiles := make([]sandbox.ToolProfile, len(profiles))
+	copy(deniedProfiles, profiles)
+	for i := range deniedProfiles {
+		if deniedProfiles[i].ID == prompts.CoordinatorProfileID {
+			p := deniedProfiles[i]
+			denies := map[string]bool{}
+			for k, v := range p.RecallViewDenies {
+				denies[k] = v
+			}
+			denies["held.call"] = true
+			p.RecallViewDenies = denies
+			deniedProfiles[i] = p
+		}
+	}
+	heldViewDenied, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  deniedProfiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_investigate",
+		Plan:      plans["implement_investigate"].Promote("recall", "held_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("recall", "held_stop", "wait")).ImmediateNames(),
+	})
+	testutil.FailErr(t, "heldViewDenied reader", err)
+	if !heldViewDenied.Bool("profile_has_recall_query") || heldViewDenied.Bool("profile_has_recall_held_call") {
+		t.Fatalf("expected generic recall without held.call view: query=%v held_call=%v",
+			heldViewDenied.Bool("profile_has_recall_query"), heldViewDenied.Bool("profile_has_recall_held_call"))
+	}
+
 	held := []heldcall.Running{{Handle: "held-1", Tool: "find", Elapsed: 14 * time.Minute}}
 
 	processDoneWait := projectedWaitSchemaForTest(t, []string{"process_done"})
@@ -223,8 +257,13 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 		t.Fatalf("a held-only ledger names command controls: %q", block)
 	}
 
+	deniedBlock := inject.RenderCommandJobsBlock(context.Background(), renderer, heldViewDenied, processDoneWait, "sess-inject-test", nil, held, now, "coordinator")
+	if !strings.Contains(deniedBlock, "handle=held-1") || strings.Contains(deniedBlock, "held.call") || strings.Contains(deniedBlock, "held_result") {
+		t.Fatalf("generic recall with held.call denied must retain handle row without held.call advice: %q", deniedBlock)
+	}
+
 	neg := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutHeld, nil, "sess-inject-test", nil, held, now, "worker")
-	if strings.Contains(neg, "held.call") || strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
+	if !strings.Contains(neg, "handle=held-1") || strings.Contains(neg, "held.call") || strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
 		t.Fatalf("held ledger without held.call/held_stop leaked unoffered controls: %q", neg)
 	}
 }
