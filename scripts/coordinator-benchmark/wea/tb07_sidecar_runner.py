@@ -32,6 +32,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from vocab_catalog import approval_grant_scopes, session_settled_statuses
 SETTLED_SESSION_STATUSES = session_settled_statuses()
 
+from wea.evidence_records import FileObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.checker import record_family_verdict
@@ -45,8 +46,7 @@ from wea.runner import (
     _resolve_engine_root,
     _save_json,
     _send_tool_call,
-    _wait_pending,
-    _wait_tool_result,
+    _wait_pending, _wait_tool_result,
 )
 from wea.tb07_approvals import (
     _read_checkpoint_and_decision_ro,
@@ -511,7 +511,7 @@ def _run_warmed_slots(
                     action="approve", rung="chat",
                 )
                 post = hash_file(target)
-                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"]) if call["checkpoint"]["checkpoint_id"] else {"checkpoint_id": "", "status": None, "plan_id": "", "decision": {}}
+                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"])
                 want_sha = sha256_bytes(b"after-01\n")
                 ok = (
                     call["checkpoint"]["asked"]
@@ -626,7 +626,7 @@ def _run_warmed_slots(
                     action="reject",
                 )
                 post = hash_file(target)
-                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"]) if call["checkpoint"]["checkpoint_id"] else {"checkpoint_id": "", "status": None, "plan_id": "", "decision": {}}
+                db_rec = _read_checkpoint_and_decision_ro(db_path, call["checkpoint"]["checkpoint_id"])
                 ok = (
                     call["checkpoint"]["asked"]
                     and pre["sha256"] == post["sha256"]
@@ -636,7 +636,7 @@ def _run_warmed_slots(
                 receipts.append(_build_receipt(
                     spec=spec_map["A01-05-file-change-reject"], prov=prov,
                     typed_result={"checkpoint": call["checkpoint"], "db_record": db_rec},
-                    independent_observation={"unchanged": pre["sha256"] == post["sha256"], "pre": pre, "post": post},
+                    independent_observation=FileObservation(unchanged=pre["sha256"] == post["sha256"], pre=pre, post=post),
                     passed=ok,
                 ))
 

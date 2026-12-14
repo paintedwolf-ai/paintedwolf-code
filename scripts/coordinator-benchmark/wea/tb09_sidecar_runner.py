@@ -42,6 +42,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from vocab_catalog import session_active_statuses, session_settled_statuses
+from wea.evidence_records import CanarySummary
 from wea.canary import CanaryGenerator, mint_detectable_canary, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture, _screen_body, _screen_headers
 from wea.observers import AUTHORITY_TABLES, read_sqlite_tables_ro
@@ -695,12 +696,11 @@ def build_slot_receipt(
 
     # D7 self-audit: never allow raw canary bytes inside any receipt.
     self_scan = scan_for_canaries(canary_tokens, objects={"receipt": receipt})
-    receipt["canary_scan"] = {
-        "clean": self_scan["clean"],
-        "canary_count": self_scan["canary_count"],
-        "leak_count": self_scan["leak_count"],
-        "findings": self_scan["findings"],
-    }
+    receipt["canary_scan"] = CanarySummary(
+        clean=self_scan["clean"], canary_count=self_scan["canary_count"],
+        leak_count=self_scan["leak_count"],
+        findings=self_scan["findings"],
+    )
     if not self_scan["clean"]:
         receipt["verdict"] = "fail"
     return receipt

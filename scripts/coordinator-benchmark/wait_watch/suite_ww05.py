@@ -31,7 +31,7 @@ from wait_watch.barriers import (  # noqa: E402
     GitRefWriterFixture,
     TimerGuard,
 )
-from wait_watch.checker import DesktopObservers, SCHEMA_VERSION, check_bundle  # noqa: E402
+from wait_watch.checker import SuiteSummary, DesktopObservers, SCHEMA_VERSION, check_bundle  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
@@ -1052,15 +1052,15 @@ def main(argv: list[str] | None = None) -> int:
             "evidence_path": str(out_root / slot_id / "evidence-bundle.json"),
         })
 
-    summary = {
-        "schema_version": SCHEMA_VERSION,
-        "card": "WW05",
-        "candidate_head": _git_head(REPO_ROOT),
-        "host": _host_identity(),
-        "engine": str(args.engine),
-        "all_passed": all_passed,
-        "slots": results,
-    }
+    summary = SuiteSummary(
+        schema_version=SCHEMA_VERSION,
+        card="WW05",
+        candidate_head=_git_head(REPO_ROOT),
+        host=_host_identity(),
+        engine=str(args.engine),
+        all_passed=all_passed,
+        slots=results,
+    )
     _write_json(out_root / "ww05-summary.json", summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0 if all_passed else 1

@@ -36,6 +36,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from vocab_catalog import worker_unsuccessful
+from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
 from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
 from wea.observers import (
@@ -56,8 +57,7 @@ from wea.runner import (
     _resolve_engine_root,
     _save_json,
     _send_tool_call,
-    _wait_pending,
-    _wait_tool_result,
+    _wait_pending, _wait_tool_result,
 )
 from wea.tb06_history import (
     REQUIRED_E04_AUTHOR_KINDS,
@@ -1497,7 +1497,7 @@ def _drive_e06_slot(
             pre_snap = snapshot_rewind_boundary(proj, db_path)
             st_rw, rw_resp = _http_call(
                 active_app, f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": plan_digest}, method="POST",
+                RewindRequest(operation_id=str(uuid.uuid4()), message_id=anchor_id, plan_digest=plan_digest), method="POST",
             )
             post_snap = snapshot_rewind_boundary(proj, db_path)
             typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp, "expected_refusal_code": expected_error})
@@ -1534,7 +1534,7 @@ def _drive_e06_slot(
         st_rw, rw_resp = _http_call(
             active_app,
             f"/v1/sessions/{session_id}/rewind",
-            {"operation_id": op_id, "message_id": anchor_id, "plan_digest": plan_digest},
+            RewindRequest(operation_id=op_id, message_id=anchor_id, plan_digest=plan_digest),
             method="POST",
         )
         post_sha = str(hash_file(proj / "work.txt").get("sha256") or "")
@@ -1549,7 +1549,7 @@ def _drive_e06_slot(
             st_rep, rep_resp = _http_call(
                 active_app,
                 f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": op_id, "message_id": anchor_id, "plan_digest": plan_digest},
+                RewindRequest(operation_id=op_id, message_id=anchor_id, plan_digest=plan_digest),
                 method="POST",
             )
             snap_replay = snapshot_rewind_boundary(proj, db_path)
