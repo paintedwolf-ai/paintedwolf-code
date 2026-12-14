@@ -43,11 +43,9 @@ func (l *turnProjection) keepUnansweredInternal(ctx context.Context, sessionID s
 	return msg, nil
 }
 
-// commitProvisionalAssistantTurn promotes a guarded assistant row to the user transcript.
-func (l *turnProjection) commitProvisionalAssistantTurn(ctx context.Context, sessionID string, msg api.Message) (api.Message, error) {
-	return l.commitProvisionalAssistantTurnWithGuard(ctx, sessionID, msg, nil)
-}
-
+// commitProvisionalAssistantTurnWithGuard promotes a guarded assistant row to
+// the user transcript, optionally enforcing promoGuard inside the SQLite write
+// transaction.
 func (l *turnProjection) commitProvisionalAssistantTurnWithGuard(ctx context.Context, sessionID string, msg api.Message, promoGuard *store.PromotionVersionGuard) (api.Message, error) {
 	if l == nil || (l.Deps.UpdateMessage == nil && (promoGuard == nil || l.Deps.PromoteMessageIfCurrent == nil)) {
 		return api.Message{}, fmt.Errorf("update message not configured")

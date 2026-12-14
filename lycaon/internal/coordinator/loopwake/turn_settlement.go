@@ -80,12 +80,6 @@ type TurnSettlementFacts struct {
 	Workers                     *workeroutcomes.EligibilityInputs
 }
 
-// HostTurnFacts constructs baseline settlement facts for a host-originated turn.
-func HostTurnFacts() TurnSettlementFacts { return TurnSettlementFacts{Origin: TurnOriginHost} }
-
-// UserTurnFacts constructs baseline settlement facts for a user-originated turn.
-func UserTurnFacts() TurnSettlementFacts { return TurnSettlementFacts{Origin: TurnOriginUser} }
-
 func (l *Waits) nowUTC() time.Time {
 	if l != nil && l.Subscriptions != nil {
 		return l.Subscriptions.clock().Now().UTC()

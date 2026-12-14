@@ -308,11 +308,7 @@ func (m *Service) executePromptRun(
 	}
 	if strings.TrimSpace(result.LastAssistantID) == "" {
 		if result.Outcome == promptresult.OutcomeOutputTruncated || result.Outcome == promptresult.OutcomeSpendLimit {
-			execution.Response = &promptresult.Result{
-				Outcome:         result.Outcome,
-				OutputTruncated: result.OutputTruncated,
-				Reach:           result.Reach,
-			}
+			execution.Response = m.recordNoAssistantOutcome(sessionID, result)
 		}
 		return execution, nil
 	}
@@ -321,6 +317,23 @@ func (m *Service) executePromptRun(
 	m.Status.PublishAssistant(ctx, sessionID, result.LastAssistantContent)
 	execution.Response = m.recordPromptOutcome(ctx, sessionID, result)
 	return execution, nil
+}
+
+// recordNoAssistantOutcome carries typed outcome fields for truncated or
+// spend-limit turns that produced no assistant message without publishing
+// prose, turning the turn into a closeout refusal, or recording stale
+// eligible/side-reply completion in settlement.
+func (m *Service) recordNoAssistantOutcome(sessionID string, result *promptloop.PromptRunResult) *promptresult.Result {
+	if result.Eligibility != nil && !result.Eligibility.AllowsOrdinaryCompletion() && !result.Eligibility.IsSideReply() {
+		m.Settlement.NoteEligibility(sessionID, result.Eligibility)
+	}
+	return &promptresult.Result{
+		Outcome:         result.Outcome,
+		OutputTruncated: result.OutputTruncated,
+		CloseoutBlocked: result.CloseoutBlocked,
+		Eligibility:     result.Eligibility,
+		Reach:           result.Reach,
+	}
 }
 
 func (m *Service) recordPromptOutcome(ctx context.Context, sessionID string, result *promptloop.PromptRunResult) *promptresult.Result {
