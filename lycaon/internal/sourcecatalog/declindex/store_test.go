@@ -649,3 +649,118 @@ func (e *testCancelExtractor) ExtractDeclarations(ctx context.Context, path stri
 	}
 	return (&testVersionedExtractor{version: e.version}).ExtractDeclarations(ctx, path, data)
 }
+
+func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
+	storeDir := t.TempDir()
+	mgr := NewManager(Host{
+		DirPath:       func() (string, error) { return storeDir, nil },
+		MaxOpenStores: 2,
+	})
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	ext := &testVersionedExtractor{version: "v1"}
+	roots := make([]string, 4)
+	for i := range roots {
+		r := t.TempDir()
+		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(r, "a.go"), []byte("DECL function F\n"), 0o600))
+		roots[i] = r
+		res, err := mgr.Enumerate(t.Context(), fmt.Sprintf("k-%d", i), Query{
+			ProjectID: "p",
+			RootID:    fmt.Sprintf("r-%d", i),
+			RootPath:  r,
+			Extractor: ext,
+		})
+		testutil.FailErr(t, fmt.Sprintf("enumerate root %d", i), err)
+		if len(res.Rows) != 1 {
+			t.Fatalf("root %d rows = %d, want 1", i, len(res.Rows))
+		}
+	}
+
+	if openCount := mgr.openDBCount.Load(); openCount > 2 {
+		t.Fatalf("open declaration DBs = %d, want <= 2", openCount)
+	}
+	mgr.mu.Lock()
+	regCount := len(mgr.stores)
+	mgr.mu.Unlock()
+	if regCount != 4 {
+		t.Fatalf("registered stores = %d, want 4 (metadata retained across DB eviction)", regCount)
+	}
+
+	// Reopening the evicted oldest root must reuse its persisted on-disk DB without rescanning.
+	res, err := mgr.Enumerate(t.Context(), "k-0", Query{
+		ProjectID: "p",
+		RootID:    "r-0",
+		RootPath:  roots[0],
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "reopen evicted root 0", err)
+	if len(res.Rows) != 1 || res.FilesReused != 1 || res.FilesScanned != 0 {
+		t.Fatalf("reopen evicted root 0: rows=%d reused=%d scanned=%d, want 1/1/0", len(res.Rows), res.FilesReused, res.FilesScanned)
+	}
+
+	// Edit a file in evicted root 1 and invalidate while its DB handle is closed.
+	// Reopening must observe the invalidation and pick up the edited declaration.
+	testutil.FailErr(t, "edit root 1", os.WriteFile(filepath.Join(roots[1], "a.go"), []byte("DECL function G\n"), 0o600))
+	mgr.Invalidate(func(storeRootPath string) ([]string, bool) {
+		if filepath.Clean(storeRootPath) == filepath.Clean(roots[1]) {
+			return []string{"a.go"}, true
+		}
+		return nil, false
+	})
+	res1, err := mgr.Enumerate(t.Context(), "k-1", Query{
+		ProjectID: "p",
+		RootID:    "r-1",
+		RootPath:  roots[1],
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "reopen invalidated evicted root 1", err)
+	if len(res1.Rows) != 1 || res1.Rows[0].Name != "G" || res1.FilesScanned != 1 {
+		t.Fatalf("invalidated evicted root 1: rows=%+v scanned=%d, want [G] scanned=1", res1.Rows, res1.FilesScanned)
+	}
+
+	// ReleaseRoot on an evicted root (roots[2] has its DB closed) must still unlink DB/WAL/SHM.
+	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
+	testutil.FailErr(t, "store 2", err)
+	s2File := s2.File()
+	mgr.ReleaseRoot(t.Context(), roots[2])
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
+		}
+	}
+
+	// Drain must close idle DB handles cleanly without deleting on-disk state.
+	testutil.FailErr(t, "drain", mgr.Drain(t.Context()))
+	if openCount := mgr.openDBCount.Load(); openCount != 0 {
+		t.Fatalf("openDBCount after Drain = %d, want 0", openCount)
+	}
+}
+
+func TestManagerConcurrentForegroundOverflowConvergesOnRelease(t *testing.T) {
+	storeDir := t.TempDir()
+	mgr := NewManager(Host{
+		DirPath:       func() (string, error) { return storeDir, nil },
+		MaxOpenStores: 2,
+	})
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	releases := make([]func(), 4)
+	for i := range 4 {
+		r := t.TempDir()
+		s, err := mgr.StoreFor(fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
+		testutil.FailErr(t, "StoreFor", err)
+		_, _, rel, err := s.acquireDB(t.Context(), "v1")
+		testutil.FailErr(t, "acquireDB", err)
+		releases[i] = rel
+	}
+	if got := mgr.openDBCount.Load(); got != 4 {
+		t.Fatalf("concurrent foreground openDBCount = %d, want 4 while all held", got)
+	}
+	// Releasing all four without any further insertion must converge to <= MaxOpenStores.
+	for _, rel := range releases {
+		rel()
+	}
+	if got := mgr.openDBCount.Load(); got > 2 {
+		t.Fatalf("openDBCount after release convergence = %d, want <= 2", got)
+	}
+}

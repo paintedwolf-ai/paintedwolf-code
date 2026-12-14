@@ -313,8 +313,9 @@ func (c *TreeStores) declManager() *declindex.Manager {
 	}
 	c.declOnce.Do(func() {
 		c.decl = declindex.NewManager(declindex.Host{
-			DirPath:      c.declarationDirPath,
-			IsRootFenced: c.isRootFenced,
+			DirPath:       c.declarationDirPath,
+			IsRootFenced:  c.isRootFenced,
+			MaxOpenStores: defaultRootRecordLimit,
 			AdmitBackground: func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error) {
 				if c.broker == nil {
 					return ctx, func() {}, nil
