@@ -54,61 +54,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	if err := cfg.ValidateToolContracts(); err != nil {
-		return err
-	}
-	// Grant scopes may name native or approval-catalog tools.
-	known := func(tool string) bool {
-		if cfg.HasTool(tool) {
-			return true
-		}
-		_, ok := cfg.Reversibility(tool)
-		return ok
-	}
-	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSpawnsProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSurveyNeutral(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateBoundedInProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateChunkablePayload(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSessionScope(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSocketArg(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
-		return err
-	}
-	// Path mutations include host-produced tools without model schemas.
-	knownOrHostProduced := func(tool string) bool {
-		return known(tool) || cfg.HasHostProducedTool(tool)
-	}
-	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMultiRoot(known); err != nil {
+	if err := validateNativeManifest(cfg); err != nil {
 		return err
 	}
 
@@ -193,6 +139,47 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		}
 	}
 	return nil
+}
+
+// validateNativeManifest checks every declared native tool contract table.
+func validateNativeManifest(cfg nativemanifest.Config) error {
+	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	// Grant scopes may name native or approval-catalog tools.
+	known := func(tool string) bool {
+		if cfg.HasTool(tool) {
+			return true
+		}
+		_, ok := cfg.Reversibility(tool)
+		return ok
+	}
+	for _, check := range []func(func(string) bool) error{
+		cfg.ValidateGrantTargetScopes,
+		cfg.ValidateSpawnsProcess,
+		cfg.ValidateSurveyNeutral,
+		cfg.ValidateBoundedInProcess,
+		cfg.ValidateChunkablePayload,
+		cfg.ValidateDetachAfterBudget,
+		cfg.ValidateSessionScope,
+		cfg.ValidateSocketArg,
+		cfg.ValidateSecretReferenceSurface,
+		cfg.ValidateSecretReferenceArgs,
+		cfg.ValidateGrantIdentityNeutralArgs,
+		cfg.ValidateMultiRoot,
+	} {
+		if err := check(known); err != nil {
+			return err
+		}
+	}
+	// Path mutations include host-produced tools without model schemas.
+	knownOrHostProduced := func(tool string) bool {
+		return known(tool) || cfg.HasHostProducedTool(tool)
+	}
+	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
+		return err
+	}
+	return cfg.ValidateMutatesContent(knownOrHostProduced)
 }
 
 // gofmtSource canonicalizes generated Go before drift checks.
