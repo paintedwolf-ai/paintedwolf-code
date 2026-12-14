@@ -7,7 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -248,13 +248,13 @@ func (f syntheticPathFileInfo) Sys() any         { return f.sys }
 
 func TestCapturePathIdentityPreservesDeviceID(t *testing.T) {
 	var st syscall.Stat_t
-	devField := reflect.ValueOf(&st).Elem().FieldByName("Dev")
-	if !devField.IsValid() {
-		return
-	}
-	if devField.CanInt() {
+	switch dev := any(&st.Dev).(type) {
+	case *int32:
+		if runtime.GOOS != "darwin" {
+			t.Fatalf("expected *int32 Stat_t.Dev only on darwin, got %s", runtime.GOOS)
+		}
 		cases := []struct {
-			in   int64
+			in   int32
 			want uint64
 		}{
 			{0, 0},
@@ -265,21 +265,24 @@ func TestCapturePathIdentityPreservesDeviceID(t *testing.T) {
 			{math.MinInt32, 0xffffffff80000000},
 		}
 		for _, tc := range cases {
-			devField.SetInt(tc.in)
+			*dev = tc.in
 			id, ok := capturePathIdentity(syntheticPathFileInfo{sys: &st})
 			if !ok || id.Dev != tc.want {
 				t.Fatalf("capturePathIdentity(Dev=%d) = (%#x, %v), want (%#x, true)", tc.in, id.Dev, ok, tc.want)
 			}
 		}
-		return
-	}
-	if devField.CanUint() {
+	case *uint64:
+		if runtime.GOOS != "linux" {
+			t.Fatalf("expected *uint64 Stat_t.Dev only on linux, got %s", runtime.GOOS)
+		}
 		for _, want := range []uint64{0, 1, 0x01000004, math.MaxUint64} {
-			devField.SetUint(want)
+			*dev = want
 			id, ok := capturePathIdentity(syntheticPathFileInfo{sys: &st})
 			if !ok || id.Dev != want {
 				t.Fatalf("capturePathIdentity(Dev=%#x) = (%#x, %v), want (%#x, true)", want, id.Dev, ok, want)
 			}
 		}
+	default:
+		t.Fatalf("unexpected syscall.Stat_t.Dev type %T on %s", dev, runtime.GOOS)
 	}
 }
