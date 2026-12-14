@@ -7,13 +7,13 @@ import json
 import os
 from pathlib import Path
 
+from ..installed_evidence import ReleaseSnapshot, object_fields
 from ..campaign.environment import CompletedQuery, package_inventory, package_inventory_arguments
 from ..campaign.runtime import bind
-from ..installed_evidence import ReleaseSnapshot, object_fields
 from .native_workflows import PACKAGE, native_lock, prepare_install, query
 from .native_package.native import command, current_package, operations
 from .native_package.payload import inspect
-from .records import CaseUnavailable, retain
+from .records import CaseUnavailable, Journal, retain
 
 PROCESS_OBSERVER = r'''
 import json,sys,os
@@ -215,9 +215,10 @@ def verify(root: Path, execution: dict, artifact: dict) -> dict:
     if not isinstance(journal, dict):
         raise ValueError('bootstrap removal omitted its actual operation journal')
     observations = journal.get('observations', {})
-    expected = {'format_version': 1, 'source_commit': execution['source_commit'], 'artifact': artifact,
-        'capability': 'installation', 'case': 'bootstrap-removal', 'status': 'passed', 'observations': observations}
-    if (journal != expected or observations.get('recovery_required') is not False
+    expected = Journal(format_version=1, source_commit=execution['source_commit'], artifact=artifact,
+                       capability='installation', case='bootstrap-removal', status='passed', observations=observations)
+    if (journal != expected or type(journal['format_version']) is not int or not isinstance(observations, dict)
+            or observations.get('recovery_required') is not False
             or any(observations.get(name) is not True for name in
                    ('profile_absent', 'webview_profile_absent', 'selected_processes_absent'))
             or observations.get('remaining_payload_paths') != []):

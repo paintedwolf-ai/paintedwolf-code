@@ -16,8 +16,9 @@ import struct
 import threading
 import time
 
-from .protocol import event_sha256, steps
 from . import protocol
+
+from .protocol import event_sha256, steps
 
 LIMIT = 16384
 

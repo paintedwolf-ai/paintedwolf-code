@@ -15,7 +15,7 @@ from ..campaign.runtime import bind
 from .native_package.native import command, current_package, operations, owner_commands
 from .native_package.payload import MetadataMismatch, inspect
 from .products import require_owned_guest
-from .records import CaseUnavailable, retain
+from .records import CaseUnavailable, Installation, retain
 
 PACKAGE = "painted-wolf-code"
 
@@ -191,5 +191,5 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
                     observations["snapshot_cleanup_error"] = str(error)
                     observations["recovery_required"], status = True, "failed"
     result = retain(binding, "installation", "preinstallation-transaction", output, status, observations, streams)
-    return {"format_version": 1, "status": status, "source_commit": source, "artifact_id": artifact_id,
-            "evidence": result["evidence"], "observations": observations}
+    return Installation(format_version=1, status=status, source_commit=source, artifact_id=artifact_id,
+                        evidence=result["evidence"], observations=observations)
