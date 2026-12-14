@@ -31,7 +31,7 @@ func TestConventionsComeFromThePlatformDeclaration(t *testing.T) {
 // Mode checks apply permission bits exactly where the platform declares them.
 func TestModeChecksFollowPermissionBits(t *testing.T) {
 	for platform, c := range conventions {
-		if c.Shell.Default == "" || c.Shell.CommandFlag == "" || c.Shell.Variable == "" || c.ArgumentBatchBytes <= 0 {
+		if c.Shell.Default == "" || c.Shell.CommandFlag == "" || c.Shell.Variable == "" || c.ArgumentBatchBytes <= 0 || c.PythonVenvBinDir == "" {
 			t.Errorf("%s declares an incomplete convention: %+v", platform, c)
 		}
 		if got := c.ExecutableName("tool"); got != "tool"+c.ExecutableSuffix {
@@ -65,5 +65,22 @@ func TestPlatformNamesComeFromTheTargetDeclaration(t *testing.T) {
 	}
 	if got := len(Platforms()); got != len(targetPlatforms) {
 		t.Fatalf("Platforms lists %d, want %d", got, len(targetPlatforms))
+	}
+}
+
+func TestPythonVenvBinDirByTargetPlatform(t *testing.T) {
+	cases := []struct {
+		goos string
+		want string
+	}{
+		{"darwin", "bin"},
+		{"linux", "bin"},
+		{"windows", "Scripts"},
+		{"plan9", "bin"},
+	}
+	for _, tc := range cases {
+		if got := TargetConventions(tc.goos).PythonVenvBinDir; got != tc.want {
+			t.Errorf("TargetConventions(%q).PythonVenvBinDir = %q, want %q", tc.goos, got, tc.want)
+		}
 	}
 }

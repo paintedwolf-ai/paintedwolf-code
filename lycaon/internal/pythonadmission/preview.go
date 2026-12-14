@@ -34,6 +34,9 @@ var (
 	ErrPreviewModuleShadowed = errors.New("workspace module shadows stdlib http.server")
 	// ErrPreviewDenied is returned when listener admission refuses the preview bind.
 	ErrPreviewDenied = errors.New("preview listener admission refused")
+	// ErrPreviewJobNotFound is returned when a preview handle is unknown or not
+	// owned by the requesting session.
+	ErrPreviewJobNotFound = errors.New("preview job not found")
 )
 
 const defaultPreviewMaxResponseBytes int64 = 16 * 1024 * 1024
@@ -193,6 +196,7 @@ type PreviewConfig struct {
 	OperationID      string
 	CallID           string
 	JobID            string
+	SessionID        string
 	CWD              string
 	Args             []string
 	Workspace        pythonruntime.WorkspaceAdapter
@@ -209,6 +213,7 @@ type PreviewConfig struct {
 // workspace reads only.
 type PreviewListener struct {
 	jobID       string
+	sessionID   string
 	execID      string
 	callID      string
 	directory   string
@@ -324,6 +329,7 @@ func StartPreviewListener(ctx context.Context, cfg PreviewConfig) (*PreviewListe
 	now := clk.Now().UTC()
 	pl := &PreviewListener{
 		jobID:       jobID,
+		sessionID:   cfg.SessionID,
 		execID:      cfg.ExecutionID,
 		callID:      cfg.CallID,
 		directory:   dirPath,
@@ -386,6 +392,7 @@ func (p *PreviewListener) Record() PreviewListenerRecord {
 	defer p.mu.Unlock()
 	return PreviewListenerRecord{
 		JobID:       p.jobID,
+		SessionID:   p.sessionID,
 		ExecutionID: p.execID,
 		CallID:      p.callID,
 		Address:     p.Address(),

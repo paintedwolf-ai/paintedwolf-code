@@ -27,7 +27,8 @@ func ToolOffered(ctx context.Context, name string) bool {
 func TurnReach(tc ToolContext) toolreach.Request {
 	return toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
 		WithProgramTable(tc.Turn.TurnPrograms).
-		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
+		WithSchemas(tc.Turn.TurnOfferedToolSchemas).
+		WithBundledPythonAvailable(tc.Turn.Reader.CommandPythonOffer().BundledAvailable)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.

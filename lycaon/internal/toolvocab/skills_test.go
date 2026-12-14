@@ -616,3 +616,116 @@ func TestSkillToolsOfferedCommandSpansWhenCommandDeferred(t *testing.T) {
 		t.Fatal("skill with request_tools in a different block than its command span was admitted when command is deferred")
 	}
 }
+
+func TestSkillToolsOfferedForReaderBundledPythonAdmission(t *testing.T) {
+	stockSchemas, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "toolschema.LoadBundled", err)
+	stockCmdMeta, ok := stockSchemas.ToolMeta("command")
+	if !ok {
+		t.Fatal("stock command schema missing")
+	}
+	noSelectorSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"command": map[string]any{"type": "string"},
+		},
+		"required": []any{"command"},
+	}
+
+	pdfSkill := skills.Skill{
+		Name:        "write-pdf-reports",
+		Description: "Write and verify PDF reports offline.",
+		Metadata: map[string]string{
+			"paintedwolf.any_of_tools":            "command",
+			"paintedwolf.requires_bundled_python": "true",
+		},
+		Body: `Use command(command="python3 -m portablepython.help 'pdf'", python_runtime="bundled").`,
+	}
+
+	for _, role := range []string{prompts.CoordinatorProfileID, "implement"} {
+		t.Run(role, func(t *testing.T) {
+			profiles := []sandbox.ToolProfile{{
+				ID:             role,
+				Tools:          map[string]bool{"command": true},
+				CommandEffects: toolcontract.AllCommandEffects(),
+			}}
+			makeReader := func(runtime bool, projected map[string]map[string]any, useStockSchemas bool) prompts.Reader {
+				host := prompts.HostFacts{
+					Profiles:       profiles,
+					RootCount:      1,
+					HasGit:         true,
+					PythonServices: toolcontract.PythonServices{Runtime: runtime},
+				}
+				if useStockSchemas {
+					host.Schemas = stockSchemas
+				}
+				r, err := prompts.NewReader(host, prompts.TurnProjection{
+					ProfileID:        role,
+					Offered:          []string{"command"},
+					ProjectedSchemas: projected,
+					Declared:         true,
+				})
+				testutil.FailErr(t, "NewReader("+role+")", err)
+				return r
+			}
+
+			stockPositive := makeReader(true, map[string]map[string]any{"command": stockCmdMeta.ArgsSchema}, true)
+			missingSelector := makeReader(true, map[string]map[string]any{"command": noSelectorSchema}, false)
+			missingProjection := makeReader(true, map[string]map[string]any{}, false)
+			unavailableRuntime := makeReader(false, map[string]map[string]any{"command": stockCmdMeta.ArgsSchema}, true)
+
+			if !toolvocab.SkillToolsOfferedForReader(pdfSkill, stockPositive) {
+				t.Fatalf("%s: stock positive with bundled selector must admit skill", role)
+			}
+			if toolvocab.SkillToolsOfferedForReader(pdfSkill, missingSelector) {
+				t.Fatalf("%s: missing python_runtime selector must not admit skill", role)
+			}
+			if toolvocab.SkillToolsOfferedForReader(pdfSkill, missingProjection) {
+				t.Fatalf("%s: nil projected command schema must not admit skill", role)
+			}
+			if toolvocab.SkillToolsOfferedForReader(pdfSkill, unavailableRuntime) {
+				t.Fatalf("%s: unavailable runtime must not admit skill", role)
+			}
+
+			// Cache separation in both orders: narrow -> wide and wide -> narrow.
+			if toolvocab.SkillToolsOfferedForReader(pdfSkill, missingSelector) {
+				t.Fatalf("%s: narrow after wide leaked cached true", role)
+			}
+			if !toolvocab.SkillToolsOfferedForReader(pdfSkill, stockPositive) {
+				t.Fatalf("%s: wide after narrow leaked cached false", role)
+			}
+
+			// Same reader with varied metadata must not borrow cached decisions.
+			plainSkill := skills.Skill{
+				Name:        pdfSkill.Name,
+				Description: pdfSkill.Description,
+				Metadata:    map[string]string{"paintedwolf.any_of_tools": "command"},
+				Body:        `Use command to inspect files.`,
+			}
+			bundledSameBody := skills.Skill{
+				Name:        pdfSkill.Name,
+				Description: pdfSkill.Description,
+				Metadata: map[string]string{
+					"paintedwolf.any_of_tools":            "command",
+					"paintedwolf.requires_bundled_python": "true",
+				},
+				Body: plainSkill.Body,
+			}
+			if !toolvocab.SkillToolsOfferedForReader(plainSkill, missingSelector) {
+				t.Fatalf("%s: plain skill without bundled requirement should be admitted", role)
+			}
+			if toolvocab.SkillToolsOfferedForReader(bundledSameBody, missingSelector) {
+				t.Fatalf("%s: bundled-python skill borrowed cached admission from plain skill on same reader", role)
+			}
+			otherToolSkill := skills.Skill{
+				Name:        pdfSkill.Name,
+				Description: pdfSkill.Description,
+				Metadata:    map[string]string{"paintedwolf.any_of_tools": "read"},
+				Body:        plainSkill.Body,
+			}
+			if toolvocab.SkillToolsOfferedForReader(otherToolSkill, missingSelector) {
+				t.Fatalf("%s: skill with paintedwolf.any_of_tools=read borrowed cached admission from command skill", role)
+			}
+		})
+	}
+}

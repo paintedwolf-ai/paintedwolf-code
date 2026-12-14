@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -19,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -87,7 +90,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			f.Runtime.PortablePython = runner
 			const read = "with open('input.txt') as source: assert source.read() == 'fixture'"
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
-			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
+			_, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
 			testutil.FailErr(t, "invoke direct Python", err)
 			if direct == nil || direct.Code != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
 				t.Fatalf("direct Python misclassified %s stop: %v", probe.name, direct)
@@ -114,21 +117,30 @@ type br09PythonSurfaceCase struct {
 
 func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *testing.T) {
 	ctx := t.Context()
+	requireNative := os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1"
 	var svc *portablepython.Service
-	if imageDir, err := portablepython.DiscoverImageDir(); err == nil {
+	imageDir, discoverErr := portablepython.DiscoverImageDir()
+	if discoverErr != nil {
+		if requireNative {
+			t.Fatalf("PW_REQUIRE_NATIVE_QUAL=1 requires staged Portable Python image: %v", discoverErr)
+		}
+	} else {
 		cfg := portablepython.ServiceConfig{
 			ImageDir:    imageDir,
 			ScratchRoot: t.TempDir(),
 		}
-		if strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)) == "" {
+		if requireNative {
+			cfg.Backend = pythonruntime.BackendNativeAOT
+		} else if strings.TrimSpace(os.Getenv(pythonruntime.EnvEngineDir)) == "" && strings.TrimSpace(os.Getenv("LYCAON_ENGINE_ROOT")) == "" {
 			cfg.Backend = pythonruntime.BackendWazeroCompiler
 		}
+		var err error
 		svc, err = portablepython.NewService(ctx, cfg)
-		if err == nil {
-			t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
-		} else if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" {
-			testutil.FailErr(t, "open portable Python service", err)
+		testutil.FailErr(t, "open portable Python service", err)
+		if requireNative && svc.RuntimeInfo().Backend != pythonruntime.BackendNativeAOT {
+			t.Fatalf("PW_REQUIRE_NATIVE_QUAL=1 backend = %q, want %q", svc.RuntimeInfo().Backend, pythonruntime.BackendNativeAOT)
 		}
+		t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(ctx)) })
 	}
 
 	rt, err := NewRuntime(RuntimeConfig{
@@ -137,6 +149,18 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 		PortablePython: svc,
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
+	fixture := programtest.New(t, programtest.Options{})
+	original := fixture.Runtime
+	testutil.FailErr(t, "compose program services", rt.Commands.SetProgramServices(ProgramServices{
+		Recorder:       fixture.Recorder,
+		Blobs:          original.Blobs,
+		Projector:      original.Projector,
+		Progress:       original.Progress,
+		Sessions:       original.Sessions,
+		Provenance:     original.Provenance,
+		SourceObserver: original.SourceObserver,
+	}))
+	rt.Commands.SetBackgroundRegistry(fixture.Background)
 
 	surfCatalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
@@ -157,7 +181,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 
 	for _, sc := range surfaces {
 		t.Run(sc.id, func(t *testing.T) {
-			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, svc != nil, sc, &receipt)
+			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, fixture.Session, fixture.Recorder, svc != nil, sc, &receipt)
 		})
 	}
 
@@ -171,6 +195,8 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	t *testing.T,
 	rt *Runtime,
 	surfCatalog surfacecatalog.Catalog,
+	sessionID string,
+	recorder *invocation.SQLRecorder,
 	livePython bool,
 	sc br09PythonSurfaceCase,
 	receipt *strings.Builder,
@@ -180,8 +206,8 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	spec, err := surfCatalog.Surface(sc.id)
 	testutil.FailErr(t, "load surface "+sc.id, err)
 	floor := spec.FloorTools()
-	if !slices.Contains(floor, "command") || !slices.Contains(floor, "python") {
-		t.Fatalf("%s floor = %v, want both command and python", sc.id, floor)
+	if !slices.Contains(floor, "command") || slices.Contains(floor, "python") {
+		t.Fatalf("%s floor = %v, want command without retired standalone python", sc.id, floor)
 	}
 
 	ps, err := rt.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
@@ -210,7 +236,8 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-br09-py-" + sc.id,
+			ProjectID:  testdbseed.DefaultProjectID,
+			SessionID:  sessionID,
 			Agent:      toolcontract.CoordinatorProfileID,
 			ToolCallID: "call-br09-py-" + sc.id,
 		},
@@ -232,9 +259,13 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			ReadOnly: false,
 			AskMode:  false,
 		},
+		Host: tools.InvocationHost{
+			SessionOutputDir:  t.TempDir(),
+			SessionScratchDir: t.TempDir(),
+		},
 	}
 
-	req := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
+	req := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "command", false)
 	if !req.ReadOnly {
 		t.Fatalf("%s buildPortablePythonRequest ReadOnly = false, want true", sc.id)
 	}
@@ -298,62 +329,96 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 		sc.workersInFlight, sc.resultsPending, sc.directReturns)
 
 	if livePython {
-		assertBR09LivePythonOnCoordinatingSurface(t, rt, sc.id, wsDir, baseTC, receipt)
+		assertBR09LivePythonOnCoordinatingSurface(t, rt, recorder, sc, wsDir, baseTC, receipt)
 	}
+}
+
+func assertBR09TypedCommandRefusal(t *testing.T, label string, sc br09PythonSurfaceCase, raw string, err error) string {
+	t.Helper()
+	var reject *toolrejection.ToolReject
+	if errors.As(err, &reject) {
+		if reject.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			t.Fatalf("%s %s reject.Code = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", sc.id, label, reject.Code)
+		}
+		if reject.Data["turn_surface"] != sc.id ||
+			reject.Data["workers_in_flight"] != sc.workersInFlight ||
+			reject.Data["results_pending"] != sc.resultsPending ||
+			reject.Data["direct_work_returns"] != sc.directReturns {
+			t.Fatalf("%s %s reject.Data = %+v, want surface=%q workers=%d results=%d direct=%v",
+				sc.id, label, reject.Data, sc.id, sc.workersInFlight, sc.resultsPending, sc.directReturns)
+		}
+		return reject.Code
+	}
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var outcome command.ProgramOutcome
+		if decodeErr := json.Unmarshal([]byte(raw), &outcome); decodeErr == nil && outcome.StopCode == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			return outcome.StopCode
+		}
+	}
+	t.Fatalf("%s %s expected typed COORDINATOR_ORCHESTRATE_WRITE_DENIED refusal, got raw=%q err=%T (%v)", sc.id, label, raw, err, err)
+	return ""
 }
 
 func assertBR09LivePythonOnCoordinatingSurface(
 	t *testing.T,
 	rt *Runtime,
-	surfaceID, wsDir string,
+	recorder *invocation.SQLRecorder,
+	sc br09PythonSurfaceCase,
+	wsDir string,
 	baseTC tools.ToolContext,
 	receipt *strings.Builder,
 ) {
 	t.Helper()
 	ctx := t.Context()
+	surfaceID := sc.id
+	contract, _ := toolcontract.Lookup("command")
+	invokeCommand := func(suffix string, args map[string]any) (string, error) {
+		t.Helper()
+		tc := baseTC
+		tc.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-" + suffix
+		tc.Effects.Out = &tools.ToolInvocationOut{}
+		parent, err := recorder.Begin(ctx, invocation.Start{
+			ProjectID:  tc.Identity.ProjectID,
+			SessionID:  tc.Identity.SessionID,
+			ToolCallID: tc.Identity.ToolCallID,
+			ToolName:   "command",
+			Args:       args,
+			Contract:   contract,
+		})
+		testutil.FailErr(t, surfaceID+" begin receipt "+suffix, err)
+		tc.Invocation.ID = parent.ID
+		return rt.Executor.Invoke(ctx, "command", args, tc)
+	}
 
-	// 1. Read-only python admitted through full Executor.Invoke boundary.
-	readTC := baseTC
-	readTC.Effects.Out = &tools.ToolInvocationOut{}
-	rawRead, err := rt.Executor.Invoke(ctx, "python", map[string]any{
-		"code": `with open("input.txt") as f: print(f.read().strip())`,
-	}, readTC)
+	// 1. Read-only bundled python stage admitted through full Executor.Invoke boundary.
+	rawRead, err := invokeCommand("read", map[string]any{
+		"command":        `python3 -c 'with open("input.txt") as f: print(f.read().strip())'`,
+		"python_runtime": "bundled",
+	})
 	testutil.FailErr(t, surfaceID+" read-only python", err)
-	var readResp portablepython.ToolResponse
+	var readResp command.ProgramOutcome
 	testutil.FailErr(t, surfaceID+" decode read-only response", json.Unmarshal([]byte(rawRead), &readResp))
-	if !readResp.CleanCompletion || !strings.Contains(readResp.Stdout, "fixture-read-only") {
+	if readResp.Status != 0 || !strings.Contains(readResp.Stdout, "fixture-read-only") {
 		t.Fatalf("%s read-only python unexpected response: %+v", surfaceID, readResp)
 	}
 	fmt.Fprintf(receipt, "### Read-only python (admitted)\n\n```\n%s\n```\n\n", strings.TrimSpace(readResp.Stdout))
 
-	// 2. Mutating python refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
-	mutTC := baseTC
-	mutTC.Effects.Out = &tools.ToolInvocationOut{}
-	_, mutErr := rt.Executor.Invoke(ctx, "python", map[string]any{
-		"code": `open("blocked.txt", "w").write("should-not-write")`,
-	}, mutTC)
-	if mutErr == nil {
-		t.Fatalf("%s mutating python must be refused", surfaceID)
-	}
+	// 2. Mutating bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
+	mutRaw, mutErr := invokeCommand("mut", map[string]any{
+		"command":        `python3 -c 'open("blocked.txt", "w").write("should-not-write")'`,
+		"python_runtime": "bundled",
+	})
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("%s blocked.txt must not exist after refusal, statErr=%v", surfaceID, statErr)
 	}
-	if !strings.Contains(mutErr.Error(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
-		t.Fatalf("%s mutating python error = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surfaceID, mutErr.Error())
-	}
-	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(mutErr.Error()))
+	mutCode := assertBR09TypedCommandRefusal(t, "mutating python", sc, mutRaw, mutErr)
+	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\ncode=%s blocked.txt=absent\n```\n\n", mutCode)
 
-	// 3. Network-egress python refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
-	egressTC := baseTC
-	egressTC.Effects.Out = &tools.ToolInvocationOut{}
-	_, egressErr := rt.Executor.Invoke(ctx, "python", map[string]any{
-		"code": `import requests; requests.get("https://example.invalid/")`,
-	}, egressTC)
-	if egressErr == nil {
-		t.Fatalf("%s egress python must be refused", surfaceID)
-	}
-	if !strings.Contains(egressErr.Error(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
-		t.Fatalf("%s egress python error = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surfaceID, egressErr.Error())
-	}
-	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(egressErr.Error()))
+	// 3. Network-egress bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
+	egressRaw, egressErr := invokeCommand("egress", map[string]any{
+		"command":        `python3 -c 'import requests; requests.get("https://example.invalid/")'`,
+		"python_runtime": "bundled",
+	})
+	egressCode := assertBR09TypedCommandRefusal(t, "egress python", sc, egressRaw, egressErr)
+	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\ncode=%s\n```\n\n", egressCode)
 }

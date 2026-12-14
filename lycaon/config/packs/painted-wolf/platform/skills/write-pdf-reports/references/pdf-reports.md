@@ -1,6 +1,6 @@
 # Offline PDF report recipes
 
-Use targeted Python help (`python(module="portablepython.help", args=["<query>"])`) rather than hand-typing boilerplate: query `"make a PDF report"` for runnable `fpdf2` authoring code, `"inspect PDF links"` or `"verify PDF report"` for read-only `pypdf` verification, and `"merge PDF"` for merging PDFs.
+Use targeted Python help (`command(command="python3 -m portablepython.help '<query>'", python_runtime="bundled")`) rather than hand-typing boilerplate: query `"make a PDF report"` for runnable `fpdf2` authoring code, `"inspect PDF links"` or `"verify PDF report"` for read-only `pypdf` verification, and `"merge PDF"` for merging PDFs. For multiline authoring scripts, pass source with a quoted heredoc (`python3 - <<'EOF'`).
 
 ## 1. Briefing recipe
 

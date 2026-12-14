@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 var _ commandprogram.NestedCommand = (*ProgramDispatcher)(nil)
@@ -613,4 +615,63 @@ func firstIntFact(data map[string]any, fallback int, keys ...string) int {
 		}
 	}
 	return fallback
+}
+
+type preLaunchCheckKey struct{}
+
+// WithPreLaunchCheck attaches a revalidation hook to ctx that runs after
+// approval resumes and before any stage owner launches.
+func WithPreLaunchCheck(ctx context.Context, check func() error) context.Context {
+	if check == nil {
+		return ctx
+	}
+	prev, _ := ctx.Value(preLaunchCheckKey{}).(func() error)
+	if prev == nil {
+		return context.WithValue(ctx, preLaunchCheckKey{}, check)
+	}
+	return context.WithValue(ctx, preLaunchCheckKey{}, func() error {
+		if err := prev(); err != nil {
+			return err
+		}
+		return check()
+	})
+}
+
+func runPreLaunchChecks(ctx context.Context, stageCheck func() error) error {
+	if ctxCheck, _ := ctx.Value(preLaunchCheckKey{}).(func() error); ctxCheck != nil {
+		if err := ctxCheck(); err != nil {
+			return err
+		}
+	}
+	if stageCheck != nil {
+		return stageCheck()
+	}
+	return nil
+}
+
+func rebindReviewedFrame(ctx context.Context, paths *projectpaths.ProgramPaths, admitted tools.ToolContext) (*projectpaths.ProgramPaths, error) {
+	if err := runPreLaunchChecks(ctx, nil); err != nil {
+		return nil, err
+	}
+	return paths.Rebind(ctx, admitted)
+}
+
+func prepareProgramCatalogAndMemory() (toolcontract.LanguageCatalog, map[string]toolcontract.CommandSpecification, *toolcontract.ProgramMemory, error) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	commands, err := compiledCommandIndex()
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return toolcontract.LanguageCatalog{}, nil, nil, err
+	}
+	return catalog, commands, memory, nil
 }

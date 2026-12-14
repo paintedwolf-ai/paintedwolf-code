@@ -263,6 +263,39 @@ func (m ImageManifest) PublicDistributions() []DistributionRecord {
 	return out
 }
 
+// PublicImportNames returns the sorted, deduplicated public Python import names
+// from the validated manifest. Dotted names are preserved and private names
+// (any segment starting with "_") are omitted. Always returns a non-nil slice
+// so a present manifest with zero public imports is distinct from unavailable.
+func (m ImageManifest) PublicImportNames() []string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0)
+	for _, d := range m.PublicDistributions() {
+		for _, raw := range d.Imports {
+			name := strings.TrimSpace(raw)
+			if name == "" || isPrivatePythonImport(name) {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func isPrivatePythonImport(name string) bool {
+	for _, seg := range strings.Split(name, ".") {
+		if seg == "" || strings.HasPrefix(seg, "_") {
+			return true
+		}
+	}
+	return false
+}
+
 // AdvertisedConsoleScripts returns every exposed console script in manifest order.
 func (m ImageManifest) AdvertisedConsoleScripts() []string {
 	var out []string

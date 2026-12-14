@@ -269,7 +269,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 			return delivery, fmt.Errorf("evaluator feedback ledger returned no snapshot")
 		}
 		releases = append(releases, retained.Close)
-		facts, factsErr := evaluatorOutcomeFacts(frame.lifetime.facts.parent, tc, retained.Projection)
+		facts, factsErr := evaluatorOutcomeFacts(frame.lifetime.facts.parent, frame.lifetime.model.ToolName, tc, retained.Projection)
 		if factsErr != nil {
 			return delivery, factsErr
 		}

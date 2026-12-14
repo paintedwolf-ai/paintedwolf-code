@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -85,6 +86,9 @@ type ProgramRuntime struct {
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
+	// PythonLaunchLookup optionally overrides executable resolution for bare
+	// python/python3 PATH routing (defaults to lycexec.LaunchLookup).
+	PythonLaunchLookup func(string, lycexec.ExecOpts) (string, error)
 
 	mu        sync.Mutex
 	outputs   map[string]*invocation.ProgramOutputRetention
@@ -126,7 +130,7 @@ type programRun struct {
 	publishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 
 	externalHidden bool
-	pythonRunner   PythonRunner
+	pythonState    pythonRoutingState
 	// retainOutput keeps one child stream in the program output store.
 	retainOutput  func(ctx context.Context, executionID, stream string, data []byte, complete bool) error
 	executor      *toolexecution.Executor
@@ -176,7 +180,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
 	}
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	catalog, commands, memory, err := prepareProgramCatalogAndMemory()
 	if err != nil {
 		return "", err
 	}
@@ -189,18 +193,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 			call.end()
 		}
 	}()
-	commands, err := compiledCommandIndex()
-	if err != nil {
-		return "", err
-	}
-	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		return "", err
-	}
-	memory, err := toolcontract.NewProgramMemory(limits)
-	if err != nil {
-		return "", err
-	}
 	parsed, snapshot, err := parseProgram(ctx, memory, tool, source)
 	if err != nil {
 		return "", err
@@ -226,7 +218,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run, err := initProgramRun(tool, catalog, commands, args, requestedWriteRoots, tc, memory, source, r.clock(), r.PortablePython, r.PythonLaunchLookup)
+	if err != nil {
+		return "", err
+	}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
@@ -264,7 +259,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
 	run.sessions, run.custody = r.Sessions, r.Provenance
 	run.externalHidden = r.ExternalHidden
-	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
 	if err := r.bindProgramCapture(ctx, run); err != nil {
 		return "", err
@@ -320,6 +314,45 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
 		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
+}
+
+func initProgramRun(
+	tool string,
+	catalog toolcontract.LanguageCatalog,
+	commands map[string]toolcontract.CommandSpecification,
+	args map[string]any,
+	requestedWriteRoots []string,
+	tc tools.ToolContext,
+	memory *toolcontract.ProgramMemory,
+	source string,
+	clock commandprogram.Clock,
+	pyRunner PythonRunner,
+	pyLookup func(string, lycexec.ExecOpts) (string, error),
+) (*programRun, error) {
+	pythonRuntime, err := extractPythonRuntimeArg(args)
+	if err != nil {
+		return nil, err
+	}
+	return &programRun{
+		tool: tool, catalog: catalog, commands: commands,
+		envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots,
+		tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID,
+		window:      newProgramWindow(tc, CanonicalCommandKey(tc, args), clock),
+		pythonState: newPythonRoutingState(pyRunner, pyLookup, pythonRuntime, tc),
+	}, nil
+}
+
+func composeProgramNatives(run *programRun, jobs *SessionJobs, listeners listenerInspection) map[string]NativeOperation {
+	return map[string]NativeOperation{
+		"kill":        killOperation(jobs, run.commands["kill"]),
+		"lsof":        listeners.operation(run.commands["lsof"]),
+		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
+		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
+		"sleep":       sleepOperation(run.commands["sleep"]),
+		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonState.runner, run),
+		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonState.runner, run),
+		"python3":     NewPythonNativeOperation(run.commands["python3"], run.pythonState.runner, run),
+	}
 }
 
 func buildProgramEvaluationPorts(
@@ -521,16 +554,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	builtins := jobBuiltins(jobs, run.commands)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
-	natives := map[string]NativeOperation{
-		"kill":        killOperation(jobs, run.commands["kill"]),
-		"lsof":        listeners.operation(run.commands["lsof"]),
-		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
-		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
-		"sleep":       sleepOperation(run.commands["sleep"]),
-		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
-		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner, run),
-	}
+	natives := composeProgramNatives(run, jobs, listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview})
 	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
 	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)

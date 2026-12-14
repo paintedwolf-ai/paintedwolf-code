@@ -197,7 +197,7 @@ func buildReaderFacts(
 	offered, requestable []string,
 	commandOnFloor bool,
 	effects toolcontract.CommandEffects,
-) (map[string]any, map[string]map[string]any, error) {
+) (ReaderFacts, map[string]any, map[string]map[string]any, error) {
 	loadNativeToolFamilies()
 	profileID, surfaceID := turn.ProfileID, turn.SurfaceID
 	isCoordinator := surfaceID != "" || profileID == CoordinatorProfileID
@@ -208,9 +208,6 @@ func buildReaderFacts(
 
 	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
 	runnerMutates := commandEffectFlags(true, effects).mutation
-	if offeredSet["python"] && runnerMutates {
-		writeTools = append([]string{"python"}, writeTools...)
-	}
 	if command.mutation {
 		writeTools = append([]string{"command"}, writeTools...)
 	}
@@ -233,19 +230,7 @@ func buildReaderFacts(
 	}
 	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, command.externalExec, sessionMode == "ask")
 	explicitProjected := turn.ProjectedSchemas != nil
-
-	toolViews := make([]AgentToolArgView, 0, len(offered))
-	for _, name := range offered {
-		view := AgentToolArgView{Name: name}
-		if proj, ok := effectiveSchemas[name]; ok {
-			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
-		} else if !explicitProjected && schemas != nil {
-			if meta, ok := schemas.ToolMeta(name); ok {
-				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
-			}
-		}
-		toolViews = append(toolViews, view)
-	}
+	toolViews := buildOfferedToolArgViews(offered, effectiveSchemas, schemas, explicitProjected)
 
 	connects := command.mutation && command.externalExec
 	canSpawnImpl, canSpawnWeb, canSpawnWorkers := deriveSpawnFactFlags(host, surfaceID, catalog)
@@ -258,8 +243,11 @@ func buildReaderFacts(
 	runnerSecretVariableTools, canNameSecretVariable, secretProcessEnvAdmitted := secretVariableReaderFacts(
 		offered, offeredSet, effectiveSchemas, command.externalExec,
 	)
+	bundledPythonAvail, bundledPythonImports := bundledPythonReaderFacts(offeredSet["command"], host.PythonServices)
 
 	f := ReaderFacts{
+		BundledPythonAvailable:        bundledPythonAvail,
+		BundledPythonPublicImports:    bundledPythonImports,
 		CanAnyGitRead:                 canAnyGitRead,
 		CanAskUserSecret:              offeredSet["ask_user"] && toolschema.AskUserAcceptsSecret(effectiveSchemas["ask_user"]),
 		CanNameSecretVariable:         canNameSecretVariable,
@@ -294,7 +282,7 @@ func buildReaderFacts(
 		ProfileCommandExternalExec:    command.externalExec,
 		ProfileCommandNetworkEgress:   command.networkEgress,
 		ProfileHasCodeRewrite:         command.mutation && (offeredSet["code_rewrite"] || toolcontract.CommandLanguageReachable("code-rewrite", reachHeld)),
-		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
+		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["command"], host.PythonServices, effects).ResolvesSecrets,
 		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
 		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),
@@ -336,18 +324,47 @@ func buildReaderFacts(
 
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
-			return nil, nil, err
+			return ReaderFacts{}, nil, nil, err
 		}
 	} else {
 		if err := fillWorkerReaderFacts(profile, offered, requestable, command.externalExec, toolViews, schemas, catalog, &f); err != nil {
-			return nil, nil, err
+			return ReaderFacts{}, nil, nil, err
 		}
 	}
 
 	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f); err != nil {
-		return nil, nil, err
+		return ReaderFacts{}, nil, nil, err
 	}
-	return f.Map(), effectiveSchemas, nil
+	return f, f.Map(), effectiveSchemas, nil
+}
+
+func buildOfferedToolArgViews(
+	offered []string,
+	effectiveSchemas map[string]map[string]any,
+	schemas *toolschema.Config,
+	explicitProjected bool,
+) []AgentToolArgView {
+	toolViews := make([]AgentToolArgView, 0, len(offered))
+	for _, name := range offered {
+		view := AgentToolArgView{Name: name}
+		if proj, ok := effectiveSchemas[name]; ok {
+			view.RequiredArgs, _ = toolschema.ArgFieldSummary(proj)
+		} else if !explicitProjected && schemas != nil {
+			if meta, ok := schemas.ToolMeta(name); ok {
+				view.RequiredArgs, _ = toolschema.ArgFieldSummary(meta.ArgsSchema)
+			}
+		}
+		toolViews = append(toolViews, view)
+	}
+	return toolViews
+}
+
+func bundledPythonReaderFacts(commandOffered bool, services toolcontract.PythonServices) (bool, []string) {
+	avail := commandOffered && services.Runtime
+	if !avail || services.PublicImports == nil {
+		return avail, nil
+	}
+	return true, slices.Clone(services.PublicImports)
 }
 
 func secretVariableReaderFacts(

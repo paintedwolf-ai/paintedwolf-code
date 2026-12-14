@@ -69,6 +69,7 @@ type Reader struct {
 	held        map[string]bool
 	mints       map[string]bool
 	selection   promptunit.Selection
+	typedFacts  ReaderFacts
 	facts       map[string]any
 	schemas     map[string]map[string]any
 	fingerprint string
@@ -128,7 +129,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
 	mode := defaultExecutionModeForSurface(surfaceID)
-	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	typedFacts, facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -150,10 +151,29 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 			Mode: mode,
 			Held: held,
 		},
+		typedFacts:  typedFacts,
 		facts:       facts,
 		schemas:     effectiveSchemas,
 		fingerprint: computeReaderFingerprint(hostKind, profile, mode, offered, requestable, commandOnFloor, effects, effectiveSchemas, host, resolved),
 	}, nil
+}
+
+// CommandPythonOffer returns the resolved, request-captured typed Reader view
+// for rendering the provider-facing command tool description.
+func (r Reader) CommandPythonOffer() toolcontract.CommandPythonOfferView {
+	f := r.typedFacts
+	if !f.BundledPythonAvailable {
+		return toolcontract.CommandPythonOfferView{}
+	}
+	var imports []string
+	if f.BundledPythonPublicImports != nil {
+		imports = slices.Clone(f.BundledPythonPublicImports)
+	}
+	return toolcontract.CommandPythonOfferView{
+		BundledAvailable: true,
+		ResolvesSecrets:  f.PythonResolvesSecrets,
+		PublicImports:    imports,
+	}
 }
 
 // Restricted derives the Reader of a request that offers only names from r's

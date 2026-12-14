@@ -16,15 +16,19 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -496,6 +500,225 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		}
 		if resp.BeforeEffect {
 			t.Fatal("expected BeforeEffect=false after HTTP request reached server")
+		}
+	})
+}
+
+func TestNativeQual_CommandPythonInterpreterFlags(t *testing.T) {
+	svc := newNativeQualService(t, t.TempDir())
+	boundary := newCommandStreamsBoundary(t)
+	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
+
+	t.Setenv("VIRTUAL_ENV", "")
+
+	cases := []struct {
+		name       string
+		command    string
+		wantStdout string
+	}{
+		{
+			name:       "default optimize 0 and debug true",
+			command:    `python3 -c "import sys; print(sys.flags.optimize, __debug__)"`,
+			wantStdout: "0 True\n",
+		},
+		{
+			name:       "-O sets optimize 1 and debug false",
+			command:    `python3 -O -c "import sys; print(sys.flags.optimize, __debug__)"`,
+			wantStdout: "1 False\n",
+		},
+		{
+			name:       "-OO sets optimize 2 and strips docstrings",
+			command:    "python3 -OO -c 'import sys\ndef f():\n    \"doc\"\nprint(sys.flags.optimize, __debug__, f.__doc__)'",
+			wantStdout: "2 False None\n",
+		},
+		{
+			name:       "combined -uO sets optimize 1 and debug false",
+			command:    `python3 -uO -c "import sys; print(sys.flags.optimize, __debug__)"`,
+			wantStdout: "1 False\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := programtest.New(t, programtest.Options{})
+			fix.Runtime.PortablePython = runner
+			raw, err := fix.Call(t, t.Context(), tc.command)
+			testutil.FailErr(t, "run "+tc.name, err)
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+			if outcome.Status != 0 || outcome.StopCode != "" {
+				t.Fatalf("unexpected outcome: %+v refusal=%+v", outcome, outcome.Refusal)
+			}
+			if outcome.Stdout != tc.wantStdout {
+				t.Fatalf("stdout = %q, want %q", outcome.Stdout, tc.wantStdout)
+			}
+			if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" {
+				t.Fatalf("expected bundled runtime fact, got %+v", outcome.PythonRuntimes)
+			}
+		})
+	}
+
+	t.Run("extensionless session-scratch script preserves flag-shaped program args", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		scratchDir := t.TempDir()
+		scriptPath := filepath.Join(scratchDir, "mytool")
+		scriptBody := "import sys\nprint(sys.flags.optimize, __debug__, '|'.join(sys.argv[1:]))\n"
+		testutil.FailErr(t, "write extensionless scratch script", os.WriteFile(scriptPath, []byte(scriptBody), 0o600))
+		fix.Configure = func(tc *tools.ToolContext) {
+			tc.Host.SessionScratchDir = scratchDir
+		}
+
+		raw, err := fix.Call(t, t.Context(), fmt.Sprintf("python3 -O %q -O --version -c foo", scriptPath))
+		testutil.FailErr(t, "run extensionless scratch script", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected outcome: %+v", outcome)
+		}
+		want := "1 False -O|--version|-c|foo\n"
+		if outcome.Stdout != want {
+			t.Fatalf("stdout = %q, want %q", outcome.Stdout, want)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" {
+			t.Fatalf("expected bundled runtime fact, got %+v", outcome.PythonRuntimes)
+		}
+	})
+}
+
+func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
+	svc := newNativeQualService(t, t.TempDir())
+	boundary := newCommandStreamsBoundary(t)
+	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
+	hostRT, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot: configlayout.FindModuleRoot(),
+		Catalog:    extpackstest.StockCatalog(t),
+	})
+	testutil.FailErr(t, "build production toolhost runtime", err)
+	hostRT.Commands.SetPortablePython(svc)
+	cmdServices := hostRT.Commands
+	t.Setenv("VIRTUAL_ENV", "")
+
+	callBundled := func(t *testing.T, fix *programtest.Fixture, cmd string) command.ProgramOutcome {
+		t.Helper()
+		svc.SetReceiptStore(pythonevidence.NewSQLReceiptStore(fix.Database))
+		raw, err := fix.Invoke(t, t.Context(), "command", map[string]any{
+			"command":        cmd,
+			"python_runtime": "bundled",
+		}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return fix.Runtime.Run(ctx, "command", args, tc)
+		})
+		testutil.FailErr(t, "run bundled command "+cmd, err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		return outcome
+	}
+
+	t.Run("targeted portablepython.help through explicit bundled command stage", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		outcome := callBundled(t, fix, "python3 -m portablepython.help markdown_it")
+		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(outcome.Stdout, "markdown_it") {
+			t.Fatalf("unexpected targeted portablepython.help outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" {
+			t.Fatalf("expected linked bundled execution fact, got %+v", outcome.PythonRuntimes)
+		}
+		var persistedEvidenceRef string
+		testutil.FailErr(t, "query persisted help execution receipt", fix.Database.QueryRowContext(
+			t.Context(),
+			`SELECT evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			outcome.PythonRuntimes[0].StageExecutionID,
+			outcome.ProgramID,
+		).Scan(&persistedEvidenceRef))
+		if persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted evidence link mismatch: db=%q outcome=%q",
+				persistedEvidenceRef, outcome.PythonRuntimes[0].ExecutionID)
+		}
+	})
+
+	t.Run("read-only pip list under read-only authority through explicit bundled command stage", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		fix.Configure = func(tc *tools.ToolContext) {
+			tc.Source.ReadOnly = true
+			tc.Source.AskMode = true
+		}
+		outcome := callBundled(t, fix, "python3 -m pip list")
+		if outcome.Status != 0 || outcome.StopCode != "" || !strings.Contains(strings.ToLower(outcome.Stdout), "pytest") {
+			t.Fatalf("unexpected read-only pip list outcome: status=%d stop=%q stdout=%q", outcome.Status, outcome.StopCode, outcome.Stdout)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" {
+			t.Fatalf("expected linked bundled execution fact for pip list, got %+v", outcome.PythonRuntimes)
+		}
+		var persistedPipEvidenceRef string
+		testutil.FailErr(t, "query persisted pip list execution evidence", fix.Database.QueryRowContext(
+			t.Context(),
+			`SELECT evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			outcome.PythonRuntimes[0].StageExecutionID,
+			outcome.ProgramID,
+		).Scan(&persistedPipEvidenceRef))
+		if persistedPipEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted pip evidence link mismatch: db=%q outcome=%q",
+				persistedPipEvidenceRef, outcome.PythonRuntimes[0].ExecutionID)
+		}
+	})
+
+	t.Run("managed http.server preview handle lifecycle through explicit bundled command stage", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+		testutil.FailErr(t, "write preview index.html", os.WriteFile(filepath.Join(fix.Dir, "index.html"), []byte("hello-preview\n"), 0o600))
+
+		outcome := callBundled(t, fix, "python3 -m http.server 0")
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected http.server outcome: %+v refusal=%+v", outcome, outcome.Refusal)
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].ExecutionID == "" || outcome.PythonRuntimes[0].ReceiptID == "" {
+			t.Fatalf("expected linked bundled guest receipt for http.server, got %+v", outcome.PythonRuntimes)
+		}
+
+		// Verify persisted receipt link for the exact producing stage in invocation_program_executions.
+		var persistedOwnerRef, persistedEvidenceRef string
+		testutil.FailErr(t, "query persisted http.server receipt", fix.Database.QueryRowContext(
+			t.Context(),
+			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			outcome.PythonRuntimes[0].StageExecutionID,
+			outcome.ProgramID,
+		).Scan(&persistedOwnerRef, &persistedEvidenceRef))
+		if persistedOwnerRef != outcome.PythonRuntimes[0].ReceiptID || persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("persisted http.server receipt link mismatch: db=(%q,%q) outcome=(%q,%q)",
+				persistedOwnerRef, persistedEvidenceRef, outcome.PythonRuntimes[0].ReceiptID, outcome.PythonRuntimes[0].ExecutionID)
+		}
+
+		// Verify handle identity and active listing through the CommandServices product boundary.
+		active := cmdServices.ActivePythonPreviewJobs()
+		if len(active) != 1 || active[0].JobID == "" || !active[0].Active || active[0].Address == "" || active[0].ExecutionID != outcome.PythonRuntimes[0].ExecutionID {
+			t.Fatalf("expected 1 active preview job matching execution %q, got %+v", outcome.PythonRuntimes[0].ExecutionID, active)
+		}
+		jobID := active[0].JobID
+		previewURL := "http://" + active[0].Address
+
+		// Bounded loopback GET serves the workspace file.
+		client := &http.Client{Timeout: 2 * time.Second}
+		resp, err := client.Get(previewURL + "/index.html")
+		testutil.FailErr(t, "GET managed http.server preview", err)
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		testutil.FailErr(t, "read preview response", readErr)
+		if resp.StatusCode != http.StatusOK || string(body) != "hello-preview\n" {
+			t.Fatalf("preview GET = %d %q, want 200 %q", resp.StatusCode, string(body), "hello-preview\n")
+		}
+
+		// Stop via CommandServices product job boundary, verify removal from active jobs and listener shutdown.
+		stopCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "StopPythonPreviewJob", cmdServices.StopPythonPreviewJob(stopCtx, jobID))
+		if remaining := cmdServices.ActivePythonPreviewJobs(); len(remaining) != 0 {
+			t.Fatalf("preview job still listed active after StopPythonPreviewJob: %+v", remaining)
+		}
+		if afterResp, afterErr := client.Get(previewURL + "/index.html"); afterErr == nil {
+			_ = afterResp.Body.Close()
+			t.Fatalf("expected listener shutdown (connection error) after StopPreviewJob, got status %d", afterResp.StatusCode)
 		}
 	})
 }

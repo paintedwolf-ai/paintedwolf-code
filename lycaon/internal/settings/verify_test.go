@@ -39,6 +39,89 @@ func TestVerifyStoreProjectOverlay(t *testing.T) {
 	if got := fresh.Get(llm.SettingsScopeProject, dir).Test; got != "./task check" {
 		t.Fatalf("reload = %q want ./task check", got)
 	}
+	// Newly saved recipes record python_runtime explicitly (default "auto").
+	if cmd, rt := fresh.VerifyRecipe(dir); cmd != "./task check" || rt != "auto" {
+		t.Fatalf("VerifyRecipe(newly saved) = (%q, %q), want (./task check, auto)", cmd, rt)
+	}
+}
+
+func TestVerifyStorePythonRuntimeOverlaySemantics(t *testing.T) {
+	t.Run("legacy unmarked project recipe resolves to path", func(t *testing.T) {
+		dir := t.TempDir()
+		overlayDir := filepath.Join(dir, settingsoverlay.DirName())
+		if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(overlayDir, settingsoverlay.BasenameVerify), []byte("test: python3 -c 'import proj'\n"), 0o644); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		s := &VerifyStore{projectCache: map[string]VerifyConfig{}}
+		cmd, rt := s.VerifyRecipe(dir)
+		if cmd != "python3 -c 'import proj'" || rt != "path" {
+			t.Fatalf("VerifyRecipe(legacy unmarked) = (%q, %q), want (python3 -c 'import proj', path)", cmd, rt)
+		}
+	})
+
+	t.Run("unmarked project test overrides marked global recipe as path", func(t *testing.T) {
+		globalDir := t.TempDir()
+		globalPath := filepath.Join(globalDir, "verify.yaml")
+		if err := os.WriteFile(globalPath, []byte("test: pytest\npython_runtime: bundled\n"), 0o644); err != nil {
+			t.Fatalf("write global: %v", err)
+		}
+		s, err := NewVerifyStoreAt(globalPath, filepath.Join(globalDir, "detect.json"))
+		if err != nil {
+			t.Fatalf("NewVerifyStoreAt: %v", err)
+		}
+		projDir := t.TempDir()
+		overlayDir := filepath.Join(projDir, settingsoverlay.DirName())
+		if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(overlayDir, settingsoverlay.BasenameVerify), []byte("test: python3 check.py\n"), 0o644); err != nil {
+			t.Fatalf("write proj: %v", err)
+		}
+		cmd, rt := s.VerifyRecipe(projDir)
+		if cmd != "python3 check.py" || rt != "path" {
+			t.Fatalf("VerifyRecipe(unmarked project over marked global) = (%q, %q), want (python3 check.py, path)", cmd, rt)
+		}
+	})
+
+	t.Run("selector-only project overlay is rejected and cannot reroute global recipe", func(t *testing.T) {
+		globalDir := t.TempDir()
+		globalPath := filepath.Join(globalDir, "verify.yaml")
+		if err := os.WriteFile(globalPath, []byte("test: python3 -c 'import proj'\npython_runtime: path\n"), 0o644); err != nil {
+			t.Fatalf("write global: %v", err)
+		}
+		s, err := NewVerifyStoreAt(globalPath, filepath.Join(globalDir, "detect.json"))
+		if err != nil {
+			t.Fatalf("NewVerifyStoreAt: %v", err)
+		}
+		projDir := t.TempDir()
+		overlayDir := filepath.Join(projDir, settingsoverlay.DirName())
+		if err := os.MkdirAll(overlayDir, 0o755); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(overlayDir, settingsoverlay.BasenameVerify), []byte("python_runtime: bundled\n"), 0o644); err != nil {
+			t.Fatalf("write proj: %v", err)
+		}
+		if len(s.ProjectRejected(projDir)) == 0 {
+			t.Fatal("expected selector-only verify.yaml without test to be rejected")
+		}
+		cmd, rt := s.VerifyRecipe(projDir)
+		if cmd != "python3 -c 'import proj'" || rt != "path" {
+			t.Fatalf("VerifyRecipe(selector-only project) = (%q, %q), want global pair intact (python3 -c 'import proj', path)", cmd, rt)
+		}
+	})
+
+	t.Run("blank project test in mergeVerifyConfig leaves global pair intact", func(t *testing.T) {
+		got := mergeVerifyConfig(
+			VerifyConfig{Test: "pytest", PythonRuntime: "path"},
+			VerifyConfig{Test: "", PythonRuntime: "bundled"},
+		)
+		if got.Test != "pytest" || got.PythonRuntime != "path" {
+			t.Fatalf("mergeVerifyConfig = %+v, want global pair intact", got)
+		}
+	})
 }
 
 func seedDoc(t *testing.T, dir, name, body string) {

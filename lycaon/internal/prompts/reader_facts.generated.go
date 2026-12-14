@@ -9,6 +9,8 @@ import (
 
 var declaredReaderFactScalarNames = []string{
 	"agent_tools",
+	"bundled_python_available",
+	"bundled_python_public_imports",
 	"can_any_git_read",
 	"can_ask_user_secret",
 	"can_command_external_selector",
@@ -105,6 +107,8 @@ var declaredReaderFactScalarNames = []string{
 
 var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"agent_tools":                        {Name: "agent_tools", Type: "[]map[string]any", States: "Offered worker tools with required argument summaries."},
+	"bundled_python_available":           {Name: "bundled_python_available", Type: "bool", States: "Bundled Portable Python stages are eligible through command on this turn."},
+	"bundled_python_public_imports":      {Name: "bundled_python_public_imports", Type: "[]string", States: "Sorted, deduplicated public import names from the validated active Portable Python image manifest (dotted names preserved, private names omitted; empty when the manifest has zero public imports; nil when unavailable)."},
 	"can_any_git_read":                   {Name: "can_any_git_read", Type: "bool", States: "At least one workspace root has Git, is not a worker branch, and offers Git inspection forms through command."},
 	"can_ask_user_secret":                {Name: "can_ask_user_secret", Type: "bool", States: "Ask-user is offered and its projected schema accepts response_type secret and the secret object."},
 	"can_command_external_selector":      {Name: "can_command_external_selector", Type: "bool", States: "Command is offered with external execution and the explicit external selector is visible."},
@@ -157,7 +161,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_mutation_capable":           {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
 	"progress_gated_tools":               {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
 	"progress_ungated_lifecycle_tools":   {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
-	"python_resolves_secrets":            {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
+	"python_resolves_secrets":            {Name: "python_resolves_secrets", Type: "bool", States: "Bundled Python is eligible through command in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
 	"read_globs":                         {Name: "read_globs", Type: "[]string", States: "Readable path globs for this coordinator surface."},
 	"recall_may_widen":                   {Name: "recall_may_widen", Type: "bool", States: "Recall supports widening beyond the current leg."},
 	"reject_codes":                       {Name: "reject_codes", Type: "[]map[string]any", States: "Recoverable rejection codes reachable by this reader's tools."},
@@ -225,6 +229,8 @@ var reservedReaderFactPrefixes = []string{
 // ReaderFacts holds the typed values produced by Reader.Facts().
 type ReaderFacts struct {
 	AgentTools                     []map[string]any
+	BundledPythonAvailable         bool
+	BundledPythonPublicImports     []string
 	CanAnyGitRead                  bool
 	CanAskUserSecret               bool
 	CanCommandExternalSelector     bool
@@ -327,8 +333,14 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 99+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 101+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
+	out["bundled_python_available"] = f.BundledPythonAvailable
+	if f.BundledPythonPublicImports != nil {
+		out["bundled_python_public_imports"] = append([]string(nil), f.BundledPythonPublicImports...)
+	} else {
+		out["bundled_python_public_imports"] = []string(nil)
+	}
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
 	out["can_command_external_selector"] = f.CanCommandExternalSelector

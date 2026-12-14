@@ -192,6 +192,7 @@ type Service struct {
 	defaultTLS      atomic.Pointer[outboundhttp.ClientTLS]
 	previewMu       sync.Mutex
 	activePreviews  map[string]*pythonadmission.PreviewListener
+	previewSessions map[string]*previewSessionState
 }
 
 // NewService discovers, loads, and verifies the Portable Python image, compiles
@@ -315,6 +316,7 @@ func NewService(ctx context.Context, cfg ServiceConfig) (*Service, error) {
 		receiptStore:    cfg.ReceiptStore,
 		inlineBudget:    inlineBudget,
 		activePreviews:  make(map[string]*pythonadmission.PreviewListener),
+		previewSessions: make(map[string]*previewSessionState),
 	}
 	svc.defaultTLS.Store(cfg.DefaultTLS)
 	return svc, nil
@@ -403,43 +405,6 @@ func (s *Service) Close(ctx context.Context) error {
 	return err
 }
 
-// ActivePreviewJobs returns snapshots of all currently active supervised
-// preview listeners owned by this Service.
-func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
-	if s == nil {
-		return nil
-	}
-	s.previewMu.Lock()
-	defer s.previewMu.Unlock()
-	out := make([]pythonadmission.PreviewListenerRecord, 0, len(s.activePreviews))
-	for id, pl := range s.activePreviews {
-		if !pl.Active() {
-			delete(s.activePreviews, id)
-			continue
-		}
-		out = append(out, pl.Record())
-	}
-	return out
-}
-
-// StopPreviewJob stops a supervised preview listener by its JobID and
-// unregisters it from the session job registry.
-func (s *Service) StopPreviewJob(ctx context.Context, jobID string) error {
-	if s == nil {
-		return errors.New("portable python service is not initialized")
-	}
-	s.previewMu.Lock()
-	pl, ok := s.activePreviews[jobID]
-	if ok {
-		delete(s.activePreviews, jobID)
-	}
-	s.previewMu.Unlock()
-	if !ok || pl == nil {
-		return fmt.Errorf("preview job %q not found", jobID)
-	}
-	return pl.Stop(ctx)
-}
-
 // AdmissionOptions configures optional per-invocation admission and evidence
 // overrides for one ToolRequest.
 type AdmissionOptions struct {
@@ -462,6 +427,7 @@ type StageStreams struct {
 type StageAttribution struct {
 	ProgramID        string
 	StageExecutionID string
+	InterpreterFlags []string
 }
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
@@ -595,6 +561,7 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		}
 		resp := &ToolResponse{
 			ExecutionID:     execID,
+			RuntimeImageID:  s.catalogManifest.ImageID,
 			ExitCode:        0,
 			CleanCompletion: true,
 			Stdout:          help,
@@ -708,26 +675,27 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 	streams := s.prepareInvocationStreams(req, streamingStage, explicitOutputLimit, stopLatch)
 	inv := pythonruntime.Invocation{
-		ExecutionID:  execID,
-		Actor:        req.Actor,
-		View:         req.View,
-		Surface:      req.Surface,
-		Mode:         req.Mode,
-		Code:         req.Code,
-		Script:       req.Script,
-		Module:       req.Module,
-		CLI:          req.CLI,
-		ConsoleEntry: req.consoleEntry,
-		CWD:          guestCWD,
-		Args:         req.Args,
-		Env:          req.Env,
-		Stdin:        req.Stdin,
-		Stdout:       streams.stdout,
-		Stderr:       streams.stderr,
-		Limits:       limits,
-		Workspace:    overlay,
-		Observer:     observer,
-		StopLatch:    stopLatch,
+		ExecutionID:      execID,
+		Actor:            req.Actor,
+		View:             req.View,
+		InterpreterFlags: append([]string(nil), req.Stage.InterpreterFlags...),
+		Surface:          req.Surface,
+		Mode:             req.Mode,
+		Code:             req.Code,
+		Script:           req.Script,
+		Module:           req.Module,
+		CLI:              req.CLI,
+		ConsoleEntry:     req.consoleEntry,
+		CWD:              guestCWD,
+		Args:             req.Args,
+		Env:              req.Env,
+		Stdin:            req.Stdin,
+		Stdout:           streams.stdout,
+		Stderr:           streams.stderr,
+		Limits:           limits,
+		Workspace:        overlay,
+		Observer:         observer,
+		StopLatch:        stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
@@ -839,64 +807,6 @@ func (st *invocationStreams) collect(guestStderr string) (string, string, int) {
 		stderrOut = guestStderr
 	}
 	return stdoutOut, stderrOut, redactedPre
-}
-
-func (s *Service) executePreview(
-	ctx context.Context,
-	req ToolRequest,
-	execID string,
-	overlay *pythondocuments.OverlayAdapter,
-	observer *pythonadmission.AdmissionObserver,
-	stopLatch *pythonruntime.StopLatch,
-	admEvidence pythonadmission.EvidenceSink,
-	memAdm *pythonadmission.MemoryEvidenceStore,
-	memDoc *pythondocuments.EvidenceLog,
-) (*ToolResponse, error) {
-	jobReg := req.Admission.JobRegistry
-	if jobReg == nil {
-		jobReg = s.jobRegistry
-	}
-	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-		ExecutionID: execID,
-		CallID:      req.CallID,
-		CWD:         req.CWD,
-		Args:        req.Args,
-		Workspace:   overlay,
-		Observer:    observer,
-		JobRegistry: jobReg,
-		StopLatch:   stopLatch,
-		Clock:       s.clock,
-		Evidence:    admEvidence,
-	})
-	if err != nil {
-		return &ToolResponse{
-			ExecutionID:       execID,
-			ExitCode:          1,
-			CleanCompletion:   false,
-			Stderr:            err.Error() + "\n",
-			Stop:              stopLatch.Stop(),
-			AdmissionEvidence: memAdm,
-			DocumentEvidence:  memDoc,
-		}, err
-	}
-	rec := pl.Record()
-	s.previewMu.Lock()
-	if s.activePreviews == nil {
-		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
-	}
-	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
-	resp := &ToolResponse{
-		ExecutionID:       execID,
-		ExitCode:          0,
-		CleanCompletion:   true,
-		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
-		Preview:           pl,
-		PreviewRecord:     &rec,
-		AdmissionEvidence: memAdm,
-		DocumentEvidence:  memDoc,
-	}
-	return resp, nil
 }
 
 func (s *Service) newDurableExecutionID() string {

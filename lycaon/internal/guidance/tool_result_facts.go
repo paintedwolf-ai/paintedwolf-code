@@ -44,19 +44,23 @@ type ToolResultFacts struct {
 // Python command stage on the final observation and durable history, including
 // partial completion or guest stop.
 type PythonStageRuntimeFact struct {
-	Command          string `json:"command"`
-	InitiatingTool   string `json:"initiating_tool"`
-	ProgramID        string `json:"program_id,omitempty"`
-	StageExecutionID string `json:"stage_execution_id,omitempty"`
-	RuntimeKind      string `json:"runtime_kind"`
-	Backend          string `json:"backend,omitempty"`
-	EngineTag        string `json:"engine_tag,omitempty"`
-	RuntimeImageID   string `json:"runtime_image_id,omitempty"`
-	ExecutionID      string `json:"execution_id,omitempty"`
-	ReceiptID        string `json:"receipt_id,omitempty"`
-	ExitCode         int    `json:"exit_code"`
-	CleanCompletion  bool   `json:"clean_completion"`
-	StopCode         string `json:"stop_code,omitempty"`
+	Command            string `json:"command"`
+	InitiatingTool     string `json:"initiating_tool"`
+	ProgramID          string `json:"program_id,omitempty"`
+	StageExecutionID   string `json:"stage_execution_id,omitempty"`
+	RequestedSelection string `json:"requested_selection,omitempty"`
+	RuntimeKind        string `json:"runtime_kind"`
+	RuntimeSource      string `json:"runtime_source,omitempty"`
+	ExecutablePath     string `json:"executable_path,omitempty"`
+	ActiveVenv         string `json:"active_venv,omitempty"`
+	Backend            string `json:"backend,omitempty"`
+	EngineTag          string `json:"engine_tag,omitempty"`
+	RuntimeImageID     string `json:"runtime_image_id,omitempty"`
+	ExecutionID        string `json:"execution_id,omitempty"`
+	ReceiptID          string `json:"receipt_id,omitempty"`
+	ExitCode           int    `json:"exit_code"`
+	CleanCompletion    bool   `json:"clean_completion"`
+	StopCode           string `json:"stop_code,omitempty"`
 }
 
 // WithPythonStageRuntimes combines selected-runtime observations from individual command stages.

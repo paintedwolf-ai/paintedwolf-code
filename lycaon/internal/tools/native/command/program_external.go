@@ -21,19 +21,27 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+func pythonVenvBinDir() string {
+	return hostos.Host{}.Conventions().PythonVenvBinDir
+}
+
 // ExternalStages launches literal argv under the admitted boundary.
 type ExternalStages struct {
-	ToolContext     tools.ToolContext
-	Cwd             projectpaths.Resolved
-	BaseEnvironment []string
-	ObserveStage    func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
-	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	ToolContext         tools.ToolContext
+	Cwd                 projectpaths.Resolved
+	BaseEnvironment     []string
+	ObserveStage        func(tools.ToolContext, confine.StampedRefusal, []confine.EgressHost, bool)
+	ObserveExecutable   func(string)
+	ResolvedExecutable  string
+	SkipPreflightLookup bool
+	DeclareLaunch       func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 	// window observes the source changes of the program this launch belongs to.
 	window *programWindow
 }
@@ -90,9 +98,10 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	if err != nil {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": err.Error(), "expected": "an environment without host-reserved keys"})
 	}
-	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
-		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	if l.ResolvedExecutable == "" && !l.SkipPreflightLookup {
+		if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
+			return externalCommandNotFound(streams.Error, argv[0]), nil
+		}
 	}
 	opts.ServiceEnv = append([]string(nil), tctx.Host.HostResourceEnv...)
 	opts.NoTimeout, opts.SeparateStderr, opts.Stdout, opts.HostConsumer = true, true, nonNilWriter(streams.Output), true
@@ -104,10 +113,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		return externalLaunchFailure(err, refusedResult("POLICY_CONTEXT_CHANGED")), err
 	}
 	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
-		if ctx.Err() != nil {
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
-		}
-		return externalLaunchFailure(err, refusedResult("COMMAND_EXEC_DENIED")), err
+		return externalStageError(ctx, err, "COMMAND_EXEC_DENIED")
 	}
 	launchArgv, cleanupProcSubst, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
 	if err != nil {
@@ -115,10 +121,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	defer cleanupProcSubst()
 	if _, err := tools.SaveLaunchDrafts(ctx, tctx); err != nil {
-		if ctx.Err() != nil {
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
-		}
-		return externalLaunchFailure(err, refusedResult("TOOL_OWNER_FAILED")), err
+		return externalStageError(ctx, err, "TOOL_OWNER_FAILED")
 	}
 	release, err := l.window.enter(ctx, tctx, boundary)
 	if err != nil {
@@ -138,18 +141,24 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		}
 	}
 	opts.Started = func(pid int) { noteJobProcess(ctx, pid, launchArgv) }
-	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: launchArgv[0], Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
+	stageName := launchArgv[0]
+	if l.ResolvedExecutable != "" {
+		stageName = l.ResolvedExecutable
+	}
+	async, err := lycexec.StartPipelineAsync(ctx, []lycexec.Stage{{Name: stageName, Args: launchArgv[1:]}}, opts, nonNilWriter(streams.Output), nonNilWriter(streams.Error))
 	if err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, errors.Join(ctx.Err(), err)
 		}
 		if errors.Is(err, exec.ErrNotFound) || confine.IsCommandNotFound(err) {
-			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
-			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return externalCommandNotFound(streams.Error, argv[0]), nil
 		}
 		return externalLaunchFailure(err, toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}), err
 	}
 	logExternalLaunchProvenance(ctx, request.Invocation.Identity.ExecutionID, async.ExecutablePath())
+	if l.ObserveExecutable != nil {
+		l.ObserveExecutable(async.ExecutablePath())
+	}
 	if bound.directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 		defer tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleCompleted)
@@ -438,4 +447,16 @@ func reachedNetworkURLs(hosts []confine.EgressHost) []string {
 		urls = appendUniqueProvenanceStrings(urls, u.String())
 	}
 	return urls
+}
+
+func externalCommandNotFound(stderr io.Writer, cmd string) toolcontract.ProducerResult {
+	_, _ = fmt.Fprintf(nonNilWriter(stderr), "bash: %s: command not found\n", cmd)
+	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+}
+
+func externalStageError(ctx context.Context, err error, code string) (toolcontract.ProducerResult, error) {
+	if ctx.Err() != nil {
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
+	}
+	return externalLaunchFailure(err, refusedResult(code)), err
 }

@@ -25,7 +25,7 @@ x-paintedwolf-scenarios:
       tool: http_request
   - id: python_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
       rejection_reason: Redirect refused because its URL contains a resolved credential.
       redirect_secret_references: ["{{paintedwolf-secret:10000000-0000-4000-8000-000000000001}}"]
@@ -44,7 +44,7 @@ x-paintedwolf-scenarios:
     expect_contains: ["{{paintedwolf-secret:10000000-0000-4000-8000-000000000002}}", "refused that hop"]
   - id: python_request_transport
     vars:
-      tool: python
+      tool: command
       python_guest: true
       rejection_reason: Connection failed.
     expect_contains: ["Inspect the recorded response and server state before deciding whether the request can be repeated safely."]

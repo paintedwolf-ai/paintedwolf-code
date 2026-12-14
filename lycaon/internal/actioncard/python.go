@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/rivo/uniseg"
 )
@@ -113,9 +114,22 @@ func boundGraphemes(s string, maxGraphemes, maxBytes int) string {
 	return s
 }
 
+func pythonRanText(args map[string]any) string {
+	for _, key := range []string{"script", "module", "code"} {
+		raw := stringArg(args, key)
+		if raw == "" || strings.Contains(raw, secretmatch.RedactedMarker) {
+			continue
+		}
+		if text := toolpresentation.TitleForKeys(args, key); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
 func pythonResult(in ResultInput) Parts {
 	result := in.Result
-	var parts Parts
+	parts := Parts{Ran: pythonRanText(result.ToolArgs)}
 	if fact, ok := factOf(result.CardFacts, api.ActionFactResult); ok {
 		switch fact.Outcome {
 		case "failed", "interrupted", "refused":

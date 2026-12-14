@@ -93,7 +93,7 @@ x-paintedwolf-scenarios:
       source_column: 1
   - id: python_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
       python_http_request: true
     expect_contains: ["Report the blocked network dependency to the caller and preserve any work already completed."]
@@ -105,7 +105,7 @@ x-paintedwolf-scenarios:
     expect_contains: ["Report the blocked network dependency to the caller and preserve any work already completed."]
   - id: python_non_request
     vars:
-      tool: python
+      tool: command
       python_guest: true
       python_http_request: false
     expect_contains: ["The bundled Python runtime refused"]

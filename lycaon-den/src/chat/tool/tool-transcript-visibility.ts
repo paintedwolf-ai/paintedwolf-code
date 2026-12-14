@@ -34,6 +34,8 @@ export function wasToolCallShownInFlight(sessionId: string, callId: string): boo
 }
 
 const LONG_RUNNING_TOOL_SET = new Set<string>(LONG_RUNNING_COORDINATOR_TOOLS);
+// Historical transcripts may still hold retired standalone python rows.
+const HISTORICAL_LIFECYCLE_VISIBLE_TOOLS: ReadonlySet<string> = new Set(["python"]);
 const COORDINATOR_INTERNAL_TOOL_SET = new Set<string>(
   COORDINATOR_INTERNAL_TOOLS,
 );
@@ -41,7 +43,10 @@ const COORDINATOR_INTERNAL_TOOL_SET = new Set<string>(
 /** Settled benign results remain visible for lifecycle tools. */
 function isLifecycleVisibleTool(tool: string): boolean {
   const name = tool.toLowerCase();
-  return LONG_RUNNING_TOOL_SET.has(name) && !PROGRAM_ACTIVITY_TOOLS.has(name);
+  return (
+    (LONG_RUNNING_TOOL_SET.has(name) || HISTORICAL_LIFECYCLE_VISIBLE_TOOLS.has(name)) &&
+    !PROGRAM_ACTIVITY_TOOLS.has(name)
+  );
 }
 
 /** Tools that orient the coordinator privately. */

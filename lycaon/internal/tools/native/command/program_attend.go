@@ -431,7 +431,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	outcome.LaunchDrafts = run.drafts.Unsaved()
 	if settledNow {
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
-		stampProgramRun(run.tc, run.source, e.paths.Cwd(), outcome, e.verification)
+		stampProgramRun(run.tc, run.source, run.pythonState.runtime, e.paths.Cwd(), outcome, e.verification)
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
 			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
@@ -521,10 +521,19 @@ func (l *programLifetime) settled() {
 	}
 }
 
+func observedBarePythonStage(facts []guidance.PythonStageRuntimeFact) bool {
+	for _, f := range facts {
+		if isBarePythonCommand(f.Command) {
+			return true
+		}
+	}
+	return false
+}
+
 // stampProgramRun states the settled program's run for verification evidence:
 // passed on status 0, failed otherwise, unverifiable when the host stopped it.
 // A program whose jobs still run states nothing.
-func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resolved, outcome ProgramOutcome, verification *programVerificationSource) {
+func stampProgramRun(tc tools.ToolContext, source, pythonRuntime string, cwd projectpaths.Resolved, outcome ProgramOutcome, verification *programVerificationSource) {
 	if tc.Effects.Out == nil {
 		return
 	}
@@ -536,9 +545,12 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	case outcome.Status != 0:
 		verdict = api.SourceVerdictFailed
 	}
+	if strings.TrimSpace(pythonRuntime) == "" {
+		pythonRuntime = PythonRuntimeAuto
+	}
 	run := &tools.SourceRunCapture{
 		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
-		Command: source, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
+		Command: source, PythonRuntime: pythonRuntime, PythonStageObserved: observedBarePythonStage(outcome.PythonRuntimes), ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
 	}
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root

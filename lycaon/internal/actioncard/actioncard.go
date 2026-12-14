@@ -58,6 +58,10 @@ func labelFor(tool string) string {
 	if label := toolpresentation.Label(tool); label != "" {
 		return label
 	}
+	// Historical transcripts may still hold retired standalone python rows.
+	if tool == "python" {
+		return "Run Python"
+	}
 	if strings.HasPrefix(tool, mcpToolPrefix) {
 		return "Use MCP tool"
 	}
@@ -72,10 +76,11 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 	if label == "" || isCommandTool(call.Name) {
 		return nil
 	}
+	rowTarget, ran, noun := "", "", nounFor(call.Name)
 	if call.Name == "python" {
 		label = PythonTitle(call.Args, len(argMarks) > 0)
+		ran = pythonRanText(call.Args)
 	}
-	rowTarget, ran, noun := "", "", nounFor(call.Name)
 	if stated, ok := workerArgParts(call.Name, call.Args, ""); ok {
 		rowTarget, ran, noun = stated.target, stated.ran, stated.noun
 	}

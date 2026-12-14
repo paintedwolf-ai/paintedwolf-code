@@ -18,10 +18,25 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// VerifyConfig is the project's declared verify command. Empty Test is
-// undeclared: bare verify() will not run; explicit checks remain valid evidence.
+// VerifyConfig is the project's declared verify command and optional Python
+// runtime mode. Empty Test is undeclared: bare verify() will not run; explicit
+// checks remain valid evidence. An unmarked declared recipe resolves to "path".
 type VerifyConfig struct {
-	Test string `yaml:"test,omitempty" json:"test,omitempty"`
+	Test          string `yaml:"test,omitempty" json:"test,omitempty"`
+	PythonRuntime string `yaml:"python_runtime,omitempty" json:"python_runtime,omitempty"`
+}
+
+// EffectivePythonRuntime returns the resolved Python runtime mode for a
+// declared verification recipe. Unmarked declared recipes resolve to "path".
+// Returns "" when no test command is declared.
+func (c VerifyConfig) EffectivePythonRuntime() string {
+	if strings.TrimSpace(c.Test) == "" {
+		return ""
+	}
+	if mode := strings.TrimSpace(c.PythonRuntime); mode != "" {
+		return mode
+	}
+	return "path"
 }
 
 // VerifyStore loads global and project verify overlays from <overlay>/verify.yaml.
@@ -104,12 +119,41 @@ func (s *VerifyStore) VerifyTestCommand(projectDir string) string {
 	return s.Get(llm.SettingsScopeProject, projectDir).Test
 }
 
+// VerifyRecipe returns the effective declared verification command and its
+// resolved Python runtime mode ("auto", "bundled", or "path") from the winning
+// overlay, revalidating the project verify.yaml fresh from disk so edits,
+// deletions, or invalidations during approval cannot be masked by projectCache.
+func (s *VerifyStore) VerifyRecipe(projectDir string) (string, string) {
+	if s == nil {
+		return "", ""
+	}
+	s.mu.RLock()
+	var cfg VerifyConfig
+	if s.global != nil {
+		cfg = *s.global
+	}
+	s.mu.RUnlock()
+	if projectDir != "" {
+		if proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile); ok && rejected == nil {
+			cfg = mergeVerifyConfig(cfg, proj)
+		}
+	}
+	return cfg.Test, cfg.EffectivePythonRuntime()
+}
+
 // PutProject persists a project verify overlay at <overlay>/verify.yaml.
+// Newly saved recipes record python_runtime explicitly (default "auto").
 func (s *VerifyStore) PutProject(projectDir string, cfg VerifyConfig) error {
 	if len(s.ProjectRejected(projectDir)) > 0 {
 		return ErrProjectSettingsNeedRepair
 	}
-	cfg = normalizeVerifyConfig(cfg)
+	cfg, err := validateVerifyConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if cfg.Test != "" && cfg.PythonRuntime == "" {
+		cfg.PythonRuntime = "auto"
+	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
@@ -124,16 +168,38 @@ func (s *VerifyStore) PutProject(projectDir string, cfg VerifyConfig) error {
 }
 
 func mergeVerifyConfig(base, overlay VerifyConfig) VerifyConfig {
-	out := base
+	// Resolve the (test, python_runtime) pair from one winning declaration:
+	// a blank project test command leaves the global pair intact, and a project
+	// test command wins both fields together without inheriting global mode.
 	if strings.TrimSpace(overlay.Test) != "" {
-		out.Test = overlay.Test
+		return normalizeVerifyConfig(overlay)
 	}
-	return normalizeVerifyConfig(out)
+	return normalizeVerifyConfig(base)
 }
 
 func normalizeVerifyConfig(cfg VerifyConfig) VerifyConfig {
 	cfg.Test = strings.TrimSpace(cfg.Test)
+	cfg.PythonRuntime = strings.TrimSpace(cfg.PythonRuntime)
 	return cfg
+}
+
+func validateVerifyConfig(cfg VerifyConfig) (VerifyConfig, error) {
+	cfg = normalizeVerifyConfig(cfg)
+	switch cfg.PythonRuntime {
+	case "", "auto", "bundled", "path":
+	default:
+		return VerifyConfig{}, &verifyPythonRuntimeError{msg: "verify.yaml: python_runtime must be auto, bundled, or path (got " + cfg.PythonRuntime + ")"}
+	}
+	if cfg.Test == "" && cfg.PythonRuntime != "" {
+		return VerifyConfig{}, &verifyPythonRuntimeError{msg: "verify.yaml: python_runtime requires a declared test command"}
+	}
+	return cfg, nil
+}
+
+type verifyPythonRuntimeError struct{ msg string }
+
+func (e *verifyPythonRuntimeError) Error() string {
+	return e.msg
 }
 
 func loadVerifyFile(path string) (VerifyConfig, error) {
@@ -145,7 +211,7 @@ func loadVerifyFile(path string) (VerifyConfig, error) {
 	if err := decodeProjectFile(data, &cfg); err != nil {
 		return VerifyConfig{}, err
 	}
-	return normalizeVerifyConfig(cfg), nil
+	return validateVerifyConfig(cfg)
 }
 
 func userVerifyPath() (string, error) {

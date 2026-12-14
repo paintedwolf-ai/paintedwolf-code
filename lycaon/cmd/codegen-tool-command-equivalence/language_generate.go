@@ -35,7 +35,7 @@ func generateLanguageCatalog(root string, check bool) error {
 }
 
 func loadLanguageCatalog(root string) (toolcontract.LanguageCatalog, error) {
-	catalog := toolcontract.LanguageCatalog{Version: 1, Contracts: map[string]json.RawMessage{}}
+	catalog := toolcontract.LanguageCatalog{Version: toolcontract.LanguageVersion, Contracts: map[string]json.RawMessage{}}
 	paths, err := filepath.Glob(filepath.Join(root, "config", "packs", "painted-wolf", "platform", "tools", "command-language-v1", "*.json"))
 	if err != nil {
 		return catalog, fmt.Errorf("list language sources: %w", err)
@@ -98,7 +98,7 @@ func loadLanguageCatalog(root string) (toolcontract.LanguageCatalog, error) {
 }
 
 func validateLanguageCatalog(root string, c toolcontract.LanguageCatalog) error {
-	if c.Language.Version != 1 || len(c.Language.Limits) == 0 || len(c.Language.SchemaCopy) < 2500 || len(c.Language.SchemaCopy) > 4000 {
+	if c.Language.Version != toolcontract.LanguageVersion || len(c.Language.Limits) == 0 || len(c.Language.SchemaCopy) < 2500 || len(c.Language.SchemaCopy) > 4000 {
 		return fmt.Errorf("language version, limits or compact schema copy invalid")
 	}
 	limits := map[string]bool{}
