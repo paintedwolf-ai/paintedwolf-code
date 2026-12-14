@@ -250,3 +250,22 @@ func TestControllerWithoutPlatformReportsUnavailable(t *testing.T) {
 		t.Fatalf("status without a platform inhibitor = %+v", got)
 	}
 }
+
+func TestObserveDeliveredIgnoresUnrelatedTopicsAndRejectsMalformedPayloads(t *testing.T) {
+	controller := NewWithInhibitor(true, &fakeInhibitor{})
+	defer func() { _ = controller.Close() }()
+
+	if err := controller.ObserveDelivered(api.EventTopicMessage, []byte(`{not-json`)); err != nil {
+		t.Fatalf("unrelated topic returned error: %v", err)
+	}
+	if got := controller.Snapshot(); got.ActiveWorkCount != 0 || got.Inhibiting {
+		t.Fatalf("unrelated topic mutated status: %+v", got)
+	}
+
+	if err := controller.ObserveDelivered(api.EventTopicWorker, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed worker payload = nil error, want decode error")
+	}
+	if err := controller.ObserveDelivered(api.EventTopicScan, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed scan payload = nil error, want decode error")
+	}
+}
