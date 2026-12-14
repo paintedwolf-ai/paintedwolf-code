@@ -1780,6 +1780,7 @@ type pc11DeclaredCompactionPolicy struct {
 	messageSlice             int
 	summaryMessageTokens     int
 	sessionMinSavingsTokens  int
+	minSavingsPct            int
 }
 
 // pc11LoadDeclaredCompactionPolicy reads declared compaction bounds directly
@@ -1798,6 +1799,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 		MessageSlice             int `yaml:"message_slice"`
 		SummaryMessageTokens     int `yaml:"summary_message_tokens"`
 		SessionMinSavingsTokens  int `yaml:"session_min_savings_tokens"`
+		MinSavingsPct            int `yaml:"min_savings_pct"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return pc11DeclaredCompactionPolicy{}, fmt.Errorf("parse compaction.yaml: %w", err)
@@ -1810,6 +1812,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 		messageSlice:             doc.MessageSlice,
 		summaryMessageTokens:     doc.SummaryMessageTokens,
 		sessionMinSavingsTokens:  doc.SessionMinSavingsTokens,
+		minSavingsPct:            doc.MinSavingsPct,
 	}
 	if cfg.BudgetTriggerPct > 0 {
 		p.budgetTriggerPct = cfg.BudgetTriggerPct
@@ -1834,6 +1837,11 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 	}
 	if p.sessionMinSavingsTokens <= 0 {
 		p.sessionMinSavingsTokens = 256
+	}
+	if p.minSavingsPct < 25 {
+		// Estimated token measurements require at least 25% savings
+		// (compaction_measure.go:108-110).
+		p.minSavingsPct = 25
 	}
 	return p, nil
 }
@@ -1861,16 +1869,28 @@ type pc11HistTurn struct {
 	isSummary bool
 }
 
+// pc11MeetsCompactionSavingsFloor checks both the absolute minimum savings
+// (session_min_savings_tokens) and the percentage savings floor (>= 25% for
+// estimated token counts, matching compaction_measure.go:108-113).
+func pc11MeetsCompactionSavingsFloor(droppedNewTokens int, policy pc11DeclaredCompactionPolicy) bool {
+	if droppedNewTokens <= policy.summaryMessageTokens {
+		return false
+	}
+	pct := max(policy.minSavingsPct, 25)
+	minSavings := max(policy.sessionMinSavingsTokens, (droppedNewTokens*pct+99)/100)
+	return droppedNewTokens-policy.summaryMessageTokens >= minSavings
+}
+
 // pc11EvaluateBackgroundAdoption distinguishes background scheduling from a
 // justified compaction adoption:
 //   - Never drops protected/recent rows below max(pruneProtectTailMessages, keepRecentMessages).
-//   - Starts with declared message_slice as the initial page limit and doubles
-//     up to min(MaxCompactionRows, initial*4) only when the initial prefix does
-//     not yet meet the savings floor (mirroring compaction/reduction_page.go).
-//   - Accounts for the +1 replacement summary row when checking row-bound relief (simRows+1 < curRows).
-//   - Tracks prior summary rows separately so replacing an existing summary
-//     without newly eligible non-summary material meeting summaryMessageTokens +
-//     sessionMinSavingsTokens cannot justify repeated cuts.
+//   - Starts with declared message_slice as the initial page limit and requires
+//     both absolute and >=25% savings (pc11MeetsCompactionSavingsFloor) even on
+//     rowTriggered pages, doubling the page up to min(MaxCompactionRows, initial*4)
+//     when the first page fails the usefulness test (matching reduction_page.go).
+//   - Hard row recovery (simRows+1 < curRows without meeting token savings) is
+//     permitted ONLY after the page has grown to exhaust all eligible rows up to
+//     maxPageRows — never bypassing savings checks on the initial page.
 func pc11EvaluateBackgroundAdoption(
 	histTurns []pc11HistTurn,
 	curHistDriver, curRows, targetRoom int,
@@ -1883,7 +1903,6 @@ func pc11EvaluateBackgroundAdoption(
 		initialSlice = 80
 	}
 	maxPageRows := min(messageview.MaxCompactionRows, initialSlice*4)
-	minRequiredTokens := policy.summaryMessageTokens + policy.sessionMinSavingsTokens
 
 	for pageLimit := initialSlice; ; {
 		drops, simRows, droppedNewTokens, droppedNewRows, exhausted := pc11SliceBackgroundPage(
@@ -1892,13 +1911,14 @@ func pc11EvaluateBackgroundAdoption(
 		if drops == 0 || droppedNewRows == 0 {
 			return 0, false
 		}
-		if rowTriggered && simRows+1 < curRows {
-			return drops, true
-		}
-		if !rowTriggered && droppedNewTokens >= minRequiredTokens {
+		useful := pc11MeetsCompactionSavingsFloor(droppedNewTokens, policy)
+		if useful && (!rowTriggered || simRows+1 < curRows) {
 			return drops, true
 		}
 		if exhausted || pageLimit >= maxPageRows {
+			if rowTriggered && simRows+1 < curRows {
+				return drops, true
+			}
 			return 0, false
 		}
 		pageLimit = min(maxPageRows, max(pageLimit+1, pageLimit*2))
@@ -3742,6 +3762,7 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 		messageSlice:             80,
 		summaryMessageTokens:     512,
 		sessionMinSavingsTokens:  256,
+		minSavingsPct:            25,
 	}
 	const (
 		liveBudget  = 100000
@@ -3828,14 +3849,27 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	if drops, adopt := pc11EvaluateBackgroundAdoption(summaryPlusExchanges, 512+129*200, 1+129*2, 50000, true, policy); !adopt || drops != 40 {
 		t.Fatalf("expected prior summary + whole exchanges off-by-one boundary to drop 40 turns (79 rows), got drops=%d adopt=%v", drops, adopt)
 	}
-	// 7. Initial page growth when first 80-row prefix is below summary+min_savings:
-	//    40 two-row turns * 15 tok = 600 < 768 -> page doubles to 160 rows (80 turns = 1200 >= 768) and adopts.
+	// 7. Initial page growth when first 80-row prefix is below absolute+25% savings:
+	//    40 two-row turns * 15 tok = 600 < 768 -> page doubles to 160 rows (80 turns = 1200;
+	//    1200-512=688 >= max(256, 300)) and adopts for BOTH pct-triggered and row-triggered!
 	tinyTurns := make([]pc11HistTurn, 100) // 200 rows, 15 tok/turn
 	for i := range tinyTurns {
 		tinyTurns[i] = pc11HistTurn{capTokens: 15, rows: 2}
 	}
 	if drops, adopt := pc11EvaluateBackgroundAdoption(tinyTurns, 1500, 200, 100, false, policy); !adopt || drops != 80 {
 		t.Fatalf("expected page growth from 80->160 rows when initial prefix < savings floor, got drops=%d adopt=%v", drops, adopt)
+	}
+	// Even on rowTriggered, first page failing savings floor MUST grow (not bypass savings on page 1).
+	if drops, adopt := pc11EvaluateBackgroundAdoption(tinyTurns, 1500, 200, 50000, true, policy); !adopt || drops != 80 {
+		t.Fatalf("expected rowTriggered page growth from 80->160 rows when first page fails savings, got drops=%d adopt=%v", drops, adopt)
+	}
+	// Percentage floor boundary: 680 tokens -> 680-512=168 < 256 (fails absolute);
+	// 1024 tokens -> 1024-512=512 >= max(256, 256) (passes both).
+	if pc11MeetsCompactionSavingsFloor(680, policy) {
+		t.Fatal("expected 680 tokens to fail savings floor")
+	}
+	if !pc11MeetsCompactionSavingsFloor(1024, policy) {
+		t.Fatal("expected 1024 tokens to pass absolute+25% savings floor")
 	}
 
 	// Negative control: premature / extra history cut on warm step 15 where no cut
