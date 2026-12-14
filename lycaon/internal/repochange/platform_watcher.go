@@ -2,9 +2,13 @@ package repochange
 
 import (
 	"context"
+	"errors"
+	"os"
 
 	"github.com/fsnotify/fsnotify"
 )
+
+var errAnchoredWatchUnsupported = errors.New("identity-bound watch registration unsupported by backend")
 
 // platformWatcher is the fsnotify surface the registry needs, so macOS can use
 // recursive FSEvents instead of kqueue's descriptor-per-entry watches.
@@ -17,6 +21,13 @@ type platformWatcher interface {
 	EventChannel() <-chan fsnotify.Event
 	ResyncChannel() <-chan struct{}
 	ErrorChannel() <-chan error
+}
+
+// anchoredPlatformWatcher installs a directory watch bound directly to an
+// already-open root-confined directory handle, eliminating path-resolution
+// races between ancestor verification and kernel watch installation.
+type anchoredPlatformWatcher interface {
+	AddAnchored(path string, dir *os.File) error
 }
 
 // SettleStatus reports the outcome of a watcher barrier and debouncer delivery.

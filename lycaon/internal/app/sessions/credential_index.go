@@ -68,15 +68,16 @@ type credentialStep struct {
 }
 
 type credentialIndex struct {
-	files    *credentialFiles
-	access   keylock.Group
-	work     workscope.Group
-	events   activityPublisher
-	coverage func(string) repochange.CredentialWatchCoverage
-	now      func() time.Time
-	after    func(time.Duration) <-chan time.Time
-	stop     func()
-	onScan   func(rootPath, path string)
+	files          *credentialFiles
+	access         keylock.Group
+	work           workscope.Group
+	events         activityPublisher
+	coverage       func(string) repochange.CredentialWatchCoverage
+	now            func() time.Time
+	after          func(time.Duration) <-chan time.Time
+	startupTimeout time.Duration
+	stop           func()
+	onScan         func(rootPath, path string)
 
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
@@ -533,10 +534,20 @@ func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 		var endCov repochange.CredentialWatchCoverage
 		if err == nil && step.full {
 			endCov = i.sampleCoverage(root.path)
+			var startupTimer <-chan time.Time
 			for endCov.Starting && endCov.Ready != nil && !endCov.Faulted && !endCov.Overflowed {
+				if startupTimer == nil {
+					timeout := i.startupTimeout
+					if timeout <= 0 {
+						timeout = credentialStartupTimeout
+					}
+					startupTimer = i.after(timeout)
+				}
 				select {
 				case <-endCov.Ready:
 					endCov = i.sampleCoverage(root.path)
+				case <-startupTimer:
+					err = errCredentialStartupTimeout
 				case <-ctx.Done():
 					err = ctx.Err()
 				}
@@ -664,6 +675,13 @@ func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot) (
 func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endCov repochange.CredentialWatchCoverage, err error) {
 	root.applying = false
 	if err != nil {
+		if errors.Is(err, errCredentialStartupTimeout) {
+			root.failedCoverage = endCov
+			root.err = errCredentialCoverageUnavailable
+			root.ready = false
+			i.signal(root)
+			return
+		}
 		if denied := projectroot.DeniedCoverage(root.path, err); denied != nil {
 			err = denied
 		}

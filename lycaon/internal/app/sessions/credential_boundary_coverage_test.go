@@ -1,26 +1,31 @@
 package sessions
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/httpaction/httpactiontest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -251,53 +256,113 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 		})
 	})
 
-	// A10 recipient controls for rotated boundary value: verify BOTH model screening
-	// with a real recording HTTP provider AND actual toolexecution + HTTP tool admission.
+	// A10 recipient controls for rotated boundary value:
+	// 1. Real screened Anthropic provider (llm.Registry + SetOutboundSecretScreen + anthropic.New)
+	//    hitting a local recording HTTP server: prove ZERO wire writes on withheld rotated secret,
+	//    PLUS a positive recorded wire write for an allowed control value through the same provider.
 	rotatedVal := "ci00-build-rot-2222"
 	allowedControl := "ci00-allowed-control-plain-text"
 	matcher := buildTestSecretMatcher(t, files, "proj-1")
 
-	var recordedMu sync.Mutex
-	var recordedBodies []string
-	recorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var providerMu sync.Mutex
+	var providerBodies []string
+	providerRecorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		recordedMu.Lock()
-		recordedBodies = append(recordedBodies, string(body))
-		recordedMu.Unlock()
+		providerMu.Lock()
+		providerBodies = append(providerBodies, string(body))
+		providerMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`)
 	}))
-	defer recorder.Close()
+	defer providerRecorder.Close()
 
-	modelCards := 0
+	var modelCards atomic.Int32
 	modelScreen := llm.NewModelSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
-		modelCards++
-		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
+		modelCards.Add(1)
+		return secretmatch.Resolution{Decision: secretmatch.Withhold, Guidance: "boundary rotated secret withheld"}, nil
 	})
-	screenedReq, err := modelScreen.Screen(t.Context(), llm.ScreenDestination{ID: "provider"}, modelcall.CompletionRequest{
-		Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "chat"},
-		Messages: []api.Message{{
-			Role:    api.MessageRoleTool,
-			Content: "leaked=" + rotatedVal + " control=" + allowedControl,
-		}},
+	secRuntime := &security.Runtime{CredentialFiles: files}
+	modelScreen.SetManagedSecretEvidence(func(ctx context.Context, projectID, sessionID string) ([]secretmatch.Remembered, error) {
+		return secRuntime.ModelScreeningValuesForWait(ctx, tools.CredentialWait{ProjectID: projectID, SessionID: sessionID})
 	})
-	testutil.FailErr(t, "screen rotated boundary value for model", err)
-	serialized, err := json.Marshal(screenedReq.Messages)
-	testutil.FailErr(t, "marshal screened model request", err)
-	resp, err := http.Post(recorder.URL, "application/json", bytes.NewReader(serialized))
-	testutil.FailErr(t, "post screened request to recording provider", err)
-	_ = resp.Body.Close()
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
+	testutil.FailErr(t, "open provider catalog", err)
+	llmReg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
+	testutil.FailErr(t, "new llm registry", err)
+	llmReg.SetOutboundSecretScreen(modelScreen)
+	testutil.FailErr(t, "register anthropic recording provider", llmReg.Register(
+		anthropic.New("anthropic-recording", providerRecorder.URL, "test-api-key", []modelinfo.Entry{{ID: "claude-test"}}),
+	))
+	screenedProvider, err := llmReg.Get("anthropic-recording")
+	testutil.FailErr(t, "resolve screened provider", err)
 
-	recordedMu.Lock()
-	gotBody := strings.Join(recordedBodies, "\n")
-	recordedMu.Unlock()
-	if modelCards != 1 || strings.Contains(gotBody, rotatedVal) || !strings.Contains(gotBody, allowedControl) {
-		t.Fatalf("recording provider check failed: cards=%d body=%q", modelCards, gotBody)
+	// Withheld rotated boundary secret MUST NOT write to providerRecorder.
+	_, err = screenedProvider.Complete(t.Context(), modelcall.CompletionRequest{
+		Model:    "claude-test",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "chat"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "leaked=" + rotatedVal}},
+	})
+	if err == nil || modelCards.Load() != 1 {
+		t.Fatalf("screened provider did not withhold rotated boundary value: cards=%d err=%v", modelCards.Load(), err)
 	}
+	providerMu.Lock()
+	if len(providerBodies) != 0 {
+		t.Fatalf("withheld provider request wrote %d times to wire recorder", len(providerBodies))
+	}
+	providerMu.Unlock()
+
+	// Positive allowed control through the exact same screened provider reaches the wire.
+	_, err = screenedProvider.Complete(t.Context(), modelcall.CompletionRequest{
+		Model:    "claude-test",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "chat"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "control=" + allowedControl}},
+	})
+	testutil.FailErr(t, "allowed control through screened provider", err)
+	providerMu.Lock()
+	gotProviderBodies := append([]string(nil), providerBodies...)
+	providerMu.Unlock()
+	if len(gotProviderBodies) != 1 || strings.Contains(gotProviderBodies[0], rotatedVal) || !strings.Contains(gotProviderBodies[0], allowedControl) {
+		t.Fatalf("screened provider wire bodies = %v, want 1 body with allowedControl and no rotatedVal", gotProviderBodies)
+	}
+
+	// 2. Controlled http_request tool via toolexecution.NewExecutor.Invoke hitting a
+	//    recording server: prove ZERO writes on withheld rotated boundary secret AND
+	//    1 recorded write on allowed positive control via the same tool route.
+	var toolMu sync.Mutex
+	var toolBodies []string
+	toolRecorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		toolMu.Lock()
+		toolBodies = append(toolBodies, string(body))
+		toolMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer toolRecorder.Close()
+	parsedToolURL, err := url.Parse(toolRecorder.URL)
+	testutil.FailErr(t, "parse tool recorder url", err)
+	toolPort, err := strconv.Atoi(parsedToolURL.Port())
+	testutil.FailErr(t, "parse tool recorder port", err)
+	t.Cleanup(confine.SetEgressRuleEvaluator(func(_ context.Context, _ confine.EgressCommand, _ string) confine.EgressRuleResult {
+		return confine.EgressRuleResult{}
+	}))
+	confine.SetEgressPosture(confine.PostureObserve)
+	confine.SetEgressPostureResolver(func(confine.EgressCommand) confine.EgressPosture { return confine.PostureObserve })
+	confine.SetEgressResolver(func(_ context.Context, _ confine.EgressCommand, ep egressproxy.Endpoint, _ *confine.EgressDetectionCitation) bool {
+		return ep.Host == "127.0.0.1" && ep.Port == uint16(toolPort)
+	})
+	t.Cleanup(func() {
+		confine.SetEgressResolver(nil)
+		confine.SetEgressPostureResolver(nil)
+		confine.SetEgressPosture(confine.PostureObserve)
+	})
 
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true, "wait": true}}})
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "chat", RootSessionID: "chat", Agent: "implement"},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, ActiveRootID: "r1"},
+		Local:    tools.InvocationLocal{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{uint16(toolPort)}},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	}
 	outboundCards := 0
@@ -315,17 +380,29 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 		return "ok", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	_, err = executor.Invoke(t.Context(), "http_request", map[string]any{"url": "https://recipient.example/", "method": "POST", "body_text": rotatedVal}, tc)
+	_, err = executor.Invoke(t.Context(), "http_request", map[string]any{
+		"url": toolRecorder.URL, "method": "POST", "body_text": rotatedVal,
+	}, tc)
 	var refusal *toolrejection.ToolReject
 	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != toolrejection.OutboundSecretDeniedCode {
 		t.Fatalf("tool admission failed to block rotated boundary value: cards=%d err=%v", outboundCards, err)
 	}
-	// Verify recording server received ZERO writes from the withheld HTTP tool call.
-	recordedMu.Lock()
-	bodyCount := len(recordedBodies)
-	recordedMu.Unlock()
-	if bodyCount != 1 {
-		t.Fatalf("withheld HTTP tool wrote to recording recipient: requests=%d", bodyCount)
+	toolMu.Lock()
+	if len(toolBodies) != 0 {
+		t.Fatalf("withheld HTTP tool wrote %d times to recording recipient", len(toolBodies))
+	}
+	toolMu.Unlock()
+
+	// Positive allowed control via the exact same http_request tool route records 1 write.
+	_, err = executor.Invoke(t.Context(), "http_request", map[string]any{
+		"url": toolRecorder.URL, "method": "POST", "body_text": allowedControl,
+	}, tc)
+	testutil.FailErr(t, "allowed control through http_request tool", err)
+	toolMu.Lock()
+	gotToolBodies := append([]string(nil), toolBodies...)
+	toolMu.Unlock()
+	if len(gotToolBodies) != 1 || gotToolBodies[0] != allowedControl {
+		t.Fatalf("http_request tool recorded bodies = %v, want [%q]", gotToolBodies, allowedControl)
 	}
 	// Actual tool execution entry succeeds when coverage is current.
 	if _, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tc); err != nil || probeRuns != 1 {
@@ -349,6 +426,7 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 	})
 	testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
 	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+	repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
 	testutil.FailErr(t, "post-startup await", awaitCredentials(t.Context(), files))
 
 	// Wire model screen with both waiting and non-waiting evidence readers to verify
@@ -753,6 +831,52 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		scanMu.Unlock()
 		t.Fatalf("pure opening triggered %d full passes (all scans=%v shared=%d cred=%d cov=%+v), want 1",
 			gotPasses, gotAll, repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpoch(root).Value, repochange.CredentialCoverage(root))
+	}
+}
+
+func TestCredentialStartupTimeoutFailsClosedAndShutdownUnblocks(t *testing.T) {
+	// 1. Bounded startup timeout: a stuck Ready channel fails closed with
+	// errCredentialCoverageUnavailable instead of parking the runner forever.
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	neverReady := make(chan struct{})
+	files.index.startupTimeout = 20 * time.Millisecond
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{
+			Root: root, Watching: true, Registered: true, Starting: true, Ready: neverReady, Incarnation: 1,
+		}
+	}
+	if err := awaitCredentials(t.Context(), files); !errors.Is(err, errCredentialCoverageUnavailable) {
+		t.Fatalf("stuck startup await = %v, want errCredentialCoverageUnavailable", err)
+	}
+
+	// 2. Shutdown/withdrawal cancellation unblocks a runner parked on Ready cleanly.
+	files2 := credentialFilesFixture(t)
+	root2 := attachCredentialRoot(t, files2)
+	neverReady2 := make(chan struct{})
+	files2.index.startupTimeout = time.Hour
+	files2.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{
+			Root: root2, Watching: true, Registered: true, Starting: true, Ready: neverReady2, Incarnation: 1,
+		}
+	}
+	awaitDone := make(chan error, 1)
+	go func() {
+		awaitDone <- awaitCredentials(t.Context(), files2)
+	}()
+	testutil.WaitFor(t, "runner started waiting on Ready", func() bool {
+		files2.index.mu.Lock()
+		defer files2.index.mu.Unlock()
+		r := files2.index.roots[credentialRootKey("proj-1", "r1")]
+		return r != nil && r.running && r.applying
+	})
+	closeCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	testutil.FailErr(t, "close index unblocks startup wait", files2.closeCredentialIndex(closeCtx))
+	select {
+	case <-awaitDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("await did not unblock after index shutdown during startup wait")
 	}
 }
 

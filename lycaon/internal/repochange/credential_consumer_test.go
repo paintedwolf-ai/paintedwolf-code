@@ -17,28 +17,32 @@ import (
 )
 
 type fakeNonrecursivePlatformWatcher struct {
-	mu      sync.Mutex
-	watched map[string]struct{}
-	failOn  map[string]error
-	onAdd   func(path string)
-	events  chan fsnotify.Event
-	resync  chan struct{}
-	errs    chan error
-	closed  bool
+	mu            sync.Mutex
+	watched       map[string]struct{}
+	watchedInodes map[string]os.FileInfo
+	failOn        map[string]error
+	onAdd         func(path string)
+	pathAddCalls  int
+	events        chan fsnotify.Event
+	resync        chan struct{}
+	errs          chan error
+	closed        bool
 }
 
 func newFakeNonrecursivePlatformWatcher() *fakeNonrecursivePlatformWatcher {
 	return &fakeNonrecursivePlatformWatcher{
-		watched: map[string]struct{}{},
-		failOn:  map[string]error{},
-		events:  make(chan fsnotify.Event, 64),
-		resync:  make(chan struct{}, 8),
-		errs:    make(chan error, 8),
+		watched:       map[string]struct{}{},
+		watchedInodes: map[string]os.FileInfo{},
+		failOn:        map[string]error{},
+		events:        make(chan fsnotify.Event, 64),
+		resync:        make(chan struct{}, 8),
+		errs:          make(chan error, 8),
 	}
 }
 
 func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
 	f.mu.Lock()
+	f.pathAddCalls++
 	hook := f.onAdd
 	f.mu.Unlock()
 	if hook != nil {
@@ -53,6 +57,30 @@ func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
 		return err
 	}
 	f.watched[path] = struct{}{}
+	return nil
+}
+
+func (f *fakeNonrecursivePlatformWatcher) AddAnchored(path string, dir *os.File) error {
+	f.mu.Lock()
+	hook := f.onAdd
+	f.mu.Unlock()
+	if hook != nil {
+		hook(path)
+	}
+	info, err := dir.Stat()
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return errors.New("closed")
+	}
+	if err := f.failOn[path]; err != nil {
+		return err
+	}
+	f.watched[path] = struct{}{}
+	f.watchedInodes[path] = info
 	return nil
 }
 
@@ -481,11 +509,32 @@ func TestCredentialConsumerRegistrationUnregisterInterleaving(t *testing.T) {
 	}
 }
 
+// unanchoredFakePlatformWatcher omits anchoredPlatformWatcher so tests can
+// verify that nonrecursive backends without fd-bound registration refuse
+// unsafe path installation with explicit uncertainty and zero Add calls.
+type unanchoredFakePlatformWatcher struct {
+	inner *fakeNonrecursivePlatformWatcher
+}
+
+func (u *unanchoredFakePlatformWatcher) Add(path string) error               { return u.inner.Add(path) }
+func (u *unanchoredFakePlatformWatcher) Remove(path string) error            { return u.inner.Remove(path) }
+func (u *unanchoredFakePlatformWatcher) Close() error                        { return u.inner.Close() }
+func (u *unanchoredFakePlatformWatcher) WatchList() []string                 { return u.inner.WatchList() }
+func (u *unanchoredFakePlatformWatcher) HasWatch(path string) bool           { return u.inner.HasWatch(path) }
+func (u *unanchoredFakePlatformWatcher) EventChannel() <-chan fsnotify.Event { return u.inner.EventChannel() }
+func (u *unanchoredFakePlatformWatcher) ResyncChannel() <-chan struct{}      { return u.inner.ResyncChannel() }
+func (u *unanchoredFakePlatformWatcher) ErrorChannel() <-chan error          { return u.inner.ErrorChannel() }
+
 func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
-	buildSub := filepath.Join(root, "build", "sub")
+	buildDir := filepath.Join(root, "build")
+	buildSub := filepath.Join(buildDir, "sub")
 	testutil.FailErr(t, "mkdir build/sub", os.MkdirAll(buildSub, 0o755))
+	origInfo, err := os.Stat(buildSub)
+	testutil.FailErr(t, "stat original build/sub", err)
+	outsideInfo, err := os.Stat(outside)
+	testutil.FailErr(t, "stat outside", err)
 
 	reg := newBudgetedRegistry(64)
 	t.Cleanup(reg.CloseAll)
@@ -493,28 +542,55 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 	unreg := reg.RegisterCredentialRoot(t.Context(), root)
 	defer unreg()
 
-	// Instrument Add so that between verifyAnchoredDir and Add completion,
-	// build/ is replaced with a symlink pointing outside root!
+	// Part 1: Identity-bound registration (AddAnchored): replace build/ with a
+	// symlink to outside AND restore build/ before AddAnchored returns.
+	// Because AddAnchored binds to the open root-confined dir fd, ZERO path Add
+	// calls occur and the registered inode is strictly the original in-root dir.
+	pathAddsBefore := fw.pathAddCalls
 	swapped := false
+	backupDir := filepath.Join(root, "build-backup")
 	fw.onAdd = func(path string) {
 		if path == buildSub && !swapped {
 			swapped = true
-			buildDir := filepath.Join(root, "build")
-			_ = os.RemoveAll(buildDir)
+			_ = os.Rename(buildDir, backupDir)
 			_ = os.Symlink(outside, buildDir)
+			_ = os.Remove(buildDir)
+			_ = os.Rename(backupDir, buildDir)
 		}
 	}
 
-	beforeCov := reg.CredentialCoverage(root)
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildSub}})
 	if !swapped {
-		t.Fatal("test hook did not fire during Add")
+		t.Fatal("test hook did not fire during AddAnchored")
 	}
-	if fw.HasWatch(buildSub) || fw.HasWatch(outside) {
-		t.Fatal("ancestor replacement left an outside watch active")
+	if fw.pathAddCalls != pathAddsBefore {
+		t.Fatalf("anchored registration invoked unanchored path Add (%d -> %d)", pathAddsBefore, fw.pathAddCalls)
 	}
-	afterCov := reg.CredentialCoverage(root)
-	if afterCov.Complete || afterCov.LossEpoch <= beforeCov.LossEpoch {
-		t.Fatalf("ancestor replacement did not mark explicit uncertainty: before=%+v after=%+v", beforeCov, afterCov)
+	registeredInfo := fw.watchedInodes[buildSub]
+	if registeredInfo == nil || !os.SameFile(origInfo, registeredInfo) || os.SameFile(outsideInfo, registeredInfo) {
+		t.Fatalf("anchored watch did not bind original in-root inode")
+	}
+
+	// Part 2: Non-anchored backend refuses unsafe path registration with
+	// explicit uncertainty and ZERO Add calls on buildSub.
+	root2 := t.TempDir()
+	buildSub2 := filepath.Join(root2, "build", "sub")
+	testutil.FailErr(t, "mkdir root2 build/sub", os.MkdirAll(buildSub2, 0o755))
+	reg2 := newBudgetedRegistry(64)
+	t.Cleanup(reg2.CloseAll)
+	w2, fw2 := newNonrecursiveTestWatcher(t, reg2, root2)
+	w2.watcher = &unanchoredFakePlatformWatcher{inner: fw2}
+	unreg2 := reg2.RegisterCredentialRoot(t.Context(), root2)
+	defer unreg2()
+
+	pathAddsBefore2 := fw2.pathAddCalls
+	beforeCov2 := reg2.CredentialCoverage(root2)
+	reg2.SeedCredential(t.Context(), root2, []WatchDirectory{{Path: root2}, {Path: buildSub2}})
+	if fw2.pathAddCalls != pathAddsBefore2 {
+		t.Fatalf("unanchored backend installed path watch (%d -> %d), want 0 adds", pathAddsBefore2, fw2.pathAddCalls)
+	}
+	afterCov2 := reg2.CredentialCoverage(root2)
+	if afterCov2.Complete || afterCov2.LossEpoch <= beforeCov2.LossEpoch {
+		t.Fatalf("unanchored refusal did not record explicit uncertainty: before=%+v after=%+v", beforeCov2, afterCov2)
 	}
 }
