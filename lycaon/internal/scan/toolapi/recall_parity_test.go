@@ -291,7 +291,8 @@ func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir
 	disabled := false
 	testutil.FailErr(t, "disable security scanners", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &disabled}))
 
-	handlers := scantoolapi.NewRecordViewHandlers(nil, scantoolapi.ResultViews{}, nil, secStore, nil)
+	acct := &stubAccounting{resp: "{}"}
+	handlers := scantoolapi.NewRecordViewHandlers(nil, scantoolapi.ResultViews{}, nil, secStore, acct)
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-disabled"},
 		Workspace: tools.InvocationWorkspace{
@@ -313,9 +314,15 @@ func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir
 
 	enabled := true
 	testutil.FailErr(t, "re-enable security scanners", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &enabled}))
-	_, err = handlers.Findings(ctx, map[string]any{"project_dir": filepath.Join(t.TempDir(), "other")}, tctx)
+	_, err = handlers.Findings(ctx, map[string]any{
+		"view":        "accounting",
+		"project_dir": filepath.Join(t.TempDir(), "other"),
+	}, tctx)
 	var dirRej *toolrejection.ToolReject
 	if !errors.As(err, &dirRej) || dirRej.Code != scantoolapi.ScanProjectDirHostBoundCode {
-		t.Fatalf("findings with supplied project_dir: err = %v, want %s", err, scantoolapi.ScanProjectDirHostBoundCode)
+		t.Fatalf("findings accounting with supplied project_dir: err = %v, want %s", err, scantoolapi.ScanProjectDirHostBoundCode)
+	}
+	if acct.called != 0 {
+		t.Fatalf("supplied project_dir must reject before accounting dispatch, got acct.called = %d", acct.called)
 	}
 }

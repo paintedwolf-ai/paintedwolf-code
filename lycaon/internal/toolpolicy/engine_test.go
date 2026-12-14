@@ -385,15 +385,33 @@ func TestEngineListForPromptFiltersDeniedRecallViewsAndDropsEmptyRecordOnlyRecal
 		t.Fatal("IsOperationVisible for denied scan_summary must return false")
 	}
 
-	// Generic recall with scan.summary denied keeps recall and remaining authorized views.
-	engKeep := NewEngine(EngineDeps{
+	// Generic recall with the same sole scan.summary view denied must survive with zero authorized views.
+	engGenericZero := NewEngine(EngineDeps{
 		ToolLister: listInvoker{metas: []tools.ToolMeta{
-			{Name: "recall", RecallViews: []string{"scan.summary", "scan.list"}, ArgsSchema: genericSchema},
+			{Name: "recall", RecallViews: []string{"scan.summary"}, ArgsSchema: genericSchema},
 		}},
 		Rules: perToolRuleEvaluator{deny: map[string]string{"scan_summary": "DENIED_BY_RULE"}},
+	})
+	gotZero := engGenericZero.ListForPrompt(t.Context(), sess, "coordinator")
+	if len(gotZero) != 1 || gotZero[0].Name != "recall" || len(gotZero[0].RecallViews) != 0 {
+		t.Fatalf("generic recall with sole view denied must survive with zero views, got %+v", gotZero)
+	}
+
+	// Generic recall with scan.summary denied keeps recall and remaining authorized views
+	// without mutating the original lister catalog metadata.
+	origViews := []string{"scan.summary", "scan.list"}
+	origMetas := []tools.ToolMeta{
+		{Name: "recall", RecallViews: origViews, ArgsSchema: genericSchema},
+	}
+	engKeep := NewEngine(EngineDeps{
+		ToolLister: listInvoker{metas: origMetas},
+		Rules:      perToolRuleEvaluator{deny: map[string]string{"scan_summary": "DENIED_BY_RULE"}},
 	})
 	got := engKeep.ListForPrompt(t.Context(), sess, "coordinator")
 	if len(got) != 1 || got[0].Name != "recall" || len(got[0].RecallViews) != 1 || got[0].RecallViews[0] != "scan.list" {
 		t.Fatalf("generic recall filtering mismatch: got %+v", got)
+	}
+	if len(origMetas[0].RecallViews) != 2 || origMetas[0].RecallViews[0] != "scan.summary" || origMetas[0].RecallViews[1] != "scan.list" {
+		t.Fatalf("ListForPrompt mutated original lister catalog RecallViews: %+v", origMetas[0].RecallViews)
 	}
 }

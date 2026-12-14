@@ -6,48 +6,76 @@ import (
 	"testing"
 )
 
-func TestToolSummaryRecallVariants(t *testing.T) {
-	t.Run("scan record with data delegates to scanSummary", func(t *testing.T) {
-		summary, failed := toolSummary(
-			"recall",
-			json.RawMessage(`{"record":{"view":"scan.summary"}}`),
-			`{"record":{"view":"scan.summary","data":{"status":"complete","total_findings":3}}}`,
+func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
+	runRecallEvent := func(t *testing.T, id string, args json.RawMessage, result string) Event {
+		t.Helper()
+		eng := NewFollowEngine()
+		base := LLMRecord{SessionID: "s-" + id, AgentType: "coordinator", Messages: []LLMMessage{
+			{ID: "u0", Role: "user", Content: rawStr(t, "seed")},
+		}}
+		_ = eng.LLMEvents([]LLMRecord{base})
+
+		next := base
+		next.Messages = append(append([]LLMMessage{}, base.Messages...),
+			LLMMessage{ID: "a-" + id, Role: "assistant", Content: rawStr(t, ""), ToolCalls: []LLMToolCall{
+				{Name: "recall", Args: args},
+			}},
+			LLMMessage{ID: "t-" + id, Role: "tool", Content: rawStr(t, result)},
 		)
-		if failed || !strings.Contains(summary, "complete") {
-			t.Fatalf("toolSummary(recall scan with data) = (%q, %t), want complete summary", summary, failed)
+		for _, ev := range eng.LLMEvents([]LLMRecord{next}) {
+			if ev.Kind == EventTool && ev.Tool == "recall" {
+				return ev
+			}
+		}
+		t.Fatalf("expected paired recall EventTool for %s", id)
+		return Event{}
+	}
+
+	t.Run("registered scan record envelope with data delegates to scan summary", func(t *testing.T) {
+		ev := runRecallEvent(
+			t,
+			"scan-data",
+			json.RawMessage(`{"record":{"view":"scan.findings","params":{"scan_ids":["s1"]}}}`),
+			`[recall#1] {"record":{"view":"scan.findings","data":{"findings":[1,2,3]}}}`,
+		)
+		if ev.Failed || !strings.Contains(ev.Summary, "3 findings") {
+			t.Fatalf("recall scan record event = %+v, want non-failed summary with 3 findings", ev)
 		}
 	})
 
-	t.Run("scan record without data falls back to scan label", func(t *testing.T) {
-		summary, failed := toolSummary(
-			"recall",
+	t.Run("registered scan record envelope without data falls back to scan label", func(t *testing.T) {
+		ev := runRecallEvent(
+			t,
+			"scan-nodata",
 			json.RawMessage(`{"record":{"view":"scan.list"}}`),
-			`{"record":{"view":"scan.list"}}`,
+			`[recall#2] {"record":{"view":"scan.list"}}`,
 		)
-		if failed || summary != "scan" {
-			t.Fatalf("toolSummary(recall scan without data) = (%q, %t), want (\"scan\", false)", summary, failed)
+		if ev.Failed || ev.Summary != "scan" {
+			t.Fatalf("recall scan without data event = %+v, want non-failed summary \"scan\"", ev)
 		}
 	})
 
-	t.Run("non-scan recall summarizes inline args", func(t *testing.T) {
-		summary, failed := toolSummary(
-			"recall",
+	t.Run("generic recall with inline args summarizes args", func(t *testing.T) {
+		ev := runRecallEvent(
+			t,
+			"generic-args",
 			json.RawMessage(`{"query":"handle:read#1"}`),
-			`{"results":[]}`,
+			`[recall#3] {"results":[]}`,
 		)
-		if failed || !strings.Contains(summary, "handle:read#1") {
-			t.Fatalf("toolSummary(recall query) = (%q, %t), want query in summary", summary, failed)
+		if ev.Failed || !strings.Contains(ev.Summary, "handle:read#1") {
+			t.Fatalf("generic recall with args event = %+v, want query in summary", ev)
 		}
 	})
 
-	t.Run("non-scan recall with empty args falls back to result line", func(t *testing.T) {
-		summary, failed := toolSummary(
-			"recall",
+	t.Run("generic recall with empty args falls back to result line", func(t *testing.T) {
+		ev := runRecallEvent(
+			t,
+			"generic-empty",
 			json.RawMessage(`{}`),
-			"no matching records",
+			`[recall#4] no matching records`,
 		)
-		if failed || summary != "no matching records" {
-			t.Fatalf("toolSummary(recall empty args) = (%q, %t), want result text", summary, failed)
+		if ev.Failed || ev.Summary != "no matching records" {
+			t.Fatalf("generic recall empty args event = %+v, want result line", ev)
 		}
 	})
 }
