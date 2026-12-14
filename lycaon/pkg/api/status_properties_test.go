@@ -14,11 +14,11 @@ func TestCodeScanStatusActiveOnlyBeforeSettlement(t *testing.T) {
 	testutil.FailErr(t, "enumerate CodeScanStatus", err)
 	for _, status := range statuses {
 		want := status == api.CodeScanStatusPending || status == api.CodeScanStatusRunning
-		if status.Active() != want {
-			t.Errorf("%q active=%v", status, status.Active())
+		if status.IsActive() != want {
+			t.Errorf("%q active=%v", status, status.IsActive())
 		}
 	}
-	if api.CodeScanStatus("undeclared").Active() {
+	if api.CodeScanStatus("undeclared").IsActive() {
 		t.Fatal("an undeclared scan status must not hold the host awake")
 	}
 }
@@ -84,6 +84,37 @@ func TestWorkerOutputStateIsDeclaredForEveryWorkerAndResultStatus(t *testing.T) 
 			if !slices.Contains(api.AllWorkerStatusValues(), status) && state != api.WorkerDependencyStateBlocked {
 				t.Fatalf("undeclared worker status %q reads as %q", status, state)
 			}
+		}
+	}
+}
+
+func TestWorkerDispatchDefaultsOnlyApplyToOmissions(t *testing.T) {
+	t.Parallel()
+	for _, target := range api.AllExecutionTargetValues() {
+		if got, err := api.ResolveExecutionTarget(target); err != nil || got != target {
+			t.Errorf("execution target %q became %q: %v", target, got, err)
+		}
+	}
+	if got, err := api.ResolveExecutionTarget(""); err != nil || got != api.ExecutionTargetLocal {
+		t.Errorf("omitted execution target became %q: %v", got, err)
+	}
+	for _, mode := range api.AllTaskScopeModeValues() {
+		got, err := api.TaskScopeFromArgs(map[string]any{"scope": map[string]any{"mode": string(mode)}})
+		if err != nil || got.Mode != mode {
+			t.Errorf("task mode %q became %q: %v", mode, got.Mode, err)
+		}
+	}
+	for _, args := range []map[string]any{nil, {"scope": map[string]any{}}} {
+		if got, err := api.TaskScopeFromArgs(args); err != nil || got.Mode != api.TaskScopeModeRead {
+			t.Errorf("omitted task scope became %q: %v", got.Mode, err)
+		}
+	}
+	for _, raw := range []string{"future", "remote-unknown"} {
+		if got, err := api.ResolveExecutionTarget(api.ExecutionTarget(raw)); err == nil || got != "" {
+			t.Errorf("unknown target %q routed to %q: %v", raw, got, err)
+		}
+		if _, err := api.TaskScopeFromArgs(map[string]any{"scope": map[string]any{"mode": raw}}); err == nil {
+			t.Errorf("unknown scope %q accepted", raw)
 		}
 	}
 }
