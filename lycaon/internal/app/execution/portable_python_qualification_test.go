@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
@@ -374,33 +376,30 @@ func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
 	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build runtime", err)
 	fixture := bindInstalledCommandFixture(t, rt)
-	wsDir := fixture.Dir
 	scratchDir := fixture.ScratchDir
 
-	startOut, err := fixture.Invoke(t, ctx, "command", map[string]any{"command": "echo PARKED_RECALL_UNCONDITIONAL_OK &"}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		offered := []string{"command", "recall"}
-		tc.Identity.Agent = "implement"
-		tc.Turn.TurnOfferedToolNames = offered
-		tc.Turn.TurnToolPlan = toolsurface.Compile(offered, nil)
-		tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
-		tc.Turn.TurnRootCount = 1
-		tc.Turn.TurnRootCountKnown = true
-		tc.Host.SessionScratchDir = scratchDir
-		callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
-		return rt.Host.Registry.Run(callCtx, "command", args, tc)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	handle, err := fixture.Background.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID:   fixture.Session,
+		ProjectID:   "proj-parked-recall",
+		CommandLine: "parked-recall-job",
+		OriginTool:  "command",
+		ToolCallID:  "call-parked-recall",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, _ = io.WriteString(stdout, "PARKED_PAGE_1\n")
+			close(started)
+			<-release
+			_, _ = io.WriteString(stdout, "PARKED_RECALL_UNCONDITIONAL_OK\n")
+			return bgprocess.ProgramJobResult{ExitCode: 0}, nil
+		},
 	})
-	testutil.FailErr(t, "launch parked background command", err)
-	var bgStarted struct {
-		Handle string `json:"handle"`
-	}
-	testutil.FailErr(t, "decode parked background command result", json.Unmarshal([]byte(startOut), &bgStarted))
-	if bgStarted.Handle == "" {
-		t.Fatalf("expected background handle from parked command in %s, got %q", wsDir, startOut)
-	}
+	testutil.FailErr(t, "start parked background job", err)
+	<-started
 
-	// Negative control: without job.output grant, registered recall refuses.
+	// Negative control: without job.output grant, registered recall refuses with RECALL_SCOPE_NOT_PERMITTED.
 	_, denyErr := fixture.Invoke(t, ctx, "recall", map[string]any{
-		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": bgStarted.Handle, "cursor": "0"}},
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": handle, "cursor": "0"}},
 	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		offered := []string{"command", "recall"}
 		tc.Identity.Agent = "implement"
@@ -412,12 +411,20 @@ func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
 		return rt.Host.Registry.Run(callCtx, "recall", args, tc)
 	})
 	if rej := toolrejection.AsToolReject(denyErr); rej == nil || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		close(release)
 		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED refusal without job.output grant, got %v", denyErr)
 	}
 
-	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, bgStarted.Handle)
-	if !strings.Contains(got, "PARKED_RECALL_UNCONDITIONAL_OK") {
-		t.Fatalf("expected parked recall(job.output) output to contain marker, got %q", got)
+	// Release the parked job shortly after polling begins so pollParkedCommandOutputViaRecall
+	// exercises both live polling and settled completion through registered recall(job.output).
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		close(release)
+	}()
+
+	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, handle)
+	if !strings.Contains(got, "PARKED_PAGE_1") || !strings.Contains(got, "PARKED_RECALL_UNCONDITIONAL_OK") {
+		t.Fatalf("expected parked recall(job.output) output to contain both pages, got %q", got)
 	}
 }
 
