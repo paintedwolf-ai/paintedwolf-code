@@ -27,6 +27,12 @@ class ExecutionBinding(TypedDict):
     variant_id: str
 
 
+class GuestMarker(TypedDict):
+    format_version: int
+    desktop: str
+    package: str
+
+
 class NativePackagePath(TypedDict):
     format_version: int
     current_package: str

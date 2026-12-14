@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tempfile
 
+from .installed_evidence import GuestMarker
 from .payload import load as load_payload
 from .payload_inventory import Executable
 from .support_matrix import machines, support
@@ -105,9 +106,9 @@ def authority(binding, lease):
 
 def operation_lease(marker, marker_sha256, lease, binding, uid):
     """Admit only the root-written lease for this caller, package and existing guest marker."""
-    if (not isinstance(marker, dict) or set(marker) != {'format_version', 'desktop', 'package'}
+    if (not isinstance(marker, dict) or set(marker) != GuestMarker.__required_keys__
             or type(marker['format_version']) is not int or marker['format_version'] != 1
-            or marker['desktop'] not in {name.casefold() for name, row in support()['desktops'].items() if row['extracted_package_probe']} or marker['package'] != '/' + INSTALL):
+            or not isinstance(marker['desktop'], str) or marker['desktop'] not in {name.casefold() for name, row in support()['desktops'].items() if row['extracted_package_probe']} or marker['package'] != '/' + INSTALL):
         raise ValueError('existing disposable guest marker does not authorize this native package')
     expected = {'format_version': 1, 'uid': uid, 'tree': binding['tree'],
                 'engine_path': binding['pw']['path'], 'engine_sha256': binding['pw']['sha256'],
