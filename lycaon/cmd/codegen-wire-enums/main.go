@@ -50,7 +50,7 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 	}
 
 	var outputs []outputFile
-	schemaOutputs:=map[string]int{}
+	schemaOutputs := map[string]int{}
 	for _, e := range enums {
 		if e.GoPackage == "" || e.OpenAPI {
 			openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
@@ -87,19 +87,21 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 			schemaPath := filepath.Join(absRoot, filepath.FromSlash(rel))
 			// Multiple independent domains can project onto one schema. Build
 			// one staged file, carrying forward every preceding projection.
-			index,exists:=schemaOutputs[schemaPath]
+			index, exists := schemaOutputs[schemaPath]
 			if !exists {
 				source, err := os.ReadFile(schemaPath) // #nosec G304 -- vocabulary-declared repository path
-				if err!=nil{return nil,err}
-				index=len(outputs)
-				schemaOutputs[schemaPath]=index
-				outputs=append(outputs,outputFile{path:schemaPath,body:source,hint:"tool schema "+rel})
+				if err != nil {
+					return nil, err
+				}
+				index = len(outputs)
+				schemaOutputs[schemaPath] = index
+				outputs = append(outputs, outputFile{path: schemaPath, body: source, hint: "tool schema " + rel})
 			}
 			schemaBody, err := renderToolSchemaEnum(e, outputs[index].body)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", rel, err)
 			}
-			outputs[index].body=schemaBody
+			outputs[index].body = schemaBody
 		}
 
 		if e.TSGroups != nil {
