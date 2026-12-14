@@ -59,10 +59,10 @@ func TestReasoningReplayScopes(t *testing.T) {
 
 func TestProjectReasoningContinuationPolicies(t *testing.T) {
 	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{
-		{Match: []string{"claude-opus"}, Style: "adaptive", ContinuationPolicy: "require_fields"},
-		{Match: []string{"strip-model"}, Style: "effort_levels", ContinuationPolicy: "strip_reasoning"},
-		{Match: []string{"loop-model"}, Style: "thinking_type", ContinuationPolicy: "tool_loop_only"},
-		{Match: []string{"retain-model"}, Style: "budget_tokens", ContinuationPolicy: "retain_blocks"},
+		{Prefixes: []string{"claude-opus"}, Style: "adaptive", ContinuationPolicy: "require_fields"},
+		{Prefixes: []string{"strip-model"}, Style: "effort_levels", ContinuationPolicy: "strip_reasoning"},
+		{Prefixes: []string{"loop-model"}, Style: "thinking_type", ContinuationPolicy: "tool_loop_only"},
+		{Prefixes: []string{"retain-model"}, Style: "budget_tokens", ContinuationPolicy: "retain_blocks"},
 	})
 	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
 

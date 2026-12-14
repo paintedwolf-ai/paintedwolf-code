@@ -31,7 +31,7 @@ func TestUnsupportedReasoningOmitsControlsAcrossTransports(t *testing.T) {
 }
 
 func TestThinkingEvidencePrecedence(t *testing.T) {
-	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Match: []string{"family"}, Style: "effort_levels", AlwaysOn: true,
+	modelinfo.SetThinkingRules([]modelinfo.ThinkingRule{{Prefixes: []string{"family"}, Style: "effort_levels", AlwaysOn: true,
 		Controls: &modelinfo.ThinkingCapabilities{State: "supported", Efforts: []string{"high"}},
 	}})
 	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })

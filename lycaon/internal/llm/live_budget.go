@@ -20,6 +20,23 @@ type LocalProviderLookup interface {
 	IsLocalProvider(provider string) bool
 }
 
+// ProviderNamespaceLookup optionally reports the declared model_id_namespace
+// for a provider ID so ResolveTrueWindow strips only that provider's namespace.
+type ProviderNamespaceLookup interface {
+	ProviderNamespace(provider string) (modelinfo.ModelIDNamespace, bool)
+}
+
+func providerNamespace(provider string, lookup ContextLengthLookup) (modelinfo.ModelIDNamespace, bool) {
+	provider = strings.TrimSpace(provider)
+	if provider == "" || lookup == nil {
+		return modelinfo.ModelIDNamespaceNone, false
+	}
+	if nl, ok := lookup.(ProviderNamespaceLookup); ok {
+		return nl.ProviderNamespace(provider)
+	}
+	return modelinfo.ModelIDNamespaceNone, false
+}
+
 func isLocalProvider(provider string, lookup ContextLengthLookup) bool {
 	provider = strings.TrimSpace(provider)
 	if provider == "" {
@@ -80,7 +97,11 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 		}
 		return fb, WindowResolveFallback
 	}
-	if n, ok := windows.Lookup(model); ok && n > 0 {
+	if ns, known := providerNamespace(provider, lookup); known {
+		if n, ok := windows.LookupFor(ns, model); ok && n > 0 {
+			return n, WindowResolveMatchTable
+		}
+	} else if n, ok := windows.Lookup(model); ok && n > 0 {
 		return n, WindowResolveMatchTable
 	}
 	fb := windows.FallbackTrueWindow

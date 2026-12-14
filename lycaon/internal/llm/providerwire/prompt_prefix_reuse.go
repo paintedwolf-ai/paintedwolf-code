@@ -57,7 +57,7 @@ func (m prefixMeasurement) apply(out *observability.PromptCacheObservation) {
 
 // measurePrefixReuse compares the final serialized model input with the previous
 // request's. It reports what could be reused, never what a provider did reuse.
-func measurePrefixReuse(prev prefixBaseline, found bool, req modelcall.CompletionRequest, identity promptCacheIdentity, out observability.PromptCacheObservation) prefixMeasurement {
+func measurePrefixReuse(prev prefixBaseline, found bool, req modelcall.CompletionRequest, identity promptCacheIdentity, ns modelinfo.ModelIDNamespace, out observability.PromptCacheObservation) prefixMeasurement {
 	input := req.ControlCapture.ModelInput()
 	measured := prefixMeasurement{cutoffChange: req.Debug.HistoryCut.Change}
 	measured.baseline.cut = req.Debug.HistoryCut
@@ -77,7 +77,7 @@ func measurePrefixReuse(prev prefixBaseline, found bool, req modelcall.Completio
 	}
 	if len(input) > 0 {
 		measured.method = prefixProxyMethod
-		if counter, ok := prefixTokenCounter(req.Model); ok {
+		if counter, ok := prefixTokenCounter(ns, req.Model); ok {
 			if tokens, err := countSegments(counter, input[:common]); err == nil {
 				measured.method, measured.reusableTokens = "tokens:"+counter.Method(), tokens
 			}
@@ -87,8 +87,8 @@ func measurePrefixReuse(prev prefixBaseline, found bool, req modelcall.Completio
 	return measured
 }
 
-func prefixTokenCounter(model string) (tokenest.Counter, bool) {
-	encoding := modelinfo.DefaultModelContextWindows().TextEncoding(model)
+func prefixTokenCounter(ns modelinfo.ModelIDNamespace, model string) (tokenest.Counter, bool) {
+	encoding := modelinfo.DefaultModelContextWindows().TextEncodingFor(ns, model)
 	if encoding == "" {
 		return tokenest.Counter{}, false
 	}
