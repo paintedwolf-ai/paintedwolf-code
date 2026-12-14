@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -19,9 +20,22 @@ from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector
 from .cf04_common import CF04SidecarClient, finalize_family_evidence, start_sidecar
 
-FILES_PER_DIRECTORY = 500
-DIRECTORIES_PER_GROUP = 50
-SCALEFIXTURE_EXTENSIONS = (".go", ".ts", ".sql", ".py", ".md")
+
+def _scale_layout() -> tuple[int, int, tuple[str, ...]]:
+    path = Path(__file__).resolve().parents[4] / "lycaon/internal/scalefixture/layout.json"
+    layout = json.loads(path.read_text(encoding="utf-8"))
+    files, directories = layout["files_per_directory"], layout["directories_per_group"]
+    extensions = layout["extensions"]
+    if any(type(n) is not int or n < 1 for n in (files, directories)):
+        raise ValueError("invalid scale fixture dimensions")
+    if (not isinstance(extensions, list) or not extensions
+            or any(not isinstance(ext, str) or not re.fullmatch(r"[.][a-z0-9]+", ext) for ext in extensions)
+            or len(set(extensions)) != len(extensions)):
+        raise ValueError("invalid scale fixture extensions")
+    return files, directories, tuple(extensions)
+
+
+FILES_PER_DIRECTORY, DIRECTORIES_PER_GROUP, SCALEFIXTURE_EXTENSIONS = _scale_layout()
 
 
 @dataclass(frozen=True)
@@ -61,21 +75,15 @@ def write_scalefixture_tree(root: Path, files: int) -> ScaleTreeShape:
     root_path = Path(root)
     root_path.mkdir(parents=True, exist_ok=True)
     leaf_dirs = 0
-    group_dirs: set[int] = set()
+    group_dirs: set[Path] = set()
     total_bytes = 0
 
     for index in range(files):
-        directory = index // FILES_PER_DIRECTORY
-        group = directory // DIRECTORIES_PER_GROUP
-        dir_in_group = directory % DIRECTORIES_PER_GROUP
+        file_path = root_path / scalefixture_path(index)
         if index % FILES_PER_DIRECTORY == 0:
-            dir_path = root_path / f"g{group:03d}" / f"d{dir_in_group:03d}"
-            dir_path.mkdir(parents=True, exist_ok=True)
+            file_path.parent.mkdir(parents=True, exist_ok=True)
             leaf_dirs += 1
-            group_dirs.add(group)
-        else:
-            dir_path = root_path / f"g{group:03d}" / f"d{dir_in_group:03d}"
-        file_path = dir_path / f"f{index % FILES_PER_DIRECTORY:03d}{SCALEFIXTURE_EXTENSIONS[index % len(SCALEFIXTURE_EXTENSIONS)]}"
+            group_dirs.add(file_path.parent.parent)
         body = scalefixture_body(index)
         file_path.write_bytes(body)
         total_bytes += len(body)
