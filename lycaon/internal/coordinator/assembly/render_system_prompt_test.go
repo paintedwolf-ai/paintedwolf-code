@@ -2,12 +2,14 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -151,5 +153,38 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	}
 	if len(distinct) < 2 {
 		t.Fatalf("brief limits %v do not follow the receiving coordinator's window", distinct)
+	}
+}
+
+func TestReportLimitFollowsParentLinkAcrossPersonas(t *testing.T) {
+	t.Parallel()
+	contract, err := prompts.LoadPersonaContract()
+	testutil.FailErr(t, "load worker personas", err)
+	coordinator, err := agentdef.CoordinatorAgent()
+	testutil.FailErr(t, "load coordinator", err)
+	missing := errors.New("parent unavailable")
+	engine := &AssemblyEngine{}
+	engine.SetDeps(withTestTurnReader(AssemblyDeps{
+		WorkerSummaryMaxChars: func(context.Context, *api.Session) (int, error) {
+			return 0, missing
+		},
+	}))
+	surface := testPromptSurface(engine)
+	agents := contract.WorkerAgentIDs()
+	if len(agents) == 0 {
+		t.Fatal("no worker personas")
+	}
+	for _, agent := range append(agents, coordinator, "") {
+		for _, parent := range []string{"", "  ", "recipient"} {
+			session := &api.Session{ID: "session", ParentSessionID: parent, AgentType: agent}
+			_, err := surface.workerHostValues(t.Context(), session, nil)
+			if parent == "recipient" {
+				if !errors.Is(err, missing) {
+					t.Errorf("child persona %q lost parent failure: %v", agent, err)
+				}
+			} else if err != nil {
+				t.Errorf("root persona %q requested a parent limit: %v", agent, err)
+			}
+		}
 	}
 }
