@@ -189,6 +189,7 @@ func namesEpoch(expr ast.Expr) bool {
 // epochTrustExemptions compare epochs that are not watch-observation freshness.
 var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/app/sessions/credential_index.go:nextLocked", Reason: "consults repochange.CredentialCoverage through the index's injected coverage func sampled before acquiring i.mu"},
+	{Key: "internal/app/sessions/credential_index.go:sameSampledCoverage", Reason: "compares CredentialWatchCoverage.LossEpoch between two sampled coverage snapshots to detect health changes during multi-root sampling"},
 	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
 	{Key: "internal/app/sessions/credential_index.go:nextStreamStepLocked#credential", Reason: "helper called solely from nextLocked after verifying sampled CredentialWatchCoverage via coverageInvalid"},
 	{Key: "internal/app/sessions/credential_index_batch.go:enqueue", Reason: "deduplicates identical epoch deliveries in a pending batch; does not trust epoch equality for freshness"},

@@ -895,3 +895,112 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	t.Run("failed-identity-lookup-and-different-dir-recovery-with-unchanged-epochs", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		parent := t.TempDir()
+		rootDir := filepath.Join(parent, "attached")
+		testutil.FailErr(t, "mkdir attached", os.Mkdir(rootDir, 0o700))
+		testutil.FailErr(t, "seed original .env", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=original-dir-1111\n"), 0o600))
+		testutil.FailErr(t, "attach root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+			ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+		}))
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 51}
+		}
+		files.index.transientBackoff = time.Millisecond
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+		testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
+		cur, err := files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current while healthy", err)
+		if !cur {
+			t.Fatal("healthy root reported not current")
+		}
+
+		// Remove rootDir completely WITHOUT advancing watcher epochs: Lstat fails.
+		testutil.FailErr(t, "remove attached dir", os.RemoveAll(rootDir))
+		cur, err = files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current after missing dir", err)
+		if cur {
+			t.Fatal("Current reused stale snapshot when root directory disappeared with unchanged epochs")
+		}
+		if awaitErr := awaitCredentials(t.Context(), files); awaitErr == nil {
+			t.Fatal("Await succeeded on missing root directory")
+		}
+
+		// Recreate a DIFFERENT directory at the exact same path (new inode) with a new secret.
+		testutil.FailErr(t, "recreate attached dir", os.Mkdir(rootDir, 0o700))
+		testutil.FailErr(t, "seed replaced .env", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=replaced-dir-2222\n"), 0o600))
+		testutil.FailErr(t, "recover replaced directory", awaitCredentials(t.Context(), files))
+
+		var sawOldRetired, sawNewActive bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "original-dir-1111" && v.Retired {
+				sawOldRetired = true
+			}
+			if v.Secret() == "replaced-dir-2222" && !v.Retired {
+				sawNewActive = true
+			}
+		}
+		if !sawOldRetired || !sawNewActive {
+			t.Fatalf("replaced directory did not retire old and harvest new binding: %+v", files.harvest.FileValues("proj-1"))
+		}
+	})
+
+	t.Run("added-unready-root-during-held-current-sample", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootA := attachCredentialRoot(t, files)
+		rootB := t.TempDir()
+		testutil.FailErr(t, "seed root A", os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-1111\n"), 0o600))
+		testutil.FailErr(t, "seed root B", os.WriteFile(filepath.Join(rootB, ".env"), []byte("TOKEN=root-b-2222\n"), 0o600))
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 52}
+		}
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+		testutil.FailErr(t, "admit root A", awaitCredentials(t.Context(), files))
+
+		// While projectCurrent samples root A outside i.mu, attach an unready root B.
+		var injected atomic.Bool
+		files.index.onSampleCurrent = func(rootID string) {
+			if rootID == "r1" && injected.CompareAndSwap(false, true) {
+				rowB := db.ProjectRoots{
+					ID: "r2", ProjectID: "proj-1", Path: rootB, Label: "root-b", IsPrimary: 0, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+				}
+				_ = files.queries.CreateProjectRoot(context.Background(), db.CreateProjectRootParams{
+					ID: rowB.ID, ProjectID: rowB.ProjectID, Path: rowB.Path, Label: rowB.Label, IsPrimary: rowB.IsPrimary, AddedAt: rowB.AddedAt, Kind: rowB.Kind,
+				})
+				infoB, _ := os.Lstat(rootB)
+				files.index.mu.Lock()
+				files.index.roots[credentialRootKey(rowB.ProjectID, rowB.ID)] = newCredentialRoot(rowB, infoB)
+				files.index.mu.Unlock()
+			}
+		}
+
+		cur, err := files.Current(t.Context(), "proj-1")
+		testutil.FailErr(t, "current with concurrent added root", err)
+		if !injected.Load() {
+			t.Fatal("onSampleCurrent hook did not fire")
+		}
+		if cur {
+			t.Fatal("Current returned true despite an unready root being added while sampling")
+		}
+		files.index.onSampleCurrent = nil
+
+		// Await must reconcile the newly added root B before succeeding.
+		testutil.FailErr(t, "await added root B", awaitCredentials(t.Context(), files))
+		var sawB bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "root-b-2222" && !v.Retired {
+				sawB = true
+			}
+		}
+		if !sawB {
+			t.Fatal("Await returned without harvesting newly added root B")
+		}
+	})
+}
