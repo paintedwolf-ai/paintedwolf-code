@@ -26,7 +26,7 @@ from .sidecar_support import (
     _wait_tool_result,
 )
 from .slots_workers import _dispatch_worker_and_get_child
-from harness_requests import tool_call
+from harness_requests import tool_call, workflow_request
 
 
 def _run_finding_slot(
@@ -265,12 +265,10 @@ def _run_verdict_slot(
     if use_review_workflow:
         admitted = client.request(
             f"/v1/sessions/{sid}/workflow-runs",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "workflow_id": _GB06_REVIEW_WORKFLOW_ID,
-                "workflow_version": _GB06_REVIEW_WORKFLOW_VERSION,
-                "request": f"{prefix} Exercise submit_verdict for {selector}.",
-            },
+            workflow_request(
+                _GB06_REVIEW_WORKFLOW_ID, _GB06_REVIEW_WORKFLOW_VERSION,
+                f"{prefix} Exercise submit_verdict for {selector}.",
+            ),
         )
         workflow_run_id = str(admitted.get("id") or "")
     else:

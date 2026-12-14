@@ -12,6 +12,7 @@ from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
+    complete_leg_calls,
     CITATION_REFUSAL_CODES,
     ScriptedTurn,
     extract_product_observations,
@@ -476,19 +477,10 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     child_req2 = ctx.client.wait_pending(child_sid, timeout=ctx.poll_timeout)
     ctx.client.respond(
         child_req2["id"],
-        tool_calls=[
-            {
-                "id": str(uuid.uuid4()),
-                "name": "complete_leg",
-                "args": {
-                    "leg_status": "complete",
-                    "brief": "Surveyed service.go.",
-                    "findings": [
-                        {"path": "service.go", "line": 3, "evidence": "read#1", "note": "Run returns true."}
-                    ],
-                },
-            }
-        ],
+        tool_calls=complete_leg_calls(
+            "Surveyed service.go.",
+            [{"path": "service.go", "line": 3, "evidence": "read#1", "note": "Run returns true."}],
+        ),
     )
 
     # Wait for root to resume and extract leg-namespaced handle (e.g. <child_sid>:read#1)

@@ -31,7 +31,7 @@ from .sidecar_support import (
     _unwrap_closeout_grounding,
     _wait_for_session_pending,
 )
-from harness_requests import tool_call
+from harness_requests import tool_call, workflow_request
 
 
 def _run_gate_slot(
@@ -146,12 +146,10 @@ def _run_gate_slot(
         before = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
         client.request(
             f"/v1/sessions/{sid}/workflow-runs",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "workflow_id": "options",
-                "workflow_version": "1.0.0",
-                "request": f"{prefix} Decide whether gate.go is ready for {selector}.",
-            },
+            workflow_request(
+                "options", "1.0.0",
+                f"{prefix} Decide whether gate.go is ready for {selector}.",
+            ),
         )
         deadline = time.monotonic() + 120.0
         submitted = False
@@ -188,15 +186,10 @@ def _run_gate_slot(
                 else:
                     client.respond(
                         pend["id"],
-                        tool_calls=[
-                            tool_call(
-                                str(uuid.uuid4()), "complete_leg", {
-                                    "leg_status": "complete",
-                                    "brief": f"{prefix} Surveyed gate.go.",
-                                    "findings": [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
-                                },
-                            )
-                        ],
+                        tool_calls=complete_leg_calls(
+                            f"{prefix} Surveyed gate.go.",
+                            [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                        ),
                     )
             else:
                 client.respond(pend["id"], content=f"{prefix} Waiting for review gate.")
@@ -265,15 +258,10 @@ def _run_gate_slot(
         child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=[
-                tool_call(
-                    str(uuid.uuid4()), "complete_leg", {
-                        "leg_status": "complete",
-                        "brief": f"{prefix} Completed after finding gate check.",
-                        "findings": [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
-                    },
-                )
-            ],
+            tool_calls=complete_leg_calls(
+                f"{prefix} Completed after finding gate check.",
+                [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+            ),
         )
         try:
             root_resume = client.wait_pending(root_sid, timeout=30.0)
