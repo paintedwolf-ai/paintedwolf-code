@@ -151,7 +151,7 @@ func liveAssemblyWorkspaceRootLayoutCases(restrictedPath, draftPath string) []wo
 func assertLiveAssemblyWorkspaceRootLayout(
 	t *testing.T,
 	engine *prompts.FileTemplateEngine,
-	profiles *sandbox.ToolProfiles,
+	profiles []sandbox.ToolProfile,
 	restrictedPath string,
 	tc workspaceRootLayoutCase,
 	withCommand bool,
