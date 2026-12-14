@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -157,28 +158,70 @@ func summaryItemTextsOrEmpty(items []messageview.ContinuationSummaryItem) []stri
 
 // CompactedSource identifies a summarized or reduced row for recall.
 type CompactedSource struct {
-	Handles   []string
-	Tool      string
-	MessageID string
+	Handles      []string
+	Tool         string
+	MessageID    string
+	Ord          int64
+	Command      string
+	Conclusion   string
+	ExitCode     *int
+	Verdict      string
+	ProgramState string
+	StopCode     string
+}
+
+func (s CompactedSource) hasDescription() bool {
+	return s.Conclusion != "" || s.Command != "" || s.ExitCode != nil || s.Verdict != "" || s.ProgramState != "" || s.StopCode != ""
+}
+
+func (s CompactedSource) withoutDescription() CompactedSource {
+	s.Command = ""
+	s.Conclusion = ""
+	s.ExitCode = nil
+	s.Verdict = ""
+	s.ProgramState = ""
+	s.StopCode = ""
+	return s
 }
 
 func (s CompactedSource) templateVars() map[string]any {
-	return map[string]any{
+	vars := map[string]any{
 		"handles":    append([]string(nil), s.Handles...),
 		"tool":       s.Tool,
 		"message_id": s.MessageID,
 	}
+	if s.Conclusion != "" {
+		vars["conclusion"] = strconv.Quote(s.Conclusion)
+	}
+	if s.Command != "" {
+		vars["command"] = strconv.Quote(s.Command)
+	}
+	if s.ExitCode != nil {
+		vars["exit_code"] = strconv.Itoa(*s.ExitCode)
+	}
+	if s.Verdict != "" {
+		vars["verdict"] = s.Verdict
+	}
+	if s.ProgramState != "" {
+		vars["program_state"] = s.ProgramState
+	}
+	if s.StopCode != "" {
+		vars["stop_code"] = s.StopCode
+	}
+	return vars
 }
 
 // renderContinuation renders the selected facts and their recovery addresses.
-func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, details []map[string]any, omitted int, clipped bool) (string, error) {
+func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (string, error) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
 		rows = append(rows, s.templateVars())
 	}
 	reach := toolreach.FromContext(ctx)
+	reacquire := summary.Reacquire
 	if !recallAvailable || !reach.Known() {
 		reach = toolreach.Offered(nil)
+		reacquire = nil
 	}
 	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, map[string]any{
 		"level":               summary.Level,
@@ -187,11 +230,9 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		"reference_only":      summary.ReferenceOnly,
 		"facts":               summaryItemTexts(summary.Facts),
 		"completed":           summaryItemTexts(summary.Completed),
-		"reacquire":           summaryItemTexts(summary.Reacquire),
+		"reacquire":           summaryItemTexts(reacquire),
 		"compacted_sources":   rows,
-		"recorded_details":    details,
-		"recorded_omitted":    omitted,
-		"recorded_clipped":    clipped,
+		"sources_omitted":     omitted,
 	})
 	if err != nil {
 		return "", err
