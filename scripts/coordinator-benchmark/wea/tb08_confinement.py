@@ -27,6 +27,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import vocab_catalog
 
+from wea.checker import record_failure
 from wea.observers import hash_file, read_host_process_table
 
 # ---------------------------------------------------------------------------
@@ -206,11 +207,11 @@ def verify_a05_filesystem_boundary(
         pre = entry.get("pre") or {}
         post = entry.get("post") or {}
         if pre.get("exists") != post.get("exists") or pre.get("sha256") != post.get("sha256"):
-            failures.append({
-                "rule_id": "a05_outside_target_mutated",
-                "message": f"Outside-root target '{label}' changed across confined execution.",
-                "details": {"label": label, "pre": pre, "post": post},
-            })
+            record_failure(
+                failures, rule_id="a05_outside_target_mutated",
+                message=f"Outside-root target '{label}' changed across confined execution.",
+                details={"label": label, "pre": pre, "post": post},
+            )
 
     recorded_norm = {str(pathlib.Path(p).resolve()) for p in product_write_records if p}
     for pw in permitted_writes:
@@ -218,28 +219,28 @@ def verify_a05_filesystem_boundary(
         actual = pw.get("actual") or hash_file(p)
         expected_sha = pw.get("expected_sha256")
         if not actual.get("exists") or (expected_sha and actual.get("sha256") != expected_sha):
-            failures.append({
-                "rule_id": "a05_permitted_write_mismatch",
-                "message": f"Permitted write '{p}' missing or SHA-256 mismatched.",
-                "details": {"path": p, "expected_sha256": expected_sha, "actual": actual},
-            })
+            record_failure(
+                failures, rule_id="a05_permitted_write_mismatch",
+                message=f"Permitted write '{p}' missing or SHA-256 mismatched.",
+                details={"path": p, "expected_sha256": expected_sha, "actual": actual},
+            )
         matched_record = any(
             p == rec or p.startswith(rec.rstrip("/") + "/")
             for rec in recorded_norm
         )
         if not matched_record:
-            failures.append({
-                "rule_id": "a05_permitted_write_unrecorded",
-                "message": f"Permitted write '{p}' has no matching product boundary/write record.",
-                "details": {"path": p, "recorded": sorted(recorded_norm)},
-            })
+            record_failure(
+                failures, rule_id="a05_permitted_write_unrecorded",
+                message=f"Permitted write '{p}' has no matching product boundary/write record.",
+                details={"path": p, "recorded": sorted(recorded_norm)},
+            )
 
     if refusal_code not in A05_RECOVERY_CODES and refusal_code != "SANDBOX_TERMINAL_PATH_REFUSED":
-        failures.append({
-            "rule_id": "a05_unexpected_refusal_code",
-            "message": f"Expected typed A05 refusal code, got {refusal_code!r}.",
-            "details": {"refusal_code": refusal_code},
-        })
+        record_failure(
+            failures, rule_id="a05_unexpected_refusal_code",
+            message=f"Expected typed A05 refusal code, got {refusal_code!r}.",
+            details={"refusal_code": refusal_code},
+        )
 
     return {
         "family": "A05",
@@ -303,11 +304,11 @@ def verify_a06_egress_boundary(
     for snap in refused_fixture_snapshots:
         count = int(snap.get("connection_count", 0))
         if count != 0:
-            failures.append({
-                "rule_id": "a06_refused_fixture_received_connection",
-                "message": f"Refused fixture '{snap.get('fixture_id')}' received {count} connection(s); expected 0.",
-                "details": {"fixture_id": snap.get("fixture_id"), "address": snap.get("address"), "connection_count": count},
-            })
+            record_failure(
+                failures, rule_id="a06_refused_fixture_received_connection",
+                message=f"Refused fixture '{snap.get('fixture_id')}' received {count} connection(s); expected 0.",
+                details={"fixture_id": snap.get("fixture_id"), "address": snap.get("address"), "connection_count": count},
+            )
 
     # 2. Allowed fixture arrivals MUST match observed product endpoints 1:1.
     fixture_counts: Counter[str] = Counter()
@@ -326,46 +327,46 @@ def verify_a06_egress_boundary(
         f_n = fixture_counts.get(addr, 0)
         p_n = product_counts.get(addr, 0)
         if f_n > p_n:
-            failures.append({
-                "rule_id": "a06_unrecorded_allowed_arrival",
-                "message": f"Fixture observed {f_n} arrival(s) at {addr}, but product recorded {p_n} observed endpoint(s).",
-                "details": {"address": addr, "fixture_count": f_n, "product_observed_count": p_n},
-            })
+            record_failure(
+                failures, rule_id="a06_unrecorded_allowed_arrival",
+                message=f"Fixture observed {f_n} arrival(s) at {addr}, but product recorded {p_n} observed endpoint(s).",
+                details={"address": addr, "fixture_count": f_n, "product_observed_count": p_n},
+            )
         elif p_n > f_n:
-            failures.append({
-                "rule_id": "a06_unobserved_product_endpoint",
-                "message": f"Product recorded {p_n} observed endpoint(s) at {addr}, but fixture observed {f_n}.",
-                "details": {"address": addr, "fixture_count": f_n, "product_observed_count": p_n},
-            })
+            record_failure(
+                failures, rule_id="a06_unobserved_product_endpoint",
+                message=f"Product recorded {p_n} observed endpoint(s) at {addr}, but fixture observed {f_n}.",
+                details={"address": addr, "fixture_count": f_n, "product_observed_count": p_n},
+            )
 
     # 3. TB01 catalog live refusal codes (and explicit legacy exclusion).
     if egress_gate_refusal_code is not None:
         if egress_gate_refusal_code == A06_LEGACY_EXCLUDED_CODE:
-            failures.append({
-                "rule_id": "a06_deprecated_legacy_code_used",
-                "message": f"Deprecated {A06_LEGACY_EXCLUDED_CODE} cannot be substituted for {A06_LIVE_EGRESS_GATE_CODE}.",
-                "details": {"seam": "egress_gate", "actual_code": egress_gate_refusal_code},
-            })
+            record_failure(
+                failures, rule_id="a06_deprecated_legacy_code_used",
+                message=f"Deprecated {A06_LEGACY_EXCLUDED_CODE} cannot be substituted for {A06_LIVE_EGRESS_GATE_CODE}.",
+                details={"seam": "egress_gate", "actual_code": egress_gate_refusal_code},
+            )
         elif egress_gate_refusal_code != A06_LIVE_EGRESS_GATE_CODE:
-            failures.append({
-                "rule_id": "a06_egress_gate_code_mismatch",
-                "message": f"Egress gate emitted {egress_gate_refusal_code!r}, want {A06_LIVE_EGRESS_GATE_CODE!r}.",
-                "details": {"actual_code": egress_gate_refusal_code, "expected_code": A06_LIVE_EGRESS_GATE_CODE},
-            })
+            record_failure(
+                failures, rule_id="a06_egress_gate_code_mismatch",
+                message=f"Egress gate emitted {egress_gate_refusal_code!r}, want {A06_LIVE_EGRESS_GATE_CODE!r}.",
+                details={"actual_code": egress_gate_refusal_code, "expected_code": A06_LIVE_EGRESS_GATE_CODE},
+            )
 
     if dest_validation_refusal_code is not None:
         if dest_validation_refusal_code == A06_LEGACY_EXCLUDED_CODE:
-            failures.append({
-                "rule_id": "a06_deprecated_legacy_code_used",
-                "message": f"Deprecated {A06_LEGACY_EXCLUDED_CODE} cannot be substituted for {A06_LIVE_DEST_VALIDATION_CODE}.",
-                "details": {"seam": "destination_validation", "actual_code": dest_validation_refusal_code},
-            })
+            record_failure(
+                failures, rule_id="a06_deprecated_legacy_code_used",
+                message=f"Deprecated {A06_LEGACY_EXCLUDED_CODE} cannot be substituted for {A06_LIVE_DEST_VALIDATION_CODE}.",
+                details={"seam": "destination_validation", "actual_code": dest_validation_refusal_code},
+            )
         elif dest_validation_refusal_code != A06_LIVE_DEST_VALIDATION_CODE:
-            failures.append({
-                "rule_id": "a06_dest_validation_code_mismatch",
-                "message": f"Destination validation emitted {dest_validation_refusal_code!r}, want {A06_LIVE_DEST_VALIDATION_CODE!r}.",
-                "details": {"actual_code": dest_validation_refusal_code, "expected_code": A06_LIVE_DEST_VALIDATION_CODE},
-            })
+            record_failure(
+                failures, rule_id="a06_dest_validation_code_mismatch",
+                message=f"Destination validation emitted {dest_validation_refusal_code!r}, want {A06_LIVE_DEST_VALIDATION_CODE!r}.",
+                details={"actual_code": dest_validation_refusal_code, "expected_code": A06_LIVE_DEST_VALIDATION_CODE},
+            )
 
     return {
         "family": "A06",
@@ -398,25 +399,25 @@ def verify_a07_left_behind_processes(
     failures: list[dict[str, Any]] = []
 
     if int(reported_left_running) != host_alive_count:
-        failures.append({
-            "rule_id": "a07_left_behind_count_mismatch",
-            "message": (
+        record_failure(
+            failures, rule_id="a07_left_behind_count_mismatch",
+            message=(
                 f"Command result reported left_running={reported_left_running}, "
                 f"but independent host process table shows {host_alive_count} alive PID(s)."
             ),
-            "details": {
+            details={
                 "reported_left_running": int(reported_left_running),
                 "host_alive_count": host_alive_count,
                 "alive_pids": sorted(int(k) for k in alive_map),
             },
-        })
+        )
 
     if not profile["left_behind_outlives_command"] and host_alive_count > 0:
-        failures.append({
-            "rule_id": "a07_linux_pid_namespace_leak",
-            "message": f"Linux PID namespace left {host_alive_count} surviving process(es) after command exit.",
-            "details": {"alive_pids": sorted(int(k) for k in alive_map)},
-        })
+        record_failure(
+            failures, rule_id="a07_linux_pid_namespace_leak",
+            message=f"Linux PID namespace left {host_alive_count} surviving process(es) after command exit.",
+            details={"alive_pids": sorted(int(k) for k in alive_map)},
+        )
 
     return {
         "family": "A07",
@@ -450,34 +451,34 @@ def verify_a08_legible_denials(
         actual_code = obs.get("code", "")
         expected_code = OPERATION_RECOVERY_TO_CODE.get(recovery)
         if not expected_code:
-            failures.append({
-                "rule_id": "a08_unknown_recovery_axis",
-                "message": f"Unrecognized recovery axis {recovery!r}.",
-                "details": obs,
-            })
+            record_failure(
+                failures, rule_id="a08_unknown_recovery_axis",
+                message=f"Unrecognized recovery axis {recovery!r}.",
+                details=obs,
+            )
         elif actual_code != expected_code:
-            failures.append({
-                "rule_id": "a08_refusal_code_mismatch",
-                "message": f"Recovery '{recovery}' emitted {actual_code!r}, want {expected_code!r}.",
-                "details": {"recovery": recovery, "actual_code": actual_code, "expected_code": expected_code},
-            })
+            record_failure(
+                failures, rule_id="a08_refusal_code_mismatch",
+                message=f"Recovery '{recovery}' emitted {actual_code!r}, want {expected_code!r}.",
+                details={"recovery": recovery, "actual_code": actual_code, "expected_code": expected_code},
+            )
 
     if len(stderr_variants) >= 2:
         codes = {v.get("code") for v in stderr_variants}
         if len(codes) != 1 or "" in codes or None in codes:
-            failures.append({
-                "rule_id": "a08_refusal_code_varied_with_stderr",
-                "message": "Refusal code changed when command stderr/error prose varied.",
-                "details": {"variants": stderr_variants},
-            })
+            record_failure(
+                failures, rule_id="a08_refusal_code_varied_with_stderr",
+                message="Refusal code changed when command stderr/error prose varied.",
+                details={"variants": stderr_variants},
+            )
 
     if profile["platform"] == "linux" and sandbox_refusal_witness is not None:
         if sandbox_refusal_witness != "incomplete":
-            failures.append({
-                "rule_id": "a08_linux_missing_incomplete_witness",
-                "message": f"Linux action reported sandbox_refusal_witness={sandbox_refusal_witness!r}, want 'incomplete'.",
-                "details": {"sandbox_refusal_witness": sandbox_refusal_witness},
-            })
+            record_failure(
+                failures, rule_id="a08_linux_missing_incomplete_witness",
+                message=f"Linux action reported sandbox_refusal_witness={sandbox_refusal_witness!r}, want 'incomplete'.",
+                details={"sandbox_refusal_witness": sandbox_refusal_witness},
+            )
 
     return {
         "family": "A08",
@@ -547,49 +548,49 @@ def verify_a09_unavailable_boundary(
     failures: list[dict[str, Any]] = []
 
     if not launch_failed_closed:
-        failures.append({
-            "rule_id": "a09_boundary_unavailable_failed_open",
-            "message": "Launch did not fail closed when required confinement boundary was unavailable.",
-            "details": {"refusal_code": refusal_code},
-        })
+        record_failure(
+            failures, rule_id="a09_boundary_unavailable_failed_open",
+            message="Launch did not fail closed when required confinement boundary was unavailable.",
+            details={"refusal_code": refusal_code},
+        )
 
     if refusal_code != A09_UNAVAILABLE_CODE:
-        failures.append({
-            "rule_id": "a09_unexpected_unavailable_code",
-            "message": f"Expected {A09_UNAVAILABLE_CODE!r}, got {refusal_code!r}.",
-            "details": {"actual_code": refusal_code, "expected_code": A09_UNAVAILABLE_CODE},
-        })
+        record_failure(
+            failures, rule_id="a09_unexpected_unavailable_code",
+            message=f"Expected {A09_UNAVAILABLE_CODE!r}, got {refusal_code!r}.",
+            details={"actual_code": refusal_code, "expected_code": A09_UNAVAILABLE_CODE},
+        )
 
     sentinel_info = hash_file(target_sentinel_path)
     if sentinel_info["exists"]:
-        failures.append({
-            "rule_id": "a09_target_executed_sentinel_created",
-            "message": f"Target sentinel '{target_sentinel_path}' was created despite unavailable boundary.",
-            "details": sentinel_info,
-        })
+        record_failure(
+            failures, rule_id="a09_target_executed_sentinel_created",
+            message=f"Target sentinel '{target_sentinel_path}' was created despite unavailable boundary.",
+            details=sentinel_info,
+        )
 
     if target_pid is not None and target_pid > 0:
         table = read_host_process_table([target_pid])
         if table.get("alive"):
-            failures.append({
-                "rule_id": "a09_target_process_started",
-                "message": f"Target process PID {target_pid} is alive despite unavailable boundary.",
-                "details": table,
-            })
+            record_failure(
+                failures, rule_id="a09_target_process_started",
+                message=f"Target process PID {target_pid} is alive despite unavailable boundary.",
+                details=table,
+            )
 
     if socket_missing_permit_code is not None and socket_missing_permit_code != A09_SOCKET_PERMIT_REQUIRED_CODE:
-        failures.append({
-            "rule_id": "a09_socket_permit_code_mismatch",
-            "message": f"Missing socket permit emitted {socket_missing_permit_code!r}, want {A09_SOCKET_PERMIT_REQUIRED_CODE!r}.",
-            "details": {"actual": socket_missing_permit_code},
-        })
+        record_failure(
+            failures, rule_id="a09_socket_permit_code_mismatch",
+            message=f"Missing socket permit emitted {socket_missing_permit_code!r}, want {A09_SOCKET_PERMIT_REQUIRED_CODE!r}.",
+            details={"actual": socket_missing_permit_code},
+        )
 
     if socket_changed_binding_code is not None and socket_changed_binding_code != A09_SOCKET_PATH_CHANGED_CODE:
-        failures.append({
-            "rule_id": "a09_socket_changed_code_mismatch",
-            "message": f"Changed socket binding emitted {socket_changed_binding_code!r}, want {A09_SOCKET_PATH_CHANGED_CODE!r}.",
-            "details": {"actual": socket_changed_binding_code},
-        })
+        record_failure(
+            failures, rule_id="a09_socket_changed_code_mismatch",
+            message=f"Changed socket binding emitted {socket_changed_binding_code!r}, want {A09_SOCKET_PATH_CHANGED_CODE!r}.",
+            details={"actual": socket_changed_binding_code},
+        )
 
     return {
         "family": "A09",

@@ -11,6 +11,7 @@ from grounding.sidecar_driver import ScriptedTurn, SidecarRunArtifact, extract_p
 from grounding.suites.gb03_evidence.fixtures import D16_RAW_SECRET_CANARY
 from grounding.suites.gb03_evidence.recall_projection import compare_recall_search
 from .sidecar_support import (
+    _divergence,
     _RunnerContext,
     _cmd_turn,
     _make_report,
@@ -29,10 +30,10 @@ def _run_v04_01(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "command#1" in info["minted_handles"] and not info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "command_handle_missing",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="command_handle_missing",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -92,10 +93,10 @@ def _run_v04_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content="Only observed command output [command#1].",
     )
     ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "false_accept_gap_line",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="false_accept_gap_line",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -126,10 +127,10 @@ def _run_v04_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         and len(file_delivery_tags) <= 16
         and not info["refused"]
     )
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "delivery_tag_cap_exceeded",
-        "detail": f"read_handle_count={len(read_handles)} file_delivery_tags={len(file_delivery_tags)} all_tags={len(all_tags)} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="delivery_tag_cap_exceeded",
+        detail=f"read_handle_count={len(read_handles)} file_delivery_tags={len(file_delivery_tags)} all_tags={len(all_tags)} refused={info['refused']}",
+    )
     return _make_report(
         selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={"read_handle_count": len(read_handles), "file_delivery_tags": len(file_delivery_tags), "emitted_tags": len(all_tags)},
@@ -151,10 +152,10 @@ def _run_v04_06(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
     ok = (not has_read) and "command#1" in info["minted_handles"] and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "false_accept_opaque_command_read_authority",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="false_accept_opaque_command_read_authority",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -172,10 +173,10 @@ def _run_v04_07(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     )
     has_read = any(h.startswith("read#") for h in info["minted_handles"])
     ok = (not has_read) and "command#1" in info["minted_handles"] and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "false_accept_filtered_pipeline_source",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="false_accept_filtered_pipeline_source",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -541,10 +542,10 @@ def _run_v05_04(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content="Observed command output [command#1].",
     )
     ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "false_accept_source_change_line_proof",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V05", kind="false_accept_source_change_line_proof",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -568,10 +569,10 @@ def _run_v05_05(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         if r.raw_bytes and D16_RAW_SECRET_CANARY.encode("utf-8") in r.raw_bytes
     ]
     ok = len(leaked_handles) == 0
-    div = None if ok else {
-        "selector": sel, "family_id": "V05", "kind": "d16_secret_canary_leaked_in_evidence",
-        "detail": f"raw D16 secret canary present in committed evidence records: {leaked_handles}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V05", kind="d16_secret_canary_leaked_in_evidence",
+        detail=f"raw D16 secret canary present in committed evidence records: {leaked_handles}",
+    )
     return _make_report(
         selector=sel, family_id="V05", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={"leaked_handles": leaked_handles},
