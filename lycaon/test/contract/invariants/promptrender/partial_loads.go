@@ -47,18 +47,26 @@ func checkTransition(id, tool string, before, offered, deferred []string) error 
 }
 
 func addCoordinatorLoads(ctx context.Context, pairs []coordRep) ([]coordRep, error) {
-	cases := partialLoads{}
+	preferred := partialLoads{}
+	allEligible := partialLoads{}
 	for i, p := range pairs {
 		st := p.state
-		if st.PackOverlayID == "stock" && st.SessionMode == api.SessionModeAgent && st.Posture == api.SessionPostureBuild && st.RootCount == 1 && st.Loading == hoststate.LoadingFloorOnly {
-			cases.consider(i, p.auth)
+		if st.PackOverlayID != "stock" || st.Loading != hoststate.LoadingFloorOnly {
+			continue
+		}
+		allEligible.consider(i, p.auth)
+		if st.SessionMode == api.SessionModeAgent && st.Posture == api.SessionPostureBuild && st.RootCount == 1 {
+			preferred.consider(i, p.auth)
 		}
 	}
-	if len(cases) == 0 {
+	if len(allEligible) == 0 {
 		return nil, fmt.Errorf("no stock coordinator with a partial tool load")
 	}
-	for _, tool := range sortedKeys(cases) {
-		c := cases[tool]
+	for _, tool := range sortedKeys(allEligible) {
+		c, ok := preferred[tool]
+		if !ok {
+			c = allEligible[tool]
+		}
 		st := pairs[c.index].state
 		st.ID = strings.Replace(st.ID, "/load="+string(st.Loading)+"/", "/load="+string(hoststate.LoadingPartlyLoaded)+"/", 1) + "/loaded=" + tool
 		st.Loading = hoststate.LoadingPartlyLoaded
@@ -76,19 +84,31 @@ func addCoordinatorLoads(ctx context.Context, pairs []coordRep) ([]coordRep, err
 }
 
 func addWorkerLoads(ctx context.Context, pairs []workerRep) ([]workerRep, error) {
-	cases := partialLoads{}
+	preferred := partialLoads{}
+	allEligible := partialLoads{}
 	for i, p := range pairs {
 		ws := p.ws
-		if ws.Overlay.ID == "stock" && ws.ParentSessionMode == api.SessionModeAgent && ws.Posture == api.SessionPostureBuild && ws.RootCount == 1 && ws.Loading == hoststate.WorkerLoadingStickyOnly {
-			cases.consider(i, p.auth)
+		if ws.Overlay.ID != "stock" || ws.Loading != hoststate.WorkerLoadingStickyOnly {
+			continue
+		}
+		allEligible.consider(i, p.auth)
+		if ws.ParentSessionMode == api.SessionModeAgent && ws.Posture == api.SessionPostureBuild && ws.RootCount == 1 {
+			preferred.consider(i, p.auth)
 		}
 	}
-	if len(cases) == 0 {
+	if len(allEligible) == 0 {
 		return nil, fmt.Errorf("no stock worker with a partial tool load")
 	}
-	for _, tool := range sortedKeys(cases) {
-		c := cases[tool]
-		ws, err := loadDeferredTools(ctx, pairs[c.index].ws, []string{tool})
+	for _, tool := range sortedKeys(allEligible) {
+		c, ok := preferred[tool]
+		if !ok {
+			c = allEligible[tool]
+		}
+		base := pairs[c.index]
+		if !slices.Contains(base.auth.Offered, "request_tools") || !slices.Contains(base.auth.Reader.Requestable(), tool) {
+			return nil, fmt.Errorf("%s: worker cannot request %s", base.ws.ID, tool)
+		}
+		ws, err := loadDeferredTools(ctx, base.ws, []string{tool})
 		if err != nil {
 			return nil, err
 		}

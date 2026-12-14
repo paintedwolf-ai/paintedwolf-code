@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -40,9 +41,13 @@ func TestPartialLoadDetectsCollateralChanges(t *testing.T) {
 func TestSkillInjectionCoverageAcrossCatalogOrder(t *testing.T) {
 	stock, err := LoadStock(t.Context())
 	contractcheck.FailErr(t, "load stock", err)
-	reader, err := toolvocabtest.ReaderHolding(map[string]bool{"skills_read": true})
+	reader, err := toolvocabtest.ReaderHolding(map[string]bool{"skills_read": true, "secret_generate": true})
 	contractcheck.FailErr(t, "build skill reader", err)
-	auth := hoststate.TurnAuthority{Reader: reader, Offered: []string{"skills_read"}}
+	auth := hoststate.TurnAuthority{
+		Reader:  reader,
+		Offered: []string{"skills_read", "secret_generate"},
+		Plan:    toolsurface.Compile([]string{"skills_read"}, []string{"secret_generate"}),
+	}
 	roster := []skills.Skill{{Name: "one", Resources: []string{"references/first.md"}}, {Name: "two", Resources: []string{"references/second.md"}}, {Name: "three"}}
 	for _, missing := range []string{"", "two", "three"} {
 		bodies := map[string]string{"one": "first payload", "two": "second payload", "three": "last payload"}

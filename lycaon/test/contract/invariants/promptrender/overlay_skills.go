@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -33,11 +34,12 @@ func overlaySkills(s *Stock, overlay hoststate.PackOverlay) ([]skills.Skill, err
 	return loaded, nil
 }
 
-// skillsKey identifies a skill list for memo keys.
+// skillsKey identifies a skill list for memo keys, distinguishing same-name
+// overlay replacements by pack, unit, body digest, and declared resources.
 func skillsKey(list []skills.Skill) string {
-	names := make([]string, len(list))
+	parts := make([]string, len(list))
 	for i, sk := range list {
-		names[i] = sk.Name
+		parts[i] = sk.Name + "|" + sk.PackID + "|" + sk.UnitID + "|" + pongoplain.InlineTemplateID(sk.Body) + "|" + strings.Join(sk.Resources, ";")
 	}
-	return strings.Join(names, ",")
+	return strings.Join(parts, ",")
 }
