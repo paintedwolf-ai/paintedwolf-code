@@ -116,19 +116,13 @@ var validReaderCapturePoints = map[ReaderCapturePoint]bool{
 }
 
 // ReaderAbsenceSemantics specifies how an absent Reader observation behaves.
-type ReaderAbsenceSemantics string
+type ReaderAbsenceSemantics = hostfact.AbsenceSemantics
 
 const (
-	ReaderAbsenceZeroDefault          ReaderAbsenceSemantics = "zero_default"
-	ReaderAbsenceExplicitZeroDistinct ReaderAbsenceSemantics = "explicit_zero_distinct"
-	ReaderAbsenceRequired             ReaderAbsenceSemantics = "required"
+	ReaderAbsenceZeroDefault = hostfact.AbsenceZeroDefault
+	ReaderAbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
+	ReaderAbsenceRequired = hostfact.AbsenceRequired
 )
-
-var validReaderAbsenceSemantics = map[ReaderAbsenceSemantics]bool{
-	ReaderAbsenceZeroDefault:          true,
-	ReaderAbsenceExplicitZeroDistinct: true,
-	ReaderAbsenceRequired:             true,
-}
 
 // ReaderFactAuthority ranks write precedence for Reader bindings.
 type ReaderFactAuthority int
@@ -315,7 +309,7 @@ func (s *ReaderBindingSet) validateRegistration(raw ReaderBindingRegistration) (
 	if !validReaderCapturePoints[reg.Capture] {
 		return ReaderBindingRegistration{}, fmt.Errorf("reader binding %s: invalid capture point %q", reg.Name, reg.Capture)
 	}
-	if !validReaderAbsenceSemantics[reg.Absence] {
+	if !reg.Absence.Valid() {
 		return ReaderBindingRegistration{}, fmt.Errorf("reader binding %s: invalid absence semantics %q", reg.Name, reg.Absence)
 	}
 	if !reg.Authority.valid() {
