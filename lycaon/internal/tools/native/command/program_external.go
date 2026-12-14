@@ -88,7 +88,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
-		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": err.Error(), "expected": "an environment without host-reserved keys"})
+		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": toolcontract.ExternalLaunchForm(), "reason": err.Error(), "expected": "an environment without host-reserved keys"})
 	}
 	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
 		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
@@ -230,7 +230,7 @@ func programEnvironment(tc tools.ToolContext) ([]string, error) {
 
 // externalArgv drops the explicit "external --" selector.
 func externalArgv(argv []string) []string {
-	if len(argv) >= 2 && argv[0] == "external" && argv[1] == "--" {
+	if len(argv) >= 2 && toolcontract.IsExternalLaunchForm(argv[0]) && argv[1] == "--" {
 		return argv[2:]
 	}
 	return argv
@@ -239,7 +239,7 @@ func externalArgv(argv []string) []string {
 // externalFields drops the explicit "external --" selector while keeping the
 // remaining Field values and any attached ProcessSubstitution references.
 func externalFields(argv commandprogram.Fields) commandprogram.Fields {
-	if len(argv) >= 2 && argv[0].Value == "external" && argv[1].Value == "--" {
+	if len(argv) >= 2 && toolcontract.IsExternalLaunchForm(argv[0].Value) && argv[1].Value == "--" {
 		return argv[2:]
 	}
 	return argv

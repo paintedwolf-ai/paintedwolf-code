@@ -1,4 +1,5 @@
 description: Ask your coordinator a question you cannot proceed without — offer two or more concrete options when they are natural, or none for an open question. The accepted call suspends your run; the coordinator answers and you resume with the same workspace. To tell your coordinator something without stopping, send a message instead. Do not also call complete_leg.
+path_arguments: []
 schema:
   type: object
   properties:

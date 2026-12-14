@@ -1,0 +1,160 @@
+package nativemanifest
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// When an activity entry applies. Entries of a command or operation are tried
+// in declaration order within their stage: first the always, read-only and
+// not-read-only entries; then, for an execution that mutates, the mutation
+// entries; then, for one that does not, the otherwise entries. An execution
+// no entry presents takes the presentation its typed effect facts select
+// (lycaon/internal/invocation).
+const (
+	ActivityAlways      = "always"
+	ActivityReadOnly    = "read_only"
+	ActivityNotReadOnly = "not_read_only"
+	ActivityMutation    = "mutation"
+	ActivityOtherwise   = "otherwise"
+)
+
+// Activity phases: the typed fold and headline key of a command activity row.
+const (
+	ActivityPhaseInspect = "inspect"
+	ActivityPhaseMutate  = "mutate"
+	ActivityPhaseExecute = "execute"
+)
+
+// Activity roles. A row is primary unless its entry declares another role.
+// A support row backs a primary one; a container row holds its children.
+const (
+	ActivityRolePrimary   = "primary"
+	ActivityRoleContext   = "context"
+	ActivityRoleSupport   = "support"
+	ActivityRoleContainer = "container"
+)
+
+// Presentations command_activity.defaults declares for executions that no
+// command or operation entry presents, keyed by the typed fact selecting each.
+const (
+	ActivityDefaultBackgroundJob = "background_job"
+	ActivityDefaultConstruct     = "construct"
+	ActivityDefaultMutation      = "mutation"
+	ActivityDefaultNetwork       = "network"
+	ActivityDefaultRead          = "read"
+	ActivityDefaultFilter        = "filter"
+	ActivityDefaultRun           = "run"
+)
+
+var activityDefaultKeys = []string{
+	ActivityDefaultBackgroundJob, ActivityDefaultConstruct, ActivityDefaultMutation,
+	ActivityDefaultNetwork, ActivityDefaultRead, ActivityDefaultFilter, ActivityDefaultRun,
+}
+
+// ActivityEntry declares how executions of a command or native operation
+// present in command activity rows. The command language catalog declares
+// it per command (activity) and native-operations.yaml per operation that is
+// not also a catalog command (command_activity.operations). Group and label are display
+// copy Den shows as written.
+type ActivityEntry struct {
+	When  string `yaml:"when" json:"when"`
+	Group string `yaml:"group" json:"group"`
+	Label string `yaml:"label" json:"label"`
+	Phase string `yaml:"phase" json:"phase"`
+	Role  string `yaml:"role,omitempty" json:"role,omitempty"`
+	// Process marks an external process launch, whose row shows its command.
+	Process bool `yaml:"process,omitempty" json:"process,omitempty"`
+	// NeedsReads applies the entry only when the execution names read paths.
+	NeedsReads bool `yaml:"needs_reads,omitempty" json:"needs_reads,omitempty"`
+	// Standalone applies the entry only outside a pipeline stage.
+	Standalone bool `yaml:"standalone,omitempty" json:"standalone,omitempty"`
+	// Subject names the argument that follows the read paths in the row's
+	// subject: focus (or task) for a summary, bundle for a survey.
+	Subject string `yaml:"subject,omitempty" json:"subject,omitempty"`
+}
+
+// Subject arguments an activity entry may declare.
+const (
+	ActivitySubjectFocus  = "focus"
+	ActivitySubjectBundle = "bundle"
+)
+
+// Validate refuses an entry with an unknown stage, phase or role, or without
+// display copy.
+func (e ActivityEntry) Validate() error {
+	switch e.When {
+	case ActivityAlways, ActivityReadOnly, ActivityNotReadOnly, ActivityMutation, ActivityOtherwise:
+	default:
+		return fmt.Errorf("activity when %q is not declared", e.When)
+	}
+	switch e.Phase {
+	case ActivityPhaseInspect, ActivityPhaseMutate, ActivityPhaseExecute:
+	default:
+		return fmt.Errorf("activity phase %q is not declared", e.Phase)
+	}
+	switch e.Role {
+	case "", ActivityRoleContext, ActivityRoleSupport, ActivityRoleContainer:
+	default:
+		return fmt.Errorf("activity role %q is not declared", e.Role)
+	}
+	switch e.Subject {
+	case "", ActivitySubjectFocus, ActivitySubjectBundle:
+	default:
+		return fmt.Errorf("activity subject %q is not declared", e.Subject)
+	}
+	if strings.TrimSpace(e.Group) == "" || strings.TrimSpace(e.Label) == "" {
+		return fmt.Errorf("activity entry needs a group and a label")
+	}
+	return nil
+}
+
+// RowRole is the entry's declared row role.
+func (e ActivityEntry) RowRole() string {
+	if e.Role == "" {
+		return ActivityRolePrimary
+	}
+	return e.Role
+}
+
+// CommandActivity is one manifest's command activity presentation.
+type CommandActivity struct {
+	// Operations presents executions of operations that are not command
+	// language catalog commands.
+	Operations map[string][]ActivityEntry `yaml:"operations"`
+	// Defaults presents executions no entry presents.
+	Defaults map[string]ActivityEntry `yaml:"defaults"`
+}
+
+// ValidateCommandActivity checks known operation names and every entry.
+func (c Config) ValidateCommandActivity(known func(string) bool) error {
+	for _, key := range activityDefaultKeys {
+		entry, ok := c.CommandActivity.Defaults[key]
+		if !ok {
+			return fmt.Errorf("command_activity.defaults: %q is not declared", key)
+		}
+		if err := entry.Validate(); err != nil {
+			return fmt.Errorf("command_activity.defaults[%s]: %w", key, err)
+		}
+	}
+	for key := range c.CommandActivity.Defaults {
+		if !slices.Contains(activityDefaultKeys, key) {
+			return fmt.Errorf("command_activity.defaults: unknown fact %q", key)
+		}
+	}
+	for operation, entries := range c.CommandActivity.Operations {
+		if !known(operation) && !c.HasOperation(operation) {
+			return fmt.Errorf("command_activity.operations: unknown operation %q", operation)
+		}
+		if len(entries) == 0 {
+			return fmt.Errorf("command_activity.operations[%s]: no entries", operation)
+		}
+		for i, entry := range entries {
+			if err := entry.Validate(); err != nil {
+				return fmt.Errorf("command_activity.operations[%s][%d]: %w", operation, i, err)
+			}
+		}
+	}
+	return nil
+}

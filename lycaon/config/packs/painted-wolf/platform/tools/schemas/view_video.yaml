@@ -1,5 +1,6 @@
 tags: [visual, inspection]
 description: "See moments of a screen recording or other video (.mp4, .mov, .webm), including an attached one. Returns one sheet of frames, each labeled with its timestamp, plus the video's duration and size. Without times_ms it spreads count frames across start_ms to end_ms (default: the whole video); name exact times_ms to look closer at a moment, and crop to read a region at full resolution."
+path_arguments: [path]
 schema:
   type: object
   required: [path]

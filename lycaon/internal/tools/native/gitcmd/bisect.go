@@ -15,9 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// bisectReads change neither the work tree nor the session.
-var bisectReads = map[string]bool{"git bisect log": true, "git bisect terms": true, "git bisect visualize": true, "git bisect view": true}
-
 func bisectOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	operands := bound.Operands().Values()
 	switch spec.Name {
@@ -417,8 +414,12 @@ func (b *bisect) visualize() (int, error) {
 	if !b.state.Active || b.state.Bad == "" {
 		return 1, nil
 	}
-	args := []string{"log", "--oneline", "--no-color", b.state.Bad, "--not"}
-	args = append(args, b.state.Good...)
+	// Good revisions are excluded as ^REV operands, which git log's declared
+	// form binds; the read door admits only declared forms.
+	args := []string{"log", "--oneline", "--no-color", b.state.Bad}
+	for _, good := range b.state.Good {
+		args = append(args, "^"+good)
+	}
 	if b.state.Names != "" {
 		args = append(args, strings.Fields(strings.ReplaceAll(b.state.Names, "'", ""))...)
 	}

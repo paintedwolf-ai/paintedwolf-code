@@ -68,7 +68,7 @@ func TestIsolatePrefixAssignmentFailureReleasesClone(t *testing.T) {
 	f := &frame{state: &frameState{vars: vars, latch: &OutcomeLatch{}, dispatch: &fakeDispatch{log: log}}, prefix: map[string]string{"A": "v"}}
 	child, release, err := f.isolate(t.Context(), nil)
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &limit) || limit.Account != "state" || limit.Maximum != variableBytes || limit.Observed != variableBytes+2 || child != nil || release != nil {
+	if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" || limit.Maximum != variableBytes || limit.Observed != variableBytes+2 || child != nil || release != nil {
 		t.Fatalf("child=%v release=%v error=%v", child, release != nil, err)
 	}
 	if log.forks != 0 || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
