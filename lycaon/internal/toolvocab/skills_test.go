@@ -637,7 +637,6 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		ProfileID: "worker",
 		Plan:      plan,
 		Offered:   []string{"command", "request_tools"},
-		Declared:  true,
 	})
 	testutil.FailErr(t, "deferred-with-loader reader", err)
 	deferredWithoutLoader, err := prompts.NewReader(prompts.HostFacts{
@@ -647,7 +646,6 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		ProfileID: "worker",
 		Plan:      plan,
 		Offered:   []string{"command"},
-		Declared:  true,
 	})
 	testutil.FailErr(t, "deferred-without-loader reader", err)
 	afterPromotion, err := prompts.NewReader(prompts.HostFacts{
@@ -657,7 +655,6 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		ProfileID: "worker",
 		Plan:      plan.Promote("secret_generate"),
 		Offered:   []string{"command", "secret_generate"},
-		Declared:  true,
 	})
 	testutil.FailErr(t, "after-promotion reader", err)
 	if !deferredWithLoader.Held()["request_tools"] || deferredWithLoader.Held()["secret_generate"] || !slices.Contains(deferredWithLoader.Requestable(), "secret_generate") {
