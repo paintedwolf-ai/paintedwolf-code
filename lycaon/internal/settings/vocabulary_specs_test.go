@@ -171,20 +171,21 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 	}
 
 	// 2. Real ApplyGrant + GrantCovers for chat vs project vs device on ordinary categories.
+	matchingToolAction := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "web_search"},
+		Scope:      hitl.ActionScope{ProjectID: "proj-1", SessionID: "chat-1"},
+	}
 	toolChatGrant := hitl.ApprovalGrant{
 		ID:            "grant-tool-chat",
 		Scope:         hitl.ApprovalGrantScopeChat,
 		ChatSessionID: "chat-1",
 		ProjectID:     "proj-1",
 		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTool, Pattern: "web_search"},
+		Witness:       hitl.BoundaryWitness(matchingToolAction.Execution.Contained),
 		GrantedAt:     now,
 	}
 	if applied, err := gateImpl.ApplyGrant(toolChatGrant); err != nil || !applied {
 		t.Fatalf("ApplyGrant(tool chat) = (%v, %v), want (true, nil)", applied, err)
-	}
-	matchingToolAction := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: "web_search"},
-		Scope:      hitl.ActionScope{ProjectID: "proj-1", SessionID: "chat-1"},
 	}
 	if !gateImpl.GrantCovers(matchingToolAction) {
 		t.Fatal("expected chat tool grant to cover matching action in same chat")
@@ -202,6 +203,7 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 		Scope:     hitl.ApprovalGrantScopeDevice,
 		ProjectID: "proj-1",
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
+		Witness:   hitl.BoundaryWitness(false),
 		GrantedAt: now,
 	}
 	if applied, err := gateImpl.ApplyGrant(hostDeviceGrant); err != nil || !applied {
