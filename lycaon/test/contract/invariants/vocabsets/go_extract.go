@@ -150,8 +150,8 @@ func goValueProjection(info *types.Info, lit *ast.CompositeLit) bool {
 	return false
 }
 
-// Only directly consumed command arguments are positional. A slice stored
-// in a variable can still be used as a membership table elsewhere.
+// Only direct arguments can prove a value is a payload or positional argv.
+// A variable, wrapper, or nested literal can still form a membership table.
 func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, module string) string {
 	if info == nil {
 		return ""
@@ -188,6 +188,9 @@ func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, modul
 		if !ok || fn.Pkg() == nil {
 			return ""
 		}
+		if arg == lit && directGoRecord(info, lit, module, call, sel, fn) {
+			return "diagnostic or response record"
+		}
 		switch fn.Pkg().Path() {
 		case module + "/internal/gitexec":
 			if strings.HasPrefix(fn.Name(), "Run") && len(call.Args) > 2 && call.Args[2] == arg {
@@ -201,6 +204,46 @@ func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, modul
 		return ""
 	}
 	return ""
+}
+
+func directGoRecord(info *types.Info, lit *ast.CompositeLit, module string, call *ast.CallExpr, sel *ast.SelectorExpr, fn *types.Func) bool {
+	t := info.TypeOf(lit)
+	if t == nil {
+		return false
+	}
+	if _, ok := t.Underlying().(*types.Map); !ok {
+		return false
+	}
+	// Method expressions carry an explicit receiver, shifting every argument.
+	sig := fn.Signature()
+	if sig.Recv() != nil {
+		selection := info.Selections[sel]
+		if selection == nil || selection.Kind() != types.MethodVal {
+			return false
+		}
+		recv := types.Unalias(sig.Recv().Type())
+		if ptr, ok := recv.(*types.Pointer); ok {
+			recv = types.Unalias(ptr.Elem())
+		}
+		named, ok := recv.(*types.Named)
+		if !ok || named.Obj().Pkg() != fn.Pkg() {
+			return false
+		}
+		switch fn.Pkg().Path() + "." + named.Obj().Name() + "." + fn.Name() {
+		case module + "/internal/guidance.ToolResultFacts.WithFeedback":
+			return len(call.Args) == 3 && call.Args[1] == lit
+		case module + "/internal/api/httpio.Responder.FailDetails":
+			return len(call.Args) == 4 && call.Args[2] == lit
+		}
+		return false
+	}
+	switch fn.Pkg().Path() + "." + fn.Name() {
+	case module + "/internal/api/httpio.WriteJSON":
+		return len(call.Args) == 3 && call.Args[2] == lit
+	case module + "/internal/toolrejection.RejectInvalidArguments", module + "/internal/browserengine.Reject", module + "/internal/tools/safecmd.Reject":
+		return len(call.Args) == 2 && call.Args[1] == lit
+	}
+	return false
 }
 
 func goCompositeStringMembers(lit *ast.CompositeLit, info *types.Info) (string, []string, bool) {
