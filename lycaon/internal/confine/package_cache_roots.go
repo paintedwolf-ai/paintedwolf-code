@@ -11,13 +11,12 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-// platformRootLayout declares platform user cache, state, and data roots once
-// per OS so confinement defaults and outside-observation exclusions share one
+// platformRootLayout declares platform user cache and state roots once per OS
+// so confinement defaults and outside-observation exclusions share one
 // authoritative definition without altering OS write permissions.
 type platformRootLayout struct {
 	Cache []string
 	State []string
-	Data  []string
 }
 
 // packageCacheHomeRelRoots are home-relative package stores allowed as default
@@ -30,12 +29,26 @@ var packageCacheHomeRelRoots = []string{
 	".cargo/git",
 }
 
-// packageCacheDataRelRoots are package stores below the user data directory.
-// Shared between Linux default write roots and cross-platform observation exclusions.
+// packageCacheDataRelRoots are narrow package stores below the effective user
+// data directory. Shared across all platforms for both default write roots and
+// outside-observation exclusions without granting the parent data directory.
 var packageCacheDataRelRoots = []string{
 	"pnpm/store",
 	"NuGet/http-cache",
 	"NuGet/plugin-cache",
+}
+
+// packageCacheDataRootsUnder returns the narrow package store paths under base
+// when base is an absolute directory path. It never returns base itself.
+func packageCacheDataRootsUnder(base string) []string {
+	if !filepath.IsAbs(base) {
+		return nil
+	}
+	roots := make([]string, 0, len(packageCacheDataRelRoots))
+	for _, rel := range packageCacheDataRelRoots {
+		roots = append(roots, filepath.Join(base, rel))
+	}
+	return roots
 }
 
 // toolchainStateRoots are state directories a toolchain writes on every run
@@ -135,7 +148,7 @@ func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []stri
 //
 // Recording decision (single decision point):
 //   - confine.NewOutsideRecordingPolicy(OutsideRecordingInputs)
-//   - OutsideRecordingPolicy.Decide(path, explicit) -> OutsideRecordingDecision
+//   - OutsideRecordingPolicy.Decide(path) -> OutsideRecordingDecision
 //   - OutsideRecordingPolicy.OmissionsFor(root) -> []string
 //
 // Consumers:
@@ -151,14 +164,12 @@ func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []stri
 type OutsideRecordingReason string
 
 const (
-	OutsideRecordingAllowed                 OutsideRecordingReason = "allowed"
-	OutsideRecordingExcludedInvalid         OutsideRecordingReason = "invalid"
-	OutsideRecordingExcludedContextRoot     OutsideRecordingReason = "context_root"
-	OutsideRecordingExcludedProtected       OutsideRecordingReason = "protected"
-	OutsideRecordingExcludedSharedTemp      OutsideRecordingReason = "shared_temp"
-	OutsideRecordingExcludedDataRoot        OutsideRecordingReason = "data_root"
-	OutsideRecordingExcludedDataNotExplicit OutsideRecordingReason = "data_not_explicit"
-	OutsideRecordingExcludedPolicyMissing   OutsideRecordingReason = "policy_missing"
+	OutsideRecordingAllowed               OutsideRecordingReason = "allowed"
+	OutsideRecordingExcludedInvalid       OutsideRecordingReason = "invalid"
+	OutsideRecordingExcludedContextRoot   OutsideRecordingReason = "context_root"
+	OutsideRecordingExcludedProtected     OutsideRecordingReason = "protected"
+	OutsideRecordingExcludedSharedTemp    OutsideRecordingReason = "shared_temp"
+	OutsideRecordingExcludedPolicyMissing OutsideRecordingReason = "policy_missing"
 )
 
 // OutsideRecordingDecision is the structured outcome of OutsideRecordingPolicy.Decide.
@@ -183,7 +194,6 @@ type OutsideRecordingPolicy struct {
 	controlPlane   []string
 	workspaces     []string
 	protected      []string
-	dataRoots      []string
 	sharedTemps    []string
 	policyLoaded   bool
 }
@@ -220,7 +230,6 @@ func NewOutsideRecordingPolicy(in OutsideRecordingInputs) OutsideRecordingPolicy
 	home, _ := os.UserHomeDir()
 	layout := platformRoots(home)
 	policyPaths, policyLoaded := ProtectedPolicyPaths()
-	dataRoots := canonicalAbsolutePaths(layout.Data)
 
 	var protected []string
 	protected = append(protected, KeyMaterialWritePaths()...)
@@ -232,11 +241,7 @@ func NewOutsideRecordingPolicy(in OutsideRecordingInputs) OutsideRecordingPolicy
 	if !secretReadDenyDisabled() {
 		protected = append(protected, configuredReadDenyRoots()...)
 	}
-	for _, dataRoot := range dataRoots {
-		for _, rel := range packageCacheDataRelRoots {
-			protected = append(protected, filepath.Join(dataRoot, rel))
-		}
-	}
+	protected = append(protected, platformPackageCacheDataRoots(home)...)
 	protected = append(protected, layout.Cache...)
 	protected = append(protected, layout.State...)
 	for _, rel := range packageCacheHomeRelRoots {
@@ -254,17 +259,21 @@ func NewOutsideRecordingPolicy(in OutsideRecordingInputs) OutsideRecordingPolicy
 		controlPlane:   canonicalAbsolutePaths(controlPlaneReadDenyRootsResolved()),
 		workspaces:     canonicalAbsolutePaths(agentWorkspaceRootsUnderControlPlane()),
 		protected:      canonicalAbsolutePaths(protected),
-		dataRoots:      dataRoots,
 		sharedTemps:    canonicalAbsolutePaths(HostTemporaryLocations()),
 		policyLoaded:   policyLoaded,
 	}
 }
 
 // Decide evaluates whether path may be recorded in the outside namespace.
-func (p OutsideRecordingPolicy) Decide(path string, explicit bool) OutsideRecordingDecision {
+// Protection decisions are location-independent and fail closed uniformly when
+// the authoritative protection provider is not loaded.
+func (p OutsideRecordingPolicy) Decide(path string) OutsideRecordingDecision {
 	canonical := canonicalAbsolutePath(path)
 	if canonical == "" {
 		return OutsideRecordingDecision{Reason: OutsideRecordingExcludedInvalid}
+	}
+	if !p.policyLoaded {
+		return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedPolicyMissing}
 	}
 	if underAny(canonical, p.contextRoots) {
 		return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedContextRoot}
@@ -274,30 +283,6 @@ func (p OutsideRecordingPolicy) Decide(path string, explicit bool) OutsideRecord
 	}
 	if p.isSharedTemp(canonical) {
 		return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedSharedTemp}
-	}
-	for _, dataRoot := range p.dataRoots {
-		if PathEqual(canonical, dataRoot) {
-			return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedDataRoot}
-		}
-	}
-	inDataRoot := false
-	for _, dataRoot := range p.dataRoots {
-		if !PathStrictlyUnder(canonical, dataRoot) {
-			continue
-		}
-		inDataRoot = true
-		if p.isHardProtected(dataRoot) || p.isSharedTemp(dataRoot) {
-			return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedProtected}
-		}
-	}
-	if inDataRoot {
-		if !p.policyLoaded {
-			return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedPolicyMissing}
-		}
-		if !explicit {
-			return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedDataNotExplicit}
-		}
-		return OutsideRecordingDecision{Allowed: true, Canonical: canonical, Reason: OutsideRecordingAllowed}
 	}
 	return OutsideRecordingDecision{Allowed: true, Canonical: canonical, Reason: OutsideRecordingAllowed}
 }
@@ -323,7 +308,6 @@ func (p OutsideRecordingPolicy) OmissionsFor(root string) []string {
 		addIfStrictChild(p.controlPlane)
 	}
 	addIfStrictChild(p.protected)
-	addIfStrictChild(p.dataRoots)
 	addIfStrictChild(p.sharedTemps)
 	return canonicalAbsolutePaths(raw)
 }

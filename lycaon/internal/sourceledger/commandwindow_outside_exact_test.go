@@ -58,9 +58,9 @@ func TestExplicitDataSubfolderRecordsInScopeAndIgnoresAmbientSibling(t *testing.
 	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 
-	share := filepath.Join(home, ".local", "share")
-	target := filepath.Join(share, "my-project")
-	sibling := filepath.Join(share, "ambient-sibling")
+	base := filepath.Join(home, "outside-base")
+	target := filepath.Join(base, "target-proj")
+	sibling := filepath.Join(base, "unrelated-sibling")
 	testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
 	testutil.FailErr(t, "mkdir sibling", os.MkdirAll(sibling, 0o700))
 
@@ -232,49 +232,53 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	insertChat(t, store, ctx, "s1", "")
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
-	share := filepath.Join(home, ".local", "share")
+	xdgData := filepath.Join(home, "cfg-data")
+	t.Setenv("XDG_DATA_HOME", xdgData)
 
-	cat, err := sensitivepath.Load(sensitivepath.Bundled())
-	testutil.FailErr(t, "load bundled sensitivepath", err)
+	protectedVault := filepath.Join(home, "vault-root", "secrets")
+	overlayDir := t.TempDir()
+	overlayYAML := "version: 1\nlocations:\n  - id: synthetic-vault\n    title: Synthetic vault\n    mode: any\n    protected: true\n    paths: [" + protectedVault + "]\n"
+	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+	testutil.FailErr(t, "load sensitivepath", err)
 	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 
-	// 1. Targeted ~/.local/share/pnpm contains protected descendant ~/.local/share/pnpm/store.
-	pnpmDir := filepath.Join(share, "pnpm")
+	// 1. Targeted configured pnpm dir contains narrow protected store pnpm/store.
+	pnpmDir := filepath.Join(xdgData, "pnpm")
 	pnpmStore := filepath.Join(pnpmDir, "store")
 	testutil.FailErr(t, "mkdir pnpm/store", os.MkdirAll(pnpmStore, 0o700))
 
-	// 2. Targeted ~/.local/share/my-project contains user-owned subdirs named pki/ and keyrings/.
-	myProj := filepath.Join(share, "my-project")
-	testutil.FailErr(t, "mkdir my-project/pki", os.MkdirAll(filepath.Join(myProj, "pki"), 0o700))
-	testutil.FailErr(t, "mkdir my-project/keyrings", os.MkdirAll(filepath.Join(myProj, "keyrings"), 0o700))
+	// 2. Targeted ordinary dir contains user-owned subdirs sharing basenames with protected roots.
+	myProj := filepath.Join(home, "work-ordinary", "target-proj")
+	testutil.FailErr(t, "mkdir target/secrets", os.MkdirAll(filepath.Join(myProj, "secrets"), 0o700))
+	testutil.FailErr(t, "mkdir target/keyrings", os.MkdirAll(filepath.Join(myProj, "keyrings"), 0o700))
 
-	// 3. Authoritative protected ~/.local/share/pki must never be captured.
-	realPKI := filepath.Join(share, "pki")
-	testutil.FailErr(t, "mkdir real pki", os.MkdirAll(realPKI, 0o700))
+	// 3. Authoritative protected catalog path must never be captured.
+	testutil.FailErr(t, "mkdir protected vault", os.MkdirAll(protectedVault, 0o700))
 
-	window := openExplicitOutsideWindow(t, store, ctx, root, pnpmDir, myProj, realPKI)
+	window := openExplicitOutsideWindow(t, store, ctx, root, pnpmDir, myProj, protectedVault)
 	storeSecret := filepath.Join(pnpmStore, "pkg-cache.bin")
 	pnpmNote := filepath.Join(pnpmDir, "state.txt")
-	userPKINote := filepath.Join(myProj, "pki", "note.txt")
+	userSecretsNote := filepath.Join(myProj, "secrets", "note.txt")
 	userKeyringNote := filepath.Join(myProj, "keyrings", "note.txt")
-	realPKISecret := filepath.Join(realPKI, "cert9.db")
+	vaultSecret := filepath.Join(protectedVault, "token.dat")
 
 	testutil.FailErr(t, "write store secret", os.WriteFile(storeSecret, []byte("cache-bytes"), 0o600))
 	testutil.FailErr(t, "write pnpm note", os.WriteFile(pnpmNote, []byte("ok"), 0o600))
-	testutil.FailErr(t, "write user pki note", os.WriteFile(userPKINote, []byte("user-pki"), 0o600))
+	testutil.FailErr(t, "write user secrets note", os.WriteFile(userSecretsNote, []byte("user-secrets"), 0o600))
 	testutil.FailErr(t, "write user keyring note", os.WriteFile(userKeyringNote, []byte("user-keyring"), 0o600))
-	testutil.FailErr(t, "write real pki secret", os.WriteFile(realPKISecret, []byte("real-cert"), 0o600))
+	testutil.FailErr(t, "write vault secret", os.WriteFile(vaultSecret, []byte("vault-token"), 0o600))
 	closeAndSettle(t, ctx, window)
 
 	got := walkEffectCounts(sessionWalk(t, store, ctx))
 	if got[outsideRel(t, storeSecret)] != 0 {
 		t.Fatalf("protected package store file entered history: %v", got)
 	}
-	if got[outsideRel(t, realPKISecret)] != 0 {
-		t.Fatalf("protected ~/.local/share/pki file entered history: %v", got)
+	if got[outsideRel(t, vaultSecret)] != 0 {
+		t.Fatalf("protected catalog path file entered history: %v", got)
 	}
-	for _, wantPath := range []string{pnpmNote, userPKINote, userKeyringNote} {
+	for _, wantPath := range []string{pnpmNote, userSecretsNote, userKeyringNote} {
 		if got[outsideRel(t, wantPath)] != 1 {
 			t.Fatalf("expected %s recorded once, got effects = %v", wantPath, got)
 		}
@@ -310,10 +314,10 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	// Phase 1: vault-a is protected via overlay; vault-b and user-app/vault-b are eligible.
 	writeOverlay(protectedA)
 	p1 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
-	if p1.Decide(protectedA, true).Allowed {
+	if p1.Decide(protectedA).Allowed {
 		t.Fatal("vault-a must be excluded while protected by overlay")
 	}
-	if !p1.Decide(protectedB, true).Allowed || !p1.Decide(siblingWithSameName, true).Allowed {
+	if !p1.Decide(protectedB).Allowed || !p1.Decide(siblingWithSameName).Allowed {
 		t.Fatal("unprotected vault-b and same-named sibling must be eligible")
 	}
 	w1 := openExplicitOutsideWindow(t, store, ctx, root, protectedA, protectedB)
@@ -333,13 +337,13 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	// user-app/vault-b (same basename under a different parent) stays unaffected.
 	writeOverlay(protectedB)
 	p2 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
-	if !p2.Decide(protectedA, true).Allowed {
+	if !p2.Decide(protectedA).Allowed {
 		t.Fatal("formerly protected vault-a must become eligible after overlay update")
 	}
-	if p2.Decide(protectedB, true).Allowed {
+	if p2.Decide(protectedB).Allowed {
 		t.Fatal("newly protected vault-b must be excluded after overlay update")
 	}
-	if !p2.Decide(siblingWithSameName, true).Allowed {
+	if !p2.Decide(siblingWithSameName).Allowed {
 		t.Fatal("same-named sibling under user-app must stay unaffected")
 	}
 	w2 := openExplicitOutsideWindow(t, store, ctx, root, protectedA, protectedB, siblingWithSameName)
@@ -357,18 +361,11 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	}
 
 	// Phase 3: varying XDG_CACHE_HOME to overlap a folder excludes it at runtime;
-	// implicit (non-explicit) data-subfolder spec and missing policy both fail closed.
+	// missing protection policy fails closed uniformly for every outside folder.
 	t.Setenv("XDG_CACHE_HOME", protectedA)
 	p3 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
-	if p3.Decide(protectedA, true).Allowed {
+	if p3.Decide(protectedA).Allowed {
 		t.Fatal("folder overlapping runtime XDG_CACHE_HOME must be excluded")
-	}
-	wImplicit := openOutsideWindow(t, store, ctx, root, siblingWithSameName)
-	fileImplicit := filepath.Join(siblingWithSameName, "implicit-denied.txt")
-	testutil.FailErr(t, "write implicit", os.WriteFile(fileImplicit, []byte("implicit"), 0o600))
-	closeAndSettle(t, ctx, wImplicit)
-	if gotImp := walkEffectCounts(sessionWalk(t, store, ctx)); gotImp[outsideRel(t, fileImplicit)] != 0 {
-		t.Fatalf("implicit data-subfolder spec unexpectedly recorded: %v", gotImp)
 	}
 
 	confine.SetProtectedObservationPathsSource(nil)
@@ -591,11 +588,11 @@ func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
 	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 
-	targetDir := filepath.Join(home, ".local", "share", "worker-proj")
+	targetDir := filepath.Join(home, "outside-worker", "worker-proj")
 	testutil.FailErr(t, "mkdir targetDir", os.MkdirAll(targetDir, 0o700))
 	exactDir := outsideDir(t)
 	exactFile := filepath.Join(exactDir, "exact.txt")
-	absentDir := filepath.Join(home, ".local", "share", "worker-created")
+	absentDir := filepath.Join(home, "outside-worker", "worker-created")
 
 	// Strict validation: general windows still require roots; outside-only requires no roots and non-empty outside.
 	if _, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{

@@ -13,13 +13,16 @@ func platformRoots(home string) platformRootLayout {
 	return platformRootLayout{
 		Cache: []string{os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache")},
 		State: []string{os.Getenv("XDG_STATE_HOME"), packageCacheHomePath(home, ".local/state")},
-		Data:  []string{os.Getenv("XDG_DATA_HOME"), packageCacheHomePath(home, ".local/share"), os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA")},
 	}
+}
+
+func platformPackageCacheDataRoots(string) []string {
+	return packageCacheDataRootsUnder(os.Getenv("XDG_DATA_HOME"))
 }
 
 func platformCacheDataRoots(home string) []string {
 	layout := platformRoots(home)
-	return slices.Concat(layout.Cache, layout.Data[:2], layout.State)
+	return slices.Concat(layout.Cache, platformPackageCacheDataRoots(home), layout.State)
 }
 
 func preparePackageCacheDataRoots(Confinement, func(fseffect.Location, os.FileMode) (int, error)) error {

@@ -3,7 +3,6 @@ package tools
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -33,10 +32,19 @@ func rootPaths(roots []OutsideWriteRoot) []string {
 	return paths
 }
 
-// The window observes the profile's grants beyond the project, outermost
-// first, skipping the project inside one, and the session's scratch without
-// its program temp.
+func installBundledProtectedPaths(t *testing.T) {
+	t.Helper()
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prev := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+}
+
+// The window observes current-action programmatic grants beyond the project,
+// outermost first, skipping the project inside one, and the session's scratch
+// without its program temp.
 func TestOutsideWriteRootsAreTheProfilesGrantsACFL19(t *testing.T) {
+	installBundledProtectedPaths(t)
 	scratch := fspath.CanonicalPath(t.TempDir())
 	temp := enginepaths.ProgramTempUnder(scratch)
 	if err := os.Mkdir(temp, 0o700); err != nil {
@@ -62,6 +70,7 @@ func TestOutsideWriteRootsAreTheProfilesGrantsACFL19(t *testing.T) {
 // A whole shared temp location is reported instead of compared; a folder
 // granted inside one is compared like any other.
 func TestSharedTempLocationIsNeverComparedWhole(t *testing.T) {
+	installBundledProtectedPaths(t)
 	whole := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("TMPDIR", whole)
 	if !slices.Contains(confine.HostTemporaryLocations(), whole) {
@@ -81,6 +90,7 @@ func TestSharedTempLocationIsNeverComparedWhole(t *testing.T) {
 }
 
 func TestNoGrantedWriteRootObservesNothingOutsideACFL19(t *testing.T) {
+	installBundledProtectedPaths(t)
 	if got, unobserved := outsideRootsContext().OutsideWriteRoots(); len(got) != 0 || len(unobserved) != 0 {
 		t.Fatalf("outside write roots = %+v, %v, want none without a grant", got, unobserved)
 	}
@@ -91,132 +101,110 @@ func TestNoGrantedWriteRootObservesNothingOutsideACFL19(t *testing.T) {
 	}
 }
 
-func TestExplicitUserDataTargetAndOverlapHandling(t *testing.T) {
+func TestOutsideWriteRootsLocationIndependentParityMatrix(t *testing.T) {
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
-	cat, err := sensitivepath.Load(sensitivepath.Bundled())
-	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	xdgData := filepath.Join(home, "custom-xdg-data")
+	t.Setenv("XDG_DATA_HOME", xdgData)
+	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "")
+	installBundledProtectedPaths(t)
 
-	share := filepath.Join(home, ".local", "share")
-	target := filepath.Join(share, "my-project")
-	sibling := filepath.Join(share, "ambient-sibling")
-	testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
-	testutil.FailErr(t, "mkdir sibling", os.MkdirAll(sibling, 0o700))
-
-	// On Darwin, ~/.local/share is an ambient OS default write root so no extra
-	// GrantedWriteRoots entry is needed. On Linux, it requires an explicit grant.
-	tc := outsideRootsContext()
-	if runtime.GOOS != "darwin" {
-		tc.Files.GrantedWriteRoots = []string{target}
-	}
-	tc.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: target, ExactFile: false}}
-
-	got, unobserved := tc.OutsideWriteRoots()
-	if len(unobserved) != 0 {
-		t.Fatalf("unexpected unobserved: %v", unobserved)
-	}
-	if !slices.Equal(rootPaths(got), []string{target}) {
-		t.Fatalf("outside write roots = %v, want [%s]", rootPaths(got), target)
-	}
-	if got[0].ExactFile {
-		t.Fatalf("folder target unexpectedly marked ExactFile")
+	locations := []struct {
+		name   string
+		target string
+	}{
+		{name: "ordinary", target: filepath.Join(home, "work-ordinary", "target-a")},
+		{name: "same_basename_unrelated_parent", target: filepath.Join(home, "unrelated-parent", "secrets")},
+		{name: "configured_xdg_data", target: filepath.Join(xdgData, "target-b")},
 	}
 
-	// Read-side RecordedLocation stays false (never widens read authority),
-	// while RecordedWriteLocation allows the eligible strict user-data descendant.
-	filePath := filepath.Join(target, "run.log")
-	if _, _, ok := tc.RecordedLocation(filePath); ok && runtime.GOOS == "darwin" {
-		t.Fatalf("RecordedLocation(%q) unexpectedly succeeded for unrecorded data root", filePath)
-	}
-	if root, _, ok := tc.RecordedWriteLocation(filePath); !ok || root.ID != "outside" {
-		t.Fatalf("RecordedWriteLocation(%q) = (%v, %v), want outside", filePath, root, ok)
+	for _, loc := range locations {
+		t.Run(loc.name, func(t *testing.T) {
+			testutil.FailErr(t, "mkdir target", os.MkdirAll(loc.target, 0o700))
+
+			// 1. Without a grant, even an explicit target produces nothing (no ambient grant).
+			ungrantedTC := outsideRootsContext()
+			ungrantedTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: loc.target}}
+			if got, _ := ungrantedTC.OutsideWriteRoots(); len(got) != 0 {
+				t.Fatalf("ungranted explicit target produced roots = %+v, want none", got)
+			}
+
+			// 2. Explicit current-action target + grant observes only that target,
+			// even when unrelated grants also exist.
+			explicitTC := outsideRootsContext(loc.target, filepath.Join(home, "unrelated-grant"))
+			explicitTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: loc.target}}
+			got, unobserved := explicitTC.OutsideWriteRoots()
+			if len(unobserved) != 0 || !slices.Equal(rootPaths(got), []string{loc.target}) || !got[0].Explicit {
+				t.Fatalf("explicit outside roots = %+v, unobserved %v, want [%s]", got, unobserved, loc.target)
+			}
+			if root, _, ok := explicitTC.RecordedWriteLocation(filepath.Join(loc.target, "out.log")); !ok || root.ID != "outside" {
+				t.Fatalf("RecordedWriteLocation(%s) = (%v, %v), want outside", loc.target, root, ok)
+			}
+
+			// 3. Programmatic current-action root (not in StandingWriteRoots) is observed.
+			progTC := outsideRootsContext(loc.target)
+			if progGot, _ := progTC.OutsideWriteRoots(); !slices.Equal(rootPaths(progGot), []string{loc.target}) {
+				t.Fatalf("programmatic root = %+v, want [%s]", progGot, loc.target)
+			}
+
+			// 4. Retained standing grant alone (no current-action explicit target) observes nothing.
+			standingTC := outsideRootsContext(loc.target)
+			standingTC.Files.StandingWriteRoots = []string{loc.target}
+			if standingGot, _ := standingTC.OutsideWriteRoots(); len(standingGot) != 0 {
+				t.Fatalf("standing-only grant observed without current-action target: %+v", standingGot)
+			}
+		})
 	}
 
-	// Broad data-root declaration (~/.local/share) must NOT be observed.
-	broadTC := outsideRootsContext()
-	broadTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: share, ExactFile: false}}
-	if broadGot, _ := broadTC.OutsideWriteRoots(); len(broadGot) != 0 {
-		t.Fatalf("broad data-root declaration produced roots = %+v, want none", broadGot)
+	// Missing protection provider fails closed uniformly for every location.
+	prev := confine.SetProtectedObservationPathsSource(nil)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+	for _, loc := range locations {
+		tc := outsideRootsContext(loc.target)
+		tc.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: loc.target}}
+		if closedGot, _ := tc.OutsideWriteRoots(); len(closedGot) != 0 {
+			t.Fatalf("%s: OutsideWriteRoots did not fail closed without policy: %+v", loc.name, closedGot)
+		}
+		if _, _, ok := tc.RecordedWriteLocation(filepath.Join(loc.target, "out.log")); ok {
+			t.Fatalf("%s: RecordedWriteLocation did not fail closed without policy", loc.name)
+		}
 	}
+}
 
-	// Inherited broader ancestor grant (~) or unrelated active grant must NOT
-	// widen observation when this action explicitly targets only my-project.
-	inheritedTC := outsideRootsContext(home, filepath.Join(home, "unrelated-active-grant"))
-	inheritedTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: target, ExactFile: false}}
-	if inheritedGot, _ := inheritedTC.OutsideWriteRoots(); !slices.Equal(rootPaths(inheritedGot), []string{target}) {
-		t.Fatalf("inherited grants widened explicit target scope: got %v, want [%s]", rootPaths(inheritedGot), target)
-	}
+func TestProtectedAndStatePathsStayExcludedEverywhere(t *testing.T) {
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	protectedVault := filepath.Join(home, "vault-root", "secrets")
+	overlayDir := t.TempDir()
+	overlayYAML := "version: 1\nlocations:\n  - id: synthetic-vault\n    title: Synthetic vault\n    mode: any\n    protected: true\n    paths: [" + protectedVault + "]\n"
+	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+	testutil.FailErr(t, "load sensitivepath", err)
+	prev := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
 
-	// Explicit overlapping targets declared on the SAME action (both ~ and ~/.local/share/my-project):
-	// both must be kept so neither is dropped and ambient siblings stay omitted.
-	overlapTC := outsideRootsContext(home)
-	overlapTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{
-		{Path: home, ExactFile: false},
-		{Path: target, ExactFile: false},
-	}
-	overlapGot, _ := overlapTC.OutsideWriteRoots()
-	paths := rootPaths(overlapGot)
-	if !slices.Contains(paths, home) || !slices.Contains(paths, target) {
-		t.Fatalf("overlapping roots = %v, want both %s and %s", paths, home, target)
-	}
-	if slices.Contains(paths, sibling) {
-		t.Fatalf("ambient sibling %s leaked into outside roots %v", sibling, paths)
-	}
-
-	// Prior standing grant on a data subfolder WITHOUT a current-action explicit target
-	// must NOT capture ambient changes on a later command.
-	priorGrantTC := outsideRootsContext(target)
-	if priorGot, _ := priorGrantTC.OutsideWriteRoots(); len(priorGot) != 0 {
-		t.Fatalf("prior standing grant on data subfolder observed without explicit target: %+v", priorGot)
-	}
-
-	// XDG_STATE_HOME / ~/.local/state and whole data root stay excluded across all platforms.
 	stateDir := filepath.Join(home, ".local", "state", "app")
-	testutil.FailErr(t, "mkdir state", os.MkdirAll(stateDir, 0o700))
-	stateTC := outsideRootsContext(stateDir)
-	stateTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: stateDir, ExactFile: false}}
-	if stateGot, _ := stateTC.OutsideWriteRoots(); len(stateGot) != 0 {
-		t.Fatalf("state dir entered OutsideWriteRoots: %+v", stateGot)
-	}
-	if _, _, ok := stateTC.RecordedWriteLocation(filepath.Join(stateDir, "a.log")); ok {
-		t.Fatal("state dir bypassed RecordedWriteLocation")
-	}
-
-	// Protected path (e.g. ~/.local/share/pki) stays excluded even when directly granted.
-	protectedPKI := filepath.Join(share, "pki")
-	testutil.FailErr(t, "mkdir pki", os.MkdirAll(protectedPKI, 0o700))
-	protectedTC := outsideRootsContext(protectedPKI)
-	if pGot, _ := protectedTC.OutsideWriteRoots(); len(pGot) != 0 {
-		t.Fatalf("protected ~/.local/share/pki entered OutsideWriteRoots = %+v", pGot)
-	}
-	if _, _, ok := protectedTC.RecordedWriteLocation(filepath.Join(protectedPKI, "cert9.db")); ok {
-		t.Fatal("protected ~/.local/share/pki bypassed RecordedWriteLocation")
-	}
-
-	// Missing authoritative policy fails closed through actual callers (OutsideWriteRoots + RecordedWriteLocation).
-	confine.SetProtectedObservationPathsSource(nil)
-	if closedGot, _ := tc.OutsideWriteRoots(); len(closedGot) != 0 {
-		t.Fatalf("OutsideWriteRoots did not fail closed without policy: %+v", closedGot)
-	}
-	if _, _, ok := tc.RecordedWriteLocation(filePath); ok {
-		t.Fatal("RecordedWriteLocation did not fail closed without policy")
+	for _, dir := range []string{stateDir, protectedVault} {
+		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o700))
+		tc := outsideRootsContext(dir)
+		tc.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: dir}}
+		if got, _ := tc.OutsideWriteRoots(); len(got) != 0 {
+			t.Fatalf("excluded path %s entered OutsideWriteRoots: %+v", dir, got)
+		}
+		if _, _, ok := tc.RecordedWriteLocation(filepath.Join(dir, "a.log")); ok {
+			t.Fatalf("excluded path %s bypassed RecordedWriteLocation", dir)
+		}
 	}
 }
 
 func TestExplicitExactFileTargetAndAuthorizationBoundary(t *testing.T) {
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
-	cat, err := sensitivepath.Load(sensitivepath.Bundled())
-	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	installBundledProtectedPaths(t)
 
-	targetFile := filepath.Join(home, ".local", "share", "my-project", "output.log")
+	targetFile := filepath.Join(home, "work-ordinary", "target-exact", "output.log")
 	testutil.FailErr(t, "mkdir parent", os.MkdirAll(filepath.Dir(targetFile), 0o700))
 
-	// Exact-file target authorized via ApprovedFileAccess (or Darwin ambient data root).
 	tc := outsideRootsContext()
 	tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: targetFile, Access: pathgrant.AccessWrite}}
 	tc.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: targetFile, ExactFile: true}}
@@ -226,7 +214,6 @@ func TestExplicitExactFileTargetAndAuthorizationBoundary(t *testing.T) {
 		t.Fatalf("exact-file outside write roots = %+v, want ExactFile for %s", got, targetFile)
 	}
 
-	// Ungranted ordinary outside path declared in ExplicitWriteTargets without boundary authority is ignored.
 	ungranted := filepath.Join(home, "ungranted-dir", "file.txt")
 	unauthTC := outsideRootsContext()
 	unauthTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: ungranted, ExactFile: true}}

@@ -63,10 +63,8 @@ func (tc ToolContext) OutsideRecordingPolicy() confine.OutsideRecordingPolicy {
 }
 
 // RecordedWriteLocation maps an authorized write destination to where source
-// history records it: an attached root, an ordinary recordable outside path,
-// or an eligible strict descendant of a user data directory. Uses the single
-// OutsideRecordingPolicy so hard-protected exclusions and fail-closed data-root
-// rules apply identically across all platforms.
+// history records it: an attached root or any outside path allowed by the
+// single location-independent OutsideRecordingPolicy.
 func (tc ToolContext) RecordedWriteLocation(path string) (projectroot.RootRef, string, bool) {
 	if root, rel, ok := tc.SourceLocation(path); ok {
 		return root, rel, true
@@ -74,7 +72,7 @@ func (tc ToolContext) RecordedWriteLocation(path string) (projectroot.RootRef, s
 	if tc.Source.OutsideRoot.ID == "" {
 		return projectroot.RootRef{}, "", false
 	}
-	decision := tc.OutsideRecordingPolicy().Decide(path, true)
+	decision := tc.OutsideRecordingPolicy().Decide(path)
 	if !decision.Allowed {
 		return projectroot.RootRef{}, "", false
 	}

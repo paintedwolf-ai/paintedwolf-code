@@ -67,11 +67,11 @@ func (w *boundedContentWriter) Write(p []byte) (int, error) {
 // its parent directory. It respects ctx cancellation, bounds reads and retained
 // content, and refuses protected paths, symlinks, non-regular files, symlinked
 // ancestors, and parent/ancestor directory replacements.
-func captureExactFileState(ctx context.Context, path string, explicit bool, want *outsideExactState, policy confine.OutsideRecordingPolicy) (outsideExactState, error) {
+func captureExactFileState(ctx context.Context, path string, want *outsideExactState, policy confine.OutsideRecordingPolicy) (outsideExactState, error) {
 	if err := ctx.Err(); err != nil {
 		return outsideExactState{}, err
 	}
-	if !policy.Decide(path, explicit).Allowed {
+	if !policy.Decide(path).Allowed {
 		return outsideExactState{}, &os.PathError{Op: "observe", Path: path, Err: os.ErrPermission}
 	}
 	if fspath.CanonicalPath(path) != path {
@@ -173,7 +173,7 @@ func (s *Commands) compareExactOutside(ctx context.Context, w *openCommandWindow
 		return gap(err, api.SourceWindowGapCanceled)
 	}
 	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
-	after, err := captureExactFileState(ctx, folder.spec.Path, folder.spec.Explicit, &folder.exactStart, policy)
+	after, err := captureExactFileState(ctx, folder.spec.Path, &folder.exactStart, policy)
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
@@ -181,15 +181,15 @@ func (s *Commands) compareExactOutside(ctx context.Context, w *openCommandWindow
 	if (!before.exists && !after.exists) || (before.exists && after.exists && before.sha256 == after.sha256 && before.size == after.size) {
 		return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, nil)
 	}
-	if err := s.inventory.recordExactOutsideChange(ctx, w, w.outside.rootID, folder.spec.Path, folder.spec.Explicit, before, after, policy); err != nil {
+	if err := s.inventory.recordExactOutsideChange(ctx, w, w.outside.rootID, folder.spec.Path, before, after, policy); err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
 	invalidateLinkedChanges(resolver, filepath.Dir(folder.spec.Path), []string{folder.spec.Path}, nil)
 	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, nil)
 }
 
-func (s *Inventory) recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, explicit bool, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error {
-	if !policy.Decide(absPath, explicit).Allowed {
+func (s *Inventory) recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error {
+	if !policy.Decide(absPath).Allowed {
 		return nil
 	}
 	rel, ok := projectroot.OutsideRel(absPath)
@@ -295,7 +295,7 @@ func (s *Inventory) recordOutsideCreatedTree(ctx context.Context, w *openCommand
 	var changedAbs []string
 	err := s.snapshots.ForEachEntry(ctx, end.ID, func(entry sourcesnapshot.Entry) error {
 		absPath := filepath.Join(entry.RootPath, filepath.FromSlash(entry.Path))
-		if isOmittedPath(absPath, spec.Omit) || !policy.Decide(absPath, spec.Explicit).Allowed {
+		if isOmittedPath(absPath, spec.Omit) || !policy.Decide(absPath).Allowed {
 			return nil
 		}
 		changedAbs = append(changedAbs, absPath)
