@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
 // WaitTrigger names a host wake source an agent subscribed to in wait().
@@ -191,7 +192,9 @@ type waitMatchInput struct {
 	// alone ends the wait.
 	RefusalHandles []string
 	// WorkerHandles narrows next_worker_done to the named task ids.
-	WorkerHandles     []string
+	WorkerHandles []string
+	// WholeSet is the authoritative parent-scoped whole-set projection.
+	WholeSet          workeroutcomes.WholeSetProjection
 	CycleIdle         bool
 	OverlayPromoteDue bool
 	// NeedsDecision unblocks the coordinator before sibling work settles.
@@ -199,6 +202,30 @@ type waitMatchInput struct {
 	// CompletionNotOwed marks a completing job whose completion is already
 	// settled at wake admission time so it cannot satisfy a parked wait.
 	CompletionNotOwed bool
+}
+
+func (in waitMatchInput) wholeSetUnknown() bool {
+	return in.WholeSet.Unknown != nil || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptUnknown
+}
+
+func (in waitMatchInput) wholeSetSatisfied() bool {
+	if in.wholeSetUnknown() {
+		return false
+	}
+	if in.WholeSet.Known {
+		return in.WholeSet.Satisfied
+	}
+	return in.CycleIdle
+}
+
+func (in waitMatchInput) decisionHandles() []string {
+	if handles := workerRoundHandles(in.WholeSet.AskingWorkers); len(handles) > 0 {
+		return handles
+	}
+	if handle := in.workerHandle(in.CompletingJobID); handle != "" {
+		return []string{handle}
+	}
+	return nil
 }
 
 func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
@@ -228,16 +255,30 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 			}
 		}
 		// Worker decisions bypass batch-idle parking.
-		if in.NeedsDecision {
-			return true
+		if in.NeedsDecision || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptDecision {
+			if in.NeedsDecision {
+				return true
+			}
+			if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
+				return true
+			}
+			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
+				return true
+			}
 		}
 		if strings.TrimSpace(in.CompletingJobID) != "" && handleMatches(in.WorkerHandles, in.workerHandle(in.CompletingJobID)) {
 			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
 				return true
 			}
 		}
-		if in.CycleIdle {
-			if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
+		if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
+			if in.wholeSetUnknown() {
+				return false
+			}
+			if in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
+				return true
+			}
+			if in.wholeSetSatisfied() {
 				return true
 			}
 		}
@@ -299,14 +340,41 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote)}, true
 			}
 		}
+		if in.NeedsDecision || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptDecision {
+			_, subAll := set[WaitTriggerAllWorkersIdle]
+			_, subNext := set[WaitTriggerNextWorkerDone]
+			if subAll || subNext {
+				return awaitstore.Condition{
+					Kind:    workerDecisionNeededKind,
+					Outcome: string(workeroutcomes.WaitInterruptDecision),
+					Handles: in.decisionHandles(),
+					Report:  workerDecisionPendingReport,
+				}, true
+			}
+		}
 		if strings.TrimSpace(in.CompletingJobID) != "" && handleMatches(in.WorkerHandles, in.workerHandle(in.CompletingJobID)) {
 			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
 				return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}}, true
 			}
 		}
-		if in.CycleIdle {
-			if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-				return awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle)}, true
+		if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
+			if in.wholeSetUnknown() {
+				return awaitstore.Condition{}, false
+			}
+			if in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
+				return awaitstore.Condition{
+					Kind:    string(workeroutcomes.WaitInterruptPrerequisiteAction),
+					Outcome: string(workeroutcomes.WaitInterruptPrerequisiteAction),
+					Handles: workerRoundHandles(in.WholeSet.ActionableDependents),
+					Report:  prerequisiteActionRequiredReport,
+				}, true
+			}
+			if in.wholeSetSatisfied() {
+				return awaitstore.Condition{
+					Kind:    string(WaitTriggerAllWorkersIdle),
+					Outcome: "satisfied",
+					Report:  allWorkersIdleSatisfiedReport,
+				}, true
 			}
 		}
 	default:

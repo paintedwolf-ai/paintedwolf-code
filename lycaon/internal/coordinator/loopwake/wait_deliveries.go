@@ -10,11 +10,23 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RecoveredWaitFailure describes a recoverable host failure surfaced when a
+// recovered whole-set wait exhausts bounded rechecks without a known reading.
+type RecoveredWaitFailure struct {
+	SessionID string
+	ProjectID string
+	LeaseID   string
+	Condition awaitstore.Condition
+	Err       error
+}
+
 type WaitDeliveriesDeps struct {
-	RunWaitResume func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
+	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
+	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure)
 }
 type WaitDeliveries struct {
 	depsMu      sync.RWMutex
@@ -107,6 +119,10 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		return
 	}
 	defer winner.deliveryActive.Store(false)
+	if winner.Condition.Outcome == string(workeroutcomes.WaitInterruptUnknown) {
+		l.deliverUnknownWaitFailure(ctx, sessionID, winner)
+		return
+	}
 	deps := l.loopDeps()
 	if deps.RunWaitResume == nil {
 		l.scheduleWaitResumeRetry(ctx, sessionID, winner, "wait resume runner unavailable")
@@ -133,6 +149,47 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		l.scheduleWaitResumeRetry(ctx, sessionID, winner, cause)
 	}
 }
+func (l *WaitDeliveries) deliverUnknownWaitFailure(ctx context.Context, sessionID string, winner *waitWinner) {
+	if l == nil || winner == nil {
+		return
+	}
+	l.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+		SessionID: strings.TrimSpace(sessionID),
+		LeaseID:   winner.LeaseID,
+		Condition: winner.Condition,
+		Err: &workeroutcomes.ReadUnknownError{
+			Kind:      workeroutcomes.ReadUnknownReadFailed,
+			SessionID: strings.TrimSpace(sessionID),
+			Detail:    winner.Condition.Report,
+		},
+	})
+	if err := l.markWaitWinnerDelivered(ctx, sessionID, winner); err != nil {
+		slog.WarnContext(ctx, "mark unknown wait winner delivered failed",
+			"session_id", sessionID, "lease_id", winner.LeaseID, "error", err)
+		if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+			l.publishDeliveryActivity(ctx, winner.activity)
+		}
+	}
+	winner.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonLookupFailed))
+}
+
+func (l *WaitDeliveries) surfaceRecoveredWaitFailure(ctx context.Context, failure RecoveredWaitFailure) {
+	if l == nil {
+		return
+	}
+	l.rememberEndedWait(failure.SessionID, failure.Condition)
+	if hook := l.loopDeps().OnRecoveredWaitFailure; hook != nil {
+		hook(ctx, failure)
+		return
+	}
+	slog.ErrorContext(ctx, "recovered whole-set wait surfaced host failure",
+		"component", "coordinator_loop",
+		"session_id", failure.SessionID,
+		"lease_id", failure.LeaseID,
+		"code", failure.Condition.Code,
+		"error", failure.Err)
+}
+
 func (l *WaitDeliveries) sameWaitWinner(sessionID string, winner *waitWinner) bool {
 	current, ok := l.waitWinner(sessionID)
 	return ok && current == winner

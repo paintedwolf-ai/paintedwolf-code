@@ -1723,6 +1723,7 @@ type Sessions struct {
 	Started              int64          `json:"started"`
 	UpgradedFromAsk      int64          `json:"upgraded_from_ask"`
 	ScratchName          string         `json:"scratch_name"`
+	WorkerGeneration     int64          `json:"worker_generation"`
 }
 
 type SourceAgentPresentations struct {

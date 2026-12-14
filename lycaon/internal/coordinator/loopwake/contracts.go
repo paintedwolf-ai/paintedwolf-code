@@ -27,16 +27,18 @@ type WorkflowObligations interface {
 	HostObligationHoldKinds(context.Context, string) []string
 }
 type LoopDeps struct {
-	DetachDispatch       func(context.Context) context.Context
-	RunPrompt            func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
-	RunWaitResume        func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
-	GetSession           func(ctx context.Context, sessionID string) (*api.Session, error)
-	Limits               func(context.Context, *api.Session) settings.SessionLimits
-	WorkflowSource       *WorkflowDomains
-	QueueInform          func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
-	IsCoordinatorSession func(ctx context.Context, sess *api.Session) bool
-	WorkerCycleIdle      WorkerCycleIdle
-	HostWakeActionable   func(ctx context.Context, in HostWakeActionableInput) api.WakeReason
+	DetachDispatch         func(context.Context) context.Context
+	RunPrompt              func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
+	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
+	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure)
+	GetSession             func(ctx context.Context, sessionID string) (*api.Session, error)
+	Limits                 func(context.Context, *api.Session) settings.SessionLimits
+	WorkflowSource         *WorkflowDomains
+	QueueInform            func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
+	IsCoordinatorSession   func(ctx context.Context, sess *api.Session) bool
+	ParentWorkerReading    ParentWorkerReading
+	WorkerCycleIdle        WorkerCycleIdle
+	HostWakeActionable     func(ctx context.Context, in HostWakeActionableInput) api.WakeReason
 	// PublishWaitLease brackets an armed host-mover sleep as a session activity lease.
 	PublishWaitLease func(ctx context.Context, sessionID string, lease WaitLease)
 	LoopWakeSignalDeps

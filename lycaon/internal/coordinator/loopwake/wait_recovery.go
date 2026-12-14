@@ -96,6 +96,13 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		} else if until.IsZero() {
 			until = time.Now().UTC().Add(loop.Facts.capSleepDuration(ctx, lease.SessionID, MaxWaitSeconds*time.Second))
 		}
+		outcome, recErr := reconcileRecoveredWholeSetLease(ctx, loop, store, lease, triggers)
+		if outcome == recoveredWholeSetSettled {
+			continue
+		}
+		if outcome == recoveredWholeSetUnchanged && recErr != nil {
+			return recErr
+		}
 		loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
 			until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
 			triggers: triggers, processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),
@@ -104,6 +111,9 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 			mover:          SleepMoverHost,
 		})
 		startConditionMonitor(ctx, loop, store, lease)
+		if outcome == recoveredWholeSetNeedsRecheck {
+			startRecoveredWholeSetRecheck(ctx, loop, store, lease, triggers, recErr)
+		}
 	}
 	for _, lease := range pending {
 		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ID, lease.Winner)

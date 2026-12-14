@@ -1157,6 +1157,88 @@ func (q *Queries) ListPendingWorkerOutcomeIDs(ctx context.Context) ([]string, er
 	return items, nil
 }
 
+const listPendingWorkerOutcomeIDsByParent = `-- name: ListPendingWorkerOutcomeIDsByParent :many
+SELECT id FROM worker_jobs
+WHERE project_id = ?1
+  AND parent_session_id = ?2
+  AND (
+    status IN ('complete', 'failed', 'canceled') OR
+    (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_outcome_deliveries delivery
+    WHERE delivery.worker_job_id = worker_jobs.id
+  )
+ORDER BY completed_at, created_at, id
+`
+
+type ListPendingWorkerOutcomeIDsByParentParams struct {
+	ProjectID       string         `json:"project_id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+func (q *Queries) ListPendingWorkerOutcomeIDsByParent(ctx context.Context, arg ListPendingWorkerOutcomeIDsByParentParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingWorkerOutcomeIDsByParent, arg.ProjectID, arg.ParentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingWorkerOverlayIDsByParent = `-- name: ListPendingWorkerOverlayIDsByParent :many
+SELECT id FROM worker_jobs
+WHERE project_id = ?1
+  AND parent_session_id = ?2
+  AND status = 'complete'
+  AND merge_status = 'pending'
+  AND workspace_relpath IS NOT NULL
+  AND workspace_relpath != ''
+ORDER BY created_at, id
+`
+
+type ListPendingWorkerOverlayIDsByParentParams struct {
+	ProjectID       string         `json:"project_id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+func (q *Queries) ListPendingWorkerOverlayIDsByParent(ctx context.Context, arg ListPendingWorkerOverlayIDsByParentParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingWorkerOverlayIDsByParent, arg.ProjectID, arg.ParentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectWorkerJobs = `-- name: ListProjectWorkerJobs :many
 WITH filter AS (SELECT CAST(?2 AS TEXT) AS statuses)
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,

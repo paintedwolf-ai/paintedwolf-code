@@ -300,6 +300,16 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		}
 		return ref.JobID, err == nil, err
 	})
+	reader := r.WorkerReader()
+	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
+		Records:      reader.Records,
+		Decisions:    reader.Decisions,
+		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		ApprovalWait: reader.ApprovalWait,
+	})
+	if r.deps.Workers != nil && r.deps.Workers.Queue != nil {
+		r.deps.Sessions.Manager.SetBoundedWorkerLedger(r.deps.Workers.Queue.ParentReads)
+	}
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
 	})

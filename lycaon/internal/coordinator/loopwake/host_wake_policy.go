@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -122,7 +123,14 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if strings.TrimSpace(in.CompletingJobID) == "" && in.Wake != anchor.WorkerTaskFinished {
 		return "", false
 	}
-	if l.Cycles.workerCycleIdle(ctx, in.SessionID, in.CompletingJobID) {
+	if reason == api.WakeReasonLookupFailed {
+		return api.WakeReasonLookupFailed, true
+	}
+	proj, _, readErr := l.Cycles.WholeSetWait(ctx, in.SessionID, in.CompletingJobID)
+	if readErr != nil || !proj.Known {
+		return api.WakeReasonLookupFailed, true
+	}
+	if proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
 		return "", false
 	}
 	return api.WakeReasonTurnRearm, true

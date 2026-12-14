@@ -75,7 +75,8 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			slog.InfoContext(ctx, "workflow wake requesting a turn", "session_id", wake.SessionID, "wake", wake.Wake, "inform", wake.Inform)
 			return m.Submissions.LoopWake(ctx, wake.SessionID)
 		},
-		RunWaitResume: m.Submissions.WaitResume,
+		RunWaitResume:          m.Submissions.WaitResume,
+		OnRecoveredWaitFailure: m.PublishRecoveredWaitFailure,
 		GetSession: func(ctx context.Context, sessionID string) (*api.Session, error) {
 			return m.SessionStore.Get(ctx, sessionID)
 		},
@@ -85,9 +86,25 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			m.Guidance.Emit(ctx, sessionID, inform, env)
 		},
 		IsCoordinatorSession: m.CoordinatorSession,
+		ParentWorkerReading: func(ctx context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+			if m == nil || sess == nil {
+				return workeroutcomes.ParentReading{Known: true}, nil
+			}
+			if m.State != nil {
+				return m.State.ReadParent(ctx, sess)
+			}
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+				ProjectID:            sess.ProjectID,
+				CoordinatorSessionID: sess.ID,
+				Ledger:               m.Workers,
+			})
+		},
 		WorkerCycleIdle: func(ctx context.Context, sess *api.Session, completingJobID string) (bool, error) {
 			if m == nil || sess == nil {
 				return true, nil
+			}
+			if m.State != nil {
+				return m.State.WorkerCycleIdle(ctx, sess, completingJobID)
 			}
 			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.Workers, sess.ProjectID, sess.ID, completingJobID)
 		},
@@ -241,4 +258,22 @@ func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loo
 
 func (m *Loop) CoordinatorSession(_ context.Context, sess *api.Session) bool {
 	return surface.IsCoordinatorSession(sess)
+}
+
+func (m *Loop) PublishRecoveredWaitFailure(ctx context.Context, failure loopwake.RecoveredWaitFailure) {
+	if m == nil || m.Events == nil {
+		return
+	}
+	projectID := strings.TrimSpace(failure.ProjectID)
+	if projectID == "" && m.SessionStore != nil {
+		if sess, err := m.SessionStore.Get(ctx, failure.SessionID); err == nil && sess != nil {
+			projectID = strings.TrimSpace(sess.ProjectID)
+		}
+	}
+	m.Events.PublishSessionHostError(ctx, projectID, failure.SessionID, api.SessionHostError{
+		Title:   "Worker state unavailable",
+		Message: failure.Condition.Report,
+		Tier:    api.NoticeTierNonCatastrophic,
+		Scope:   api.NoticeScopeSession,
+	})
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,6 +58,18 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 	defer release()
 	if !delivery.Pending() {
 		return nil, nil
+	}
+	if delivery.Condition.Outcome == string(workeroutcomes.WaitInterruptUnknown) {
+		if delivery.Admitted != nil {
+			if err := delivery.Admitted(); err != nil {
+				return nil, err
+			}
+		}
+		return nil, &workeroutcomes.ReadUnknownError{
+			Kind:      workeroutcomes.ReadUnknownReadFailed,
+			SessionID: strings.TrimSpace(id),
+			Detail:    delivery.Condition.Report,
+		}
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),

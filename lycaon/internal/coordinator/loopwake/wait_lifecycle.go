@@ -119,7 +119,8 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, hostTurn b
 	if l.parkForActiveHold(ctx, sessionID) {
 		return UserTurnContinues
 	}
-	cycleIdle := l.Cycles.WorkerCycleIsIdle(ctx, sessionID)
+	proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, "")
+	cycleIdle := readErr == nil && proj.Known && proj.Satisfied
 	// Unmet phase obligations re-arm a workflow wake instead of the awaiting-user park.
 	if cycleIdle && l.Facts.workflowObligationsOpen(ctx, sessionID) {
 		overlayPromoteDue := l.Subscriptions.overlayPromoteDue(ctx, sessionID)
