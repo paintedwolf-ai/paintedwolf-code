@@ -1,7 +1,8 @@
 id: coordinator
-description: Coordinator without scan recall views or command
+description: Coordinator without scan recall views
 command_effects: [read_only]
 tools:
+  command: sticky
   recall: sticky
   pack_board: sticky
   task: sticky
@@ -15,10 +16,9 @@ tools:
   update_progress: sticky
   skills_read: sticky
 deny_tools:
-  - command
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
-wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done]
+wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done]
 recall_views:
   - shared.findings
   - workflow.review

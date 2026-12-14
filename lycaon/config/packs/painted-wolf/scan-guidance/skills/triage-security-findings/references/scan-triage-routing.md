@@ -4,8 +4,7 @@ Maintained sources of truth: the live scan tool schemas and structured rejection
 
 ## Resolve and drill
 
-Keep workflow-bound scan ids throughout. On `SCAN_NOT_FOUND`, report a missing bound run{% if profile_has_recall_scan_list %}; use `recall` (`scan.list`) to resolve ids only for unbound work{% endif %}. On incomplete-scan rejection, wait for or report completion rather than querying around it. When the list is empty, distinguish no stored scan from a clean completed scan.
-{% if profile_has_recall_scan_list %}
+Keep workflow-bound scan ids throughout. On `SCAN_NOT_FOUND`, report a missing bound run{% if profile_has_recall_scan_list %}; use `recall` (`scan.list`) to resolve ids only for unbound work{% endif %}. On incomplete-scan rejection, wait for or report completion rather than querying around it. When the list is empty, distinguish no stored scan from a clean completed scan.{% if profile_has_recall_scan_list %}
 - Find stored runs with `recall` (`scan.list`) — use a full returned id; omit project paths the host already knows.{% endif %}{% if profile_has_recall_scan_summary %}
 - Check completion and category totals with `recall` (`scan.summary`) — summary first; full view only when ingest audit rows matter.{% endif %}{% if profile_has_recall_scan_findings %}
 - Inspect findings with `recall` (`scan.findings`) — filter and paginate; retain the scan id with every conclusion.{% endif %}{% if profile_has_recall_scan_compare %}
