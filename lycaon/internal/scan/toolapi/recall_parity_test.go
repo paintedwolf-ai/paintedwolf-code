@@ -407,25 +407,29 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		projectDir: projectA,
 		findings:   []wire.SecurityFinding{findingstest.Finding("R-comp", wire.FindingLevelLow, "", "comp.go", 1)},
 	})
+	compRec, err := store.Reads.Get(t.Context(), companionID)
+	testutil.FailErr(t, "get companion scan", err)
 	pendingID := "scan-pending-reach"
 	testutil.FailErr(t, "insert pending scan", store.Runs.Insert(t.Context(), wire.CodeScan{
-		ID:            pendingID,
-		CanonicalPath: canonA,
-		ScannerID:     "lycaon-sast",
-		Categories:    []wire.ScanCategory{wire.ScanCategorySecurity},
-		Status:        wire.CodeScanStatusRunning,
-		CreatedAt:     time.Now().UTC(),
+		ID:               pendingID,
+		CanonicalPath:    canonA,
+		SourceSnapshotID: compRec.SourceSnapshotID,
+		ScannerID:        "lycaon-sast",
+		Categories:       []wire.ScanCategory{wire.ScanCategorySecurity},
+		Status:           wire.CodeScanStatusRunning,
+		CreatedAt:        time.Now().UTC(),
 	}, nil, ""))
 	incompleteID := "scan-incomplete-reach"
 	testutil.FailErr(t, "insert incomplete scan", store.Runs.Insert(t.Context(), wire.CodeScan{
-		ID:              incompleteID,
-		CanonicalPath:   canonA,
-		ScannerID:       "lycaon-sast",
-		Categories:      []wire.ScanCategory{wire.ScanCategorySecurity},
-		Status:          wire.CodeScanStatusComplete,
-		FindingsCount:   1,
-		FindingsByLevel: map[string]int{"medium": 1},
-		Findings:        []wire.SecurityFinding{findingstest.Finding("R-inc", wire.FindingLevelMedium, "", "inc.go", 1)},
+		ID:               incompleteID,
+		CanonicalPath:    canonA,
+		SourceSnapshotID: compRec.SourceSnapshotID,
+		ScannerID:        "lycaon-sast",
+		Categories:       []wire.ScanCategory{wire.ScanCategorySecurity},
+		Status:           wire.CodeScanStatusComplete,
+		FindingsCount:    1,
+		FindingsByLevel:  map[string]int{"medium": 1},
+		Findings:         []wire.SecurityFinding{findingstest.Finding("R-inc", wire.FindingLevelMedium, "", "inc.go", 1)},
 		Warnings: []wire.ScanWarning{
 			{Kind: "file_partial_semantics", File: "inc.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"},
 		},
