@@ -18,8 +18,10 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -33,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/history"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -41,6 +44,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -2317,6 +2321,7 @@ type pc11ExecutableSourceCounts struct {
 	fitStandingPromptOnly    int // host tokenest.EstimateDefault standing prompt (independent of billing counter)
 	fitPreHistoryAgentsMD    int // host tokenest.EstimateDefault root AGENTS.md (independent of billing counter)
 	fitVolatileTailBase      int // host tokenest.EstimateDefault volatile tail (independent of billing counter)
+	fitVolatileTailFanoutP2  int // host tokenest.EstimateDefault worker_fanout step 2 volatile tail (implement-spawn)
 	fitVolatileTailWorkers   int // host tokenest.EstimateDefault worker-phase volatile tail
 	fitFanoutPhase2Driver    int // host tokenest.EstimateDefault fanout phase 2 frame
 	fitFanoutPhase3Driver    int // host tokenest.EstimateDefault fanout phase 3 frame
@@ -2328,6 +2333,7 @@ type pc11ExecutableSourceCounts struct {
 	workerStandingMin        int
 	occ                      pc11ScriptedOccurrenceSizes
 	volatileTailBase         int
+	volatileTailFanoutP2     int // worker_fanout step 2 volatile tail (implement-spawn when task offered)
 	volatileTailWorkers      int
 	turnStatePending         int // SeedProgress pending turn-state inject (billing counter)
 	turnStateDone            int // SeedProgress done turn-state inject (billing counter)
@@ -2393,7 +2399,34 @@ func pc11RenderCoordinatorStandingPrompt(
 	if err != nil {
 		return 0, fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
 	}
-	vars, err := prompts.Vars(reader, map[string]any{"project_dir": "/workspace"})
+	occ := map[string]any{
+		"project_dir":    "/workspace",
+		"skills_heading": "##",
+	}
+	declaredAgents := spawn.AmbientAllowedAgents()
+	if surfaceID == "observe_investigate" {
+		declaredAgents = prompts.ReadOnlyAgents(declaredAgents)
+	}
+	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+	if err := capability.MergeForTurn(occ, reader, roster.Effective); err != nil {
+		return 0, fmt.Errorf("merge capability vars %s: %w", surfaceID, err)
+	}
+	if err := prompts.MergeCoordinatorPromptVars(surfaceID, prompts.ExecutionModePromptTransition{}, "", occ); err != nil {
+		return 0, fmt.Errorf("merge coordinator prompt vars %s: %w", surfaceID, err)
+	}
+	for k, v := range spawn.PolicyTemplateVars() {
+		if _, exists := occ[k]; !exists {
+			occ[k] = v
+		}
+	}
+	skillItems, err := pc11LoadStockSkillsForReader(reader)
+	if err != nil {
+		return 0, fmt.Errorf("load stock skills for %s: %w", surfaceID, err)
+	}
+	if len(skillItems) > 0 {
+		occ["agent_skills"] = skillItems
+	}
+	vars, err := prompts.Vars(reader, occ)
 	if err != nil {
 		return 0, fmt.Errorf("build prompt vars %s: %w", surfaceID, err)
 	}
@@ -2407,7 +2440,7 @@ func pc11RenderCoordinatorStandingPrompt(
 	if bErr != nil {
 		return 0, fmt.Errorf("render prompt unit slots (%s): %w", surfaceID, bErr)
 	}
-	varsNoProc, err := prompts.Vars(reader, map[string]any{"project_dir": "/workspace"})
+	varsNoProc, err := prompts.Vars(reader, occ)
 	if err != nil {
 		return 0, fmt.Errorf("build prompt vars without procedures (%s): %w", surfaceID, err)
 	}
@@ -2454,6 +2487,89 @@ func pc11RenderCoordinatorStandingPrompt(
 		total += n
 	}
 	return total, nil
+}
+
+// pc11LoadStockSkillsForReader resolves the isolated bundled stock extension
+// catalog (never DeviceDesiredPath, so local extension state cannot leak across
+// hosts), fails closed on resolution/boot/skill errors or empty stock skills,
+// and filters skills to those whose required tools reader offers, matching
+// standing_prompt.go:146,224-274 (filterOccurrenceSkillsForReader).
+func pc11LoadStockSkillsForReader(reader prompts.Reader) ([]map[string]any, error) {
+	effCatalog, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("resolve stock extension catalog: %w", err)
+	}
+	if effCatalog == nil {
+		return nil, fmt.Errorf("resolve stock extension catalog returned nil")
+	}
+	if err := effCatalog.BootError(); err != nil {
+		return nil, fmt.Errorf("stock extension catalog boot error: %w", err)
+	}
+	loadedSkills, diags := extpacks.LoadEffectiveSkills(effCatalog)
+	for _, d := range diags {
+		if d.Severity == extpacks.SeverityError {
+			return nil, fmt.Errorf("stock skill diagnostic %s (%s): %s", d.Code, d.UnitID, d.Message)
+		}
+	}
+	if len(loadedSkills) == 0 {
+		return nil, fmt.Errorf("stock extension catalog yielded zero bundled skills")
+	}
+	sort.Slice(loadedSkills, func(i, j int) bool {
+		return loadedSkills[i].Name < loadedSkills[j].Name
+	})
+	skillItems := make([]map[string]any, 0, len(loadedSkills))
+	for _, sk := range loadedSkills {
+		if !toolvocab.SkillToolsOfferedForReader(sk, reader) {
+			continue
+		}
+		skillItems = append(skillItems, map[string]any{
+			"name":        sk.Name,
+			"description": sk.Description,
+		})
+	}
+	return skillItems, nil
+}
+
+// pc11RenderImplementSpawnInject renders the host implement-spawn volatile
+// guidance injected by turn_orientation.go:80-88 ONLY when task is offered
+// (worker_fanout steps 2..4 after request_tools("task")).
+func pc11RenderImplementSpawnInject(surfaceID string, offered []string) (string, error) {
+	const synthSessionID = "00000000-0000-4000-8000-000000000041"
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return "", fmt.Errorf("load tool profiles: %w", err)
+	}
+	plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
+	if err != nil {
+		return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, err)
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  toolProfiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: surfaceID,
+		Plan:      plan,
+		Offered:   offered,
+	})
+	if err != nil {
+		return "", fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
+	}
+	declaredAgents := spawn.AmbientAllowedAgents()
+	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	block, err := inject.RenderImplementSpawnInject(
+		context.Background(), renderer, synthSessionID, roster.Effective, spawn.MaxInFlightTaskWorkers, reader, false,
+	)
+	if err != nil {
+		return "", fmt.Errorf("render implement-spawn inject (%s): %w", surfaceID, err)
+	}
+	return block, nil
 }
 
 // measurePC11ExecutableScriptedSources counts actual rendered shipped prompts,
@@ -2591,13 +2707,23 @@ func measurePC11ExecutableScriptedSources(
 		}
 	}
 
-	execStateTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/execution-state.md")
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
+	// execution_state.go:12,49 returns empty (0 tokens) for workers (!coordinator)
+	// and for coordinator turns with zero rejected operations and no recovery.
+	// turn_orientation.go:80-88 appends RenderImplementSpawnInject ONLY when task
+	// is offered (worker_fanout steps 2..4 after request_tools("task")).
+	var renderedSpawnInject string
+	if workload == "worker_fanout" {
+		renderedSpawnInject, err = pc11RenderImplementSpawnInject("implement_investigate", buildPlusTaskTools)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
 	}
-	spawnInjectTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/implement-spawn.md")
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
+	spawnInjectTok := 0
+	if renderedSpawnInject != "" {
+		spawnInjectTok, err = counter.Count(renderedSpawnInject)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
 	}
 	boardTok, err := pc11CountShippedFiles(counter,
 		"packs/painted-wolf/platform/guidance/board-orientation.md",
@@ -2623,13 +2749,12 @@ func measurePC11ExecutableScriptedSources(
 	coordTools := askToolTok
 	coordFitTools := askFitToolTok
 	oaiToolsDelta := askOAIDelta
-	volatileBase := execStateTok
+	volatileBase := 0
 	if isBuild {
 		coordPrompt = buildPromptTokens + agentsMDIndexTokens
 		coordTools = buildToolTok
 		coordFitTools = buildFitToolTok
 		oaiToolsDelta = buildOAIDelta
-		volatileBase = execStateTok + spawnInjectTok
 	}
 
 	coordDriver := coordPrompt + standingAgentsMDTokens + coordTools
@@ -2679,13 +2804,9 @@ func measurePC11ExecutableScriptedSources(
 	if renderedTurnStateDone != "" {
 		fitTurnStateDone = tokenest.EstimateDefault(renderedTurnStateDone)
 	}
-	fitExecState, err := pc11CountShippedFiles(hostEst, "packs/painted-wolf/platform/guidance/execution-state.md")
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
-	}
-	fitSpawnInject, err := pc11CountShippedFiles(hostEst, "packs/painted-wolf/platform/guidance/implement-spawn.md")
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
+	fitSpawnInject := 0
+	if renderedSpawnInject != "" {
+		fitSpawnInject = tokenest.EstimateDefault(renderedSpawnInject)
 	}
 	fitBoard, err := pc11CountShippedFiles(hostEst,
 		"packs/painted-wolf/platform/guidance/board-orientation.md",
@@ -2708,10 +2829,9 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 	fitStandingPrompt := fitAskPrompt + fitAgentsMDIndex
-	fitVolatileBase := fitExecState
+	fitVolatileBase := 0
 	if isBuild {
 		fitStandingPrompt = fitBuildPrompt + fitAgentsMDIndex
-		fitVolatileBase = fitExecState + fitSpawnInject
 	}
 	hostEstOcc, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, renderedRootAgentsMD, cfg.ChunkTokenThreshold, hostEst)
 	if err != nil {
@@ -2727,7 +2847,8 @@ func measurePC11ExecutableScriptedSources(
 		fitStandingPromptOnly:    fitStandingPrompt,
 		fitPreHistoryAgentsMD:    fitPreHistoryAgentsMD,
 		fitVolatileTailBase:      fitVolatileBase,
-		fitVolatileTailWorkers:   fitVolatileBase + fitBoard + fitThreeWorkerRows,
+		fitVolatileTailFanoutP2:  fitVolatileBase + fitSpawnInject,
+		fitVolatileTailWorkers:   fitVolatileBase + fitSpawnInject + fitBoard + fitThreeWorkerRows,
 		fitTurnStatePending:      fitTurnStatePending,
 		fitTurnStateDone:         fitTurnStateDone,
 		fitFanoutPhase2Driver:    fitBuildPrompt + fitPreHistoryAgentsMD + fitBuildPlusTaskTok,
@@ -2741,10 +2862,11 @@ func measurePC11ExecutableScriptedSources(
 		occ:                      occ,
 		hostEstOcc:               hostEstOcc,
 		volatileTailBase:         volatileBase,
-		volatileTailWorkers:      volatileBase + boardTok + threeWorkerRowsTok,
+		volatileTailFanoutP2:     volatileBase + spawnInjectTok,
+		volatileTailWorkers:      volatileBase + spawnInjectTok + boardTok + threeWorkerRowsTok,
 		turnStatePending:         turnStatePendingTokens,
 		turnStateDone:            turnStateDoneTokens,
-		workerVolatileTail:       execStateTok + workerLegTok,
+		workerVolatileTail:       workerLegTok,
 	}, nil
 }
 
@@ -3973,7 +4095,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		if workload == "worker_fanout" {
 			switch step {
 			case 2:
+				stepVolatile = src.volatileTailFanoutP2 + stepTurnState
+				fitStepVolatile = src.fitVolatileTailFanoutP2 + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase2Driver, maxForeground)
+				providerStepVolatile = providerSrc.volatileTailFanoutP2 + provStepTurnState
 			case 3, 4:
 				stepStandingMin = min(src.fanoutPhase3Min, coordStandingCap)
 				stepVolatile = src.volatileTailWorkers + stepTurnState
@@ -6893,6 +7018,45 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "marshal raw update_progress args", err)
 	if progFit >= tokenest.EstimateDefault(progMeta.Name)+tokenest.EstimateDefault(progMeta.Description)+16+tokenest.EstimateDefault(string(rawProgArgs)) {
 		t.Fatalf("expected ProjectProviderToolMeta to compact update_progress.objective, got progFit=%d", progFit)
+	}
+
+	// 1c. Bundled stock skills & implement-spawn projection (20261214T182808Z):
+	//     ResolveStockCatalog isolates bundled skills from local device extension
+	//     state, filters per-surface via SkillToolsOfferedForReader, and returns
+	//     a deterministic sorted list; RenderImplementSpawnInject renders the real
+	//     spawn guidance when task is offered.
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
+		sPlan, pErr := prompts.CompileSurfacePlan(surfaceID, 1)
+		testutil.FailErr(t, "CompileSurfacePlan "+surfaceID, pErr)
+		if surfaceID == "observe_investigate" {
+			sPlan = sPlan.Without("ask_user", "update_progress")
+		}
+		rdr, rErr := prompts.NewReader(prompts.HostFacts{Profiles: toolProfiles, RootCount: 1}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			SurfaceID: surfaceID,
+			Plan:      sPlan,
+			Offered:   sPlan.ImmediateNames(),
+		})
+		testutil.FailErr(t, "NewReader "+surfaceID, rErr)
+		skItems, sErr := pc11LoadStockSkillsForReader(rdr)
+		testutil.FailErr(t, "pc11LoadStockSkillsForReader "+surfaceID, sErr)
+		if len(skItems) == 0 {
+			t.Fatalf("expected non-empty bundled stock skills for %s", surfaceID)
+		}
+		for i := 1; i < len(skItems); i++ {
+			prev, _ := skItems[i-1]["name"].(string)
+			cur, _ := skItems[i]["name"].(string)
+			if prev > cur {
+				t.Fatalf("stock skills for %s not sorted: %q > %q", surfaceID, prev, cur)
+			}
+		}
+	}
+	spawnBlock, err := pc11RenderImplementSpawnInject("implement_investigate", append(slices.Clone(buildList), "task"))
+	testutil.FailErr(t, "pc11RenderImplementSpawnInject", err)
+	if !strings.Contains(spawnBlock, inject.ImplementSpawnInjectSentinel) {
+		t.Fatalf("expected implement-spawn block to contain sentinel %q", inject.ImplementSpawnInjectSentinel)
 	}
 
 	// 2. Conditional source metadata on receipts (decoded JSON, not substring matching):
