@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 from typing import Any, Mapping
+from harness_requests import worker_task
 from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
@@ -435,11 +436,10 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     _send_tool("update_progress", {"content": "## Progress\n- [ ] Survey service.go"})
     _send_tool(
         "task",
-        {
-            "agent_type": "repo-researcher",
-            "brief": {"goal": "Survey service.go", "done_when": ["Report line 3."]},
-            "scope": {"mode": "read", "paths": ["service.go"]},
-        },
+        worker_task(
+            "repo-researcher", goal="Survey service.go",
+            done_when="Report line 3.", mode="read", paths=["service.go"],
+        ),
     )
 
     deadline = time.monotonic() + ctx.poll_timeout

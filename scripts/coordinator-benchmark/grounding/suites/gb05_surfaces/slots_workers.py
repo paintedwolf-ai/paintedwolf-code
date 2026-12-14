@@ -6,6 +6,7 @@ import json
 import time
 import uuid
 from typing import Any, Mapping
+from harness_requests import worker_task
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import ScriptedTurn, extract_product_observations
@@ -252,11 +253,10 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     _send_tool("update_progress", {"content": "## Progress\n- [ ] Check service.go"})
     _send_tool(
         "task",
-        {
-            "agent_type": "repo-researcher",
-            "brief": {"goal": "Inspect service.go", "done_when": ["Done"]},
-            "scope": {"mode": "read", "paths": ["service.go"]},
-        },
+        worker_task(
+            "repo-researcher", goal="Inspect service.go",
+            done_when="Done", mode="read", paths=["service.go"],
+        ),
     )
 
     # Drive worker child to completion (blocked/failed or complete)

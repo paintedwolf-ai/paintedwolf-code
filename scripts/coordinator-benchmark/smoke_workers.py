@@ -7,6 +7,7 @@ import shlex
 import sqlite3
 import uuid
 import vocab_catalog
+from harness_requests import worker_task
 from orchestration_evidence import waves
 from capture_storage import ledger_path, outcomes_directory
 
@@ -282,9 +283,12 @@ def settled(application, session, job_id, statuses):
 
 
 def dispatch_call(script):
-    return {'name': 'task', 'args': {'agent_type': 'implementer' if script['mode'] == 'write' else 'repo-researcher',
-            'brief': {'goal': script['label'], 'done_when': ['The declared scope is delivered.']},
-            'scope': {'mode': script['mode'], 'paths': script['paths']}}}
+    args = worker_task(
+        'implementer' if script['mode'] == 'write' else 'repo-researcher',
+        goal=script['label'], done_when='The declared scope is delivered.',
+        mode=script['mode'], paths=script['paths'],
+    )
+    return {'name': 'task', 'args': args}
 
 
 def worker_name(result):
