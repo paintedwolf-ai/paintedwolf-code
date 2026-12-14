@@ -221,6 +221,14 @@ def retain_generation(receipt: dict, directory: Path, base_url: str, catalog: Pa
                 verify(f"{base_url.rstrip('/')}/{key}", source)
 
 
+def repository_publishers():
+    publishers = {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
+                  "pacman": pacman_r2.publish_r2}
+    if publishers.keys() != package_extensions().keys():
+        raise ValueError("every supported package family requires an explicit repository publisher")
+    return publishers
+
+
 def publish(generations: list[Path], artifacts: Path, version: str, source_commit: str, channels: list[str], base_url: str,
             qualified, *, read_current=current, publishers=None, retain=retain_withdrawal, rehearsal=False,
             catalog=None, storage_prefix=STORAGE_PREFIX, transport=None) -> list[dict]:
@@ -230,8 +238,8 @@ def publish(generations: list[Path], artifacts: Path, version: str, source_commi
         raise ValueError("rehearsal publication requires its explicit isolated transport")
     if transport is not None:
         read_current = transport.current
-    publishers = publishers or {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
-                                "pacman": pacman_r2.publish_r2}
+    if publishers is None:
+        publishers = repository_publishers()
     selected = [{**row, "directory": root / row["name"]} for root in generations
                 for row in json.loads((root / "generations.json").read_text())]
     expected_names = {channel + "/" + row["name"] for channel in channels

@@ -83,6 +83,9 @@ class LinuxSupportMatrixTests(unittest.TestCase):
             lambda c: c["environments"][0].update(portal=""),
             lambda c: c["architectures"].append({"id": "uncovered", "nix_system": "uncovered-linux"}),
             lambda c: c["installations"].append(copy.deepcopy(c["installations"][0])),
+            lambda c: c["installations"][0].update(package_extension="../package"),
+            lambda c: c["installations"][0].update(package_extension=""),
+            lambda c: c["installations"][0].update(package_extension=c["installations"][1]["package_extension"]),
         ]
         for mutation in mutations:
             catalog = copy.deepcopy(self.catalog)

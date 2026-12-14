@@ -129,7 +129,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
                 raise ValueError("native installation snapshot is not private and root owned")
             snapshot_identity = (info.st_dev, info.st_ino)
-            staged = snapshot / {"deb": "package.deb", "rpm": "package.rpm", "pacman": "package.pkg.tar.zst"}[family]
+            staged = snapshot / ("package." + package_extensions()[family])
             code, _ = run("snapshot-copy", ["sudo", "-n", "install", "--mode=0600", "--owner=0", "--group=0", "--", str(package), str(staged)], capture=False)
             if code:
                 raise ValueError("native installation could not retain selected bytes")

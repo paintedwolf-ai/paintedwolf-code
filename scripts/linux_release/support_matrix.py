@@ -60,9 +60,18 @@ def nix_systems():
     return {name: row["nix_system"] for name, row in machines().items()}
 
 
+def native_packages(installations):
+    families = {name: row for name, row in installations.items() if "package_extension" in row}
+    extensions = [row["package_extension"] for row in families.values()]
+    if (not extensions or any(not isinstance(ext, str) or not re.fullmatch(r"[a-z0-9]+(?:[.][a-z0-9]+)*", ext)
+                              for ext in extensions) or len(set(extensions)) != len(extensions)):
+        raise ValueError("native packages require distinct filename extensions")
+    return families
+
+
 @cache
 def package_families():
-    return {row["id"]: row for row in support()["installations"] if "package_extension" in row}
+    return native_packages(indexed(support()["installations"], "installations"))
 
 
 def setup_packages():
@@ -196,6 +205,7 @@ def expand(catalog: dict) -> list[dict]:
         raise ValueError("unsupported Linux support matrix format")
     architectures = indexed(catalog.get("architectures"), "architectures")
     installations = indexed(catalog.get("installations"), "installations")
+    native_packages(installations)
     capabilities = indexed(catalog.get("capabilities"), "capabilities")
     environments = indexed(catalog.get("environments"), "environments")
     tiers = catalog.get("tiers")

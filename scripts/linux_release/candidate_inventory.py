@@ -16,20 +16,19 @@ for entry in (ROOT, ROOT / "scripts"):
     if str(entry) not in sys.path:
         sys.path.insert(0, str(entry))
 
+from linux_release.support_matrix import architectures, machines, package_extensions
 from release_semver import release_channels, linux_package_version, parse, parse_release_build
-
-ARCHITECTURES = {"amd64": "amd64", "arm64": "arm64", "x86_64": "amd64", "aarch64": "arm64"}
 
 
 def inventory(directory, platform, architecture, version, source_commit):
     parse(version)
     if platform != "linux-" + architecture:
         raise ValueError("candidate platform differs from its native architecture")
-    if architecture not in {"x86_64", "aarch64"} or not re.fullmatch(r"[a-f0-9]{40}", source_commit):
+    if architecture not in machines() or not re.fullmatch(r"[a-f0-9]{40}", source_commit):
         raise ValueError("candidate inventory requires its exact source and native architecture")
     stem = f"painted-wolf-code_v{version}_{platform}"
     packages = []
-    for family, extension in [("deb", "deb"), ("rpm", "rpm"), ("pacman", "pkg.tar.zst")]:
+    for family, extension in package_extensions().items():
         path = directory / (stem + "." + extension)
         if path.is_symlink() or not path.is_file():
             raise ValueError("candidate inventory requires every native package family")
@@ -54,9 +53,10 @@ def package_row(path: Path, family: str, package: str, version: str):
         command = ["rpm", "-qp", "--nomanifest", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}", str(path)]
     actual = subprocess.check_output(command, text=True).strip().split("\t")
     expected = linux_package_version(parse(version)) + ("-1" if family == "rpm" else "")
-    if len(actual) != 3 or actual[:2] != [package, expected] or actual[2] not in ARCHITECTURES:
+    aliases = {alias: name for name, row in architectures().items() for alias in (name, row["machine"])}
+    if len(actual) != 3 or actual[:2] != [package, expected] or actual[2] not in aliases:
         raise ValueError("candidate native identity differs from the independently selected product version")
-    return {"file": path.name, "sha256": digest(path), "architecture": ARCHITECTURES[actual[2]],
+    return {"file": path.name, "sha256": digest(path), "architecture": aliases[actual[2]],
             "native_version": actual[1]}
 
 

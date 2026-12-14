@@ -14,10 +14,10 @@ import urllib.request
 
 from scripts.release_semver import release_channels, parse
 
-from . import pacman_r2, repository_r2, pacman_validation, repository_validation
+from . import pacman_validation, repository_validation
 from . import native_repositories
 from .r2_objects import current, public_bytes, put
-from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, retain_generation
+from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, repository_publishers, retain_generation
 from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
 from .support_matrix import package_families
 from .repository_objects import encoded
@@ -231,8 +231,8 @@ def apply(rows: list[dict], base_url: str, *, fetch=download, signed: Path | Non
             native_repositories.same_restore(row["retained"], row["receipt"])
     upload, verify = (transport.put, transport.public_bytes) if transport is not None else (put, public_bytes)
     read = transport.current if transport is not None else read
-    publishers = publishers or {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
-                                "pacman": pacman_r2.publish_r2}
+    if publishers is None:
+        publishers = repository_publishers()
     results, errors = [], []
     for row in rows:
         if row["action"] == "keep":
