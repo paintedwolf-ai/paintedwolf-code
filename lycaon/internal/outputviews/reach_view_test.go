@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -56,5 +57,21 @@ func TestReachViewPublishVerifyAndTamperRepair(t *testing.T) {
 	// Cross-session access must be refused.
 	if err := mgr.VerifyAndRepairView(t.Context(), "sess-other", f.outputDir, view.RelPath); err == nil {
 		t.Fatal("expected cross-session reach view verification to fail")
+	}
+
+	// Directory substitution safety: replacing <host-id>.txt with a non-empty
+	// directory must NOT recursively delete the directory or its contents.
+	testutil.FailErr(t, "remove reach file before dir substitution", os.Remove(diskPath))
+	testutil.FailErr(t, "substitute non-empty dir at reach path", os.MkdirAll(diskPath, 0o755))
+	sentinel := filepath.Join(diskPath, "keep.txt")
+	testutil.FailErr(t, "write sentinel inside substituted dir", os.WriteFile(sentinel, []byte("precious"), 0o644))
+
+	if err := scratch.RemoveReachOutput(f.outputDir, view.HostID); err == nil {
+		t.Fatal("RemoveReachOutput must refuse a substituted directory")
+	}
+	kept, err := os.ReadFile(sentinel)
+	testutil.FailErr(t, "sentinel inside substituted dir must survive", err)
+	if string(kept) != "precious" {
+		t.Fatalf("sentinel content = %q, want precious", string(kept))
 	}
 }

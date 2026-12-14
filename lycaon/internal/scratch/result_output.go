@@ -63,20 +63,21 @@ func PublishReachOutput(outputDir string, output ReachOutput, content io.Reader)
 }
 
 // RemoveReachOutput deletes one materialized reach view file beneath outputDir.
+// It uses file-only guarded removal and refuses to delete a substituted directory.
 func RemoveReachOutput(outputDir, hostID string) error {
 	if !validOutputComponent(hostID) {
 		return fseffect.ErrInvalidPath
 	}
 	rel := filepath.Join(ReachOutputsSubdir, hostID+".txt")
-	abs := filepath.Join(outputDir, rel)
-	identity, err := fspath.EntryIdentity(abs)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	err = fseffect.RemoveTreeGuarded(fseffect.Location{Root: outputDir, Rel: rel}, identity)
+	err := fseffect.Remove(fseffect.RemoveRequest{
+		Location: fseffect.Location{Root: outputDir, Rel: rel},
+		BeforeCommit: func(target fseffect.Target) error {
+			if target.IsDir {
+				return fseffect.ErrInvalidPath
+			}
+			return nil
+		},
+	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
