@@ -244,8 +244,8 @@ func TestCompactionTextEncodingRespectsProviderNamespaceScope(t *testing.T) {
 	if got := compactionTextEncoding(SessionInfo{
 		Model:                  model,
 		ProviderNamespaceKnown: true,
-		ModelIDNamespace:       providerkind.ModelIDNamespaceProviderSlug,
+		ModelIDNamespace:       providerkind.ModelIDNamespaceVendorSlash,
 	}); got != "" {
-		t.Fatalf("foreign provider_slug namespace encoding = %q, want empty", got)
+		t.Fatalf("foreign vendor_slash namespace encoding = %q, want empty", got)
 	}
 }

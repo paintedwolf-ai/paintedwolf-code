@@ -112,8 +112,8 @@ func (l *modelTurn) compactHistoryToWindow(
 		info.ProjectID = sess.ProjectID
 		info.Model = sess.Model
 		info.ProviderID = sess.ProviderID
-		if l.Model.Deps.LLMService != nil && l.Model.Deps.LLMService.Registry != nil {
-			info.ModelIDNamespace, info.ProviderNamespaceKnown = l.Model.Deps.LLMService.Registry.ProviderNamespace(info.ProviderID)
+		if l != nil && l.Deps.LLMService != nil && l.Deps.LLMService.Registry != nil {
+			info.ModelIDNamespace, info.ProviderNamespaceKnown = l.Deps.LLMService.Registry.ProviderNamespace(info.ProviderID)
 		}
 	}
 	maxTokens := targetTokens

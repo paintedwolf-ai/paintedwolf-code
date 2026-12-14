@@ -31,7 +31,7 @@ func TestThinkingCapabilitiesRespectNativeTransport(t *testing.T) {
 		budget  bool
 		disable bool
 	}{
-		{"@cf/zai-org/glm-5.3-flash", providerprofile.CloudflareWorkersAI(), "high", false, false},
+		{"@cf/zai-org/glm-5.3-flash", profileForKind(t, "cloudflare-workers-ai", providerprofile.CloudflareWorkersAI()), "high", false, false},
 		{"glm-5.3-flash:cloud", providerprofile.Ollama(), "max", false, false},
 		{"gpt-oss:20b", providerprofile.Ollama(), "medium", false, false},
 		{"qwen3:8b", providerprofile.Ollama(), "", false, true},

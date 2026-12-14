@@ -93,11 +93,21 @@ func TestValidateThinkingRulesRejectsBadRules(t *testing.T) {
 	}
 }
 
+func profileForKind(t *testing.T, kind string, base providerprofile.Profile) providerprofile.Profile {
+	t.Helper()
+	spec, ok := providerkind.Lookup(kind)
+	if !ok {
+		t.Fatalf("unknown provider kind %q", kind)
+	}
+	base.ModelIDNamespace = spec.ModelIDNamespace
+	return base
+}
+
 func TestResolveModelThinkingFamilyRuleOnAggregator(t *testing.T) {
 	withThinkingRules(t, bundledThinkingRules(t))
 
 	// Family rules override the transport's thinking defaults.
-	profile := providerprofile.Fireworks()
+	profile := profileForKind(t, "fireworks", providerprofile.Fireworks())
 	mt := modelcall.ResolveModelThinking(profile, modelinfo.Entry{}, "accounts/fireworks/models/kimi-k2p6")
 	if mt.Style != modelinfo.ThinkStyleThinkingType || mt.AlwaysOn {
 		t.Fatalf("kimi-k2p6 = %+v want thinking_type", mt)
@@ -110,13 +120,13 @@ func TestResolveModelThinkingFamilyRuleOnAggregator(t *testing.T) {
 	}
 
 	// The instruct line has no reasoning mode at all.
-	mt = modelcall.ResolveModelThinking(providerprofile.Together(), modelinfo.Entry{}, "moonshotai/Kimi-K2-Instruct")
+	mt = modelcall.ResolveModelThinking(profileForKind(t, "together", providerprofile.Together()), modelinfo.Entry{}, "moonshotai/Kimi-K2-Instruct")
 	if mt.Style != modelinfo.ThinkStyleNone {
 		t.Fatalf("kimi instruct = %+v want none", mt)
 	}
 
 	// gpt-oss keeps the effort vocabulary.
-	mt = modelcall.ResolveModelThinking(providerprofile.CloudflareWorkersAI(), modelinfo.Entry{}, "@cf/openai/gpt-oss-120b")
+	mt = modelcall.ResolveModelThinking(profileForKind(t, "cloudflare-workers-ai", providerprofile.CloudflareWorkersAI()), modelinfo.Entry{}, "@cf/openai/gpt-oss-120b")
 	if mt.Style != modelinfo.ThinkStyleEffortLevels {
 		t.Fatalf("gpt-oss = %+v want effort_levels", mt)
 	}
