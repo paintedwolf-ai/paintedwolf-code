@@ -529,28 +529,30 @@ func host48RestartBoot2CheckpointAndPrompt() (checkpointReply, boot2Prompt strin
 		"Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001."
 }
 
-// pc11CoordinatorWatchConditions reads the coordinator profile's declared
-// watch_conditions from the shipped tool profiles (executor_tool_metadata.go:121-126).
-func pc11CoordinatorWatchConditions(profiles []sandbox.ToolProfile) []string {
+// pc11ProfileWatchConditions reads profileID's declared watch_conditions from
+// the shipped tool profiles (executor_tool_metadata.go:121-126).
+func pc11ProfileWatchConditions(profiles []sandbox.ToolProfile, profileID string) []string {
 	for _, p := range profiles {
-		if p.ID == prompts.CoordinatorProfileID {
+		if p.ID == profileID {
 			return slices.Clone(p.WatchConditions)
 		}
 	}
 	return nil
 }
 
-// pc11ProjectToolMetas applies host Ask/Build tool clamping and schema
-// projection (ask_tool_plan.go:42, executor_tool_metadata.go:121-155,
+// pc11ProjectToolMetas applies host Ask/Build tool clamping and profile-specific
+// schema projection (ask_tool_plan.go:42, executor_tool_metadata.go:121-192,
 // toolschema/projection.go:96-125, tools.ProjectProviderToolMeta) and returns
 // both the ordered provider ToolMetas and the ProjectedSchemas map for
 // prompts.TurnProjection (preparation.go:29-52).
 func pc11ProjectToolMetas(
 	catalog *toolschema.Config,
-	watchConditions []string,
+	profiles []sandbox.ToolProfile,
+	profileID string,
 	names []string,
 	askMode bool,
 ) ([]tools.ToolMeta, map[string]map[string]any, error) {
+	watchConditions := pc11ProfileWatchConditions(profiles, profileID)
 	hasWait := slices.Contains(names, "wait")
 	hasProgress := !askMode && slices.Contains(names, "update_progress")
 	buildEffects, err := toolcontract.NewCommandEffects(
@@ -603,6 +605,16 @@ func pc11ProjectToolMetas(
 			if len(watchConditions) > 0 {
 				rawArgs = toolschema.PruneWaitConditionSchema(rawArgs, watchConditions)
 			}
+			// executor_tool_metadata.go:181-187 (pruneWatchSchema): non-coordinator
+			// profiles restrict watch delivery to ["collect"] and omit standing.
+			if profileID != prompts.CoordinatorProfileID {
+				if properties, ok := rawArgs["properties"].(map[string]any); ok {
+					if delivery, ok := properties["delivery"].(map[string]any); ok {
+						delivery["enum"] = []any{"collect"}
+					}
+					delete(properties, "standing")
+				}
+			}
 		}
 		projArgs := toolschema.ProjectToolArgsSchema(meta.Name, rawArgs, opts)
 		provMeta := tools.ProjectProviderToolMeta(tools.ToolMeta{
@@ -621,15 +633,21 @@ func pc11ProjectToolMetas(
 	return metas, projected, nil
 }
 
-// pc11CountProjectedToolSchemas applies host Ask/Build tool clamping
-// (ask_tool_plan.go:42 clampAskMode, executor_tool_metadata.go:121-155,
-// toolschema/projection.go:96-125) and returns three separate counts:
-//   - wireTokens: billed Anthropic schema count ({"name","description","input_schema"})
-//   - fitTokens: foreground fit tool estimate (modelcall/request_budget.go:61-65)
-//   - oaiDelta: OpenAI {"type":"function","function":{...}} wrapper delta (wire_openai.go:88)
+// pc11CountProjectedToolSchemas applies host Ask/Build tool clamping for the
+// coordinator profile and returns wire, fit, and OpenAI wrapper counts.
 func pc11CountProjectedToolSchemas(
 	catalog *toolschema.Config,
 	counter promptcachesim.UnitCounter,
+	names []string,
+	askMode bool,
+) (wireTokens, fitTokens, oaiDelta int, err error) {
+	return pc11CountProjectedToolSchemasForProfile(catalog, counter, prompts.CoordinatorProfileID, names, askMode)
+}
+
+func pc11CountProjectedToolSchemasForProfile(
+	catalog *toolschema.Config,
+	counter promptcachesim.UnitCounter,
+	profileID string,
 	names []string,
 	askMode bool,
 ) (wireTokens, fitTokens, oaiDelta int, err error) {
@@ -637,7 +655,7 @@ func pc11CountProjectedToolSchemas(
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("load tool profiles: %w", err)
 	}
-	metas, _, err := pc11ProjectToolMetas(catalog, pc11CoordinatorWatchConditions(toolProfiles), names, askMode)
+	metas, _, err := pc11ProjectToolMetas(catalog, toolProfiles, profileID, names, askMode)
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -2439,7 +2457,7 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 	}
 	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
 	offered := plan.ImmediateNames()
-	_, projectedSchemas, err := pc11ProjectToolMetas(schemas, pc11CoordinatorWatchConditions(toolProfiles), offered, askMode)
+	_, projectedSchemas, err := pc11ProjectToolMetas(schemas, toolProfiles, prompts.CoordinatorProfileID, offered, askMode)
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("project tool schemas %s: %w", surfaceID, err)
 	}
@@ -2726,7 +2744,7 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 			declaredAgents = prompts.ReadOnlyAgents(declaredAgents)
 		}
 		roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
-		_, projectedSchemas, pErr := pc11ProjectToolMetas(schemas, pc11CoordinatorWatchConditions(toolProfiles), offered, askMode)
+		_, projectedSchemas, pErr := pc11ProjectToolMetas(schemas, toolProfiles, prompts.CoordinatorProfileID, offered, askMode)
 		if pErr != nil {
 			return "", fmt.Errorf("project tool schemas for board %s: %w", surfaceID, pErr)
 		}
@@ -2953,7 +2971,7 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	workerToolTok, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, workerTools, false)
+	workerToolTok, _, _, err := pc11CountProjectedToolSchemasForProfile(catalog, counter, "explore_readonly", workerTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
@@ -7652,20 +7670,53 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("observe_investigate in Ask mode without active workflow must omit update_progress and ask_user")
 	}
 	// Verify shared pc11ProjectToolMetas prunes read-only command fields in Ask mode
-	// and preserves coordinator watch_conditions.
+	// (fail-closed if command/properties is absent) and applies profile-specific
+	// watch projection (coordinator retains standing; explore_readonly worker
+	// restricts delivery to ["collect"] and removes standing).
 	toolProfiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	_, askProjected, err := pc11ProjectToolMetas(catalog, pc11CoordinatorWatchConditions(toolProfiles), askList, true)
+	_, askProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, prompts.CoordinatorProfileID, askList, true)
 	testutil.FailErr(t, "pc11ProjectToolMetas ask", err)
-	if cmdProps, ok := askProjected["command"]["properties"].(map[string]any); ok {
-		for _, pruned := range toolschema.CommandReadOnlyPrunedFields() {
-			if _, stillPresent := cmdProps[pruned]; stillPresent {
-				t.Fatalf("Ask-projected command schema must prune %q", pruned)
-			}
+	cmdSchema, hasCmd := askProjected["command"]
+	if !hasCmd {
+		t.Fatalf("Ask-projected schemas missing command")
+	}
+	cmdProps, ok := cmdSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("Ask-projected command schema missing properties map: %#v", cmdSchema)
+	}
+	for _, pruned := range toolschema.CommandReadOnlyPrunedFields() {
+		if _, stillPresent := cmdProps[pruned]; stillPresent {
+			t.Fatalf("Ask-projected command schema must prune %q", pruned)
 		}
 	}
-	if _, hasWatch := askProjected["watch"]; !hasWatch {
-		t.Fatalf("Ask-projected schemas must retain watch")
+	coordWatch, hasCoordWatch := askProjected["watch"]
+	if !hasCoordWatch {
+		t.Fatalf("Ask-projected coordinator schemas must retain watch")
+	}
+	coordWatchProps, ok := coordWatch["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("coordinator watch schema missing properties map")
+	}
+	if _, hasStanding := coordWatchProps["standing"]; !hasStanding {
+		t.Fatalf("coordinator watch schema should retain standing property")
+	}
+	_, workerProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, "explore_readonly", []string{"watch"}, false)
+	testutil.FailErr(t, "pc11ProjectToolMetas explore_readonly watch", err)
+	workerWatchProps, ok := workerProjected["watch"]["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("worker watch schema missing properties map")
+	}
+	if _, hasStanding := workerWatchProps["standing"]; hasStanding {
+		t.Fatalf("non-coordinator watch schema must omit standing property")
+	}
+	deliveryProp, ok := workerWatchProps["delivery"].(map[string]any)
+	if !ok {
+		t.Fatalf("worker watch schema missing delivery property")
+	}
+	deliveryEnum, ok := deliveryProp["enum"].([]any)
+	if !ok || len(deliveryEnum) != 1 || deliveryEnum[0] != "collect" {
+		t.Fatalf("non-coordinator watch delivery enum = %#v, want [collect]", deliveryProp["enum"])
 	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
