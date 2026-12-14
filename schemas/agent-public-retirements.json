@@ -264,6 +264,14 @@
     "paintedwolf.structural_languages": {
       "version": 1,
       "summary": "Host fact of type list<string>; retired code_rewrite structural language list is no longer produced after code_rewrite retirement, as structural edits run through command or python."
+    },
+    "paintedwolf.replacement_matches": {
+      "version": 1,
+      "summary": "Host fact of type int; retired edit-family replacement match count is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.replacement_line": {
+      "version": 1,
+      "summary": "Host fact of type int; retired edit-family replacement line number is no longer produced after edit-family retirement, as edits run through command or python."
     }
   },
   "vocabularies": {
@@ -352,6 +360,14 @@
       },
       "paintedwolf.structural_languages": {
         "content_contract": "paintedwolf.structural_languages",
+        "version": 1
+      },
+      "paintedwolf.replacement_matches": {
+        "content_contract": "paintedwolf.replacement_matches",
+        "version": 1
+      },
+      "paintedwolf.replacement_line": {
+        "content_contract": "paintedwolf.replacement_line",
         "version": 1
       },
       "paintedwolf.disallowed_agent": {
