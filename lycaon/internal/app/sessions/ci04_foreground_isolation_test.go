@@ -485,7 +485,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 		{name: "history_read", wantPhase: "history_read"},
 		{name: "budget_calculation", wantPhase: "history_budget_measure"},
 		{name: "scoped_policy", wantPhase: "policy_binding"},
-		{name: "foreground_screen_with_basis", wantPhase: "credential_wait"},
+		{name: "foreground_screen_with_basis", wantPhase: "credential_step"},
 	}
 
 	for _, tc := range requiredCases {
