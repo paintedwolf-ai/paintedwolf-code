@@ -393,16 +393,22 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				Labels: []string{"command", "handle", "query"},
 			},
 			casegen.Knob{
-				Name: "python_outside",
+				Name: "python_outside_attempts",
 				Facts: []string{
 					"paintedwolf.python_outside_attempts",
 					"paintedwolf.python_outside_paths_display",
 					"paintedwolf.python_folders_display",
+				},
+				Values: []any{0, 1},
+			},
+			casegen.Knob{
+				Name: "python_outside_read_route",
+				Facts: []string{
 					"paintedwolf.python_outside_read_route",
 					"paintedwolf.python_outside_route_command",
 					"paintedwolf.python_outside_route_read",
 				},
-				Values: []any{false, true},
+				Values: []any{"", "command", "read", "attach", "invalid"},
 			})
 	case entryCredential:
 		values := make([]any, len(credentialValues))
@@ -672,9 +678,10 @@ type occurrence struct {
 	doomCode      string
 	noSession     bool
 	args          map[string]any
-	worktree      string
-	pythonOutside bool
-	count         int
+	worktree              string
+	pythonOutsideAttempts int
+	pythonOutsideRoute    string
+	count                 int
 	content       string
 	harvested     bool
 	ignored       bool
@@ -753,8 +760,10 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.args = v.(map[string]any)
 		case name == "worktree":
 			o.worktree = v.(string)
-		case name == "python_outside":
-			o.pythonOutside = v.(bool)
+		case name == "python_outside_attempts":
+			o.pythonOutsideAttempts = v.(int)
+		case name == "python_outside_read_route":
+			o.pythonOutsideRoute = v.(string)
 		case name == "content":
 			o.content = v.(string)
 		case name == "harvested":
@@ -890,11 +899,23 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			return nil
 		})
 	case entryAfterTool:
+		if o.pythonOutsideRoute != "" {
+			_, _, _ = h.Policy.Block(cctx, oar.AnchorToolPost, sess, o.tool, maps.Clone(o.args), func(gc *oar.GuardContext) error {
+				gc.PutRejectData(toolrejection.PythonPathOutsideFoldersCode, map[string]any{
+					"python_outside_attempts":   int64(o.pythonOutsideAttempts),
+					"python_outside_read_route": o.pythonOutsideRoute,
+				})
+				gc.ObservationData["python_outside_paths_display"] = `"/etc/hosts"`
+				gc.ObservationData["python_folders_display"] = "$repo"
+				return nil
+			})
+			return nil
+		}
 		facts := guidance.ToolResultFacts{Confine: o.confine}
-		if o.pythonOutside {
+		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{
-					Attempts: 1,
+					Attempts: o.pythonOutsideAttempts,
 					Samples: []pythonruntime.OutsidePathSample{{
 						Path:   "/etc/hosts",
 						PathID: sha256.Sum256([]byte("/etc/hosts")),

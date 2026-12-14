@@ -2,6 +2,7 @@ package oarproducers
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -409,6 +411,22 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.EvalCount++
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
+		}
+		if hasCmd || slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
+			_ = h.takeAdvisories()
+			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				Summary: &pythonruntime.OutsidePathSummary{
+					Attempts: 2,
+					Samples: []pythonruntime.OutsidePathSample{{
+						Path:   "/etc/hosts",
+						PathID: sha256.Sum256([]byte("/etc/hosts")),
+					}},
+				},
+				FolderVars: []string{"repo"},
+			})
+			_, _ = h.Policy.AfterTool(cctx, sess, "python", map[string]any{"code": "open('/etc/hosts')"}, "ok", 1, outsideFacts)
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python") || hasCmd)
 		}
 	}
 	return out
