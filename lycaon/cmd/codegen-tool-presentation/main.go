@@ -210,7 +210,7 @@ func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[stri
 	b.WriteString("\n")
 
 	b.WriteString("/** Watch-control role declared by watch-related tools. */\n")
-	writeUnionType(b, "ToolWatchRole", WatchRoleValues())
+	writeLocalUnionType(b, "ToolWatchRole", WatchRoleValues())
 	b.WriteString("\n")
 	writeUnionConstants(b, "TOOL_WATCH_ROLE", "ToolWatchRole", WatchRoleValues())
 	b.WriteString("\n")
@@ -314,7 +314,12 @@ func tsKey(name string) string {
 }
 
 func writeUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
-	b.WriteString("export type ")
+	b.WriteString("export ")
+	writeLocalUnionType(b, name, values)
+}
+
+func writeLocalUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
+	b.WriteString("type ")
 	b.WriteString(name)
 	b.WriteString(" =")
 	for i, value := range values {
