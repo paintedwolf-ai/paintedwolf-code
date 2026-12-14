@@ -10,15 +10,96 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
+type areaFileKey struct {
+	path     string
+	revision string
+}
+
 type areaCandidate struct {
 	key               sessionAreaKey
 	observedLines     int
+	unrangedLines     int
+	fileSpans         map[areaFileKey]lineSet
 	directFiles       int
 	directDirs        int
+	countsTruncated   bool
 	sampleNames       []string
+	seenSamples       map[string]struct{}
 	nearestGuides     []string
+	seenGuides        map[string]struct{}
 	language          string
 	declaredCallables []string
+	seenCallables     map[string]struct{}
+}
+
+func (c *areaCandidate) addObservation(ar AreaRead) {
+	if ar.FirstLine > 0 && ar.LastLine >= ar.FirstLine && ar.Path != "" {
+		if c.fileSpans == nil {
+			c.fileSpans = make(map[areaFileKey]lineSet)
+		}
+		fk := areaFileKey{path: filepath.ToSlash(ar.Path), revision: ar.Revision}
+		c.fileSpans[fk] = c.fileSpans[fk].withRange(ar.FirstLine, ar.LastLine)
+	} else {
+		c.unrangedLines += ar.ObservedLines
+	}
+	if ar.DirectFiles > c.directFiles {
+		c.directFiles = ar.DirectFiles
+	}
+	if ar.DirectDirs > c.directDirs {
+		c.directDirs = ar.DirectDirs
+	}
+	c.countsTruncated = c.countsTruncated || ar.CountsTruncated
+	for _, s := range ar.SampleNames {
+		if s == "" || len(c.sampleNames) >= 6 {
+			continue
+		}
+		if c.seenSamples == nil {
+			c.seenSamples = make(map[string]struct{})
+		}
+		if _, dup := c.seenSamples[s]; !dup {
+			c.seenSamples[s] = struct{}{}
+			c.sampleNames = append(c.sampleNames, s)
+		}
+	}
+	for _, g := range ar.NearestGuides {
+		if g == "" || len(c.nearestGuides) >= 2 {
+			continue
+		}
+		if c.seenGuides == nil {
+			c.seenGuides = make(map[string]struct{})
+		}
+		if _, dup := c.seenGuides[g]; !dup {
+			c.seenGuides[g] = struct{}{}
+			c.nearestGuides = append(c.nearestGuides, g)
+		}
+	}
+	lang := strings.ToLower(strings.TrimSpace(ar.Language))
+	if lang != "" && (c.language == "" || (!filekind.IsCallableLanguage(c.language) && filekind.IsCallableLanguage(lang))) {
+		c.language = lang
+	}
+	if len(ar.DeclaredCallables) > 0 && (lang == "" || strings.EqualFold(lang, c.language)) {
+		if c.seenCallables == nil {
+			c.seenCallables = make(map[string]struct{})
+		}
+		for _, name := range ar.DeclaredCallables {
+			norm := filekind.NormalizeIdentifier(c.language, name)
+			if norm == "" {
+				continue
+			}
+			if _, dup := c.seenCallables[norm]; !dup {
+				c.seenCallables[norm] = struct{}{}
+				c.declaredCallables = append(c.declaredCallables, name)
+			}
+		}
+	}
+}
+
+func (c *areaCandidate) finalizeObservedLines() {
+	total := c.unrangedLines
+	for _, spans := range c.fileSpans {
+		total += spans.distinctLineCount()
+	}
+	c.observedLines = total
 }
 
 func evaluateAreaContext(
@@ -37,7 +118,7 @@ func evaluateAreaContext(
 
 	agg := make(map[sessionAreaKey]*areaCandidate, len(in.Observation.AreaReads))
 	for _, ar := range in.Observation.AreaReads {
-		if ar.Generated || ar.ObservedLines <= 0 || ar.Dir == "" {
+		if ar.Generated || (ar.ObservedLines <= 0 && (ar.FirstLine <= 0 || ar.LastLine < ar.FirstLine)) || ar.Dir == "" {
 			continue
 		}
 		dir := strings.TrimSuffix(filepath.ToSlash(ar.Dir), "/")
@@ -55,22 +136,18 @@ func evaluateAreaContext(
 		}
 		entry := agg[k]
 		if entry == nil {
-			entry = &areaCandidate{
-				key:               k,
-				directFiles:       ar.DirectFiles,
-				directDirs:        ar.DirectDirs,
-				sampleNames:       ar.SampleNames,
-				nearestGuides:     ar.NearestGuides,
-				language:          ar.Language,
-				declaredCallables: ar.DeclaredCallables,
-			}
+			entry = &areaCandidate{key: k}
 			agg[k] = entry
 		}
-		entry.observedLines += ar.ObservedLines
+		entry.addObservation(ar)
 	}
 
 	var best *areaCandidate
 	for _, cand := range agg {
+		cand.finalizeObservedLines()
+		if cand.observedLines <= 0 {
+			continue
+		}
 		if cand.directFiles <= 0 && cand.directDirs <= 0 && len(cand.nearestGuides) == 0 && len(cand.declaredCallables) == 0 {
 			continue // suppress empty guidance
 		}
@@ -175,9 +252,16 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 	if dir == "" {
 		return ""
 	}
-	base := fmt.Sprintf("Area %s: %d %s, %d %s",
-		dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
-		cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
+	var base string
+	if cand.countsTruncated {
+		base = fmt.Sprintf("Area %s: %d+ %s, %d+ %s",
+			dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
+			cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
+	} else {
+		base = fmt.Sprintf("Area %s: %d %s, %d %s",
+			dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
+			cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
+	}
 
 	guidePart := ""
 	if len(cand.nearestGuides) > 0 {

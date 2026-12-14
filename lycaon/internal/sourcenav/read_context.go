@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -51,6 +52,34 @@ func (s lineSet) coversSpan(first, last int) bool {
 		}
 	}
 	return true
+}
+
+func (s lineSet) distinctLineCount() int {
+	if len(s) == 0 {
+		return 0
+	}
+	sorted := append([]lineRange(nil), s...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].first != sorted[j].first {
+			return sorted[i].first < sorted[j].first
+		}
+		return sorted[i].last < sorted[j].last
+	})
+	total := 0
+	curFirst := sorted[0].first
+	curLast := sorted[0].last
+	for _, r := range sorted[1:] {
+		if r.first <= curLast+1 {
+			if r.last > curLast {
+				curLast = r.last
+			}
+			continue
+		}
+		total += curLast - curFirst + 1
+		curFirst, curLast = r.first, r.last
+	}
+	total += curLast - curFirst + 1
+	return total
 }
 
 type readCandidate struct {

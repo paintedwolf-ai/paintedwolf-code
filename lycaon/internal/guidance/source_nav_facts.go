@@ -36,10 +36,14 @@ type SourceNavAreaRead struct {
 	ViewID            string
 	Dir               string
 	Path              string
+	Revision          string
+	FirstLine         int
+	LastLine          int
 	ObservedLines     int
 	Generated         bool
 	DirectFiles       int
 	DirectDirs        int
+	CountsTruncated   bool
 	SampleNames       []string
 	NearestGuides     []string
 	Language          string

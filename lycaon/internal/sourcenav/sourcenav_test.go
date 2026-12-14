@@ -957,3 +957,46 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	}
 	svc.ClearSession("s-bg")
 }
+
+func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
+	svc := NewService(ServiceConfig{})
+
+	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).
+	// pkgB has one read (1..30 => 30 distinct lines) with CountsTruncated=true.
+	// True distinct-line aggregation MUST pick pkgB and format truncated counts with "+".
+	cand, ok := svc.Prepare(t.Context(), EvaluateInput{
+		SessionID: "s-agg",
+		TurnID:    "t1",
+		CallerID:  "coordinator",
+		Observation: Observation{
+			InvocationID: "inv-agg",
+			TurnID:       "t1",
+			CallerID:     "coordinator",
+			AreaReads: []AreaRead{
+				{
+					RootID: "r1", ViewID: "primary", Dir: "pkgA", Path: "pkgA/a.go", Revision: "rev1",
+					FirstLine: 1, LastLine: 20, ObservedLines: 20, DirectFiles: 3, DirectDirs: 1,
+				},
+				{
+					RootID: "r1", ViewID: "primary", Dir: "pkgA", Path: "pkgA/a.go", Revision: "rev1",
+					FirstLine: 10, LastLine: 25, ObservedLines: 16, DirectFiles: 3, DirectDirs: 1,
+				},
+				{
+					RootID: "r1", ViewID: "primary", Dir: "pkgB", Path: "pkgB/b.go", Revision: "rev2",
+					FirstLine: 1, LastLine: 30, ObservedLines: 30, DirectFiles: 256, DirectDirs: 2,
+					CountsTruncated: true,
+				},
+			},
+		},
+	})
+	if !ok || !cand.HasNote() {
+		t.Fatalf("expected area note, got ok=%v cand=%+v", ok, cand)
+	}
+	if cand.Note.Path != "pkgB" {
+		t.Fatalf("expected pkgB (30 distinct lines) to beat overlapping pkgA (25 distinct lines), got %q", cand.Note.Path)
+	}
+	if !strings.Contains(cand.Note.Summary, "256+") {
+		t.Fatalf("expected truncated count marker 256+ in summary, got %q", cand.Note.Summary)
+	}
+	svc.Settle(cand, true, true)
+}
