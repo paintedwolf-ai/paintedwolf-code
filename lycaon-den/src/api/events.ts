@@ -34,6 +34,7 @@ import type { EventEnvelope, EventScope, EventTopic } from "./types.ts";
 import { isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
 import { applyTurnOutcome } from "../chat/recovery/turn-outcome.ts";
 import { invalidateApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
+import { EVENT_TOPIC_DEN_DISPATCH } from "./event-topics.generated.ts";
 import { LycaonApiError } from "./http.ts";
 import { resetSessionSnapshotReads, sessionSnapshotReadFence } from "./session-snapshot-refresh.ts";
 import { invalidateWatchesForReconnect } from "../watches/watches-store.ts";
@@ -245,6 +246,7 @@ function dispatchTopic(
     (handler as EventHandler<unknown>)(envelope.data, envelope.scope);
   }
   if (!storeActions) return;
+  if (EVENT_TOPIC_DEN_DISPATCH[envelope.topic] === "subscriber") return;
   switch (envelope.topic) {
     case "session": {
       const { mode: _mode, started: _started, ...session } = envelope.data;
@@ -302,39 +304,8 @@ function dispatchTopic(
     case "message":
       if (appStore) applyMessageEvent(appStore, envelope.data);
       break;
-    // Subscriber-only topics: delivered through handlers[envelope.topic] above.
-    case "agent_presence":
-    case "artifact":
-    case "attention":
-    case "board":
-    case "briefing":
-    case "cli_open":
-    case "cost":
-    case "editor_document":
-    case "file_briefing":
-    case "findings":
-    case "grounding":
-    case "model_policy":
-    case "oar":
-    case "preflight":
-    case "preview":
-    case "process":
-    case "progress":
-    case "project":
-    case "project_background":
-    case "providers":
-    case "queue":
-    case "settings":
-    case "source_changed":
-    case "source_index":
-    case "source_operation":
-    case "source_view":
-    case "watch.updated":
-    case "watch_run.updated":
-      break;
     default:
-      envelope satisfies never;
-      break;
+      throw new Error(`Unhandled store-dispatched event topic: ${String(envelope.topic)}`);
   }
 }
 
