@@ -1,10 +1,10 @@
 package oar
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -36,7 +36,7 @@ func publishOneDomainBinding(pub *FactPublisher, gc *GuardContext, b domainFactB
 	sp, ok := sourcePubs[b.registration.Source.Symbol]
 	if !ok {
 		var err error
-		sp, err = pub.ForSource(b.registration.Source.Symbol)
+		sp, err = pub.forSource(b.registration.Source.Symbol)
 		if err != nil {
 			return fmt.Errorf("oar typed domain %s: %w", b.registration.Name, err)
 		}
@@ -47,18 +47,6 @@ func publishOneDomainBinding(pub *FactPublisher, gc *GuardContext, b domainFactB
 	}
 	return nil
 }
-
-var (
-	keyCommandOperationReachable    = NewFactKey[bool]("paintedwolf.command_operation_reachable", oarcore.TypeBool)
-	keyCommandExternalReachable     = NewFactKey[bool]("paintedwolf.command_external_reachable", oarcore.TypeBool)
-	keyAdmittedProcessCapFields     = NewFactKey[[]string]("paintedwolf.admitted_process_capability_fields", oarcore.TypeListString)
-	keyCommandLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.command_loadable_without_schema", oarcore.TypeBool)
-	keyAdmittedCommandForms         = NewFactKey[[]string]("paintedwolf.admitted_command_forms", oarcore.TypeListString)
-	keyAskUserSecretAllowed         = NewFactKey[bool]("paintedwolf.ask_user_secret_allowed", oarcore.TypeBool)
-	keyAskUserLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.ask_user_loadable_without_schema", oarcore.TypeBool)
-	keyTaskCallable                 = NewFactKey[bool]("paintedwolf.task_callable", oarcore.TypeBool)
-	keySurfaceSnapshotHandles       = NewFactKey[[]string]("paintedwolf.surface_snapshot_handles", oarcore.TypeListString)
-)
 
 func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
 	if !isPaintedWolfHost(decl) {
@@ -72,7 +60,7 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 		}
 		if sp == nil {
 			var err error
-			sp, err = pub.ForSource(RecoveryToolsSourceSymbol)
+			sp, err = pub.forSource(RecoveryToolsSourceSymbol)
 			if err != nil {
 				return fmt.Errorf("oar recovery defaults: %w", err)
 			}
@@ -86,15 +74,15 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 		name string
 		fn   func(*SourcePublisher) error
 	}{
-		{keyCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandOperationReachable, false) }},
-		{keyCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandExternalReachable, false) }},
-		{keyAdmittedProcessCapFields.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAdmittedProcessCapFields, []string{}) }},
-		{keyCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, keyCommandLoadableWithoutSchema, false) }},
-		{keyAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAdmittedCommandForms, []string{}) }},
-		{keyAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAskUserSecretAllowed, false) }},
-		{keyAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, keyAskUserLoadableWithoutSchema, false) }},
-		{keyTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, keyTaskCallable, false) }},
-		{keySurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, keySurfaceSnapshotHandles, []string{}) }},
+		{KeyCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandOperationReachable, false) }},
+		{KeyCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandExternalReachable, false) }},
+		{KeyAdmittedProcessCapabilityFields.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAdmittedProcessCapabilityFields, []string{}) }},
+		{KeyCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandLoadableWithoutSchema, false) }},
+		{KeyAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAdmittedCommandForms, []string{}) }},
+		{KeyAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAskUserSecretAllowed, false) }},
+		{KeyAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAskUserLoadableWithoutSchema, false) }},
+		{KeyTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyTaskCallable, false) }},
+		{KeySurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, KeySurfaceSnapshotHandles, []string{}) }},
 	} {
 		if err := publishDefault(item.name, item.fn); err != nil {
 			return err
@@ -111,7 +99,7 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 	sort.Strings(names)
 	for _, name := range names {
 		obs := lazyObs[name]
-		obsPub, err := pub.ForSource(obs.sourceSymbol)
+		obsPub, err := pub.forSource(obs.sourceSymbol)
 		if err != nil {
 			return fmt.Errorf("oar lazy observation %s: %w", name, err)
 		}
@@ -122,7 +110,7 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 	return nil
 }
 
-func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, reservedReview map[string]bool) error {
+func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
 	if gc == nil || len(gc.ObservationData) == 0 || !isPaintedWolfHost(decl) {
 		return nil
 	}
@@ -134,28 +122,22 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	sort.Strings(names)
 	var diagPub *DiagnosticPublisher
 	for _, name := range names {
-		if !strings.HasPrefix(name, oarcopy.HostFactNamespace+".") || occurrenceIdentityFacts[name] || reservedReview[name] || name == "paintedwolf.command_form" {
+		reg, err := pub.set.selectFactBinding(name, pub.evalCtx)
+		if err != nil || reg.Authority != AuthorityDiagnostic || reg.Source.Kind != SourceDiagnostic || reg.Source.Symbol != DiagnosticProjectionSourceSymbol {
 			continue
 		}
-		factDecl, ok := pub.set.Environment().Facts[name]
+		val, ok := coerceDiagnosticBoundaryValue(reg.FactType, raw[name])
 		if !ok {
-			continue
-		}
-		val, ok := coerceDiagnosticBoundaryValue(factDecl.Type, raw[name])
-		if !ok {
-			continue
+			return fmt.Errorf("oar diagnostic binding %s: value of type %T does not match declared type %s", name, raw[name], reg.FactType)
 		}
 		if diagPub == nil {
-			var err error
 			diagPub, err = pub.Diagnostic(DiagnosticProjectionSourceSymbol)
 			if err != nil {
 				return err
 			}
 		}
 		if err := pub.publishDiagnosticValue(name, val, diagPub.sourceSymbol); err != nil {
-			// Diagnostic metadata cannot override engine-authority facts or publish into
-			// anchor-inapplicable contexts; opaque diagnostic detail stays non-authoritative.
-			continue
+			return err
 		}
 	}
 	return nil
@@ -167,20 +149,58 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		if value == nil {
 			return "", true
 		}
-		if s, ok := value.(string); ok {
-			return s, true
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
+		switch v := value.(type) {
+		case string:
+			return v, true
+		case int:
+			return strconv.FormatInt(int64(v), 10), true
+		case int8:
+			return strconv.FormatInt(int64(v), 10), true
+		case int16:
+			return strconv.FormatInt(int64(v), 10), true
+		case int32:
+			return strconv.FormatInt(int64(v), 10), true
+		case int64:
+			return strconv.FormatInt(v, 10), true
+		case uint:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint8:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint16:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint32:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint64:
+			return strconv.FormatUint(v, 10), true
+		default:
 			return nil, false
 		}
-		return string(encoded), true
 	case oarcore.TypeInt:
 		switch n := value.(type) {
 		case int:
 			return int64(n), true
+		case int8:
+			return int64(n), true
+		case int16:
+			return int64(n), true
+		case int32:
+			return int64(n), true
 		case int64:
 			return n, true
+		case uint:
+			if uint64(n) <= math.MaxInt64 {
+				return int64(n), true
+			}
+		case uint8:
+			return int64(n), true
+		case uint16:
+			return int64(n), true
+		case uint32:
+			return int64(n), true
+		case uint64:
+			if n <= math.MaxInt64 {
+				return int64(n), true
+			}
 		case float64:
 			if n >= -0x1p63 && n < 0x1p63 && math.Trunc(n) == n {
 				return int64(n), true
@@ -197,9 +217,11 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		if list, ok := value.([]any); ok {
 			out := make([]string, 0, len(list))
 			for _, item := range list {
-				if s, ok := item.(string); ok {
-					out = append(out, s)
+				s, ok := item.(string)
+				if !ok {
+					return nil, false
 				}
+				out = append(out, s)
 			}
 			return out, true
 		}
@@ -220,9 +242,12 @@ func publishAuthoritativeDerivations(pub *FactPublisher, gc *GuardContext, decl 
 	oarcopy.PublishInvocationRecovery(invMap, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
 	narrowCapabilityRecoveryByProjectedSchema(invMap, gc.Reach, gc.Invocation.Tool)
 	delete(invMap, "paintedwolf.argument_schema_tool")
+	envFacts := pub.set.Environment().Facts
 	for name := range invMap {
-		if strings.HasPrefix(name, "paintedwolf.supports_") && !declaredSupportsCapabilityFacts[name] {
-			delete(invMap, name)
+		if strings.HasPrefix(name, "paintedwolf.supports_") {
+			if _, declared := envFacts[name]; !declared {
+				delete(invMap, name)
+			}
 		}
 	}
 	if err := publishDerivedMap(pub, InvocationRecoverySourceSymbol, invMap); err != nil {
@@ -257,16 +282,23 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 		return nil
 	}
 	env := pub.set.Environment()
+	installedEnv, _ := InstalledEngineDeclaration().Environment()
 	names := make([]string, 0, len(m))
 	for name := range m {
-		if _, declared := env.Facts[name]; declared {
-			names = append(names, name)
+		if _, declared := env.Facts[name]; !declared {
+			if installedEnv != nil {
+				if _, known := installedEnv.Facts[name]; known {
+					continue
+				}
+			}
+			return fmt.Errorf("oar derived %s: undeclared fact %q", sourceSymbol, name)
 		}
+		names = append(names, name)
 	}
 	if len(names) == 0 {
 		return nil
 	}
-	sp, err := pub.ForSource(sourceSymbol)
+	sp, err := pub.forSource(sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar derived %s: %w", sourceSymbol, err)
 	}

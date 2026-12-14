@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -79,7 +80,7 @@ func workerWriteScopeDir(tctx tools.ToolContext, resolved projectpaths.Resolved)
 }
 
 func isOrchestrateCoordinatorTurn(profileID, turnSurfaceID string) bool {
-	return profileID == coordinatorProfileID && surface.ExecutionModeFamily(turnSurfaceID) == surface.ExecutionModeFamilyOrchestrate
+	return profileID == coordinatorProfileID && surfacecatalog.ExecutionMode(turnSurfaceID) == surfacecatalog.ExecutionModeOrchestrate
 }
 
 func orchestrateCommandWriteDenied(turn tools.InvocationTurn, path, profileID, tool, kind string) *toolrejection.ToolReject {

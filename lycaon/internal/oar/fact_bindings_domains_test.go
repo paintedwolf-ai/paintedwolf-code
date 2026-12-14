@@ -53,7 +53,7 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 	}
 
 	// Prove omitting any real authoritative registration — including authoritative facts
-	// declared in occurrenceFactDecls — fails assembly without opening a diagnostic route.
+	// declared in oar-profile.yaml — fails assembly without opening a diagnostic route.
 	regs, err := buildHostBindingRegistrations(decl, env)
 	testutil.FailErr(t, "buildHostBindingRegistrations", err)
 	for _, omit := range []string{
@@ -65,6 +65,10 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 		"paintedwolf.capability_contract_known",
 		"paintedwolf.next_steps",
 		"paintedwolf.credential_length",
+		"paintedwolf.surface_execution_mode",
+		"paintedwolf.refused_capability_families",
+		"paintedwolf.git_transport_outside_sandbox",
+		"paintedwolf.ssh_failure_outside_sandbox",
 	} {
 		omitted := make([]BindingRegistration, 0, len(regs)-1)
 		for _, r := range regs {
@@ -113,7 +117,7 @@ func TestExplicitPresenceAndAnchorApplicabilitySemantics(t *testing.T) {
 	// 2. Credential facts are applicable at AnchorCredentialAssignment and rejected elsewhere.
 	pubPre, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorToolPreInvoke})
 	testutil.FailErr(t, "NewPublisher pre_invoke", err)
-	credPubPre, err := pubPre.ForSource(CredentialSourceSymbol)
+	credPubPre, err := pubPre.forSource(CredentialSourceSymbol)
 	testutil.FailErr(t, "ForSource credential pre_invoke", err)
 	keyCredLen := NewFactKey[int64]("paintedwolf.credential_length", oarcore.TypeInt)
 	if err := PublishFact(credPubPre, keyCredLen, 16); err == nil {
@@ -122,7 +126,7 @@ func TestExplicitPresenceAndAnchorApplicabilitySemantics(t *testing.T) {
 
 	pubCred, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorCredentialAssignment})
 	testutil.FailErr(t, "NewPublisher credential.assignment", err)
-	credPub, err := pubCred.ForSource(CredentialSourceSymbol)
+	credPub, err := pubCred.forSource(CredentialSourceSymbol)
 	testutil.FailErr(t, "ForSource credential", err)
 	testutil.FailErr(t, "PublishFact credential_length at credential.assignment", PublishFact(credPub, keyCredLen, 16))
 	if pubCred.Project()["paintedwolf.credential_length"] != int64(16) {
@@ -397,7 +401,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"reason":                "bare_repo_scope",
+		"bare_repo_scope":       true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 
@@ -451,16 +455,10 @@ what: "task callable"
 
 	gcA := NewGuardContext()
 	gcA.Session.SessionID = "sess-a"
-	gcA.RegisterProvider("paintedwolf.task_callable", func(target *GuardContext) error {
-		target.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.task_callable", true)
-		return nil
-	})
+	RegisterRecoveryProvider(gcA, KeyTaskCallable, func(*GuardContext) bool { return true })
 	gcB := NewGuardContext()
 	gcB.Session.SessionID = "sess-b"
-	gcB.RegisterProvider("paintedwolf.task_callable", func(target *GuardContext) error {
-		target.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.task_callable", false)
-		return nil
-	})
+	RegisterRecoveryProvider(gcB, KeyTaskCallable, func(*GuardContext) bool { return false })
 
 	resA1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcA)
 	testutil.FailErr(t, "EvaluateBlock sess-a #1", err)
@@ -481,7 +479,7 @@ what: "task callable"
 	// Verify wrong source symbol on lazy observation is rejected.
 	gcBad := NewGuardContext()
 	gcBad.Anchor = AnchorToolPreInvoke
-	gcBad.PublishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
+	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
 	if _, err := activationWithDeclaration(gcBad, InstalledEngineDeclaration()); err == nil {
 		t.Fatal("wrong source symbol for lazy observation must be rejected")
 	}
@@ -583,12 +581,12 @@ func TestContextFreeProjectionRejectsScopedFactsAndUnknownRolesAcrossAnchorOrder
 
 	cfPub, err := customSet.NewContextFreePublisher("", nil)
 	testutil.FailErr(t, "NewContextFreePublisher custom", err)
-	scopedSP, err := cfPub.ForSource("acme.scoped.src")
+	scopedSP, err := cfPub.forSource("acme.scoped.src")
 	testutil.FailErr(t, "ForSource acme.scoped.src", err)
 	if err := PublishFact(scopedSP, keyScoped, "leaked"); err == nil {
 		t.Fatal("context-free publisher must reject anchor-scoped fact even when its anchor sorts first")
 	}
-	univSP, err := cfPub.ForSource("acme.univ.src")
+	univSP, err := cfPub.forSource("acme.univ.src")
 	testutil.FailErr(t, "ForSource acme.univ.src", err)
 	testutil.FailErr(t, "PublishFact universal in context-free", PublishFact(univSP, keyUniv, "ok"))
 	if cfPub.Project()["acme.universal"] != "ok" {

@@ -3,8 +3,8 @@ id: EDIT_FILE_TOO_LARGE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.admitted_stream_edit_forms, paintedwolf.can_command, paintedwolf.command_loader_call, paintedwolf.max_file_bytes, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit, paintedwolf.size, paintedwolf.stream_edit_forms_loadable_without_schema]
-when: paintedwolf.operation in ["edit", "replace_lines", "code_rewrite", "jq_edit", "write", "restore_version"] && paintedwolf.rejection_code == "EDIT_FILE_TOO_LARGE"
+requires_facts: [paintedwolf.admitted_stream_edit_forms, paintedwolf.can_command, paintedwolf.command_loader_call, paintedwolf.max_file_bytes, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit, paintedwolf.size, paintedwolf.stream_edit_forms_loadable_without_schema]
+when: paintedwolf.rejection_code == "EDIT_FILE_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:write

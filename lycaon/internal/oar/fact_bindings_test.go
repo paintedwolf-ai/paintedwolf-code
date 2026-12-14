@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 	"gopkg.in/yaml.v3"
 )
 
@@ -203,7 +203,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewPublisher(ev_a): %v", err)
 		}
-		srcA, err := pubA.ForSource("acme.eventA")
+		srcA, err := pubA.forSource("acme.eventA")
 		if err != nil {
 			t.Fatalf("ForSource(acme.eventA): %v", err)
 		}
@@ -214,7 +214,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewPublisher(ev_other): %v", err)
 		}
-		srcWrong, err := pubWrong.ForSource("acme.eventA")
+		srcWrong, err := pubWrong.forSource("acme.eventA")
 		if err != nil {
 			t.Fatalf("ForSource(acme.eventA): %v", err)
 		}
@@ -293,14 +293,14 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.pre): %v", err)
 	}
-	if _, err := pubPre.ForSource("acme.unregistered_source"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
+	if _, err := pubPre.forSource("acme.unregistered_source"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
 		t.Fatalf("expected unregistered source rejection, got %v", err)
 	}
-	flagSrc, err := pubPre.ForSource("acme.flag_src")
+	flagSrc, err := pubPre.forSource("acme.flag_src")
 	if err != nil {
 		t.Fatalf("ForSource(acme.flag_src): %v", err)
 	}
-	noteSrcPre, err := pubPre.ForSource("acme.note_src")
+	noteSrcPre, err := pubPre.forSource("acme.note_src")
 	if err != nil {
 		t.Fatalf("ForSource(acme.note_src): %v", err)
 	}
@@ -335,7 +335,7 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err := pubRej.recordWrite(noteKey.Name, "diag-low", AuthorityDiagnostic, "diag.metadata"); err != nil {
 		t.Fatalf("diagnostic recordWrite failed: %v", err)
 	}
-	noteSrcRej, err := pubRej.ForSource("acme.note_src")
+	noteSrcRej, err := pubRej.forSource("acme.note_src")
 	if err != nil {
 		t.Fatalf("ForSource(acme.note_src): %v", err)
 	}
@@ -470,9 +470,10 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 	gcAuth.Anchor = AnchorToolRejected
 	gcAuth.ObservationData = map[string]any{"review_reason": "spoofed_obs"}
 	gcAuth.Published["paintedwolf.review_reason"] = "spoofed_pub"
-	gcAuth.ReviewObservation = newFixtureReviewObservation(map[string]any{
+	gcAuth.FromScenario = true
+	gcAuth.fixtureReviewValues = map[string]any{
 		"paintedwolf.review_reason": "authoritative_reason",
-	})
+	}
 	actAuth, err := activationWithDeclaration(gcAuth, installed)
 	if err != nil {
 		t.Fatalf("activationWithDeclaration(authoritative): %v", err)
@@ -551,9 +552,10 @@ func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
 	t.Run("absent_detail_at_applicable_anchor_clears_stale_values", func(t *testing.T) {
 		gc := NewGuardContext()
 		gc.Published["paintedwolf.review_reason"] = "authoritative_reason"
-		gc.ReviewObservation = newFixtureReviewObservation(map[string]any{
+		gc.FromScenario = true
+		gc.fixtureReviewValues = map[string]any{
 			"paintedwolf.review_attempt": 2,
-		})
+		}
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
@@ -565,9 +567,10 @@ func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
 
 	t.Run("malformed_detail_surfaces_through_oar_error_contract", func(t *testing.T) {
 		gc := NewGuardContext()
-		gc.ReviewObservation = newFixtureReviewObservation(map[string]any{
+		gc.FromScenario = true
+		gc.fixtureReviewValues = map[string]any{
 			"paintedwolf.review_attempt": "not-an-int",
-		})
+		}
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
@@ -581,24 +584,29 @@ func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
 	})
 
 	t.Run("unauthenticated_carriers_surface_through_oar_error_contract", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			obs  *ReviewObservation
-		}{
-			{"zero_review_observation", &ReviewObservation{}},
-			{"zero_toolrejection_review_details", ReviewObservationFromReject(&toolrejection.ReviewDetails{})},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				gc := NewGuardContext()
-				gc.ReviewObservation = tc.obs
-				res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
-				if err != nil {
-					t.Fatalf("EvaluateBlock: %v", err)
-				}
-				if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unauthenticated review observation") {
-					t.Fatalf("%s must surface unauthenticated diagnostic, got trace=%+v", tc.name, res.Trace.Entries)
-				}
-			})
+		gc := NewGuardContext()
+		gc.ReviewObservation = &reviewdetails.Details{}
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unauthenticated review observation") {
+			t.Fatalf("zero_review_details must surface unauthenticated diagnostic, got trace=%+v", res.Trace.Entries)
+		}
+	})
+
+	t.Run("wrong_domain_fact_rejected_at_review_publication_boundary", func(t *testing.T) {
+		gc := NewGuardContext()
+		gc.FromScenario = true
+		gc.fixtureReviewValues = map[string]any{
+			"paintedwolf.session_role": "worker",
+		}
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "not a declared review detail") {
+			t.Fatalf("wrong-domain fact in review boundary must fail closed with diagnostic, got trace=%+v", res.Trace.Entries)
 		}
 	})
 }
@@ -662,9 +670,10 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 		gc := NewGuardContext()
 		gc.Anchor = AnchorToolRejected
 		gc.CaptureDeclaration(installed)
-		gc.ReviewObservation = newFixtureReviewObservation(map[string]any{
+		gc.FromScenario = true
+		gc.fixtureReviewValues = map[string]any{
 			"paintedwolf.review_reason": "authoritative_reason",
-		})
+		}
 		act, err := activationWithDeclaration(gc, gc.effectiveDeclaration())
 		if err != nil {
 			t.Fatalf("activationWithDeclaration with captured decl failed: %v", err)
@@ -875,7 +884,10 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
 	}
-	srcPub, err := pub.ForSource(ReviewDetailSourceSymbol)
+	if strings.TrimSpace(ReviewDetailSourceSymbol) == "" {
+		t.Fatal("ReviewDetailSourceSymbol must be non-empty")
+	}
+	srcPub, err := pub.forSource(ReviewDetailSourceSymbol)
 	if err != nil {
 		t.Fatalf("ForSource: %v", err)
 	}
@@ -886,14 +898,11 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 
 	// Real review publication exercises the typed review bindings and rejects wrong value types.
 	gc := &GuardContext{
-		Anchor: AnchorToolRejected,
-		ReviewObservation: &ReviewObservation{
-			sourceSymbol: ReviewDetailSourceSymbol,
-			values: map[string]any{
-				"paintedwolf.review_reason":  "uncited_reviewers",
-				"paintedwolf.review_attempt": 2,
-			},
-			authenticated: true,
+		Anchor:       AnchorToolRejected,
+		FromScenario: true,
+		fixtureReviewValues: map[string]any{
+			"paintedwolf.review_reason":  "uncited_reviewers",
+			"paintedwolf.review_attempt": 2,
 		},
 	}
 	out, err := activationWithDeclaration(gc, decl)
@@ -907,7 +916,7 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 		t.Fatalf("review_attempt = %#v, want int64(2)", got)
 	}
 
-	gc.ReviewObservation.values["paintedwolf.review_reason"] = 42
+	gc.fixtureReviewValues["paintedwolf.review_reason"] = 42
 	if _, err := activationWithDeclaration(gc, decl); err == nil || !strings.Contains(err.Error(), "paintedwolf.review_reason") {
 		t.Fatalf("activationWithDeclaration must reject wrong-typed value for typed review key, got %v", err)
 	}

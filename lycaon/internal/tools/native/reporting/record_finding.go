@@ -51,7 +51,7 @@ func FindingsHandler(gates RecordFindingGates, store findings.Store, scopeKey Fi
 			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "ref", "reason": "ref_exceeds_512_bytes", "maximum": 512, "unit": "bytes"}}
 		}
 		if ref == "" {
-			return "", &toolrejection.ToolReject{Code: policycode.FindingUngrounded, Data: map[string]any{"reason": "reference_required"}}
+			return "", &toolrejection.ToolReject{Code: policycode.FindingUngrounded, Data: map[string]any{"reason": "reference_required", "reference_required": true}}
 		}
 
 		agent := strings.TrimSpace(tctx.Identity.WorkerJobID)

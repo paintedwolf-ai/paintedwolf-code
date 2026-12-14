@@ -3,6 +3,7 @@ package toolfeedback
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -295,7 +296,9 @@ func TestRecoveryAvailabilityFactsMatchFrozenSchemas(t *testing.T) {
 
 func recoveryHostFacts(t *testing.T) []oar.HostFactDecl {
 	t.Helper()
-	doc, err := oar.LoadEngineDeclaration(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml"))
+	raw, err := os.ReadFile(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml"))
+	testutil.FailErr(t, "read published recovery facts", err)
+	doc, err := oar.ParseEngineDeclaration(raw)
 	testutil.FailErr(t, "load published recovery facts", err)
 	return doc.HostFacts
 }
@@ -358,6 +361,9 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 				vars := guidance.ScenarioVars(entry, scenario)
 				gc := oar.NewGuardContext()
 				gc.ObservationData = maps.Clone(vars)
+				if wl, _ := vars["worker_leg"].(bool); wl {
+					gc.Session.WorkerLeg = true
+				}
 				tool, _ := vars["tool"].(string)
 				if tool == "" && len(entry.Tools) > 0 {
 					tool = entry.Tools[0]

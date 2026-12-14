@@ -3,6 +3,7 @@ package toolfixture
 import (
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -53,7 +54,12 @@ func contractStockOARPipeline(t *testing.T) *oar.GuardPipeline {
 			contractOARErr = err
 			return
 		}
-		declaration, err := oar.LoadEngineDeclaration(profile)
+		rawDecl, err := os.ReadFile(profile) // #nosec G304 — contract test path.
+		if err != nil {
+			contractOARErr = err
+			return
+		}
+		declaration, err := oar.ParseEngineDeclaration(rawDecl)
 		if err != nil {
 			contractOARErr = err
 			return

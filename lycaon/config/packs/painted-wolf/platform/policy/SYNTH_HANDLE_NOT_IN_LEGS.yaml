@@ -3,8 +3,8 @@ id: SYNTH_HANDLE_NOT_IN_LEGS
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface, paintedwolf.unobserved_cited_handles]
-when: paintedwolf.surface != "implement_investigate" && size(paintedwolf.unobserved_cited_handles) > 0
+requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.surface_execution_mode, paintedwolf.unobserved_cited_handles]
+when: paintedwolf.surface_execution_mode != "investigate" && size(paintedwolf.unobserved_cited_handles) > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis

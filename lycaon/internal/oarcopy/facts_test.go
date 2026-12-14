@@ -38,20 +38,26 @@ func TestFactsFromDataPublishesReasonFieldAndPath(t *testing.T) {
 	}
 }
 
-func TestFactsFromDataReasonFlags(t *testing.T) {
-	got := FactsFromData(map[string]any{"reason": "bare_repo_scope"})
-	if got["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("flag = %#v", got["paintedwolf.bare_repo_scope"])
-	}
-}
-
-func TestParserReasonFlagsRemainExact(t *testing.T) {
-	for _, reason := range []string{"unescaped_newline", "unexpected_end", "invalid_escape", "unknown", "unescaped_newline trailing"} {
-		got := FactsFromData(map[string]any{"reason": reason})
-		for _, candidate := range []string{"unescaped_newline", "unexpected_end", "invalid_escape"} {
-			if (got["paintedwolf.json_"+candidate] == true) != (candidate == reason) {
-				t.Fatalf("reason %q produced wrong parser flag %q: %#v", reason, candidate, got)
-			}
+func TestFactsFromDataDoesNotSynthesizeBooleanFlagsFromFreeReason(t *testing.T) {
+	for _, tc := range []struct {
+		reason   string
+		factName string
+	}{
+		{"bare_repo_scope", "paintedwolf.bare_repo_scope"},
+		{"unpaginated_survey", "paintedwolf.unpaginated_survey"},
+		{"opaque_overflow", "paintedwolf.opaque_overflow"},
+		{"reference_required", "paintedwolf.reference_required"},
+		{"grounding_escalated", "paintedwolf.grounding_escalated"},
+		{"unescaped_newline", "paintedwolf.json_unescaped_newline"},
+		{"unexpected_end", "paintedwolf.json_unexpected_end"},
+		{"invalid_escape", "paintedwolf.json_invalid_escape"},
+	} {
+		got := FactsFromData(map[string]any{"reason": tc.reason})
+		if got["paintedwolf.rejection_reason"] != tc.reason {
+			t.Fatalf("reason %q not preserved as opaque rejection_reason: %#v", tc.reason, got)
+		}
+		if _, leaked := got[tc.factName]; leaked {
+			t.Fatalf("free reason %q must not synthesize %s: %#v", tc.reason, tc.factName, got)
 		}
 	}
 }

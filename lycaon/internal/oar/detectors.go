@@ -2,11 +2,9 @@ package oar
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
-	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // Finding is a detector observation evaluated by a rule condition.
@@ -81,10 +79,36 @@ func (r *DetectorRegistry) Dispatch(ref string, gc *GuardContext) ([]Finding, er
 	return d.Inspect(gc)
 }
 
+// isDetectorFact reports whether a detector may publish name: the facts of
+// the content-safety profile, which the OAR vocabulary defines as registered
+// detectors' observations.
+func isDetectorFact(name string) bool {
+	return declaredFactProfiles[name] == oarcopy.ProfileContentSafety
+}
+
+// detectorFactNames lists the detector facts in declaration order.
+var detectorFactNames = buildDetectorFactNames()
+
+func buildDetectorFactNames() []string {
+	var out []string
+	for _, d := range factDecls {
+		if name := publishedName(d.name, d.tier); isDetectorFact(name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // ApplyFindings writes detector observation facts onto gc's typed Content domain.
-func ApplyFindings(gc *GuardContext, findings []Finding) {
+// A finding for a fact outside the content-safety profile is refused.
+func ApplyFindings(gc *GuardContext, findings []Finding) error {
 	if gc == nil {
-		return
+		return nil
+	}
+	for _, f := range findings {
+		if !isDetectorFact(f.Fact) {
+			return fmt.Errorf("[OAR-OPS-10] detector finding names %q, which is not a detector fact", f.Fact)
+		}
 	}
 	for _, f := range findings {
 		switch f.Fact {
@@ -110,6 +134,7 @@ func ApplyFindings(gc *GuardContext, findings []Finding) {
 			}
 		}
 	}
+	return nil
 }
 
 type detectorFactState struct {
@@ -139,27 +164,4 @@ func restoreDetectorFacts(gc *GuardContext, state detectorFactState) {
 	gc.Content.JailbreakScore = state.jailbreakScore
 	gc.Content.PIIEntities = state.piiEntities
 	gc.Content.SecretMatches = state.secretMatches
-}
-
-var (
-	detectorFactSet   = buildDetectorFactSet()
-	detectorFactNames = buildDetectorFactNames()
-)
-
-func buildDetectorFactSet() map[string]bool {
-	profile := oarcore.StandardProfiles()[oarcopy.ProfileContentSafety]
-	out := make(map[string]bool, len(profile.Facts))
-	for name := range profile.Facts {
-		out[name] = true
-	}
-	return out
-}
-
-func buildDetectorFactNames() []string {
-	out := make([]string, 0, len(detectorFactSet))
-	for name := range detectorFactSet {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }

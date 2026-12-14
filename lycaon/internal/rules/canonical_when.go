@@ -50,18 +50,7 @@ func CanonicalWhenLeaves(when map[string]any) ([]WhenLeaf, error) {
 		if !ok {
 			return nil, fmt.Errorf("when key %q takes a boolean, got %s", key, describeWhenValue(raw))
 		}
-		switch key {
-		case "posture_unresolved", "tool_is_state", "tool_is_delegation", "tool_is_task",
-			"tool_is_write", "high_risk_tool", "stub_valid", "stub_invalid",
-			"agent_is_plan_writer", "disallowed_agent":
-			// Presence-only keys: false declares nothing rather than the
-			// negation, so it contributes no leaf.
-			if want {
-				leaves = append(leaves, WhenLeaf{Name: key})
-			}
-		default:
-			leaves = append(leaves, WhenLeaf{Name: key, Negated: !want})
-		}
+		leaves = append(leaves, WhenLeaf{Name: key, Negated: !want})
 	}
 	sort.Slice(leaves, func(i, j int) bool { return leaves[i].String() < leaves[j].String() })
 	return leaves, nil

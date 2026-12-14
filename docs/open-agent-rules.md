@@ -53,7 +53,9 @@ A selector has one clause, `tools`. Everything else a rule scopes on is a fact i
 
 ## Facts and conditions
 
-The fact environment is closed and declared before any rule compiles, in three tiers: core facts present at every anchor (tool identity, arguments, engine counts), the standard profiles' facts, and host facts. Host facts are published as `paintedwolf.<name>`; the prefix keeps a portable rule from binding this engine's vocabulary.
+The fact environment is closed and declared before any rule compiles, in three tiers: core facts present at every anchor (tool identity, arguments, engine counts), the standard profiles' facts, and host facts. Host facts are published as `paintedwolf.<name>`; the prefix keeps a portable rule from binding this engine's vocabulary. Detectors publish only the content-safety profile's facts; a finding naming any other fact is refused. A fact provider is registered under the fact's published name, and an undeclared name is refused.
+
+To add a host observation, declare its public signature in the engine environment and bind it to the typed source at each applicable anchor. Use the declared value or function in the rule condition. Include a production-path case that varies the source independently of presentation data and checks what the rule actually observes. The shared reference and qualification requirements also apply to observations exposed through a Reader. [Host fact contract](architecture.md#host-fact-contract)
 
 | Field | Meaning |
 |---|---|

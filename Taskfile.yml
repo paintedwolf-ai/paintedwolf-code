@@ -1269,6 +1269,9 @@ tasks:
     generates:
       - ../schemas/guidance_registry.json
       - internal/prompts/reader_facts.generated.go
+      - internal/workflow/review/facts.generated.go
+      - internal/oar/review_bindings.generated.go
+      - internal/oar/fact_keys.generated.go
       - internal/policycode/codes.generated.go
       - internal/policycode/stock.generated.go
     cmds:

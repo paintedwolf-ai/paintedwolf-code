@@ -3,7 +3,7 @@ package toolhost
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -66,7 +66,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	code := stop.Code
 	if stop.Code == policycode.CommandEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&
-		surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
+		surfacecatalog.ExecutionMode(tc.Turn.TurnSurfaceID) == surfacecatalog.ExecutionModeOrchestrate {
 		code = policycode.CoordinatorOrchestrateWriteDenied
 		data["profile"] = tc.ProfileID()
 		data["turn_surface"] = strings.TrimSpace(tc.Turn.TurnSurfaceID)

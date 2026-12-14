@@ -1,10 +1,10 @@
 package surface
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,7 +20,7 @@ func TestComputeSurfaceFacts_reflectsSources(t *testing.T) {
 		CurrentPhase:                 "research",
 		PhaseCoordinatorSurface:      "plan_research",
 		RunStatus:                    string(api.WorkflowRunStatusPausedOnChild),
-		WorkflowDefaultExecutionMode: ExecutionModeFamilyOrchestrate,
+		WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate,
 	}
 	eligible := false
 	runCtx.WorkflowInvestigateEligible = &eligible
@@ -49,7 +49,7 @@ func TestComputeSurfaceFacts_reflectsSources(t *testing.T) {
 	if !facts.ChildSubroutineBlocksInvestigate {
 		t.Fatal("ChildSubroutineBlocksInvestigate")
 	}
-	if facts.WorkflowDeclaredMode != ExecutionModeFamilyOrchestrate {
+	if facts.WorkflowDeclaredMode != surfacecatalog.ExecutionModeOrchestrate {
 		t.Fatalf("WorkflowDeclaredMode = %q", facts.WorkflowDeclaredMode)
 	}
 	if facts.InvestigateDefaultEligible {
@@ -104,7 +104,7 @@ func TestSurfaceFactsAsMap_matchesRegistryKeys(t *testing.T) {
 		ManifestBoundSurface:             toolcontract.SurfaceImplementInvestigate,
 		OverlayPromotePending:            3,
 		ChildSubroutineBlocksInvestigate: false,
-		WorkflowDeclaredMode:             ExecutionModeFamilyInvestigate,
+		WorkflowDeclaredMode:             surfacecatalog.ExecutionModeInvestigate,
 		InvestigateDefaultEligible:       true,
 		InvestigateHardBlock:             false,
 		WorkersInFlight:                  1,

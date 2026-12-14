@@ -4,10 +4,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -19,7 +20,7 @@ type ContentObservation struct {
 	InvalidResponse bool
 	// ToolCallUnparsed records a native call the provider dropped as invalid JSON.
 	ToolCallUnparsed   bool
-	ToolCallDiagnostic string
+	ToolCallDiagnostic failure.ToolCallJSONDiagnostic
 }
 
 // EmptyResponseObservation describes the frozen request for a terminal response without usable output.
@@ -40,7 +41,8 @@ func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	}
 	if observation.ToolCallUnparsed {
 		gc.Rejection.RejectObservation = "provider_tool_call_unparsed"
-		gc.setObservationFact("reason", observation.ToolCallDiagnostic)
+		gc.Content.ToolCallDiagnostic = observation.ToolCallDiagnostic
+		gc.setObservationFact("reason", string(observation.ToolCallDiagnostic))
 	}
 	if len(observation.TextAction.Tools) > 0 {
 		gc.Rejection.RejectObservation = "text_action_envelope"
@@ -88,39 +90,10 @@ type GuardContext struct {
 	FromScenario bool
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
-	ReviewObservation *ReviewObservation
-	fixtureInputs     map[string]any
-	capturedDecl      *EngineDeclaration
-}
-
-// ReviewObservation is a sealed carrier of authoritative review refusal facts bound to
-// their producer source. External packages cannot forge its fields and must construct
-// it via ReviewObservationFromReject from an authenticated toolrejection.ReviewDetails.
-type ReviewObservation struct {
-	sourceSymbol  string
-	values        map[string]any
-	authenticated bool
-}
-
-// ReviewObservationFromReject lifts a sealed toolrejection.ReviewDetails into a
-// GuardContext ReviewObservation, preserving its authentication bit.
-func ReviewObservationFromReject(rd *toolrejection.ReviewDetails) *ReviewObservation {
-	if rd == nil {
-		return nil
-	}
-	return &ReviewObservation{
-		sourceSymbol:  rd.SourceSymbol(),
-		values:        rd.CloneValues(),
-		authenticated: rd.Authenticated(),
-	}
-}
-
-func newFixtureReviewObservation(values map[string]any) *ReviewObservation {
-	return &ReviewObservation{
-		sourceSymbol:  ReviewDetailSourceSymbol,
-		values:        values,
-		authenticated: true,
-	}
+	ReviewObservation   *reviewdetails.Details
+	fixtureReviewValues map[string]any
+	fixtureInputs       map[string]any
+	capturedDecl        *EngineDeclaration
 }
 
 // CaptureDeclaration pins the engine declaration captured at the start of an occurrence
@@ -165,9 +138,41 @@ func NewGuardContext() *GuardContext {
 	}
 }
 
-// PublishLazyObservation records a lazily computed observation bound to its declared
-// producer source symbol so activation publishes it through the typed FactPublisher.
-func (gc *GuardContext) PublishLazyObservation(sourceSymbol, name string, value any) {
+// RecoveryFactPublisher is a narrow capability bound to the recovery-tools
+// producer symbol so callers cannot select an arbitrary provenance string.
+type RecoveryFactPublisher struct {
+	gc *GuardContext
+}
+
+// RecoveryFacts returns the bound lazy publisher for recovery-tool facts.
+func (gc *GuardContext) RecoveryFacts() RecoveryFactPublisher {
+	return RecoveryFactPublisher{gc: gc}
+}
+
+// PublishRecoveryFact records a lazily computed recovery-tool observation under its
+// declared typed FactKey and bound recovery-tools producer symbol.
+func PublishRecoveryFact[T any](p RecoveryFactPublisher, key FactKey[T], value T) {
+	p.gc.publishLazyObservation(RecoveryToolsSourceSymbol, key.Name, value)
+}
+
+// RegisterRecoveryProvider registers a lazy provider for a declared typed recovery FactKey.
+func RegisterRecoveryProvider[T any](gc *GuardContext, key FactKey[T], compute func(*GuardContext) T) {
+	gc.RegisterProvider(key.Name, func(target *GuardContext) error {
+		PublishRecoveryFact(target.RecoveryFacts(), key, compute(target))
+		return nil
+	})
+}
+
+// RegisterCanCallProvider registers a lazy provider for a declared can_<tool> recovery fact.
+func RegisterCanCallProvider(gc *GuardContext, bareFact string, compute func(*GuardContext) bool) {
+	key, ok := generatedCanCallFactKeys[bareFact]
+	if !ok {
+		panic("oar: undeclared can-call fact " + bareFact)
+	}
+	RegisterRecoveryProvider(gc, key, compute)
+}
+
+func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value any) {
 	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
 		return
 	}
@@ -208,11 +213,12 @@ func (gc *GuardContext) lazyVersion() uint64 {
 	return gc.lazy.version
 }
 
-// RegisterProvider registers a lazy fact provider by catalogue name.
+// RegisterProvider registers a lazy fact provider by published fact name.
 func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
-	if gc == nil || name == "" || p == nil {
+	if gc == nil || p == nil {
 		return
 	}
+	requireDeclaredProvider(name)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.providers == nil {

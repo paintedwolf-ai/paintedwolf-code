@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // resolvedHostBindings is the immutable validated snapshot of one EngineDeclaration's
@@ -36,7 +37,7 @@ func (h *hostBindingsInit) get(build func() *resolvedHostBindings) *resolvedHost
 }
 
 // ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
-const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
+const ReviewDetailSourceSymbol = reviewdetails.ProducerSymbol
 
 // HostBindings assembles and validates the host's typed OAR bindings against decl.
 // Required facts and functions are derived independently from decl and its resolved
@@ -92,8 +93,12 @@ func requiredHostTargets(
 			requiredFactAnchors[f.Name] = []string{AnchorToolRejected}
 		}
 	}
-	for name := range env.Facts {
-		if credentialAnchorScopedFacts[name] {
+	for _, b := range credentialDomainBindings() {
+		name := b.registration.Name
+		if name == "paintedwolf.assignment" {
+			continue
+		}
+		if _, ok := env.Facts[name]; ok {
 			requiredFactAnchors[name] = []string{AnchorCredentialAssignment}
 		}
 	}
@@ -447,23 +452,38 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	if gc == nil {
 		return nil
 	}
-	if gc.ReviewObservation == nil {
+	var sourceSymbol string
+	var values map[string]any
+	switch {
+	case gc.ReviewObservation != nil:
+		if !gc.ReviewObservation.Authenticated() {
+			return fmt.Errorf("oar review binding: unauthenticated review observation")
+		}
+		sourceSymbol = gc.ReviewObservation.SourceSymbol()
+		values = gc.ReviewObservation.CloneValues()
+	case gc.FromScenario && len(gc.fixtureReviewValues) > 0:
+		sourceSymbol = ReviewDetailSourceSymbol
+		values = gc.fixtureReviewValues
+	default:
 		return nil
 	}
-	if !gc.ReviewObservation.authenticated {
-		return fmt.Errorf("oar review binding: unauthenticated review observation")
+	if strings.TrimSpace(sourceSymbol) == "" || sourceSymbol != ReviewDetailSourceSymbol {
+		return fmt.Errorf("oar review binding: unexpected producer %q", sourceSymbol)
 	}
-	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
+	srcPub, err := pub.forSource(sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
 	}
-	names := make([]string, 0, len(gc.ReviewObservation.values))
-	for name := range gc.ReviewObservation.values {
+	names := make([]string, 0, len(values))
+	for name := range values {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		raw := gc.ReviewObservation.values[name]
+		if !reserved[name] {
+			return fmt.Errorf("oar review binding: fact %s is not a declared review detail", name)
+		}
+		raw := values[name]
 		var pubErr error
 		if typed, ok := shippedReviewDetailBindings[name]; ok {
 			pubErr = typed.publish(srcPub, raw)
@@ -474,6 +494,5 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 			return fmt.Errorf("oar review binding: %w", pubErr)
 		}
 	}
-	_ = reserved
 	return nil
 }

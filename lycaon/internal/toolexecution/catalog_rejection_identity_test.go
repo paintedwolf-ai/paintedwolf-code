@@ -79,8 +79,6 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"page_open", policycode.BrowserEngineUnavailable},
 		{"render_view", policycode.RenderAssetDenied},
 		{"render_view", policycode.RenderMarkupForbidden},
-		{"grep", policycode.GrepDeadlineExceeded},
-		{"find", policycode.SurveyInventoryWarming},
 		{"wait", policycode.WaitProbeSecretUnsupported},
 	} {
 		t.Run(tc.code.String(), func(t *testing.T) {

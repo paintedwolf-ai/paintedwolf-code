@@ -18,7 +18,7 @@ func rejectIfSyntaxUnhealthy(ctx context.Context, tool, path string, before *str
 	if change.Transition == syntaxhealth.TransitionAllowed {
 		return nil
 	}
-	data := syntaxRejectData(tool, path, change)
+	data := syntaxRejectData(tool, path, after, change)
 	data["mutation_new_path"] = !beforeExists
 	switch change.Transition {
 	case syntaxhealth.TransitionNewFileBroken, syntaxhealth.TransitionBrokeClean:
@@ -32,9 +32,12 @@ func rejectIfSyntaxUnhealthy(ctx context.Context, tool, path string, before *str
 	}
 }
 
-func syntaxRejectData(tool, path string, change syntaxhealth.Change) map[string]any {
+func syntaxRejectData(tool, path, after string, change syntaxhealth.Change) map[string]any {
 	data := change.FeedbackFacts("candidate")
 	data["tool"], data["path"] = tool, path
+	if lines := change.After.PythonIndentLines(after); len(lines) != 0 {
+		data["python_indent_lines"] = lines
+	}
 
 	return data
 }

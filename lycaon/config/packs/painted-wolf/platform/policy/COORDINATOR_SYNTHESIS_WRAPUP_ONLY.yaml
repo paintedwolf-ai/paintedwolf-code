@@ -3,8 +3,8 @@ id: COORDINATOR_SYNTHESIS_WRAPUP_ONLY
 kind: invariant
 on: coordinator.pre_invoke
 selector: {}
-requires_facts: [paintedwolf.surface, paintedwolf.synthesis_wrapup_tool_forbidden]
-when: paintedwolf.surface == "implement_synthesis" && paintedwolf.synthesis_wrapup_tool_forbidden
+requires_facts: [paintedwolf.surface_execution_mode, paintedwolf.synthesis_wrapup_tool_forbidden]
+when: paintedwolf.surface_execution_mode == "wrapup" && paintedwolf.synthesis_wrapup_tool_forbidden
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
