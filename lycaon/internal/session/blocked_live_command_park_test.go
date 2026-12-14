@@ -283,7 +283,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 
 	assertSeedIntact := func(phase string) {
 		t.Helper()
-		canonical, listErr := sessionStore.Transcript.ListMessages(t.Context(), sess.ID)
+		canonical, listErr := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "list canonical history "+phase, listErr)
 		if len(canonical) < len(seed) {
 			t.Fatalf("canonical history %s shrank to %d messages, want at least %d", phase, len(canonical), len(seed))
