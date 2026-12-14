@@ -13,14 +13,14 @@ schema:
     history:
       type: object
       description: >-
-        message_id for bodies; through_ord for index. Pass record_request/next_request directly.
-        Omit query, record, window, widen.
+        message_id for bodies; through_ord for index. Use record_request as history and
+        next_request as recall arguments. Omit query, record, window, widen.
       properties:
         search: {type: string, minLength: 1, maxLength: 256, description: "Up to 8 required literal terms."}
         format: {type: string, enum: [text, record], description: "record keeps parts/args; join pages before parsing."}
         body_runes: {type: integer, minimum: 1, maximum: 4096, description: "Runes per page."}
         after_ord: {type: integer, minimum: 0, description: "Start after ordinal."}
-        through_ord: {type: integer, minimum: 1, description: "Upper ordinal bound."}
+        through_ord: {type: integer, minimum: 1, description: "Inclusive upper ordinal bound."}
         source_seq: {type: integer, minimum: 0, description: "Row edit stamp."}
         message_id: {type: string, minLength: 1, description: "Row ID from record_request."}
         offset: {type: integer, minimum: 0, description: "Rune offset."}
@@ -52,7 +52,7 @@ schema:
     widen:
       type: string
       enum: [subtree, project, all]
-      description: "subtree (default), project, or all. Workers cannot widen; history/record stay scoped."
+      description: "subtree (default), project, or all (attached projects). Workers cannot widen; history/record stay scoped."
     limit:
       type: integer
       minimum: 1
