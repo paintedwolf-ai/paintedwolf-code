@@ -28,10 +28,14 @@ func TestReviewFactPublicationAndExtractionChangeTogether(t *testing.T) {
 		filepath.Join(root, "internal", "workflow", "review", "facts.generated.go"),
 		filepath.Join(root, "internal", "oar", "review_bindings.generated.go"),
 	}
-	for _, path := range append([]string{input}, outputs...) {
-		testutil.FailErr(t, "create generation directory", os.MkdirAll(filepath.Dir(path), 0o750))
-	}
+	testutil.FailErr(t, "create profile directory", os.MkdirAll(filepath.Dir(input), 0o750))
 	testutil.FailErr(t, "write stock profile", os.WriteFile(input, raw, 0o600))
+	if err := syncReviewFacts(root, true); err == nil {
+		t.Fatal("accepted missing review outputs")
+	}
+	if _, err := os.Stat(filepath.Join(root, "internal")); !os.IsNotExist(err) {
+		t.Fatalf("check changed the output tree, stat error %v", err)
+	}
 	testutil.FailErr(t, "generate", syncReviewFacts(root, false))
 	testutil.FailErr(t, "check", syncReviewFacts(root, true))
 	previous := map[string][]byte{}
