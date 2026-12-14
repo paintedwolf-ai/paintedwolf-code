@@ -11,7 +11,7 @@ type Editor = {
 
 type Destination = {
   open: () => void;
-  cancel: () => void;
+  cancel?: () => void;
 };
 
 let active: Editor | undefined;
@@ -33,7 +33,7 @@ function resume(editor: Editor, discard = false) {
       editor.confirming = false;
       if (approved) resume(editor, true);
       else {
-        editor.pending?.cancel();
+        editor.pending?.cancel?.();
         editor.pending = undefined;
       }
     });
@@ -46,7 +46,7 @@ function resume(editor: Editor, discard = false) {
 }
 
 export function ownActivityDraft(projectId: string, dirty: () => boolean, discard: () => void) {
-  active?.pending?.cancel();
+  active?.pending?.cancel?.();
   const editor: Editor = { projectId, dirty, discard, saving: false, confirming: false };
   active = editor;
   return {
@@ -66,26 +66,30 @@ export function ownActivityDraft(projectId: string, dirty: () => boolean, discar
     retire() {
       if (editor !== active) return;
       active = undefined;
-      editor.pending?.cancel();
+      editor.pending?.cancel?.();
     },
   };
 }
 
-export function navigateFromActivity<T>(
-  open: () => T,
+export function navigateFromActivity(
+  open: () => void,
   retainProject?: string,
-): T | Promise<Awaited<T> | undefined> {
+  cancel?: () => void,
+): void {
   const editor = active;
   if (!editor || editor.projectId === retainProject) return open();
-  editor.pending?.cancel();
-  return new Promise<Awaited<T> | undefined>((resolve, reject) => {
-    editor.pending = {
-      open: () => {
-        try { void Promise.resolve(open()).then(resolve, reject); }
-        catch (error) { reject(error); }
-      },
-      cancel: () => resolve(undefined),
-    };
-    resume(editor);
+  editor.pending?.cancel?.();
+  editor.pending = { open, cancel };
+  resume(editor);
+}
+
+// Session callers await hydration. Superseding or declining a visit settles
+// that caller without ever starting the session switch.
+export function navigateSessionFromActivity(open: () => Promise<void>, retainProject?: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    navigateFromActivity(() => {
+      try { resolve(open()); }
+      catch (error) { reject(error instanceof Error ? error : new Error(String(error))); }
+    }, retainProject, resolve);
   });
 }

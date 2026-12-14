@@ -80,12 +80,14 @@ it("retains routed return until the editor admits a deliberate stage replacement
       placements.push("files");
       navigation.setNav("files");
     });
-    await open();
+    open();
+    await new Promise<void>(resolve => setImmediate(resolve));
     flush();
     expect(placements).toEqual([]);
     expect(navigation.routedReturn()?.stage).toBe("running");
     allow = true;
-    await open();
+    open();
+    await new Promise<void>(resolve => setImmediate(resolve));
     flush();
     expect(placements).toEqual(["files"]);
     expect(navigation.nav()).toBe("files");
@@ -102,21 +104,20 @@ it("releases only the newest queued destination on save and retires unanswered c
   const navigation = navigationState();
   const draft = ownActivityDraft("project", () => true, () => {});
   draft.submitting();
-  const first = navigation.setNav("settings");
-  const latest = navigation.setNav("files");
+  navigation.setNav("settings");
+  navigation.setNav("files");
   expect(navigation.nav()).toBe("projects");
   draft.saved(() => { throw new Error("Queued destination must take precedence"); });
-  await Promise.all([first, latest]);
   expect(navigation.nav()).toBe("files");
 
   let decide!: (approved: boolean) => void;
   const stop = setConfirmDestructivePresenter(() => new Promise(resolve => { decide = resolve; }));
   const next = ownActivityDraft("project", () => true, () => {});
   try {
-    const pending = navigation.setNav("chats");
+    navigation.setNav("chats");
     next.retire();
     decide(true);
-    await pending;
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(navigation.nav()).toBe("files");
   } finally {
     stop();
