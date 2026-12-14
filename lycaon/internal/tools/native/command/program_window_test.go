@@ -1051,6 +1051,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	workerSess := "worker-sess-1"
 	testdbseed.InsertChildSession(t, f.Database, workerSess, rootSess)
 	f.Session = workerSess
+	workerBranch := fspath.CanonicalPath(t.TempDir())
 	scratchDir := fspath.CanonicalPath(t.TempDir())
 	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
 	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
@@ -1074,14 +1075,16 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 		tc.Identity.WorkerJobID = "job-worker-explicit"
 		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-		tc.Source.WorkerBranchRoot = f.Dir
-		tc.Source.WorkerSourceRoots = []string{f.Dir}
+		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: workerBranch}}
+		tc.Source.WorkerBranchRoot = workerBranch
+		tc.Source.WorkerSourceRoots = []string{workerBranch}
 		tc.Source.BranchWorkspace = validBranchWorkspace{}
 		tc.Host.SessionScratchDir = scratchDir
+		tc.Host.WorkspacePath = workerBranch
 	}
 
 	outFile := filepath.Join(target, "worker-out.txt")
-	overlayFile := filepath.Join(f.Dir, "overlay-only.txt")
+	overlayFile := filepath.Join(workerBranch, "overlay-only.txt")
 	scratchFile := filepath.Join(scratchDir, "scratch-only.txt")
 	script := fmt.Sprintf(
 		`external -- /bin/sh -c 'set -e; echo from-worker > %q; echo overlay > %q; echo scratch > %q'`,
@@ -1102,7 +1105,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 
 	// Coverage must only name the explicit outside target, never the overlay root or scratch.
 	for _, cov := range outcome.SourceWindow.Coverage {
-		if cov.Folder == f.Dir || cov.Folder == scratchDir {
+		if cov.Folder == workerBranch || cov.Folder == f.Dir || cov.Folder == scratchDir {
 			t.Fatalf("worker outside-only window unexpectedly covered %q: %+v", cov.Folder, outcome.SourceWindow.Coverage)
 		}
 	}
