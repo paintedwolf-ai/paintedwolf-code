@@ -652,7 +652,7 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code
 		case api.ApprovalTargetKindDirectIP:
 			return policycode.SandboxDirectIpDenied, ""
 		case api.ApprovalTargetKindLocalPort:
-			return policycode.SandboxLocalPortDenied, ""
+			return localPortDenialCode(target), ""
 			return localPortDenialCode(target), ""
 		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
 			return policycode.SandboxLocalNetworkDenied, ""
