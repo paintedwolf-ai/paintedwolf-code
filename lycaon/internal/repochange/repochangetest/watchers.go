@@ -3,6 +3,7 @@ package repochangetest
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -74,13 +75,6 @@ func DisableSentinel(t testing.TB) {
 	t.Cleanup(func() { repochange.SentinelDeviceCheckForTest.Store(previous) })
 }
 
-// HoldDelivery blocks observer delivery for root until release is called (or
-// test cleanup runs), so tests can exercise fail-closed unsettled behavior.
-func HoldDelivery(t testing.TB, root string) (release func()) {
-	_, release = HoldDeliverySynced(t, root)
-	return release
-}
-
 // HoldDeliverySynced blocks observer delivery for root and returns a channel
 // that closes once an observer callback has actually entered the blocked gate.
 func HoldDeliverySynced(t testing.TB, root string) (entered <-chan struct{}, release func()) {
@@ -113,19 +107,26 @@ func HoldDeliverySynced(t testing.TB, root string) (entered <-chan struct{}, rel
 // a bounded window.
 func AwaitDeliveryHeld(t testing.TB, entered <-chan struct{}, release func()) {
 	t.Helper()
-	timer := time.NewTimer(5 * time.Second)
+	if err := awaitDeliveryHeld(t.Context(), entered, release, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func awaitDeliveryHeld(ctx context.Context, entered <-chan struct{}, release func(), timeout time.Duration) error {
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-entered:
+		return nil
 	case <-timer.C:
 		if release != nil {
 			release()
 		}
-		t.Fatal("blocked delivery observer did not enter within 5s")
-	case <-t.Context().Done():
+		return fmt.Errorf("blocked delivery observer did not enter within %s", timeout)
+	case <-ctx.Done():
 		if release != nil {
 			release()
 		}
-		t.Fatalf("test context ended before blocked delivery observer entered: %v", t.Context().Err())
+		return fmt.Errorf("test context ended before blocked delivery observer entered: %w", ctx.Err())
 	}
 }
