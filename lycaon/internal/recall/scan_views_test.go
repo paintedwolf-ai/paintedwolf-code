@@ -23,10 +23,6 @@ func TestStockScanViewsRegisteredAndValidated(t *testing.T) {
 		if !ok || op != wantOp {
 			t.Fatalf("OperationForView(%q) = (%q, %v), want (%q, true)", view, op, ok, wantOp)
 		}
-		back, ok := reg.ViewForOperation(wantOp)
-		if !ok || back != view {
-			t.Fatalf("ViewForOperation(%q) = (%q, %v), want (%q, true)", wantOp, back, ok, view)
-		}
 	}
 
 	validCases := []recall.RecordRequest{

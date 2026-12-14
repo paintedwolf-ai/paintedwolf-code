@@ -381,9 +381,14 @@ func retiredRecallViewForTool(name string, reach toolreach.Request, toolCtx tool
 	if reach.Status("recall") == toolreach.Absent {
 		return "", false
 	}
-	reg := recall.NewStockRecordRegistry()
-	view, ok := reg.ViewForOperation(name)
-	if !ok || !slices.Contains(toolCtx.Turn.TurnRecallViews, view) {
+	var view string
+	for _, c := range toolcontract.BuiltinRecallViewContracts() {
+		if c.Operation == name {
+			view = c.Name
+			break
+		}
+	}
+	if view == "" || !slices.Contains(toolCtx.Turn.TurnRecallViews, view) {
 		return "", false
 	}
 	return view, true
