@@ -179,17 +179,17 @@ class BialyVocabWiringTests(unittest.TestCase):
         vetoed_engine = _FakeEngine(kind_choice="answer_only", kind_confidence=0.85, tool_prob=0.95)
         vetoed_report = replay_eval.score(examples, vetoed_engine, fake_corpus, {"command": 100}, None, "consensus")
         self.assertEqual(vetoed_engine.calls[0]["head"], "turn-load")
-        self.assertEqual(vetoed_report["tools"]["loads_per_turn"], 0.0)
+        self.assertEqual(vetoed_report["tools"]["_all"]["loads_per_turn"], 0.0)
 
         # Below confidence_floor does NOT veto tool loading.
         low_conf_engine = _FakeEngine(kind_choice="answer_only", kind_confidence=0.59, tool_prob=0.95)
         low_conf_report = replay_eval.score(examples, low_conf_engine, fake_corpus, {"command": 100}, None, "consensus")
-        self.assertEqual(low_conf_report["tools"]["loads_per_turn"], 1.0)
+        self.assertEqual(low_conf_report["tools"]["_all"]["loads_per_turn"], 1.0)
 
         # Unrelated option listed first with high confidence does NOT veto tool loading.
         inspect_engine = _FakeEngine(kind_choice="inspect", kind_confidence=0.99, tool_prob=0.95)
         inspect_report = replay_eval.score(examples, inspect_engine, fake_corpus, {"command": 100}, None, "consensus")
-        self.assertEqual(inspect_report["tools"]["loads_per_turn"], 1.0)
+        self.assertEqual(inspect_report["tools"]["_all"]["loads_per_turn"], 1.0)
 
 
 if __name__ == "__main__":
