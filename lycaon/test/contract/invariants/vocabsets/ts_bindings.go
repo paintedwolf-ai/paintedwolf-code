@@ -11,10 +11,12 @@ import (
 type tsImports struct {
 	types  map[string]string
 	values tsConstants
+	tables map[string]string
+	groupHelper string
 }
 
-func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, generated tsConstants) tsImports {
-	imports := tsImports{types: map[string]string{}, values: tsConstants{}}
+func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, generated tsConstants, modules tsModules) tsImports {
+	imports := tsImports{types: map[string]string{}, values: tsConstants{}, tables: map[string]string{}}
 	for i := 0; i < root.NamedChildCount(); i++ {
 		stmt := root.NamedChild(i)
 		if stmt.Type(lang) != "import_statement" {
@@ -26,7 +28,7 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		}
 		module, ok := unquoteJSString(source.Text(src))
 		resolved := path.Join(path.Dir(rel), module)
-		if !ok || (resolved != "lycaon-den/src/api/types.ts" && resolved != "lycaon-den/src/api/vocab.generated.ts") {
+		if !ok {
 			continue
 		}
 		var visit func(*gotreesitter.Node)
@@ -40,10 +42,17 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				if local == nil {
 					local = name
 				}
-				if resolved == "lycaon-den/src/api/types.ts" {
+				switch resolved {
+				case "lycaon-den/src/api/vocab-group.ts":
+					if name.Text(src)=="VocabGroupMembers" {imports.groupHelper=local.Text(src)}
+				case "lycaon-den/src/api/vocab-groups.generated.ts":
+					imports.tables[local.Text(src)] = modules[resolved][name.Text(src)]
+				case "lycaon-den/src/api/types.ts":
 					imports.types[local.Text(src)] = name.Text(src)
-				} else if members, found := generated[name.Text(src)]; found {
-					imports.values[local.Text(src)] = members
+				case "lycaon-den/src/api/vocab.generated.ts":
+					imports.values[local.Text(src)] = generated[name.Text(src)]
+				default:
+					if domain:=modules[resolved][name.Text(src)];domain!="" {imports.types[local.Text(src)]=domain}
 				}
 				return
 			}
@@ -52,6 +61,9 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 			}
 		}
 		visit(stmt)
+	}
+	for alias, domain := range modules[rel] {
+		imports.types[alias]=domain
 	}
 	return imports
 }
@@ -65,12 +77,15 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 		return "", false
 	}
 	var annotation *gotreesitter.Node
-	if parent.Type(lang) == "as_expression" && parent.NamedChildCount() == 2 && parent.NamedChild(1).Text(src) == "const" {
+	if parent.Type(lang) == "as_expression" && parent.ChildCount() == 3 && parent.Child(2).Text(src) == "const" {
 		parent = parent.Parent()
 	}
 	if parent != nil && parent.Type(lang) == "satisfies_expression" && parent.NamedChildCount() == 2 {
 		annotation = parent.NamedChild(1)
 		parent = parent.Parent()
+		for parent!=nil && (parent.Type(lang)=="pair" || parent.Type(lang)=="object") {
+			parent=parent.Parent()
+		}
 	}
 	if parent == nil || parent.Type(lang) != "variable_declarator" {
 		return "", false

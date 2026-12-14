@@ -1,6 +1,7 @@
 package vocabsets
 
 import (
+	"bytes"
 	"path"
 	"strconv"
 	"strings"
@@ -12,10 +13,21 @@ import (
 func extractTSSets(r *invariants.Run) []LiteralSet {
 	files := r.Tree("lycaon-den/src", ".ts", ".tsx")
 	generated := tsConstants{}
+	modules := tsModules{}
 	for _, file := range files {
+		if file.Rel == "api/vocab-groups.generated.ts" {
+			modules["lycaon-den/src/"+file.Rel] = tsGroupTables(r, file.Bytes())
+		}
 		if file.Rel == "api/vocab.generated.ts" {
 			generated = tsGeneratedConstants(r, file.Bytes())
 		}
+	}
+	for _, file := range files {
+		if path.Ext(file.Rel) != ".ts" || !bytes.Contains(file.Bytes(), []byte("VocabGroupMembers")) {
+			continue
+		}
+		rel := "lycaon-den/src/" + file.Rel
+		modules[rel] = tsGroupAliases(r, file.Bytes(), rel, modules)
 	}
 	var out []LiteralSet
 	scanned := 0
@@ -34,7 +46,7 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkTSNode(tree.RootNode(), lang, src, rel, tsBindings(tree.RootNode(), lang, src, rel, generated), &out)
+		walkTSNode(tree.RootNode(), lang, src, rel, tsBindings(tree.RootNode(), lang, src, rel, generated, modules), &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production TypeScript files")

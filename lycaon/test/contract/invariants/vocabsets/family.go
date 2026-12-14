@@ -104,6 +104,8 @@ func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 		if grouped {
 			values = v.Groups[group]
 		}
+	} else if s.Lang=="ts" && s.Exhaustive && grouped {
+		values=v.Groups[group]
 	} else if !s.Exhaustive || grouped {
 		return false
 	}
