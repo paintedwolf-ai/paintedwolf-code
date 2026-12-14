@@ -169,6 +169,14 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
 /** Card rendering family values declared by the presentation catalog. */
 export type ToolCardKind = "command" | "generic" | "read" | "skill" | "write";
 
+export const TOOL_CARD_KIND = {
+  COMMAND: "command",
+  GENERIC: "generic",
+  READ: "read",
+  SKILL: "skill",
+  WRITE: "write",
+} as const satisfies Record<string, ToolCardKind>;
+
 /** Card rendering family — omitted tools render as "generic". */
 export const TOOL_CARD_KINDS: Readonly<Record<string, ToolCardKind>> = {
   command: "command",
@@ -199,6 +207,11 @@ export const TOOL_PATH_ENTRY_KINDS: Readonly<
 
 /** How a coordination tool's call reads in the chat: a note or a question. */
 export type ToolChatItem = "note" | "question";
+
+export const TOOL_CHAT_ITEM = {
+  NOTE: "note",
+  QUESTION: "question",
+} as const satisfies Record<string, ToolChatItem>;
 
 /** Chat item each coordination tool declares; other tools declare none. */
 export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {
@@ -445,6 +458,11 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
 /** Program activity class for tools that project command-program rows. */
 export type ToolProgramActivity = "form" | "plain";
 
+export const TOOL_PROGRAM_ACTIVITY_KIND = {
+  FORM: "form",
+  PLAIN: "plain",
+} as const satisfies Record<string, ToolProgramActivity>;
+
 export const TOOL_PROGRAM_ACTIVITY: Readonly<Record<string, ToolProgramActivity>> = {
   code_rewrite: "form",
   command: "form",
@@ -482,6 +500,12 @@ export const STATUS_FROM_ACTION_TOOLS: readonly string[] = [
 /** Watch-control role declared by watch-related tools. */
 export type ToolWatchRole = "control" | "create" | "source";
 
+export const TOOL_WATCH_ROLE = {
+  CONTROL: "control",
+  CREATE: "create",
+  SOURCE: "source",
+} as const satisfies Record<string, ToolWatchRole>;
+
 export const TOOL_WATCH_ROLES: Readonly<Record<string, ToolWatchRole>> = {
   command: "source",
   watch: "create",
@@ -490,6 +514,14 @@ export const TOOL_WATCH_ROLES: Readonly<Record<string, ToolWatchRole>> = {
 
 /** Specialized argument-title formatter declared by a tool. */
 export type ToolTitleFormat = "command_pipeline" | "page_act" | "pair" | "recall" | "wait";
+
+export const TOOL_TITLE_FORMAT = {
+  COMMAND_PIPELINE: "command_pipeline",
+  PAGE_ACT: "page_act",
+  PAIR: "pair",
+  RECALL: "recall",
+  WAIT: "wait",
+} as const satisfies Record<string, ToolTitleFormat>;
 
 export const TOOL_TITLE_FORMATS: Readonly<Record<string, ToolTitleFormat>> = {
   command: "command_pipeline",
@@ -530,6 +562,20 @@ export type ToolActivityRole =
   | "interface_test"
   | "mutation"
   | "research";
+
+export const TOOL_ACTIVITY_ROLE = {
+  COMMAND: "command",
+  INVESTIGATION: "investigation",
+  SECURITY_SCAN: "security_scan",
+  COORDINATION: "coordination",
+  ENDPOINT: "endpoint",
+  INSPECTION: "inspection",
+  PROCESS: "process",
+  AUTOMATED_TEST: "automated_test",
+  INTERFACE_TEST: "interface_test",
+  MUTATION: "mutation",
+  RESEARCH: "research",
+} as const satisfies Record<string, ToolActivityRole>;
 
 /** Role headline rank by intent specificity; a span keeps its highest tier. */
 export const ACTIVITY_ROLE_TIERS: Readonly<Record<ToolActivityRole, number>> = {

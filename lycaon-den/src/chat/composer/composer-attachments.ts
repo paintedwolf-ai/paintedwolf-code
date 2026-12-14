@@ -10,6 +10,7 @@ import {
   normalizeLineRange,
   pathFileChipLabel,
 } from "./path-file-ref.ts";
+import { ATTACHMENT_KIND } from "../../api/vocab.generated.ts";
 
 export function composerAttachmentCapabilities(): AttachmentCapabilities | undefined {
   return preflightReport()?.attachment_capabilities;
@@ -554,7 +555,7 @@ export async function fileToComposerAttachment(
   try {
     const receipt = await client.uploadAttachment(projectId, file.name || "file", file.type || "", file);
     return attachmentReceiptToPending(receipt, {
-      previewUrl: receipt.kind === "image" ? URL.createObjectURL(file) : undefined,
+      previewUrl: receipt.kind === ATTACHMENT_KIND.IMAGE ? URL.createObjectURL(file) : undefined,
     });
   } catch (err) {
     return rejectPending(

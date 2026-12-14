@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { SessionEvent, SessionIdleDisposition } from "../../api/types.ts";
+import { SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 const [dispositions, setDispositions] = createSignal<
   Record<string, SessionIdleDisposition>
@@ -44,7 +45,7 @@ export function applyTurnOutcome(
 ): void {
   const sessionId = event.id?.trim();
   if (!sessionId) return;
-  if (event.status === "busy") {
+  if (event.status === SESSION_STATUS.BUSY) {
     clearDisposition(sessionId);
     return;
   }

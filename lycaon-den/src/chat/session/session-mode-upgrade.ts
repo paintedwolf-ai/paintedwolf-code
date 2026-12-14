@@ -4,6 +4,7 @@ import { isApiErrorCodeModeUpgradeRefusal } from "../../api/vocab-groups.generat
 import { beginSessionSnapshotRead, refreshSessionSnapshot } from "../../api/session-snapshot-refresh.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { confirmSessionModeAdmission, sessionModeView, setSessionModeUpgrade } from "./session-mode-state.ts";
+import { SESSION_MODE } from "../../api/vocab.generated.ts";
 
 async function requestSessionModeUpgrade(appStore: AppStore, client: LycaonClient, sessionId: string): Promise<boolean> {
   const view = sessionModeView(appStore, sessionId);
@@ -15,7 +16,7 @@ async function requestSessionModeUpgrade(appStore: AppStore, client: LycaonClien
   try {
     const session = await client.updateSession(sessionId, { mode: "agent" });
     if (!connection.isSameBackend()) return false;
-    if (session.id === sessionId && session.started && session.mode === "agent") {
+    if (session.id === sessionId && session.started && session.mode === SESSION_MODE.AGENT) {
       // A successful upgrade remains authoritative across later revisions.
       confirmSessionModeAdmission(appStore, sessionId, session.mode);
       return true;

@@ -3,6 +3,7 @@ import { outsideHostPath } from "../../files/source/outside-namespace.ts";
 import type { FileEditPreview, NavigationTarget } from "../../api/types.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
 import { sourceChangeFromPresence, type SourceReaderChange } from "../../components/source/reader/source-reader-change.ts";
+import { NAVIGATION_ENTRY_KIND } from "../../api/vocab.generated.ts";
 
 /** One write in run order. */
 export type FileEditStep = {
@@ -118,12 +119,12 @@ export function fileEditStepsFromPart(part: ToolPartView): FileEditStep[] {
         ? part.sourceLocations?.filter(
             (target) =>
               Boolean(target.worktree_id || target.worker_id) &&
-              target.entry_kind === "file" &&
+              target.entry_kind === NAVIGATION_ENTRY_KIND.FILE &&
               target.root_id === snapshot.root_id &&
               target.path === snapshot.path,
           )
         : part.sourceLocations?.filter((target) => {
-            if (target.entry_kind !== "file") return false;
+            if (target.entry_kind !== NAVIGATION_ENTRY_KIND.FILE) return false;
             const checkout = snapshot.checkout;
             if (checkout) {
               return target.worktree_id === checkout.worktree_id &&

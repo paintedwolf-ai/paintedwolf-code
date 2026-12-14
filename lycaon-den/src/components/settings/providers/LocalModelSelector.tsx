@@ -10,6 +10,7 @@ import { LocalModelChoices } from "./LocalModelChoices.tsx";
 import { LocalModelTransfer } from "./LocalModelTransfer.tsx";
 import { OfflineModelImport } from "./OfflineModelImport.tsx";
 import { formatModelBytes } from "./model-size.ts";
+import { LOCAL_MODEL_SELECTION_STATE, LOCAL_RUNTIME_STATE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: SettingsClient;
@@ -44,12 +45,12 @@ export function LocalModelSelector(props: Props) {
     }
     return recommended?.id ?? "";
   };
-  const optedOut = () => status()?.selection_state === "opted_out" || status()?.state === "opted_out";
+  const optedOut = () => status()?.selection_state === LOCAL_MODEL_SELECTION_STATE.OPTED_OUT || status()?.state === LOCAL_RUNTIME_STATE.OPTED_OUT;
   const selected = () => choice() ?? status()?.selected_model
     ?? (optedOut() ? "" : suggested());
   const tier = () => tiers().find(t => t.id === selected());
   const seedTier = () => status()?.seed_available ? tiers().find(t => t.id === status()?.seed_model) : undefined;
-  const transfer = () => status()?.state === "downloading" ? status() : undefined;
+  const transfer = () => status()?.state === LOCAL_RUNTIME_STATE.DOWNLOADING ? status() : undefined;
   const installed = () => !!selected() && selected() === status()?.selected_model;
   const current = () => installed() && usable(status());
   const problem = () => error() || readError();
@@ -82,7 +83,7 @@ export function LocalModelSelector(props: Props) {
     const wasWaiting = localModelWaitingForMemory(status());
     setSnapshot(next);
     setReadError("");
-    if (next.state === "downloading") return;
+    if (next.state === LOCAL_RUNTIME_STATE.DOWNLOADING) return;
     setWorking(false);
     if (waiting && wasWaiting) return;
     const request = waiting ? undefined : pending;
@@ -110,7 +111,7 @@ export function LocalModelSelector(props: Props) {
 
   createEffect(() => [status(), props.onContinue] as const, ([currentStatus, onContinue]) => {
     const waiting = localModelWaitingForMemory(currentStatus);
-    if (currentStatus?.state !== "downloading" && !(waiting && (onContinue || pending))) return;
+    if (currentStatus?.state !== LOCAL_RUNTIME_STATE.DOWNLOADING && !(waiting && (onContinue || pending))) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const interval = waiting ? 5000 : 750;
@@ -148,7 +149,7 @@ export function LocalModelSelector(props: Props) {
         const interrupted = localModelWaitingForMemory(status()) ? undefined : pending;
         const next = await props.client.cancelLocalModelTransfer(props.provider.id);
         pending = undefined;
-        if (next.state !== "downloading") {
+        if (next.state !== LOCAL_RUNTIME_STATE.DOWNLOADING) {
           setRetry(interrupted);
           setChoice(interrupted?.model);
         }

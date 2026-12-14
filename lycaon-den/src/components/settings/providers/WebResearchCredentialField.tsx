@@ -5,6 +5,7 @@ import { webResearchKindRequiresCredential } from "../../../settings/research/we
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
+import { WEB_RESEARCH_CREDENTIAL_SOURCE } from "../../../api/vocab.generated.ts";
 
 export type WebResearchCredentialDraft = {
   apiKey: string;
@@ -22,13 +23,13 @@ type Props = {
 export function WebResearchCredentialField(props: Props) {
   const required = () => webResearchKindRequiresCredential(props.meta.kind);
   const rejected = () => props.meta.credential_rejected != null;
-  const missing = () => required() && props.meta.credential_source === "none";
+  const missing = () => required() && props.meta.credential_source === WEB_RESEARCH_CREDENTIAL_SOURCE.NONE;
   const credentialStatus = () => {
     if (rejected()) return WEB_RESEARCH_SETTINGS_COPY.statusKeyRejected;
     if (props.meta.credential_present) {
       return WEB_RESEARCH_SETTINGS_COPY.apiKeyStoredStatus;
     }
-    if (props.meta.credential_source === "environment") {
+    if (props.meta.credential_source === WEB_RESEARCH_CREDENTIAL_SOURCE.ENVIRONMENT) {
       return WEB_RESEARCH_SETTINGS_COPY.apiKeyEnvironmentStatus;
     }
     return required()
@@ -37,7 +38,7 @@ export function WebResearchCredentialField(props: Props) {
   };
   return (
     <Show when={props.meta.credential_slot}>
-      <Show when={props.meta.credential_source === "environment"}>
+      <Show when={props.meta.credential_source === WEB_RESEARCH_CREDENTIAL_SOURCE.ENVIRONMENT}>
         <p class="den-settings-hint">{WEB_RESEARCH_SETTINGS_COPY.envKeyHint}</p>
       </Show>
       <DenField

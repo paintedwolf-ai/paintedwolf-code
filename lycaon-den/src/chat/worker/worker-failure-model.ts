@@ -1,5 +1,6 @@
 import { isWorkerStatusUnsuccessful } from "../../api/vocab-groups.generated.ts";
 import type { WorkerTask } from "../../api/types.ts";
+import { WORKER_STATUS } from "../../api/vocab.generated.ts";
 
 export type WorkerFailureDisplay = {
   headline: string;
@@ -18,7 +19,7 @@ export function workerFailureDisplay(worker?: WorkerTask): WorkerFailureDisplay 
   if (!worker || !isWorkerStatusUnsuccessful(worker.status)) {
     return undefined;
   }
-  if (worker.status === "canceled") {
+  if (worker.status === WORKER_STATUS.CANCELED) {
     return {
       headline: "Worker canceled",
       message: worker.error?.trim() || "Worker was canceled before completion.",

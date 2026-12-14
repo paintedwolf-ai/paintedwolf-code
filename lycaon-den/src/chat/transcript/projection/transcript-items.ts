@@ -1,4 +1,5 @@
 import type { Message } from "../../../api/types.ts";
+import type { MessageKindPresentation } from "../../../api/message-kinds.generated.ts";
 import { isDraftStatusDiscarded } from "../../../api/vocab-groups.generated.ts";
 import { enrichCheckpointDecision } from "../../checkpoint/approval-display.ts";
 import { blueprintCardViewFromMeta } from "../../../blueprint/blueprint-card-view.ts";
@@ -11,7 +12,11 @@ import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
 import { catalogOwn, presentedToolName } from "../../tool/presented-tool-name.ts";
-import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS } from "../../tool/tool-presentation.generated.ts";
+import {
+  TOOL_CHAT_ITEMS,
+  TOOL_CHICKLET_TITLE_KEYS,
+  TOOL_CHAT_ITEM,
+} from "../../tool/tool-presentation.generated.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { isDenTranscriptMessage, isInternalTranscriptUserMessage } from "./message-transcript.ts";
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
@@ -20,6 +25,27 @@ import { turnLoadRows } from "../../turnload/turn-load-rows.ts";
 import { projectUserMessageParts } from "../content/user-message-parts.ts";
 import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
 import { messagePresentation } from "./message-presentation.ts";
+import {
+  MESSAGE_KIND,
+  MESSAGE_ROLE,
+  MESSAGE_VISIBILITY,
+  TOOL_RESULT_OUTCOME,
+} from "../../../api/vocab.generated.ts";
+
+const MESSAGE_KIND_PRESENTATION = {
+  ASSISTANT: "assistant",
+  BLUEPRINT_CARD: "blueprint_card",
+  HIDDEN: "hidden",
+  HOST_NOTICE: "host_notice",
+  INDEX_WARMING: "index_warming",
+  PROGRESS_COMPLETE: "progress_complete",
+  PROGRESS_UPDATE: "progress_update",
+  TOOL: "tool",
+  USER: "user",
+  WORKFLOW_BOUNDARY: "workflow_boundary",
+  WORKFLOW_EXPLAIN: "workflow_explain",
+  WORKFLOW_FEEDBACK: "workflow_feedback",
+} as const satisfies Record<string, MessageKindPresentation>;
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
   return {
@@ -54,7 +80,7 @@ function indexToolMessages(messages: readonly Message[]): ToolMessageIndex {
   const index: ToolMessageIndex = { messages: new Map(), results: new Map() };
   for (const message of messages) {
     if (!index.messages.has(message.id)) index.messages.set(message.id, message);
-    const result = message.role === "tool" ? message.tool_result : undefined;
+    const result = message.role === MESSAGE_ROLE.TOOL ? message.tool_result : undefined;
     const parent = result?.assistant_message_id?.trim();
     const call = result?.tool_call_id?.trim();
     if (!parent || !call) continue;
@@ -74,7 +100,7 @@ function appendRunningToolsForAssistant(
 ): void {
   if (!msg.tool_calls?.length) return;
   // Calls show once the host commits their row, after its note is settled.
-  if (msg.visibility === "internal") return;
+  if (msg.visibility === MESSAGE_VISIBILITY.INTERNAL) return;
   // Calls of a discarded draft settle without a result.
   if (isDraftStatusDiscarded(msg.draft_status)) return;
   for (let callIndex = 0; callIndex < msg.tool_calls.length; callIndex++) {
@@ -87,7 +113,7 @@ function appendRunningToolsForAssistant(
     if (hasResult) continue;
     if (!call.name?.trim()) continue;
     // A check-in note is drawn once the host records it.
-    if (toolChatItem(call.name) === "note") continue;
+    if (toolChatItem(call.name) === TOOL_CHAT_ITEM.NOTE) continue;
     const sessionId = opts.sessionId;
     const shownInFlight = sessionId !== undefined && !opts.verboseMode &&
       PROGRAM_ACTIVITY_TOOLS.has(call.name.toLowerCase()) &&
@@ -119,7 +145,7 @@ function appendToolResultRow(
   opts: TranscriptToolBuildOpts,
 ): void {
   const parent = index.messages.get(msg.tool_result?.assistant_message_id?.trim() ?? "");
-  const assistant = parent?.role === "assistant" ? parent : undefined;
+  const assistant = parent?.role === MESSAGE_ROLE.ASSISTANT ? parent : undefined;
   // The assistant row renders calls without results.
   const toolCallId = msg.tool_result?.tool_call_id?.trim();
   const toolName = msg.tool_result?.tool?.trim();
@@ -138,7 +164,7 @@ function appendToolResultRow(
   if (renderedToolKeys.has(stableId)) return;
   const decision = msg.tool_result?.checkpoint_decision;
   // A refused check-in reached no one; it stays the call it was.
-  if (toolChatItem(toolName) === "note" && msg.tool_result?.outcome === "completed") {
+  if (toolChatItem(toolName) === TOOL_CHAT_ITEM.NOTE && msg.tool_result?.outcome === TOOL_RESULT_OUTCOME.COMPLETED) {
     const recorded = assistant && callIndex >= 0 ? assistant.tool_calls![callIndex] : undefined;
     const args = recorded?.args ?? call.args;
     const textKey = checkInTextKey(toolName);
@@ -250,9 +276,9 @@ export function messagesToTranscriptItems(
     const msg = orderedMessages[i]!;
     // Each row draws what its kind declares in MessageKind.yaml.
     const presentation = messagePresentation(msg);
-    if (presentation === "hidden") continue;
+    if (presentation === MESSAGE_KIND_PRESENTATION.HIDDEN) continue;
 
-    if (presentation === "tool") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.TOOL) {
       const promotion = msg.tool_result?.promotion_previews;
       if (promotion?.length) {
         items.push({
@@ -281,7 +307,7 @@ export function messagesToTranscriptItems(
     }
 
     // Boundaries precede draft classification and retain transcript visibility.
-    if (presentation === "workflow_boundary") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.WORKFLOW_BOUNDARY) {
       if (!isDenTranscriptMessage(msg)) continue;
       items.push({
         kind: "workflow_boundary",
@@ -292,15 +318,15 @@ export function messagesToTranscriptItems(
     }
 
     const internalCoordinatorRow =
-      msg.role === "assistant" &&
-      msg.visibility === "internal" &&
+      msg.role === MESSAGE_ROLE.ASSISTANT &&
+      msg.visibility === MESSAGE_VISIBILITY.INTERNAL &&
       isCoordinatorDraftWire(msg);
 
     if (!isDenTranscriptMessage(msg) && !internalCoordinatorRow) {
       continue;
     }
 
-    if (presentation === "blueprint_card") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.BLUEPRINT_CARD) {
       const meta = msg.blueprint;
       if (meta) {
         items.push({
@@ -316,7 +342,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (presentation === "progress_complete") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.PROGRESS_COMPLETE) {
       items.push({
         kind: "progress_complete",
         key: msg.id,
@@ -325,7 +351,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (presentation === "progress_update") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.PROGRESS_UPDATE) {
       items.push({
         kind: "progress_update",
         key: msg.id,
@@ -337,7 +363,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (presentation === "workflow_feedback") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.WORKFLOW_FEEDBACK) {
       const meta = msg.workflow_feedback;
       if (meta?.prompt.trim()) {
         items.push({
@@ -352,7 +378,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (presentation === "workflow_explain") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.WORKFLOW_EXPLAIN) {
       const meta = msg.workflow_explain;
       if (meta) {
         items.push({ kind: "workflow_explain", key: msg.id, meta, runId: msg.workflow_run_id });
@@ -363,7 +389,7 @@ export function messagesToTranscriptItems(
     }
 
     // Index warming renders only through activity spans.
-    if (presentation === "index_warming") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.INDEX_WARMING) {
       if (!msg.index_warming) continue;
       if (
         !shouldShowIndexWarmingInTranscript(verboseMode)
@@ -379,13 +405,13 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (presentation === "host_notice") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.HOST_NOTICE) {
       items.push({ kind: "host_notice", key: msg.id, code: msg.host_signal_id?.trim() ?? "", text: msg.content });
       continue;
     }
 
     if (
-      presentation === "user" &&
+      presentation === MESSAGE_KIND_PRESENTATION.USER &&
       (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0 ||
         projectUserMessageParts(msg.content, msg.content_parts).copyText.trim())
     ) {
@@ -397,12 +423,12 @@ export function messagesToTranscriptItems(
         text: msg.content,
         contentParts: msg.content_parts,
         artifactIds: artifactIds.length > 0 ? artifactIds : undefined,
-        ...(msg.kind === "worker_assignment" ? { from: "coordinator" as const } : {}),
+        ...(msg.kind === MESSAGE_KIND.WORKER_ASSIGNMENT ? { from: "coordinator" as const } : {}),
       });
       continue;
     }
 
-    if (presentation === "assistant") {
+    if (presentation === MESSAGE_KIND_PRESENTATION.ASSISTANT) {
       const slotItem = coordinatorSlotItem(msg);
       if (slotItem) {
         items.push(slotItem);

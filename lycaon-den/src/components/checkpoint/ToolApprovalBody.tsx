@@ -30,7 +30,11 @@ import { effectiveConsequence, useHighRisk } from "./approval-consequence.ts";
 import { useToolApprovalChoices } from "./tool-approval-choices.ts";
 import { approvalEvidenceRows } from "./approval-evidence.ts";
 import { formatLocalPortTarget } from "./local-port-format.ts";
-import { APPROVAL_SECRET_ORIGIN_KIND, APPROVAL_SUBJECT_KIND } from "../../api/vocab.generated.ts";
+import {
+  APPROVAL_SECRET_ORIGIN_KIND,
+  APPROVAL_SUBJECT_KIND,
+  LOOPBACK_HOLDER_KIND,
+} from "../../api/vocab.generated.ts";
 
 function approvalLocationRows(loc: {
   destination: string;
@@ -119,7 +123,8 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       return targets().map((target) => ({ ...target, label: formatLocalPortTarget(target) }));
     }
     if (kind !== APPROVAL_SUBJECT_KIND.ACTION_SET || !location()?.secretNames.length) return targets();
-    return targets().filter((target) => target.kind !== "secret");
+    const SECRET_TARGET_KIND = "secret" as const;
+    return targets().filter((target) => target.kind !== SECRET_TARGET_KIND);
   });
   const showInChat = (toolCallId: string) => {
     const id = toolCallId.trim();
@@ -243,7 +248,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       for (const holder of target.holders ?? []) {
         const sessionId = holder.session_id?.trim() ?? "";
         if (!sessionId || seen.has(sessionId)) continue;
-        if (holder.kind !== "other_session" && sessionId === currentSessionId) continue;
+        if (holder.kind !== LOOPBACK_HOLDER_KIND.OTHER_SESSION && sessionId === currentSessionId) continue;
         seen.add(sessionId);
         out.push({
           sessionId,

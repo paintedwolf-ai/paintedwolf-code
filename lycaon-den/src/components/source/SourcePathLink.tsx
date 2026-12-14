@@ -1,6 +1,13 @@
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { openSourceLocation, sourceEntryKind, type OpenSourceLocationArgs, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
+import {
+  SOURCE_ENTRY_KIND_MISSING,
+  SOURCE_ENTRY_KIND_UNKNOWN,
+  openSourceLocation,
+  sourceEntryKind,
+  type OpenSourceLocationArgs,
+  type SourceEntryKind,
+} from "../../platform/navigation/open-source.ts";
 import { isAbsolutePath } from "../../platform/files/reveal-in-file-manager.ts";
 import { resolveLegacyLiveCandidates } from "../../files/source/file-open-target.ts";
 import { NavigationChooser } from "../transcript/NavigationChooser.tsx";
@@ -231,7 +238,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     }
     if (!recordedTarget() && rootRefs()?.length && !resolvedPath()) {
       const kind = addressedKind();
-      if (resolutionError() === "ambiguous" && targetAnchor && kind !== "unknown") {
+      if (resolutionError() === "ambiguous" && targetAnchor && kind !== SOURCE_ENTRY_KIND_UNKNOWN) {
         beginSourceNavigation();
         const rootCandidates: NavigationTarget[] = (rootRefs() ?? []).map((root) => ({
           project_id: pid,
@@ -266,7 +273,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
 
   const openTargetLocation = async (target: OpenSourceLocationArgs) => {
     try {
-      const result = await (target.entryKind === "unknown"
+      const result = await (target.entryKind === SOURCE_ENTRY_KIND_UNKNOWN
         ? openSourceLocation(target, { client: getLycaonClient() })
         : openSourceLocation(target));
       if (result.status === "rejected") notices.reportError(new Error(result.reason));
@@ -302,11 +309,14 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     return props.entryKind;
   };
   // An absent kind addresses a file, as it does for openSourceLocation.
-  const addressedKind = (): SourceEntryKind => entryKind() ?? "file";
+  const addressedKind = (): SourceEntryKind => {
+    const kind = entryKind();
+    return kind === undefined ? NAVIGATION_ENTRY_KIND.FILE : kind;
+  };
   const chatRef = createMemo(() => {
     const abs = absolutePath();
     const kind = addressedKind();
-    if (!abs || kind === "unknown") return null;
+    if (!abs || kind === SOURCE_ENTRY_KIND_UNKNOWN) return null;
     return projectPathChatRef({
       absolutePath: abs,
       rootId: props.rootId,
@@ -330,7 +340,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       const resolvedKind: SourceEntryKind =
         target.entryKind === undefined ? "file" : target.entryKind;
       const kind =
-        resolvedKind === "file" || resolvedKind === "folder"
+        resolvedKind === NAVIGATION_ENTRY_KIND.FILE || resolvedKind === NAVIGATION_ENTRY_KIND.FOLDER
           ? resolvedKind
           : await sourceEntryKind({
             projectId: target.projectId, rootId: resolved.rootId, path: relative,
@@ -338,7 +348,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
             worktreeId: target.worktreeId,
           }, getLycaonClient());
       if (generation !== menuGeneration) return;
-      if (kind === "missing") throw new Error(MISSING_PATH);
+      if (kind === SOURCE_ENTRY_KIND_MISSING) throw new Error(MISSING_PATH);
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
         rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,

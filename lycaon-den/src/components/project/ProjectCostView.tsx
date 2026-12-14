@@ -62,7 +62,7 @@ import {
   totalTokens,
   type ProjectCostSort,
 } from "./project-cost-model.ts";
-import { COST_ESTIMATE_COVERAGE } from "../../api/vocab.generated.ts";
+import { COST_ESTIMATE_COVERAGE, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -758,7 +758,7 @@ export function ProjectCostView(props: Props) {
                                         <button type="button" onClick={() => props.onOpenSession(row.session.id)}>
                                           <strong>{row.session.title?.trim() || "Untitled session"}</strong>
                                           <span>
-                                            {row.session.archived_at ? "Archived" : row.session.status === "busy" ? "Running" : row.session.status}
+                                            {row.session.archived_at ? "Archived" : row.session.status === SESSION_STATUS.BUSY ? "Running" : row.session.status}
                                             {row.session.pin_rank != null ? " · Pinned" : ""}
                                           </span>
                                         </button>

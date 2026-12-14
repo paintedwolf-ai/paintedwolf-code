@@ -4,6 +4,7 @@ import {
   isDraftStatusOpen,
   isDraftStatusSettled,
 } from "../../../api/vocab-groups.generated.ts";
+import { MESSAGE_KIND, MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** The host stamps coordinator draft rows with kind=draft. */
 export function isCoordinatorDraftMessage(msg: { kind?: string }): boolean {
@@ -19,7 +20,7 @@ export function isCoordinatorDraftMessage(msg: { kind?: string }): boolean {
 export function isCoordinatorDraftWire(
   msg: Pick<Message, "role" | "draft_status" | "kind">,
 ): boolean {
-  if (msg.role !== "assistant") return false;
+  if (msg.role !== MESSAGE_ROLE.ASSISTANT) return false;
   // A status this build does not know is refused rather than read as a live draft.
   if (msg.draft_status !== undefined && !isDraftStatus(msg.draft_status)) return false;
   if (isDraftStatusOpen(msg.draft_status)) return true;
@@ -32,7 +33,7 @@ export function isCoordinatorIntermediateStep(
 ): boolean {
   if (!isDraftStatusSettled(msg.draft_status)) return false;
   if ((msg.tool_calls?.length ?? 0) === 0) return false;
-  return msg.kind === "draft";
+  return msg.kind === MESSAGE_KIND.DRAFT;
 }
 
 /** First-line plain-text preview for a collapsed draft. */

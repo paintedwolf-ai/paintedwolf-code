@@ -1,5 +1,10 @@
 import type { WorkerMergeStatus, WorkerResultDisposition, WorkerTask } from "../../api/types.ts";
-
+import {
+  TASK_SCOPE_MODE,
+  WORKER_MERGE_STATUS,
+  WORKER_RESULT_DISPOSITION,
+  WORKER_STATUS,
+} from "../../api/vocab.generated.ts";
 const RESULT_DISPOSITION_CLOSES_OVERLAY = {
   unaccounted: false,
   open: false,
@@ -20,7 +25,7 @@ const MERGE_STATUS_OVERLAY_OPEN = {
 } as const satisfies Record<WorkerMergeStatus, boolean>;
 
 function isWriteScoped(worker: WorkerTask): boolean {
-  return worker.scope?.mode === "write";
+  return worker.scope?.mode === TASK_SCOPE_MODE.WRITE;
 }
 
 /** Pending, applying, and rebasing overlays remain open; terminal dispositions close them. */
@@ -32,14 +37,14 @@ export function workerOverlayOpen(worker: WorkerTask): boolean {
     return MERGE_STATUS_OVERLAY_OPEN[worker.merge_status];
   }
   // Write worker finished before merge_status arrives on SSE.
-  return isWriteScoped(worker) && worker.status === "complete";
+  return isWriteScoped(worker) && worker.status === WORKER_STATUS.COMPLETE;
 }
 
 /** Parent chat only receives diffs after the overlay has permanently landed. */
 export function workerShowsAcceptedBranchEdits(worker: WorkerTask): boolean {
   return (
-    worker.merge_status === "merged" ||
-    worker.result_disposition === "landed"
+    worker.merge_status === WORKER_MERGE_STATUS.MERGED ||
+    worker.result_disposition === WORKER_RESULT_DISPOSITION.LANDED
   );
 }
 

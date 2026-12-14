@@ -1,6 +1,7 @@
 import type { LocalGenerationStatus } from "../../api/types.ts";
 import { DEFAULT_SPLIT_COMPANION } from "../../shell/stage-placement.ts";
 import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { LOCAL_MODEL_SELECTION_STATE, LOCAL_RUNTIME_STATE } from "../../api/vocab.generated.ts";
 
 /** Gate pages in walking order; the progress cue counts this list. */
 export const ONBOARDING_GATE_PAGES = [
@@ -23,8 +24,8 @@ export function needsOnboardingConfig(input: {
 export function localModelSetup(runtime?: LocalGenerationStatus) {
   if (runtime?.offline_installer) return "packaged";
   const decision = runtime?.selection_state;
-  if (decision === "selected" || decision === "opted_out") return "decided";
-  if (!decision && (runtime?.selected_model || runtime?.state === "opted_out")) return "decided";
+  if (decision === LOCAL_MODEL_SELECTION_STATE.SELECTED || decision === LOCAL_MODEL_SELECTION_STATE.OPTED_OUT) return "decided";
+  if (!decision && (runtime?.selected_model || runtime?.state === LOCAL_RUNTIME_STATE.OPTED_OUT)) return "decided";
   if (!runtime?.available_models) return "unknown";
   return runtime.available_models.some(tier => tier.eligible && tier.download_available) ? "available" : "deferred";
 }

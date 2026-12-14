@@ -54,6 +54,7 @@ import {
   flattenGroupedProviders,
   filterProviderKindGroups,
 } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -112,7 +113,7 @@ export function ProvidersPanel(props: Props) {
   const canAddProvider = (draft: NewProviderForm) =>
     !draft.busy && !!draft.kind &&
     !providerEndpointError(draft.kind, draft.baseUrl) &&
-    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === "derived" ||
+    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED ||
       (editableEndpointStyle(templateFor(draft.kind)?.endpoint_style) !== undefined && !!draft.baseUrl.trim())) &&
     (draft.kind !== "azure" || parseConfiguredModels(draft.models).length > 0);
 
@@ -249,7 +250,7 @@ export function ProvidersPanel(props: Props) {
                 : undefined
             }
             placeholder={
-              endpointStyle(selectedTemplate()?.endpoint_style) === "region"
+              endpointStyle(selectedTemplate()?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.REGION
                 ? "us-east-1"
                 : "https://…"
             }
@@ -267,7 +268,7 @@ export function ProvidersPanel(props: Props) {
         </>}
       </Show>
       <Show
-        when={endpointStyle(selectedTemplate()?.endpoint_style) === "derived"}
+        when={endpointStyle(selectedTemplate()?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED}
       >
         <p
           class="den-settings-hint"

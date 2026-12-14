@@ -205,7 +205,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
               guidance: direction,
               secrets: payload.secrets,
             });
-          case "tool_approval":
+          case CHECKPOINT_KIND.TOOL_APPROVAL:
             return resolveToolApproval(client, approval, "reject", {
               guidance: direction,
               secrets: payload.secrets,

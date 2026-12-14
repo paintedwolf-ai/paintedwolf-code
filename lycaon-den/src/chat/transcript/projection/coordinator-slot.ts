@@ -9,6 +9,7 @@ import {
 } from "./draft-model.ts";
 import { messageGeneratingTokens } from "./generating-tokens.ts";
 import type { TranscriptItem } from "./transcript-item-model.ts";
+import { MESSAGE_LIVE_STATUS } from "../../../api/vocab.generated.ts";
 
 type CoordinatorDraftItem = Extract<TranscriptItem, { kind: "draft" }>;
 type CoordinatorAssistantItem = Extract<TranscriptItem, { kind: "assistant" }>;
@@ -19,7 +20,7 @@ function draftTranscriptItem(msg: Message): CoordinatorDraftItem {
     kind: "draft",
     key: msg.id,
     text: msg.content,
-    live: msg.status === "streaming",
+    live: msg.status === MESSAGE_LIVE_STATUS.STREAMING,
     generatingTokens: messageGeneratingTokens(msg),
     ...draftWireFields(msg),
   };

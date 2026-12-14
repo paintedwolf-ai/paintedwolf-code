@@ -238,7 +238,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                 <SettingsListGroup
                   label={group.category}
                   meta={`${group.entries.filter(
-                    (item) => item.status === "available" && item.host_support === "supported",
+                    (item) => item.status === HOST_RESOURCE_STATUS.AVAILABLE && item.host_support === HOST_RESOURCE_HOST_SUPPORT.SUPPORTED,
                   ).length} of ${group.entries.length}`}
                 >
                   <For each={group.entries}>
@@ -247,7 +247,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                         testId={`resource-row-${resource.id}`}
                         selected={resource.id === selectedId()}
                         variant={
-                          resource.status === "unknown" || resource.host_support === "unsupported"
+                          resource.status === HOST_RESOURCE_STATUS.UNKNOWN || resource.host_support === HOST_RESOURCE_HOST_SUPPORT.UNSUPPORTED
                             ? "warning"
                             : "default"
                         }

@@ -26,6 +26,7 @@ import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { CloudflareAccountField } from "./CloudflareAccountField.tsx";
 import {
+  ENDPOINT_STYLE_UNKNOWN,
   PROVIDER_LABEL_MAX,
   contextWindowStateCopy,
   endpointLabel,
@@ -35,6 +36,7 @@ import {
   toolCallStateCopy,
   type ProviderCardDraft,
 } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE, THINKING_CAPABILITY_STATE } from "../../../api/vocab.generated.ts";
 
 export type ProviderDetailCardProps = {
   provider: Accessor<ProviderMeta>;
@@ -160,11 +162,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         {(failure) => <>{props.renderDiscoveryFailure(provider().id, failure)}</>}
       </Show>
 
-      <Show when={providerToolCallSupport(provider()) !== "supported"}>
+      <Show when={providerToolCallSupport(provider()) !== THINKING_CAPABILITY_STATE.SUPPORTED}>
         <p
           class={["den-settings-hint", {
             "den-settings-warn":
-              providerToolCallSupport(provider()) === "unsupported",
+              providerToolCallSupport(provider()) === THINKING_CAPABILITY_STATE.UNSUPPORTED,
           }]}
           data-testid={`provider-tool-calls-${provider().id}`}
           data-tool-calls={providerToolCallSupport(provider())}
@@ -189,7 +191,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>
       </Show>
 
-      <Show when={endpointStyle(provider().endpoint_style) === "unknown"}>
+      <Show when={endpointStyle(provider().endpoint_style) === ENDPOINT_STYLE_UNKNOWN}>
         <p class="den-settings-hint">{MODELS_SETTINGS_COPY.providerEndpointUnknownHint}</p>
       </Show>
       <Show when={editableEndpointStyle(provider().endpoint_style)} keyed>
@@ -213,7 +215,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
                 : undefined
             }
             placeholder={
-              endpointStyle(provider().endpoint_style) === "region"
+              endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_STYLE.REGION
                 ? "us-east-1"
                 : (provider().base_url ?? "https://…")
             }
@@ -242,7 +244,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         </div>
         </>}
       </Show>
-      <Show when={endpointStyle(provider().endpoint_style) === "derived"}>
+      <Show when={endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED}>
         <p class="den-settings-hint">
           {MODELS_SETTINGS_COPY.providerDerivedEndpointHint}
         </p>

@@ -5,6 +5,7 @@ import type {
   ContentApplyPayload,
   ToolApprovalPayload,
 } from "../../api/types.ts";
+import { CHECKPOINT_STATUS } from "../../api/vocab.generated.ts";
 
 export type PendingCheckpoint = {
   checkpointId: string;
@@ -43,7 +44,7 @@ export function upsertPendingCheckpoint(
   event: CheckpointEvent,
 ): PendingCheckpoint[] {
   const without = list.filter((p) => p.checkpointId !== event.id);
-  if (event.status !== "pending") {
+  if (event.status !== CHECKPOINT_STATUS.PENDING) {
     return without;
   }
   return [...without, pendingFromEvent(event)];

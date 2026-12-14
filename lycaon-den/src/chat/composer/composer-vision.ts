@@ -1,4 +1,5 @@
 import type { ModelPolicy, ProviderMeta } from "../../api/types.ts";
+import { THINKING_CAPABILITY_STATE } from "../../api/vocab.generated.ts";
 
 /** Host-declared vision support for the coordinator model. */
 export type CoordinatorVisionSupport = "supported" | "unsupported" | "unknown";
@@ -16,7 +17,7 @@ export function coordinatorModelVisionSupport(
     for (const row of provider.models ?? []) {
       if (row.id === model) {
         const state = row.capabilities?.vision.state;
-        return state === "supported" || state === "unsupported" ? state : "unknown";
+        return state === THINKING_CAPABILITY_STATE.SUPPORTED || state === THINKING_CAPABILITY_STATE.UNSUPPORTED ? state : "unknown";
       }
     }
   }

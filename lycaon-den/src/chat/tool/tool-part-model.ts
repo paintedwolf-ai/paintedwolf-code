@@ -40,6 +40,7 @@ import {
   STATUS_FROM_ACTION_TOOLS,
   TOOL_CARD_KINDS,
   type ToolCardKind,
+  TOOL_CARD_KIND,
 } from "./tool-presentation.generated.ts";
 import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
@@ -47,6 +48,7 @@ import {
   type BackgroundProcessSnapshot,
   hasHydratedBackgroundProcesses,
 } from "./background-process-store.ts";
+import { ACTION_FACT_KIND, BACKGROUND_PROCESS_TERMINATION_REASON, INVOCATION_STATUS } from "../../api/vocab.generated.ts";
 
 /** Stable transcript row identity. */
 export function toolPartStableId(
@@ -139,7 +141,8 @@ const STATUS_FROM_ACTION_TOOL_SET = new Set<string>(STATUS_FROM_ACTION_TOOLS);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  return catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName)) ?? "generic";
+  const kind = catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName));
+  return kind === undefined ? TOOL_CARD_KIND.GENERIC : kind;
 }
 
 function toolOutputText(msg?: Message): string | null {
@@ -165,9 +168,9 @@ function statusFromToolResult(
   output: string | null,
 ): ToolPartStatus {
   const invocation = resultMsg?.tool_result?.invocation;
-  if (invocation?.status === "running") return "running";
+  if (invocation?.status === INVOCATION_STATUS.RUNNING) return "running";
   if (isInvocationStatusUnsuccessful(invocation?.status)) return "error";
-  if (invocation?.status === "completed") {
+  if (invocation?.status === INVOCATION_STATUS.COMPLETED) {
     return withHandle(resultMsg?.tool_result?.process)?.running
       ? "running"
       : "completed";
@@ -199,7 +202,7 @@ const BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE = {
 function processDisplayStatus(snapshot: BackgroundProcessSnapshot): ToolPartStatus {
   if (snapshot.running) return "running";
   const state = snapshot.activity?.state;
-  return (state !== undefined && BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE[state]) || snapshot.terminationReason === "timed_out"
+  return (state !== undefined && BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE[state]) || snapshot.terminationReason === BACKGROUND_PROCESS_TERMINATION_REASON.TIMED_OUT
     ? "error"
     : "completed";
 }
@@ -320,7 +323,7 @@ export function toolPartFromCall(
     process: resultMsg?.tool_result?.process ?? null,
     invocation: resultMsg?.tool_result?.invocation ?? null,
     commandProgram: resultMsg?.tool_result?.command_program ?? null,
-    sourceObservation: resultMsg?.tool_result?.card_facts?.find((fact) => fact.kind === "source_observation"),
+    sourceObservation: resultMsg?.tool_result?.card_facts?.find((fact) => fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION),
     verdict: resultMsg?.tool_result?.verdict ?? null,
     outcome: resultMsg?.tool_result?.outcome,
     codes: resultMsg?.tool_result?.codes,
@@ -346,12 +349,12 @@ function commandActivityOutcome(part: ToolPartView, activity: CommandActivityVie
   const job = activity.fact.job_handle;
   const snapshot = job && sessionId ? getBackgroundProcessSnapshot(sessionId, job) : undefined;
   if (snapshot?.running) return "Running";
-  if (snapshot?.terminationReason && snapshot.terminationReason !== "exited") return formatBackgroundTerminationReason(snapshot.terminationReason);
+  if (snapshot?.terminationReason && snapshot.terminationReason !== BACKGROUND_PROCESS_TERMINATION_REASON.EXITED) return formatBackgroundTerminationReason(snapshot.terminationReason);
   if (snapshot?.activity) return snapshot.activity.outcome;
   if (part.process && part.status !== "error") {
     const process = sessionId ? getBackgroundProcessSnapshot(sessionId, part.process.handle) : undefined;
     if (toolPartDisplayStatus(part, sessionId) === "running") return "Running";
-    if (process?.terminationReason && process.terminationReason !== "exited") return formatBackgroundTerminationReason(process.terminationReason);
+    if (process?.terminationReason && process.terminationReason !== BACKGROUND_PROCESS_TERMINATION_REASON.EXITED) return formatBackgroundTerminationReason(process.terminationReason);
     if (process?.activity) return process.activity.outcome;
     return "Completed";
   }

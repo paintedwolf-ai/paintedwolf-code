@@ -45,6 +45,18 @@ import { DenButton } from "./primitives/DenButton.tsx";
 import { backupProgressMessage, type BackupTransferProgress } from "../platform/persistence/backup-transfer.ts";
 import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 
+const CRITICAL_STOP_RECOVERY = {
+  FINISH_FRESH_START: "finish_fresh_start",
+  FINISH_RESTORE: "finish_restore",
+  QUIT_DESKTOP: "quit_desktop",
+  RECHECK: "recheck",
+  RECONNECT: "reconnect",
+  RESET_CREDENTIAL_VAULT: "reset_credential_vault",
+  RESTORE_BACKUP: "restore_backup",
+  RESTORE_SNAPSHOT: "restore_snapshot",
+  RETRY_UPGRADE: "retry_upgrade",
+} as const satisfies Record<string, CriticalStopRecovery>;
+
 export type CriticalStopHandle = {
   spec: Accessor<CriticalStopSpec | undefined>;
   view: () => JSX.Element;
@@ -95,21 +107,21 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
 
   const recoveryInFlightLabel = (recovery: CriticalStopRecovery): string => {
     switch (recovery) {
-      case "quit_desktop":
+      case CRITICAL_STOP_RECOVERY.QUIT_DESKTOP:
         return "Quitting…";
-      case "reconnect":
-      case "recheck":
+      case CRITICAL_STOP_RECOVERY.RECONNECT:
+      case CRITICAL_STOP_RECOVERY.RECHECK:
         return "Checking…";
-      case "restore_snapshot":
-      case "restore_backup":
+      case CRITICAL_STOP_RECOVERY.RESTORE_SNAPSHOT:
+      case CRITICAL_STOP_RECOVERY.RESTORE_BACKUP:
         return "Restoring…";
-      case "finish_restore":
+      case CRITICAL_STOP_RECOVERY.FINISH_RESTORE:
         return "Finishing…";
-      case "finish_fresh_start":
+      case CRITICAL_STOP_RECOVERY.FINISH_FRESH_START:
         return "Starting fresh…";
-      case "retry_upgrade":
+      case CRITICAL_STOP_RECOVERY.RETRY_UPGRADE:
         return "Updating…";
-      case "reset_credential_vault":
+      case CRITICAL_STOP_RECOVERY.RESET_CREDENTIAL_VAULT:
         return "Resetting…";
     }
   };
@@ -137,11 +149,11 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
   };
 
   const attempt = (stop: CriticalStopSpec): void => {
-    if (stop.recovery === "quit_desktop") {
+    if (stop.recovery === CRITICAL_STOP_RECOVERY.QUIT_DESKTOP) {
       void quitDesktopForRestart().catch(() => setAttemptError(stop.retryFailed));
       return;
     }
-    if (stop.recovery === "reset_credential_vault") {
+    if (stop.recovery === CRITICAL_STOP_RECOVERY.RESET_CREDENTIAL_VAULT) {
       void resetVault(stop);
       return;
     }
@@ -167,7 +179,7 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
         done(restartStop.retryFailed);
       }
     };
-    if (stop.recovery === "reconnect") {
+    if (stop.recovery === CRITICAL_STOP_RECOVERY.RECONNECT) {
       void connectAppBackend(appStore, { reportFailure: true }).then(
         () =>
           done(
@@ -179,7 +191,7 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
       );
       return;
     }
-    if (stop.recovery === "restore_snapshot") {
+    if (stop.recovery === CRITICAL_STOP_RECOVERY.RESTORE_SNAPSHOT) {
       const client = getLycaonClient();
       if (!client) {
         done(stop.retryFailed);
@@ -203,7 +215,7 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
         });
       return;
     }
-    if (stop.recovery === "restore_backup") {
+    if (stop.recovery === CRITICAL_STOP_RECOVERY.RESTORE_BACKUP) {
       const client = getLycaonClient();
       if (!client) {
         done(stop.retryFailed);
@@ -230,9 +242,9 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
       return;
     }
     if (
-      stop.recovery === "finish_restore" ||
-      stop.recovery === "finish_fresh_start" ||
-      stop.recovery === "retry_upgrade"
+      stop.recovery === CRITICAL_STOP_RECOVERY.FINISH_RESTORE ||
+      stop.recovery === CRITICAL_STOP_RECOVERY.FINISH_FRESH_START ||
+      stop.recovery === CRITICAL_STOP_RECOVERY.RETRY_UPGRADE
     ) {
       void restartAppBackend().then(
         () => {
@@ -357,8 +369,8 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
             secondaryAction={
               stop().resettable
                 ? { label: vaultResetInFlight() ? "Resetting…" : "Reset vault…", disabled: attemptInFlight() || vaultResetInFlight(), onClick: () => resetVault(stop()) }
-                : (stop().recovery === "restore_snapshot" ||
-                stop().recovery === "restore_backup")
+                : (stop().recovery === CRITICAL_STOP_RECOVERY.RESTORE_SNAPSHOT ||
+                stop().recovery === CRITICAL_STOP_RECOVERY.RESTORE_BACKUP)
                 ? {
                     label: freshStartInFlight()
                       ? DATA_SETTINGS_COPY.startingFresh
@@ -366,15 +378,15 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
                     disabled: attemptInFlight() || freshStartInFlight(),
                     onClick: () => startFresh(stop()),
                   }
-                : (stop().recovery === "reconnect" ||
-                      (stop().recovery === "recheck" &&
+                : (stop().recovery === CRITICAL_STOP_RECOVERY.RECONNECT ||
+                      (stop().recovery === CRITICAL_STOP_RECOVERY.RECHECK &&
                         stop().code !== STORE_INCOMPATIBLE_STOP_CODE))
                   ? {
                       label: saving() ? "Saving…" : "Save report bundle…",
                       disabled: saving(),
                       onClick: () =>
                         saveBundle(
-                          stop().recovery === "reconnect" ? "startup" : "live",
+                          stop().recovery === CRITICAL_STOP_RECOVERY.RECONNECT ? "startup" : "live",
                         ),
                     }
                   : undefined

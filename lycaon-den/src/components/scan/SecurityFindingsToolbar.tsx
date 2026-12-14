@@ -33,6 +33,7 @@ import {
   isFindingLedgerStateOpen,
 } from "../../api/vocab-groups.generated.ts";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
+import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 const ALL_TAB_STATES = Object.keys(FINDING_LEDGER_STATE_GROUPS) as FindingLedgerState[];
 const OPEN_TAB_STATES = ALL_TAB_STATES.filter(isFindingLedgerStateOpen);
@@ -260,7 +261,7 @@ export function SecurityFindingsChipsBar(props: SecurityFindingsChipsBarProps) {
           <Show when={props.selectedScan}>
             {(scan) => (
               <>
-                <Show when={scan().status === "complete" && props.scanResultsReady}>
+                <Show when={scan().status === CODE_SCAN_STATUS.COMPLETE && props.scanResultsReady}>
                   <span data-testid="scans-counts">{runMeta()}</span>
                 </Show>
                 <Show when={scan().scan_scope}>

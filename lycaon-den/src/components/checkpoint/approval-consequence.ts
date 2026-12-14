@@ -1,7 +1,7 @@
 import { createMemo, createUniqueId } from "solid-js";
 import type { ConsequenceBand, ConsequenceCode, DetectionMatch, ToolApprovalPayload } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
-import { CONSEQUENCE_BAND, CONSEQUENCE_CODE } from "../../api/vocab.generated.ts";
+import { CONSEQUENCE_BAND } from "../../api/vocab.generated.ts";
 
 /** Payload fields override the plan when both are present. */
 export function effectiveConsequence(

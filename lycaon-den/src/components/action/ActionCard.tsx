@@ -178,13 +178,13 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
             <div data-kind={fact.kind} data-tone={dangerous(fact) ? "danger" : undefined}>
               <dt>{ACTION_FACT_LABELS[fact.kind]}</dt>
               <dd>
-                <Show when={fact.kind === "source_observation"} fallback={formatFact(fact)}>
+                <Show when={fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION} fallback={formatFact(fact)}>
                   <ul class="den-action-card__observation">
                     <Show when={fact.caption}>{(notice) => <li>{notice()}</li>}</Show>
                     <For each={activityCoverageNotices(fact.source_coverage)}>{(notice) => <li>{notice}</li>}</For>
                   </ul>
                 </Show>
-                <Show when={fact.kind === "network"}>
+                <Show when={fact.kind === ACTION_FACT_KIND.NETWORK}>
                   <BlockHosts hosts={(fact.hosts ?? []).filter((host) => props.allowedHosts.has(host))} />
                 </Show>
               </dd>
