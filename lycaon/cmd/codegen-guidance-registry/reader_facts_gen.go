@@ -78,17 +78,21 @@ func syncReaderFacts(moduleRoot, readerFactsPath string, check bool) error {
 	if err != nil {
 		return err
 	}
+	return syncGeneratedFile(readerFactsPath, wantReaderFacts, check)
+}
+
+func syncGeneratedFile(target string, want []byte, check bool) error {
 	if check {
-		haveReaderFacts, err := os.ReadFile(readerFactsPath) // #nosec G304 -- path under moduleRoot
-		if err != nil || !bytes.Equal(haveReaderFacts, wantReaderFacts) {
-			return fmt.Errorf("stale %s — run ./task codegen:guidance-registry", readerFactsPath)
+		have, err := os.ReadFile(target) // #nosec G304 -- generated path under moduleRoot
+		if err != nil || !bytes.Equal(have, want) {
+			return fmt.Errorf("stale %s — run ./task codegen:guidance-registry", target)
 		}
 		return nil
 	}
-	if err := os.WriteFile(readerFactsPath, wantReaderFacts, 0o600); err != nil {
+	if err := os.WriteFile(target, want, 0o600); err != nil {
 		return err
 	}
-	fmt.Println("wrote", readerFactsPath)
+	fmt.Println("wrote", target)
 	return nil
 }
 
@@ -129,6 +133,22 @@ func generateReaderFactsSource(moduleRoot string) ([]byte, error) {
 		fmt.Fprintf(&b, "\t%q,\n", p)
 	}
 	b.WriteString("}\n\n")
+
+	b.WriteString("// Typed scalar keys generated from platform/host/reader-facts.yaml.\n")
+	b.WriteString("var (\n")
+	for _, f := range facts {
+		fmt.Fprintf(&b, "\tReaderFact%s = ReaderScalarKey[%s]{Name: %q, Type: %q}\n",
+			goFieldNameForFact(f.Name), f.Type, f.Name, f.Type)
+	}
+	b.WriteString(")\n\n")
+
+	b.WriteString("// Typed family member accessors generated from platform/host/reader-facts.yaml.\n")
+	b.WriteString("var (\n")
+	for _, fam := range doc.Families {
+		fmt.Fprintf(&b, "\tReaderFamily%s = ReaderFamilyKey[%s]{Pattern: %q, Prefix: %q, Nested: %v, Over: %q, Type: %q}\n",
+			goFieldNameForFact(fam.Prefix), fam.Type, fam.Pattern, fam.Prefix, fam.Nested, fam.Over, fam.Type)
+	}
+	b.WriteString(")\n\n")
 
 	b.WriteString("// ReaderFacts holds the typed values produced by Reader.Facts().\n")
 	b.WriteString("type ReaderFacts struct {\n")
