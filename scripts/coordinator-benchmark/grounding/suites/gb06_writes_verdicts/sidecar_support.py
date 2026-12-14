@@ -12,7 +12,7 @@ import time
 from typing import Any
 import uuid
 
-from harness_requests import tool_call
+from harness_requests import done_phase, tool_call
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
     query_tool_results as _query_tool_results,
@@ -44,6 +44,7 @@ _PNG_1X1_BYTES = bytes(
 
 def _build_gb06_review_workflow_manifest() -> dict[str, Any]:
     """Minimal project-local review_loop workflow exposing `submit_verdict` on `decision_adjudicate`."""
+    done = done_phase("Done")
     return {
         "id": _GB06_REVIEW_WORKFLOW_ID,
         "version": _GB06_REVIEW_WORKFLOW_VERSION,
@@ -73,14 +74,9 @@ def _build_gb06_review_workflow_manifest() -> dict[str, Any]:
                 "on_enter": {"prompt_coordinator": True},
                 "complete_when": "gates_satisfied",
                 "gates": ["evidence_passed:gb06_review"],
-                "next": "done",
+                "next": done["id"],
             },
-            {
-                "id": "done",
-                "activity_label": "Done",
-                "terminal": True,
-                "complete_when": "orchestration_complete",
-            },
+            done,
         ],
         "controls": {"phase_advance": "host"},
     }

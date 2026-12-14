@@ -26,13 +26,19 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, str(os.path.dirname(os.path.abspath(__file__))))
+from pathlib import Path
+
+ROOT = str(Path(__file__).resolve().parents[3])
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from scripts.harness.workflow_requests import done_phase, workflow_request
 import qual_runtime
 from qual_runtime import free_port, sha256_file
 from qual_wire import ApiRequestError, CHECKPOINT_PENDING_STATUSES, SESSION_PREPARING_CODE
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from pathlib import Path
 
 def parse_execution_response(text: str) -> dict | None:
     for candidate in (text, *text.splitlines()):
@@ -96,6 +102,7 @@ def stage_workbook_workflow(workspace: Path) -> None:
     """Bind the stock implement profile in the disposable fixture project."""
     workflow_dir = workspace / ".paintedwolf" / "workflows" / WORKBOOK_WORKFLOW
     workflow_dir.mkdir(parents=True)
+    done = done_phase("Workbook verified")
     manifest = {
         "id": WORKBOOK_WORKFLOW,
         "version": WORKBOOK_WORKFLOW_VERSION,
@@ -115,26 +122,19 @@ def stage_workbook_workflow(workspace: Path) -> None:
                 "complete_when": "gates_satisfied",
                 "gates": ["evidence_passed:verify"],
                 "advance": {"when_gate_met": "coordinator"},
-                "next": "done",
+                "next": done["id"],
             },
-            {
-                "id": "done",
-                "activity_label": "Workbook verified",
-                "terminal": True,
-                "complete_when": "orchestration_complete",
-            },
+            done,
         ],
     }
     (workflow_dir / "workflow.yaml").write_text(json.dumps(manifest), encoding="utf-8")
 
 
 def start_workbook_workflow(client: PwClient, session_id: str) -> None:
-    _, run = client.req("POST", f"/v1/sessions/{session_id}/workflow-runs", {
-        "operation_id": str(uuid.uuid4()),
-        "workflow_id": WORKBOOK_WORKFLOW,
-        "workflow_version": WORKBOOK_WORKFLOW_VERSION,
-        "request": "Generate the frozen Portable Python workbook.",
-    })
+    request = workflow_request(
+        WORKBOOK_WORKFLOW, WORKBOOK_WORKFLOW_VERSION, "Generate the frozen Portable Python workbook.",
+    )
+    _, run = client.req("POST", f"/v1/sessions/{session_id}/workflow-runs", request)
     if run.get("current_phase") != "workbook":
         raise AssertionError(f"workbook workflow started in unexpected phase: {run.get('current_phase')}")
 

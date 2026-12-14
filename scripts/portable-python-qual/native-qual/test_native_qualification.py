@@ -212,7 +212,12 @@ class InstalledScenario:
             assert method == "POST"
             assert body["workflow_id"] == "portable-python-workbook"
             manifest = (self.workspace / ".paintedwolf" / "workflows" / body["workflow_id"] / "workflow.yaml")
-            assert json.loads(manifest.read_text(encoding="utf-8"))["coordinator_profile"] == "implement"
+            workflow = json.loads(manifest.read_text(encoding="utf-8"))
+            assert workflow["coordinator_profile"] == "implement"
+            assert workflow["version"] == body["workflow_version"]
+            phases = {phase["id"]: phase for phase in workflow["phases"]}
+            finish = phases[phases["workbook"]["next"]]
+            assert finish["terminal"] and finish["complete_when"] == "orchestration_complete"
             self.workbook_workflow_started = True
             return 201, {"current_phase": "workbook"}
         if path.endswith("/prompts"):

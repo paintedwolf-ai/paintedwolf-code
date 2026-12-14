@@ -11,13 +11,14 @@ if str(ROOT) not in sys.path:
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
 from scripts.harness.model_policy import routing_policy, select_model
 from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outcome
+from scripts.harness.workflow_requests import done_phase, workflow_request
 
 __all__ = (
     "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
     "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
     "complete_leg_request",
-    "secret_create_request", "tool_call", "worker_task", "workflow_request",
+    "secret_create_request", "tool_call", "worker_task", "workflow_request", "done_phase",
 )
 
 
@@ -88,13 +89,3 @@ def worker_task(
     if name is not None:
         task["name"] = name
     return task
-
-
-def workflow_request(workflow_id: str, version: str, request: str) -> dict[str, str]:
-    """Start a workflow with an initial request, without replacing an active run."""
-    return {
-        "operation_id": str(uuid4()),
-        "workflow_id": workflow_id,
-        "workflow_version": version,
-        "request": request,
-    }
