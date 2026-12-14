@@ -1,6 +1,8 @@
 package toolprofiles
 
 import (
+	"fmt"
+
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -8,20 +10,23 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// MissingRejectCodeError identifies a broken policy decision before it can
-// be recorded or rendered as a denial.
-type MissingRejectCodeError struct {
-	Tool string
+// InvalidPolicyDecisionError reports a blocked policy decision that omitted
+// its typed policycode reason.
+type InvalidPolicyDecisionError struct {
+	Tool      string
+	ProfileID string
 }
 
-func (e *MissingRejectCodeError) Error() string {
-	return "blocked tool policy decision has no rejection code: " + e.Tool
+func (e *InvalidPolicyDecisionError) Error() string {
+	return fmt.Sprintf("policy blocked tool %q for profile %q without a reject code", e.Tool, e.ProfileID)
 }
 
-// PolicyBlockReject is the refusal a blocked decision hands the executor.
+// PolicyBlockReject validates a blocked policy decision and returns the refusal
+// it hands the executor. A nil decision or one without a typed RejectCode
+// returns *InvalidPolicyDecisionError instead of synthesizing a policy code.
 func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string) (*toolrejection.ToolReject, error) {
 	if decision == nil || decision.RejectCode.IsZero() {
-		return nil, &MissingRejectCodeError{Tool: tool}
+		return nil, &InvalidPolicyDecisionError{Tool: tool, ProfileID: profileID}
 	}
 	data := decision.RejectData
 	if data == nil {

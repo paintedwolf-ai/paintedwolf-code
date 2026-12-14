@@ -61,5 +61,9 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 	}
-	return e.rejectPolicyBlock(ctx, eval, ruleDenyDecision(eval, approval))
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
+	}
+	return e.rejectPolicyBlock(ctx, eval, decision)
 }

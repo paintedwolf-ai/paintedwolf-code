@@ -99,8 +99,8 @@ func TestExecutorValidatesBlockedDecisionsBeforeDispatchAndAudit(t *testing.T) {
 			testutil.FailErr(t, "list events", err)
 			rej := toolrejection.AsToolReject(invokeErr)
 			if tc.code.IsZero() {
-				var malformed *toolprofiles.MissingRejectCodeError
-				if !errors.As(invokeErr, &malformed) || malformed.Tool != "write" || rej != nil || len(rows) != 0 {
+				var malformed *toolprofiles.InvalidPolicyDecisionError
+				if !errors.As(invokeErr, &malformed) || malformed.Tool != "write" || malformed.ProfileID != "implement" || rej != nil || len(rows) != 0 {
 					t.Fatalf("malformed decision: error %T, refusal %v, events %v", invokeErr, rej, rows)
 				}
 				return
