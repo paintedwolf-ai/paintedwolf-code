@@ -1081,7 +1081,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			defer mu.Unlock()
 			return coordCalls
 		}
-		promptText := fmt.Sprintf("Inspect pkg/mod001.go through pkg/mod%03d.go and recover %s001 via recall.", readTurns, anchorPrefix)
+		promptText := host48FirstPrompt(workload)
 		runCtx, runCancel := context.WithCancel(ctx)
 		defer runCancel()
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
@@ -1377,7 +1377,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx := h.OwnerCtx(t, workloadCtx)
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
-		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
+		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(workload))
 		if checkPrePC07Refusal(submitErr) {
 			return inv
 		}
@@ -1530,7 +1530,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 					Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 				}}, "")
 			case n == restartCall:
-				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, nil, "H48 boot1 checkpoint at call 150 persisted.")
+				ckptReply, _ := host48RestartBoot2CheckpointAndPrompt()
+				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, nil, ckptReply)
 			case n < totalCalls-2:
 				writeResp(w, raw, fmt.Sprintf("msg_rb_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_rb_%03d", n),
@@ -1612,7 +1613,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
-			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect pkg/mod001.go through pkg/mod149.go and checkpoint at call 150.")
+			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
 			if checkPrePC07Refusal(submitErr) {
 				prePC07Done = true
 				return
@@ -1637,8 +1638,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
+		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
 		submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
-			"Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001.",
+			boot2Prompt,
 			30*time.Second, progressFn)
 		msgs := waitForAssistantTextWithProgress(t, ctx, h2, sessID, "H48 post-restart 300-call session complete", 3*time.Minute, 30*time.Second, progressFn)
 		pairedRec.EndBoot2()
