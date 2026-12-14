@@ -496,38 +496,42 @@ func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
 		Operation: "file-write-create", Target: "/project/out/file.txt", Grant: "/project/out",
 		Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot,
 	}
+	controlPlaneRefusal := confine.SandboxRefusal{
+		Operation: "file-read-data", Target: "/host/control/store.db",
+		Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone,
+	}
 	obs := confine.Observation{
 		Applied: true, Running: true, FailedStages: []string{"build"},
-		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{writeRefusal}},
+		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{writeRefusal, controlPlaneRefusal}},
 	}
 	reach := toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
 		WithRecallViews(map[string]bool{"job.output": true, "terminal.output": true}).
 		WithProgramTable(toolreach.NewProgramTable(map[string]bool{"external": true}, map[string]map[string]bool{"external": {"dispatch": true}}))
 	ctx := toolreach.WithRequest(t.Context(), reach)
 
-	// 1. Authorized recall(terminal.output) fires terminal refusal ONLY, never command-job write-root advice.
+	// 1. Authorized recall(terminal.output) fires terminal refusal ONLY, never command-job control-plane advice.
 	termArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "term-1"}}}
 	_, termFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-term"}, "recall", termArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-	if !termFacts.HasCode(isolation.CodeTerminalOperationRefused) || termFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+	if !termFacts.HasCode(isolation.CodeTerminalOperationRefused) || termFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 		t.Fatalf("terminal.output routing leaked cross-domain policy: %+v", termFacts)
 	}
 
-	// 2. Authorized recall(job.output) fires command-job write-root refusal ONLY, never terminal operation advice.
+	// 2. Authorized recall(job.output) fires command-job control-plane refusal ONLY, never terminal operation advice.
 	jobArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
 	_, jobFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-job"}, "recall", jobArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-	if !jobFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || jobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
+	if !jobFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") || jobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
 		t.Fatalf("job.output routing leaked cross-domain policy: %+v", jobFacts)
 	}
 
 	// 2b. Actual runtime providerwire RawSizedJSONObject args route identically.
 	rawTermArgs, _, _, _ := providerwire.DecodeToolCallArguments(`{"record":{"view":"terminal.output","params":{"id":"term-raw"}}}`, false, true)
 	_, rawTermFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-raw-term"}, "recall", rawTermArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-	if !rawTermFacts.HasCode(isolation.CodeTerminalOperationRefused) || rawTermFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+	if !rawTermFacts.HasCode(isolation.CodeTerminalOperationRefused) || rawTermFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 		t.Fatalf("raw providerwire terminal.output routing mismatch: %+v", rawTermFacts)
 	}
 	rawJobArgs, _, _, _ := providerwire.DecodeToolCallArguments(`{"record":{"view":"job.output","params":{"handle":"cmd-raw","cursor":0}}}`, false, true)
 	_, rawJobFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-raw-job"}, "recall", rawJobArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-	if !rawJobFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || rawJobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
+	if !rawJobFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") || rawJobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
 		t.Fatalf("raw providerwire job.output routing mismatch: %+v", rawJobFacts)
 	}
 
@@ -539,7 +543,7 @@ func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
 		"withheld_job":      jobArgs,
 	} {
 		_, withheldFacts := mgr.ToolPolicy.AfterTool(withheldCtx, &api.Session{ID: "iso-" + label}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-		if withheldFacts.HasCode(isolation.CodeTerminalOperationRefused) || withheldFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+		if withheldFacts.HasCode(isolation.CodeTerminalOperationRefused) || withheldFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 			t.Fatalf("withheld view (%s) triggered sandbox refusal policy: %+v", label, withheldFacts)
 		}
 	}
@@ -551,7 +555,7 @@ func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
 		"flat_id":   {"id": "term-1"},
 	} {
 		_, unrelatedFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-" + label}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-		if unrelatedFacts.HasCode(isolation.CodeTerminalOperationRefused) || unrelatedFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+		if unrelatedFacts.HasCode(isolation.CodeTerminalOperationRefused) || unrelatedFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 			t.Fatalf("unrelated recall (%s) triggered sandbox refusal policy: %+v", label, unrelatedFacts)
 		}
 	}

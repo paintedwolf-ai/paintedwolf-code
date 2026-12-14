@@ -219,8 +219,9 @@ func assertTerminalWaitRecovery(t *testing.T, h *terminalWaitHarness, phaseCtx c
 	sawOut6 := false
 	for _, m := range outMsgs {
 		if m.ToolResult != nil && m.ToolResult.ToolCallID == "out-6" {
-			if m.ToolResult.IsError || !strings.Contains(m.Content, handle6) || !strings.Contains(m.Content, "shared-stream-6") {
-				t.Fatalf("out-6 recall(job.output) failed or missed expected handle/output: err=%t content=%s", m.ToolResult.IsError, m.Content)
+			failed := m.ToolResult.Outcome == api.ToolResultOutcomeError || m.ToolResult.Outcome == api.ToolResultOutcomeRejected
+			if failed || !strings.Contains(m.Content, handle6) || !strings.Contains(m.Content, "shared-stream-6") {
+				t.Fatalf("out-6 recall(job.output) failed or missed expected handle/output: outcome=%q content=%s", m.ToolResult.Outcome, m.Content)
 			}
 			sawOut6 = true
 		}
