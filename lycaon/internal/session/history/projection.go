@@ -346,12 +346,42 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 		}
 	}
 	combined := append(append(out, within...), tail...)
-	if len(notices) == 1 {
-		combined = append(append(append(out, within...), notices...), tail...)
-	} else if len(notices) > 1 {
-		combined = insertHistoryCoverageNotices(combined, notices, 0)
+	if len(notices) > 0 {
+		var tailOldest int64
+		for _, msg := range tail {
+			if msg.Ord > 0 && (tailOldest == 0 || msg.Ord < tailOldest) {
+				tailOldest = msg.Ord
+			}
+		}
+		effectiveCovered := viewEffectiveCoveredThrough(view, history)
+		recomputed, noticeErr := tailOmissionNotices(ctx, m.recallAvailable, sess, effectiveCovered, tailOldest, combined)
+		if noticeErr == nil {
+			notices = recomputed
+		} else {
+			notices = filterPostViewNotices(notices, effectiveCovered, tailOldest)
+		}
+		if len(notices) > 0 {
+			combined = insertHistoryCoverageNotices(combined, notices, tailOldest)
+		}
 	}
 	return api.FilterPromptHistory(combined)
+}
+
+func filterPostViewNotices(notices []api.Message, covered, tailOldest int64) []api.Message {
+	if tailOldest <= covered+1 {
+		return nil
+	}
+	var kept []api.Message
+	for _, n := range notices {
+		if _, through, ok := parseOmissionSignal(n.HostSignalID); ok {
+			if through > covered {
+				kept = append(kept, n)
+			}
+			continue
+		}
+		kept = append(kept, n)
+	}
+	return kept
 }
 
 // withCurrentRequest restores the active human opener when it predates the tail.

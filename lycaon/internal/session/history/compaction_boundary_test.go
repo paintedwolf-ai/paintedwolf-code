@@ -592,3 +592,80 @@ func TestLegacyPartialParallelViewHealedOnAdoptionAndRecompaction(t *testing.T) 
 	assertPairedExchanges(t, healed.Messages)
 	assertNoDuplicateOrds(t, healed.Messages)
 }
+
+func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	cfg := boundaryTestConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 60000
+	cfg.TargetTokens = 20000
+
+	t.Run("covered_pre_adoption_notices_dropped_for_stable_next_turn_prefix", func(t *testing.T) {
+		svc, sqlStore, sess := newTurnSession(t, cfg)
+		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
+		// Simulate pre-adoption truncated canonical history containing notices for 1..31
+		// (opener ord 2 retained, tail starts at ord 32).
+		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 32, canonical[1:2])
+		testutil.FailErr(t, "render pre-adoption notices", err)
+		if len(preNotices) == 0 {
+			t.Fatal("expected pre-adoption omission notices")
+		}
+		preHistory := append([]api.Message{canonical[1]}, canonical[31:]...)
+		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 32)
+
+		// Publish gen=1 covering 1..180 (summarizing 1..40), so 1..31 are now covered.
+		publishCoverage(t, sqlStore, sess.ID, canonical, 180, 40, cfg.ModelContextWindow)
+		sess.CompactionGeneration = 0
+
+		// Step N: apply gen=1 onto the pre-adoption truncated history.
+		adopted := svc.ApplyView(t.Context(), sess, preHistory)
+		for _, m := range adopted {
+			if messageview.IsHistoryCoverageNotice(m) {
+				t.Fatalf("stale pre-adoption notice leaked after gen=1 adoption: id=%s signal=%s", m.ID, m.HostSignalID)
+			}
+		}
+
+		// Step N+1: reload directly from snapshot (loadViewHistoryFromSnapshot + ApplyView).
+		nextTurn := loadProjected(t, svc, sess)
+		for _, m := range nextTurn {
+			if messageview.IsHistoryCoverageNotice(m) {
+				t.Fatalf("unexpected notice on next turn: id=%s signal=%s", m.ID, m.HostSignalID)
+			}
+		}
+		if len(adopted) != len(nextTurn) {
+			t.Fatalf("adjacent-turn prefix drift: adopted len=%d, nextTurn len=%d", len(adopted), len(nextTurn))
+		}
+		for i := range adopted {
+			if adopted[i].ID != nextTurn[i].ID || adopted[i].Ord != nextTurn[i].Ord {
+				t.Fatalf("prefix mismatch at %d: adopted=(%s,%d) nextTurn=(%s,%d)",
+					i, adopted[i].ID, adopted[i].Ord, nextTurn[i].ID, nextTurn[i].Ord)
+			}
+		}
+	})
+
+	t.Run("genuine_post_view_gap_emits_truthful_notice", func(t *testing.T) {
+		svc, sqlStore, sess := newTurnSession(t, cfg)
+		canonical := seedTurn(t, sqlStore, sess.ID, 90, "body") // ord 1..182
+		// Pre-adoption history had notices for 1..99 (tail starts at ord 100).
+		preNotices, err := tailOmissionNotices(t.Context(), svc.recallAvailable, sess, 0, 100, canonical[1:2])
+		testutil.FailErr(t, "render pre-adoption notices", err)
+		preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
+		preHistory = insertHistoryCoverageNotices(preHistory, preNotices, 100)
+
+		// Publish gen=1 covering only 1..60 (summarizing 1..40), leaving genuine post-view gap 61..99.
+		publishCoverage(t, sqlStore, sess.ID, canonical, 60, 40, cfg.ModelContextWindow)
+		sess.CompactionGeneration = 0
+
+		adopted := svc.ApplyView(t.Context(), sess, preHistory)
+		var signals []string
+		for _, m := range adopted {
+			if messageview.IsHistoryCoverageNotice(m) {
+				signals = append(signals, m.HostSignalID)
+			}
+		}
+		want := []string{formatOmissionSignal(61, 99)}
+		if len(signals) != 1 || signals[0] != want[0] {
+			t.Fatalf("post-view omission signals = %v, want %v", signals, want)
+		}
+	})
+}
