@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -536,4 +537,88 @@ func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
 			t.Fatalf("expected generic recall query property preserved, got %+v", props)
 		}
 	})
+}
+
+func TestImplementRoutingProfileCommandDenialProjectsThroughExecutorMetadata(t *testing.T) {
+	ctx := context.Background()
+	plan, err := prompts.CompileSurfacePlan("implement_routing", 1)
+	testutil.FailErr(t, "CompileSurfacePlan implement_routing", err)
+
+	reg := tools.NewDefaultRegistry()
+	for _, name := range plan.ImmediateNames() {
+		toolName := name
+		testutil.FailErr(t, "register "+toolName, reg.Register(toolName, func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return "ok", nil
+		}))
+	}
+	schemas, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "LoadBundled schemas", err)
+
+	stockProfiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	deniedProfiles := make([]sandbox.ToolProfile, len(stockProfiles))
+	copy(deniedProfiles, stockProfiles)
+	for i := range deniedProfiles {
+		if deniedProfiles[i].ID == prompts.CoordinatorProfileID {
+			deniedProfiles[i].DenyTools = append(slices.Clone(deniedProfiles[i].DenyTools), "command")
+		}
+	}
+
+	projectViaProductionMetadata := func(t *testing.T, profiles []sandbox.ToolProfile, runtimeDeny func(string) bool) (prompts.Reader, []string) {
+		t.Helper()
+		boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+		profilePolicy := toolprofiles.NewProfilePolicyEngine(boundary)
+		if runtimeDeny != nil {
+			profilePolicy.SetRuntimeToolDeny(runtimeDeny)
+		}
+		exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(profilePolicy, nil), reg, prompts.CoordinatorProfileID)
+		exec.Metadata.SetToolSchemas(schemas)
+
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{
+			SurfaceID:        "implement_routing",
+			ProfileID:        prompts.CoordinatorProfileID,
+			ProjectRootCount: 1,
+		})
+		testutil.FailErr(t, "exec.Metadata.List", err)
+		offered := make([]string, 0, len(listed))
+		for _, m := range listed {
+			offered = append(offered, m.Name)
+		}
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  profiles,
+			RootCount: 1,
+			HasGit:    true,
+		}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			SurfaceID: "implement_routing",
+			Plan:      plan,
+			Offered:   offered,
+		})
+		testutil.FailErr(t, "prompts.NewReader", err)
+		return reader, offered
+	}
+
+	allowedReader, allowedOffered := projectViaProductionMetadata(t, stockProfiles, nil)
+	if !slices.Contains(allowedOffered, "command") ||
+		allowedReader.Facts()["has_file_tools"] != true ||
+		allowedReader.Facts()["profile_has_command"] != true {
+		t.Fatalf("allowed stock coordinator: offered_command=%t has_file_tools=%v profile_has_command=%v, want true/true/true",
+			slices.Contains(allowedOffered, "command"), allowedReader.Facts()["has_file_tools"], allowedReader.Facts()["profile_has_command"])
+	}
+
+	profileDeniedReader, profileDeniedOffered := projectViaProductionMetadata(t, deniedProfiles, nil)
+	if slices.Contains(profileDeniedOffered, "command") ||
+		profileDeniedReader.Facts()["has_file_tools"] != false ||
+		profileDeniedReader.Facts()["profile_has_command"] != false {
+		t.Fatalf("profile-denied command: offered_command=%t has_file_tools=%v profile_has_command=%v, want false/false/false",
+			slices.Contains(profileDeniedOffered, "command"), profileDeniedReader.Facts()["has_file_tools"], profileDeniedReader.Facts()["profile_has_command"])
+	}
+
+	runtimeDeniedReader, runtimeDeniedOffered := projectViaProductionMetadata(t, stockProfiles, func(tool string) bool { return tool == "command" })
+	if slices.Contains(runtimeDeniedOffered, "command") ||
+		runtimeDeniedReader.Facts()["has_file_tools"] != false ||
+		runtimeDeniedReader.Facts()["profile_has_command"] != false {
+		t.Fatalf("runtime-denied command: offered_command=%t has_file_tools=%v profile_has_command=%v, want false/false/false",
+			slices.Contains(runtimeDeniedOffered, "command"), runtimeDeniedReader.Facts()["has_file_tools"], runtimeDeniedReader.Facts()["profile_has_command"])
+	}
 }
