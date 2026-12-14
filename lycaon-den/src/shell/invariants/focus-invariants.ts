@@ -2,7 +2,7 @@ import * as ts from "typescript";
 import { expect } from "vitest";
 import { FILE_BUFFER_KINDS } from "../../files/documents/project-files-buffer-kind.ts";
 import { filesPaneKey, parseFilesPaneKey } from "../../files/components/files-pane-key.ts";
-import { FOCUS_REGION_IDS } from "../../shortcuts/focus-region.ts";
+import { FOCUS_REGION_IDS } from "../../../shared/shell-vocabulary.generated.ts";
 import {
   calleeName,
   collectIdentifiers,
