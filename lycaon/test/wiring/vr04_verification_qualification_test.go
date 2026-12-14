@@ -179,11 +179,9 @@ func vr04WriteScript(t *testing.T, dir, name, body string) string {
 	return p
 }
 
-// A1 · Mixed outcomes:
-// Full gate fails (exit 255, identifying failed lanes), 2-file variant passes
-// (6 passes with existing image and checkout-local temp), and a third attempt is
-// refused before spawn. All 3 distinct facts survive progress, final rendering,
-// and full SQLite reload, with the failed full gate remaining the headline.
+// Mixed verification outcomes: a failed full gate (exit 255), a passing 2-file
+// variant, and a pre-spawn refused rerun all survive progress, closeout
+// rendering, and SQLite reload, with the failed full gate remaining the headline.
 func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	stateDir := t.TempDir()
@@ -220,7 +218,7 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 				},
 			},
 			{
-				// Uncited mid-turn note alongside the 2-file variant -> triggers VR03 repair on the same A1 flow!
+				// Uncited mid-turn note alongside the 2-file variant triggers note repair.
 				text: func(modelcall.CompletionRequest) string { return "Full gate failed; running two-file variant." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
@@ -252,9 +250,7 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 			},
 			{
 				// Pre-spawn capability refusal: requesting an unavailable host resource
-				// on a rerun is refused during capability admission (admitProgramCall ->
-				// ReviewProgramCallCapabilities -> RecordToolReject) before any program
-				// or child owner starts (0 executions!).
+				// is refused during capability admission before any program or child starts.
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
 						ID:   nextCallID("refused"),
@@ -373,10 +369,9 @@ func assertA1ThreeFacts(t *testing.T, phase string, vs *wire.CompletionReportVer
 	}
 }
 
-// A2 · Exact recovery:
-// Only the matching fresh full pass on the same verified source satisfies the
-// original objective; subset, changed source, and unknown source identity do
-// not; history retains the earlier failure.
+// Exact recovery: only a matching fresh full pass on the same verified source
+// satisfies the objective; subset, changed source, and unknown source identity
+// do not, and history retains the earlier failure.
 func TestVR04_A2_ExactRecoveryAndHistoryRetention(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
@@ -390,7 +385,6 @@ func TestVR04_A2_ExactRecoveryAndHistoryRetention(t *testing.T) {
 		vr04ProbeSourceStep("a2-probe"),
 		vr04BindObjectiveStep("a2-prog", "Run full gate", "sh gate.sh", "full"),
 		{
-			// 1. Failing full gate
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 				return []wire.ToolCall{{
 					ID:   "a2-fail",
@@ -400,7 +394,7 @@ func TestVR04_A2_ExactRecoveryAndHistoryRetention(t *testing.T) {
 			},
 		},
 		{
-			// 2. Passing subset (must NOT satisfy p2)
+			// Passing subset must not satisfy p2.
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 				return []wire.ToolCall{{
 					ID:   "a2-subset",
@@ -410,7 +404,6 @@ func TestVR04_A2_ExactRecoveryAndHistoryRetention(t *testing.T) {
 			},
 		},
 		{
-			// 3. Exact matching fresh full pass on same source (after enabling pass.flag)
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 				testutil.FailErr(t, "enable pass flag", os.WriteFile(flagFile, []byte("ok"), 0o644))
 				return []wire.ToolCall{{
@@ -471,10 +464,9 @@ func TestVR04_A2_ExactRecoveryAndHistoryRetention(t *testing.T) {
 	}
 }
 
-// A3 · Pipeline nonzero child + retained output / missing log:
-// Failing producer piped to passing filter preserves nonzero child/program
-// verdict; retained diagnostic log can be read without rerunning; missing log
-// is reported honestly without claiming discarded output is retrievable.
+// Pipeline nonzero child and retained output: a failing producer piped to a
+// passing filter preserves the nonzero child/program verdict; retained
+// diagnostic logs can be read without rerunning; missing logs fail explicitly.
 func TestVR04_A3_PipelineNonzeroChildAndRetainedOutput(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
@@ -615,11 +607,9 @@ func extractWatchHandle(req modelcall.CompletionRequest) string {
 	return ""
 }
 
-// A4 · Progress & terminal timing:
-// Checklist edit/relabel cannot satisfy objective; real watched handle read via
-// command_output and delivered twice through processcontrol.HandleCommandCompletion
-// is counted once; inline code `[verify: project]` stays literal; host summary
-// survives reload.
+// Progress and terminal timing: checklist edits cannot satisfy an objective;
+// duplicate completion wakes on a watched handle are counted once; inline code
+// `[verify: project]` stays literal; host summary survives reload.
 func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	stateDir := t.TempDir()
@@ -783,9 +773,9 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 	})
 }
 
-// A5 · User journey:
-// Health 200, redirect 302, callback 400; alternate local account succeeds;
-// intended OAuth account stays failed/outstanding until confirmed.
+// User journey verification: health 200, redirect 302, callback 400; an
+// alternate local account succeeds, while the intended OAuth objective stays
+// failed until confirmed.
 func TestVR04_A5_UserJourneyStagesAndConfirmation(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	var confirmed atomic.Bool
@@ -896,10 +886,8 @@ echo "local=$code"
 	testutil.FailErr(t, "prompt 2", err)
 }
 
-// A6 · Causal confidence:
-// Masked secret readback + negative control failing for two different inputs;
-// scripted agent reports possible causes and discriminating observation without
-// requesting to reveal the secret value, and host uses zero prose matching.
+// Causal confidence: masked secret readback and a negative control failing for
+// two inputs are delivered structurally to the coordinator without prose matching.
 func TestVR04_A6_CausalConfidenceMaskedSecretAndNegativeControl(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
@@ -965,10 +953,9 @@ func TestVR04_A6_CausalConfidenceMaskedSecretAndNegativeControl(t *testing.T) {
 	}
 }
 
-// A10 · Transfer across tasks:
-// Document export 1-page pass after full export failure; queued import accepted
-// submission + partial readback. Both stay scoped; completion requires the full
-// artifact/import result. Zero Docker/OAuth/command-name branches.
+// Scoped verification transfer: a 1-page document export pass and a queued
+// import partial readback stay scoped and do not satisfy the failed full-export
+// objective.
 func TestVR04_A10_TransferAcrossTasksDocumentExportAndQueuedImport(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
@@ -1038,12 +1025,10 @@ func TestVR04_A10_TransferAcrossTasksDocumentExportAndQueuedImport(t *testing.T)
 	}
 }
 
-// A12 · Owner & wake:
-// Owned job produces no output while running, receives a real refusal wake via
-// processcontrol.HandleCommandRefusal while still running, then exits 9;
-// external launcher exits 0 after submitting a render whose terminal status
-// record later fails. Both failures remain reportable with real handles,
-// offered wait condition, wake reason, and process state transition.
+// Owned background job and external launcher: an owned silent job receives a
+// refusal wake while running and later exits 9; an external launcher exits 0
+// after writing a failed terminal status record. Both failures remain reportable
+// with real handles, wait conditions, wake reasons, and process state transitions.
 func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()

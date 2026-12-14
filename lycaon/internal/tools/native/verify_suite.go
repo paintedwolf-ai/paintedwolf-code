@@ -86,21 +86,13 @@ func (t *VerifyTool) publishCheckerVerification(ctx context.Context, tc tools.To
 	if o.Predicate.Kind == "suite" {
 		obs.Method = "test_suite"
 		single, scopeErr := t.SingleChild(ctx, o.SessionID, outcome.ProgramID)
-		if scopeErr == nil && single == id && !outcome.Truncated && textfile.StringSHA256(source) == o.Predicate.Checker && goJSONChecker(source) {
-			obs.Count, obs.Observed, obs.Skipped = goSuiteObservation(outcome.Stdout, o.Predicate.Selector)
+		if scopeErr == nil && single == id && !outcome.Truncated && textfile.StringSHA256(source) == o.Predicate.Checker && objective.GoJSONChecker(source) {
+			obs.Count, obs.Observed, obs.Skipped = objective.GoSuiteObservation(outcome.Stdout, o.Predicate.Selector)
 		}
 	}
 	actual := o.Artifact
 	actual.Version, actual.Identity = sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
 	return t.publishVerification(ctx, actual, obs)
-}
-
-func goSuiteObservation(output, selector string) (int, string, bool) {
-	return objective.GoSuiteObservation(output, selector)
-}
-
-func goJSONChecker(source string) bool {
-	return objective.GoJSONChecker(source)
 }
 
 func verificationHasReceipt(v *progress.VerificationRecord, receiptID string) bool {

@@ -250,7 +250,7 @@ func TestBuildVerificationSummaryA2StaleUnknownAndAssertionDistinctions(t *testi
 		IntentBoundary:    base,
 		CurrentTurnID:     "turn-1",
 	})
-	// Pass 1 MUST pick call-curr-fail (current turn, matching rev-2), NOT call-stale or call-prior!
+	// Pass 1 selects the current-turn matching rev-2 failure over stale or prior-intent runs.
 	if summary.Attempts[0].CheckRef != "call-curr-fail" {
 		t.Fatalf("Pass 1 picked wrong receipt: %+v", summary.Attempts[0])
 	}
@@ -406,11 +406,8 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 		Decision: progress.VerificationDecision{ReceiptID: "child-exec-1", Status: "failed"},
 	}}
 
-	// Same real command represented in ALL THREE stores:
-	// 1. progress.History (ReceiptID = "child-exec-1")
-	// 2. verification_settlements (ProgramID = "prog-1", ToolCallID = "call-1", ChildReceiptID = "child-exec-1")
-	// 3. evidence.Record (check_id = "call-1", program_id = "prog-1")
-	// Plus a later blocked retry AND a still-running bound program!
+	// Same command represented across all three stores (progress.History, verification_settlements, evidence.Record),
+	// plus a blocked retry and a still-running bound program.
 	settlements := []invocation.VerificationSettlement{
 		{
 			ProgramID: "prog-1", TerminalOccurrenceID: "program_settled:prog-1",
@@ -463,7 +460,7 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 	if summary.RequestedCheck == nil || summary.RequestedCheck.ObjectiveID != "p2" {
 		t.Fatalf("current-intent p2 should be headline over prior-intent p1: %+v", summary.RequestedCheck)
 	}
-	// Exactly 3 unique attempts: call-1 (deduped across all 3 stores!), call-blocked-2, call-running-3.
+	// Expect 3 unique attempts: call-1 deduplicated across all three stores, call-blocked-2, and call-running-3.
 	if len(summary.Attempts) != 3 || summary.OmittedCount != 0 {
 		t.Fatalf("expected 3 unique attempts (no double-counting across stores), got %d (omitted=%d): %+v", len(summary.Attempts), summary.OmittedCount, summary.Attempts)
 	}

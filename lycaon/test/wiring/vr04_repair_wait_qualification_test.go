@@ -62,10 +62,10 @@ func countToolResultsByName(msgs []wire.Message, tool string) int {
 	return n
 }
 
-// A7 · Correction without replay (succeeds, fails, refused before launch) + ack loss replay:
-// Verifies 1 original call receipt, 1 execution if admitted (0 if refused before launch),
-// 1 published note, 0 extra commands or approvals due to repair, no duplicate provider
-// call/result pairs, and ordinary work + closeout follow cleanly.
+// Mid-turn note correction without replay across succeeded, failed, and
+// pre-launch refused calls, plus idempotent replay after ack loss: verifies
+// 1 call receipt, 1 execution when admitted (0 when refused), 1 published note,
+// 0 extra commands or approvals, and no duplicate provider call/result pairs.
 func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	for _, tc := range []struct {
@@ -110,20 +110,17 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 
 			script := &vr04ScriptLLM{steps: []vr04Step{
 				{
-					// Step 1: Establish citable evidence.
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 						return []wire.ToolCall{{ID: "a7-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 					},
 				},
 				{
-					// Step 2: Tool-bearing turn with uncited mid-turn note -> withheld with token.
 					text: func(modelcall.CompletionRequest) string { return "Running the step now." },
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 						return []wire.ToolCall{{ID: "a7-op", Name: "command", Args: tc.toolArgs()}}
 					},
 				},
 				{
-					// Step 3: Citation-only repair using the emitted token.
 					text: func(req modelcall.CompletionRequest) string {
 						repairToken = extractRepairToken(req)
 						if repairToken == "" {
@@ -133,13 +130,12 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 					},
 				},
 				{
-					// Step 4: Replay the exact same repair after simulated ack loss (idempotent).
+					// Replay the same repair to verify idempotency after ack loss.
 					text: func(modelcall.CompletionRequest) string {
 						return "[repair-note: " + repairToken + "]\n" + repairedBody
 					},
 				},
 				{
-					// Step 5: Ordinary work and closeout follow cleanly.
 					text: func(modelcall.CompletionRequest) string {
 						return "Completed ordinary closeout [notes.txt:2]."
 					},
@@ -199,11 +195,9 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 	}
 }
 
-// A8 · Recovery & legacy:
-// TRUE SQLite close + reopen + coordinator reconstruction for BOTH pending and
-// accepted retries (including after evidence eviction), legacy rows without
-// objective bindings, stale correction, and different intent getting no
-// inherited repair.
+// Recovery across SQLite close/reopen and coordinator reconstruction for both
+// pending and accepted repairs (including after evidence eviction), legacy rows
+// without objective bindings, and isolation across user intents.
 func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
@@ -257,8 +251,8 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			t.Logf("A8 boot1 persisted pending token=%s carrier=%s", pending.Token, pending.CarrierID)
 		})
 
-		// Boot 2: Reopen SQLite, reconstruct coordinator, and ACTUALLY deliver the
-		// PENDING same-intent [repair-note: <token>] correction via LoopWake!
+		// Boot 2: reopen SQLite, reconstruct coordinator, and deliver the pending
+		// same-intent repair via LoopWake.
 		t.Run("boot2_reopen_and_publish_pending_retry_same_intent", func(t *testing.T) {
 			script := &vr04ScriptLLM{steps: []vr04Step{
 				{
@@ -314,15 +308,15 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			t.Logf("A8 boot2 pending retry via resumed coordinator: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d", dbApprovals, dbLeases)
 		})
 
-		// Evict ALL live evidence records directly from closed SQLite before Boot 3!
+		// Evict all live evidence records directly from closed SQLite before Boot 3.
 		t.Run("evict_evidence_records_before_boot3", func(t *testing.T) {
 			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
 			_, err := rawDB.ExecContext(t.Context(), `DELETE FROM evidence_records WHERE session_id = ?`, sessionID)
 			testutil.FailErr(t, "evict evidence_records", err)
 		})
 
-		// Boot 3: Reopen SQLite AFTER evidence eviction, reconstruct coordinator, and
-		// ACTUALLY replay the ACCEPTED same-intent [repair-note: <token>] via LoopWake!
+		// Boot 3: reopen SQLite after evidence eviction, reconstruct coordinator, and
+		// replay the accepted same-intent repair via LoopWake.
 		t.Run("boot3_reopen_after_eviction_and_replay_accepted_retry_same_intent", func(t *testing.T) {
 			script := &vr04ScriptLLM{steps: []vr04Step{
 				{
@@ -471,10 +465,9 @@ func (m *vr04InterruptAfterTokenLLM) Stream(ctx context.Context, req modelcall.C
 	return ch, nil
 }
 
-// A9 · Optional correction:
-// Continue with legitimate new work (retires pending); mixed payload performs
-// neither action; invalid citation stays unpublished; intentional new
-// invocation remains possible.
+// Optional correction: continuing with new work retires a pending target; a
+// mixed payload performs neither action; invalid citations stay unpublished;
+// subsequent intentional tool calls remain allowed.
 func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
@@ -577,10 +570,9 @@ func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
 	})
 }
 
-// A11 · Side effects & waits:
-// File mutation occurs once across repair; wait whose narration fails visibility
-// before admission (WAIT_HIDDEN_TEXT) creates 0 leases; accepted wait creates 1
-// lease with selected conditions; repair after parking creates 0 second leases.
+// Side effects and wait leases: file mutation occurs once across note repair;
+// a wait rejected before admission (WAIT_HIDDEN_TEXT) creates 0 leases; an
+// accepted wait creates 1 lease with the selected conditions.
 func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
@@ -668,7 +660,7 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 				},
 			},
 			{
-				// Step 3: Submit valid wait whose narration fails visibility (WAIT_HIDDEN_TEXT) BEFORE admission -> 0 leases!
+				// Wait with uncited narration is refused before admission (WAIT_HIDDEN_TEXT) and creates 0 leases.
 				text: func(modelcall.CompletionRequest) string { return "Uncited wait narration." },
 				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
 					extractWaitTarget(req)
@@ -683,7 +675,7 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 				},
 			},
 			{
-				// Step 4: Observe 0 leases after pre-admission refusal, then submit cited admitted wait.
+				// Record lease count after pre-admission refusal, then submit a cited wait.
 				text: func(modelcall.CompletionRequest) string {
 					_, _, leasesAfterRefusal = vr04HostCounts(t, h, sess.ID)
 					return "Waiting on " + bgHandle + " after reading [notes.txt:1]."
@@ -767,8 +759,8 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 	})
 }
 
-// Combined mixed-outcome (VR01+VR02) + mid-turn note repair (VR03) in one
-// integrated flow, surviving SQLite close + reopen.
+// Combined mixed-outcome verification and mid-turn note repair in one
+// integrated flow, surviving SQLite close and reopen.
 func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	stateDir := t.TempDir()
@@ -793,7 +785,7 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 				},
 			},
 			{
-				// Uncited note alongside subset verification run -> withheld with repair token!
+				// Uncited note alongside subset verification run is withheld with a repair token.
 				text: func(modelcall.CompletionRequest) string { return "Full gate failed; trying 2-file subset." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
@@ -804,8 +796,8 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 				},
 			},
 			{
-				// Citation-only repair publishes the mid-turn note WITHOUT replaying subset_gate.sh!
-				// Must cite a pre-dispatch handle named in MID_TURN_NOTE_UNGROUNDED feedback.
+				// Citation-only repair publishes the mid-turn note without replaying subset_gate.sh;
+				// it cites a pre-dispatch handle named in MID_TURN_NOTE_UNGROUNDED feedback.
 				text: func(req modelcall.CompletionRequest) string {
 					tok := extractRepairToken(req)
 					var preHandle string
@@ -870,8 +862,8 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 }
 
 // Bounded evidence window usability (64 handles / 32 presentables):
-// Seeds > 64 evidence handles in a session, triggers MID_TURN_NOTE_UNGROUNDED,
-// and verifies the feedback examples remain usable and ground the repair!
+// seeds >64 evidence handles, triggers MID_TURN_NOTE_UNGROUNDED, and verifies
+// the feedback examples remain usable to ground the repair.
 func TestVR04_BoundedEvidenceWindowFeedbackUsability(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()

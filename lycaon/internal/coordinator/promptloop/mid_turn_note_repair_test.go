@@ -198,7 +198,8 @@ func countAgentNotes(t *testing.T, repos *store.Repositories, sessionID string) 
 	return out
 }
 
-// A7 + A11 + coordinator duplicate-delivery & isolation requirements.
+// Verifies citation-only repair publication, idempotent duplicate delivery,
+// competing-correction rejection, and intent/session isolation.
 func TestMidTurnNoteRepairPublishDuplicateAndIsolation(t *testing.T) {
 	ctx := context.Background()
 	h := newMidTurnRepairHarness(t)
@@ -330,7 +331,7 @@ func TestMidTurnNoteRepairRejectsPostDispatchResult(t *testing.T) {
 	}
 	tok := h.lastToken(t)
 
-	// Attempt to cite task#2, which was produced by carrier's own tool call!
+	// Attempt to cite task#2, which was produced by the carrier's own tool call.
 	badRepair := api.Message{
 		ID:      "repair-post-dispatch",
 		Role:    api.MessageRoleAssistant,
@@ -361,7 +362,7 @@ func TestMidTurnNoteRepairRejectsPostDispatchResult(t *testing.T) {
 	}
 }
 
-// A11: Pre-admission wait refusal creates zero leases and no repair target.
+// Pre-admission wait refusal creates zero leases and no repair target.
 func TestMidTurnNoteRepairSkippedOnPreAdmissionWaitRefusal(t *testing.T) {
 	ctx := context.Background()
 	h := newMidTurnRepairHarness(t)
@@ -394,8 +395,8 @@ func TestMidTurnNoteRepairSkippedOnPreAdmissionWaitRefusal(t *testing.T) {
 	}
 }
 
-// A9: Mixed response executes neither tool nor note; ordinary continuation retires pending target;
-// literal Markdown [repair-note: ...] is ignored as a control.
+// Mixed response executes neither tool nor note; ordinary continuation retires
+// the pending target; literal fenced [repair-note: ...] is ignored as a control.
 func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 	ctx := context.Background()
 
@@ -505,8 +506,8 @@ func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 	})
 }
 
-// A8: Restart restores only eligible target; unavailable evidence cannot ground correction;
-// stale token never closes user turn.
+// Restart restores only an eligible target; unavailable evidence cannot ground
+// a correction; a stale token never closes the user turn.
 func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 	ctx := context.Background()
 
@@ -536,7 +537,7 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 			t.Fatalf("expected pending target preserved on eligible restart, got pending=%+v flag=%v", pending, stEligible.midTurnRepairPending)
 		}
 
-		// Intervening continuation after carrier -> retired on restart!
+		// Intervening continuation after carrier retires the target on restart.
 		histContinued := append(append([]api.Message(nil), histEligible...),
 			api.Message{ID: "later-assistant", Role: api.MessageRoleAssistant, Content: "Continuing work."},
 		)
@@ -680,9 +681,9 @@ func (f *spyRepairRepo) PublishMidTurnNoteRepairTx(ctx context.Context, sessionI
 	return f.MidTurnNoteRepairRepository.PublishMidTurnNoteRepairTx(ctx, sessionID, token, intentID, note, contentSHA256, acceptedBodySHA256)
 }
 
-// Coordinator review findings:
-// 1. Stale mixed response referencing replaced token A blocks tools without exhausting newer target B.
-// 2. Cancellation and storage errors cannot resurrect a retired or exhausted target.
+// Verifies that a stale mixed response referencing a replaced token blocks tools
+// without exhausting the newer target, and that cancellation or storage errors
+// cannot resurrect a retired or exhausted target.
 func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) {
 	ctx := context.Background()
 
@@ -729,7 +730,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 			t.Fatalf("stale mixed A must block tools: continue=%v mutations=%d", res.continueLoop, h.mutations)
 		}
 
-		// Target B MUST still be pending!
+		// Target B must remain pending.
 		pending, err := h.repos.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(ctx, h.sess.ID)
 		testutil.FailErr(t, "get pending B", err)
 		if pending == nil || pending.Token != targetB.Token {
@@ -915,11 +916,11 @@ func TestMidTurnNoteRepairEvictedEvidenceReplayVsUnpublished(t *testing.T) {
 	_, err = h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 1, 10, publishingSurface, "Update app.go", st, first, &modelcall.Completion{})
 	testutil.FailErr(t, "initial publish", err)
 
-	// Evict all live evidence!
+	// Evict all live evidence.
 	h.ledger.records = nil
 	h.ledger.err = errors.New("evidence evicted")
 
-	// Duplicate accepted delivery on published token MUST still succeed via durable digest!
+	// Duplicate accepted delivery on a published token succeeds via the durable digest.
 	dup := api.Message{ID: "pub-dup", Role: api.MessageRoleAssistant, Content: "[repair-note: " + pubTarget.Token + "]\n" + body}
 	res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 2, 10, publishingSurface, "Update app.go", st, dup, &modelcall.Completion{})
 	testutil.FailErr(t, "duplicate after eviction", err)
@@ -935,7 +936,7 @@ func TestMidTurnNoteRepairEvictedEvidenceReplayVsUnpublished(t *testing.T) {
 		t.Fatalf("competing body must be stale, got %+v", h.notices[len(h.notices)-1])
 	}
 
-	// Unpublished pending token with evicted evidence MUST FAIL!
+	// Unpublished pending token with evicted evidence must fail.
 	unpub, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 		SessionID:            h.sess.ID,
 		CarrierID:            "carrier-evict-unpub",
@@ -970,7 +971,7 @@ func TestMidTurnNoteRepairFailClosedRetirementAndOrdinaryTurnNoSQL(t *testing.T)
 		t.Fatalf("expected handled=false and 0 retire SQL calls on ordinary turn, got handled=%v retireCalls=%d", handled, spy.retireCalls)
 	}
 
-	// When a pending target exists and retirement fails, fail closed!
+	// Fail closed when a pending target exists and retirement fails.
 	st.midTurnRepairPending = true
 	spy.retireErr = errors.New("retire write failed")
 	_, _, err = h.loop.handleMidTurnNoteRepair(ctx, h.sess, h.sess.ID, publishingSurface, st, ordinary, &modelcall.Completion{})
@@ -978,7 +979,7 @@ func TestMidTurnNoteRepairFailClosedRetirementAndOrdinaryTurnNoSQL(t *testing.T)
 		t.Fatalf("expected retirement error surfaced fail-closed, got %v", err)
 	}
 
-	// Canceled context fails closed!
+	// Canceled context fails closed.
 	spy.retireErr = nil
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
@@ -1059,7 +1060,7 @@ func TestMidTurnNoteRepairConcurrentReplacementAndInPlaceMutation(t *testing.T) 
 		testutil.FailErr(t, "create target", err)
 		st.midTurnRepairPending = true
 
-		// Mutate read#1 in place after capture!
+		// Mutate read#1 in place after boundary capture.
 		h.ledger.records[0].Body = []string{"package app // mutated in place after dispatch"}
 
 		attempt := api.Message{

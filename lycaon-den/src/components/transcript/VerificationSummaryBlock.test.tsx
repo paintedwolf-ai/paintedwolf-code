@@ -25,7 +25,7 @@ function registerTestViewport(sessionId: string) {
 }
 
 describe("VerificationSummaryBlock", () => {
-  it("renders mixed outcomes (A1): failed requested check first, blocked rerun separately without verdict, then scoped pass", async () => {
+  it("renders mixed outcomes: failed requested check first, blocked rerun separately without verdict, then scoped pass", async () => {
     const summary: CompletionReportVerificationSummary = {
       requested_check: {
         objective_id: "obj-ci",
