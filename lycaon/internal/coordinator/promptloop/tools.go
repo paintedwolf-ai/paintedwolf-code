@@ -76,6 +76,7 @@ type toolResultProjection struct {
 	facts   guidance.ToolResultFacts
 	// limit records how session output limits cut what the model receives.
 	limit agentpresence.OutputLimit
+	spill *spillHintBinding
 }
 
 func (p toolResultProjection) withCode(code string) toolResultProjection {

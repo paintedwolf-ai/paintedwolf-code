@@ -108,6 +108,7 @@ type toolCallOutcome struct {
 	toolMsg            api.Message
 	taskCommitted      bool
 	handleEligible     bool
+	spill              *spillHintBinding
 	deliveries         []tools.SourceDeliveryTag
 	taskMessageID      string
 	committed          bool
@@ -346,6 +347,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 					toolArgs:       run[0].Args,
 					toolMsg:        out.toolMsg,
 					handleEligible: out.handleEligible,
+					spill:          out.spill,
 					deliveries:     out.deliveries,
 				}, &lastToolTS, st,
 			)
@@ -489,6 +491,7 @@ func (l *toolBatch) runConcurrentToolBatch(
 				toolMsg:           out.toolMsg,
 				taskCommitted:     out.taskCommitted,
 				handleEligible:    out.handleEligible,
+				spill:             out.spill,
 				deliveries:        out.deliveries,
 				taskMessageID:     out.toolMsg.ID,
 				endTurn:           out.endTurn,
@@ -570,6 +573,7 @@ type singleToolOutcome struct {
 	completion     *api.ToolCompletion
 	taskCommitted  bool
 	handleEligible bool
+	spill          *spillHintBinding
 	// deliveries states what each source read covered, for the row's tags.
 	deliveries    []tools.SourceDeliveryTag
 	breakToolLoop bool
@@ -612,7 +616,11 @@ func (l *toolBatch) executeOneToolCall(
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
 	}
-	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded())
+	projected := l.fitToolOutputWithMeta(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded(), toolOutputFitMeta{
+		toolCallID:       tc.ID,
+		occurrenceKey:    toolCtx.Invocation.ID,
+		sessionOutputDir: toolCtx.Host.SessionOutputDir,
+	})
 	if projected.reject != nil {
 		run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, projected.reject.Code, projected.reject.Data)
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
@@ -665,6 +673,7 @@ func (l *toolBatch) executeOneToolCall(
 		completion:        run.captures.completion,
 		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
 		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
+		spill:             projected.spill,
 		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
 	}

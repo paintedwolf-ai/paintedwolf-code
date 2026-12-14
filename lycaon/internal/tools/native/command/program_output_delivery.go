@@ -81,7 +81,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err := r.Provenance.CommitProgramPublication(ctx, target.SessionID, programID); err != nil {
 		return ProgramOutcome{}, err
 	}
-	if err := r.materializeProgramOutputs(ctx, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
+	if err := r.outputRecovery.materialize(ctx, r, outputs, target.SessionID, programID, run.tc.Host.SessionOutputDir); err != nil {
 		return ProgramOutcome{}, err
 	}
 	projection, err := r.Recorder.ProjectProgram(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID, 4)
