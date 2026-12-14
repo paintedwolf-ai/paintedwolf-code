@@ -445,17 +445,12 @@ ON CONFLICT(key) DO UPDATE SET value = excluded.value`, cleanShutdownMetaKey, va
 	return err
 }
 
-// StoreSidecarSuffixes returns the SQLite sidecar suffixes for a database path.
-func StoreSidecarSuffixes() []string {
-	return enginepaths.SQLiteSidecarSuffixes()
-}
-
 // RemoveStoreSidecars deletes journal companions before file replacement.
 func RemoveStoreSidecars(dbPath string) error {
 	if strings.TrimSpace(dbPath) == "" {
 		return nil
 	}
-	for _, suffix := range StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if err := os.Remove(dbPath + suffix); err != nil && !os.IsNotExist(err) { // #nosec G703
 			return fmt.Errorf("remove sidecar %s: %w", dbPath+suffix, err)
 		}

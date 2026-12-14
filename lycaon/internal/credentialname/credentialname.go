@@ -56,15 +56,6 @@ func Contexts() []Context {
 	return []Context{Field, URL}
 }
 
-// Entries returns the declared entries in catalog order.
-func (c Catalog) Entries() []Entry {
-	out := slices.Clone(c.entries)
-	for i := range out {
-		out[i].In = slices.Clone(out[i].In)
-	}
-	return out
-}
-
 // Names returns the names that apply in ctx, in catalog order.
 func (c Catalog) Names(ctx Context) []string {
 	var out []string

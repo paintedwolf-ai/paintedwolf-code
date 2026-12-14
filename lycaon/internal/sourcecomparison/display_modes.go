@@ -22,12 +22,6 @@ var displayModes = map[api.SourceComparisonDisplayMode]displayModeSpec{
 	api.SourceComparisonDisplayModeAfter:   {Side: api.SourceComparisonLineSideAfter},
 }
 
-// ValidDisplayMode reports whether mode has a declared layout.
-func ValidDisplayMode(mode api.SourceComparisonDisplayMode) bool {
-	_, ok := displayModes[mode]
-	return ok
-}
-
 // hidden reports whether the layout leaves row out.
 func (spec displayModeSpec) hidden(row planRow) bool {
 	switch spec.Side {

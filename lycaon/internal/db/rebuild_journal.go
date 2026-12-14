@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
@@ -155,7 +156,7 @@ func finishRebuildPublication(path string, record rebuildJournal, afterMove func
 }
 
 func requireSealedRebuild(path string) error {
-	for _, suffix := range StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) { // #nosec G703
 			if err != nil {
 				return err
