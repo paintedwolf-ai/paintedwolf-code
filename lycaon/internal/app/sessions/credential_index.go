@@ -170,7 +170,7 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 }
 
 func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialRoot {
-	return &credentialRoot{
+	r := &credentialRoot{
 		projectID:      row.ProjectID,
 		id:             row.ID,
 		path:           row.Path,
@@ -180,6 +180,17 @@ func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialR
 		committedKnown: map[string]struct{}{},
 		settled:        make(chan struct{}),
 	}
+	if !hasValidRootFSIdentity(fsIdentity) {
+		r.fsIdentity = nil
+		r.err = errCredentialRootIdentityChanged
+		r.failure.kind = credentialFailureTransient
+		r.failure.transientExhausted = true
+	}
+	return r
+}
+
+func hasValidRootFSIdentity(info fs.FileInfo) bool {
+	return info != nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
 }
 
 func credentialRootKey(projectID, rootID string) string { return projectID + "\x00" + rootID }
@@ -376,7 +387,7 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	for _, root := range checkRoots {
 		sampled[root.key()] = root
 		covs[root] = i.sampleCoverage(root.path)
-		if info, statErr := os.Lstat(root.path); statErr == nil && info.IsDir() {
+		if info, statErr := os.Lstat(root.path); statErr == nil && hasValidRootFSIdentity(info) {
 			infos[root] = info
 		}
 		if i.onSampleCurrent != nil {
@@ -488,7 +499,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 	for _, row := range admitted {
 		key := credentialRootKey(row.ProjectID, row.ID)
 		covs[key] = i.sampleCoverage(row.Path)
-		if info, err := os.Lstat(row.Path); err == nil && info.IsDir() {
+		if info, err := os.Lstat(row.Path); err == nil && hasValidRootFSIdentity(info) {
 			infos[key] = info
 		}
 	}
@@ -680,7 +691,7 @@ func (i *credentialIndex) settledFailureLocked(root *credentialRoot, cov repocha
 // Blocked (denied/oversized), unrecovered coverage, and exhausted transient
 // episodes are never reset by normal callers. Requires i.mu.
 func (i *credentialIndex) kickLocked(ctx context.Context, root *credentialRoot, cov repochange.CredentialWatchCoverage) {
-	if root.running || root.withdrawn || i.currentLocked(root, cov) {
+	if root.running || root.withdrawn || !hasValidRootFSIdentity(root.fsIdentity) || i.currentLocked(root, cov) {
 		return
 	}
 	switch root.failure.kind {
