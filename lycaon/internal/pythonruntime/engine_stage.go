@@ -105,17 +105,7 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.
-	baseDir := ""
-	baseURL := strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
-	if baseURL == "" {
-		if isHTTPSURL(req.DescriptorSource) {
-			if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
-				baseURL = req.DescriptorSource[:idx]
-			}
-		} else if abs, absErr := filepath.Abs(req.DescriptorSource); absErr == nil {
-			baseDir = filepath.Dir(abs)
-		}
-	}
+	baseURL, baseDir := resolveArtifactBaseLocation(req)
 
 	keys := make([]string, 0, len(desc.Artifacts))
 	for k := range desc.Artifacts {
@@ -226,6 +216,23 @@ func resolveReleaseLicense(descLicense ReleaseLicense, rawSupplied string) (stri
 		return "", errors.New("selector license conflicts with release descriptor")
 	}
 	return license, nil
+}
+
+func resolveArtifactBaseLocation(req SelectEngineReleaseRequest) (baseURL, baseDir string) {
+	baseURL = strings.TrimRight(strings.TrimSpace(req.ArtifactBaseURL), "/")
+	if baseURL != "" {
+		return baseURL, ""
+	}
+	if isHTTPSURL(req.DescriptorSource) {
+		if idx := strings.LastIndex(req.DescriptorSource, "/"); idx > len("https://") {
+			return req.DescriptorSource[:idx], ""
+		}
+		return "", ""
+	}
+	if abs, err := filepath.Abs(req.DescriptorSource); err == nil {
+		return "", filepath.Dir(abs)
+	}
+	return "", ""
 }
 
 func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) error {
