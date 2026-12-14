@@ -185,3 +185,78 @@ func TestWorkerJobLedgerBindsNativeSourceToItsActualCommandResponse(t *testing.T
 		})
 	}
 }
+
+func TestWorkerJobLedgerRecallJobOutputResponseLinkageAndControls(t *testing.T) {
+	source := fixedEvidenceLedger{ledger: evidence.AssembleLedger([]evidence.Record{
+		{Handle: "read#1", Kind: "read", SourceTool: "command", SourceDelivery: &evidence.SourceDelivery{ResponseID: "embedded-only"}},
+		{Handle: "read#2", Kind: "read", SourceTool: "command", SourceDelivery: &evidence.SourceDelivery{ResponseID: "recall-resp"}},
+		{Handle: "read#3", Kind: "read", SourceTool: "command", SourceDelivery: &evidence.SourceDelivery{ResponseID: "legacy-resp"}},
+	})}
+
+	// 1. Genuine invoked recall(job.output) with CommandProgram links its response
+	// and never admits user-controlled embedded handles from content.
+	recallJobMsg := api.Message{
+		Role:    api.MessageRoleTool,
+		Content: `{"anchors":[{"handle":"read#1"}]}`,
+		ToolResult: &api.ToolResult{
+			Tool:           "recall",
+			ToolCallID:     "call-recall-job",
+			Content:        `{"anchors":[{"handle":"read#1"}]}`,
+			CommandProgram: &api.CommandProgramReceipt{ID: "prog-1", ParentReceiptID: "recall-resp", State: "completed"},
+			Invocation: &api.InvocationReceipt{
+				ID:         "recall-resp",
+				Tool:       "recall",
+				ToolCallID: "call-recall-job",
+				Invoked:    true,
+			},
+		},
+	}
+	ledger, err := LedgerForMessages(source, []api.Message{recallJobMsg}).LoadLedger(t.Context(), "child")
+	testutil.FailErr(t, "load recall job.output ledger", err)
+	if _, ok := ledger.Handles["read#2"]; !ok {
+		t.Fatal("genuine invoked recall(job.output) lost its command response linkage")
+	}
+	if _, ok := ledger.Handles["read#1"]; ok {
+		t.Fatal("embedded handle inside recall(job.output) content must not be admitted")
+	}
+
+	// 2. Historical command_output replay remains linked.
+	legacyMsg := api.Message{
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			Tool:       "command_output",
+			ToolCallID: "call-legacy",
+			Invocation: &api.InvocationReceipt{
+				ID:         "legacy-resp",
+				Tool:       "command_output",
+				ToolCallID: "call-legacy",
+				Invoked:    true,
+			},
+		},
+	}
+	legacyLedger, err := LedgerForMessages(source, []api.Message{legacyMsg}).LoadLedger(t.Context(), "child")
+	testutil.FailErr(t, "load legacy command_output ledger", err)
+	if _, ok := legacyLedger.Handles["read#3"]; !ok {
+		t.Fatal("historical command_output replay lost its response linkage")
+	}
+
+	// 3. Unrelated recall (no CommandProgram receipt) never links command evidence.
+	unrelatedRecallMsg := api.Message{
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			Tool:       "recall",
+			ToolCallID: "call-unrelated",
+			Invocation: &api.InvocationReceipt{
+				ID:         "recall-resp",
+				Tool:       "recall",
+				ToolCallID: "call-unrelated",
+				Invoked:    true,
+			},
+		},
+	}
+	unrelatedLedger, err := LedgerForMessages(source, []api.Message{unrelatedRecallMsg}).LoadLedger(t.Context(), "child")
+	testutil.FailErr(t, "load unrelated recall ledger", err)
+	if _, ok := unrelatedLedger.Handles["read#2"]; ok {
+		t.Fatal("unrelated recall without CommandProgram must not link command evidence")
+	}
+}
