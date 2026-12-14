@@ -493,3 +493,43 @@ func TestResultQualityFollowsTheReasoningInput(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefingReasoningExcerptAndPurposeManifestForSignedSummary(t *testing.T) {
+	supplied := "Checking the test suite before editing the catalog."
+	withText := ReasoningExcerpt(ReasoningRead{
+		Present:   true,
+		TextChars: int64(len([]rune(supplied))),
+		Tail:      supplied,
+		Details:   1,
+	}, "message:out", false)
+	if withText.State != ReasoningAvailable || withText.Excerpt == nil || withText.Excerpt.Text != supplied {
+		t.Fatalf("signed summary excerpt = %+v, want ReasoningAvailable with supplied text", withText)
+	}
+	ev := liveEvidence()
+	ev.Reasoning = withText.Input()
+	section, err := PurposeSection(t.Context(), ev)
+	testutil.FailErr(t, "build purpose section with summary", err)
+	engine, _, log := newTestEngine(t, &countingGenerator{text: "Runs the test suite."})
+	_, err = engine.Request(t.Context(), request("signed-summary", false, section))
+	testutil.FailErr(t, "request purpose with summary", err)
+	done := receive(t, log.seen)
+	if done.Status != StatusComplete || done.Sections[0].Result == nil || !slices.Contains(done.Sections[0].Result.Quality, QualityReasoningIncluded) {
+		t.Fatalf("purpose result with summary = %+v, want %s", done.Sections[0].Result, QualityReasoningIncluded)
+	}
+
+	withoutText := ReasoningExcerpt(ReasoningRead{Present: true, Details: 1}, "message:out", false)
+	if withoutText.State != ReasoningDetailsOnly || withoutText.Excerpt != nil {
+		t.Fatalf("emptied summary excerpt = %+v, want ReasoningDetailsOnly", withoutText)
+	}
+	evEmpty := liveEvidence()
+	evEmpty.Reasoning = withoutText.Input()
+	sectionEmpty, err := PurposeSection(t.Context(), evEmpty)
+	testutil.FailErr(t, "build purpose section without text", err)
+	engineEmpty, _, logEmpty := newTestEngine(t, &countingGenerator{text: "Runs the test suite."})
+	_, err = engineEmpty.Request(t.Context(), request("details-only", false, sectionEmpty))
+	testutil.FailErr(t, "request purpose without text", err)
+	doneEmpty := receive(t, logEmpty.seen)
+	if doneEmpty.Status != StatusComplete || doneEmpty.Sections[0].Result == nil || !slices.Equal(doneEmpty.Sections[0].Result.Quality, []string{QualityReasoningUnavailable}) {
+		t.Fatalf("purpose result without text = %+v, want [%s]", doneEmpty.Sections[0].Result, QualityReasoningUnavailable)
+	}
+}

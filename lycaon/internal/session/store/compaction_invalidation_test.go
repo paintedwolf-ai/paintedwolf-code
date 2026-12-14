@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -53,15 +54,15 @@ func TestContinuationCopiesSlices(t *testing.T) {
 	sessionStore := newSQLTestStore(t)
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Summary: messageview.ContinuationSummary{Facts: []string{"accepted"}}, Sources: []messageview.ContinuationSource{{Handles: []string{"read#1"}}}}
+	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "accepted", StartOrd: 1, EndOrd: 1}}}, Sources: []messageview.ContinuationSource{{Handles: []string{"read#1"}}}}
 	testutil.FailErr(t, "publish continuation", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, CompactionView{Generation: 1, Continuation: record}))
-	record.Summary.Facts[0] = "changed"
+	record.Summary.Facts[0].Text = "changed"
 	view, _, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "read continuation", err)
 	view.Continuation.Sources[0].Handles[0] = "changed"
 	view, _, err = sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
 	testutil.FailErr(t, "reread continuation", err)
-	if view.Continuation.Summary.Facts[0] != "accepted" || view.Continuation.Sources[0].Handles[0] != "read#1" {
+	if view.Continuation.Summary.Facts[0].Text != "accepted" || view.Continuation.Sources[0].Handles[0] != "read#1" {
 		t.Fatal("consumer mutated the stored continuation")
 	}
 }
@@ -148,5 +149,30 @@ func TestOlderContinuationRebuildsFromCanonicalRows(t *testing.T) {
 	testutil.FailErr(t, "publish rebuilt view", st.Compaction.PutCompactionView(t.Context(), sess.ID, view))
 	if _, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID); err != nil || !ok {
 		t.Fatalf("rebuilt view was not readable: exists %t, error %v", ok, err)
+	}
+}
+
+func TestLegacyStringArrayContinuationFormatRejectedWithoutDecodeError(t *testing.T) {
+	database := testdbfixture.Open(t, "legacy-string-continuation.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	st := NewSQL(database)
+	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append row", st.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "m1", Role: api.MessageRoleAssistant, Content: "recorded"}))
+	rows, err := st.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "read row", err)
+	legacyJSON := `{"format":1,"messages":[],"continuation":{"format":4,"through_ord":1,"summary_through_ord":1,"summary":{"facts":["legacy string fact"],"completed":[],"reacquire":[]}}}`
+	testutil.FailErr(t, "seed legacy format-4 view", db.New(database).UpsertCompactionView(t.Context(), db.UpsertCompactionViewParams{
+		SessionID:               sess.ID,
+		Generation:              1,
+		ViewJson:                legacyJSON,
+		CoveredThroughOrd:       rows[0].Ord,
+		CoveredThroughMessageID: db.NullString(rows[0].ID),
+		SourceSeq:               rows[0].Seq,
+		CreatedAt:               "2026-01-01T00:00:00Z",
+	}))
+	if _, ok, err := st.Compaction.GetCompactionView(t.Context(), sess.ID); err != nil || ok {
+		t.Fatalf("legacy format-4 view was not cleanly rejected: ok=%t err=%v", ok, err)
 	}
 }
