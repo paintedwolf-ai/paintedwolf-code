@@ -478,6 +478,8 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["any_of_tools"]))
 		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["paintedwolf.requires_bundled_python"]))
+		h.Write([]byte{0})
 		h.Write([]byte(sk.Body))
 		memoKey = string(h.Sum(nil))
 		if cached, ok := skillOfferedForReaderCache.Load(memoKey); ok {
@@ -519,8 +521,7 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 	}
 	if sk.RequiresBundledPython() {
 		avail, _ := vars["bundled_python_available"].(bool)
-		cmdSchema := reader.ProjectedSchema(toolreach.ProgramTool)
-		if !avail || (cmdSchema != nil && !toolschema.SchemaAcceptsEnumValue(cmdSchema, "python_runtime", "bundled")) {
+		if !avail || !toolschema.SchemaAcceptsEnumValue(reader.ProjectedSchema(toolreach.ProgramTool), "python_runtime", "bundled") {
 			if memoKey != "" {
 				skillOfferedForReaderCache.Store(memoKey, false)
 			}
