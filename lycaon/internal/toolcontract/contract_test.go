@@ -96,7 +96,7 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 }
 
 func TestCompiledBoundedInProcess(t *testing.T) {
-	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "edit", "grep"} {
+	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "grep"} {
 		if !mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q should be bounded in process", name)
 		}

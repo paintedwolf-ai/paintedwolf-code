@@ -8,7 +8,6 @@ var compiledContracts = map[string]Contract{
 	"capture_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
 	"chmod":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
-	"code_rewrite":                   {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
 	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
@@ -16,7 +15,6 @@ var compiledContracts = map[string]Contract{
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"delete":                         {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"diff":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
-	"edit":                           {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"old_string", "new_string"}},
 	"extract_archive":                {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"fanout_plan":                    {Owner: "blueprints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"fetch_url":                      {Owner: "web_research", Reversibility: ReversibilityRecoverable, Batch: BatchSameTool, BatchOptInArg: "parallel", BatchConcurrencyLimit: 4, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0, AskAllowed: true},
@@ -44,7 +42,6 @@ var compiledContracts = map[string]Contract{
 	"http_request":                   {Owner: "outbound_http", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityDirectIP | CapabilityLoopbackConnect, SocketArg: "unix_socket", SecretReferenceSurface: SecretSurfaceHTTPRequest},
 	"instruct_worker":                {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
 	"jq":                             {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, BoundedInProcess: true},
-	"jq_edit":                        {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"vars"}},
 	"list_dir":                       {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchShared, Order: TurnOrderNormal, Lifecycle: LifecycleReadOnly, Capabilities: 0, DetachAfterBudget: true, BoundedInProcess: true},
 	"measure_page":                   {Owner: "browser", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityLoopbackConnect},
 	"message_coordinator":            {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
@@ -68,7 +65,6 @@ var compiledContracts = map[string]Contract{
 	"record_finding":                 {Owner: "findings", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true},
 	"reject_overlay":                 {Owner: "worker_merge", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
 	"render_view":                    {Owner: "visual", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: 0},
-	"replace_lines":                  {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"new_content", "operations.[].new_content"}},
 	"request_decision":               {Owner: "checkpoints", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"request_tools":                  {Owner: "tool_surface", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
 	"restore_version":                {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -219,11 +215,7 @@ var compiledResourceImplied = map[string][]string{
 
 // Content mutations include host-produced tools without contract rows.
 var compiledMutatesContent = map[string]struct{}{
-	"code_rewrite":  {},
 	"content_apply": {},
-	"edit":          {},
-	"jq_edit":       {},
-	"replace_lines": {},
 	"write":         {},
 }
 
@@ -234,7 +226,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"capture_page":                   MultiRootNone,
 	"chmod":                          MultiRootPathConsume,
 	"chown":                          MultiRootPathConsume,
-	"code_rewrite":                   MultiRootPathConsume,
 	"command":                        MultiRootCommand,
 	"command_output":                 MultiRootNone,
 	"command_stop":                   MultiRootNone,
@@ -242,7 +233,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"copy":                           MultiRootPathConsume,
 	"delete":                         MultiRootPathConsume,
 	"diff":                           MultiRootPathConsume,
-	"edit":                           MultiRootPathConsume,
 	"extract_archive":                MultiRootPathConsume,
 	"fanout_plan":                    MultiRootNone,
 	"fetch_url":                      MultiRootNone,
@@ -270,7 +260,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"http_request":                   MultiRootNone,
 	"instruct_worker":                MultiRootNone,
 	"jq":                             MultiRootPathConsume,
-	"jq_edit":                        MultiRootPathConsume,
 	"list_dir":                       MultiRootDiscovery,
 	"measure_page":                   MultiRootNone,
 	"message_coordinator":            MultiRootNone,
@@ -294,7 +283,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"record_finding":                 MultiRootNone,
 	"reject_overlay":                 MultiRootNone,
 	"render_view":                    MultiRootNone,
-	"replace_lines":                  MultiRootPathConsume,
 	"request_decision":               MultiRootNone,
 	"request_tools":                  MultiRootNone,
 	"restore_version":                MultiRootPathConsume,
@@ -353,6 +341,7 @@ var compiledRetiredToContent = map[string]string{
 var compiledRetirements = map[string]Retirement{
 	"chmod":                       {Successors: []string{"command"}},
 	"chown":                       {Successors: []string{"command"}},
+	"code_rewrite":                {Successors: []string{"command", "python"}},
 	"copy":                        {Successors: []string{"command"}},
 	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},
 	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},

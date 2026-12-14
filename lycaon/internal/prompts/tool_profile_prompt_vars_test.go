@@ -305,16 +305,14 @@ func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 }
 
 func TestReaderFactsFromSurfaceTools(t *testing.T) {
-	vars := factsFromOffered(t, []string{"command", "code_rewrite"}, true)
-	for _, key := range []string{"profile_has_command", "profile_has_write_tools", "profile_has_code_rewrite"} {
+	vars := factsFromOffered(t, []string{"command"}, true)
+	for _, key := range []string{"profile_has_command", "profile_has_write_tools"} {
 		if vars[key] != true {
 			t.Errorf("%s = %v, want true", key, vars[key])
 		}
 	}
-	// Having command is not having a tool that shares its form.
-	commandOnly := factsFromOffered(t, []string{"command"}, true)
-	if commandOnly["profile_has_code_rewrite"] != false {
-		t.Fatalf("command implied a form tool: %v", commandOnly)
+	if _, exists := vars["profile_has_code_rewrite"]; exists {
+		t.Fatalf("retired profile_has_code_rewrite unexpectedly present: %v", vars)
 	}
 	vars = factsFromOffered(t, []string{"restore_version"}, true)
 	if vars["profile_has_write_tools"] != true {

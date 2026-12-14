@@ -46,7 +46,12 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 			return nil
 		})
 	}
-	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
+	sessCtx := curationctx.SessionFrom(ctx)
+	askMode := func(target *oar.GuardContext) bool {
+		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
+	}
+	if !gc.Workers.ProfileMutationCapable && !askMode(gc) &&
+		(request.ProgramMode("patch", "mutation") || request.ProgramMode("tee", "each-target") || request.Status("write") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
 	put("offered_tools", func(*oar.GuardContext) any { return request.OfferedNames() })
@@ -59,10 +64,6 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	put("command_external_reachable", func(*oar.GuardContext) any {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
-	sessCtx := curationctx.SessionFrom(ctx)
-	askMode := func(target *oar.GuardContext) bool {
-		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
-	}
 	put("ask_user_secret_allowed", func(target *oar.GuardContext) any {
 		return !askMode(target) && request.AskUserAcceptsSecret()
 	})

@@ -91,9 +91,10 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 	}{
 		{"survey_repo", ""},
 		{"summarize", ""},
-		{"replace_lines", "replace-lines"},
-		{"code_rewrite", "code-rewrite"},
-		{"edit", "edit"},
+		{"replace_lines", ""},
+		{"code_rewrite", ""},
+		{"edit", ""},
+		{"find", "find"},
 		{"write", ""},
 		{"grep", ""},
 		{"extract_archive", ""},

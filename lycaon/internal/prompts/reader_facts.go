@@ -293,7 +293,6 @@ func buildReaderFacts(
 		ProfileCommandMutation:        command.mutation,
 		ProfileCommandExternalExec:    command.externalExec,
 		ProfileCommandNetworkEgress:   command.networkEgress,
-		ProfileHasCodeRewrite:         command.mutation && (offeredSet["code_rewrite"] || toolcontract.CommandLanguageReachable("code-rewrite", reachHeld)),
 		PythonResolvesSecrets:         host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
 		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),

@@ -71,6 +71,9 @@ retired_presented_as:
   delegate_dispatch: task
   summarize: command
   survey_repo: command
+  edit: command
+  jq_edit: command
+  replace_lines: command
 
 tools:
   instruct_worker:
@@ -153,11 +156,6 @@ tools:
     label: "Change owner"
     title_keys: [paths, owner]
     activity: {headline: "managing files", salience: defining, role: mutation}
-  code_rewrite:
-    label: "Rewrite code"
-    running_label: "Rewriting code…"
-    title_keys: [pattern, paths, path]
-    activity: {headline: "editing files", salience: defining, role: mutation}
   copy:
     label: "Copy"
     title_keys: [copies]
@@ -172,13 +170,6 @@ tools:
     running_label: "Comparing files…"
     title_keys: [path_a, path_b]
     activity: {headline: "comparing changes", salience: supporting, role: investigation}
-  edit:
-    label: "Edit file"
-    running_label: "Editing…"
-    kind: write
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
   extract_archive:
     label: "Extract archive"
     title_keys: [path, dest]
@@ -287,13 +278,6 @@ tools:
     title_keys: [query, path]
     path_entry: file
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
-  jq_edit:
-    label: "Edit JSON"
-    running_label: "Updating document…"
-    kind: write
-    title_keys: [path, dest]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
   list_dir:
     label: "List folder"
     running_label: "Listing files…"
@@ -401,12 +385,6 @@ tools:
     running_label: "Rendering view…"
     activity: {headline: "creating visuals", salience: defining, role: inspection}
     title_fallback: "Visual artifact"
-  replace_lines:
-    label: "Replace lines"
-    running_label: "Editing lines…"
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
   restore_version:
     label: "Restore version"
     running_label: "Restoring file…"

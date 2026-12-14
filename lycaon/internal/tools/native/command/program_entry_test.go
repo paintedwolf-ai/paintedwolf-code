@@ -455,16 +455,17 @@ func TestProgramEntryLaunchesNativeGapsAndRecordsThem(t *testing.T) {
 	if operation != "command" || !strings.Contains(gap, `"command":"grep"`) || !strings.Contains(gap, `"code":"COMMAND_NATIVE_FORM_UNSUPPORTED"`) {
 		t.Fatalf("gap receipt %s %s", operation, gap)
 	}
-	out, err = f.call(t, t.Context(), "external -- /bin/echo before; code-rewrite; external -- /bin/echo never")
+	t.Setenv("PATH", t.TempDir())
+	out, err = f.call(t, t.Context(), "external -- /bin/echo before; jq; external -- /bin/echo never")
 	testutil.FailErr(t, "run refused native name", err)
 	outcome := decodeOutcome(t, out)
 	if outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || !strings.Contains(outcome.Refusal.Feedback, "COMMAND_NATIVE_FORM_UNSUPPORTED") {
 		t.Fatalf("uninstalled native name: %s", out)
 	}
-	if outcome.Refusal.Details["command"] != "code-rewrite" || outcome.Refusal.Details["source_line"] != float64(1) {
+	if outcome.Refusal.Details["command"] != "jq" || outcome.Refusal.Details["source_line"] != float64(1) {
 		t.Fatalf("refusal lost its command or source: %+v", outcome.Refusal)
 	}
-	if outcome.Stdout != "before\n" || outcome.ProgramID == "" || !strings.Contains(outcome.Stderr, "code-rewrite: request: ") || !strings.Contains(outcome.Stderr, "[COMMAND_NATIVE_FORM_UNSUPPORTED]") {
+	if outcome.Stdout != "before\n" || outcome.ProgramID == "" || !strings.Contains(outcome.Stderr, "jq: request: ") || !strings.Contains(outcome.Stderr, "[COMMAND_NATIVE_FORM_UNSUPPORTED]") {
 		t.Fatalf("refusal replaced the partial result: %+v", outcome)
 	}
 }

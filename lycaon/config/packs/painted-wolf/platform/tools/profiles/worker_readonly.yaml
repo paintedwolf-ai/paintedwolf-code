@@ -24,10 +24,6 @@ tools:
 deny_tools:
   - secret_*
   - write
-  - edit
-  - replace_lines
-  - code_rewrite
-  - jq_edit
   - chmod
   - delete
   - chown

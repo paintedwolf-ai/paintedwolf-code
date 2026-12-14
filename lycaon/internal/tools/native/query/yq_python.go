@@ -116,3 +116,16 @@ func (inv *invocation) rewritePythonYq(args *jqArgs, file commandprogram.Field) 
 	}
 	return nil
 }
+
+// editVars returns bound --arg values (first definition wins, matching jq).
+func (inv *invocation) editVars() map[string]any {
+	vars := map[string]any{}
+	for _, item := range inv.argv.Items {
+		if option := item.Option; option != nil && option.Key == "--arg" && len(option.Values) == 2 {
+			if _, taken := vars[option.Values[0].Value]; !taken {
+				vars[option.Values[0].Value] = option.Values[1].Value
+			}
+		}
+	}
+	return vars
+}

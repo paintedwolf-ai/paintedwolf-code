@@ -76,7 +76,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"scan_id", oarcore.TypeString, FactTierHost, ""},
 
 	{"text_base_changed", oarcore.TypeBool, FactTierHost, ""},
-	{"structural_languages", oarcore.TypeListString, FactTierHost, ""},
 	{"surface_presentable_ids", oarcore.TypeListString, FactTierHost, ""},
 
 	{"scan_no_engines", oarcore.TypeBool, FactTierHost, ""},
@@ -289,7 +288,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"missing_summary_workers", oarcore.TypeListString, FactTierHost, ""},
 	{"supports_loopback_connect", oarcore.TypeBool, FactTierHost, ""},
 	{"categories", oarcore.TypeString, FactTierHost, ""},
-	{"change_count", oarcore.TypeString, FactTierHost, ""},
 	{"child_session_id", oarcore.TypeString, FactTierHost, ""},
 	{"class", oarcore.TypeString, FactTierHost, ""},
 	{"code", oarcore.TypeString, FactTierHost, ""},
@@ -459,9 +457,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"files_searched", oarcore.TypeInt, FactTierHost, ""},
 	{"largest_subtree", oarcore.TypeString, FactTierHost, ""},
 	{"offset", oarcore.TypeString, FactTierHost, ""},
-	{"old_string_chars", oarcore.TypeString, FactTierHost, ""},
-	{"replacement_matches", oarcore.TypeInt, FactTierHost, ""},
-	{"replacement_line", oarcore.TypeInt, FactTierHost, ""},
 	{"opaque_overflow", oarcore.TypeBool, FactTierHost, ""},
 	{"operator", oarcore.TypeString, FactTierHost, ""},
 	{"original_bytes", oarcore.TypeString, FactTierHost, ""},

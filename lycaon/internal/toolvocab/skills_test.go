@@ -1,6 +1,9 @@
 package toolvocab_test
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -37,20 +40,72 @@ func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 }
 
 func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
-	for _, retired := range []string{"list_dir", "grep", "read", "write", "edit", "replace_lines"} {
-		t.Run(retired, func(t *testing.T) {
-			sk := skills.Skill{Name: "retired-" + retired, Body: "Run `" + retired + "` to inspect the tree."}
-			// A reader without command cannot reach the replacing forms, so
-			// the retired name gates the skill off that reader.
+	// Live command-backed operations (retired standalone tools that still run
+	// through command) gate off readers without command/mutation and resolve
+	// when mutating command is held.
+	for _, op := range []string{"list_dir", "grep", "read", "write"} {
+		t.Run("live_op/"+op, func(t *testing.T) {
+			sk := skills.Skill{Name: "op-" + op, Body: "Run `" + op + "` to inspect or update the tree."}
 			if skillOffered(t, sk, map[string]bool{"recall": true, "source_history": true}) {
-				t.Fatalf("retired operation %q escaped the offered-tools gate", retired)
+				t.Fatalf("command operation %q escaped the offered-tools gate", op)
 			}
-			// Retired names resolve through the forms that replaced them, so
-			// a mutating command reader is offered the skill.
 			if !skillOffered(t, sk, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
-				t.Fatalf("retired operation %q did not resolve through its replacing forms", retired)
+				t.Fatalf("command operation %q did not resolve through command", op)
 			}
 		})
+	}
+	// Fully retired edit-family tool names are rejected in authored skill
+	// any_of_tools via toolvocab.RetiredNames with typed successors, without
+	// remaining callable through command.
+	for _, retired := range []string{"edit", "replace_lines", "jq_edit", "code_rewrite"} {
+		t.Run("retired_any_of_tools/"+retired, func(t *testing.T) {
+			sk := skills.Skill{
+				Name:     "retired-" + retired,
+				Body:     "Apply the change.",
+				Metadata: map[string]string{"paintedwolf.any_of_tools": retired},
+			}
+			err := toolvocab.RetiredNames(nil, nil, []skills.Skill{sk})
+			var retErr *toolcontract.RetiredToolError
+			if !errors.As(err, &retErr) || retErr.Tool != retired {
+				t.Fatalf("RetiredNames(%q) = %v, want *RetiredToolError for %q", retired, err, retired)
+			}
+			if toolcontract.CommandLanguageReachable(retired, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
+				t.Fatalf("fully retired tool %q must not be command-language reachable", retired)
+			}
+		})
+	}
+	// Authored skill bodies using backticked retired forms (including flags and
+	// hyphenated spellings) are rejected by ValidateSkills, while ordinary prose
+	// mentioning words like "edit" or "replace lines" is not treated as a call.
+	mutation, err := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	testutil.FailErr(t, "build mutation effects", err)
+	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{
+		{ID: "mutating", Tools: map[string]bool{"command": true}, CommandEffects: mutation},
+	}, toolvocab.Provenance{})
+	testutil.FailErr(t, "build tool catalog", err)
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"edit_flag", "Run `edit --path a.go --old-string a --new-string b`."},
+		{"replace_lines_hyphen", "Run `replace-lines --path a.go --start 1 --end 2 --content x`."},
+		{"jq_edit_hyphen", "Run `jq-edit --path a.json --query '.a = 1'`."},
+		{"code_rewrite_hyphen", "Run `code-rewrite --path a.go --pattern a --rewrite b`."},
+		{"code_rewrite_underscore", "Run `code_rewrite` to transform code."},
+	} {
+		t.Run("retired_body/"+tc.name, func(t *testing.T) {
+			sk := skills.Skill{Name: "bad-" + tc.name, Body: tc.body}
+			if err := validateWith(t, catalog, "mutating", sk); err == nil {
+				t.Fatalf("ValidateSkills accepted retired executable form in body %q", tc.body)
+			}
+		})
+	}
+	proseOnly := skills.Skill{
+		Name: "prose-only",
+		Body: "Edit the file carefully, replace lines when needed, and verify with `sed -i 's/a/b/' FILE`.",
+	}
+	if err := validateWith(t, catalog, "mutating", proseOnly); err != nil {
+		t.Fatalf("ordinary prose was wrongly rejected as a retired invocation: %v", err)
 	}
 }
 
@@ -104,20 +159,20 @@ func TestSkillToolsOfferedResolvesCoordinatorBranches(t *testing.T) {
 func TestSkillToolsOfferedAnyOfToolsDisjunction(t *testing.T) {
 	stock := skills.Skill{
 		Name: "mutate-a-tree",
-		Body: "Apply the change with `code_rewrite` or `jq_edit`.",
+		Body: "Apply the change with `python` or `restore_version`.",
 		Metadata: map[string]string{
-			"paintedwolf.any_of_tools": "code_rewrite, jq_edit",
+			"paintedwolf.any_of_tools": "python, restore_version",
 		},
 	}
 	if skillOffered(t, stock, map[string]bool{"command": true}) {
 		t.Fatal("disjunctive skill with no any_of member offered was accepted")
 	}
-	if !skillOffered(t, stock, map[string]bool{"command": true, "jq_edit": true}) {
+	if !skillOffered(t, stock, map[string]bool{"command": true, "restore_version": true}) {
 		t.Fatal("disjunctive skill with one any_of member offered was rejected")
 	}
 	// any_of members are individually optional in the body scan: one offered
 	// member admits the skill even though the other is absent.
-	if !skillOffered(t, stock, map[string]bool{"code_rewrite": true}) {
+	if !skillOffered(t, stock, map[string]bool{"python": true}) {
 		t.Fatal("disjunctive skill admitted by its only offered member was rejected")
 	}
 	empty := stock
@@ -230,34 +285,57 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 		{ID: "readonly", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	// An unguarded mutating form is a hard requirement no profile's offered
-	// set satisfies (the form resolves through command mutation, not a tool
-	// grant), so the skill is not offered to either reader and validation
-	// stays silent.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
-		t.Run("unguarded/"+form, func(t *testing.T) {
-			sk := skills.Skill{Name: "fixer", Body: "Run `" + form + "` to apply the change."}
+	// Surviving mixed-mode (`sed -i`, `yq -i`, `patch`) and pure-mutation
+	// (`mkdir`, `chmod`, `tee`) command invocations require command mutation:
+	// unguarded they are gated off read-only readers, offered to mutation-enabled
+	// readers, and guarded on profile_command_mutation they validate for both.
+	for _, form := range []struct {
+		name string
+		cmd  string
+	}{
+		{"sed-i", "sed -i 's/a/b/' FILE"},
+		{"yq-i", "yq -i '.k = 1' FILE"},
+		{"patch", "patch -p1 < diff.patch"},
+		{"mkdir", "mkdir -p build"},
+		{"chmod", "chmod +x script.sh"},
+		{"tee", "tee out.txt"},
+	} {
+		t.Run("unguarded/"+form.name, func(t *testing.T) {
+			sk := skills.Skill{Name: "fixer", Body: "Run `" + form.cmd + "` to apply the change."}
 			if skillOffered(t, sk, map[string]bool{"command": true}) {
-				t.Fatalf("form %s escaped the offered-tools gate", form)
+				t.Fatalf("form %s escaped the offered-tools gate", form.name)
+			}
+			if !skillOffered(t, sk, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
+				t.Fatalf("form %s was not offered when command mutation is granted", form.name)
 			}
 			if err := validateWith(t, catalog, "readonly", sk); err != nil {
 				t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 			}
 		})
-	}
-	// Guarded on profile_command_mutation the skill is offered to both
-	// readers: the branch drops for the read-only profile and resolves
-	// through command mutation for the mutating one.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
-		t.Run("guarded/"+form, func(t *testing.T) {
+		t.Run("guarded/"+form.name, func(t *testing.T) {
 			sk := skills.Skill{
 				Name: "fixer",
-				Body: "{% if profile_command_mutation %}Run `" + form + "` to apply the change.{% endif %}",
+				Body: "{% if profile_command_mutation %}Run `" + form.cmd + "` to apply the change.{% endif %}",
 			}
 			for _, profile := range []string{"mutating", "readonly"} {
 				if err := validateWith(t, catalog, profile, sk); err != nil {
-					t.Fatalf("profile=%s form=%s: %v", profile, form, err)
+					t.Fatalf("profile=%s form=%s: %v", profile, form.name, err)
 				}
+			}
+		})
+	}
+	// Read-only patch --dry-run and ordinary prose remain offered to read-only readers.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"patch_dry_run", "Preview with `patch --dry-run -p1 < diff.patch` before applying."},
+		{"ordinary_prose", "Do not use mkdir, chmod, tee, or patch directly on read-only surfaces."},
+	} {
+		t.Run("readonly_control/"+tc.name, func(t *testing.T) {
+			sk := skills.Skill{Name: "ctrl-" + tc.name, Body: tc.body}
+			if !skillOffered(t, sk, map[string]bool{"command": true}) {
+				t.Fatalf("%s was wrongly hidden from a read-only command reader", tc.name)
 			}
 		})
 	}
@@ -266,17 +344,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `edit`, `replace-lines`, `code-rewrite`, and `code_rewrite`."
+	corpus := "Run `write` and `capture_page` to update and inspect."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
-		{"command only", map[string]bool{"command": true}, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
-		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"code-rewrite", "code_rewrite"}},
-		{"rewrite tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "code_rewrite": true}, nil},
-		{"rewrite tool without command", map[string]bool{"code_rewrite": true}, []string{"code-rewrite", "edit", "replace-lines"}},
+		{"nothing", nil, []string{"capture_page", "write"}},
+		{"command only", map[string]bool{"command": true}, []string{"capture_page", "write"}},
+		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"capture_page"}},
+		{"mutation and capture", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "capture_page": true}, nil},
+		{"capture without command", map[string]bool{"capture_page": true}, []string{"write"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)
@@ -306,14 +384,14 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 		toolcontract.CommandLanguageReachable("egrep", nil) {
 		t.Fatal("egrep alias must follow command reachability")
 	}
-	// Removed bare external names must not be reserved as native command forms.
-	removed := "Run `repo-map`, `survey-repo`, `summarize`, or `outline` if installed."
+	// Removed bare external and retired edit-family names must not be reserved as callable native command forms.
+	removed := "Run `repo-map`, `survey-repo`, `summarize`, `outline`, `edit`, `replace-lines`, `jq-edit`, or `code-rewrite` if installed."
 	if got := toolvocab.UnreachableNames(catalog, removed, nil); len(got) != 0 {
-		t.Fatalf("removed bare external names flagged as reserved command forms: %v", got)
+		t.Fatalf("removed names flagged as reserved command forms: %v", got)
 	}
-	for _, name := range []string{"repo-map", "survey-repo", "summarize", "outline"} {
-		if toolcontract.CommandLanguageReachable(name, map[string]bool{"command": true}) {
-			t.Fatalf("removed bare external name %q still reported command-language reachable", name)
+	for _, name := range []string{"repo-map", "survey-repo", "summarize", "outline", "edit", "replace-lines", "jq-edit", "code-rewrite"} {
+		if toolcontract.CommandLanguageReachable(name, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
+			t.Fatalf("removed name %q still reported command-language reachable", name)
 		}
 	}
 }
@@ -321,10 +399,18 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Write the key with `edit --path FILE --old-string OLD --new-string NEW`, or `jq-edit --path FILE --query '.k = $v' --arg v '<ref>'` for JSON."
+	corpus := "Write the key with `sed -i 's/OLD/NEW/' FILE`, or `yq -i '.k = \"v\"' FILE` for YAML."
 	nothing := toolvocab.UnreachableNames(catalog, corpus, nil)
-	if strings.Join(nothing, ",") != "edit,jq-edit" {
+	if strings.Join(nothing, ",") != "sed,yq" {
 		t.Fatalf("nothing held: %v", nothing)
+	}
+	cmdOnly := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true})
+	if strings.Join(cmdOnly, ",") != "sed,yq" {
+		t.Fatalf("command without mutation must reject in-place sed/yq: %v", cmdOnly)
+	}
+	readOnlyCorpus := "Read with `sed -n '1,5p' FILE` or `yq '.k' FILE`."
+	if got := toolvocab.UnreachableNames(catalog, readOnlyCorpus, map[string]bool{"command": true}); len(got) != 0 {
+		t.Fatalf("command without mutation must allow read-only sed/yq: %v", got)
 	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})
 	if len(held) != 0 {
@@ -374,7 +460,7 @@ func TestValidateSkillsSkipsUnofferedSkills(t *testing.T) {
 	// A skill the reader is not offered (its unguarded mutating invocation
 	// names tools the profile cannot supply) is skipped, matching the runtime
 	// and contract matrix, which never render it for that reader.
-	unoffered := skills.Skill{Name: "fixer", Body: "Run `edit --path FILE --old-string OLD --new-string NEW` to apply the change."}
+	unoffered := skills.Skill{Name: "fixer", Body: "Run `mkdir -p build` to apply the change."}
 	if err := validateWith(t, catalog, "explore_readonly", unoffered); err != nil {
 		t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 	}
@@ -413,7 +499,7 @@ func TestSkillRejectsUnknownProfileHasIdentifier(t *testing.T) {
 	}
 	alias := skills.Skill{
 		Name: "writer",
-		Body: "{% if profile_has_write_tools %}Apply the change with `edit`.{% endif %}",
+		Body: "{% if profile_has_write_tools %}Apply the change with `write`.{% endif %}",
 	}
 	if err := validateWith(t, catalog, "explore_readonly", alias); err != nil {
 		t.Fatalf("write_tools alias was rejected: %v", err)
@@ -627,4 +713,149 @@ func TestSkillToolsOfferedCommandSpansWhenCommandDeferred(t *testing.T) {
 	if toolvocab.SkillToolsOfferedForReader(crossBlock, deferredReader) {
 		t.Fatal("skill with request_tools in a different block than its command span was admitted when command is deferred")
 	}
+}
+
+func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "skills", "apply-a-structural-codemod", "SKILL.md"))
+	testutil.FailErr(t, "read stock apply-a-structural-codemod skill", err)
+	parsed := skills.Parse("apply-a-structural-codemod", raw)
+	if len(parsed.Notes) != 0 || parsed.Skill.Name == "" {
+		t.Fatalf("parse stock skill: notes=%v name=%q", parsed.Notes, parsed.Skill.Name)
+	}
+	codemod := parsed.Skill
+
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "build read-only effects", err)
+	allEffects := toolcontract.AllCommandEffects()
+
+	buildReader := func(t *testing.T, effects toolcontract.CommandEffects, immediate, deferred, deny []string) prompts.Reader {
+		t.Helper()
+		tools := map[string]bool{}
+		sticky := map[string]bool{}
+		for _, name := range immediate {
+			tools[name] = true
+			sticky[name] = true
+		}
+		for _, name := range deferred {
+			tools[name] = true
+		}
+		prof := sandbox.ToolProfile{
+			ID:             "worker",
+			Tools:          tools,
+			StickyTools:    sticky,
+			CommandEffects: effects,
+			DenyTools:      deny,
+		}
+		plan := toolsurface.Compile(immediate, deferred)
+		r, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{prof},
+			RootCount: 1,
+			HasGit:    true,
+			WebSearch: true,
+		}, prompts.TurnProjection{
+			ProfileID: "worker",
+			Plan:      plan,
+			Offered:   plan.ImmediateNames(),
+		})
+		testutil.FailErr(t, "build reader", err)
+		return r
+	}
+
+	cases := []struct {
+		name      string
+		effects   toolcontract.CommandEffects
+		immediate []string
+		deferred  []string
+		deny      []string
+		want      bool
+	}{
+		{"loaded_mutating", allEffects, []string{"command", "python", "source_history"}, nil, nil, true},
+		{"deferred_mutating", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, true},
+		{"deferred_readonly", readOnly, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, false},
+		{"deferred_mutating_deny_patch", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, []string{"patch"}, false},
+		{"no_loader_deferred_mutating", allEffects, []string{"python", "source_history"}, []string{"command"}, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := buildReader(t, tc.effects, tc.immediate, tc.deferred, tc.deny)
+			if tc.name == "deferred_mutating" {
+				if r.Held()["command"] || r.Held()[toolcontract.ReachCommandMutation] {
+					t.Fatalf("deferred reader must not mark command or mutation as held: %v", r.Held())
+				}
+			}
+			if got := toolvocab.SkillToolsOfferedForReader(codemod, r); got != tc.want {
+				t.Fatalf("SkillToolsOfferedForReader(apply-a-structural-codemod) = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// Contrast: a non-command deferred any_of_tools skill that calls the deferred
+	// tool directly without loading it first must be rejected, while sequencing
+	// request_tools(need="web_search") before the call admits it.
+	t.Run("deferred_non_command_direct_call_rejected", func(t *testing.T) {
+		r := buildReader(t, allEffects, []string{"request_tools"}, []string{"web_search"}, nil)
+		direct := skills.Skill{
+			Name:     "direct-web",
+			Body:     "Run `web_search(query=\"docs\")` to inspect documentation.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "web_search"},
+		}
+		if toolvocab.SkillToolsOfferedForReader(direct, r) {
+			t.Fatal("deferred non-command direct call without load-before-use was wrongly admitted")
+		}
+		sequenced := skills.Skill{
+			Name:     "sequenced-web",
+			Body:     "Call `request_tools(need=\"web_search\")`, then run `web_search(query=\"docs\")`.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "web_search"},
+		}
+		if !toolvocab.SkillToolsOfferedForReader(sequenced, r) {
+			t.Fatal("deferred non-command skill with explicit load-before-use was wrongly rejected")
+		}
+	})
+
+	// Contrast: a deferred command skill whose mutating command span appears
+	// before request_tools(need="command") must be rejected, while loading
+	// command before the span admits it.
+	t.Run("deferred_command_span_before_load_rejected", func(t *testing.T) {
+		r := buildReader(t, allEffects, []string{"request_tools"}, []string{"command"}, nil)
+		reversed := skills.Skill{
+			Name:     "reversed-cmd",
+			Body:     "1. Run `sed -i 's/old/new/' app.go`.\n\n2. Later call `request_tools(need=\"command\")`.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "command"},
+		}
+		if toolvocab.SkillToolsOfferedForReader(reversed, r) {
+			t.Fatal("deferred command skill with mutating span before load was wrongly admitted")
+		}
+		ordered := skills.Skill{
+			Name:     "ordered-cmd",
+			Body:     "1. Call `request_tools(need=\"command\")`.\n\n2. Run `sed -i 's/old/new/' app.go`.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "command"},
+		}
+		if !toolvocab.SkillToolsOfferedForReader(ordered, r) {
+			t.Fatal("deferred command skill loading command before span was wrongly rejected")
+		}
+	})
+
+	// Cache key isolation: two otherwise identical skills differing only in
+	// paintedwolf.any_of_tools must not reuse a cached admission result.
+	t.Run("cache_key_isolates_paintedwolf_any_of_tools", func(t *testing.T) {
+		r := buildReader(t, allEffects, []string{"command"}, nil, nil)
+		allowed := skills.Skill{
+			Name:        "shared-cache-skill",
+			Description: "Shared description.",
+			Body:        "Inspect the workspace.",
+			Metadata:    map[string]string{"paintedwolf.any_of_tools": "command"},
+		}
+		disallowed := skills.Skill{
+			Name:        "shared-cache-skill",
+			Description: "Shared description.",
+			Body:        "Inspect the workspace.",
+			Metadata:    map[string]string{"paintedwolf.any_of_tools": "web_search"},
+		}
+		if !toolvocab.SkillToolsOfferedForReader(allowed, r) {
+			t.Fatal("offered any_of_tools skill was rejected")
+		}
+		if toolvocab.SkillToolsOfferedForReader(disallowed, r) {
+			t.Fatal("different paintedwolf.any_of_tools reused cached admission")
+		}
+	})
 }

@@ -416,21 +416,16 @@ func TestValidateCallArgumentsIntrospectionConflictKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("replace_lines")
+	meta, ok := cfg.ToolMeta("python")
 	if !ok {
-		t.Fatal("replace_lines schema missing")
+		t.Fatal("python schema missing")
 	}
 
 	args := map[string]any{
-		"path":        "src/main.go",
-		"start_line":  1,
-		"end_line":    2,
-		"new_content": "updated",
-		"operations": []any{
-			map[string]any{"kind": "replace", "start_line": 1, "end_line": 2, "new_content": "updated"},
-		},
+		"code":   "print('hi')",
+		"script": "run.py",
 	}
-	reject := tools.ValidateCallArguments("replace_lines", args, meta.ArgsSchema, tools.ToolContext{})
+	reject := tools.ValidateCallArguments("python", args, meta.ArgsSchema, tools.ToolContext{})
 	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}

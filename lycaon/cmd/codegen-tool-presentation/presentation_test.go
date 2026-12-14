@@ -191,7 +191,7 @@ func TestSurveyToolsStayGenericKind(t *testing.T) {
 	}
 	for tool, want := range map[string]Kind{
 		"read": KindRead, "grep": KindRead,
-		"write": KindWrite, "edit": KindWrite,
+		"write":   KindWrite,
 		"command": KindCommand,
 	} {
 		if kinds[tool] != want {
@@ -380,7 +380,7 @@ func TestActivityPresentationWeights(t *testing.T) {
 		"update_progress": {headline: "coordinating", weight: 0},
 		"read":            {headline: "reading files", weight: 1},
 		"command":         {headline: "running commands", weight: 3},
-		"edit":            {headline: "editing files", weight: 6},
+		"write":           {headline: "editing files", weight: 6},
 	} {
 		activity := activities[tool]
 		if activity.Headline != want.headline || activity.Weight() != want.weight {

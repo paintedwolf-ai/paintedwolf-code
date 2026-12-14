@@ -49,7 +49,6 @@ var declaredReaderFactScalarNames = []string{
 	"profile_command_external_exec",
 	"profile_command_mutation",
 	"profile_command_network_egress",
-	"profile_has_code_rewrite",
 	"profile_has_managed_secrets",
 	"profile_has_page_controls",
 	"profile_has_retrieval",
@@ -143,7 +142,6 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_command_external_exec":      {Name: "profile_command_external_exec", Type: "bool", States: "The executor admits command programs that run external executables."},
 	"profile_command_mutation":           {Name: "profile_command_mutation", Type: "bool", States: "The executor admits command programs that change the workspace."},
 	"profile_command_network_egress":     {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
-	"profile_has_code_rewrite":           {Name: "profile_has_code_rewrite", Type: "bool", States: "Structural code rewrite is offered directly or through command."},
 	"profile_has_managed_secrets":        {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
 	"profile_has_page_controls":          {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
 	"profile_has_retrieval":              {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
@@ -261,7 +259,6 @@ type ReaderFacts struct {
 	ProfileCommandExternalExec     bool
 	ProfileCommandMutation         bool
 	ProfileCommandNetworkEgress    bool
-	ProfileHasCodeRewrite          bool
 	ProfileHasManagedSecrets       bool
 	ProfileHasPageControls         bool
 	ProfileHasRetrieval            bool
@@ -321,7 +318,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 97+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 96+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -371,7 +368,6 @@ func (f ReaderFacts) Map() map[string]any {
 	out["profile_command_external_exec"] = f.ProfileCommandExternalExec
 	out["profile_command_mutation"] = f.ProfileCommandMutation
 	out["profile_command_network_egress"] = f.ProfileCommandNetworkEgress
-	out["profile_has_code_rewrite"] = f.ProfileHasCodeRewrite
 	out["profile_has_managed_secrets"] = f.ProfileHasManagedSecrets
 	out["profile_has_page_controls"] = f.ProfileHasPageControls
 	out["profile_has_retrieval"] = f.ProfileHasRetrieval

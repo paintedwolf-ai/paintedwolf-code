@@ -673,8 +673,6 @@ host_facts:
    type: string
  - name: paintedwolf.text_base_changed
    type: bool
- - name: paintedwolf.structural_languages
-   type: list<string>
  - name: paintedwolf.surface_presentable_ids
    type: list<string>
  - name: paintedwolf.scan_no_engines
@@ -1185,8 +1183,6 @@ host_facts:
    type: bool
  - name: paintedwolf.categories
    type: string
- - name: paintedwolf.change_count
-   type: string
  - name: paintedwolf.child_session_id
    type: string
  - name: paintedwolf.class
@@ -1423,12 +1419,6 @@ host_facts:
    type: string
  - name: paintedwolf.offset
    type: string
- - name: paintedwolf.old_string_chars
-   type: string
- - name: paintedwolf.replacement_matches
-   type: int
- - name: paintedwolf.replacement_line
-   type: int
  - name: paintedwolf.opaque_overflow
    type: bool
  - name: paintedwolf.operator
