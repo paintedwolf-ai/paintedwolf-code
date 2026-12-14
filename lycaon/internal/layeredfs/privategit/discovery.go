@@ -168,7 +168,7 @@ func parseGitdirPointer(baseDir, content string) (string, bool) {
 }
 
 func resolveCommonDirFile(gitDir string) (string, bool, error) {
-	raw, _, err := readBoundedRegularFromDir(gitDir, "commondir", maxGitPointerBytes)
+	raw, err := readBoundedRegularFromDir(gitDir, "commondir", maxGitPointerBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return gitDir, false, nil
 	}
@@ -232,7 +232,7 @@ func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
 }
 
 func readRegularGitFile(path string) (string, error) {
-	raw, _, err := readBoundedRegularFromDir(filepath.Dir(path), filepath.Base(path), maxGitPointerBytes)
+	raw, err := readBoundedRegularFromDir(filepath.Dir(path), filepath.Base(path), maxGitPointerBytes)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", ErrUnauthorizedGitTarget
@@ -366,7 +366,7 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 }
 
 func parseSubmodulePaths(gitmodulesPath string) []string {
-	raw, _, err := readBoundedRegularFromDir(filepath.Dir(gitmodulesPath), filepath.Base(gitmodulesPath), maxGitMetadataBytes)
+	raw, err := readBoundedRegularFromDir(filepath.Dir(gitmodulesPath), filepath.Base(gitmodulesPath), maxGitMetadataBytes)
 	if err != nil {
 		return nil
 	}
