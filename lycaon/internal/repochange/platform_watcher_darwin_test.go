@@ -119,6 +119,14 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 		t.Fatal("timed out waiting for resync delivery")
 	}
 	wantWatcherEvent(t, w, target)
+
+	// Enqueue a second resync followed by a distinct target and hand it directly
+	// to wantWatcherEvent without pre-draining the resync, exercising the test
+	// reader's own ResyncChannel drain path.
+	target2 := filepath.Join(root, "after_second_resync.go")
+	w.enqueue(fseventsDelivery{resync: true})
+	w.enqueue(fseventsDelivery{event: fsnotify.Event{Name: target2, Op: fsnotify.Create}})
+	wantWatcherEvent(t, w, target2)
 }
 
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
