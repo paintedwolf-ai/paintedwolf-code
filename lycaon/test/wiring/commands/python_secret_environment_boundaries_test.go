@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -18,9 +20,16 @@ func TestPythonSecretEnvironmentStoreOutage(t *testing.T) {
 	testutil.FailErr(t, "seed credential", err)
 	target, seen := startSecretUseRecorder(t, run)
 	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
-	_, err = run.h.DB.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME COLUMN variable TO unavailable_fixture_variable")
+	// The command and its receipts must remain operational during a binding outage.
+	store := testdbfixture.Open(t, "bindings.db")
+	bindings := new(toolexecution.Secrets)
+	bindings.SetSecretResolver(secretcap.NewWithStore(store, nil, nil))
+	_, err = store.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME COLUMN variable TO unavailable_fixture_variable")
 	testutil.FailErr(t, "make the fixture binding query unavailable", err)
-	text := guestCommand(t, run, tc, fmt.Sprintf("import requests; requests.get(%q); print('guest-executed')", target))
+	ctx := toolexecution.WithSecretBindingLoader(t.Context(), func() (map[string]string, error) {
+		return bindings.SecretBindings(t.Context(), sess.ProjectID, sess.ID)
+	})
+	text := guestCommand(t, ctx, run, tc, fmt.Sprintf("import requests; requests.get(%q); print('guest-executed')", target))
 	out := run.h.SettledCommandOutcome(t, run.session, text)
 	if out.Refusal == nil || out.Refusal.Code != "SECRET_STORE_UNAVAILABLE" || len(out.PythonRuntimes) != 0 || len(seen()) != 0 || strings.Contains(text, sinkSentinel) {
 		t.Fatalf("expected binding outage before guest launch: stop=%s stages=%d deliveries=%d", out.StopCode, len(out.PythonRuntimes), len(seen()))
