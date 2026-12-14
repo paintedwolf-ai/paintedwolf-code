@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +83,27 @@ func TestResourceSamplerPreservesMeasurementFailure(t *testing.T) {
 	}
 	if summary.Samples != 0 {
 		t.Fatalf("failed measurements counted as %d samples", summary.Samples)
+	}
+}
+
+func TestFDMeasurementRequiresNumericDescriptors(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		output string
+		want   int
+	}{
+		{"empty", "", 0},
+		{"metadata only", "p123\nfcwd\nftxt\nn/tmp/file\n", 0},
+		{"invalid fields", "f\nf-1\nf+1\nf12u\nf 3\nf2147483648\n", 0},
+		{"mixed", "p123\nfcwd\nf0\nn/dev/null\nf12u\nf42\nftxt\nf999", 3},
+		{"truncated measurement", "f7\n" + strings.Repeat("x", 1<<17), 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			count, err := parseFDCount(test.output)
+			if count != test.want || (err != nil) != (test.want == 0) {
+				t.Fatalf("descriptor count = %d, %v, want %d and an error only for missing measurements", count, err, test.want)
+			}
+		})
 	}
 }
 
