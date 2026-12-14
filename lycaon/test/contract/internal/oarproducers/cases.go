@@ -399,7 +399,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 					"paintedwolf.python_outside_paths_display",
 					"paintedwolf.python_folders_display",
 				},
-				Values: []any{0, 1},
+				Values: []any{int32(0), int32(1)},
 			},
 			casegen.Knob{
 				Name: "python_outside_read_route",
@@ -679,7 +679,7 @@ type occurrence struct {
 	noSession             bool
 	args                  map[string]any
 	worktree              string
-	pythonOutsideAttempts int
+	pythonOutsideAttempts int32
 	pythonOutsideRoute    string
 	count                 int
 	content               string
@@ -761,7 +761,7 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "worktree":
 			o.worktree = v.(string)
 		case name == "python_outside_attempts":
-			o.pythonOutsideAttempts = v.(int)
+			o.pythonOutsideAttempts = v.(int32)
 		case name == "python_outside_read_route":
 			o.pythonOutsideRoute = v.(string)
 		case name == "content":
