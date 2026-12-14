@@ -532,7 +532,12 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
-	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
 	testutil.FailErr(t, "inspect worker proof", err)
 	if proofFresh.Changed == nil || proofFresh.Changed.Empty() {
 		t.Fatal("dirty overlay did not create a validation obligation")
@@ -692,7 +697,12 @@ func assertObservedChangeInvalidatesProof(
 	depPath layeredfs.QualifiedPath,
 ) {
 	t.Helper()
-	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
 	testutil.FailErr(t, "inspect worker proof", err)
 	if proofStale.Changed == nil || proofStale.Changed.Empty() {
 		t.Fatal("dirty overlay did not create a validation obligation")

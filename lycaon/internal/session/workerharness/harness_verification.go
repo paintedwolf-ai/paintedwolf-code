@@ -112,7 +112,7 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 		return nil, err
 	}
 	run := tctx.Effects.Out.SourceRun
-	if run == nil || run.CheckID == "" || !run.IsCheck || run.SourceRootDigest == "" {
+	if run == nil || run.CheckID == "" || !run.IsCheck || run.SourceRevision == "" || run.SourceRootDigest == "" || run.Verdict == "" {
 		return nil, fmt.Errorf("worker verification did not produce a source-bound terminal receipt")
 	}
 	m.Verification.RecordSourceRunEvidence(ctx, child.ID, child, "verify", *run)
@@ -132,18 +132,30 @@ func (m *Service) verifyPreparedWorkerEvidence(ctx context.Context, child *api.S
 	if err != nil {
 		return err
 	}
-	found := false
-	for _, receipt := range receipts {
-		found = found || receipt.CheckID == run.CheckID
-	}
-	if !found {
-		return fmt.Errorf("worker validation was not retained by the evidence store")
-	}
-	proof, err := m.proof(ctx, job, nil, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job))
+	proof, err := m.proof(ctx, job, receipts, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job))
 	if err != nil {
 		return fmt.Errorf("inspect prepared worker changes: %w", err)
 	}
-	proof = proof.WithSourceRuns(receipts)
+	// A different passing check cannot certify this invocation, even on a clean overlay.
+	var retained bool
+	for _, receipt := range proof.InvocationReceipts {
+		if receipt.CheckID != run.CheckID {
+			continue
+		}
+		if receipt.Tool != "verify" || !receipt.IsCheck || receipt.Status != api.InvocationStatusCompleted ||
+			receipt.Verdict != run.Verdict || receipt.SourceRevision != run.SourceRevision ||
+			receipt.SourceRootDigest != run.SourceRootDigest || receipt.SourceRevision != proof.SourceRevision ||
+			receipt.SourceRootDigest != proof.SourceRootDigest {
+			return fmt.Errorf("worker verification receipt does not match the current source and result")
+		}
+		retained = true
+	}
+	if !retained {
+		return fmt.Errorf("worker validation was not retained by the evidence store")
+	}
+	if proof.Changed == nil || proof.Changed.Empty() {
+		return nil
+	}
 	status, reason, _ := workercompletion.SourceEvidenceView(proof)
 	expected := workercompletion.EvidenceStatusUnmet
 	if run.Verdict == api.SourceVerdictPassed {

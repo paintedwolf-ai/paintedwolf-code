@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -115,6 +116,10 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 	} else if hasCheckpoint {
 		return checkpointManifestChangedPaths(manifest, roots), nil
 	}
+	return inspectLiveOverlayChanges(ctx, task, roots)
+}
+
+func inspectLiveOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 	if task.WorkspaceRoot == "" {
 		return nil, nil
 	}
@@ -342,15 +347,18 @@ func InspectOverlayChangedEntries(ctx context.Context, task *api.WorkerTask, roo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if task == nil || !OverlayWorkspaceAvailable(task) {
-		return nil, nil
+	if !OverlayWorkspaceAvailable(task) {
+		return nil, errors.New("worker overlay unavailable")
 	}
 	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, checkpointID); err != nil {
 		return nil, err
 	} else if hasCheckpoint {
 		return checkpointManifestChangedEntries(manifest, roots), nil
 	}
-	paths, err := InspectOverlayChanges(ctx, task, roots, checkpointID)
+	if task.WorkspaceRoot == "" {
+		return nil, errors.New("worker checkpoint unavailable")
+	}
+	paths, err := inspectLiveOverlayChanges(ctx, task, roots)
 	if err != nil {
 		return nil, err
 	}
