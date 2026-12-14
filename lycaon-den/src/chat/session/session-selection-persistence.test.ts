@@ -140,11 +140,16 @@ describe("session selection persistence across switches and lifecycle", () => {
     rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-b" });
     await flushAppState();
 
-    // Controlled deferred reconciliation for switching B -> A (zero sleeps).
+    // Controlled deferred reconciliation for switching B -> A (zero sleeps, explicit entry barrier).
+    let enteredBootstrap!: () => void;
+    const bootstrapEntered = new Promise<void>((resolve) => {
+      enteredBootstrap = resolve;
+    });
     let releaseBootstrap!: () => void;
     const bootstrapGate = new Promise<void>((resolve) => {
       releaseBootstrap = resolve;
     });
+    let bootstrapCompleted = false;
     const baseClient = withBootstrap({
       getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, sid === "sess-a" ? "Session A" : "Session B")),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
@@ -157,7 +162,11 @@ describe("session selection persistence across switches and lifecycle", () => {
     const gatedClient = {
       ...baseClient,
       getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
-        if (sid === "sess-a") await bootstrapGate;
+        if (sid === "sess-a") {
+          enteredBootstrap();
+          await bootstrapGate;
+          bootstrapCompleted = true;
+        }
         return baseClient.getSessionBootstrap(sid, opts);
       }),
     };
@@ -177,6 +186,8 @@ describe("session selection persistence across switches and lifecycle", () => {
       },
     });
 
+    await bootstrapEntered;
+    expect(bootstrapCompleted).toBe(false);
     expect(shell.state.foreground).toEqual({ projectId, sessionId: "sess-a" });
     await flushAppState();
 
@@ -188,6 +199,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       releaseBootstrap();
       await switchPromise;
     }
+    expect(bootstrapCompleted).toBe(true);
   });
 
   it("uncached switch B -> C preserves C atomically on flush before bootstrap completes", async () => {
@@ -203,10 +215,15 @@ describe("session selection persistence across switches and lifecycle", () => {
     rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-b" });
     await flushAppState();
 
+    let enteredBootstrap!: () => void;
+    const bootstrapEntered = new Promise<void>((resolve) => {
+      enteredBootstrap = resolve;
+    });
     let releaseBootstrap!: () => void;
     const bootstrapGate = new Promise<void>((resolve) => {
       releaseBootstrap = resolve;
     });
+    let bootstrapCompleted = false;
     const baseClient = withBootstrap({
       getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
@@ -219,7 +236,11 @@ describe("session selection persistence across switches and lifecycle", () => {
     const gatedClient = {
       ...baseClient,
       getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
-        if (sid === "sess-c") await bootstrapGate;
+        if (sid === "sess-c") {
+          enteredBootstrap();
+          await bootstrapGate;
+          bootstrapCompleted = true;
+        }
         return baseClient.getSessionBootstrap(sid, opts);
       }),
     };
@@ -239,6 +260,8 @@ describe("session selection persistence across switches and lifecycle", () => {
       },
     });
 
+    await bootstrapEntered;
+    expect(bootstrapCompleted).toBe(false);
     await flushAppState();
     try {
       expect(durableDoc.lastActiveProjectId).toBe(projectId);
@@ -247,6 +270,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       releaseBootstrap();
       await switchPromise;
     }
+    expect(bootstrapCompleted).toBe(true);
   });
 
   it("pending session creation never overwrites persisted selection until the real session commits", async () => {
@@ -290,10 +314,16 @@ describe("session selection persistence across switches and lifecycle", () => {
     rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-a" });
     await flushAppState();
 
+    let enteredB!: () => void;
+    const bEntered = new Promise<void>((resolve) => {
+      enteredB = resolve;
+    });
     let releaseB!: () => void;
     const bGate = new Promise<void>((resolve) => {
       releaseB = resolve;
     });
+    let bCompletedAfterC = false;
+    let cCompleted = false;
     const baseClient = withBootstrap({
       getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
@@ -306,13 +336,17 @@ describe("session selection persistence across switches and lifecycle", () => {
     const gatedClient = {
       ...baseClient,
       getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
-        if (sid === "sess-b") await bGate;
+        if (sid === "sess-b") {
+          enteredB();
+          await bGate;
+          bCompletedAfterC = cCompleted;
+        }
         return baseClient.getSessionBootstrap(sid, opts);
       }),
     };
     const deps = makeDeps(appStore, shell);
 
-    // Start switch A -> B (paused in getSessionBootstrap).
+    // Start switch A -> B and wait until B has actually entered getSessionBootstrap.
     const switchB = runResumeSession({
       generation,
       kind: "same-project",
@@ -327,8 +361,9 @@ describe("session selection persistence across switches and lifecycle", () => {
         });
       },
     });
+    await bEntered;
 
-    // Immediately switch to C before B completes; C completes and persists its snapshot.
+    // Now switch to C while B is genuinely paused in getSessionBootstrap; C commits and hydrates.
     await runResumeSession({
       generation,
       kind: "same-project",
@@ -343,11 +378,14 @@ describe("session selection persistence across switches and lifecycle", () => {
         });
       },
     });
+    cCompleted = true;
 
-    // Now release the deferred B bootstrap; stale completion must not overwrite C.
+    // Now release the deferred B bootstrap; stale completion finishes after C and must not overwrite C.
     releaseB();
     await switchB;
     await flushAppState();
+
+    expect(bCompletedAfterC).toBe(true);
 
     expect(shell.state.foreground).toEqual({ projectId, sessionId: "sess-c" });
     expect(appStore.state.currentSession?.id).toBe("sess-c");
@@ -577,10 +615,16 @@ describe("session selection persistence across switches and lifecycle", () => {
     const generation = createSessionSwitchGeneration();
     const deps = makeDeps(appStore, shell);
 
+    let enteredCleanup!: () => void;
+    const cleanupEntered = new Promise<void>((resolve) => {
+      enteredCleanup = resolve;
+    });
     let releaseCleanup!: () => void;
     const cleanupGate = new Promise<void>((resolve) => {
       releaseCleanup = resolve;
     });
+    let cCompleted = false;
+    let cleanupCompletedAfterC = false;
 
     const client = withBootstrap({
       getSession: vi.fn(async (sid: string) => {
@@ -597,7 +641,7 @@ describe("session selection persistence across switches and lifecycle", () => {
       listCheckpoints: vi.fn(async () => []),
     });
 
-    // Start resuming missing session A; its async onSessionNotFound cleanup pauses at cleanupGate.
+    // Start resuming missing session A and wait until onSessionNotFound has actually entered.
     const switchA = runResumeSession({
       generation,
       kind: "same-project",
@@ -605,8 +649,10 @@ describe("session selection persistence across switches and lifecycle", () => {
       deps,
       hasClient: true,
       onSessionNotFound: async (missing) => {
+        enteredCleanup();
         await cleanupGate;
         await forgetPersistedLastSessionSnapshot(missing);
+        cleanupCompletedAfterC = cCompleted;
       },
       hydrate: async ({ shouldApply, signal }) => {
         await resumeChatSession(appStore, client, "sess-a", emptyProjects, recents, {
@@ -616,6 +662,7 @@ describe("session selection persistence across switches and lifecycle", () => {
         });
       },
     });
+    await cleanupEntered;
 
     // Before A's cleanup completes, user switches to C and C commits + hydrates.
     await runResumeSession({
@@ -632,11 +679,14 @@ describe("session selection persistence across switches and lifecycle", () => {
         });
       },
     });
+    cCompleted = true;
 
-    // Now let A's delayed cleanup finish.
+    // Now let A's delayed cleanup finish after C.
     releaseCleanup();
     await switchA;
     await flushAppState();
+
+    expect(cleanupCompletedAfterC).toBe(true);
 
     // C remains live in UI and preserved in durable selection + snapshot.
     expect(shell.state.foreground).toEqual({ projectId, sessionId: "sess-c" });
