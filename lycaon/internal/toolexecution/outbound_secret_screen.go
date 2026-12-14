@@ -20,6 +20,10 @@ import (
 func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert) (secretmatch.Resolution, error) {
 	attr := secretmatch.AskAttributionFrom(ctx)
 	finding = fillSecretAttribution(finding, attr)
+	recipients, err := secretScreenRecipients(finding)
+	if err != nil {
+		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err)
+	}
 	fingerprintValues := secretFingerprintValues(finding.Fingerprints)
 	canRedact := finding.CanRedact()
 	custody := secretcap.ResolutionFrom(ctx).Custody(finding.Fingerprints)
@@ -62,10 +66,6 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 				authzledger.ResolvedByPolicy, authzledger.AuthorizationSourcePolicy)
 		}
 		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
-	}
-	recipients, err := secretScreenRecipients(finding)
-	if err != nil {
-		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err)
 	}
 	// A value a person holds leaves only while their chat is unlocked; a
 	// device that cannot verify presence can never unlock it.
@@ -226,6 +226,9 @@ func (e *Secrets) ResolveSecretScreenUnasked(ctx context.Context, finding secret
 		return e.AskSecretScreen(ctx, finding)
 	}
 	finding = fillSecretAttribution(finding, secretmatch.AskAttributionFrom(ctx))
+	if _, err := secretScreenRecipients(finding); err != nil {
+		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageScreenUnwired, err)
+	}
 	standing := e != nil && e.Approvals.approvalGate != nil &&
 		e.Approvals.approvalGate.SecretRedactionStanding(finding.ProjectID, secretFingerprintValues(finding.Fingerprints))
 	if !standing {

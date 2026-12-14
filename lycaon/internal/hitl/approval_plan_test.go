@@ -378,14 +378,35 @@ func TestSecretApprovalRequiresKnownDestination(t *testing.T) {
 			},
 		}, gate.DefaultPosture)
 		req := hitl.CheckpointRequest{ProposedAction: &action, Decision: decision, Payload: screen}
-		_, err := hitl.CompileCheckpointApprovalPlan(req)
+		valid, err := hitl.CompileCheckpointApprovalPlan(req)
 		testutil.FailErr(t, "compile with known destination", err)
-		for _, kind := range []secretmatch.DestinationKind{"", "unrecognized"} {
-			screen.DestinationKind = kind
-			if plan, err := hitl.CompileCheckpointApprovalPlan(req); err == nil || plan != nil {
-				t.Errorf("%s accepted destination %q", screen.Surface, kind)
+		reject := func(invalid *hitl.SecretScreen) {
+			t.Helper()
+			for _, existing := range []*hitl.ApprovalPlan{nil, valid} {
+				candidate := req
+				candidate.ApprovalPlan = existing
+				candidate.Payload = invalid
+				if plan, err := hitl.CompileCheckpointApprovalPlan(candidate); err == nil || plan != nil {
+					t.Errorf("%s accepted invalid secret screen with existing plan=%t", screen.Surface, existing != nil)
+				}
 			}
 		}
+		reject(nil)
+		known := screen.DestinationKind
+		for _, kind := range []secretmatch.DestinationKind{"", "unrecognized", secretmatch.DestinationProcess} {
+			screen.DestinationKind = kind
+			reject(screen)
+		}
+		screen.DestinationKind = known
+		screen.Recipients = []secretmatch.Recipient{secretmatch.LocalRecipient, {
+			ID: "other", Label: "Other", Surface: secretmatch.SurfaceHTTPRequest, Kind: secretmatch.DestinationModelProvider,
+		}}
+		reject(screen)
+		screen.Recipients = nil
+		screen.Surface = "undeclared"
+		screen.SourcePath = ""
+		screen.OriginKind = ""
+		reject(screen)
 	}
 }
 

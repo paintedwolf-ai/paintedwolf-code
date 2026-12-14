@@ -22,6 +22,12 @@ var errUndeclaredApprovalPayload = errors.New("undeclared approval payload")
 // CompileCheckpointApprovalPlan composes every contribution already resolved
 // for a checkpoint into the single plan persisted, rendered and applied.
 func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error) {
+	screen, isSecret := req.Payload.(*SecretScreen)
+	if isSecret {
+		if err := screen.validateDestinations(); err != nil {
+			return nil, err
+		}
+	}
 	if req.ApprovalPlan != nil {
 		return req.ApprovalPlan, nil
 	}
@@ -83,7 +89,6 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	}
 
 	options := approvalOptionsFromOffers(req.GrantOffers, true)
-	screen := PayloadAs[*SecretScreen](req.Payload)
 	switch {
 	case action.Execution.PackageExecution != nil:
 		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
