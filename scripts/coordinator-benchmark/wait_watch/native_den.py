@@ -88,7 +88,7 @@ def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf
         return rows
 
     before_tree = _snapshot_atspi()
-    actions = [{"kind": "keyboard", "key": "Tab", "ts_ns": time.time_ns()}]
+    actions = [DenObserver.keyboard_action("Tab")]
     for command in (["windowfocus", "--sync", window_id], ["key", "--window", window_id, "Tab"]):
         navigation = subprocess.run([xdotool, *command], capture_output=True, text=True, check=False)
         if navigation.returncode != 0:
@@ -226,7 +226,7 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
         os_name="Darwin",
         window_id=win_name,
         before_tree=[["window", win_name]],
-        actions=[{"kind": "keyboard", "key": "Tab", "key_code": 48, "ts_ns": time.time_ns()}],
+        actions=[DenObserver.keyboard_action("Tab", key_code=48)],
         after_tree=[["window", win_name]],
         screenshot_path=str(screenshot_path) if screenshot_sha else "",
         screenshot_sha256=screenshot_sha,

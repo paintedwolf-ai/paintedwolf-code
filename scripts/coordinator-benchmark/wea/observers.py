@@ -21,6 +21,21 @@ from wea.evidence_records import FileObservation
 from vocab_catalog import worker_unsuccessful
 
 
+def blocked_native_den(
+    schema: str, tier: str, reason: str, provenance: dict[str, Any], **evidence: Any,
+) -> dict[str, Any]:
+    """Retain partial desktop observations without counting a blocked run as a pass."""
+    return {
+        **evidence,
+        "schema": schema,
+        "tier": tier,
+        "status": "blocked",
+        "blocked_reason": reason,
+        "provenance": provenance,
+        "passed": False,
+    }
+
+
 def wait_child_session(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
     """Wait for a child identity without accepting an unsuccessful job's stale one."""
     if not job_id:

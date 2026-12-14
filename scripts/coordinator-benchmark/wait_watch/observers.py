@@ -469,6 +469,14 @@ class RenderedInputObserver:
 class DenObserver:
     """Observer 5: native Den accessibility / keyboard-navigation capture schema."""
 
+    @staticmethod
+    def keyboard_action(key: str, *, key_code: int | None = None) -> dict[str, Any]:
+        """Capture the native key code only on platforms that report one."""
+        action = {"kind": "keyboard", "key": key, "ts_ns": time.time_ns()}
+        if key_code is not None:
+            action["key_code"] = key_code
+        return action
+
     def __init__(
         self,
         *,
