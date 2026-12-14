@@ -173,7 +173,7 @@ func (p *Publisher) sessionEventFields(ctx context.Context, ev *api.SessionEvent
 // PublishSession emits a session event. A caller that did not just commit the
 // status under the session lock passes an empty status, read after the revision.
 func (p *Publisher) PublishSession(ctx context.Context, projectIDOrDir, sessionID string, status api.SessionStatus, lastMessage string) {
-	p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, Status: status, LastMessage: lastMessage})
+	_ = p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, Status: status, LastMessage: lastMessage})
 }
 
 // PublishSessionIdle emits a typed idle transition.
@@ -182,15 +182,15 @@ func (p *Publisher) PublishSessionIdle(
 	projectIDOrDir, sessionID, lastMessage string,
 	disposition api.SessionIdleDisposition,
 ) {
-	p.publishSession(ctx, projectIDOrDir, api.SessionEvent{
+	_ = p.publishSession(ctx, projectIDOrDir, api.SessionEvent{
 		ID: sessionID, Status: api.SessionStatusIdle, LastMessage: lastMessage, IdleDisposition: disposition,
 	})
 }
 
 // publishSession completes and publishes ev, which names the session and its edge.
-func (p *Publisher) publishSession(ctx context.Context, projectIDOrDir string, ev api.SessionEvent) {
+func (p *Publisher) publishSession(ctx context.Context, projectIDOrDir string, ev api.SessionEvent) error {
 	if p == nil || p.Hub == nil {
-		return
+		return nil
 	}
 	sessionID := ev.ID
 	if ev.Status != api.SessionStatusBusy {
@@ -208,13 +208,21 @@ func (p *Publisher) publishSession(ctx context.Context, projectIDOrDir string, e
 	if p.SessionObserver != nil {
 		p.SessionObserver.ObserveSession(ctx, ev)
 	}
-	logPublishFailure(ctx, "publishSession", api.EventTopicSession, p.Hub.Publish(ctx, api.EventTopicSession, key, ev))
+	err := p.Hub.Publish(ctx, api.EventTopicSession, key, ev)
+	logPublishFailure(ctx, "publishSession", api.EventTopicSession, err)
 	p.PublishAttention(ctx)
+	return err
 }
 
 // PublishSessionHostError emits a structured host failure with the session's current state.
 func (p *Publisher) PublishSessionHostError(ctx context.Context, projectIDOrDir, sessionID string, hostErr api.SessionHostError) {
-	p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, HostError: &hostErr})
+	_ = p.PublishSessionHostErrorErr(ctx, projectIDOrDir, sessionID, hostErr)
+}
+
+// PublishSessionHostErrorErr emits a structured host failure and returns any
+// scope-validation or hub delivery error.
+func (p *Publisher) PublishSessionHostErrorErr(ctx context.Context, projectIDOrDir, sessionID string, hostErr api.SessionHostError) error {
+	return p.publishSession(ctx, projectIDOrDir, api.SessionEvent{ID: sessionID, HostError: &hostErr})
 }
 
 // SessionLister names the sessions of a project that present its board.

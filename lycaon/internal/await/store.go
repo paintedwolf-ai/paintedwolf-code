@@ -491,7 +491,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, session_id, COALESCE(winner_json, '{"kind":"timer","outcome":"timed_out"}')
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, session_id, project_id, COALESCE(winner_json, '{"kind":"timer","outcome":"timed_out"}')
 		FROM wait_leases
 		WHERE worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL
 		ORDER BY resolved_at, id`)
@@ -503,7 +503,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 	for rows.Next() {
 		var lease Lease
 		var winner string
-		if err := rows.Scan(&lease.ID, &lease.SessionID, &winner); err != nil {
+		if err := rows.Scan(&lease.ID, &lease.SessionID, &lease.ProjectID, &winner); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(winner), &lease.Winner); err != nil {
