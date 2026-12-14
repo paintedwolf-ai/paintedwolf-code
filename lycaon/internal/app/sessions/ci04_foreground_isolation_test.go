@@ -158,6 +158,12 @@ func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (
 	return srv, &count
 }
 
+type ci04ScreenedRoutingClient struct {
+	*ci01RoutingClient
+}
+
+func (ci04ScreenedRoutingClient) OwnsDispatchObserver() bool { return true }
+
 type ci04Hold struct {
 	name    string
 	entered chan struct{}
@@ -416,7 +422,7 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 					},
 				},
 				Model: promptloop.ModelDeps{
-					LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+					LLM: ci04ScreenedRoutingClient{ci01RoutingClient: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"}},
 					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 							return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
@@ -548,7 +554,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					},
 				},
 				Model: promptloop.ModelDeps{
-					LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+					LLM: ci04ScreenedRoutingClient{ci01RoutingClient: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"}},
 					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(bctx context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 							if tc.name == "budget_calculation" && holdEnabled.Load() {

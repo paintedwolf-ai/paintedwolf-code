@@ -81,6 +81,8 @@ type prepGateStreamClient struct {
 	dispatches     atomic.Int64
 }
 
+func (*prepGateStreamClient) OwnsDispatchObserver() bool { return true }
+
 func (c *prepGateStreamClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	return &modelcall.Completion{Content: "ok", ProviderID: "test", Model: "test-model", FinishReason: "end_turn"}, nil
 }
