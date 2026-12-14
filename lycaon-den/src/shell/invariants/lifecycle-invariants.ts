@@ -8,7 +8,7 @@ import {
   findJsxElements,
   findJsxSubtreesWithAttr,
   findPropertyAssignments,
-} from "./ast-helpers.ts";
+} from "../test/ast-helpers.ts";
 import {
   denSrc,
   denTypeScriptFile,

@@ -10,7 +10,7 @@ import {
   findJsxElements,
   getJsxAttribute,
   jsxAttrExpression,
-} from "./ast-helpers.ts";
+} from "../test/ast-helpers.ts";
 import {
   denTypeScriptFile,
   shellCorpus,

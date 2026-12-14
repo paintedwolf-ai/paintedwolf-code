@@ -1,7 +1,7 @@
 import { expect } from "vitest";
 import { CONTEXT_NAV_CATALOG } from "../../../shared/app-state-types.ts";
 import { DEFAULT_PLACEMENT } from "../stage-placement.ts";
-import { findCallExpressions, findFunction, hasAwaitCall } from "./ast-helpers.ts";
+import { findCallExpressions, findFunction, hasAwaitCall } from "../test/ast-helpers.ts";
 import {
   denTypeScriptFile,
   shellCorpus,
