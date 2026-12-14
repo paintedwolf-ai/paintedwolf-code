@@ -51,10 +51,10 @@ func TestProviderMetaProjectsBundledRuntimeIndependentlyOfLocalRuntime(t *testin
 	}
 	withoutRuntime := &Registry{}
 	withoutRuntime.catalog = cat
-	if meta := withoutRuntime.catalogOnlyMeta(nativeEntry); !meta.BundledRuntime || meta.LocalRuntime != nil {
+	if meta := withoutRuntime.catalogOnlyMeta(nativeEntry, nil); !meta.BundledRuntime || meta.LocalRuntime != nil {
 		t.Fatalf("catalogOnlyMeta nativegen = (bundled=%v, localRuntime=%v), want (true, nil)", meta.BundledRuntime, meta.LocalRuntime)
 	}
-	if meta := withoutRuntime.catalogOnlyMeta(openaiEntry); meta.BundledRuntime || meta.LocalRuntime != nil {
+	if meta := withoutRuntime.catalogOnlyMeta(openaiEntry, nil); meta.BundledRuntime || meta.LocalRuntime != nil {
 		t.Fatalf("catalogOnlyMeta openai = (bundled=%v, localRuntime=%v), want (false, nil)", meta.BundledRuntime, meta.LocalRuntime)
 	}
 
