@@ -97,10 +97,12 @@ func startFSEventStream(path string, start func(*fsevents.EventStream) error) (*
 }
 
 func startFSEventStreamPaths(paths []string, start func(*fsevents.EventStream) error) (*fsevents.EventStream, error) {
+	// Subscribe from now (Resume: false, EventID: 0); callers reconcile the
+	// registration window via opening and extended-stream resync signals.
 	stream := &fsevents.EventStream{
 		Paths: paths, Events: make(chan []fsevents.Event, 128),
 		Flags:   fsevents.FileEvents | fsevents.NoDefer | fsevents.WatchRoot,
-		Latency: fseventsLatency, Resume: true, EventID: fsevents.LatestEventID(),
+		Latency: fseventsLatency, Resume: false,
 	}
 	if err := start(stream); err != nil {
 		return nil, err
@@ -155,6 +157,9 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	w.pumps = append(w.pumps, sp)
 	w.wg.Add(1)
 	w.mu.Unlock()
+	// Queue the registration resync before starting the pump so observers
+	// reconcile any pre-Start changes ahead of live events on this stream.
+	w.enqueue(fseventsDelivery{resync: true})
 	go w.pump(sp)
 	return nil
 }
