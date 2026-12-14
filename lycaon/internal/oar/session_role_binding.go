@@ -166,6 +166,13 @@ func publishTypedSessionRoleFactOnPublisher(gc *GuardContext, pub *FactPublisher
 		return nil
 	}
 	if gc.SessionRoleObservation == nil {
+		srcPub, err := pub.ForSource(SessionRoleSourceSymbol)
+		if err != nil {
+			return fmt.Errorf("oar session role binding: %w", err)
+		}
+		if err := PublishFact(srcPub, SessionRoleFactKey, ""); err != nil {
+			return fmt.Errorf("oar session role binding: %w", err)
+		}
 		return nil
 	}
 	if !gc.SessionRoleObservation.authenticated {

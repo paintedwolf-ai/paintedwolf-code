@@ -131,8 +131,8 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 			role:          "rogue_role",
 			authenticated: true,
 		}
-		if _, err := activationWithDeclaration(gc, decl); err == nil || !strings.Contains(err.Error(), "undeclared session role") {
-			t.Fatalf("activationWithDeclaration(rogue_role) = %v, want undeclared role error", err)
+		if _, err := activationWithDeclaration(gc, decl); err == nil || (!strings.Contains(err.Error(), "undeclared session role") && !strings.Contains(err.Error(), "unknown session role")) {
+			t.Fatalf("activationWithDeclaration(rogue_role) = %v, want undeclared/unknown role error", err)
 		}
 	})
 

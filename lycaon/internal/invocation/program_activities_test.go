@@ -12,7 +12,7 @@ import (
 )
 
 func makeActivityRule(role, group, label, phase string) activityRule {
-	return activityRule{role: role, group: group, label: label, phase: phase}
+	return activityRule{role: role, group: group, label: label, phase: api.CommandActivityPhase(phase)}
 }
 
 func activityFixture(id, parent, operation, command string, start int) activityInput {
