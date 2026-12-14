@@ -352,8 +352,10 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 
 	sess := &api.Session{ID: f.Session, ProjectID: proj.ID}
 	provider := workspaceManifestProvider{
-		getSession:      func(context.Context, string) (*api.Session, error) { return sess, nil },
-		getRoots:        func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return []projectroot.RootRef{rootRef}, nil },
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+			return []projectroot.RootRef{rootRef}, nil
+		},
 		currentSnapshot: cat.Current,
 	}
 	publisher := outputReachPublisher{
