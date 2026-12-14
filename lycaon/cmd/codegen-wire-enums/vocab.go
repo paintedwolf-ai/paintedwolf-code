@@ -52,8 +52,8 @@ type EnumDef struct {
 	// vocabulary does not currently declare: the zero value, a retired value
 	// or a value no build declares. The generator emits Effective, and
 	// decisions read the value only through it.
-	Restrictive string      `yaml:"restrictive"`
-	Values      []EnumValue `yaml:"values"`
+	Restrictive   string      `yaml:"restrictive"`
+	Values        []EnumValue `yaml:"values"`
 	sourcePath    string
 	goPackageName string
 }

@@ -573,6 +573,8 @@ func SocketResolveReject(err error) *toolrejection.ToolReject {
 				code = isolation.CodeSocketPathChanged
 			case confine.SocketResolveRefused:
 				code = isolation.CodeSocketPathRefused
+			default:
+				code = isolation.CodeSocketPathRefused
 			}
 		}
 		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
