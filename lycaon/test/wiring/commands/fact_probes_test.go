@@ -53,6 +53,9 @@ var programProbes = []programProbe{
 	{program: "tee", source: "printf 'x' | tee {w}/tee-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
 		return fileIs(dir, "tee-probe.txt", "x")
 	}},
+	{program: "cp", source: "cp notes.txt {w}/cp-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
+		return fileIs(dir, "cp-probe.txt", probeNotes)
+	}},
 	{program: "touch", source: "touch {w}/touch-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
 		_, err := os.Stat(filepath.Join(dir, "touch-probe.txt"))
 		return err == nil
