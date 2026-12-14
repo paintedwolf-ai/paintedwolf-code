@@ -28,14 +28,14 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		// without source.history, and review adjudication / active-workflow /
 		// security-challenge without workflow.review.
 		ownCoordinatorProfileWith("coordinator-preview-only", func() ([]hoststate.CustomizationSeed, error) {
-			challenge, err := securitySurveyPhaseSeeds("challenge")
+			reviewAdjudicate, err := securitySurveyPhaseSeeds("claims")
 			if err != nil {
 				return nil, err
 			}
 			return append([]hoststate.CustomizationSeed{
 				pendingOverlaySeed(),
 				ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsDualNonGitFirst, hoststate.LoadingFloorOnly),
-			}, challenge...), nil
+			}, reviewAdjudicate...), nil
 		}),
 		// Restores files and dispatches without verify or mutating command: a
 		// surface card that may edit and dispatch without running commands.
