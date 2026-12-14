@@ -293,8 +293,10 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		t.Fatalf("published reach output missing expected caller or merged declarations:\n%s", body)
 	}
 
-	// Suppressed/disabled policy control: settle(delivered=false) leaves area unclaimed.
-	svc.Settle(cand, false, true)
+	// Suppressed/disabled policy control: lines delivered, note suppressed (true, false)
+	// must leave the area unclaimed for retry; subsequent real delivery (true, true)
+	// must claim the area and deduplicate a third request in the same session.
+	svc.Settle(cand, true, false)
 	cand2, ok2 := svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",
@@ -309,9 +311,24 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		},
 	})
 	if !ok2 {
-		t.Fatalf("expected area to remain available after suppressed delivery")
+		t.Fatalf("expected area to remain available after suppressed note delivery")
 	}
 	svc.Settle(cand2, true, true)
+	if dupCand, okDup := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "sess-1",
+		ProjectID:        "proj1",
+		SessionOutputDir: outDir,
+		TurnID:           "turn-2b",
+		CallerID:         "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-2b",
+			TurnID:       "turn-2b",
+			CallerID:     "coordinator",
+			AreaReads:    []guidance.SourceNavAreaRead{ar1, ar3},
+		},
+	}); okDup {
+		t.Fatalf("expected area to be deduplicated after real delivery, got %+v", dupCand.Note)
+	}
 
 	// Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
 	docCand, okDoc := svc.Prepare(ctx, sourcenav.EvaluateInput{
