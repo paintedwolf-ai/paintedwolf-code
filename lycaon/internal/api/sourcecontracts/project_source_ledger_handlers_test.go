@@ -278,6 +278,7 @@ func TestWorkerChangesReturnsLedgerRowsByRoot(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	jobID, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",
@@ -520,6 +521,7 @@ func TestWorkerChangesRejectsUnknownWorker(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	_, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",
@@ -544,6 +546,7 @@ func TestWorkerChangesWithoutRecordedEditsIsEmpty(t *testing.T) {
 	q := workertest.NewQueue(t, 1, "p1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	parent := "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	jobID, err := q.EnqueueWithProjectID(t.Context(), "p1", wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       "p1",

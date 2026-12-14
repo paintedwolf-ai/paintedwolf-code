@@ -52,7 +52,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 		}
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
-	entries, _ := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
+	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
 	var suggested []string
 	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
 		suggested = paths
@@ -72,7 +72,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	return api.WorkerChangeReport{
 		ChangedPaths:   append([]string(nil), proof.ChangedPaths...),
 		Changed:        changed,
-		WorkspaceDirty: proof.WorkspaceDirty,
+		WorkspaceDirty: proof.WorkspaceDirty || (inspectErr != nil && task.EffectiveScope().IsWrite()),
 		MutationTools:  append([]string(nil), proof.MutationTools...),
 		SurveyTools:    append([]string(nil), proof.SurveyTools...),
 		ReceiptCount:   proof.ReceiptCount,

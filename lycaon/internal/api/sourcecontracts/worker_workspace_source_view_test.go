@@ -172,7 +172,8 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 		SnapshotComplete: true,
 	}))
 	job1, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "w1", Brief: "w1", WorkerName: "alpha", ProjectID: p.ID, ParentSessionID: chat1.ID,
+		AgentType: "implementer",
+		Prompt:    "w1", Brief: "w1", WorkerName: "alpha", ProjectID: p.ID, ParentSessionID: chat1.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch1,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -187,7 +188,8 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 		SnapshotComplete: true,
 	}))
 	job2, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "w2", Brief: "w2", WorkerName: "beta", ProjectID: p.ID, ParentSessionID: chat2.ID,
+		AgentType: "implementer",
+		Prompt:    "w2", Brief: "w2", WorkerName: "beta", ProjectID: p.ID, ParentSessionID: chat2.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch2,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

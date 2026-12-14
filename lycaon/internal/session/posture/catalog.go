@@ -36,7 +36,8 @@ type catalogEntryYAML struct {
 }
 
 var (
-	catalogOnce sync.Once
+	catalogMu   sync.Mutex
+	catalogGen  uint64
 	catalogData map[api.SessionPosture]CatalogEntry
 	catalogErr  error
 )
@@ -69,12 +70,26 @@ func DecodeCatalog(data []byte, source string) (map[api.SessionPosture]CatalogEn
 	return entries, nil
 }
 
-// LoadCatalog reads and caches the shipped session-postures.yaml catalog.
+// LoadCatalog caches only immutable bundled catalogs. A disk overlay can
+// change without a source swap.
 func LoadCatalog() (map[api.SessionPosture]CatalogEntry, error) {
-	catalogOnce.Do(func() {
-		catalogData, catalogErr = loadShippedCatalog()
-	})
-	return catalogData, catalogErr
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
+	for {
+		generation := config.SourceGeneration()
+		if !config.SourceImmutable() {
+			return loadShippedCatalog()
+		}
+		if generation == catalogGen && (catalogData != nil || catalogErr != nil) {
+			return catalogData, catalogErr
+		}
+		data, err := loadShippedCatalog()
+		if generation != config.SourceGeneration() || !config.SourceImmutable() {
+			continue
+		}
+		catalogGen, catalogData, catalogErr = generation, data, err
+		return data, err
+	}
 }
 
 func loadShippedCatalog() (map[api.SessionPosture]CatalogEntry, error) {
