@@ -4,30 +4,32 @@ import "testing"
 
 func TestHostContentSourceRegistry(t *testing.T) {
 	t.Parallel()
-	specs := AllHostContentSources()
-	if len(specs) == 0 {
+	sources := AllHostContentSources()
+	if len(sources) == 0 {
 		t.Fatal("AllHostContentSources() returned empty slice")
 	}
-	seen := make(map[string]struct{}, len(specs))
-	for _, spec := range specs {
-		if spec.Source == "" {
+	seen := make(map[string]struct{}, len(sources))
+	for _, source := range sources {
+		if source == "" {
 			t.Fatal("declared host content source has empty name")
 		}
-		if _, dup := seen[spec.Source]; dup {
-			t.Fatalf("duplicate host content source %q", spec.Source)
+		if _, dup := seen[source]; dup {
+			t.Fatalf("duplicate host content source %q", source)
 		}
-		seen[spec.Source] = struct{}{}
-		if !IsDeclaredHostContentSource(spec.Source) {
-			t.Errorf("IsDeclaredHostContentSource(%q) = false, want true", spec.Source)
+		seen[source] = struct{}{}
+		if !IsDeclaredHostContentSource(source) {
+			t.Errorf("IsDeclaredHostContentSource(%q) = false, want true", source)
 		}
-		if got := HostContentSourceModelVisible(spec.Source); got != spec.ModelVisible {
-			t.Errorf("HostContentSourceModelVisible(%q) = %v, want %v", spec.Source, got, spec.ModelVisible)
+		wantVisible := source != ContentSourcePolicyFeedback
+		if got := HostContentSourceModelVisible(source); got != wantVisible {
+			t.Errorf("HostContentSourceModelVisible(%q) = %v, want %v", source, got, wantVisible)
 		}
 	}
 	// Mutating the returned copy must not alter the registry.
-	specs[0].ModelVisible = !specs[0].ModelVisible
-	if got := HostContentSourceModelVisible(specs[0].Source); got == specs[0].ModelVisible {
-		t.Fatalf("mutating AllHostContentSources() copy affected registry for %q", specs[0].Source)
+	original := sources[0]
+	sources[0] = "mutated_source"
+	if !IsDeclaredHostContentSource(original) || IsDeclaredHostContentSource("mutated_source") {
+		t.Fatalf("mutating AllHostContentSources() copy affected registry")
 	}
 	// Undeclared and empty sources fail closed.
 	for _, undeclared := range []string{"", "undeclared_host_source", "policy_feedback_v2"} {

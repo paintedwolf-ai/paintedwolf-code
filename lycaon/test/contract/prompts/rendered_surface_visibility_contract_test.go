@@ -29,17 +29,14 @@ var (
 func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 	t.Parallel()
 
-	specs := append(api.AllHostContentSources(), api.HostContentSourceSpec{
-		Source:       "undeclared_host_internal_source",
-		ModelVisible: false,
-	})
+	sources := append(api.AllHostContentSources(), "undeclared_host_internal_source")
 	origins := api.AllMessageOriginValues()
 
-	for _, spec := range specs {
+	for _, source := range sources {
 		for _, origin := range origins {
 			for _, authority := range allContentAuthorities {
-				sentinel := fmt.Sprintf("SENTINEL_%s_%s_%s", spec.Source, origin, authority)
-				wantVisible := expectedPartVisibility(origin, spec)
+				sentinel := fmt.Sprintf("SENTINEL_%s_%s_%s", source, origin, authority)
+				wantVisible := expectedPartVisibility(origin, source)
 
 				msg := api.Message{
 					ID:        "msg-1",
@@ -52,7 +49,7 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 						Origin:    origin,
 						Authority: authority,
 						TrustTier: api.ContentTrustTierTrusted,
-						Source:    spec.Source,
+						Source:    source,
 					}},
 				}
 
@@ -61,16 +58,16 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 					gotOnce := containsSentinel(once, sentinel)
 					if gotOnce != wantVisible {
 						t.Errorf("ProjectFor(%s) source=%q origin=%s authority=%s: visible=%v, want %v",
-							audience, spec.Source, origin, authority, gotOnce, wantVisible)
+							audience, source, origin, authority, gotOnce, wantVisible)
 					}
 					twice := transcript.ProjectFor(audience, once)
 					if gotTwice := containsSentinel(twice, sentinel); gotTwice != wantVisible {
 						t.Errorf("ProjectFor(%s) repeat source=%q origin=%s authority=%s: visible=%v, want %v",
-							audience, spec.Source, origin, authority, gotTwice, wantVisible)
+							audience, source, origin, authority, gotTwice, wantVisible)
 					}
 					if once[len(once)-1].Content != twice[len(twice)-1].Content {
 						t.Errorf("ProjectFor(%s) not idempotent source=%q origin=%s authority=%s",
-							audience, spec.Source, origin, authority)
+							audience, source, origin, authority)
 					}
 				}
 
@@ -83,11 +80,11 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 				)
 				if err != nil {
 					t.Fatalf("BuildCompactionInput source=%q origin=%s authority=%s: %v",
-						spec.Source, origin, authority, err)
+						source, origin, authority, err)
 				}
 				if gotCompact := strings.Contains(input.Text, sentinel); gotCompact != wantVisible {
 					t.Errorf("BuildCompactionInput source=%q origin=%s authority=%s: visible=%v, want %v",
-						spec.Source, origin, authority, gotCompact, wantVisible)
+						source, origin, authority, gotCompact, wantVisible)
 				}
 			}
 		}
@@ -196,10 +193,7 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T) {
 	t.Parallel()
 
-	specs := append(api.AllHostContentSources(), api.HostContentSourceSpec{
-		Source:       "undeclared_inherited_host_source",
-		ModelVisible: false,
-	})
+	sources := append(api.AllHostContentSources(), "undeclared_inherited_host_source")
 	hostEnvelopes := []struct {
 		name       string
 		role       api.MessageRole
@@ -212,9 +206,10 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 	}
 
 	for _, env := range hostEnvelopes {
-		for _, spec := range specs {
+		for _, source := range sources {
+			wantVisible := api.HostContentSourceModelVisible(source)
 			for _, authority := range allContentAuthorities {
-				sentinel := fmt.Sprintf("INHERITED_%s_%s_%s", env.name, spec.Source, authority)
+				sentinel := fmt.Sprintf("INHERITED_%s_%s_%s", env.name, source, authority)
 				msg := api.Message{
 					ID:         "inherited-1",
 					Role:       env.role,
@@ -225,20 +220,20 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 					ContentParts: []api.MessageContentPart{{
 						Content:   sentinel,
 						Authority: authority,
-						Source:    spec.Source,
+						Source:    source,
 					}},
 				}
 
 				for _, audience := range allContentAudiences {
 					once := transcript.ProjectFor(audience, []api.Message{msg})
-					if got := containsSentinel(once, sentinel); got != spec.ModelVisible {
+					if got := containsSentinel(once, sentinel); got != wantVisible {
 						t.Errorf("ProjectFor(%s) envelope=%s source=%q authority=%s: visible=%v, want %v",
-							audience, env.name, spec.Source, authority, got, spec.ModelVisible)
+							audience, env.name, source, authority, got, wantVisible)
 					}
 					twice := transcript.ProjectFor(audience, once)
-					if got := containsSentinel(twice, sentinel); got != spec.ModelVisible {
+					if got := containsSentinel(twice, sentinel); got != wantVisible {
 						t.Errorf("ProjectFor(%s) repeat envelope=%s source=%q authority=%s: visible=%v, want %v",
-							audience, env.name, spec.Source, authority, got, spec.ModelVisible)
+							audience, env.name, source, authority, got, wantVisible)
 					}
 				}
 
@@ -251,11 +246,11 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 				)
 				if err != nil {
 					t.Fatalf("BuildCompactionInput envelope=%s source=%q authority=%s: %v",
-						env.name, spec.Source, authority, err)
+						env.name, source, authority, err)
 				}
-				if got := strings.Contains(input.Text, sentinel); got != spec.ModelVisible {
+				if got := strings.Contains(input.Text, sentinel); got != wantVisible {
 					t.Errorf("BuildCompactionInput envelope=%s source=%q authority=%s: visible=%v, want %v",
-						env.name, spec.Source, authority, got, spec.ModelVisible)
+						env.name, source, authority, got, wantVisible)
 				}
 			}
 		}
@@ -354,14 +349,14 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 	}
 }
 
-func expectedPartVisibility(origin api.MessageOrigin, spec api.HostContentSourceSpec) bool {
+func expectedPartVisibility(origin api.MessageOrigin, source string) bool {
 	switch origin {
 	case api.MessageOriginUser, api.MessageOriginModel, api.MessageOriginTool,
 		api.MessageOriginPeerAgent, api.MessageOriginProject,
 		api.MessageOriginAttachment, api.MessageOriginRetrieval:
-		return spec.Source != api.ContentSourcePolicyFeedback
+		return source != api.ContentSourcePolicyFeedback
 	default:
-		return spec.ModelVisible
+		return api.HostContentSourceModelVisible(source)
 	}
 }
 
