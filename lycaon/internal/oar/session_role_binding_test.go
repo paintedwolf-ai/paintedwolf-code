@@ -198,7 +198,7 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 		posture   string
 		mode      string
 		surface   string
-		wantCode  string
+		wantRule  string
 		wantRole  string
 	}{
 		{
@@ -208,7 +208,7 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 			posture:   "worker",
 			mode:      "worker",
 			surface:   "worker",
-			wantCode:  "ROLE_COORDINATOR_HIT",
+			wantRule:  "ROLE_COORDINATOR_HIT",
 			wantRole:  SessionRoleCoordinator,
 		},
 		{
@@ -218,7 +218,7 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 			posture:   "coordinator",
 			mode:      "coordinator",
 			surface:   "coordinator",
-			wantCode:  "ROLE_WORKER_HIT",
+			wantRule:  "ROLE_WORKER_HIT",
 			wantRole:  SessionRoleWorker,
 		},
 		{
@@ -228,7 +228,7 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 			posture:   "build",
 			mode:      "auto",
 			surface:   "coordinator",
-			wantCode:  "ROLE_WORKER_HIT",
+			wantRule:  "ROLE_WORKER_HIT",
 			wantRole:  SessionRoleWorker,
 		},
 		{
@@ -238,7 +238,7 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 			posture:   "build",
 			mode:      "auto",
 			surface:   "coordinator",
-			wantCode:  "",
+			wantRule:  "",
 			wantRole:  "",
 		},
 	}
@@ -258,12 +258,12 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EvaluateBlock: %v", err)
 			}
-			gotCode := ""
+			gotRule := ""
 			if res.Decision != nil {
-				gotCode = res.Decision.Code
+				gotRule = res.Decision.Rule
 			}
-			if gotCode != tc.wantCode {
-				t.Fatalf("decision code = %q, want %q", gotCode, tc.wantCode)
+			if gotRule != tc.wantRule {
+				t.Fatalf("decision rule = %q, want %q", gotRule, tc.wantRule)
 			}
 		})
 	}
@@ -311,7 +311,7 @@ func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 		wantAuthority FactAuthority
 		wantWrittenBy string
 		wantVal       string
-		wantCode      string
+		wantRule      string
 		wantErrored   bool
 	}{
 		{
@@ -320,7 +320,7 @@ func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 			wantPresent:   false,
 			wantAuthority: 0,
 			wantWrittenBy: "",
-			wantCode:      "ROLE_EMPTY_DEFAULT",
+			wantRule:      "ROLE_EMPTY_DEFAULT",
 		},
 		{
 			name: "diagnostic_only",
@@ -331,7 +331,7 @@ func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 			wantPresent:   false,
 			wantAuthority: 0,
 			wantWrittenBy: "",
-			wantCode:      "ROLE_EMPTY_DEFAULT",
+			wantRule:      "ROLE_EMPTY_DEFAULT",
 		},
 		{
 			name: "invalid",
@@ -354,7 +354,7 @@ func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 			wantAuthority: AuthorityEngine,
 			wantWrittenBy: SessionRoleSourceSymbol,
 			wantVal:       SessionRoleWorker,
-			wantCode:      "ROLE_WORKER_HIT",
+			wantRule:      "ROLE_WORKER_HIT",
 		},
 		{
 			name: "real_coordinator",
@@ -365,7 +365,7 @@ func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 			wantAuthority: AuthorityEngine,
 			wantWrittenBy: SessionRoleSourceSymbol,
 			wantVal:       SessionRoleCoordinator,
-			wantCode:      "ROLE_COORDINATOR_HIT",
+			wantRule:      "ROLE_COORDINATOR_HIT",
 		},
 	}
 
@@ -415,8 +415,8 @@ func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
 				}
 				return
 			}
-			if res.Decision == nil || res.Decision.Code != tc.wantCode {
-				t.Fatalf("EvaluateBlock decision = %+v, want code %q", res.Decision, tc.wantCode)
+			if res.Decision == nil || res.Decision.Rule != tc.wantRule {
+				t.Fatalf("EvaluateBlock decision = %+v, want rule %q", res.Decision, tc.wantRule)
 			}
 		})
 	}
