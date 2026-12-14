@@ -2,11 +2,10 @@ package promptcachesim_test
 
 import (
 	"context"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -49,18 +48,9 @@ func parityPolicyMsg(rootID, path, content string) api.Message {
 	}
 }
 
-func parityModuleRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
 func newPrefixParityEngine(t *testing.T) *assembly.AssemblyEngine {
 	t.Helper()
-	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: parityModuleRoot(t)})
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	rootPolicy := parityPolicyMsg("r1", "AGENTS.md", "Root policy: always run ./task.")
 	nestedPolicy := parityPolicyMsg("r1", "sub/AGENTS.md", "Nested policy: sub/ owns its own fixtures.")
 	overlayPolicy := parityPolicyMsg("r1", ".paintedwolf/AGENTS.md", "Overlay policy: keep prefixes stable.")
