@@ -194,8 +194,12 @@ export function providerObservedStatusHints(provider: ProviderMeta): string[] {
       case "unreachable":
         hints.push(MODELS_SETTINGS_COPY.observedTestUnreachable(lastTest.checked_at));
         break;
-      default:
+      case "failed":
         hints.push(MODELS_SETTINGS_COPY.observedTestFailed(lastTest.checked_at));
+        break;
+      default:
+        lastTest.status satisfies never;
+        hints.push(MODELS_SETTINGS_COPY.observedTestUnknown(lastTest.checked_at));
         break;
     }
   } else if (provider.credential_verified_at) {

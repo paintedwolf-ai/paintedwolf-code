@@ -104,8 +104,6 @@ function scannerScopeKind(slot: ScannerSlot): CreateCustomScannerRequest["scope_
       return "dependencies";
     case "secret":
       return "secrets";
-    default:
-      return "custom";
   }
 }
 

@@ -219,6 +219,9 @@ components:
         inclusion: {type: string, enum: [included, truncated, omitted, unavailable]}
         reason: {type: string}
         text: {type: string, description: The excerpt submitted; absent for items that were not sent.}
+        text_form:
+          $ref: '../briefing-text-form.generated.yaml#/components/schemas/BriefingTextForm'
+          description: How the stored text reads; absent on records stored before the host declared it.
     BriefingRecordSection:
       x-go-generate: true
       type: object

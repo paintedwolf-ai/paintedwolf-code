@@ -54,6 +54,24 @@ describe("SourcePathLink", () => {
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({ projectId: "ctx", rootId: "r", jobId: "job-1" }));
   });
 
+  it("opens a job-only link in the workspace the host named for that job, and no other job's", () => {
+    const workerWorkspace = { workspaceKey: "key-1", expectedIncarnation: "inc-1" };
+    for (const linkJob of [undefined, "job-1", "job-2"] as const) {
+      openSourceLocation.mockClear();
+      const view = render(() => (
+        <SourceContextProvider value={{ projectId: "ctx", rootRefs: [{ id: "r", path: "/repo" }], jobId: "job-1", workerWorkspace }}>
+          <SourcePathLink path="a.ts" jobId={linkJob} />
+        </SourceContextProvider>
+      ));
+      fireEvent.click(screen.getByTestId("source-path-link"));
+      const args = openSourceLocation.mock.calls[0]?.[0];
+      expect(args?.jobId).toBe(linkJob ?? "job-1");
+      expect(args?.workspaceKey).toBe(linkJob === "job-2" ? undefined : "key-1");
+      expect(args?.expectedIncarnation).toBe(linkJob === "job-2" ? undefined : "inc-1");
+      view.unmount();
+    }
+  });
+
   it("keeps the context menu bound to the source that opened it", () => {
     const [path, setPath] = createSignal("first.ts");
     render(() => <SourcePathLink projectId="p1" path={path()} line={12}

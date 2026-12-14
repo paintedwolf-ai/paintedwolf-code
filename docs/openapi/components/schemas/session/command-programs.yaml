@@ -308,10 +308,19 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [id, group, label, subject, outcome, state, execution_ids, spans]
+      required: [id, group, headline_tier, label, subject, outcome, state, execution_ids, spans]
       properties:
         id: {type: string, format: uuid}
         group: {type: string}
+        headline_tier:
+          type: integer
+          minimum: 0
+          maximum: 2
+          description: >-
+            Rank of the group within its phase when naming a span of
+            activities: 0 for setup and bookkeeping, 1 for the main work, 2
+            for codebase-wide passes. Headline ranking compares this, never the
+            display group.
         phase:
           type: string
           enum: [inspect, execute, mutate]

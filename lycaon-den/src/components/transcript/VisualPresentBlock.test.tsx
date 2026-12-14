@@ -224,6 +224,14 @@ describe("reference-as-pointer dedup", () => {
     });
     const messages: Message[] = [
       {
+        id: "tool-nav",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "ok",
+        ord: 0,
+        created_at: "t",
+        tool_result: { content: "ok", visual: { id: "art-nav", mime: "image/png", source: "render" } },
+      },
+      {
         id: "asst-1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
         content: "first",
@@ -280,6 +288,14 @@ describe("reference-as-pointer dedup", () => {
       getSessionArtifact: vi.fn(async () => pngBlob()),
     });
     const messages: Message[] = [
+      {
+        id: "tool-virtual",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "ok",
+        ord: 0,
+        created_at: "t",
+        tool_result: { content: "ok", visual: { id: "art-virtual", mime: "image/png", source: "render" } },
+      },
       {
         id: "asst-virtual",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -349,6 +365,14 @@ describe("reference-as-pointer dedup", () => {
     });
     const messages: Message[] = [
       {
+        id: "tool-p",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "ok",
+        ord: 0,
+        created_at: "t",
+        tool_result: { content: "ok", visual: { id: "art-p", mime: "image/png", source: "render" } },
+      },
+      {
         id: "asst-1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
         content: "first",
@@ -408,6 +432,14 @@ describe("reference-as-pointer dedup", () => {
             caption: "Old",
           },
         },
+      },
+      {
+        id: "tool-2",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "ok",
+        ord: 1,
+        created_at: "t",
+        tool_result: { content: "ok", visual: { id: "art-new", mime: "image/png", source: "render" } },
       },
       {
         id: "asst-1",

@@ -258,7 +258,7 @@ func packageExecutionKnown(execution *PackageExecution) bool {
 		return false
 	}
 	for _, pkg := range execution.Packages {
-		if pkg.Status != "resolved" || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
+		if pkg.Status != api.PackageIdentityResolved || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
 			return false
 		}
 	}
@@ -282,7 +282,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 		if pkg.AgeDays != nil {
 			cited = append(cited, fact("package.age_days", strconv.Itoa(*pkg.AgeDays), "registry_identity"))
 		}
-		cited = append(cited, fact("package.identity_status", pkg.Status, "registry_identity"))
+		cited = append(cited, fact("package.identity_status", string(pkg.Status), "registry_identity"))
 		if pkg.SourceRepository != "" {
 			cited = append(cited, fact("package.source_repository", pkg.SourceRepository, "registry_identity"))
 		}
