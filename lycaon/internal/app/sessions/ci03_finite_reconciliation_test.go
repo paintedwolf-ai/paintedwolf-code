@@ -1310,6 +1310,18 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 	}
 }
 
+type awaitingSignalCredentialFiles struct {
+	*credentialFiles
+	onAwait func()
+}
+
+func (a *awaitingSignalCredentialFiles) Await(ctx context.Context, wait tools.CredentialWait) error {
+	if a.onAwait != nil {
+		a.onAwait()
+	}
+	return a.credentialFiles.Await(ctx, wait)
+}
+
 func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
 	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1333,13 +1345,19 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 			})
 
+			cmdEnteredAwait := make(chan struct{})
+			var cmdAwaitOnce sync.Once
+			cmdFiles := &awaitingSignalCredentialFiles{
+				credentialFiles: files,
+				onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
+			}
 			prevConfigure := f.Configure
 			f.Configure = func(tc *tools.ToolContext) {
 				if prevConfigure != nil {
 					prevConfigure(tc)
 				}
 				tc.Identity.ProjectID = "proj-1"
-				tc.Effects.CredentialFiles = files
+				tc.Effects.CredentialFiles = cmdFiles
 			}
 
 			// Synchronized writer goroutine — ONLY the writer increments counters
@@ -1361,6 +1379,19 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 					writerErr = err
 				}
 				writerErrMu.Unlock()
+			}
+			sendPulse := func(label string) {
+				ack := make(chan struct{})
+				select {
+				case pulse <- ack:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out sending writer pulse", label)
+				}
+				select {
+				case <-ack:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out waiting for writer pulse completion", label)
+				}
 			}
 			var readyOnce sync.Once
 			go func() {
@@ -1432,21 +1463,31 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			})
 			testutil.AwaitClosed(t, "writer started", writerReady)
 
-			// 1. Real screened coordinator dispatch through llm.Registry + ModelSecretScreen
-			// + recording provider, synchronized on the actual admission barrier so we prove
-			// writer publications occurred DURING coordinator dispatch.
+			// 1. Focused control for screened provider admission through llm.Registry +
+			// ModelSecretScreen + recording provider, synchronized on the admission barrier.
 			var withhold atomic.Bool
 			admitted := make(chan struct{})
 			provider, sent := replayProvider(t, files, admitted, &withhold)
 			atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
 			releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
 			t.Cleanup(releaseBaseline)
-			var holdBaselineOnce sync.Once
+
+			atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
+			releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
+			t.Cleanup(releaseCmdHold)
+			var cmdHoldArmed atomic.Bool
+			var holdBaselineOnce, holdCmdOnce sync.Once
 			files.index.onScan = func(_, rel string) {
 				if rel == "." {
 					holdBaselineOnce.Do(func() {
 						close(atBaseline)
 						<-releaseBaselineCh
+					})
+				}
+				if cmdHoldArmed.Load() && rel == "worktrees/b" {
+					holdCmdOnce.Do(func() {
+						close(atCmdHold)
+						<-releaseCmdHoldCh
 					})
 				}
 			}
@@ -1464,47 +1505,76 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 				_, err := provider.Complete(t.Context(), req)
 				coordDone <- err
 			}()
-			testutil.AwaitClosed(t, "coordinator entered credential admission", admitted)
-			testutil.AwaitClosed(t, "baseline scan active during coordinator admission", atBaseline)
+			testutil.AwaitClosed(t, "provider entered credential admission", admitted)
+			testutil.AwaitClosed(t, "baseline scan active during provider admission", atBaseline)
 			beforeCoordContent := contentEvents.Load()
 			beforeCoordStruct := structuralEvents.Load()
 			if mode == "deterministic-writer" {
-				ack := make(chan struct{})
-				pulse <- ack
-				testutil.AwaitClosed(t, "deterministic writer published during coordinator admission", ack)
+				sendPulse("provider admission overlap")
 			} else {
-				testutil.WaitFor(t, "80ms writer published during coordinator admission", func() bool {
+				testutil.WaitFor(t, "80ms writer published during provider admission", func() bool {
 					return contentEvents.Load() > beforeCoordContent && structuralEvents.Load() > beforeCoordStruct
 				})
 			}
 			releaseBaseline()
-			testutil.FailErr(t, "coordinator dispatch under active churn", testutil.Receive(t, "coordinator completion", coordDone))
-			sentReq := testutil.Receive(t, "recorded coordinator request", sent)
+			testutil.FailErr(t, "screened provider dispatch under active churn", testutil.Receive(t, "provider completion", coordDone))
+			sentReq := testutil.Receive(t, "recorded provider request", sent)
 			if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
-				t.Fatalf("coordinator request screening failed: %+v", sentReq.Messages)
+				t.Fatalf("provider request screening failed: %+v", sentReq.Messages)
 			}
 
-			// 2. Real command tool execution via programtest while writer is STILL active
-			// (never stopped before dispatch, no quiet wait).
+			// 2. Real programtest command held inside CredentialFiles.Await while a
+			// writer publication completes INSIDE the command's admission window.
+			cmdHoldArmed.Store(true)
+			repochange.Notify(t.Context(), repochange.Event{
+				ProjectDir: rootDir,
+				Kind:       repochange.WorktreeChanged,
+				Source:     repochange.SourceWatcher,
+				Changes:    []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
+			})
+			testutil.AwaitClosed(t, "pending reconciliation active for command admission", atCmdHold)
+
+			type cmdResult struct {
+				out string
+				err error
+			}
+			cmdDone := make(chan cmdResult, 1)
+			go func() {
+				out, err := f.Call(t, t.Context(), `printf "command-probe-ok\n"`)
+				cmdDone <- cmdResult{out: out, err: err}
+			}()
+			select {
+			case <-cmdEnteredAwait:
+			case <-time.After(5 * time.Second):
+				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
+			}
 			beforeCmdContent := contentEvents.Load()
+			beforeCmdStruct := structuralEvents.Load()
 			if mode == "deterministic-writer" {
-				ack := make(chan struct{})
-				pulse <- ack
-				testutil.AwaitClosed(t, "deterministic writer published before command dispatch", ack)
+				sendPulse("command admission overlap")
 			} else {
-				testutil.WaitFor(t, "80ms writer published around command dispatch", func() bool {
-					return contentEvents.Load() > beforeCmdContent
+				testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
+					return contentEvents.Load() > beforeCmdContent && structuralEvents.Load() > beforeCmdStruct
 				})
 			}
-			rawOut, err := f.Call(t, t.Context(), `printf "command-probe-ok\n"`)
-			testutil.FailErr(t, "real command dispatch under active churn", err)
-			if !strings.Contains(rawOut, "command-probe-ok") {
-				t.Fatalf("command output = %q, want command-probe-ok", rawOut)
+			releaseCmdHold()
+			select {
+			case res := <-cmdDone:
+				testutil.FailErr(t, "real command dispatch under active churn", res.err)
+				if !strings.Contains(res.out, "command-probe-ok") {
+					t.Fatalf("command output = %q, want command-probe-ok", res.out)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("real command did not complete within timeout after releasing admission hold")
 			}
 
-			// Only stop writer AFTER both coordinator and command dispatches finished.
+			// Only stop writer AFTER both dispatches finished.
 			stopOnce()
-			<-writerDone
+			select {
+			case <-writerDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("unrelated writer did not shut down within timeout")
+			}
 			writerErrMu.Lock()
 			wErr := writerErr
 			writerErrMu.Unlock()
