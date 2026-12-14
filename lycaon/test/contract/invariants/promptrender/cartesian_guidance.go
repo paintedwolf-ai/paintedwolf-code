@@ -5,8 +5,13 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/catalogview"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -267,58 +272,100 @@ func renderReachBoundGuidance(
 	return nil
 }
 
+// closedEditorPromptVars mirrors editorPromptVars in
+// internal/api/extensionadmin/contributions_invoke.go.
+func closedEditorPromptVars() map[string]any {
+	return map[string]any{
+		"path":         "/workspace/internal/foo/bar.go",
+		"path_display": "internal/foo/bar.go",
+		"root_id":      "root-0",
+		"start_line":   10,
+		"end_line":     25,
+		"symbol":       "LoadConfig",
+		"finding_id":   "finding-1",
+		"instruction":  "ReadConfig",
+	}
+}
+
+func renderEditorPromptSource(ctx context.Context, ref, source string, vars map[string]any) (string, error) {
+	for _, sel := range pongoplain.VariableReferences(source) {
+		root := selectorRoot(sel)
+		if _, ok := vars[root]; !ok {
+			return "", fmt.Errorf("editor prompt %s references undeclared input %q (outside closed editorPromptVars)", ref, sel)
+		}
+	}
+	tmpl, err := pongoplain.Compile(source)
+	if err != nil {
+		return "", fmt.Errorf("compile editor prompt %s: %w", ref, err)
+	}
+	out, err := pongoplain.Execute(ctx, tmpl, vars)
+	if err != nil {
+		return "", fmt.Errorf("execute editor prompt %s: %w", ref, err)
+	}
+	text := strings.TrimSpace(out)
+	if text == "" {
+		return "", fmt.Errorf("empty editor prompt %s", ref)
+	}
+	return text, nil
+}
+
 func renderEditorActionPrompts(
 	ctx context.Context,
 	s *Stock,
-	gr *prompts.GuidanceRenderer,
+	_ *prompts.GuidanceRenderer,
 	wReps []workerRep,
 	sum *CartesianSummary,
 ) error {
-	var roRep, rwRep *workerRep
-	for i := range wReps {
-		if wReps[i].ws.ToolProfile == "explore_readonly" && wReps[i].ws.Posture == api.SessionPostureBuild && roRep == nil {
-			roRep = &wReps[i]
-		}
-		if wReps[i].ws.ToolProfile == "editor_file" && wReps[i].ws.Posture == api.SessionPostureBuild && rwRep == nil {
-			rwRep = &wReps[i]
-		}
+	view, err := catalogview.Build(ctx, configlayout.FindModuleRoot(), s.Catalog)
+	if err != nil {
+		return err
 	}
-	if rwRep == nil {
-		for i := range wReps {
-			if wReps[i].auth.Reader.Held()["command_mutation"] {
-				rwRep = &wReps[i]
-				break
+	return renderEditorActionsForReps(ctx, s, view.Contributions.EditorActions(), wReps, sum)
+}
+
+func renderEditorActionsForReps(
+	ctx context.Context,
+	s *Stock,
+	actions []*contribution.EditorAction,
+	wReps []workerRep,
+	sum *CartesianSummary,
+) error {
+	occ := closedEditorPromptVars()
+	covered := map[bool]bool{}
+	for _, action := range actions {
+		preset, ok := editorturn.PresetBoundaryFor(action.Execution.Preset)
+		if !ok {
+			return fmt.Errorf("missing editor preset %s", action.Execution.Preset)
+		}
+		unit, ok := s.Catalog.Loaded[action.Execution.PromptRef]
+		if !ok || len(unit.Content) == 0 {
+			return fmt.Errorf("editor prompt %s is not in the effective catalog", action.Execution.PromptRef)
+		}
+		ref := strings.TrimPrefix(action.Execution.PromptRef, "guidance/")
+		text, err := renderEditorPromptSource(ctx, ref, string(unit.Content), occ)
+		if err != nil {
+			return err
+		}
+		matched := false
+		for _, rep := range wReps {
+			if rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
+				continue
 			}
+			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
+				continue
+			}
+			matched = true
+			covered[preset.Writes] = true
+			sum.InjectAndGuidanceCount++
+			viols := checkClaimsOnce(s, ref+" ("+rep.ws.ID+")", text, rep.auth, rep.ws.ParentSessionMode, rep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
+			sum.Violations = append(sum.Violations, viols...)
+		}
+		if !matched {
+			return fmt.Errorf("editor action %s lacks a matching %s reader (writes=%t)", ref, preset.ToolProfile, preset.Writes)
 		}
 	}
-	occ := map[string]any{
-		"path_display": "internal/foo/bar.go", "start_line": 10, "end_line": 25,
-		"symbol": "LoadConfig", "new_name": "ReadConfig", "instruction": "ReadConfig",
-		"rule_id": "G101", "finding_message": "hardcoded credential",
-	}
-	for _, ref := range []string{"editor/explain", "editor/summarize"} {
-		if roRep == nil {
-			break
-		}
-		out, err := gr.RenderWithReader(ctx, roRep.auth.Reader, ref, occ)
-		if err != nil {
-			return err
-		}
-		sum.InjectAndGuidanceCount++
-		viols := checkClaimsOnce(s, ref, out, roRep.auth, roRep.ws.ParentSessionMode, roRep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-		sum.Violations = append(sum.Violations, viols...)
-	}
-	for _, ref := range []string{"editor/add-test", "editor/document", "editor/fix-finding", "editor/inline-edit", "editor/rename-symbol", "editor/rewrite-structurally"} {
-		if rwRep == nil {
-			break
-		}
-		out, err := gr.RenderWithReader(ctx, rwRep.auth.Reader, ref, occ)
-		if err != nil {
-			return err
-		}
-		sum.InjectAndGuidanceCount++
-		viols := checkClaimsOnce(s, ref, out, rwRep.auth, rwRep.ws.ParentSessionMode, rwRep.ws.Posture, toolvocabtest.SubjectSelfNow(), nil, nil, nil, true)
-		sum.Violations = append(sum.Violations, viols...)
+	if !covered[true] || !covered[false] {
+		return fmt.Errorf("stock editor actions must exercise inspect and edit presets")
 	}
 	return nil
 }
