@@ -43,19 +43,36 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(out, inventory) {
 		t.Fatalf("independent inventory missing: %s", out)
 	}
-	hasToken := func(text, target string) bool {
-		for _, span := range toolvocab.ExtractInlineBackticks(text) {
-			if span.Span == target || strings.Contains(span.Span, target) {
+	hasContinuation := func(text string) bool {
+		for _, line := range strings.Split(text, "\n") {
+			if strings.Contains(line, inventory) {
+				continue
+			}
+			var hasRecall, hasView, hasOffsetMap bool
+			for _, span := range toolvocab.ExtractInlineBackticks(line) {
+				tok := strings.TrimSpace(span.Span)
+				switch tok {
+				case "recall":
+					hasRecall = true
+				case `record.view: "scan.findings"`:
+					hasView = true
+				case "offset: next_offset":
+					hasOffsetMap = true
+				}
+			}
+			if hasRecall && hasView && hasOffsetMap {
 				return true
 			}
 		}
 		return false
 	}
-	if !hasToken(out, "recall") || !hasToken(out, "scan.findings") || !hasToken(out, "next_offset") {
-		t.Fatalf("authorized scan.findings continuation evidence missing from structured code spans: %s", out)
+	if !hasContinuation(out) {
+		t.Fatalf("authorized scan.findings continuation with recall, record.view, and offset: next_offset mapping missing: %s", out)
 	}
-	if hasToken(out, "scan_query") {
-		t.Fatalf("retired scan_query must not appear in structured code spans: %s", out)
+	for _, span := range toolvocab.ExtractInlineBackticks(out) {
+		if strings.TrimSpace(span.Span) == "scan_query" {
+			t.Fatalf("retired scan_query must not appear in structured code spans: %s", out)
+		}
 	}
 
 	// Without scan.findings authorization (rootless), inventory stays intact while continuation is omitted.
@@ -77,8 +94,13 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(outNoFindings, inventory) {
 		t.Fatalf("independent inventory must survive when continuation is unauthorized: %s", outNoFindings)
 	}
-	if hasToken(outNoFindings, "scan.findings") {
+	if hasContinuation(outNoFindings) {
 		t.Fatalf("unauthorized scan.findings continuation must be omitted: %s", outNoFindings)
+	}
+	for _, span := range toolvocab.ExtractInlineBackticks(outNoFindings) {
+		if strings.TrimSpace(span.Span) == `record.view: "scan.findings"` || strings.TrimSpace(span.Span) == "scan.findings" {
+			t.Fatalf("unauthorized scan.findings view token must be omitted: %s", outNoFindings)
+		}
 	}
 }
 

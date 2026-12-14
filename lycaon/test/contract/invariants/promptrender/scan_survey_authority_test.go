@@ -205,6 +205,21 @@ func TestSecurityScanSurveyArchetypeReachAndRuntimeAuthority(t *testing.T) {
 					t.Fatalf("%s exposed unauthorized view token %s (mentioned=%v)", tmpl, view, mentionedViews)
 				}
 			}
+			// Positive controls must actually expose the authorized scan view tokens, not just bare recall.
+			for view, authorized := range tc.wantViews {
+				if !authorized {
+					continue
+				}
+				if tc.profileID == "coordinator" && view == "scan.compare" {
+					continue
+				}
+				if !mentionedViews[view] {
+					t.Fatalf("%s omitted authorized view token %s (mentioned=%v)", tmpl, view, mentionedViews)
+				}
+			}
+			if tc.wantLoaderExecutable && !mentionedViews["scan.findings"] {
+				t.Fatalf("%s omitted scan.findings view token on executable loader fallback (mentioned=%v)", tmpl, mentionedViews)
+			}
 			if len(tc.wantViews) > 0 || tc.wantLoaderExecutable {
 				if !slices.Contains(mentionedTools, "recall") {
 					t.Fatalf("%s omitted recall tool despite authorized scan access (tools=%v)", tmpl, mentionedTools)
