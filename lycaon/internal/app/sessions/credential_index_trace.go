@@ -344,8 +344,8 @@ func (i *credentialIndex) recordStep(rec credentialStepRecord) {
 
 func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot, kicked bool) *observability.PhaseSpan {
 	i.mu.Lock()
-	owner := root.owner
-	stepSeq := root.stepSeq
+	owner := root.trace.owner
+	stepSeq := root.trace.stepSeq
 	i.mu.Unlock()
 	callerID := observability.CallIdentityFromContext(ctx).CallID
 	waitMode := "waiter"
@@ -357,9 +357,9 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 	}
 	_, span := observability.BeginBlockingPhase(ctx, "credential_wait", func() []any {
 		i.mu.Lock()
-		curOwner := root.owner
-		curStep := root.stepSeq
-		qSize := len(root.queue) + len(root.credQueue)
+		curOwner := root.trace.owner
+		curStep := root.trace.stepSeq
+		qSize := root.pending.len() + root.credPending.len()
 		i.mu.Unlock()
 		return []any{
 			"owner_job_seq", curOwner.jobSeq,
@@ -400,7 +400,7 @@ func endWaitSpan(span *observability.PhaseSpan, withdrawn bool, err error) {
 }
 
 func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []string, pub <-chan struct{}, cov repochange.CredentialWatchCoverage, cause, reason string, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
-	root.stepSeq++
+	root.trace.stepSeq++
 	scope, count, maxDepth, rootInc := classifySelectedScope(full, paths, pub != nil)
 	return credentialStep{
 		epoch: epoch, full: full, paths: paths, publication: pub,
@@ -408,13 +408,13 @@ func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []
 		coverage: cov, coverageCause: cause, producerReason: reason,
 		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
 		queueSize: qSize, oldestAgeMS: oldestMS, discardedPreCut: discardedPreCut,
-		jobSeq: root.owner.jobSeq, stepNumber: root.stepSeq,
-		ownerCallID: root.owner.callID, ownerRole: root.owner.role,
+		jobSeq: root.trace.owner.jobSeq, stepNumber: root.trace.stepSeq,
+		ownerCallID: root.trace.owner.callID, ownerRole: root.trace.owner.role,
 	}
 }
 
 func (root *credentialRoot) makeCredentialStep(credEpoch repochange.Epoch, paths []string, pub <-chan struct{}, cov repochange.CredentialWatchCoverage, cause, reason string, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
-	root.stepSeq++
+	root.trace.stepSeq++
 	scope, count, maxDepth, rootInc := classifySelectedScope(false, paths, pub != nil)
 	return credentialStep{
 		credEpoch: credEpoch, credInputEpoch: root.credEpoch, isCredStream: true, triggerStream: "credential", paths: paths, publication: pub,
@@ -422,8 +422,8 @@ func (root *credentialRoot) makeCredentialStep(credEpoch repochange.Epoch, paths
 		coverage: cov, coverageCause: cause, producerReason: reason,
 		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
 		queueSize: qSize, oldestAgeMS: oldestMS, discardedPreCut: discardedPreCut,
-		jobSeq: root.owner.jobSeq, stepNumber: root.stepSeq,
-		ownerCallID: root.owner.callID, ownerRole: root.owner.role,
+		jobSeq: root.trace.owner.jobSeq, stepNumber: root.trace.stepSeq,
+		ownerCallID: root.trace.owner.callID, ownerRole: root.trace.owner.role,
 	}
 }
 

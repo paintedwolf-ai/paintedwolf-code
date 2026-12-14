@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -19,8 +20,8 @@ const (
 )
 
 var (
-	errCredentialCoverageLost        = errors.New("credential watcher coverage lost during scan")
-	errCredentialCoverageUnavailable = errors.New("credential watcher coverage unavailable")
+	errCredentialCoverageLost        = projectroot.ErrCoverageLost
+	errCredentialCoverageUnavailable = projectroot.ErrCoverageUnavailable
 	errCredentialStartupTimeout      = errors.New("credential watcher startup timed out")
 )
 
@@ -53,7 +54,7 @@ func (i *credentialIndex) sampleCoverage(rootPath string) repochange.CredentialW
 // currentLocked reports whether root is settled and current against both the
 // shared worktree stream and the credential-only boundary stream. Requires i.mu.
 func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) bool {
-	return root.ready && root.err == nil && len(root.queue) == 0 && len(root.credQueue) == 0 && !root.applying &&
+	return root.ready && root.err == nil && root.pending.empty() && root.credPending.empty() && !root.applying &&
 		!root.coverageInvalid(cov, i.now()) &&
 		repochange.EpochCurrent(root.path, root.epoch) &&
 		repochange.CredentialEpochCurrent(root.path, root.credEpoch)

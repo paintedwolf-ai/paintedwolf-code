@@ -3,11 +3,13 @@ package security
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectignore"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -186,7 +188,19 @@ func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.Cr
 	wait.ParentSpanID = span.Identity().SpanID
 	if b.CredentialFiles != nil {
 		if err := b.CredentialFiles.Await(ctx, wait); err != nil {
-			return nil, err
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return nil, err
+			}
+			var issue *projectroot.CoverageIssue
+			if errors.As(err, &issue) {
+				return nil, err
+			}
+			return nil, &projectroot.CoverageIssue{
+				Message:   "Credential screening evidence is temporarily unavailable.",
+				Reason:    projectroot.CoverageReasonStorageFailed,
+				Retryable: true,
+				Cause:     err,
+			}
 		}
 	}
 	if b.Capabilities == nil {
