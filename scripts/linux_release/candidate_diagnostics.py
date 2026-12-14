@@ -9,7 +9,7 @@ import shutil
 import stat
 import subprocess
 
-EXTENSIONS = {"deb": ".deb", "rpm": ".rpm", "pacman": ".pkg.tar.zst"}
+from .support_matrix import package_extensions
 
 
 def retain(source, output, controller):
@@ -22,9 +22,10 @@ def retain(source, output, controller):
         return subprocess.check_output(["git","--no-replace-objects","-C",str(source),"rev-parse",value],text=True).strip()
     commit,tree=git("HEAD"),git("HEAD^{tree}")
     bundle=source/"lycaon-den/src-tauri/target"
+    extensions = package_extensions()
     selected=sorted(path for path in bundle.glob("*/release/bundle/*/*")
-                    if path.parent.name in EXTENSIONS and path.name.startswith("painted-wolf-code")
-                    and path.name.endswith(EXTENSIONS[path.parent.name]) and path.is_file())
+                    if path.parent.name in extensions and path.name.startswith("painted-wolf-code")
+                    and path.name.endswith("." + extensions[path.parent.name]) and path.is_file())
     if len(selected)>16:
         raise ValueError("partial diagnostics require a bounded native package set")
     output.mkdir(parents=True,mode=0o700)

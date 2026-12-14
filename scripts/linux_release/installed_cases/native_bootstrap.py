@@ -168,7 +168,7 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
 
 def verify(root: Path, execution: dict, artifact: dict) -> dict:
     from ..campaign.execution import read
-    from ..installed_evidence import object_fields, retained_file
+    from ..installed_evidence import CaseResult, object_fields, retained_file
     from .desktop import observed_journal
     report = object_fields(read(root / 'bootstrap.json'), {'format_version', 'execution', 'status',
         'bootstrap_only', 'gui_initialized', 'pristine_operating_system', 'installation', 'snapshot', 'inventory', 'removal',
@@ -184,7 +184,7 @@ def verify(root: Path, execution: dict, artifact: dict) -> dict:
     if (installed['status'] != 'passed' or installed['observations'].get('profile_absent') is not True
             or installed['observations'].get('webview_profile_absent') is not True):
         raise ValueError('bootstrap installation did not begin with absent product profiles')
-    removed = object_fields(report['removal'], {'id', 'status', 'evidence'})
+    removed = object_fields(report['removal'], CaseResult.__required_keys__)
     if removed['id'] != 'bootstrap-removal' or removed['status'] != 'passed' or not 1 <= len(removed['evidence']) <= 17:
         raise ValueError('bootstrap removal did not pass with bounded actual journals')
     journal = None

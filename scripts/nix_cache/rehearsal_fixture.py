@@ -9,7 +9,7 @@ import tempfile
 import urllib.parse
 import uuid
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 
 from .adapter import construct, nix
 
@@ -33,7 +33,7 @@ def local_store(root: Path) -> str:
 @contextmanager
 def cache_fixture():
     nonce = uuid.uuid4().hex
-    system = SYSTEMS.get(platform.machine())
+    system = nix_systems().get(platform.machine())
     if system is None or platform.system() != "Linux":
         raise ValueError("Nix cache rehearsal requires a supported native Linux architecture")
     with tempfile.TemporaryDirectory(prefix="paintedwolf-nix-cache-rehearsal-") as directory:

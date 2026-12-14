@@ -8,18 +8,16 @@ import re
 import shutil
 import tempfile
 
+from ..support_matrix import architectures, package_extensions
 from .artifact_bundle import download
 from .provenance import artifact_for_run
 from .runtime import file_identity
 from ..release_source import facts
 from scripts.release_preparation import verify as verify_preparation
 
-ARCHES = {"amd64":"x86_64", "arm64":"aarch64"}
-EXTENSIONS = {"deb":"deb", "rpm":"rpm", "pacman":"pkg.tar.zst"}
-
 
 def select(api, repository, repository_id, run_id, artifact_id, controller, architecture, partial):
-    if (architecture not in ARCHES or type(repository_id) is not int or repository_id<1
+    if (architecture not in architectures() or type(repository_id) is not int or repository_id<1
             or type(run_id) is not int or run_id<1 or type(artifact_id) is not int or artifact_id<1
             or not isinstance(controller,str) or not re.fullmatch('[a-f0-9]{40}',controller)
             or not isinstance(repository,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repository)
@@ -45,7 +43,7 @@ def select(api, repository, repository_id, run_id, artifact_id, controller, arch
             or run.get('status')!='completed' or run.get('conclusion')!=('failure' if partial else 'success')
             or type(run.get('run_attempt')) is not int or run['run_attempt']<1):
         raise ValueError('candidate input run differs from its independently pinned native producer')
-    role=('linux-partial-diagnostics-' if partial else 'prepared-')+'linux-'+ARCHES[architecture]
+    role=('linux-partial-diagnostics-' if partial else 'prepared-')+'linux-'+architectures()[architecture]['machine']
     artifact=artifact_for_run(api,repository,repository_id,run_id,head,role)
     if artifact['artifact_id']!=artifact_id:
         raise ValueError('candidate artifact ID differs from its independently selected role')
@@ -60,7 +58,8 @@ def read(path):
 
 
 def package_rows(root, source, controller, architecture, partial):
-    native=ARCHES[architecture]
+    extensions = package_extensions()
+    native=architectures()[architecture]['machine']
     if partial:
         report=read(root/'diagnostics.json')
         expected={'format_version','scope','source_commit','source_tree','controller_commit',
@@ -81,11 +80,11 @@ def package_rows(root, source, controller, architecture, partial):
             family=original.parent.name
             # Older diagnostic producers also retained the raw Tauri DEB. Only the
             # canonical package assembler output can become an installed fixture.
-            if family not in EXTENSIONS or not original.name.startswith('painted-wolf-code'):
+            if family not in extensions or not original.name.startswith('painted-wolf-code'):
                 continue
-            if not original.name.endswith('.'+EXTENSIONS[family]):
+            if not original.name.endswith('.'+extensions[family]):
                 raise ValueError('partial package extension differs from its canonical output family')
-            triple={'amd64':'x86_64','arm64':'aarch64'}[architecture]+'-unknown-linux-gnu'
+            triple=native+'-unknown-linux-gnu'
             if original.parts[:-1]!=('lycaon-den','src-tauri','target',triple,'release','bundle',family):
                 raise ValueError('partial package path differs from the selected native CPU output')
             rows.append({**row,'family':family})
@@ -105,11 +104,11 @@ def package_rows(root, source, controller, architecture, partial):
         if any(not isinstance(row,dict) or set(row)!={'family','file','architecture','sha256','bytes'}
                or row['architecture']!=native for row in rows):
             raise ValueError('native candidate package rows differ from their selected CPU')
-    if not isinstance(rows,list) or not rows or len(rows)>3:
+    if not isinstance(rows,list) or not rows or len(rows)>len(extensions):
         raise ValueError('candidate inputs require a bounded nonempty native package selection')
     families=[row['family'] for row in rows]
-    if (len(set(families))!=len(families) or not set(families)<=set(EXTENSIONS)
-            or not partial and set(families)!=set(EXTENSIONS)):
+    if (len(set(families))!=len(families) or not set(families)<=set(extensions)
+            or not partial and set(families)!=set(extensions)):
         raise ValueError('candidate input package families are incomplete or repeated')
     return rows
 
@@ -140,7 +139,7 @@ def prepare(api, repository, repository_id, run_id, artifact_id, controller, sou
                         or type(row['bytes']) is not int or row['bytes']<1
                         or actual['sha256']!=row['sha256'] or actual['bytes']!=row['bytes']):
                     raise ValueError('candidate package differs from its selected final bytes')
-                artifact_id=f"native-{row['family']}-{architecture}.{EXTENSIONS[row['family']]}"
+                artifact_id=f"native-{row['family']}-{architecture}.{package_extensions()[row['family']]}"
                 target=packages/artifact_id
                 shutil.copyfile(retained/name,target)
                 target.chmod(0o600)
@@ -171,7 +170,7 @@ def main(arguments=None):
         parser.add_argument('--'+name,required=True)
     for name in ('repository-id','run-id','artifact-id'):
         parser.add_argument('--'+name,type=int,required=True)
-    parser.add_argument('--architecture',choices=tuple(ARCHES),required=True)
+    parser.add_argument('--architecture',choices=tuple(architectures()),required=True)
     parser.add_argument('--source-repository',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--partial',action='store_true')

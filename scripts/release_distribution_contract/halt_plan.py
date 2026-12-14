@@ -2,7 +2,7 @@
 import hashlib
 import json
 
-from release_semver import compare, parse
+from release_semver import release_channels, compare, parse
 from .document_schema import exact, require
 from . import public_history
 from .remote_document import ORIGIN, trust, verify_metadata
@@ -24,7 +24,7 @@ def validate_request(distribution):
     for row in rows:
         require(isinstance(row, dict) and set(row) in (FIELDS, FIELDS | FACTS), 'unsupported halt channel fields')
         channel, version, good = row['channel'], row['bad'], row['last_good']
-        require(channel in {'stable', 'preview'} and channel not in seen and version in bad
+        require(channel in release_channels() and channel not in seen and version in bad
                 and (good is None or isinstance(good, str)), 'halt plan has an invalid or duplicate channel row')
         selected = parse(version)
         require(channel == 'preview' or selected.channel == 'stable', 'stable cannot halt a Preview-only release')

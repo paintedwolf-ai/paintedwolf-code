@@ -18,7 +18,7 @@ import uuid
 
 from ..app import InstalledApp
 from ..approval import approve_host_execution
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..development.nix_receipt import command_receipt
 from ..lifecycle import handle, mirror
 from ..nix.gui_approval import approve_nix_host_once, offline_nix_command
@@ -181,7 +181,7 @@ def _exercise_nix_daemon_or_dev_shell(binding: dict, mode: str) -> tuple[str, di
                             invocation = command_receipt(app, turn.observations["project_id"],
                                                          turn.session_id, rows[0].get("tool_call_id"))
                             turn.observations["command_invocation"] = invocation
-                            if not _wait_session_idle(app, turn.observations["project_id"], turn.session_id)[0]:
+                            if not wait_session_idle(app, turn.observations["project_id"], turn.session_id)[0]:
                                 raise CaseFailed("installed development Nix GUI session did not settle")
                         else:
                             if rows[0].get("invocation", {}).get("invoked") is not True:

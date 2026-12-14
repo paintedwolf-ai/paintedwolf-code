@@ -22,26 +22,10 @@ from .app import InstalledApp
 from .conversation_reconnect import ReconnectProvider, reconnect_during_turn
 from .stream_diagnostics import desktop_performance_capture
 from .desktop_ui import interactive_window
-from .profile_observer import invocations, project_for_owned_root, sessions_for_project
+from . import profile_observer
+from .profile_observer import invocations, project_for_owned_root
 from .provider import ProviderFixture
 from .ui_adapter import GuiToolTurn
-
-
-def _wait_session_idle(app, project_id: str, session_id: str, timeout: float = 30.0) -> tuple[bool, str | None]:
-    """Poll read-only profile_observer until the given session settles to 'idle'."""
-    deadline = time.monotonic() + timeout
-    last_status: str | None = None
-    while time.monotonic() < deadline:
-        rows = sessions_for_project(app, project_id)
-        for row in rows:
-            if row.get('id') == session_id:
-                last_status = row.get('status')
-                if last_status == 'idle':
-                    return True, last_status
-                if last_status == 'error':
-                    return False, last_status
-        time.sleep(0.1)
-    return False, last_status
 
 
 def chat_and_workflow_protected_gui(binding: dict) -> tuple[str, dict, dict]:
@@ -68,12 +52,13 @@ def chat_and_workflow_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                         facts['workflow'] = {'before_chat': before}
                         turn.submit()
                         results = turn.wait(timeout=60)
-                        idle, facts['session_final_status'] = _wait_session_idle(app, project, turn.session_id)
+                        idle, facts['session_final_status'] = profile_observer.wait_session_idle(
+                            app, project, turn.session_id)
                         command = bool(results) and all(row.get('outcome') == 'completed' for row in results)
                         checks.update(ordinary_command_tool_turn_observed=command, session_settled_idle_observed=idle)
                         if command and idle:
                             complete, facts['workflow'] = conversation_workflow.verify(
-                                turn, provider, label, before, _wait_session_idle)
+                                turn, provider, label, before, profile_observer.wait_session_idle)
                             checks['multi_step_workflow_behavior_observed'] = complete
             except (ValueError, OSError, TimeoutError, RuntimeError) as error:
                 facts['error'] = str(error)
@@ -109,7 +94,7 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                         results = turn.wait(timeout=60)
                         project_id = turn.observations['project_id']
                         session_id = turn.session_id
-                        settled_idle, _ = _wait_session_idle(app1, project_id, session_id)
+                        settled_idle, _ = profile_observer.wait_session_idle(app1, project_id, session_id)
                     streams1 = app1.streams()
             finally:
                 app1.stop()
@@ -127,7 +112,7 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
                 pid2 = (app2.observations.get('engine_identity') or {}).get('pid')
                 restored_project = project_for_owned_root(app2, project_dir)
                 restored_sessions = (
-                    sessions_for_project(app2, restored_project['project_id'])
+                    profile_observer.sessions_for_project(app2, restored_project['project_id'])
                     if restored_project and restored_project.get('project_id') == project_id
                     else []
                 )

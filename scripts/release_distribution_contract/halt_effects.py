@@ -8,8 +8,43 @@ from .halt_plan import validate
 from .document import snapshot
 from .document_schema import require
 
-FILES = {'selection': 'halt-distribution.json', 'native': 'linux-withdrawal.json', 'ledger': 'halt-ledger.json',
-         'feeds': 'prepared-halt/prepared.json', 'nix': 'nix-withdrawal.json', 'distribution': 'withdrawal.json'}
+def native(rows, selected, _ledger):
+    channels = {row["channel"] for row in selected["channels"]}
+    require(isinstance(rows, list) and all(row["channel"] in channels for row in rows),
+            "native preparation differs from selected channels")
+    return [{key: row[key] for key in ("action", "family", "channel", "architecture")} for row in rows]
+
+
+def ledger(rows, selected, _ledger):
+    require({row["version"] for row in rows} == set(selected["bad_versions"]), "negative ledger omits selected versions")
+    return rows
+
+
+def feeds(receipt, selected, ledger_receipt):
+    require(receipt["distribution"] == selected and receipt["ledger"] == ledger_receipt,
+            "feed preparation differs from shared plan or negative ledger")
+    return receipt["actions"]
+
+
+def nix(receipt, selected, _ledger):
+    require(set(receipt["bad_versions"]) == set(selected["bad_versions"]), "Nix preparation differs from selected versions")
+    return [{key: row[key] for key in ("version", "system", "action")} for row in receipt["rows"]]
+
+
+def distribution(receipt, selected, _ledger):
+    channels = {row["channel"] for row in selected["channels"]}
+    require(set(receipt["bad_versions"]) == set(selected["bad_versions"]) and
+            {row["channel"] for row in receipt["channels"]} == channels,
+            "package and website preparation differs from selected channels")
+    actions = [{"effect": effect, "channel": row["channel"], "action": row[key]}
+               for row in receipt["channels"] for effect, key in (("tap", "tap_action"), ("website", "website_action"))]
+    return actions + [{"effect": "mirror", "version": row["version"], "action": row["action"]} for row in receipt["mirrors"]]
+
+
+OWNERS = {"selection": ("halt-distribution.json", None), "native": ("linux-withdrawal.json", native),
+          "ledger": ("halt-ledger.json", ledger), "feeds": ("prepared-halt/prepared.json", feeds),
+          "nix": ("nix-withdrawal.json", nix), "distribution": ("withdrawal.json", distribution)}
+FILES = {name: fields[0] for name, fields in OWNERS.items()}
 
 
 def admit(directory, outcomes):
@@ -36,42 +71,19 @@ def admit(directory, outcomes):
     if 'selection' in values:
         try:
             selected = validate(values['selection'])
-            versions = set(selected['bad_versions'])
-            channels = {row['channel']: row['bad'] for row in selected['channels']}
             evidence['selection']['actions'] = [{'channel': row['channel'], 'action': 'selected', 'version': row['bad']}
                                                 for row in selected['channels']]
         except (KeyError, TypeError, ValueError) as error:
             selected = None
             evidence['selection']['actions'] = [{'action': 'refuse', 'code': 'invalid_selection', 'reason': str(error)}]
-    for owner in ('native', 'ledger', 'feeds', 'nix', 'distribution'):
-        if owner not in values:
+    for owner, (_, inspect) in OWNERS.items():
+        if inspect is None or owner not in values:
             continue
         if selected is None:
             evidence[owner]['actions'] = [{'action': 'refuse', 'code': 'invalid_selection', 'reason': 'shared selection did not prepare'}]
             continue
         try:
-            value = values[owner]
-            if owner == 'native':
-                rows = value
-                require(isinstance(rows, list) and all(row['channel'] in channels for row in rows),
-                        'native preparation differs from selected channels')
-                actions = [{key: row[key] for key in ('action', 'family', 'channel', 'architecture')} for row in rows]
-            elif owner == 'ledger':
-                require({row['version'] for row in value} == versions, 'negative ledger omits selected versions')
-                actions = value
-            elif owner == 'feeds':
-                require(value['distribution'] == selected and value['ledger'] == values.get('ledger'),
-                        'feed preparation differs from shared plan or negative ledger')
-                actions = value['actions']
-            elif owner == 'nix':
-                require(set(value['bad_versions']) == versions, 'Nix preparation differs from selected versions')
-                actions = [{key: row[key] for key in ('version', 'system', 'action')} for row in value['rows']]
-            else:
-                require(set(value['bad_versions']) == versions and {row['channel'] for row in value['channels']} == set(channels),
-                        'package and website preparation differs from selected channels')
-                actions = [{'effect': effect, 'channel': row['channel'], 'action': row[key]}
-                           for row in value['channels'] for effect, key in (('tap', 'tap_action'), ('website', 'website_action'))]
-                actions += [{'effect': 'mirror', 'version': row['version'], 'action': row['action']} for row in value['mirrors']]
+            actions = inspect(values[owner], selected, values.get("ledger"))
             require(all(row['action'] in {'withdraw', 'keep'} for row in actions), 'operation owner returned an unsupported action')
             evidence[owner]['actions'] = actions
         except (KeyError, TypeError, ValueError) as error:

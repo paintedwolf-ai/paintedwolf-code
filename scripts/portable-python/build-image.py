@@ -833,7 +833,7 @@ def main() -> None:
 
     # 2c. Install pinned redistributable Unicode fonts (e.g. DejaVuSans for fpdf2)
     bundled_fonts = install_bundled_fonts(lock, args.cache_dir, packages_dir, download_verified, sha256_file)
-    notices_path = write_third_party_notices(image_dir, manifest_dists, bundled_fonts)
+    notices_path = write_third_party_notices(image_dir, manifest_dists, bundled_fonts, lock["distributions"])
 
     # 3. Optional deterministic checked-hash CPython 3.12 bytecode generation
     bytecode_spec: dict[str, Any] | None = None
