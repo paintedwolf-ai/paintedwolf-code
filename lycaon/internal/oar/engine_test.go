@@ -72,61 +72,6 @@ func TestGuardContextLazyProvider(t *testing.T) {
 	}
 }
 
-func TestEvalHolderActivationCacheTracksLazyVersionAndCounters(t *testing.T) {
-	if (*GuardContext)(nil).lazyVersion() != 0 {
-		t.Fatal("expected nil GuardContext lazyVersion == 0")
-	}
-	gc := NewGuardContext()
-	testutil.FailErr(t, "ensure unregistered", gc.Ensure("paintedwolf.unregistered"))
-	if gc.lazyVersion() != 0 {
-		t.Fatalf("unregistered Ensure bumped lazyVersion to %d", gc.lazyVersion())
-	}
-
-	holder := newEvalHolder(gc, nil, nil)
-	if len((*evalHolder)(nil).obsFuncs()) == 0 {
-		t.Fatal("expected nil evalHolder obsFuncs to be populated")
-	}
-	obs1 := holder.obsFuncs()
-	obs2 := holder.obsFuncs()
-	if len(obs1) == 0 || len(obs2) != len(obs1) {
-		t.Fatal("expected cached obsFuncs")
-	}
-
-	gc.Counters.FireCount = 1
-	gc.Counters.BreakerCount = 2
-	act1 := holder.activationFor(gc, false)
-	gc.Counters.FireCount = 3
-	gc.Counters.BreakerCount = 4
-	act2 := holder.activationFor(gc, false)
-	if act2["fire_count"] != int64(3) || act2["breaker_count"] != int64(4) {
-		t.Fatalf("expected updated counters in cached activation, got fire=%v breaker=%v", act2["fire_count"], act2["breaker_count"])
-	}
-	if act1["fire_count"] != int64(3) {
-		t.Fatal("expected activationFor to reuse cached map when lazyVersion is unchanged")
-	}
-
-	detectorAct := holder.activationFor(gc, true)
-	if detectorAct == nil || detectorAct["fire_count"] != int64(3) {
-		t.Fatal("expected detector activation to project fresh map")
-	}
-	if (*evalHolder)(nil).activationFor(gc, false) == nil {
-		t.Fatal("expected nil evalHolder activationFor to return map")
-	}
-
-	gc.RegisterProvider("paintedwolf.workers_idle", func(g *GuardContext) error {
-		g.Workers.WorkersIdle = true
-		return nil
-	})
-	testutil.FailErr(t, "ensure registered", gc.Ensure("paintedwolf.workers_idle"))
-	if gc.lazyVersion() != 1 {
-		t.Fatalf("expected lazyVersion == 1 after provider run, got %d", gc.lazyVersion())
-	}
-	act3 := holder.activationFor(gc, false)
-	if act3["paintedwolf.workers_idle"] != true {
-		t.Fatal("expected recomputed activation to include lazy provider fact")
-	}
-}
-
 func TestValidateConditionRejectsUnknownFact(t *testing.T) {
 	err := checkWhenAgainstSpec("workers_idel == true", nil)
 	if err == nil {

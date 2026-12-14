@@ -137,7 +137,7 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)
 	gc.DeriveToolClassFacts()
-	holder := newEvalHolder(gc, rules, p.counters)
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, p.declaration())
 	publishOccurrenceAnchor(gc, "", p.declaration())
 	p.counters.applyRunCounts(gc, string(stage))
 

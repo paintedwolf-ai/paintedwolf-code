@@ -17,6 +17,7 @@ type evalHolder struct {
 	counters    *CounterStore
 	rules       *RuleSet
 	currentRule *Rule
+	decl        *EngineDeclaration
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
 	// cachedAct reuses the occurrence's projected activation map across
@@ -29,10 +30,15 @@ type evalHolder struct {
 }
 
 func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *evalHolder {
+	return newEvalHolderWithDecl(gc, rules, counters, nil)
+}
+
+func newEvalHolderWithDecl(gc *GuardContext, rules *RuleSet, counters *CounterStore, decl *EngineDeclaration) *evalHolder {
 	h := &evalHolder{}
 	h.gc = gc
 	h.rules = rules
 	h.counters = counters
+	h.decl = decl
 	if gc != nil && counters != nil {
 		h.beginOccurrence(counters, gc.Session.SessionID)
 	}
@@ -185,7 +191,11 @@ func evalCondition(holder *evalHolder, when string, gc *GuardContext, compiled *
 	}
 	holder.set(gc)
 	if compiled == nil {
-		env, err := capabilityEnvironment(InstalledEngineDeclaration())
+		decl := InstalledEngineDeclaration()
+		if holder != nil && holder.decl != nil {
+			decl = holder.decl
+		}
+		env, err := capabilityEnvironment(decl)
 		if err != nil {
 			return false, inputs, err
 		}
