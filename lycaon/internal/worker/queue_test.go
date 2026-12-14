@@ -27,6 +27,7 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 		{ID: "job-old", ChildSessionID: "child-1", CreatedAt: created},
 		{ID: "job-new", ChildSessionID: "child-1", CreatedAt: created.Add(time.Second)},
 	} {
+		task.AgentType = "implementer"
 		task.ParentSessionID = "parent"
 		task.ProjectID = testdbseed.DefaultProjectID
 		task.Prompt = "fixture"
