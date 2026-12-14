@@ -3,7 +3,7 @@ package actioncard
 import (
 	"testing"
 
- "github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,7 +14,7 @@ func TestTerminalCallsShareTheirSession(t *testing.T) {
 		Process: &api.ToolProcessHandle{Handle: "term-7", Running: true}}})
 	send := ForResult(ResultInput{Result: api.ToolResult{Tool: "terminal_send", ToolArgs: map[string]any{"id": "term-7", "input": "1\n"}, DisplaySubject: "term-7", Content: "{}"}})
 	other := ForResult(ResultInput{Result: api.ToolResult{Tool: "terminal_read", ToolArgs: map[string]any{"id": "term-8"}, DisplaySubject: "term-8", Content: "{}"}})
-	closed := ForResult(ResultInput{Result: api.ToolResult{Tool: "terminal_close", CardFacts: []api.ActionFact{{Kind:api.ActionFactResult,Outcome:api.ActionResultOutcomeCompleted}}, ToolArgs: map[string]any{"id": "term-7"}, DisplaySubject: "term-7", Content: "{}"}})
+	closed := ForResult(ResultInput{Result: api.ToolResult{Tool: "terminal_close", CardFacts: []api.ActionFact{{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeCompleted}}, ToolArgs: map[string]any{"id": "term-7"}, DisplaySubject: "term-7", Content: "{}"}})
 	if open.FoldKey != "terminal:term-7" || send.FoldKey != open.FoldKey || closed.FoldKey != open.FoldKey || other.FoldKey == open.FoldKey {
 		t.Fatalf("fold keys %q %q %q %q", open.FoldKey, send.FoldKey, closed.FoldKey, other.FoldKey)
 	}
@@ -38,21 +38,31 @@ func TestTerminalCallsShareTheirSession(t *testing.T) {
 // A process can have exited before it is closed. Missing evidence says
 // nothing about the process, and a failed invocation outranks stale success.
 func TestTerminalObservationAndSettlementAreIndependent(t *testing.T) {
-	for _,tool:=range toolcontract.ToolsByOwner(toolcontract.OwnerTerminals) {
-		for _,tc:=range []struct{outcome api.ToolResultOutcome;facts []api.ActionFact;want api.ActionResultOutcome}{
-			{api.ToolResultOutcomeCompleted,nil,""},
-			{api.ToolResultOutcomeCompleted,[]api.ActionFact{processFact("finished")},""},
-			{"unknown",[]api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)},""},
-			{api.ToolResultOutcomeRejected,[]api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)},api.ActionResultOutcomeRefused},
-			{api.ToolResultOutcomeError,[]api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)},api.ActionResultOutcomeFailed},
+	for _, tool := range toolcontract.ToolsByOwner(toolcontract.OwnerTerminals) {
+		for _, tc := range []struct {
+			outcome api.ToolResultOutcome
+			facts   []api.ActionFact
+			want    api.ActionResultOutcome
 		}{
-			card:=ForResult(ResultInput{Result:api.ToolResult{Tool:tool,Outcome:tc.outcome,CardFacts:tc.facts}})
-			if card==nil{t.Fatalf("%s has no card",tool)}
-			result,ok:=fact(card.Facts,api.ActionFactResult)
-			if ok!=(tc.want!="") || result.Outcome!=tc.want {t.Errorf("%s %s: %+v",tool,tc.outcome,card.Facts)}
-			process,ok:=fact(card.Facts,api.ActionFactProcess)
-			wantProcess,stated:=fact(tc.facts,api.ActionFactProcess)
-			if ok!=stated || process.State!=wantProcess.State {t.Errorf("%s %s process: %+v",tool,tc.outcome,card.Facts)}
+			{api.ToolResultOutcomeCompleted, nil, ""},
+			{api.ToolResultOutcomeCompleted, []api.ActionFact{processFact("finished")}, ""},
+			{"unknown", []api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)}, ""},
+			{api.ToolResultOutcomeRejected, []api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)}, api.ActionResultOutcomeRefused},
+			{api.ToolResultOutcomeError, []api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)}, api.ActionResultOutcomeFailed},
+		} {
+			card := ForResult(ResultInput{Result: api.ToolResult{Tool: tool, Outcome: tc.outcome, CardFacts: tc.facts}})
+			if card == nil {
+				t.Fatalf("%s has no card", tool)
+			}
+			result, ok := fact(card.Facts, api.ActionFactResult)
+			if ok != (tc.want != "") || result.Outcome != tc.want {
+				t.Errorf("%s %s: %+v", tool, tc.outcome, card.Facts)
+			}
+			process, ok := fact(card.Facts, api.ActionFactProcess)
+			wantProcess, stated := fact(tc.facts, api.ActionFactProcess)
+			if ok != stated || process.State != wantProcess.State {
+				t.Errorf("%s %s process: %+v", tool, tc.outcome, card.Facts)
+			}
 		}
 	}
 }

@@ -118,11 +118,13 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	}
 	facts := append(append(parts.Facts, result.CardFacts...), typedFacts(result)...)
 	if parts.RequireStatedResult {
-		status:=resultStatus(result)
-		settled:=status==statusDone && (result.Outcome=="" || result.Outcome==api.ToolResultOutcomeCompleted) &&
-			(result.Invocation==nil || result.Invocation.Status==api.InvocationStatusCompleted)
+		status := resultStatus(result)
+		settled := status == statusDone && (result.Outcome == "" || result.Outcome == api.ToolResultOutcomeCompleted) &&
+			(result.Invocation == nil || result.Invocation.Status == api.InvocationStatusCompleted)
 		if !settled {
-			facts = slices.DeleteFunc(facts,func(f api.ActionFact)bool{return f.Kind==api.ActionFactResult && (status==statusError || f.Outcome==api.ActionResultOutcomeCompleted)})
+			facts = slices.DeleteFunc(facts, func(f api.ActionFact) bool {
+				return f.Kind == api.ActionFactResult && (status == statusError || f.Outcome == api.ActionResultOutcomeCompleted)
+			})
 		}
 	}
 	facts = append(facts, statusFacts(result, facts, parts.RequireStatedResult)...)

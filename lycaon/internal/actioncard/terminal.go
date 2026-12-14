@@ -23,10 +23,10 @@ func terminalResult(in ResultInput) Parts {
 	step := toolpresentation.SessionStep(result.Tool)
 	parts.Facts = append(parts.Facts, api.ActionFact{Kind: api.ActionFactSteps, Count: 1, Unit: "actions", Sequence: []string{step}})
 	parts.RequireStatedResult = true
-	if resultStatus(result)==statusError {
+	if resultStatus(result) == statusError {
 		parts.Row = []api.ActionFactKind{api.ActionFactResult}
 	} else {
-		parts.Row = []api.ActionFactKind{api.ActionFactResult,api.ActionFactSteps}
+		parts.Row = []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}
 	}
 	if handle := terminalHandle(result); handle != "" {
 		parts.Opener = &api.ActionOpener{Kind: "terminal", ProcessHandle: handle}

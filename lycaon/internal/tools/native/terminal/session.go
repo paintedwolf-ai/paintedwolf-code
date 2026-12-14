@@ -106,11 +106,13 @@ func mapTerminalLifecycleReject(err error, id string) error {
 
 // Observing a process exit says nothing about whether its command succeeded.
 func stateProcess(out *tools.ToolInvocationOut, running bool) {
-	state:="finished"
-	if running {state="running"}
-	out.StateCardFact(api.ActionFact{Kind:api.ActionFactProcess,State:state})
+	state := "finished"
+	if running {
+		state = "running"
+	}
+	out.StateCardFact(api.ActionFact{Kind: api.ActionFactProcess, State: state})
 }
 
 func stateClosed(out *tools.ToolInvocationOut) {
-	out.StateCardFact(api.ActionFact{Kind:api.ActionFactResult,Outcome:api.ActionResultOutcomeCompleted})
+	out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeCompleted})
 }
