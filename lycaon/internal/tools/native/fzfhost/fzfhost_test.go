@@ -534,3 +534,141 @@ func TestFzfHostConcurrentFilterProgressWhileInteractiveHeld(t *testing.T) {
 		t.Fatalf("held interactive query = %v, want bet", held.Session().State()["query"])
 	}
 }
+
+func TestFzfHostAcceptPayloadByteFraming(t *testing.T) {
+	t.Setenv("PATH", "")
+	dir := t.TempDir()
+	const input = "pkg/alpha.go\npkg/beta.go\n"
+
+	cases := []struct {
+		name     string
+		argv     []string
+		keys     string
+		wantCode int
+		wantOut  []byte
+	}{
+		{
+			name:     "default_no_expect",
+			argv:     []string{"fzf"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("pkg/alpha.go\n"),
+		},
+		{
+			name:     "no_expect_after_expect",
+			argv:     []string{"fzf", "--expect=ctrl-x", "--no-expect"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("pkg/alpha.go\n"),
+		},
+		{
+			name:     "expect_configured_key_pressed",
+			argv:     []string{"fzf", "--expect=ctrl-x"},
+			keys:     "alpha\x18",
+			wantCode: 0,
+			wantOut:  []byte("ctrl-x\npkg/alpha.go\n"),
+		},
+		{
+			name:     "expect_ordinary_enter_empty_key_record",
+			argv:     []string{"fzf", "--expect=ctrl-x"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("\npkg/alpha.go\n"),
+		},
+		{
+			name:     "print_query_without_expect",
+			argv:     []string{"fzf", "--print-query"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("alpha\npkg/alpha.go\n"),
+		},
+		{
+			name:     "print_query_with_expect_key",
+			argv:     []string{"fzf", "--print-query", "--expect=ctrl-x"},
+			keys:     "alpha\x18",
+			wantCode: 0,
+			wantOut:  []byte("alpha\nctrl-x\npkg/alpha.go\n"),
+		},
+		{
+			name:     "print_query_with_expect_enter",
+			argv:     []string{"fzf", "--print-query", "--expect=ctrl-x"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("alpha\n\npkg/alpha.go\n"),
+		},
+		{
+			name:     "print0_single_default",
+			argv:     []string{"fzf", "--print0"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("pkg/alpha.go\x00"),
+		},
+		{
+			name:     "print0_multi",
+			argv:     []string{"fzf", "--multi", "--print0"},
+			keys:     "\t\t\r",
+			wantCode: 0,
+			wantOut:  []byte("pkg/alpha.go\x00pkg/beta.go\x00"),
+		},
+		{
+			name:     "print0_print_query_and_expect",
+			argv:     []string{"fzf", "--print0", "--print-query", "--expect=ctrl-x"},
+			keys:     "alpha\x18",
+			wantCode: 0,
+			wantOut:  []byte("alpha\x00ctrl-x\x00pkg/alpha.go\x00"),
+		},
+		{
+			name:     "print0_expect_ordinary_enter",
+			argv:     []string{"fzf", "--print0", "--expect=ctrl-x"},
+			keys:     "alpha\r",
+			wantCode: 0,
+			wantOut:  []byte("\x00pkg/alpha.go\x00"),
+		},
+		{
+			name:     "cancel_esc_empty_payload",
+			argv:     []string{"fzf"},
+			keys:     "\x1b",
+			wantCode: 130,
+			wantOut:  nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pty, err := StartSession(context.Background(), SessionConfig{
+				Argv:    tc.argv,
+				Cwd:     dir,
+				WinSize: lycexec.WinSize{Cols: 80, Rows: 24},
+				Input:   strings.NewReader(input),
+			})
+			testutil.FailErr(t, "StartSession", err)
+			displayCh := drainReader(pty)
+
+			_, err = pty.Write([]byte(tc.keys))
+			testutil.FailErr(t, "Write keys", err)
+
+			waitErr := pty.Wait()
+			display := <-displayCh
+			if len(display) == 0 {
+				t.Fatalf("expected non-empty rendered display stream")
+			}
+
+			gotCode := 0
+			if waitErr != nil {
+				var ec *ExitCodeError
+				if !errors.As(waitErr, &ec) {
+					t.Fatalf("Wait() unexpected error = %v", waitErr)
+				}
+				gotCode = ec.Code
+			}
+			if gotCode != tc.wantCode {
+				t.Fatalf("exit code = %d, want %d (err=%v)", gotCode, tc.wantCode, waitErr)
+			}
+
+			gotOut := pty.OutputBytes()
+			if !bytes.Equal(gotOut, tc.wantOut) {
+				t.Fatalf("OutputBytes() = %x (%q), want %x (%q)", gotOut, string(gotOut), tc.wantOut, string(tc.wantOut))
+			}
+		})
+	}
+}
