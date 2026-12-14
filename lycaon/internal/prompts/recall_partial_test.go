@@ -397,6 +397,25 @@ func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
 	surf, err := cat.Surface("implement_routing")
 	testutil.FailErr(t, "surface implement_routing", err)
 
+	// Allowed counterpart on the exact same implement_routing surface proves command
+	// is offered and enables has_file_tools when not denied.
+	allowedReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_routing",
+		Declared:  true,
+	})
+	testutil.FailErr(t, "NewReader allowed implement_routing", err)
+	if !slices.Contains(allowedReader.Offered(), "command") ||
+		allowedReader.Facts()["has_file_tools"] != true ||
+		allowedReader.Facts()["profile_has_command"] != true {
+		t.Fatalf("allowed stock coordinator on implement_routing: offered_command=%t has_file_tools=%v profile_has_command=%v, want true/true/true",
+			slices.Contains(allowedReader.Offered(), "command"), allowedReader.Facts()["has_file_tools"], allowedReader.Facts()["profile_has_command"])
+	}
+
 	profileDeniedReader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  denied,
 		RootCount: 1,
@@ -407,9 +426,11 @@ func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
 		Declared:  true,
 	})
 	testutil.FailErr(t, "NewReader profile-denied command", err)
-	if profileDeniedReader.Facts()["has_file_tools"] != false || profileDeniedReader.Facts()["profile_has_command"] != false {
-		t.Fatalf("command-denied profile on implement_routing: has_file_tools=%v profile_has_command=%v, want false/false",
-			profileDeniedReader.Facts()["has_file_tools"], profileDeniedReader.Facts()["profile_has_command"])
+	if slices.Contains(profileDeniedReader.Offered(), "command") ||
+		profileDeniedReader.Facts()["has_file_tools"] != false ||
+		profileDeniedReader.Facts()["profile_has_command"] != false {
+		t.Fatalf("command-denied profile on implement_routing: offered_command=%t has_file_tools=%v profile_has_command=%v, want false/false/false",
+			slices.Contains(profileDeniedReader.Offered(), "command"), profileDeniedReader.Facts()["has_file_tools"], profileDeniedReader.Facts()["profile_has_command"])
 	}
 
 	withoutCommand := make([]string, 0, len(surf.Floor))
