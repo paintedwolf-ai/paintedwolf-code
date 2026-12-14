@@ -37,6 +37,21 @@ func AllScanCategoryValues() []ScanCategory {
 	return append([]ScanCategory(nil), allScanCategoryValues...)
 }
 
+// IsRequestDefault reports whether the value is in the request_default group:
+// Default categories for an empty scan request.
+func (v ScanCategory) IsRequestDefault() bool {
+	switch v {
+	case ScanCategorySecurity, ScanCategorySecret:
+		return true
+	}
+	return false
+}
+
+// ScanCategoryRequestDefaultValues returns the request_default group in vocab order.
+func ScanCategoryRequestDefaultValues() []ScanCategory {
+	return []ScanCategory{ScanCategorySecurity, ScanCategorySecret}
+}
+
 // IsSlot reports whether the value is in the slot group: Scanner settings
 // select one active scanner for each slot in declaration order.
 func (v ScanCategory) IsSlot() bool {
