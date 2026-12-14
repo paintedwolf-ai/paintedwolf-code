@@ -35,9 +35,21 @@ webE2e("Populated Activity and proposal review keep their inset and controls at 
     const store = await import(/* @vite-ignore */ String("/src/watches/watches-store.ts")) as typeof import("../../src/watches/watches-store.ts");
     store.upsertStandingWatchInStore(standing);
     store.upsertAgentWatchInStore(proposal);
+    const background = await import(/* @vite-ignore */ String("/src/project/project-background-store.ts")) as
+      typeof import("../../src/project/project-background-store.ts");
+    background.applyProjectBackgroundSnapshot(standing.project_id, {
+      revision: 2,
+      processes: [{
+        project_id: standing.project_id, process_id: "layout", session_id: proposal.session_id,
+        command: "check " + "path".repeat(18), working_dir: "source/" + "package".repeat(16),
+        session_title: "Release branch", session_archived: true,
+        ports: ["127.0.0.1:5173", "127.0.0.1:3000"], running: true, started_at: standing.created_at,
+      }],
+    });
   }, { standing, proposal });
   const editProposal = stage.getByTestId("activity-proposal-edit-watch-1");
   await expect(editProposal).toBeVisible();
+  await expect(stage.getByTestId("project-running-stop-layout")).toBeEnabled();
   await sizeActivity(stage, 584, 744);
   await captureActivity(stage, info, "populated");
   for (const width of [561, 560, 360, 320, 900]) {

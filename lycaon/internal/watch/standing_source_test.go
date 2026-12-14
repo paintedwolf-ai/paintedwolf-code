@@ -60,6 +60,36 @@ func bindSourceCalls(t *testing.T, h *standingHarness, run watch.WatchRun) {
 	}
 }
 
+func TestInvocationAndRunBindingAreAtomic(t *testing.T) {
+	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	sw, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
+		ProjectID: h.projectID, Name: "Review", Prompt: "Review",
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "watched.txt"}},
+	})
+	testutil.FailErr(t, "create watch", err)
+	run, err := h.engine.RunNow(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision)
+	testutil.FailErr(t, "start run", err)
+	bindSourceCalls(t, h, run)
+	_, err = h.db.ExecContext(ctx, `CREATE TRIGGER reject_binding BEFORE INSERT ON watch_run_invocations BEGIN SELECT RAISE(ABORT,'binding unavailable'); END`)
+	testutil.FailErr(t, "inject binding failure", err)
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("missing command contract")
+	}
+	input := invocation.Start{
+		ProjectID: h.projectID, SessionID: run.SessionID, AssistantMessageID: "source-message", ToolCallID: "retry", ToolName: "command", Contract: contract, Args: map[string]any{},
+	}
+	recorder := invocation.NewSQLRecorder(h.db)
+	if receipt, err := recorder.Begin(ctx, input); err == nil || receipt != nil {
+		t.Fatalf("submitted with failed binding: %v %v", receipt, err)
+	}
+	_, err = h.db.ExecContext(ctx, "DROP TRIGGER reject_binding")
+	testutil.FailErr(t, "restore writer", err)
+	_, err = recorder.Begin(ctx, input)
+	testutil.FailErr(t, "retry same invocation after rollback", err)
+}
+
 func TestStandingSourceReversalSurvivesRestart(t *testing.T) {
 	for _, kind := range []string{"git_ref", "file_change"} {
 		t.Run(kind, func(t *testing.T) {
