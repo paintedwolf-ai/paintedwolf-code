@@ -53,7 +53,7 @@ var programProbes = []programProbe{
 	{program: "tee", source: "printf 'x' | tee {w}/tee-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
 		return fileIs(dir, "tee-probe.txt", "x")
 	}},
-	{program: "cp", source: "cp notes.txt {w}/cp-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
+	{program: "cp", source: "cp {w}/cp-src.txt {w}/cp-probe.txt", seed: map[string]string{"cp-src.txt": probeNotes}, effect: func(dir string, _ command.ProgramOutcome) bool {
 		return fileIs(dir, "cp-probe.txt", probeNotes)
 	}},
 	{program: "touch", source: "touch {w}/touch-probe.txt", effect: func(dir string, _ command.ProgramOutcome) bool {
