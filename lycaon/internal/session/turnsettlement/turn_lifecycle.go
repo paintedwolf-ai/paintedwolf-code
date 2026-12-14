@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -210,7 +211,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	// workflow disarm, and AssertSessionCompletion so the assignment's lease and
 	// queued continuation remain intact.
 	if eligibility.IsSideReply() {
-		settlementFacts := m.buildTurnSettlementFacts(hostCtx, ctx, sessionID, hostTurn, closeoutID)
+		settlementFacts := m.buildTurnSettlementFacts(hostCtx, ctx, sessionID, hostTurn, closeoutID, eligibility)
 		continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
 			hostCtx, sessionID, settlementFacts,
 		)
@@ -255,7 +256,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		})
 		return nil
 	}
-	settlementFacts := m.buildTurnSettlementFacts(hostCtx, ctx, sessionID, hostTurn, closeoutID)
+	settlementFacts := m.buildTurnSettlementFacts(hostCtx, ctx, sessionID, hostTurn, closeoutID, eligibility)
 	continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
 		hostCtx, sessionID, settlementFacts,
 	)
@@ -447,7 +448,7 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 		return nil, false
 	}
 	if entry.settleOnQuiescence {
-		facts := m.buildTurnSettlementFacts(ctx, ctx, sessionID, entry.hostTurn, entry.closeoutID)
+		facts := m.buildTurnSettlementFacts(ctx, ctx, sessionID, entry.hostTurn, entry.closeoutID, entry.eligibility)
 		facts.TurnID = entry.turnID
 		if entry.eligibility != nil {
 			m.deferredTurnSettlement.noteEligibility(sessionID, entry.eligibility)
@@ -509,7 +510,13 @@ func (m *Service) BeginShutdown() {
 	m.engineStopping.Store(true)
 }
 
-func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, sessionID string, hostTurn bool, closeoutID string) loopwake.TurnSettlementFacts {
+func (m *Service) buildTurnSettlementFacts(
+	hostCtx, turnCtx context.Context,
+	sessionID string,
+	hostTurn bool,
+	closeoutID string,
+	eligibility *promptresult.EligibilityDisposition,
+) loopwake.TurnSettlementFacts {
 	origin := loopwake.TurnOriginUser
 	if hostTurn {
 		origin = loopwake.TurnOriginHost
@@ -518,6 +525,29 @@ func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, ses
 		Origin:     origin,
 		TurnID:     actionoutcome.CurrentTurn(turnCtx).ID(),
 		CloseoutID: closeoutID,
+	}
+	if eligibility != nil {
+		settled := eligibility.AllowsOrdinaryCompletion()
+		facts.OrdinarySettled = &settled
+		facts.SideReply = eligibility.IsSideReply()
+		facts.HasLiveDependency = eligibility.HasLiveDependency()
+		if eligibility.PendingProgressCount > 0 {
+			facts.OpenRequiredProgress = true
+		}
+		if eligibility.RunID != "" {
+			facts.RunID = eligibility.RunID
+		}
+		if eligibility.IntentID != "" {
+			facts.IntentID = eligibility.IntentID
+		}
+		if eligibility.Status == promptresult.EligibilityStatusUnknown &&
+			eligibility.BlockReason == string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
+			facts.ProgressReadUnknown = true
+		}
+		if eligibility.Status != promptresult.EligibilityStatusUnspecified {
+			facts.ObservedWorkerGeneration = eligibility.WorkerGeneration
+			facts.HasObservedWorkerGeneration = true
+		}
 	}
 	if m == nil || m.progress == nil {
 		return facts
@@ -532,13 +562,25 @@ func (m *Service) buildTurnSettlementFacts(hostCtx, turnCtx context.Context, ses
 		return facts
 	}
 	facts.ProgressSessionID = rootID
-	if v := snap.DocumentVersion(); v <= math.MaxInt64 {
-		facts.ProgressVersion = int64(v)
+	v := snap.DocumentVersion()
+	if v > math.MaxInt64 {
+		facts.ProgressReadUnknown = true
+		return facts
 	}
+	snapVer := int64(v)
+	facts.ProgressVersion = snapVer
 	facts.HasProgressVersion = true
-	facts.OpenRequiredProgress = snap.HasOpenSteps()
-	if snap.RunID != "" {
+	if snap.HasOpenSteps() {
+		facts.OpenRequiredProgress = true
+	}
+	if snap.RunID != "" && facts.RunID == "" {
 		facts.RunID = snap.RunID
+	}
+	if eligibility != nil && eligibility.Status != promptresult.EligibilityStatusUnspecified &&
+		eligibility.AllowsOrdinaryCompletion() && eligibility.ProgressVersion != snapVer {
+		facts.ProgressVersion = eligibility.ProgressVersion
+		notSettled := false
+		facts.OrdinarySettled = &notSettled
 	}
 	return facts
 }

@@ -107,4 +107,14 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 	if got.Visibility != api.MessageVisibilityTranscript || got.Kind != api.MessageKindCompletionReport {
 		t.Fatalf("stored = visibility=%q kind=%q, want transcript + completion_report", got.Visibility, got.Kind)
 	}
+
+	// Case 4: Invalid negative guard versions fail closed without mutating the row.
+	_, err = promoter.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promotePatch, store.PromotionVersionGuard{
+		WorkerGeneration: 1,
+		ProgressVersion:  -1,
+		ProgressRootID:   sess.ID,
+	})
+	if !errors.Is(err, store.ErrStalePromotionVersion) {
+		t.Fatalf("negative progress guard error = %v, want ErrStalePromotionVersion", err)
+	}
 }
