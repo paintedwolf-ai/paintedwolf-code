@@ -234,11 +234,11 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	var publishedPaths []string
 	useFastInsert := false
 	if fastInsert && len(tombstones) == 0 && len(updates) > 0 {
-		var hasRows int
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM decl_files)").Scan(&hasRows); err != nil {
+		disjoint, err := batchPathsDisjoint(ctx, tx, updates)
+		if err != nil {
 			return 0, nil, err
 		}
-		useFastInsert = hasRows == 0
+		useFastInsert = disjoint
 	}
 
 	if useFastInsert {
