@@ -47,6 +47,13 @@ func newPostToolGuidanceManager(t *testing.T) *Host {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	pipeline.EnableAnchor(oar.AnchorCredentialAssignment)
 	mgr, _ := newTestManager(t)
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build secretmatch matcher", err)
+	mgr.Coordinator.Feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+		ScreenText: func(ctx context.Context, _ string, text string) (string, error) {
+			return matcher.RedactString(ctx, text), nil
+		},
+	})
 	mgr.SetRejectFormatter(rejectFmt)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(rejectFmt, nil))
 	return mgr
@@ -548,9 +555,6 @@ func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
 	// Warm the Go tree-sitter grammar so steady-state 25 ms foreground budget is exercised.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 	mgr := newPostToolGuidanceManager(t)
-	mgr.Coordinator.Feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
-		ScreenText: func(_ context.Context, _, text string) (string, error) { return text, nil },
-	})
 	sess := &api.Session{ID: "sess-nav-1"}
 	turnCtx := func(turnID, occKey string) context.Context {
 		return guidance.WithAdvisoryDeliveryMeta(context.Background(), guidance.AdvisoryDeliveryMeta{

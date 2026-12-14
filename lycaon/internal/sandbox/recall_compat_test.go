@@ -381,7 +381,9 @@ recall_views:
 			t.Fatalf("unregistered-only views must fail closed: grants=%v", p.RecallViewGrants)
 		}
 	})
+}
 
+func TestShippedProfilesRecallViewMigration(t *testing.T) {
 	t.Run("shipped stock profiles migrate legacy readers to recall_views without callable retired names", func(t *testing.T) {
 		profiles, err := LoadToolProfiles()
 		testutil.FailErr(t, "LoadToolProfiles", err)
@@ -395,6 +397,9 @@ recall_views:
 				if p.ToolAllowed(name) {
 					t.Fatalf("shipped profile %q still allows retired tool %q", id, name)
 				}
+			}
+			if id != "coordinator" && p.RecallViewAllowed("worker.history") {
+				t.Fatalf("non-coordinator shipped profile %q must not grant worker.history", id)
 			}
 		}
 		coord := byID["coordinator"]

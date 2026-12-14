@@ -45,7 +45,7 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 			if !truncated && !malformed {
 				req, parseErr := recall.ParseAndValidateRecordArgs(args)
 				if parseErr == nil {
-					_, dispatchErr := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
+					_, dispatchErr := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, allowGate, *req)
 					if dispatchErr == nil {
 						t.Fatalf("expected raw invalid case %q to fail", tc.name)
 					}
@@ -110,7 +110,7 @@ func TestRecordSelectorNegativeMatrix(t *testing.T) {
 		t.Run("args/"+tc.name, func(t *testing.T) {
 			req, err := recall.ParseAndValidateRecordArgs(tc.args)
 			if err == nil && req != nil {
-				_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
+				_, err = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, allowGate, *req)
 			}
 			if err == nil {
 				t.Fatalf("expected invalid case %q to fail", tc.name)
@@ -132,7 +132,7 @@ func TestRecordFailClosedWhenOperationGateNil(t *testing.T) {
 	allowAll := func(context.Context, recall.Caller, string) bool { return true }
 
 	// Nil gate fails closed on direct dispatch with zero handler invocations.
-	res, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, nil, recall.RecordRequest{
+	res, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, nil, recall.RecordRequest{
 		View:   "source.history",
 		Params: map[string]any{"mode": "overview"},
 	})
@@ -145,7 +145,7 @@ func TestRecordFailClosedWhenOperationGateNil(t *testing.T) {
 	}
 
 	// Side-effect-free help remains available when auth permits.
-	helpRes, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, nil, recall.RecordRequest{
+	helpRes, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, nil, recall.RecordRequest{
 		View: recall.RecordViewHelp,
 	})
 	testutil.FailErr(t, "help with nil gate", err)
@@ -165,7 +165,7 @@ func TestRecordFailClosedWhenAuthorizerNil(t *testing.T) {
 	}
 
 	// 1. Help listing with nil authorizer returns zero views.
-	listRes, err := reg.Dispatch(t.Context(), coordinator(), nil, recall.RecordRequest{View: recall.RecordViewHelp})
+	listRes, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), nil, nil, nil, recall.RecordRequest{View: recall.RecordViewHelp})
 	testutil.FailErr(t, "help list nil auth", err)
 	listJSON, err := json.Marshal(listRes.Data)
 	testutil.FailErr(t, "marshal nil-auth help list", err)
@@ -174,7 +174,7 @@ func TestRecordFailClosedWhenAuthorizerNil(t *testing.T) {
 	}
 
 	// 2. Scoped help with nil authorizer fails closed with ErrRecordDenied (zero schema exposed).
-	detailRes, err := reg.Dispatch(t.Context(), coordinator(), nil, recall.RecordRequest{
+	detailRes, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), nil, nil, nil, recall.RecordRequest{
 		View:   recall.RecordViewHelp,
 		Params: map[string]any{"view": "source.history"},
 	})
@@ -184,7 +184,7 @@ func TestRecordFailClosedWhenAuthorizerNil(t *testing.T) {
 	}
 
 	// 3. Direct dispatch with nil authorizer fails closed with ErrRecordDenied (zero handler invocations).
-	directRes, err := reg.Dispatch(t.Context(), coordinator(), nil, recall.RecordRequest{
+	directRes, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), nil, nil, nil, recall.RecordRequest{
 		View:   "source.history",
 		Params: map[string]any{"mode": "overview"},
 	})
@@ -212,9 +212,9 @@ func TestRecordHelpAuthorizerDoesNotHoldRegistryLock(t *testing.T) {
 		return view == "source.history"
 	}
 
-	_, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{View: recall.RecordViewHelp})
+	_, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{View: recall.RecordViewHelp})
 	testutil.FailErr(t, "help list without lock contention", err)
-	_, err = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+	_, err = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{
 		View:   recall.RecordViewHelp,
 		Params: map[string]any{"view": "source.history"},
 	})
@@ -269,7 +269,7 @@ func TestRecordRegistryConcurrentBindDispatchAndReentrantAuth(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for range 60 {
-				res, err := reg.DispatchWithGate(t.Context(), coordinator(), auth, allowGate, recall.RecordRequest{
+				res, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, allowGate, recall.RecordRequest{
 					View:   "source.history",
 					Params: map[string]any{"mode": "overview"},
 				})
@@ -281,8 +281,8 @@ func TestRecordRegistryConcurrentBindDispatchAndReentrantAuth(t *testing.T) {
 				} else if res == nil || res.Status != "ok" {
 					t.Errorf("unexpected dispatch result: %+v", res)
 				}
-				_, _ = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{View: recall.RecordViewHelp})
-				_, _ = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+				_, _ = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{View: recall.RecordViewHelp})
+				_, _ = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{
 					View:   recall.RecordViewHelp,
 					Params: map[string]any{"view": "source.history"},
 				})
@@ -310,7 +310,7 @@ func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
 	}
 
 	// List authorized views via help.
-	res, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{View: recall.RecordViewHelp})
+	res, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{View: recall.RecordViewHelp})
 	testutil.FailErr(t, "help list", err)
 	if sideEffects != 0 {
 		t.Fatalf("help list caused %d side effects", sideEffects)
@@ -325,7 +325,7 @@ func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
 	}
 
 	// Scoped help for authorized view returns schema, modes, and canonical call.
-	detailRes, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+	detailRes, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{
 		View:   recall.RecordViewHelp,
 		Params: map[string]any{"view": "source.history"},
 	})
@@ -340,7 +340,7 @@ func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
 	testutil.FailErr(t, "canonical call validates", reg.ValidateRequest(detail.CanonicalCall.Record))
 
 	// Scoped help for unauthorized view denies without leaking schema.
-	_, err = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+	_, err = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{
 		View:   recall.RecordViewHelp,
 		Params: map[string]any{"view": "held.call"},
 	})
@@ -350,7 +350,7 @@ func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
 	}
 
 	// Direct call to unauthorized view denies before handler.
-	_, err = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+	_, err = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), auth, nil, nil, recall.RecordRequest{
 		View:   "held.call",
 		Params: map[string]any{"handle": "h1"},
 	})
@@ -490,7 +490,7 @@ func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testin
 	}
 	req, err := recall.ParseAndValidateRecordArgs(decoded)
 	testutil.FailErr(t, "parse >2^53", err)
-	res1, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *req)
+	res1, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, allowGate, *req)
 	testutil.FailErr(t, "dispatch >2^53", err)
 
 	nextRaw, err := json.Marshal(res1.NextRequest)
@@ -504,7 +504,7 @@ func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testin
 	}
 	reqNext, err := recall.ParseAndValidateRecordArgs(decodedNext)
 	testutil.FailErr(t, "parse next >2^53", err)
-	_, err = reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *reqNext)
+	_, err = reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, allowGate, *reqNext)
 	testutil.FailErr(t, "dispatch next >2^53", err)
 
 	if len(seen) != 2 || seen[0] != bigCursor || seen[1] != bigCursor+2 {
@@ -536,7 +536,7 @@ func TestRecordExactInt64PrecisionAbove2Pow53AndOutOfContractRejection(t *testin
 			if !trunc && !malf {
 				r, parseErr := recall.ParseAndValidateRecordArgs(d)
 				if parseErr == nil {
-					if _, dispErr := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, allowGate, *r); dispErr == nil {
+					if _, dispErr := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, allowGate, *r); dispErr == nil {
 						t.Fatalf("expected %s to be rejected", tc.name)
 					}
 				}

@@ -3,7 +3,7 @@ id: EDIT_OLD_STRING_NOT_FOUND
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.total_lines]
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.total_lines]
 when: paintedwolf.operation in ["write", "command"] && paintedwolf.rejection_code == "EDIT_OLD_STRING_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
