@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 	"gopkg.in/yaml.v3"
 )
 
@@ -584,13 +584,28 @@ func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
 
 	t.Run("unauthenticated_carriers_surface_through_oar_error_contract", func(t *testing.T) {
 		gc := NewGuardContext()
-		gc.ReviewObservation = &oarcopy.ReviewDetails{}
+		gc.ReviewObservation = &reviewdetails.Details{}
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
 		}
 		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unauthenticated review observation") {
 			t.Fatalf("zero_review_details must surface unauthenticated diagnostic, got trace=%+v", res.Trace.Entries)
+		}
+	})
+
+	t.Run("wrong_domain_fact_rejected_at_review_publication_boundary", func(t *testing.T) {
+		gc := NewGuardContext()
+		gc.FromScenario = true
+		gc.fixtureReviewValues = map[string]any{
+			"paintedwolf.session_role": "worker",
+		}
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "not a declared review detail") {
+			t.Fatalf("wrong-domain fact in review boundary must fail closed with diagnostic, got trace=%+v", res.Trace.Entries)
 		}
 	})
 }
@@ -867,6 +882,9 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 	pub, err := set.NewPublisher(EvaluationContext{Anchor: AnchorToolRejected})
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
+	}
+	if strings.TrimSpace(ReviewDetailSourceSymbol) == "" {
+		t.Fatal("ReviewDetailSourceSymbol must be non-empty")
 	}
 	srcPub, err := pub.forSource(ReviewDetailSourceSymbol)
 	if err != nil {

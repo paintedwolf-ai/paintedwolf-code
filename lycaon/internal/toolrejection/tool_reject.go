@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,7 +22,7 @@ type ToolReject struct {
 	SecretRequestPosition string                               `json:"-"`
 	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
-	ReviewDetails         *oarcopy.ReviewDetails               `json:"-"`
+	ReviewDetails         *reviewdetails.Details               `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
