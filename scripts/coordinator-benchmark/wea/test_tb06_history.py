@@ -17,6 +17,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wea.observers import sha256_bytes
 from wea import tb06_sidecar_runner
 from wea.tb06_history import (
@@ -362,7 +363,8 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
                 with self.subTest(author=author, drift=drift), tempfile.TemporaryDirectory() as raw:
                     root = pathlib.Path(raw)
                     target = root / "project/target.txt"
-                    db = root / "store.db"
+                    ledger_path(root).parent.mkdir(exist_ok=True)
+                    db = ledger_path(root)
                     _seed_tb06_sqlite(db)
 
                     def request(path, body, *, method):
@@ -399,7 +401,8 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
         for persist in (True, False):
             with self.subTest(persist=persist), tempfile.TemporaryDirectory() as raw:
                 root = pathlib.Path(raw)
-                db = root / "store.db"
+                ledger_path(root).parent.mkdir(exist_ok=True)
+                db = ledger_path(root)
                 _seed_tb06_sqlite(db)
                 marked = True
 

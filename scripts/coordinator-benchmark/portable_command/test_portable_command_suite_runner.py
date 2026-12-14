@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from capture_storage import ledger_path
 from portable_command import cli, harness, observe, provenance, reporting, suite_runner
 from portable_command.contracts import ROOT, load_suite
 from portable_command.test_portable_command_harness import FakeApp, FakeSSE, create_audit_db
@@ -32,7 +33,7 @@ class ProbeFakeApp(FakeApp):
 
     def _handle_tool_calls(self, calls):
         self.recorded_calls.extend(calls)
-        db = sqlite3.connect(self.directory / 'store.db')
+        db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid = tc['id']
             pu = (tc.get('args') or {}).get('progress_update') or {}

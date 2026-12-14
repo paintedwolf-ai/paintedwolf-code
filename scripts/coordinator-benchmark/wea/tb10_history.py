@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from capture_storage import ledger_path
 from harness_requests import source_restore_request, source_write_request
 from wea.evidence_records import RewindRequest
 from wea.observers import hash_file, sha256_bytes
@@ -23,7 +24,7 @@ LATER = "later human line\n"
 
 
 def exercise_landed_history(app, project, session_id, project_id, root_id, variant, prompt, *, capture):
-    db = app.directory / "store.db"
+    db = ledger_path(app.directory)
     path = project / TARGET
     progress = f"Land the worker edit to {TARGET}"
     prompts = f"/v1/sessions/{session_id}/prompts"

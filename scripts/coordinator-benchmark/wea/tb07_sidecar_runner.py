@@ -29,6 +29,7 @@ from typing import Any
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
+from capture_storage import config_directory, ledger_path
 from vocab_catalog import approval_grant_scopes, session_settled_statuses
 SETTLED_SESSION_STATUSES = session_settled_statuses()
 
@@ -210,7 +211,7 @@ def _wait_pending_checkpoint_or_settled(
     tool settled without opening a checkpoint, or `(None, {"outcome": "timeout", ...})`
     on timeout — never raises on settlement without a checkpoint.
     """
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
 
     def poll() -> tuple[dict[str, Any] | None, dict[str, Any] | None] | None:
         cps = (app.request(f"/v1/sessions/{session_id}/checkpoints?status=pending") or {}).get("checkpoints") or []
@@ -268,7 +269,7 @@ def _call_with_checkpoint_inspect(
         "/harness/llm/respond",
         {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     cp_info: dict[str, Any] = {
         "asked": False,
         "checkpoint_id": "",
@@ -370,7 +371,7 @@ def _restart_application(
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
 ) -> Any:
-    """Restart lycaon-dev on an EXISTING app_dir (preserving store.db + config/)."""
+    """Restart lycaon-dev on an EXISTING app_dir (preserving the capture ledger and configuration)."""
     import smoke
     from application_environment import application_environment
     from progress import save
@@ -379,7 +380,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = app_dir
-    app.config = app_dir / "config"
+    app.config = config_directory(app_dir)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -398,7 +399,7 @@ def _restart_application(
     env_overrides = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=smoke.ROOT,
         env=env,
         stdout=app.log,
@@ -442,7 +443,7 @@ def _run_warmed_slots(
         receipts_out[:] = list(receipts)
 
     app_dir = work_dir / "warmed-app"
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     outside_dir = work_dir / "outside-root"
     outside_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1492,7 +1493,7 @@ def _run_a12_restart_slots(
         finally:
             app1.close(cleanup=False)
 
-        # Boot 2: Restart lycaon-dev on the exact same app_dir (preserving store.db + config/)
+        # Boot 2: Restart lycaon-dev on the exact same app_dir (preserving the capture ledger and configuration)
         app2 = _restart_application(app_dir, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root)
         post_restart_before_approve_existed = False
         interrupted_tool_msg: dict[str, Any] = {}
@@ -1522,7 +1523,7 @@ def _run_a12_restart_slots(
                     }
                     break
 
-            post_cp_db = _read_checkpoint_and_decision_ro(app2.directory / "store.db", pending_cp_id) if pending_cp_id else {}
+            post_cp_db = _read_checkpoint_and_decision_ro(ledger_path(app2.directory), pending_cp_id) if pending_cp_id else {}
             cps_after = (app2.request(f"/v1/sessions/{session_id}/checkpoints?status=pending") or {}).get("checkpoints") or []
             matched_cp = next((c for c in cps_after if c.get("id") == pending_cp_id), None)
             pending_preserved = matched_cp is not None

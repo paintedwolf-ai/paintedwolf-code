@@ -36,6 +36,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from harness_requests import complete_leg_request, tool_call, worker_task
 from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
@@ -349,7 +350,7 @@ def run_product_episode(
             )
 
             def _child_sid() -> str | None:
-                with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                     row = db.execute("SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
                 if not row:
                     return None
@@ -422,7 +423,7 @@ def run_product_episode(
                 app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})
 
             def _settled() -> bool:
-                with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                     row = db.execute("SELECT status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
                 if not row:
                     return False
@@ -436,7 +437,7 @@ def run_product_episode(
             # Resolve issued result handle via pack_board (D15) and promote.
             _, board_res, _ = _send_tool_call(app, session_id, "pack_board", {})
             result_handle = job_id
-            with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 row = db.execute("SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,)).fetchone()
                 if row and row[0]:
                     result_handle = str(row[0])
@@ -546,7 +547,7 @@ def run_product_episode(
     finally:
         app.close(cleanup=False)
 
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     # Isolated per-variant DB: read all rows so child worker checkpoints/authz_events are included.
     db_obs = read_sqlite_tables_ro(db_path, _tables_for_variant(variant), session_id=None)
     row_counts = {t: len(rows) for t, rows in (db_obs.get("rows") or {}).items()}

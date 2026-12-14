@@ -6,7 +6,7 @@ import sqlite3
 import uuid
 import smoke
 import smoke_workers
-from capture_storage import checkpoint_closed_store
+from capture_storage import checkpoint_closed_store, ledger_path
 from harness_requests import tool_call
 from portable_command.contracts import ROOT, load_suite
 from portable_command.harness import (
@@ -38,7 +38,7 @@ def _refusal_code(tool_result, parsed_payload):
 
 
 def _query_committed_revision(db_path, session_id):
-    with contextlib.closing(sqlite3.connect(db_path)) as db:
+    with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_progress'").fetchone():
             cols = {r[1] for r in db.execute('PRAGMA table_info(session_progress)').fetchall()}
             col = 'document_version' if 'document_version' in cols else ('revision' if 'revision' in cols else None)
@@ -103,7 +103,7 @@ def probe_command_envelope(
                 'tool_calls': [tool_call(call_id, 'command', invocation_args)],
             })
             tool_result = wait_tool_result(application, session_id, call_id)
-            committed_rev = _query_committed_revision(app_dir / 'store.db', session_id) or (1 if (tool_result or {}).get('outcome') == 'completed' else None)
+            committed_rev = _query_committed_revision(ledger_path(app_dir), session_id) or (1 if (tool_result or {}).get('outcome') == 'completed' else None)
             req2 = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope all-checked control turn', session_id)
             control_call_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {
@@ -117,10 +117,10 @@ def probe_command_envelope(
             sse.close()
         application.close(cleanup=False)
 
-    checkpoint_closed_store(app_dir / 'store.db', application.process)
+    checkpoint_closed_store(ledger_path(app_dir), application.process)
     receipts, programs, prog_progress = [], [], []
     if session_id:
-        with contextlib.closing(sqlite3.connect(app_dir / 'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             db.row_factory = sqlite3.Row
             receipts = [dict(r) for r in db.execute(
                 'SELECT id, tool_call_id, tool_name, owner, status FROM invocation_receipts WHERE session_id=? ORDER BY rowid',
@@ -160,7 +160,7 @@ def probe_command_envelope(
         status = 'accepted_without_progress_receipt'
     else:
         status = 'other'
-    post_control_rev = _query_committed_revision(app_dir / 'store.db', session_id) if session_id else None
+    post_control_rev = _query_committed_revision(ledger_path(app_dir), session_id) if session_id else None
     report = {
         'version': 1, 'probe': 'command-progress-update-envelope', 'identity': identity,
         'session_id': session_id, 'offered_tools': offered_tools, 'command_schema': command_schema,

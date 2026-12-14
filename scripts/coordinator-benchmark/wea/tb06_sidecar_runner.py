@@ -35,6 +35,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from vocab_catalog import worker_unsuccessful
 from wea.evidence_records import RewindRequest
 from wea.checker import check_evidence, record_family_verdict
@@ -223,7 +224,7 @@ def _restart_application(
 
     app = smoke.Application.__new__(smoke.Application)
     app.directory = pathlib.Path(app_dir)
-    app.config = app.directory / "config"
+    app.config = config_directory(app.directory)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -242,7 +243,7 @@ def _restart_application(
     overrides: dict[str, str] = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app.directory / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
         cwd=smoke.ROOT,
         env=env,
         stdout=app.log,
@@ -358,7 +359,7 @@ def _run_agent_edit_turn(
         if user_msgs:
             msg_id = str(user_msgs[-1].get("id") or "")
     if not msg_id:
-        db_path = app.directory / "store.db"
+        db_path = ledger_path(app.directory)
         if db_path.is_file():
             with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
                 row = conn.execute(
@@ -509,7 +510,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     author = (slot.params or {})["author"]
     base_bytes = b"line1-base\nline2-base\n"
     proj = _create_fixture_repo(slot_dir, {"target.txt": base_bytes})
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
 
     if branch == "worktree":
         wt_dir = slot_dir / "wt-branch"
@@ -1007,7 +1008,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
 def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     v1_text = b"alpha\nbeta\n"
     v2_text = b"alpha\nbeta-v2\n"
     v1_bin = bytes([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF, 0xFE, 0x42])
@@ -1358,7 +1359,7 @@ def _run_held_e06_edit(
     if status != 200 or not typed["editor_dirty"] or not held_id or not exact_edit:
         return None
 
-    versions = observe_file_versions(app.directory / "store.db", project_id, rel_path, root_id=root_id)
+    versions = observe_file_versions(ledger_path(app.directory), project_id, rel_path, root_id=root_id)
     held = next((row for row in versions if row.get("version_id") == held_id), {})
     typed["held_version"] = held
     if any((held.get("origin") != "agent", held.get("cause") != "agent_edit_held",
@@ -1397,7 +1398,7 @@ def _drive_e06_slot(
         active_app = dedicated_app
 
     try:
-        db_path = active_app.directory / "store.db"
+        db_path = ledger_path(active_app.directory)
         session_id, project_id, root_id = _open_session(active_app, proj)
         typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "project_id": project_id}
         if var == "blocker_command_authorship":
@@ -1583,7 +1584,7 @@ def _drive_e06_slot(
 
 def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     proj = _create_fixture_repo(slot_dir, {"a.txt": b"one\n", "b.txt": b"two\n"})
     session_id, project_id, _ = _open_session(app, proj)
     read, write, _ = _run_agent_edit_turn(app, session_id, "a.txt", "one", "one-ai", "Edit a.txt.")
@@ -1782,7 +1783,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
 def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     proj = _create_fixture_repo(slot_dir, {"shared.txt": b"trunk-orig\n"})
     wt_dir = slot_dir / "checkout-2"
     _git(proj, "worktree", "add", "-q", "-b", f"tb06-e09-{slot.slot_id.lower()}", str(wt_dir))
