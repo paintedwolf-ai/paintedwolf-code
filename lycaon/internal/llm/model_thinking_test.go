@@ -379,9 +379,12 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	testutil.FailErr(t, "load bundled provider config", err)
 	windows, err := modelinfo.LoadModelContextWindows()
 	testutil.FailErr(t, "load bundled context windows", err)
-	withThinkingRules(t, cfg.ModelThinking)
-	setCutoffRules(t, []modelinfo.CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}})
-	providerprofile.PublishCatalogRules(nil, cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
+	providerprofile.PublishCatalogRules(
+		nil,
+		cfg.ModelThinking,
+		[]modelinfo.CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}},
+		cfg.ModelPromptCache,
+	)
 	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 
 	foreignIDs := []string{
