@@ -185,7 +185,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 		WorkerKnown: func(context.Context, string, string) bool { return true },
 	}))
 	outTool := &command.CommandOutputTool{Registry: h.bg}
-	recallSvc := recall.NewService(recall.Deps{})
+	recallSvc := recall.NewService(nil, "")
 	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
 		JobOutput: outTool.Run,
 	}))
