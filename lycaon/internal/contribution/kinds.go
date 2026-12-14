@@ -445,7 +445,7 @@ func validateEditorAction(a *EditorAction) error {
 	if strings.TrimSpace(a.Title) == "" {
 		return fmt.Errorf("title is required")
 	}
-	if !targetKinds[a.Target.Kind] {
+	if targetKinds[a.Target.Kind] == nil {
 		return fmt.Errorf("unknown target kind %q", a.Target.Kind)
 	}
 	if !slices.Contains(api.AllEditorActionPresetValues(), a.Execution.Preset) {

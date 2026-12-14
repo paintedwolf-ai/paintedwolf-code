@@ -95,9 +95,20 @@ const (
 	TargetInstruction TargetKind = "instruction"
 )
 
-var targetKinds = map[TargetKind]bool{
-	TargetCaret: true, TargetFile: true, TargetSelection: true,
-	TargetSymbol: true, TargetFinding: true, TargetInstruction: true,
+var targetKinds = map[TargetKind]func(api.CommandInvokeContext) bool{
+	TargetInstruction: func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.Instruction) != "" },
+	TargetSymbol:      func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.Symbol) != "" },
+	TargetFinding:     func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.FindingID) != "" },
+	TargetFile:        func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.Path) != "" },
+	TargetCaret:       func(c api.CommandInvokeContext) bool { return c.StartLine > 0 },
+	TargetSelection:   func(c api.CommandInvokeContext) bool { return c.StartLine > 0 && c.EndLine >= c.StartLine },
+}
+
+// SatisfiedBy checks the shape declared by the action. Preset authority
+// and the recorded document revision are verified separately by the host.
+func (target EditorTarget) SatisfiedBy(ctx api.CommandInvokeContext) bool {
+	present := targetKinds[target.Kind]
+	return present != nil && (!target.Required || present(ctx))
 }
 
 // PropertyType is the closed configuration value universe.
