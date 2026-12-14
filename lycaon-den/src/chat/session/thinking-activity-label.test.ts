@@ -878,7 +878,7 @@ describe("thinking-activity-label", () => {
         resolveThinkingActivityLabel({
           messages: turn("write", { path: "chat-utilities.css" }),
         }),
-      ).toBe("Editing · chat-utilities.css...");
+      ).toBe("Writing · chat-utilities.css...");
       // Pack labels override kind verbs.
       expect(
         resolveThinkingActivityLabel({

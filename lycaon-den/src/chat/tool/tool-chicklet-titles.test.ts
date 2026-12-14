@@ -209,7 +209,8 @@ describe("tool-chicklet-titles", () => {
         "asst",
       );
       expect(withPath.status).toBe("completed");
-      expect(toolSummaryFields(withPath).title).toBe("pkg/foo.go");
+      expect(toolSummaryFields(withPath)).toEqual({ status: "completed", title: tool });
+      expect(resolveChickletTitle(tool, args)).toBe("pkg/foo.go");
 
       const bare = toolPartFromCall(
         { id: `tc-hist-bare-${tool}`, name: tool, args: {} },
@@ -217,7 +218,8 @@ describe("tool-chicklet-titles", () => {
         "asst",
       );
       expect(bare.status).toBe("completed");
-      expect(toolSummaryFields(bare).title).toBe(tool);
+      expect(toolSummaryFields(bare)).toEqual({ status: "completed", title: tool });
+      expect(resolveChickletTitle(tool, {})).toBeUndefined();
     }
   });
 

@@ -299,6 +299,9 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 			if skillOffered(t, sk, map[string]bool{"command": true}) {
 				t.Fatalf("form %s escaped the offered-tools gate", form.name)
 			}
+			if !skillOffered(t, sk, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
+				t.Fatalf("form %s was not offered when command mutation is granted", form.name)
+			}
 			if err := validateWith(t, catalog, "readonly", sk); err != nil {
 				t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 			}
