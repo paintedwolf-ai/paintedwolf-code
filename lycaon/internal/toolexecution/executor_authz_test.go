@@ -184,6 +184,9 @@ func newProductionRecallExecutor(t *testing.T, profiles []sandbox.ToolProfile, r
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, recallSvc))
 	schemas, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "LoadBundled schemas", err)
+	if def, ok := schemas.GetDefinition(recall.ToolName); ok {
+		testutil.FailErr(t, "publish recall schema", reg.RegisterDefinition(def))
+	}
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
 	if profileSource != nil {
@@ -406,6 +409,10 @@ func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
 		if !slices.Equal(listed[0].RecallViews, []string{"custom.registered"}) {
 			t.Fatalf("RecallViews = %v, want [custom.registered]", listed[0].RecallViews)
 		}
+		props, _ := listed[0].ArgsSchema["properties"].(map[string]any)
+		if _, hasQuery := props["query"]; hasQuery {
+			t.Fatalf("record-only custom view must not expose generic query property: %+v", props)
+		}
 	})
 
 	t.Run("unregistered_only_fails_closed", func(t *testing.T) {
@@ -441,14 +448,10 @@ func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
 	})
 
 	t.Run("denied_view_omits_record_only_recall", func(t *testing.T) {
-		prof := sandbox.ToolProfile{
-			ID:               "denied_record_only",
-			Tools:            map[string]bool{"recall": true},
-			StickyTools:      map[string]bool{"recall": true},
-			RecallViewGrants: map[string]bool{"scan.summary": true},
-			RecallViewDenies: map[string]bool{"scan.summary": true},
-			RecallRecordOnly: true,
-		}
+		prof, err := sandbox.ParseToolProfile([]byte(
+			"id: denied_record_only\ndescription: legacy scan_summary granted then denied\ntools:\n  scan_summary: sticky\ndeny_tools:\n  - scan_summary\n",
+		), sandbox.PathScopeRegistry{})
+		testutil.FailErr(t, "ParseToolProfile", err)
 		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
 		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
 		testutil.FailErr(t, "List", err)
