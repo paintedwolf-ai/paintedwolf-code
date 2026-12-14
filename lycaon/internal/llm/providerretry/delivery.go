@@ -90,14 +90,10 @@ func WithDeliveryBudget(ctx context.Context, opts ...DeliveryBudgetOption) conte
 				if existing.capacityWindow <= 0 && tmp.capacityWindow > 0 {
 					existing.capacityWindow = tmp.capacityWindow
 				}
-				if existing.callerLimit <= 0 && tmp.callerLimit > 0 {
-					existing.callerLimit = tmp.callerLimit
-				}
-			} else {
-				// Already anchored: preserve anchor/window, but fill in a missing callerLimit if absent.
-				if existing.callerLimit <= 0 && tmp.callerLimit > 0 {
-					existing.callerLimit = tmp.callerLimit
-				}
+			}
+			// Preserve an existing anchor/window, but fill in a missing callerLimit if absent.
+			if existing.callerLimit <= 0 && tmp.callerLimit > 0 {
+				existing.callerLimit = tmp.callerLimit
 			}
 			existing.mu.Unlock()
 		}
