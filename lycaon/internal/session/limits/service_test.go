@@ -37,6 +37,27 @@ func TestFallbackBudgetKeepsOverridesAndDerivesWorkerLimit(t *testing.T) {
 	}
 }
 
+func TestFallbackBudgetDerivesLimitsFromPartialOverrides(t *testing.T) {
+	defaults := compaction.DefaultCompactionConfig()
+	for _, raw := range []compaction.CompactionConfig{
+		{},
+		{LiveBudgetPct: 37},
+		{MaxLiveBudgetTokens: 20000},
+	} {
+		_, got, _ := fallbackBudget(fixedConfig{raw})
+		pct, capTokens := defaults.LiveBudgetPct, defaults.MaxLiveBudgetTokens
+		if raw.LiveBudgetPct > 0 {
+			pct = raw.LiveBudgetPct
+		}
+		if raw.MaxLiveBudgetTokens > 0 {
+			capTokens = raw.MaxLiveBudgetTokens
+		}
+		if want := llm.ScaleLimitsFromTrueWindow(capTokens * 100 / pct); got != want {
+			t.Errorf("fallback limits for %+v = %+v, want %+v", raw, got, want)
+		}
+	}
+}
+
 type fixedConfig struct{ cfg compaction.CompactionConfig }
 
 func (f fixedConfig) Config() compaction.CompactionConfig { return f.cfg }
@@ -244,7 +265,7 @@ func TestFeedOnlyWindowBoundsLimits(t *testing.T) {
 		testutil.FailErr(t, "load context windows", err)
 		pct := fallback.LiveBudgetPct
 		if pct <= 0 {
-			pct = compaction.DefaultLiveBudgetPct
+			t.Fatalf("fallback returned invalid live budget percentage %d", pct)
 		}
 		if want := windows.FallbackTrueWindow * pct / 100; fallback.ModelContextWindow != want {
 			t.Fatalf("fallback live budget = %d, want %d", fallback.ModelContextWindow, want)

@@ -136,14 +136,15 @@ func CappedSessionLimits(cfg compaction.CompactionConfig) SessionLimitFields {
 	return ScaleLimitsFromTrueWindow(maxLive * 100 / pct)
 }
 
-// liveBudgetShape is cfg's live-budget percentage and absolute cap.
+// A fallback ConfigSource may supply a partial override. Fill missing fields
+// from the validated bundle only when deriving pre-session limits.
 func liveBudgetShape(cfg compaction.CompactionConfig) (pct, maxLive int) {
 	pct, maxLive = cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens
 	if pct <= 0 {
-		pct = compaction.DefaultLiveBudgetPct
+		pct = compaction.DefaultCompactionConfig().LiveBudgetPct
 	}
 	if maxLive <= 0 {
-		maxLive = compaction.DefaultMaxLiveBudgetTokens
+		maxLive = compaction.DefaultCompactionConfig().MaxLiveBudgetTokens
 	}
 	return pct, maxLive
 }
