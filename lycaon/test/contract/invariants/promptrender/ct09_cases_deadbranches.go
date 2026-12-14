@@ -22,10 +22,21 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		// with worker_history, a surface card that may only edit, and a
 		// rootless orchestrate turn without task.
 		ownCoordinatorProfile("coordinator-without-landing", pendingOverlaySeed(), investigateAllLoadedSeed(), rootlessOrchestrateSeed()),
-		// Previews and runs checks without worker_history, restores or
-		// dispatch: the inspect arm without worker_history, and a card that
-		// may only run.
-		ownCoordinatorProfile("coordinator-preview-only", pendingOverlaySeed()),
+		// Previews and runs checks without worker_history, source_history,
+		// read_review, restores or dispatch: the inspect arm without
+		// worker_history, a card that may only run, attached-git consent
+		// without source.history, and review adjudication / active-workflow /
+		// security-challenge without workflow.review.
+		ownCoordinatorProfileWith("coordinator-preview-only", func() ([]hoststate.CustomizationSeed, error) {
+			challenge, err := securitySurveyPhaseSeeds("challenge")
+			if err != nil {
+				return nil, err
+			}
+			return append([]hoststate.CustomizationSeed{
+				pendingOverlaySeed(),
+				ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsDualNonGitFirst, hoststate.LoadingFloorOnly),
+			}, challenge...), nil
+		}),
 		// Restores files and dispatches without verify or mutating command: a
 		// surface card that may edit and dispatch without running commands.
 		ownCoordinatorProfile("coordinator-edit-and-dispatch", investigateAllLoadedSeed()),
