@@ -283,16 +283,16 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 		{ID: "readonly", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	// Surviving pure-mutation command operations (`mkdir`, `chmod`, `tee`)
+	// Surviving mixed-mode mutating invocations (`sed -i`, `yq -i`, `patch`)
 	// require command mutation: unguarded they are gated off read-only readers,
 	// and guarded on profile_command_mutation they validate for both profiles.
 	for _, form := range []struct {
 		name string
 		cmd  string
 	}{
-		{"mkdir", "mkdir -p build"},
-		{"chmod", "chmod +x script.sh"},
-		{"tee", "tee out.txt"},
+		{"sed-i", "sed -i 's/a/b/' FILE"},
+		{"yq-i", "yq -i '.k = 1' FILE"},
+		{"patch", "patch -p1 < diff.patch"},
 	} {
 		t.Run("unguarded/"+form.name, func(t *testing.T) {
 			sk := skills.Skill{Name: "fixer", Body: "Run `" + form.cmd + "` to apply the change."}

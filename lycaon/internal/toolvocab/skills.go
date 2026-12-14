@@ -592,6 +592,13 @@ func evalSkillRenderedReach(
 			return false
 		}
 	}
+	if !reachable[toolcontract.ReachCommandMutation] {
+		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(checkText) {
+			if !slices.Contains(anyOf, name) {
+				return false
+			}
+		}
+	}
 	if analysis.hasEmptyHandle && !slices.Contains(anyOf, "#") {
 		return false
 	}
