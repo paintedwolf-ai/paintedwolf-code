@@ -1,8 +1,10 @@
 package toolexecution
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -10,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolapproval"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -108,6 +111,27 @@ func TestPythonAwaitApprovalBindsScriptCWDAndModulePresentation(t *testing.T) {
 			t.Fatalf("BoundPython = %+v, want non-nil without CWD/Script for help module", tc.Host.BoundPython)
 		}
 	})
+}
+
+func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
+	t.Parallel()
+	rootDir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval temp root", err)
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(rootDir, "pkg"), 0o755))
+
+	newTC := func() tools.ToolContext {
+		return tools.ToolContext{
+			Source: tools.SourceContext{
+				WorkspaceRoots: []projectroot.Root{{
+					ID:        "root-1",
+					Label:     "main",
+					Path:      rootDir,
+					IsPrimary: true,
+				}},
+				ActiveRootID: "root-1",
+			},
+		}
+	}
 
 	t.Run("rejects outside cwd before reaching approval", func(t *testing.T) {
 		t.Parallel()
@@ -120,13 +144,14 @@ func TestPythonAwaitApprovalBindsScriptCWDAndModulePresentation(t *testing.T) {
 		_, err := exec.Approvals.awaitApproval(
 			t.Context(),
 			"python",
-			map[string]any{"cwd": outsideDir, "script": "run.py"},
+			map[string]any{"cwd": outsideDir, "module": "pytest"},
 			&tc,
 			nil,
 			confine.Request{},
 		)
-		if err == nil {
-			t.Fatal("expected outside cwd binding error")
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+			t.Fatalf("outside cwd err = %v, want *toolrejection.ToolReject with Code=CWD_OUT_OF_SCOPE", err)
 		}
 		if len(capture.seen) != 0 {
 			t.Fatalf("explainer called %d times on invalid cwd, want 0", len(capture.seen))
@@ -151,8 +176,13 @@ func TestPythonAwaitApprovalBindsScriptCWDAndModulePresentation(t *testing.T) {
 			nil,
 			confine.Request{},
 		)
-		if err == nil {
-			t.Fatal("expected missing script binding error")
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+			t.Fatalf("missing script err = %v, want *toolrejection.ToolReject with Code=TOOL_ARGS_INVALID", err)
+		}
+		reason, _ := rej.Data["reason"].(string)
+		if !strings.Contains(reason, "missing.py") {
+			t.Fatalf("missing script rejection reason = %q, want mention of missing.py", reason)
 		}
 		if len(capture.seen) != 0 {
 			t.Fatalf("explainer called %d times on missing script, want 0", len(capture.seen))
