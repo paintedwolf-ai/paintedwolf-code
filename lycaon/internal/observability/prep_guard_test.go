@@ -229,7 +229,7 @@ func TestPrepProgressMonitorIntermittentProgressAndShorterDeadline(t *testing.T)
 	// Shorter existing parent deadline must be respected.
 	shortCtx, shortCancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer shortCancel()
-	monShortCtx, monShort := BeginPrepProgressMonitor(shortCtx, "turn_preparation")
+	monShortCtx, monShort := BeginPrepProgressMonitorWithClock(shortCtx, "turn_preparation", PhaseClock{})
 	defer monShort.Stop()
 	select {
 	case <-monShortCtx.Done():

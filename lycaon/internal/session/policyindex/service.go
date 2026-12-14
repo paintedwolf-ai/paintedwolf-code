@@ -313,19 +313,6 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 	}
 }
 
-func (m *Service) buildIndex(ctx context.Context, state *governance.AgentsMDSessionState, workspacePath string) error {
-	workspacePath = strings.TrimSpace(workspacePath)
-	if state == nil || workspacePath == "" {
-		return nil
-	}
-	index, err := m.loadIndex(ctx, workspacePath)
-	if err != nil {
-		return err
-	}
-	state.SetIndex(index)
-	return nil
-}
-
 func (m *Service) loadIndex(ctx context.Context, workspacePath string) ([]governance.ResolvedAgentsMD, error) {
 	if m.listIndexCtx != nil {
 		return m.listIndexCtx(ctx, workspacePath)

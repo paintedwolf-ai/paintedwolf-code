@@ -84,21 +84,30 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		}
 		files.startCredentialIndex()
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-		testutil.FailErr(t, "cold admit", awaitCredentials(t.Context(), files))
-		files.index.mu.Lock()
-		r := files.index.roots[credentialRootKey("proj-1", "r1")]
-		files.index.mu.Unlock()
+		// Admit without binding a competing real OS filesystem watcher so exact
+		// synthetic visit/open counts are deterministic across platforms.
+		rows, err := files.queries.ListProjectRoots(t.Context(), "proj-1")
+		testutil.FailErr(t, "list fixture roots", err)
+		r := files.index.reconcileRootsWithRegistrations(t.Context(), "proj-1", rows, nil)[0]
+		_, err = files.index.await(t.Context(), r, nil, time.Time{}, nil)
+		testutil.FailErr(t, "cold admit", err)
 		return files, rootDir, r, inc
 	}
 
+	awaitReplay := func(t *testing.T, label string, files *credentialFiles, r *credentialRoot) {
+		t.Helper()
+		_, err := files.index.await(t.Context(), r, nil, time.Time{}, nil)
+		testutil.FailErr(t, label, err)
+	}
+
 	t.Run("quiet", func(t *testing.T) {
-		files, _, _, _ := setup(t)
+		files, _, r, _ := setup(t)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("quiet counters = %+v, want baseline=1 repair=0 scope=0 dirs=8 opens=3", got)
 		}
 		// Warm re-await adds zero walks or opens.
-		testutil.FailErr(t, "warm await", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "warm await", files, r)
 		got2 := rootCounters(files, "proj-1", "r1")
 		if got2 != got {
 			t.Fatalf("warm await changed counters: before=%+v after=%+v", got, got2)
@@ -106,7 +115,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("irrelevant-leaf-content", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
+		files, rootDir, r, _ := setup(t)
 		testutil.FailErr(t, "edit status.md", os.WriteFile(filepath.Join(rootDir, "status.md"), []byte("updated\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir: rootDir,
@@ -114,7 +123,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Source:     repochange.SourceWatcher,
 			Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 		})
-		testutil.FailErr(t, "await irrelevant leaf", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await irrelevant leaf", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("leaf counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
@@ -122,7 +131,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("one-subtree-rotation", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
+		files, rootDir, r, _ := setup(t)
 		envPath := filepath.Join(rootDir, "worktrees", "a", "deep", ".env")
 		testutil.FailErr(t, "rotate a/.env", os.WriteFile(envPath, []byte("TOKEN=checkout-a-rotated-2222\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
@@ -131,7 +140,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Source:     repochange.SourceWatcher,
 			Changes:    []repochange.WorktreeChange{{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural}},
 		})
-		testutil.FailErr(t, "await subtree rotation", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await subtree rotation", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 10 || got.TotalCandidateOpens != 4 {
 			t.Fatalf("one-subtree counters = %+v, want baseline=1 repair=0 scope=1 dirs=10 opens=4", got)
@@ -164,7 +173,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Opening:       repochange.OpeningProvenance{Incarnation: inc, Epoch: valEpoch},
 			OpenedEpoch:   valEpoch.Value,
 		})
-		testutil.FailErr(t, "await covered opening", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await covered opening", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
 			t.Fatalf("covered opening counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
@@ -172,7 +181,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("gap-triggers-repair", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
+		files, rootDir, r, _ := setup(t)
 		// Create an unexplained epoch gap before delivering an event.
 		repochange.Advance(rootDir)
 		ep := repochange.Advance(rootDir)
@@ -184,7 +193,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			EpochBootID:   ep.BootID,
 			WorktreeEpoch: ep.Value,
 		})
-		testutil.FailErr(t, "await gap repair", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await gap repair", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
 			t.Fatalf("gap counters = %+v, want baseline=1 repair=1 dirs=16", got)
@@ -220,7 +229,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		files.index.schedule(t.Context(), r)
 		files.index.mu.Unlock()
 
-		testutil.FailErr(t, "await deduped burst", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await deduped burst", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 15 {
 			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=15 (8+7)", got)
@@ -233,7 +242,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			Source:     repochange.SourceWatcher,
 			Changes:    []repochange.WorktreeChange{{Path: "worktrees/b/deep/.env", Kind: repochange.WorktreeChangeContent}},
 		})
-		testutil.FailErr(t, "await post-cut edit", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await post-cut edit", files, r)
 		found := false
 		for _, v := range files.harvest.FileValues("proj-1") {
 			if v.Secret() == "post-cut-3333" && !v.Retired {
@@ -273,7 +282,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		files.index.schedule(t.Context(), r)
 		files.index.mu.Unlock()
 
-		testutil.FailErr(t, "await folded resync burst", awaitCredentials(t.Context(), files))
+		awaitReplay(t, "await folded resync burst", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
 			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
@@ -1310,6 +1319,18 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 	}
 }
 
+type awaitingSignalCredentialFiles struct {
+	*credentialFiles
+	onAwait func()
+}
+
+func (a *awaitingSignalCredentialFiles) Await(ctx context.Context, wait tools.CredentialWait) error {
+	if a.onAwait != nil {
+		a.onAwait()
+	}
+	return a.credentialFiles.Await(ctx, wait)
+}
+
 func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
 	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1333,13 +1354,19 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 			})
 
+			cmdEnteredAwait := make(chan struct{})
+			var cmdAwaitOnce sync.Once
+			cmdFiles := &awaitingSignalCredentialFiles{
+				credentialFiles: files,
+				onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
+			}
 			prevConfigure := f.Configure
 			f.Configure = func(tc *tools.ToolContext) {
 				if prevConfigure != nil {
 					prevConfigure(tc)
 				}
 				tc.Identity.ProjectID = "proj-1"
-				tc.Effects.CredentialFiles = files
+				tc.Effects.CredentialFiles = cmdFiles
 			}
 
 			// Synchronized writer goroutine — ONLY the writer increments counters
@@ -1361,6 +1388,19 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 					writerErr = err
 				}
 				writerErrMu.Unlock()
+			}
+			sendPulse := func(label string) {
+				ack := make(chan struct{})
+				select {
+				case pulse <- ack:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out sending writer pulse", label)
+				}
+				select {
+				case <-ack:
+				case <-time.After(5 * time.Second):
+					t.Fatalf("%s: timed out waiting for writer pulse completion", label)
+				}
 			}
 			var readyOnce sync.Once
 			go func() {
@@ -1432,21 +1472,31 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			})
 			testutil.AwaitClosed(t, "writer started", writerReady)
 
-			// 1. Real screened coordinator dispatch through llm.Registry + ModelSecretScreen
-			// + recording provider, synchronized on the actual admission barrier so we prove
-			// writer publications occurred DURING coordinator dispatch.
+			// 1. Focused control for screened provider admission through llm.Registry +
+			// ModelSecretScreen + recording provider, synchronized on the admission barrier.
 			var withhold atomic.Bool
 			admitted := make(chan struct{})
 			provider, sent := replayProvider(t, files, admitted, &withhold)
 			atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
 			releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
 			t.Cleanup(releaseBaseline)
-			var holdBaselineOnce sync.Once
+
+			atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
+			releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
+			t.Cleanup(releaseCmdHold)
+			var cmdHoldArmed atomic.Bool
+			var holdBaselineOnce, holdCmdOnce sync.Once
 			files.index.onScan = func(_, rel string) {
 				if rel == "." {
 					holdBaselineOnce.Do(func() {
 						close(atBaseline)
 						<-releaseBaselineCh
+					})
+				}
+				if cmdHoldArmed.Load() && rel == "worktrees/b" {
+					holdCmdOnce.Do(func() {
+						close(atCmdHold)
+						<-releaseCmdHoldCh
 					})
 				}
 			}
@@ -1464,47 +1514,76 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 				_, err := provider.Complete(t.Context(), req)
 				coordDone <- err
 			}()
-			testutil.AwaitClosed(t, "coordinator entered credential admission", admitted)
-			testutil.AwaitClosed(t, "baseline scan active during coordinator admission", atBaseline)
+			testutil.AwaitClosed(t, "provider entered credential admission", admitted)
+			testutil.AwaitClosed(t, "baseline scan active during provider admission", atBaseline)
 			beforeCoordContent := contentEvents.Load()
 			beforeCoordStruct := structuralEvents.Load()
 			if mode == "deterministic-writer" {
-				ack := make(chan struct{})
-				pulse <- ack
-				testutil.AwaitClosed(t, "deterministic writer published during coordinator admission", ack)
+				sendPulse("provider admission overlap")
 			} else {
-				testutil.WaitFor(t, "80ms writer published during coordinator admission", func() bool {
+				testutil.WaitFor(t, "80ms writer published during provider admission", func() bool {
 					return contentEvents.Load() > beforeCoordContent && structuralEvents.Load() > beforeCoordStruct
 				})
 			}
 			releaseBaseline()
-			testutil.FailErr(t, "coordinator dispatch under active churn", testutil.Receive(t, "coordinator completion", coordDone))
-			sentReq := testutil.Receive(t, "recorded coordinator request", sent)
+			testutil.FailErr(t, "screened provider dispatch under active churn", testutil.Receive(t, "provider completion", coordDone))
+			sentReq := testutil.Receive(t, "recorded provider request", sent)
 			if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
-				t.Fatalf("coordinator request screening failed: %+v", sentReq.Messages)
+				t.Fatalf("provider request screening failed: %+v", sentReq.Messages)
 			}
 
-			// 2. Real command tool execution via programtest while writer is STILL active
-			// (never stopped before dispatch, no quiet wait).
+			// 2. Real programtest command held inside CredentialFiles.Await while a
+			// writer publication completes INSIDE the command's admission window.
+			cmdHoldArmed.Store(true)
+			repochange.Notify(t.Context(), repochange.Event{
+				ProjectDir: rootDir,
+				Kind:       repochange.WorktreeChanged,
+				Source:     repochange.SourceWatcher,
+				Changes:    []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
+			})
+			testutil.AwaitClosed(t, "pending reconciliation active for command admission", atCmdHold)
+
+			type cmdResult struct {
+				out string
+				err error
+			}
+			cmdDone := make(chan cmdResult, 1)
+			go func() {
+				out, err := f.Call(t, t.Context(), `printf "command-probe-ok\n"`)
+				cmdDone <- cmdResult{out: out, err: err}
+			}()
+			select {
+			case <-cmdEnteredAwait:
+			case <-time.After(5 * time.Second):
+				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
+			}
 			beforeCmdContent := contentEvents.Load()
+			beforeCmdStruct := structuralEvents.Load()
 			if mode == "deterministic-writer" {
-				ack := make(chan struct{})
-				pulse <- ack
-				testutil.AwaitClosed(t, "deterministic writer published before command dispatch", ack)
+				sendPulse("command admission overlap")
 			} else {
-				testutil.WaitFor(t, "80ms writer published around command dispatch", func() bool {
-					return contentEvents.Load() > beforeCmdContent
+				testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
+					return contentEvents.Load() > beforeCmdContent && structuralEvents.Load() > beforeCmdStruct
 				})
 			}
-			rawOut, err := f.Call(t, t.Context(), `printf "command-probe-ok\n"`)
-			testutil.FailErr(t, "real command dispatch under active churn", err)
-			if !strings.Contains(rawOut, "command-probe-ok") {
-				t.Fatalf("command output = %q, want command-probe-ok", rawOut)
+			releaseCmdHold()
+			select {
+			case res := <-cmdDone:
+				testutil.FailErr(t, "real command dispatch under active churn", res.err)
+				if !strings.Contains(res.out, "command-probe-ok") {
+					t.Fatalf("command output = %q, want command-probe-ok", res.out)
+				}
+			case <-time.After(15 * time.Second):
+				t.Fatal("real command did not complete within timeout after releasing admission hold")
 			}
 
-			// Only stop writer AFTER both coordinator and command dispatches finished.
+			// Only stop writer AFTER both dispatches finished.
 			stopOnce()
-			<-writerDone
+			select {
+			case <-writerDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("unrelated writer did not shut down within timeout")
+			}
 			writerErrMu.Lock()
 			wErr := writerErr
 			writerErrMu.Unlock()
