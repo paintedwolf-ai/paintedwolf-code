@@ -54,6 +54,9 @@ func (l *modelTurn) buildTurnRequest(
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
 	frame := st.requestFrame()
+	if st != nil && st.attemptID != "" {
+		ctx = inject.WithWatchRequest(ctx, inject.WatchRequest{AttemptID: st.attemptID, Iteration: st.output.iteration + 1})
+	}
 	messages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
 	if err != nil {
 		return coordinatorTurnRequest{}, err

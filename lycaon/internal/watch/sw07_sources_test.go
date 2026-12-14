@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +43,8 @@ func TestSW07ProcessOutputCursorCatchupBurstCoalescingHostTrailerAndTruncation(t
 	hostWriteCh := make(chan func([]byte), 1)
 	procWriteCh := make(chan func([]byte), 1)
 	releaseJob1 := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(releaseJob1) })
+	defer finish()
 	h1, err := reg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 		SessionID: owner.SessionID, ProjectID: owner.ProjectID, OriginTool: "command", CommandLine: "prog-1",
 		Run: func(_ context.Context, stdout, stderr io.Writer) (bgprocess.ProgramJobResult, error) {
@@ -110,20 +113,37 @@ func TestSW07ProcessOutputCursorCatchupBurstCoalescingHostTrailerAndTruncation(t
 	}
 
 	// Complete job1 with no new output -> live wOut settles cleanly as completed without an empty match.
-	close(releaseJob1)
+	finish()
 	_, _, _ = reg.Lifecycle.Wait(t.Context(), owner.SessionID, h1)
 	testutil.WaitFor(t, "exited handle completes live output watch", func() bool {
 		v, iErr := store.Inspect(t.Context(), owner, wOut.Handle)
 		return iErr == nil && v.State == StateTerminal && v.Outcome == OutcomeCompleted
 	})
 
-	// Repeating catch-up watch on retained h1 settles with source_lost once MaxRecent=1 evicts h1.
-	wEvict, err := store.Register(t.Context(), RegisterRequest{
+	// A caught-up single source is already exhausted, even without another output callback.
+	retained, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
 		Repeat:     true,
 		Conditions: []awaitstore.Condition{{Kind: "process_output", Handle: h1, Cursor: &zero}},
 	})
+	testutil.FailErr(t, "register catch-up after exit", err)
+	settled, err := store.Inspect(t.Context(), owner, retained.Handle)
+	testutil.FailErr(t, "inspect exhausted source", err)
+	if settled.State != StateTerminal || settled.Outcome != OutcomeCompleted || settled.PendingMatches != 1 {
+		t.Fatalf("expected completed catch-up with retained evidence: %+v", settled)
+	}
+
+	// Other alternatives remain live until a source is actually lost.
+	wEvict, err := store.Register(t.Context(), RegisterRequest{
+		Owner: owner, Repeat: true,
+		Conditions: []awaitstore.Condition{{Kind: "process_output", Handle: h1, Cursor: &zero}, {Kind: "timer", DelayMS: 60000}},
+	})
 	testutil.FailErr(t, "register eviction watch on retained handle", err)
+	active, err := store.Inspect(t.Context(), owner, wEvict.Handle)
+	testutil.FailErr(t, "inspect watch before eviction", err)
+	if active.State != StateLive || active.PendingMatches != 1 {
+		t.Fatalf("lost alternative on catch-up: %+v", active)
+	}
 	for range 2 {
 		hTmp, sErr := reg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 			SessionID: owner.SessionID, ProjectID: owner.ProjectID, OriginTool: "command", CommandLine: "noop",
@@ -377,6 +397,7 @@ func TestSW07IntegratedWalkthroughPrivateWorkerOverlayRestartAndJobTeardown(t *t
 	}
 
 	// Coordinator watches trunk dist and decisions; worker watches its private overlay dist.
+	store.SetAuthorityChecker(checkFixtureRoots(trunkAuth, workerAuth))
 	coordFileWatch, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      coordOwner,
 		Authority:  trunkAuth,
@@ -509,4 +530,13 @@ func recordAndFetchLatestEffectID(t *testing.T, database db.Handle, ledger *sour
 	err := database.QueryRowContext(t.Context(), `SELECT id FROM source_effects WHERE project_id = ? ORDER BY ordinal DESC LIMIT 1`, in.ProjectID).Scan(&id)
 	testutil.FailErr(t, "query latest effect id", err)
 	return id
+}
+
+func checkFixtureRoots(trunk, isolated Authority) AuthorityChecker {
+	return func(_ context.Context, reg Registration) (bool, string, error) {
+		if trunk.Covers(reg.Authority, reg.Conditions, nil) || isolated.Covers(reg.Authority, reg.Conditions, nil) {
+			return true, "", nil
+		}
+		return false, "SOURCE_UNAVAILABLE", nil
+	}
 }

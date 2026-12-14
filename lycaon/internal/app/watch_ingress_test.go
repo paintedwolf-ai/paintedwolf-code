@@ -1,13 +1,18 @@
 package app
 
 import (
+	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -103,7 +108,10 @@ func assertBuiltWatchWorkspaceProducers(t *testing.T, probe watchIngressProbe, r
 	testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("before\n"), 0o600))
 	file := probe.register(t, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watch-ingress.txt"}, auth)
 	testutil.FailErr(t, "write changed content", os.WriteFile(path, []byte("after\n"), 0o600))
-	testutil.FailErr(t, "publish workspace signal", sourcefeed.EmitProjectSignal(ctx, probe.owner.ProjectID, roots))
+	published := make(chan error, 1)
+	go func() { published <- sourcefeed.EmitProjectSignal(ctx, probe.owner.ProjectID, roots) }()
+	repochange.Notify(ctx, repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: root})
+	testutil.FailErr(t, "publish workspace signal", <-published)
 	probe.expectMatch(t, file, "file_change")
 
 	// The ref producer reads loose refs directly. Seed two valid object names
@@ -150,6 +158,17 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
 	}))
 	probe.expectMatch(t, receipt, "worker_decision_needed")
+	testutil.FailErr(t, "close worker decision", built.Sessions.Decisions.Clear(ctx, child))
+	view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
+	testutil.FailErr(t, "inspect closed decision", err)
+	if len(view.DecisionStatus) != 1 || view.PendingMatches != 1 {
+		t.Fatalf("closing decision lost its pending evidence: %+v", view)
+	}
+	for _, status := range view.DecisionStatus {
+		if status != "closed" {
+			t.Fatalf("stale decision status: %+v", view.DecisionStatus)
+		}
+	}
 
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
 	built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job})
@@ -174,4 +193,74 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	})
 	testutil.FailErr(t, "register against retained failure", err)
 	probe.expectMatch(t, failure, "worker_failed")
+}
+
+func assertBuiltSilentOutput(t *testing.T, built *ServeApp, probe watchIngressProbe) {
+	t.Helper()
+	ctx := t.Context()
+	bg := built.Sessions.Manager.Processes.Background
+	handle, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID: probe.owner.SessionID, ProjectID: probe.owner.ProjectID, OriginTool: "command", CommandLine: "silent-exit",
+		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start silent program", err)
+	_, _, err = bg.Lifecycle.Wait(ctx, probe.owner.SessionID, handle)
+	testutil.FailErr(t, "finish silent program", err)
+	silent := awaitstore.Condition{Kind: "process_output", Handle: handle}
+	receipt, err := probe.store.Register(ctx, watch.RegisterRequest{Owner: probe.owner, Conditions: []awaitstore.Condition{silent}})
+	testutil.FailErr(t, "watch silent exit", err)
+	view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
+	testutil.FailErr(t, "inspect silent output", err)
+	if view.State != watch.StateTerminal || view.Outcome != watch.OutcomeCompleted || view.PendingMatches != 0 {
+		t.Fatalf("silent exit did not immediately complete the watch: %+v", view)
+	}
+	other, err := probe.store.Register(ctx, watch.RegisterRequest{Owner: probe.owner, Conditions: []awaitstore.Condition{silent, {Kind: "timer", DelayMS: 60000}}})
+	testutil.FailErr(t, "watch alternative", err)
+	view, err = probe.store.Inspect(ctx, probe.owner, other.Handle)
+	testutil.FailErr(t, "inspect surviving alternative", err)
+	if view.State != watch.StateLive || view.PendingMatches != 0 {
+		t.Fatalf("silent exit consumed another alternative: %+v", view)
+	}
+	_, err = probe.store.Cancel(ctx, probe.owner, other.Handle)
+	testutil.FailErr(t, "retire alternate timer", err)
+}
+
+// Capture the real lookup's empty result, then let the process publish its
+// exit before registration can insert its subscription.
+func assertBuiltExitDuringRegistration(t *testing.T, built *ServeApp, probe watchIngressProbe) {
+	t.Helper()
+	ctx := t.Context()
+	processes := built.Sessions.Manager.Processes
+	bg := processes.Background
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	handle, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID: probe.owner.SessionID, ProjectID: probe.owner.ProjectID, OriginTool: "command", CommandLine: "exit-during-registration",
+		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			<-release
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start process", err)
+	var observed atomic.Bool
+	probe.store.SetProcessLookup(func(ctx context.Context, sessionID, key string) (watch.ProcessCompletionFact, bool, error) {
+		fact, done, err := processes.ProcessCompletion(ctx, sessionID, key)
+		if err == nil && key == handle && !done && observed.CompareAndSwap(false, true) {
+			finish()
+			_, _, err = bg.Lifecycle.Wait(ctx, sessionID, key)
+		}
+		return fact, done, err
+	})
+	defer probe.store.SetProcessLookup(processes.ProcessCompletion)
+	receipt, err := probe.store.Register(ctx, watch.RegisterRequest{
+		Owner: probe.owner, Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{handle}}},
+	})
+	testutil.FailErr(t, "subscribe across exit", err)
+	if !observed.Load() {
+		t.Fatal("process was not observed before subscription")
+	}
+	probe.expectMatch(t, receipt, "process_done")
 }

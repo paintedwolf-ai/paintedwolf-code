@@ -17,7 +17,7 @@ import (
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
 	sws.name, sws.prompt, wr.conditions_json, wr.authority_json, COALESCE(sws.gate_json, ''),
 	sws.min_gap_minutes, sws.target_json, sws.workflow_id, sws.model_id,
-	sws.run_spend_limit_usd, sws.allow_unpriced, sws.daily_run_cap, sws.time_zone,
+	sws.run_spend_limit_usd, sws.allow_unpriced, sws.daily_run_cap, sws.time_zone,sws.billing_start_ns,sws.billing_reset_ns,
 	wr.state, COALESCE(wr.state_reason, ''), sws.interval_anchor, sws.consecutive_failures,
 	COALESCE(sws.kept_from_session_id, ''), COALESCE(sws.kept_from_handle, ''),
 	COALESCE(sws.last_outcome, ''), wr.revision, wr.created_at, wr.updated_at, COALESCE(wr.ended_at, '')`
@@ -27,16 +27,22 @@ func scanStandingWatch(row scanner, now time.Time) (StandingWatch, error) {
 	var condJSON, authJSON, gateJSON, targetJSON, state, anchorStr string
 	var keptSess, keptHandle, createdAt, updatedAt, endedAt string
 	var allowUnpriced int
+	var dayStart, dayReset int64
 	if err := row.Scan(
 		&sw.WatchID, &sw.ProjectID, &sw.OwnerPersonID,
 		&sw.Name, &sw.Prompt, &condJSON, &authJSON, &gateJSON,
 		&sw.MinGapMinutes, &targetJSON, &sw.WorkflowID, &sw.ModelID,
-		&sw.RunSpendLimitUSD, &allowUnpriced, &sw.DailyRunCap, &sw.TimeZone,
+		&sw.RunSpendLimitUSD, &allowUnpriced, &sw.DailyRunCap, &sw.TimeZone, &dayStart, &dayReset,
 		&state, &sw.StateReason, &anchorStr, &sw.ConsecutiveFailures,
 		&keptSess, &keptHandle, &sw.LastOutcome, &sw.Revision, &createdAt, &updatedAt, &endedAt,
 	); err != nil {
 		return StandingWatch{}, err
 	}
+	day, err := watchBillingDay(sw.TimeZone, now, dayStart, dayReset)
+	if err != nil {
+		return StandingWatch{}, err
+	}
+	sw.DailyResetAt = day.reset
 	sw.AllowUnpriced = allowUnpriced == 1
 	sw.State = State(state)
 	if err := json.Unmarshal([]byte(condJSON), &sw.Conditions); err != nil {
@@ -79,7 +85,7 @@ func scanStandingWatch(row scanner, now time.Time) (StandingWatch, error) {
 			}
 			sw.NextRuns = make([]string, len(next))
 			for i, t := range next {
-				sw.NextRuns[i] = t.In(loc).Format(time.RFC3339)
+				sw.NextRuns[i] = t.In(loc).Format(time.RFC3339Nano)
 			}
 		}
 	}
@@ -102,15 +108,19 @@ func (e *StandingEngine) Get(ctx context.Context, projectID, watchID string) (St
 		return StandingWatch{}, &UnknownHandleError{Handle: watchID}
 	}
 	projectID, watchID = strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	sw, err := scanStandingWatch(e.store.db.QueryRowContext(ctx,
+	return getStandingWatch(ctx, e.store.db, projectID, watchID, e.store.clock.Now())
+}
+
+func getStandingWatch(ctx context.Context, q db.DBTX, projectID, watchID string, now time.Time) (StandingWatch, error) {
+	sw, err := scanStandingWatch(q.QueryRowContext(ctx,
 		`SELECT `+standingWatchColumns+`
 		 FROM watch_registrations wr
 		 JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
 		 WHERE wr.watch_id = ? AND wr.project_id = ?`,
-		watchID, projectID), e.store.clock.Now())
+		watchID, projectID), now)
 	if errors.Is(err, sql.ErrNoRows) {
 		var ownerKind string
-		if qErr := e.store.db.QueryRowContext(ctx,
+		if qErr := q.QueryRowContext(ctx,
 			`SELECT owner_kind FROM watch_registrations WHERE watch_id = ? AND project_id = ?`,
 			watchID, projectID).Scan(&ownerKind); qErr == nil && ownerKind != string(OwnerPerson) {
 			return StandingWatch{}, &NotPersonOwnedError{WatchID: watchID}
@@ -157,13 +167,16 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if actorPersonID == "" {
 		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
 	}
+	if err := requireActor(ctx, e.store.db, strings.TrimSpace(in.ProjectID), actorPersonID, ""); err != nil {
+		return StandingWatch{}, err
+	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
 	if err != nil {
 		return StandingWatch{}, err
 	}
 	cursors := map[string]string{standingLastEvalCursorKey: now.UTC().Format(time.RFC3339Nano)}
-	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, prepared, cursors)
+	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, actorPersonID, prepared, cursors)
 	if err != nil {
 		return StandingWatch{}, err
 	}
@@ -172,11 +185,19 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 		return StandingWatch{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := e.verifyCapture(ctx, tx, actorPersonID, prepared); err != nil {
+		return StandingWatch{}, err
+	}
 	watchID, err := insertStandingWatchTx(ctx, tx, actorPersonID, prepared, cursors, gateBaselineJSON, nil, now)
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1); err != nil {
+		return StandingWatch{}, err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return StandingWatch{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, db.UniqueConflict(err)
 	}
@@ -189,176 +210,6 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	}
 	armStandingWatchRuntime(e, sw, now)
 	return sw, nil
-}
-
-func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sessionID, handle string, in StandingWatchInput, baseRevision int) (StandingWatch, CancelReceipt, error) {
-	if e == nil || !e.store.Configured() {
-		return StandingWatch{}, CancelReceipt{}, fmt.Errorf("watch store is not configured")
-	}
-	actorPersonID, sessionID, handle = strings.TrimSpace(actorPersonID), strings.TrimSpace(sessionID), strings.TrimSpace(handle)
-	if actorPersonID == "" {
-		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
-	}
-	agentReg, err := loadAgentWatchForKeep(ctx, e.store, sessionID, handle)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	now := e.store.clock.Now()
-	replacesID := populateKeepDefaults(ctx, e, agentReg, &in, now)
-	prepared, err := normalizeStandingInput(ctx, e, in, now)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	cursors := map[string]string{standingLastEvalCursorKey: now.UTC().Format(time.RFC3339Nano)}
-	initialManifests, gateBaselineJSON, err := initStandingBaselines(ctx, e, prepared, cursors)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-
-	tx, err := e.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	liveAgent, err := loadRegistrationByIDTx(ctx, tx, agentReg.WatchID)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	if liveAgent.Lifecycle.State != StateLive {
-		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
-	}
-
-	var standingID string
-	standingRev := 1
-	if replacesID != "" {
-		standingID = replacesID
-		if standingRev, err = applyReplacesKeepTx(ctx, tx, actorPersonID, prepared, replacesID, baseRevision, cursors, gateBaselineJSON, now); err != nil {
-			return StandingWatch{}, CancelReceipt{}, err
-		}
-	} else {
-		keptFrom := &StandingKeptFrom{SessionID: sessionID, Handle: handle}
-		if standingID, err = insertStandingWatchTx(ctx, tx, actorPersonID, prepared, cursors, gateBaselineJSON, keptFrom, now); err != nil {
-			return StandingWatch{}, CancelReceipt{}, err
-		}
-	}
-
-	finalReceipt, woke, err := finalizeKeptAgentWatchTx(ctx, e.store, tx, liveAgent, standingID, now)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", liveAgent.Owner.ProjectID, liveAgent.Owner.SessionID, liveAgent.WatchID, "", liveAgent.Lifecycle.Revision+1)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev)
-	if err := commitStandingTx(e, tx); err != nil {
-		return StandingWatch{}, CancelReceipt{}, db.UniqueConflict(err)
-	}
-	retireWatchRuntime(e.store, liveAgent.WatchID)
-	for _, w := range woke {
-		e.store.heap.Remove(KindWaitDeadline, w.lease.ID)
-		notifyLeaseWake(e.store, ctx, w.lease, w.winner)
-	}
-	for altIdx, snap := range initialManifests {
-		e.store.manifests.set(standingID, altIdx, snap)
-	}
-	sw, err := e.Get(ctx, prepared.ProjectID, standingID)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	armStandingWatchRuntime(e, sw, now)
-	return sw, finalReceipt, nil
-}
-
-func loadAgentWatchForKeep(ctx context.Context, s *Store, sessionID, handle string) (Registration, error) {
-	reg, err := scanRegistration(s.db.QueryRowContext(ctx,
-		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND handle = ?`,
-		sessionID, handle))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Registration{}, &UnknownHandleError{Handle: handle}
-	}
-	if err != nil {
-		return Registration{}, err
-	}
-	if reg.Owner.Kind == OwnerPerson || reg.Lifecycle.State != StateLive {
-		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
-	}
-	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
-			return Registration{}, &KeepUnavailableError{Handle: handle, Reason: fmt.Sprintf("condition %s cannot be kept as a standing watch", c.Kind)}
-		}
-	}
-	return reg, nil
-}
-
-func populateKeepDefaults(ctx context.Context, e *StandingEngine, agentReg Registration, in *StandingWatchInput, now time.Time) string {
-	if in.ProjectID == "" {
-		in.ProjectID = agentReg.Owner.ProjectID
-	}
-	if len(in.Authority.Roots) == 0 && len(agentReg.Authority.Roots) > 0 {
-		in.Authority = agentReg.Authority
-	}
-	if in.Name == "" && agentReg.Standing != nil {
-		in.Name = agentReg.Standing.Name
-	}
-	if in.Prompt == "" && agentReg.Standing != nil {
-		in.Prompt = agentReg.Standing.Prompt
-	}
-	anchor := agentReg.CreatedAt
-	if rawAnchor := agentReg.Cursors[timerAnchorCursorKey]; rawAnchor != "" {
-		if parsed, pErr := time.Parse(time.RFC3339Nano, rawAnchor); pErr == nil {
-			anchor = parsed.UTC()
-		}
-	}
-	_, _, defTZ, _ := lookupProjectDefaults(ctx, e, in.ProjectID)
-	tz := strings.TrimSpace(in.TimeZone)
-	if tz == "" {
-		tz = defTZ
-	}
-	src := in.Conditions
-	if len(src) == 0 {
-		src = agentReg.Conditions
-	}
-	converted := make([]awaitstore.Condition, len(src))
-	for i, c := range src {
-		if len(in.Conditions) == 0 {
-			c.IncludeOwn = false
-		}
-		converted[i] = ConvertAgentTimerForStanding(c, agentReg.Lifecycle.Repeat, anchor, now, tz)
-	}
-	in.Conditions = converted
-	if agentReg.Standing != nil {
-		return strings.TrimSpace(agentReg.Standing.Replaces)
-	}
-	return ""
-}
-
-func finalizeKeptAgentWatchTx(ctx context.Context, s *Store, tx *sql.Tx, liveAgent Registration, standingID string, now time.Time) (CancelReceipt, []wokeLease, error) {
-	finalReceipt, woke, err := cancelRegistrationTx(ctx, s, tx, liveAgent, OutcomeKept, now)
-	if err != nil {
-		return CancelReceipt{}, nil, err
-	}
-	finalReceipt.StandingWatchID = standingID
-	rawFinal, err := json.Marshal(finalReceipt)
-	if err != nil {
-		return CancelReceipt{}, nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET final_receipt_json = ? WHERE watch_id = ?`, string(rawFinal), liveAgent.WatchID); err != nil {
-		return CancelReceipt{}, nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_deliveries SET payload_json = ? WHERE delivery_id = ?`, string(rawFinal), finalReceipt.ReceiptID); err != nil {
-		return CancelReceipt{}, nil, err
-	}
-	if err := insertTerminalOutcomeMatchTx(ctx, tx, liveAgent.WatchID, MatchInput{
-		SourceKind:   "standing_keep",
-		OccurrenceID: "kept:" + standingID,
-		Outcome:      string(OutcomeKept),
-		RetainedRef:  finalReceipt.ReceiptID,
-		Evidence: map[string]any{
-			"kind": "standing_keep", "outcome": string(OutcomeKept),
-			"watch_id": standingID, "standing_watch_id": standingID,
-		},
-	}, now); err != nil {
-		return CancelReceipt{}, nil, err
-	}
-	return finalReceipt, woke, nil
 }
 
 func insertTerminalOutcomeMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchInput, now time.Time) error {
@@ -413,15 +264,22 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 	if err != nil {
 		return CancelReceipt{}, err
 	}
+	if err := filterFinalReceipt(ctx, e.store, reg, &receipt); err != nil {
+		return CancelReceipt{}, err
+	}
 	if wasLive && outcome == OutcomeDismissed {
-		_ = insertTerminalOutcomeMatchTx(ctx, tx, reg.WatchID, MatchInput{
+		if err := insertTerminalOutcomeMatchTx(ctx, tx, reg.WatchID, MatchInput{
 			SourceKind: "standing_dismiss", OccurrenceID: "dismissed:" + reg.WatchID,
 			Outcome: string(OutcomeDismissed), RetainedRef: receipt.ReceiptID,
 			Evidence: map[string]any{"kind": "standing_dismiss", "outcome": string(OutcomeDismissed), "reason": "person declined standing watch proposal"},
-		}, now)
+		}, now); err != nil {
+			return CancelReceipt{}, err
+		}
 	}
 	if wasLive {
-		publishWatchEventTx(ctx, e, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", reg.Lifecycle.Revision+1)
+		if err := publishWatchEventTx(ctx, e, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", reg.Lifecycle.Revision+1); err != nil {
+			return CancelReceipt{}, err
+		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return CancelReceipt{}, err
@@ -439,19 +297,27 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, fmt.Errorf("watch store is not configured")
 	}
 	actorPersonID, projectID, watchID = strings.TrimSpace(actorPersonID), strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	current, err := e.Get(ctx, projectID, watchID)
+	action := editWatch
+	if patch.Enable {
+		action = takeWatch
+	}
+	current, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, projectID, watchID, baseRevision, action)
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	takeover := current.State == StateDisabled && patch.Enable
-	if current.OwnerPersonID != actorPersonID && !takeover {
-		return StandingWatch{}, &NotOwnerError{WatchID: watchID}
-	}
-	if baseRevision <= 0 || current.Revision != baseRevision {
-		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: current.Revision}
-	}
-
+	takeover := action == takeWatch
 	merged, conditionsChanged, gateChanged, tzChanged := mergeStandingPatch(current, patch)
+	var inherited []awaitstore.Condition
+	if patch.Conditions == nil {
+		inherited = current.Conditions
+	}
+	var gate *awaitstore.Condition
+	if !patch.SetGate {
+		gate = current.Gate
+	}
+	if err := verifyStandingRoots(ctx, e.store.db, projectID, current.Authority, inherited, gate); err != nil {
+		return StandingWatch{}, err
+	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, merged, now)
 	if err != nil {
@@ -461,17 +327,14 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 	var newManifests map[int]map[string]string
 	var newGateBaseline string
 	cursors := map[string]string{}
-	if conditionsChanged || gateChanged {
-		if newManifests, newGateBaseline, err = initStandingBaselines(ctx, e, prepared, cursors); err != nil {
+	if conditionsChanged || gateChanged || takeover {
+		if newManifests, newGateBaseline, err = initStandingBaselines(ctx, e, actorPersonID, prepared, cursors); err != nil {
 			return StandingWatch{}, err
 		}
 	}
 
-	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, gateChanged, cursors, newGateBaseline, now); err != nil {
+	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, conditionsChanged, gateChanged || takeover, cursors, newGateBaseline, now); err != nil {
 		return StandingWatch{}, err
-	}
-	for altIdx, snap := range newManifests {
-		e.store.manifests.set(watchID, altIdx, snap)
 	}
 	if takeover {
 		emitStandingNotice(ctx, e, projectID, watchID, prepared.Name, NoticeStandingWatchDisabled, "", true)
@@ -481,8 +344,14 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	retireWatchRuntime(e.store, watchID)
+	for altIdx, snap := range newManifests {
+		e.store.manifests.set(watchID, altIdx, snap)
+	}
 	if sw.State == StateEnabled {
 		armStandingWatchRuntime(e, sw, now)
+		if !conditionsChanged && !takeover {
+			e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+watchID, now)
+		}
 	}
 	return sw, nil
 }
@@ -492,9 +361,9 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 		ProjectID: current.ProjectID, Name: current.Name, Prompt: current.Prompt,
 		Conditions: append([]awaitstore.Condition(nil), current.Conditions...), Gate: current.Gate,
 		MinGapMinutes: &current.MinGapMinutes, Target: &current.Target,
-		WorkflowID: current.WorkflowID, ModelID: current.ModelID,
+		WorkflowID: current.WorkflowID, ModelID: &current.ModelID,
 		RunSpendLimitUSD: &current.RunSpendLimitUSD, AllowUnpriced: &current.AllowUnpriced,
-		DailyRunCap: &current.DailyRunCap, TimeZone: current.TimeZone, Authority: current.Authority,
+		DailyRunCap: &current.DailyRunCap, TimeZone: current.TimeZone,
 	}
 	if patch.Name != nil {
 		merged.Name = *patch.Name
@@ -515,12 +384,16 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 	}
 	if patch.Target != nil {
 		merged.Target = patch.Target
+		if patch.Target.Kind == "existing_chat" {
+			merged.ModelID = nil
+			merged.WorkflowID = "default"
+		}
 	}
 	if patch.WorkflowID != nil {
 		merged.WorkflowID = *patch.WorkflowID
 	}
 	if patch.ModelID != nil {
-		merged.ModelID = *patch.ModelID
+		merged.ModelID = patch.ModelID
 	}
 	if patch.RunSpendLimitUSD != nil {
 		merged.RunSpendLimitUSD = patch.RunSpendLimitUSD
@@ -534,6 +407,13 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 	if patch.TimeZone != nil && strings.TrimSpace(*patch.TimeZone) != current.TimeZone {
 		tzChanged = true
 		merged.TimeZone = *patch.TimeZone
+		if patch.Conditions == nil {
+			for i, c := range merged.Conditions {
+				if c.Kind == "timer" {
+					merged.Conditions[i].TimeZone = ""
+				}
+			}
+		}
 	}
 	return merged, condChanged, gateChanged, tzChanged
 }
@@ -545,7 +425,7 @@ func commitStandingUpdate(
 	prepared preparedStandingInput,
 	actorPersonID string,
 	baseRevision int,
-	takeover, timerChanged, gateChanged bool,
+	takeover, timerChanged, conditionsChanged, gateChanged bool,
 	cursors map[string]string,
 	newGateBaseline string,
 	now time.Time,
@@ -560,10 +440,20 @@ func commitStandingUpdate(
 	if err != nil {
 		return err
 	}
-	if reg.Lifecycle.Revision != baseRevision {
-		return &RevisionConflictError{WatchID: current.WatchID, CurrentRevision: reg.Lifecycle.Revision}
+	action := editWatch
+	if takeover {
+		action = takeWatch
+	}
+	if _, err := e.reviewedWatch(ctx, tx, actorPersonID, current.ProjectID, current.WatchID, baseRevision, action); err != nil {
+		return err
+	}
+	if err := e.verifyCapture(ctx, tx, actorPersonID, prepared); err != nil {
+		return err
 	}
 	if err := checkUniqueStandingNameTx(ctx, tx, current.ProjectID, prepared.Name, current.WatchID); err != nil {
+		return err
+	}
+	if err := extendBillingDayTx(ctx, tx, current, prepared.TimeZone, now); err != nil {
 		return err
 	}
 	newOwner, newState, newReason := current.OwnerPersonID, current.State, current.StateReason
@@ -573,7 +463,7 @@ func commitStandingUpdate(
 	newAnchor := current.IntervalAnchor
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	mergedCursors := reg.Cursors
-	if mergedCursors == nil {
+	if conditionsChanged || takeover || mergedCursors == nil {
 		mergedCursors = map[string]string{}
 	}
 	for k, v := range cursors {
@@ -582,12 +472,14 @@ func commitStandingUpdate(
 	if timerChanged || takeover {
 		newAnchor = now.UTC()
 		mergedCursors[standingLastEvalCursorKey] = nowStr
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-			nowStr, current.WatchID); err != nil {
-			return err
-		}
+		delete(mergedCursors, standingMissedCursorKey)
+	}
+	if err := cancelOutstandingTx(ctx, e, tx, current, nowStr); err != nil {
+		return err
+	}
+	authBytes, err := json.Marshal(prepared.Authority)
+	if err != nil {
+		return err
 	}
 	condBytes, err := json.Marshal(prepared.Conditions)
 	if err != nil {
@@ -611,10 +503,10 @@ func commitStandingUpdate(
 	}
 	nextRev := reg.Lifecycle.Revision + 1
 	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
-		SET owner_person_id = ?, conditions_json = ?, cursors_json = ?, state = ?, state_reason = NULLIF(?, ''),
+		SET owner_person_id = ?, authority_json = ?, conditions_json = ?, cursors_json = ?, state = ?, state_reason = NULLIF(?, ''),
 		    revision = ?, updated_at = ?
 		WHERE watch_id = ?`,
-		newOwner, string(condBytes), string(cursorBytes), string(newState), newReason, nextRev, nowStr, current.WatchID); err != nil {
+		newOwner, string(authBytes), string(condBytes), string(cursorBytes), string(newState), newReason, nextRev, nowStr, current.WatchID); err != nil {
 		return err
 	}
 	if gateChanged || prepared.Gate == nil {
@@ -643,6 +535,15 @@ func commitStandingUpdate(
 			return db.UniqueConflict(err)
 		}
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev)
-	return db.UniqueConflict(commitStandingTx(e, tx))
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev); err != nil {
+		return err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return err
+	}
+	if err := commitStandingTx(e, tx); err != nil {
+		return db.UniqueConflict(err)
+	}
+	e.notifyRunCapacity(current.ProjectID)
+	return nil
 }
