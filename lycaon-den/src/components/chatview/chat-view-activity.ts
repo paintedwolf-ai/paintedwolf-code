@@ -144,20 +144,13 @@ export function createChatViewActivity(props: ChatViewProps) {
     });
   };
 
-  let prevModelWaitPhase: string | undefined;
   const thinkingLabel = createThinkingLabelHold({
     visible: chatLive,
     resolveLabel: resolvedThinkingLabel,
     immediate: () => {
       backgroundProcessRevision();
       const turn = llmTurn();
-      const curPhase = turn?.status === "active" ? turn.waitPhase : undefined;
-      const wasModelWait = prevModelWaitPhase !== undefined;
-      const isModelWait = curPhase !== undefined;
-      prevModelWaitPhase = curPhase;
-      // Bypass label hold both while in a model wait (for 1s countdown ticks)
-      // and on the edge leaving a model wait (e.g. final headers clearing waitPhase).
-      if (isModelWait || wasModelWait) {
+      if (turn?.status === "active" && turn.waitPhase !== undefined) {
         return true;
       }
       const activities = Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {});
