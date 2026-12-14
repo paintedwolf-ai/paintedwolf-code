@@ -206,10 +206,15 @@ func assertTerminalWaitRecovery(t *testing.T, h *terminalWaitHarness, phaseCtx c
 		}
 	}
 
-	// Competition with command_output + restart recovery.
+	// Competition with recall(job.output) + restart recovery.
 	handle6, comp6 := h.startAndSettleJob(h.sess.ID, "shared-stream-6\n", "")
 	_ = h.runAgentToolTurn(phaseCtx, api.ToolCall{
-		ID: "out-6", Name: "command_output", Args: map[string]any{"handle": handle6},
+		ID: "out-6", Name: "recall", Args: map[string]any{
+			"record": map[string]any{
+				"view":   "job.output",
+				"params": map[string]any{"handle": handle6, "cursor": 0},
+			},
+		},
 	})
 	h.procCtrl.HandleCommandCompletion(phaseCtx, comp6)
 	compMsgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{

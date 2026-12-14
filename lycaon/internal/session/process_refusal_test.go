@@ -58,7 +58,7 @@ func assertRefusalDigest(t *testing.T, digest string) {
 }
 
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
-	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command_stop"}, {"command_output", "command_stop"}} {
+	for _, offered := range [][]string{nil, {}, {"recall"}, {"command_stop"}, {"recall", "command_stop"}} {
 		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
 			testHandleCommandRefusalWakesWithDigest(t, offered)
 		})
@@ -111,7 +111,7 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
 		testutil.FailErr(t, "render process refusal wake", err)
-		for _, control := range []string{"command_output", "command_stop"} {
+		for _, control := range []string{"recall", "command_stop"} {
 			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
 				t.Errorf("wake recommends unavailable control %s: %s", control, text)
 			}
@@ -180,7 +180,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 			for offered := 0; offered < 4; offered++ {
 				names := []string{}
 				if offered&1 != 0 {
-					names = append(names, "command_output")
+					names = append(names, "recall")
 				}
 				if offered&2 != 0 {
 					names = append(names, "command_stop")
@@ -205,7 +205,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if strings.Count(text, "/host/control") != 1 {
 					t.Errorf("terminal path repeated in recovery copy: %s", text)
 				}
-				for i, control := range []string{"command_output", "command_stop"} {
+				for i, control := range []string{"recall", "command_stop"} {
 					if strings.Contains(text, "`"+control+"(") != (running && offered&(1<<i) != 0) {
 						t.Errorf("control %s running=%v offered=%v: %s", control, running, names, text)
 					}
@@ -423,7 +423,7 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 		external, running bool
 		refusals          []confine.SandboxRefusal
 	}{
-		{"shell still open", "terminal_read", true, true, []confine.SandboxRefusal{buildRefusal}},
+		{"shell still open", "recall", true, true, []confine.SandboxRefusal{buildRefusal}},
 		{"write refusal", "terminal_open", true, true, []confine.SandboxRefusal{cacheRefusal}},
 		{"terminal closed", "terminal_close", true, false, []confine.SandboxRefusal{buildRefusal}},
 		{"external execution unavailable", "terminal_snapshot", false, true, []confine.SandboxRefusal{buildRefusal}},

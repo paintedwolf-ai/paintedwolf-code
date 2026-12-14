@@ -953,13 +953,13 @@ func runCT02A3RestoredSession(t *testing.T) {
 func runCT02A3DeferredRequestTools(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "load deferred scan_query",
+			Pattern: "load deferred scan_pack",
 			ToolCalls: []llm.MockToolCall{{
 				ID:   "ct02-load-scan",
 				Name: "request_tools",
-				Args: map[string]any{"need": "scan_query"},
+				Args: map[string]any{"need": "scan_pack"},
 			}},
-			FollowUpText: "loaded scan_query",
+			FollowUpText: "loaded scan_pack",
 		}},
 	}))
 	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
@@ -969,15 +969,15 @@ func runCT02A3DeferredRequestTools(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
-	ct02PromptAndWait(t, h, sess.ID, "load deferred scan_query")
+	ct02PromptAndWait(t, h, sess.ID, "load deferred scan_pack")
 	reqs := conversationRequests(rec)
 	if len(reqs) < 2 {
 		t.Fatalf("expected >= 2 requests, got %d", len(reqs))
 	}
-	if slices.Contains(ct02OfferedNames(reqs[0]), "scan_query") {
-		t.Fatal("turn 0 offered deferred scan_query before request_tools")
+	if slices.Contains(ct02OfferedNames(reqs[0]), "scan_pack") {
+		t.Fatal("turn 0 offered deferred scan_pack before request_tools")
 	}
-	if !slices.Contains(ct02OfferedNames(reqs[1]), "scan_query") {
-		t.Fatalf("request_tools(scan_query) did not promote scan_query: %v", ct02OfferedNames(reqs[1]))
+	if !slices.Contains(ct02OfferedNames(reqs[1]), "scan_pack") {
+		t.Fatalf("request_tools(scan_pack) did not promote scan_pack: %v", ct02OfferedNames(reqs[1]))
 	}
 }

@@ -222,7 +222,7 @@ func TestSandboxBoundaryRefusedBannerFiresOnBrokerDenial(t *testing.T) {
 		output string
 	}{
 		{tool: "command", args: map[string]any{"command": "check-service"}, output: `{"exit_code":1}`},
-		{tool: "command_output", args: map[string]any{"handle": "cmd-check"}, output: `{"running":true,"chunks":[]}`},
+		{tool: "recall", args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-check", "cursor": 0}}}, output: `{"running":true,"chunks":[]}`},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			mgr := newPostToolGuidanceManager(t)

@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS invocation_outcomes (
 
 CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_session
     ON invocation_outcomes(session_id, created_at, receipt_id);
+CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_project
+    ON invocation_outcomes(project_id);
 CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_project_blob
     ON invocation_outcomes(project_id, blob_rel_path) WHERE blob_rel_path <> '';
 CREATE INDEX IF NOT EXISTS idx_invocation_outcomes_held

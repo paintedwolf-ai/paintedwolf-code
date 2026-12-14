@@ -129,7 +129,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			for _, control := range []struct {
 				name string
 				mask int
-			}{{"command_stop", 1}, {"command_output", 2}} {
+			}{{"command_stop", 1}, {"recall", 2}} {
 				if offered&control.mask != 0 {
 					names = append(names, control.name)
 				}
@@ -142,7 +142,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			if !facts.HasCode("SANDBOX_TRY_READ_PATH") || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("running refusal lost its dependency: %s", out)
 			}
-			for _, control := range []string{"command_stop", "command_output"} {
+			for _, control := range []string{"command_stop", "recall"} {
 				if strings.Contains(out, control) != tools.ToolOffered(ctx, control) {
 					t.Errorf("control %s contradicts frozen offered schemas: %s", control, out)
 				}
