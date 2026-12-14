@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func input(kind Kind, pack, stem, body string) Input {
@@ -91,7 +92,7 @@ func TestCompileFullReferentialGraph(t *testing.T) {
 		t.Fatalf("Len = %d want 6", set.Len())
 	}
 	command, ok := set.Command(ID{Provider: "acme/reviewer", Name: "explain-selection"})
-	if !ok || command.Action.Kind != ActionEditorAction {
+	if !ok || command.Action.Kind != api.ContributionActionEditorAction {
 		t.Fatalf("command = %+v ok=%v", command, ok)
 	}
 	menus := set.Menus()

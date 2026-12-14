@@ -115,7 +115,7 @@ func CurrentActionReviewCovers(
 		return false
 	}
 	for _, fact := range decision.Cited {
-		if fact.Key == "boundary.execution" || !slices.Contains(review.Cited, fact) {
+		if fact.IsExecutionBoundary() || !slices.Contains(review.Cited, fact) {
 			return false
 		}
 	}
@@ -195,7 +195,7 @@ func (s ActionScope) HasProjectIdentity() bool {
 // ActionExecution captures execution boundaries, process targets, and packages.
 type ActionExecution struct {
 	Contained                       Contained
-	ProcessAccess                   string
+	ProcessAccess                   gate.ProcessAccess
 	ProcessTargets                  []ApprovalTarget
 	ExecutionBoundaryDigest         string
 	AuthorizedExecutionCapabilities []string `json:"-"`

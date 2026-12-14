@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -158,7 +159,7 @@ print(f"OK:{sys.version_info.major}.{sys.version_info.minor}:rows={ws2.max_row}"
 	if err != nil {
 		t.Fatalf("policy denial execution error: %v", err)
 	}
-	if denyRes.CleanCompletion || denyRes.Stop == nil || denyRes.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if denyRes.CleanCompletion || denyRes.Stop == nil || denyRes.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected StopEffectNotAllowed, got clean=%v stop=%+v", denyRes.CleanCompletion, denyRes.Stop)
 	}
 	if strings.Contains(denyRes.Stdout, "TOP_SECRET_VALUE") || strings.Contains(denyRes.Stderr, "TOP_SECRET_VALUE") {
@@ -186,7 +187,7 @@ func checkNativeGuestLimits(t *testing.T, ctx context.Context, svc *portablepyth
 	if err != nil {
 		t.Fatalf("fuel exhaustion execution error: %v", err)
 	}
-	if fuelRes.CleanCompletion || fuelRes.Stop == nil || fuelRes.Stop.Code != pythonruntime.StopWorkLimitExceeded {
+	if fuelRes.CleanCompletion || fuelRes.Stop == nil || fuelRes.Stop.Code != policycode.PythonWorkLimitExceeded {
 		t.Fatalf("expected StopWorkLimitExceeded, got clean=%v stop=%+v", fuelRes.CleanCompletion, fuelRes.Stop)
 	}
 	t.Logf("native fuel exhaustion: stop=%s guest_work=%d", fuelRes.Stop.Code, fuelRes.Usage.GuestWork)
@@ -208,7 +209,7 @@ func checkNativeGuestLimits(t *testing.T, ctx context.Context, svc *portablepyth
 	if err != nil {
 		t.Fatalf("async cancel execution error: %v", err)
 	}
-	if cancelRes.CleanCompletion || cancelRes.Stop == nil || cancelRes.Stop.Code != pythonruntime.StopCancelled {
+	if cancelRes.CleanCompletion || cancelRes.Stop == nil || cancelRes.Stop.Code != policycode.PythonCancelled {
 		t.Fatalf("expected StopCancelled on CPU loop timeout, got clean=%v stop=%+v elapsed=%s",
 			cancelRes.CleanCompletion, cancelRes.Stop, cancelElapsed)
 	}

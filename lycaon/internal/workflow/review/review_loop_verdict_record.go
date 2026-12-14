@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -115,8 +116,8 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 	op = *stored
 	projectDir := m.Resolver.ProjectDirForRun(ctx, active)
 	if err := m.Records.CommitVerdictOperation(ctx, op, active, projectDir, committedVars, out); err != nil {
-		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == runstate.ReviewContextChangedCode {
-			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code); resolveErr != nil {
+		if rejection := toolrejection.AsToolReject(err); rejection != nil && rejection.Code == policycode.SubmitVerdictReviewContextChanged {
+			if resolveErr := m.Records.ResolveVerdictOperationDiverged(ctx, operationID, rejection.Code.String()); resolveErr != nil {
 				return out, resolveErr
 			}
 			out.Valid, out.Terminal, out.CoverageIssue = false, false, rejection
@@ -124,7 +125,7 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		}
 		return out, err
 	}
-	op.Status = "committed"
+	op.Status = runstate.VerdictOperationCommitted
 	if err := m.publishVerdictEvidence(ctx, op, out); err != nil {
 		return out, err
 	}
@@ -169,7 +170,7 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s: %w", operationID, runstate.ErrOperationConflict)
 	}
 	switch {
-	case existing.Status == "committed":
+	case existing.Status == runstate.VerdictOperationCommitted:
 		var replayed runstate.ReviewOutcome
 		if err := json.Unmarshal([]byte(existing.ResponseJSON), &replayed); err != nil {
 			return verdictReplay{}, err
@@ -181,9 +182,9 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 			_, _ = m.Phases.TryAutoAdvance(ctx, existing.RunID)
 		}
 		return verdictReplay{Outcome: replayed, Replayed: true}, nil
-	case existing.Status == "diverged":
+	case existing.Status == runstate.VerdictOperationDiverged:
 		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s can no longer apply: %s", operationID, existing.Error)
-	case runstate.VerdictOperationPending(existing.Status):
+	case existing.Status.Pending():
 		return verdictReplay{Pending: existing}, nil
 	}
 	return verdictReplay{}, nil

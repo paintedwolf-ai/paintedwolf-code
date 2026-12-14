@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -12,8 +13,8 @@ func TestDelegationSpawnWorkerPromptHygiene(t *testing.T) {
 	const (
 		taskLine  = "add handler"
 		blockLine = ">>> Spec posture blocked"
-		codeLine  = "Code: SPEC_SCOPE_MISSING"
 	)
+	codeLine := "Code: " + policycode.SpecPostureScopeRequired.String()
 	p := newPersonaHarness(t)
 	p.dispatch(t, orchestration.ProfileRepoResearcher, strings.Join([]string{taskLine, blockLine, codeLine}, "\n"), 0)
 

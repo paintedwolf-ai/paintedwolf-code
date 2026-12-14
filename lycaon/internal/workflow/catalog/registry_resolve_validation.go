@@ -33,7 +33,8 @@ func (g *manifestGraph) rejectEffectiveManifest(key string, diags []api.ComposeV
 	}
 	if rejected != key {
 		for i := range diags {
-			diags[i].Field = g.candidates[rejected].path + ": " + key + ": " + diags[i].Field
+			diags[i] = workflowdiag.InFile(g.candidates[rejected].path, diags[i])
+			diags[i].Field = key + ": " + diags[i].Field
 		}
 	}
 	g.failures[rejected] = diags
@@ -70,7 +71,7 @@ func (g *manifestGraph) validateManifestInvocations(key string) {
 			rejected = key
 		}
 		path := g.candidates[rejected].path
-		g.failures[rejected] = append(g.failures[rejected], workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), path,
-			map[string]any{"detail": err.Error()}))
+		g.failures[rejected] = append(g.failures[rejected], workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "",
+			map[string]any{"detail": err.Error()})))
 	}
 }

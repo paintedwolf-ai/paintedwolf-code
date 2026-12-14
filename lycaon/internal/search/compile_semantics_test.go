@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func compileErr(t *testing.T, query string) *ParseError {
@@ -45,13 +47,15 @@ func TestCompileAcceptsEveryDeclaredKind(t *testing.T) {
 }
 
 // TestGrammarVocabulariesMatchHostConstants ties the catalog's closed value
-// lists to the constants the host writes, so neither can drift alone.
+// lists to the generated vocabulary and constants the host writes, so neither
+// can drift alone.
 func TestGrammarVocabulariesMatchHostConstants(t *testing.T) {
-	wantKinds := []string{
-		HitKindEvidence, HitKindMessage, HitKindClaim, HitKindFinding, HitKindWeb,
-		HitKindCode, HitKindFile, HitKindSymbol, HitKindTool, HitKindNetwork, HitKindArtifact,
-		HitKindOutcome, scanKind,
+	generatedKinds := wire.AllSearchHitKindValues()
+	wantKinds := make([]string, 0, len(generatedKinds)+1)
+	for _, kind := range generatedKinds {
+		wantKinds = append(wantKinds, string(kind))
 	}
+	wantKinds = append(wantKinds, scanKind)
 	wantSources := []string{
 		SourceMessage, SourceTool, SourceFinding, SourceArtifact, SourceGateEvidence, SourceCode,
 	}

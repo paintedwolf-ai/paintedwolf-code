@@ -303,10 +303,16 @@ function scopeAllowed(
   scope: CommandScope,
   ctx: DispatcherContext,
 ): boolean {
-  if (scope === "overlay") return ctx.overlayActive;
-  if (scope === "composer") return ctx.composerFocused;
-  if (scope === "files") return ctx.filesStageActive;
-  return true;
+  switch (scope) {
+    case "overlay":
+      return ctx.overlayActive;
+    case "composer":
+      return ctx.composerFocused;
+    case "files":
+      return ctx.filesStageActive;
+    case "global":
+      return true;
+  }
 }
 
 type ScopedBinding = {

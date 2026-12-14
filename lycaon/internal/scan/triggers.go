@@ -99,8 +99,8 @@ func (s *TriggerService) PrepareOverlayPromotion(ctx context.Context, task api.W
 		}
 	}
 	switch scancfg.EffectiveLandedChangeScope(s.Gates, s.Settings) {
-	case scancfg.LandedChangeScopeFullRoot:
-	case scancfg.LandedChangeScopePathScoped:
+	case api.LandedChangeScopeFullRoot:
+	case api.LandedChangeScopePathScoped:
 		plan.PathScoped = true
 		if len(obligation.PathScopedTarget(canonical, changed)) == 0 && plan.InitialFailure == "" {
 			plan.InitialFailure = "changed paths have no scannable target"

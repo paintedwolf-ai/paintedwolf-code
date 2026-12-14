@@ -8,6 +8,7 @@ when: paintedwolf.surface == "implement_investigate" && size(paintedwolf.unobser
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
+x-paintedwolf-families: [citation_repair]
 message: 'Investigate cited evidence not observed in the report evidence'
 what: Investigate cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat.
 cause: An evidence handle or path did not match the evidence ledger for this chat

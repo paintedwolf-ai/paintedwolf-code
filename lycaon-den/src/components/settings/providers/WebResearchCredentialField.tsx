@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import type { WebResearchProviderMeta } from "../../../api/types.ts";
 import { WEB_RESEARCH_SETTINGS_COPY } from "../../../settings/research/web-research-settings-copy.ts";
+import { webResearchKindRequiresCredential } from "../../../settings/research/web-research-providers-model.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenField } from "../../primitives/DenField.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
@@ -19,8 +20,7 @@ type Props = {
 };
 
 export function WebResearchCredentialField(props: Props) {
-  const required = () =>
-    props.meta.kind === "keyed" || props.meta.kind === "keyed_extra";
+  const required = () => webResearchKindRequiresCredential(props.meta.kind);
   const rejected = () => props.meta.credential_rejected != null;
   const missing = () => required() && props.meta.credential_source === "none";
   const credentialStatus = () => {

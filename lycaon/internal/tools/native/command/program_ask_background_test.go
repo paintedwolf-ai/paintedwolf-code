@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -74,9 +75,9 @@ func newAskBarrierFixture(t *testing.T, initialLine string) *askBarrierFixture {
 					select {
 					case <-release:
 					case <-ctx.Done():
-						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+						return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 					}
-					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
 				return prepared, nil
 			}
@@ -206,7 +207,7 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 		{
 			name:     "external_after_upgrade_refused",
 			program:  "{ head; external -- /bin/echo outside-after-upgrade; } &",
-			wantCode: tools.AskModeActiveCode,
+			wantCode: policycode.SessionAskModeActive.String(),
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -319,7 +320,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 		{
 			name:     "external_after_upgrade_refused",
 			program:  "head; external -- /bin/echo continued-outside",
-			wantCode: tools.AskModeActiveCode,
+			wantCode: policycode.SessionAskModeActive.String(),
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {

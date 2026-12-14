@@ -9,17 +9,25 @@ import type {
   NavigationTarget,
   VisualArtifact,
   WorkerSummaryMeta,
+  WorkerInstructReceipt,
   ExternalAccess,
   SkillActivation,
   ToolProcessHandle,
   ToolCompletion,
   InvocationReceipt,
+  CommandActivityState,
   CommandProgramReceipt,
   VerdictOutcome,
   HostSecretRedactionMeta,
   ToolFeedback,
   ToolResultOutcome,
 } from "../../api/types.ts";
+import {
+  isCommandProgramStateActive,
+  isCommandProgramStateUnsuccessful,
+  isInvocationStatusUnsuccessful,
+  isMessageOriginExternallyAuthored,
+} from "../../api/vocab-groups.generated.ts";
 import {
   REDACTION_FIELD_TOOL_RESULT_ARGS,
   toolCallArgsRedactionField,
@@ -54,12 +62,11 @@ export type ToolPartKind =
 
 export type ToolPartStatus = "running" | "completed" | "error";
 
-/** Message origins written outside this machine. */
-const EXTERNALLY_AUTHORED_ORIGINS: ReadonlySet<string> = new Set([
-  "retrieval",
-  "peer_agent",
-  "attachment",
-]);
+const TOOL_RESULT_OUTCOME_IS_ERROR = {
+  completed: false,
+  rejected: true,
+  error: true,
+} as const satisfies Record<ToolResultOutcome, boolean>;
 
 export interface ToolPartView {
   /** Assistant-row and tool-call identity. */
@@ -100,6 +107,8 @@ export interface ToolPartView {
   skill?: SkillActivation | null;
   /** Persisted worker lifecycle and grounding. */
   workerSummary?: WorkerSummaryMeta;
+  /** What an instruct_worker call did. */
+  instruction?: WorkerInstructReceipt | null;
   completion?: ToolCompletion | null;
   /** Host-stamped live process handle. */
   process?: ToolProcessHandle | null;
@@ -165,11 +174,7 @@ function statusFromToolResult(
 ): ToolPartStatus {
   const invocation = resultMsg?.tool_result?.invocation;
   if (invocation?.status === "running") return "running";
-  if (
-    invocation?.status === "rejected" ||
-    invocation?.status === "error" ||
-    invocation?.status === "interrupted"
-  ) return "error";
+  if (isInvocationStatusUnsuccessful(invocation?.status)) return "error";
   if (invocation?.status === "completed") {
     return withHandle(resultMsg?.tool_result?.process)?.running
       ? "running"
@@ -177,22 +182,34 @@ function statusFromToolResult(
   }
   const program = resultMsg?.tool_result?.command_program;
   if (program) {
-    if (program.state === "running" || program.state === "waiting") return "running";
-    if (program.state !== "completed") return "error";
+    if (isCommandProgramStateActive(program.state)) return "running";
+    if (isCommandProgramStateUnsuccessful(program.state)) return "error";
     return withHandle(resultMsg?.tool_result?.process)?.running ? "running" : "completed";
   }
   if (!output && !resultMsg?.tool_result?.content_ref) return "running";
   const outcome = resultMsg?.tool_result?.outcome;
-  if (outcome === "rejected" || outcome === "error") return "error";
+  if (outcome && TOOL_RESULT_OUTCOME_IS_ERROR[outcome]) return "error";
   // A live handle is not completion.
   if (withHandle(resultMsg?.tool_result?.process)?.running) return "running";
   return "completed";
 }
 
+const BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE = {
+  running: false,
+  waiting: false,
+  completed: false,
+  refused: true,
+  failed: true,
+  interrupted: false,
+  unknown: false,
+} as const satisfies Record<CommandActivityState, boolean>;
+
 function processDisplayStatus(snapshot: BackgroundProcessSnapshot): ToolPartStatus {
   if (snapshot.running) return "running";
   const state = snapshot.activity?.state;
-  return state === "failed" || state === "refused" || snapshot.terminationReason === "timed_out" ? "error" : "completed";
+  return (state !== undefined && BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE[state]) || snapshot.terminationReason === "timed_out"
+    ? "error"
+    : "completed";
 }
 
 /** Resolves status against the live process mirror. */
@@ -300,12 +317,13 @@ export function toolPartFromCall(
     fileEditsOmitted: resultMsg?.tool_result?.file_edits_omitted ?? 0,
     visual: resultMsg?.tool_result?.visual ?? null,
     externalAccess: resultMsg?.tool_result?.external_access ?? null,
-    externallyAuthored: EXTERNALLY_AUTHORED_ORIGINS.has(resultMsg?.origin ?? ""),
+    externallyAuthored: isMessageOriginExternallyAuthored(resultMsg?.origin),
     // Result-row provenance identifies host redaction.
     redaction: resultMsg?.host_secret_redaction ?? null,
     argsRedaction: argsRedactionFor(resultMsg, assistantCall),
     skill: resultMsg?.tool_result?.skill ?? null,
     workerSummary: resultMsg?.worker_summary,
+    instruction: resultMsg?.tool_result?.instruction ?? null,
     completion: resultMsg?.tool_result?.completion ?? null,
     process: resultMsg?.tool_result?.process ?? null,
     invocation: resultMsg?.tool_result?.invocation ?? null,
@@ -390,11 +408,7 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host.startsWith("127.")
     );
   } catch {
-    const lower = rawUrl.toLowerCase();
-    return (
-      lower.includes("localhost") ||
-      lower.includes("127.0.0.1") ||
-      lower.includes("::1")
-    );
+    // An address that does not parse names no host, so it is not called local.
+    return false;
   }
 }

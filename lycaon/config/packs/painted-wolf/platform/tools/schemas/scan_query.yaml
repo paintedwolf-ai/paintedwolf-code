@@ -2,6 +2,7 @@ tags: [scans]
 description: >-
   Page findings or coverage. Pass the full scan_pack ID list for cross-engine results. Filter noisy
   results; use offset instead of rescanning.
+path_arguments: [path]
 schema:
   type: object
   properties:

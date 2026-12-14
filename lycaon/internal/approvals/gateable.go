@@ -64,26 +64,22 @@ func ResolveExplanationKey(action hitl.ProposedAction, tier settings.Reversibili
 	return FallbackExplanationKey
 }
 
-// ActionTemplateVars builds approval template data.
+// ActionTemplateVars builds approval template data: every invocation argument
+// by name, then the host's own keys, which win over a same-named argument.
 func ActionTemplateVars(action hitl.ProposedAction) map[string]any {
-	vars := map[string]any{
-		"tool":         strings.TrimSpace(action.Invocation.Tool),
-		"project":      strings.TrimSpace(action.Scope.ProjectDir),
-		"command":      strings.TrimSpace(action.Presentation.Command),
-		"action_label": strings.TrimSpace(action.Invocation.Tool),
+	vars := make(map[string]any, len(action.Invocation.Args)+5)
+	for k, v := range action.Invocation.Args {
+		vars[k] = v
 	}
+	vars["tool"] = strings.TrimSpace(action.Invocation.Tool)
+	vars["project"] = strings.TrimSpace(action.Scope.ProjectDir)
+	vars["command"] = strings.TrimSpace(action.Presentation.Command)
+	vars["action_label"] = strings.TrimSpace(action.Invocation.Tool)
 	if action.Resources.ApprovalCategory == "mcp" && strings.TrimSpace(action.Resources.ApprovalSubject) != "" {
 		vars["action_label"] = strings.TrimSpace(action.Resources.ApprovalSubject)
 	}
 	if vars["command"] == "" {
 		vars["command"] = settings.CommandTextFromActionArgs(action.Invocation.Args)
-	}
-	if action.Invocation.Args != nil {
-		for _, k := range []string{"remote", "branch", "provider", "surface", "surface_label", "destination_label", "destination_kind", "rule_id", "rule_title", "host"} {
-			if v, ok := action.Invocation.Args[k]; ok {
-				vars[k] = v
-			}
-		}
 	}
 	if len(action.Invocation.Files) > 0 {
 		vars["path"] = action.Invocation.Files[0]

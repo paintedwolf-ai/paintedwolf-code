@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -456,17 +458,13 @@ func writeCheckoutEditorBlocker(
 	for _, wid := range checkoutIDs {
 		branchID := "worktree:" + wid
 		var mutDocID, mutRootID, mutPath, mutStatus string
-		err := s.Database.QueryRowContext(ctx, `
-			SELECT document_id, root_id, path, status
-			FROM editor_mutations
-			WHERE project_id = ? AND branch_id = ? AND status IN ('prepared', 'file_applied', 'conflict')
-			ORDER BY created_at ASC LIMIT 1`, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
+		err := s.Database.QueryRowContext(ctx, checkoutEditorBlockerSQL, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
 		if err == nil {
 			msg := "A file save is still finishing in this worktree (" + mutPath + "). Wait for it to finish before returning to the project folder."
-			if mutStatus == "conflict" {
+			if editordoc.MutationStatus(mutStatus) == editordoc.MutationConflict {
 				msg = "A file save in " + mutPath + " has an unresolved conflict. Open the file in Files to resolve it before returning to the project folder."
 			}
 			s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{
@@ -503,3 +501,6 @@ func writeCheckoutEditorBlocker(
 	}
 	return false, nil
 }
+
+//go:embed checkout_editor_blocker.sql
+var checkoutEditorBlockerSQL string

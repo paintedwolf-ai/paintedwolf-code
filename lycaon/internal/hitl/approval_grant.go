@@ -36,44 +36,44 @@ type ApprovalGrantPredicate struct {
 }
 
 // ApprovalGrantCategoryPath covers filesystem path access grants.
-const ApprovalGrantCategoryPath = "path"
+const ApprovalGrantCategoryPath = string(api.ApprovalGrantCategoryPath)
 
 // ApprovalGrantCategoryActionSet is the lease-only category for exact planned calls.
-const ApprovalGrantCategoryActionSet = "action_set"
+const ApprovalGrantCategoryActionSet = string(api.ApprovalGrantCategoryActionSet)
 
 // ApprovalGrantCategoryPackageCoordinate authorizes execution of verified package coordinates.
-const ApprovalGrantCategoryPackageCoordinate = "package_coordinate"
+const ApprovalGrantCategoryPackageCoordinate = string(api.ApprovalGrantCategoryPackageCoordinate)
 
 // ApprovalGrantCategorySecret covers exact host-keyed secret identities.
-const ApprovalGrantCategorySecret = "secret"
+const ApprovalGrantCategorySecret = string(api.ApprovalGrantCategorySecret)
 
 // ApprovalGrantCategorySecretRedact authorizes redaction, not disclosure.
-const ApprovalGrantCategorySecretRedact = "secret_redact"
+const ApprovalGrantCategorySecretRedact = string(api.ApprovalGrantCategorySecretRedact)
 
 // ApprovalGrantCategorySocketCapability marks a synthetic chat offer for AF_UNIX grants.
 // Socket authority is recorded by SocketCapabilityRuntime, not sessionGrants.
 const ApprovalGrantCategorySocketCapability = "socket_capability"
 
 // ApprovalGrantCategorySocketPath is a durable exact AF_UNIX local-service lease.
-const ApprovalGrantCategorySocketPath = "socket_path"
+const ApprovalGrantCategorySocketPath = string(api.ApprovalGrantCategorySocketPath)
 
 // ApprovalGrantCategoryDirectIP marks a chat lease stored by the capability runtime.
-const ApprovalGrantCategoryDirectIP = "direct_ip"
+const ApprovalGrantCategoryDirectIP = string(api.ApprovalGrantCategoryDirectIP)
 
 // ApprovalGrantCategoryHost covers outbound network host patterns.
-const ApprovalGrantCategoryHost = "host"
+const ApprovalGrantCategoryHost = string(api.ApprovalGrantCategoryHost)
 
 // ApprovalGrantCategoryMCP covers MCP tool grants.
-const ApprovalGrantCategoryMCP = "mcp"
+const ApprovalGrantCategoryMCP = string(api.ApprovalGrantCategoryMCP)
 
 // Provider trust is stored with the provider configuration.
 const ApprovalGrantCategoryTrustDestination = "trust_destination"
 
 // Command-network grants cover the exact command while retaining mediated observation.
-const ApprovalGrantCategoryEgressCommand = "egress_command"
+const ApprovalGrantCategoryEgressCommand = string(api.ApprovalGrantCategoryEgressCommand)
 
 // ApprovalGrantCategoryLocalPort covers local-network port grants (listen and/or connect).
-const ApprovalGrantCategoryLocalPort = "local_port"
+const ApprovalGrantCategoryLocalPort = string(api.ApprovalGrantCategoryLocalPort)
 
 // ApprovalGrantCategoryControlPlane covers one-use control-plane access permits.
 const ApprovalGrantCategoryControlPlane = "control_plane"

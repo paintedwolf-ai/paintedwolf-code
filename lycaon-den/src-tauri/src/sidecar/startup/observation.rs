@@ -1,10 +1,100 @@
 //! Public metadata from an actual validated failed startup, never the startup frame.
 
-use super::{validate_startup_record, StartupKind, StartupRecord};
+use super::{validate_startup_record, StartupKind, StartupPhase, StartupRecord};
+use crate::sidecar::logging::engine_failure_message;
+use crate::sidecar::SidecarStartError;
 use serde_json::{json, Value};
 use std::io::Write;
 
 const PREFIX: &str = "Native startup outcome: ";
+
+/// Closed set of structured startup failure codes emitted by the Go engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EngineStartupFailureCode {
+    StoreLocked,
+    CredentialVaultCustodianAbsent,
+    CredentialVaultCustodianUnavailable,
+    CredentialVaultLauncherRefused,
+    CredentialVaultIdentityMissing,
+    CredentialVaultCorrupt,
+    BuildFailed,
+}
+
+impl EngineStartupFailureCode {
+    #[cfg(test)]
+    pub(super) const ALL: [Self; 7] = [
+        Self::StoreLocked,
+        Self::CredentialVaultCustodianAbsent,
+        Self::CredentialVaultCustodianUnavailable,
+        Self::CredentialVaultLauncherRefused,
+        Self::CredentialVaultIdentityMissing,
+        Self::CredentialVaultCorrupt,
+        Self::BuildFailed,
+    ];
+
+    pub(super) fn from_wire(code: &str) -> Option<Self> {
+        match code {
+            "store_locked" => Some(Self::StoreLocked),
+            "credential_vault_custodian_absent" => Some(Self::CredentialVaultCustodianAbsent),
+            "credential_vault_custodian_unavailable" => Some(Self::CredentialVaultCustodianUnavailable),
+            "credential_vault_launcher_refused" => Some(Self::CredentialVaultLauncherRefused),
+            "credential_vault_identity_missing" => Some(Self::CredentialVaultIdentityMissing),
+            "credential_vault_corrupt" => Some(Self::CredentialVaultCorrupt),
+            "build_failed" => Some(Self::BuildFailed),
+            _ => None,
+        }
+    }
+
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::StoreLocked => "store_locked",
+            Self::CredentialVaultCustodianAbsent => "credential_vault_custodian_absent",
+            Self::CredentialVaultCustodianUnavailable => "credential_vault_custodian_unavailable",
+            Self::CredentialVaultLauncherRefused => "credential_vault_launcher_refused",
+            Self::CredentialVaultIdentityMissing => "credential_vault_identity_missing",
+            Self::CredentialVaultCorrupt => "credential_vault_corrupt",
+            Self::BuildFailed => "build_failed",
+        }
+    }
+
+    pub(super) fn to_start_error(self, phase: StartupPhase) -> SidecarStartError {
+        match self {
+            Self::StoreLocked => SidecarStartError::StoreLocked(engine_failure_message(
+                "another engine is already serving this store".into(),
+            )),
+            Self::CredentialVaultCustodianAbsent => {
+                SidecarStartError::CredentialVaultCustodianAbsent(engine_failure_message(
+                    "the protected credential custodian is absent".into(),
+                ))
+            }
+            Self::CredentialVaultCustodianUnavailable => {
+                SidecarStartError::CredentialVaultCustodianUnavailable(engine_failure_message(
+                    "the protected credential custodian is unavailable".into(),
+                ))
+            }
+            Self::CredentialVaultLauncherRefused => {
+                SidecarStartError::CredentialVaultLauncherRefused(
+                    "Open the installed desktop app; encrypted credentials are preserved.".into(),
+                )
+            }
+            Self::CredentialVaultIdentityMissing => {
+                SidecarStartError::CredentialVaultIdentityMissing(
+                    "The credential vault key is missing; restore it or reset the vault.".into(),
+                )
+            }
+            Self::CredentialVaultCorrupt => SidecarStartError::CredentialVaultCorrupt(
+                engine_failure_message(
+                    "the encrypted credential vault or its identity is damaged".into(),
+                ),
+            ),
+            Self::BuildFailed => SidecarStartError::Failed(engine_failure_message(format!(
+                "engine reported startup failure {} during {:?}",
+                self.as_str(),
+                phase
+            ))),
+        }
+    }
+}
 
 fn document(record: &StartupRecord, child_pid: u32, previous_sequence: u64) -> Option<Value> {
     if record.kind != StartupKind::Failed || child_pid == 0
@@ -13,16 +103,7 @@ fn document(record: &StartupRecord, child_pid: u32, previous_sequence: u64) -> O
     }
     // Reuse the startup owner's validator; observing never introduces another policy.
     validate_startup_record(record, child_pid, previous_sequence).ok()?;
-    let code = match record.code.as_str() {
-        "store_locked" => "store_locked",
-        "credential_vault_custodian_absent" => "credential_vault_custodian_absent",
-        "credential_vault_custodian_unavailable" => "credential_vault_custodian_unavailable",
-        "credential_vault_launcher_refused" => "credential_vault_launcher_refused",
-        "credential_vault_identity_missing" => "credential_vault_identity_missing",
-        "credential_vault_corrupt" => "credential_vault_corrupt",
-        "build_failed" => "build_failed",
-        _ => return None,
-    };
+    let code = EngineStartupFailureCode::from_wire(&record.code)?.as_str();
     Some(json!({
         "format_version": 1, "protocol": record.protocol, "pid": record.pid,
         "sequence": record.sequence, "kind": "failed", "phase": record.phase,
@@ -53,9 +134,34 @@ mod tests {
 
     #[test]
     fn failed_terminal_serializes_only_the_exact_public_schema_and_known_codes() {
-        for code in ["store_locked", "credential_vault_custodian_absent",
-            "credential_vault_custodian_unavailable", "credential_vault_launcher_refused",
-            "credential_vault_identity_missing", "credential_vault_corrupt", "build_failed"] {
+        for kind in EngineStartupFailureCode::ALL {
+            let code = kind.as_str();
+            assert_eq!(EngineStartupFailureCode::from_wire(code), Some(kind));
+            let err = kind.to_start_error(StartupPhase::Credentials);
+            let matched = match kind {
+                EngineStartupFailureCode::StoreLocked => {
+                    matches!(err, SidecarStartError::StoreLocked(_))
+                }
+                EngineStartupFailureCode::CredentialVaultCustodianAbsent => {
+                    matches!(err, SidecarStartError::CredentialVaultCustodianAbsent(_))
+                }
+                EngineStartupFailureCode::CredentialVaultCustodianUnavailable => {
+                    matches!(err, SidecarStartError::CredentialVaultCustodianUnavailable(_))
+                }
+                EngineStartupFailureCode::CredentialVaultLauncherRefused => {
+                    matches!(err, SidecarStartError::CredentialVaultLauncherRefused(_))
+                }
+                EngineStartupFailureCode::CredentialVaultIdentityMissing => {
+                    matches!(err, SidecarStartError::CredentialVaultIdentityMissing(_))
+                }
+                EngineStartupFailureCode::CredentialVaultCorrupt => {
+                    matches!(err, SidecarStartError::CredentialVaultCorrupt(_))
+                }
+                EngineStartupFailureCode::BuildFailed => {
+                    matches!(err, SidecarStartError::Failed(_))
+                }
+            };
+            assert!(matched, "unexpected start error variant for {code}");
             let record = failed(code);
             let row = document(&record, 4242, 1).unwrap();
             assert_eq!(row, json!({"format_version":1, "protocol":1, "pid":4242, "sequence":2,

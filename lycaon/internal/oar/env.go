@@ -17,15 +17,32 @@ type evalHolder struct {
 	counters    *CounterStore
 	rules       *RuleSet
 	currentRule *Rule
+	decl        *EngineDeclaration
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
+	// cachedAct reuses the occurrence's projected activation map across
+	// non-detector rules while lazy provider state is unchanged.
+	cachedAct      map[string]any
+	cachedGC       *GuardContext
+	cachedDecl     *EngineDeclaration
+	cachedAnchor   string
+	cachedLazyVer  uint64
+	cachedObsFuncs map[string]func(any) (any, error)
 }
 
 func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *evalHolder {
+	return newEvalHolderWithDecl(gc, rules, counters, gc.effectiveDeclaration())
+}
+
+func newEvalHolderWithDecl(gc *GuardContext, rules *RuleSet, counters *CounterStore, decl *EngineDeclaration) *evalHolder {
 	h := &evalHolder{}
 	h.gc = gc
 	h.rules = rules
 	h.counters = counters
+	h.decl = decl
+	if gc != nil {
+		gc.CaptureDeclaration(decl)
+	}
 	if gc != nil && counters != nil {
 		h.beginOccurrence(counters, gc.Session.SessionID)
 	}
@@ -34,6 +51,45 @@ func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *ev
 
 func (h *evalHolder) set(gc *GuardContext) { h.gc = gc }
 func (h *evalHolder) get() *GuardContext   { return h.gc }
+
+func (h *evalHolder) obsFuncs() map[string]func(any) (any, error) {
+	if h == nil {
+		return specObservationFuncs(nil)
+	}
+	if h.cachedObsFuncs == nil {
+		h.cachedObsFuncs = specObservationFuncs(h)
+	}
+	return h.cachedObsFuncs
+}
+
+func (h *evalHolder) activationFor(gc *GuardContext, decl *EngineDeclaration, isDetector bool) (map[string]any, error) {
+	if isDetector || h == nil {
+		return activationWithDeclaration(gc, decl)
+	}
+	anchor := ""
+	var lazyVer uint64
+	if gc != nil {
+		anchor = gc.Anchor
+		lazyVer = gc.lazyVersion()
+	}
+	if h.cachedAct != nil && h.cachedGC == gc && h.cachedDecl == decl && h.cachedAnchor == anchor && h.cachedLazyVer == lazyVer {
+		if gc != nil {
+			h.cachedAct["fire_count"] = gc.Counters.FireCount
+			h.cachedAct["breaker_count"] = gc.Counters.BreakerCount
+		}
+		return h.cachedAct, nil
+	}
+	act, err := activationWithDeclaration(gc, decl)
+	if err != nil {
+		return nil, err
+	}
+	h.cachedAct = act
+	h.cachedGC = gc
+	h.cachedDecl = decl
+	h.cachedAnchor = anchor
+	h.cachedLazyVer = lazyVer
+	return act, nil
+}
 
 func (h *evalHolder) setCurrentRule(r *Rule) {
 	if h != nil {
@@ -84,12 +140,23 @@ func (h *evalHolder) counterOf(id string, kind CounterKind) int64 {
 }
 
 func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) {
+	var decl *EngineDeclaration
+	if holder != nil && holder.decl != nil {
+		decl = holder.decl
+	} else {
+		decl = InstalledEngineDeclaration()
+	}
+	var bindings *BindingSet
+	if decl != nil {
+		bindings, _ = decl.HostBindingSet()
+	}
 	out := make(map[string]func(any) (any, error), len(observationFns))
 	for _, f := range observationFns {
 		fn := f
 		name := publishedName(fn.name, fn.tier)
 		out[name] = func(arg any) (any, error) {
-			if gc := holder.get(); gc != nil && gc.Published != nil {
+			gc := holder.get()
+			if gc != nil && gc.FromScenario && gc.Published != nil {
 				if v, ok := gc.Published[name]; ok {
 					return v, nil
 				}
@@ -97,6 +164,19 @@ func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) 
 			s, ok := arg.(string)
 			if !ok {
 				return zeroForFactType(fn.ret), nil
+			}
+			if bindings != nil && len(bindings.FunctionBindings(name)) > 0 {
+				var anchor, role string
+				if gc != nil {
+					anchor = gc.Anchor
+					role = gc.Session.Role
+				}
+				return bindings.CallFunction(name, EvaluationContext{
+					Anchor:        anchor,
+					SessionRole:   role,
+					Guard:         gc,
+					CounterReader: holder.counterOf,
+				}, s)
 			}
 			return fn.bind(holder, s)
 		}
@@ -132,11 +212,19 @@ func evalCondition(holder *evalHolder, when string, gc *GuardContext) (bool, err
 		return true, nil
 	}
 	holder.set(gc)
-	env, err := capabilityEnvironment(InstalledEngineDeclaration())
+	decl := holder.decl
+	if decl == nil {
+		decl = gc.effectiveDeclaration()
+	}
+	env, err := capabilityEnvironment(decl)
 	if err != nil {
 		return false, err
 	}
-	return oarcore.EvaluateCondition(when, env, activation(gc), specObservationFuncs(holder))
+	act, err := activationWithDeclaration(gc, decl)
+	if err != nil {
+		return false, err
+	}
+	return oarcore.EvaluateCondition(when, env, act, specObservationFuncs(holder))
 }
 
 func capabilityEnvironment(cap *EngineDeclaration) (*oarcore.Environment, error) {
@@ -153,7 +241,15 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 		err error
 	)
 	if r.document != nil {
-		ok, err = r.document.EvaluateCondition(activation(gc), specObservationFuncs(holder))
+		decl := holder.decl
+		if decl == nil {
+			decl = gc.effectiveDeclaration()
+		}
+		var act map[string]any
+		act, err = holder.activationFor(gc, decl, r.Kind == KindDetector)
+		if err == nil {
+			ok, err = r.document.EvaluateCondition(act, holder.obsFuncs())
+		}
 	} else {
 		ok, err = evalCondition(holder, r.When, gc)
 	}

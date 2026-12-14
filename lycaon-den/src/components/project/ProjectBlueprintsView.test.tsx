@@ -10,7 +10,6 @@ import {
 } from "../../chat/workflow/pending-arm.ts";
 import { ProjectBlueprintsView } from "./ProjectBlueprintsView.tsx";
 import {
-  blueprintKindLabel,
   blueprintListTitle,
   blueprintPathLabel,
   clampBlueprintList,
@@ -48,15 +47,17 @@ function fixtureRows(): BlueprintSummary[] {
   return [
     {
       id: "bp-1",
+      label: "Blueprint",
       title: "Ship auth",
       path: ".paintedwolf/blueprints/plan.md",
       status: "draft",
       version: 1,
-      compatible_workflows: ["options", "plan"],
+      compatible_workflows: ["plan", "options"],
       updated_at: "2026-07-01T12:00:00Z",
     },
     {
       id: "bp-2",
+      label: "Blueprint",
       title: "Threat model",
       path: ".paintedwolf/blueprints/threat-model.md",
       status: "approved",
@@ -73,6 +74,7 @@ function threeRows(): BlueprintSummary[] {
     ...fixtureRows(),
     {
       id: "bp-3",
+      label: "Plan",
       title: "Rollout",
       path: ".paintedwolf/blueprints/rollout.md",
       status: "draft",
@@ -118,21 +120,15 @@ const catalog: WorkflowSummary[] = [
 ];
 
 describe("project-blueprints-model", () => {
-  it("prefers plan when listed among compatible workflows", () => {
-    expect(defaultCompatibleWorkflow(["options", "plan"])).toBe("plan");
+  it("preserves the host compatibility order", () => {
+    for (const order of [["options", "plan"], ["plan", "options"]]) {
+      expect(defaultCompatibleWorkflow(order)).toBe(order[0]);
+    }
     expect(defaultCompatibleWorkflow(["threat-model"])).toBe("threat-model");
     expect(defaultCompatibleWorkflow([])).toBeUndefined();
   });
 
-  it("labels kind from compatible workflows or basename", () => {
-    expect(
-      blueprintKindLabel({
-        ...fixtureRows()[0]!,
-        compatible_workflows: ["plan"],
-      }),
-    ).toBe("Plan");
-    expect(blueprintKindLabel(fixtureRows()[0]!)).toBe("plan.md");
-    expect(blueprintKindLabel(fixtureRows()[1]!)).toBe("threat-model.md");
+  it("uses the empty title fallback", () => {
     expect(blueprintListTitle({ ...fixtureRows()[0]!, title: "  " })).toBe(
       "Untitled blueprint",
     );
@@ -145,7 +141,7 @@ describe("project-blueprints-model", () => {
       title: `Ship auth ${i}`,
     }));
     expect(clampBlueprintList(many)).toHaveLength(PROJECT_BLUEPRINTS_LIST_CAP);
-    expect(workflowPickerLabel("plan", [])).toBe("Plan");
+    expect(workflowPickerLabel("plan", [])).toBe("plan");
     expect(
       workflowPickerLabel("plan", [{ id: "plan", version: "1", name: "Plan workflow" }]),
     ).toBe("Plan workflow");

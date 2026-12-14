@@ -147,19 +147,42 @@ fn reap(state: &SidecarState) -> EngineExit {
     }
 }
 
-/// The engine log's account of a state change, when it records one.
-pub(super) fn log_line(state: &EngineState) -> Option<String> {
+/// Structured supervisor log record before formatting into a log line.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LogEvent<'a> {
+    Restarting { description: &'a str, attempt: u32 },
+    StoppedAfterRepeatedExits { description: &'a str },
+    StoppedReplacementFailed { failure: &'a str },
+}
+
+pub(super) fn log_event(state: &EngineState) -> Option<LogEvent<'_>> {
     match state {
         EngineState::Idle | EngineState::Running { .. } => None,
-        EngineState::Restarting { exit, attempt } => Some(format!(
-            "--- engine {}; restarting (attempt {attempt}) ---\n",
-            exit.description
+        EngineState::Restarting { exit, attempt } => Some(LogEvent::Restarting {
+            description: &exit.description,
+            attempt: *attempt,
+        }),
+        EngineState::Stopped { exit, failure: None, .. } => {
+            Some(LogEvent::StoppedAfterRepeatedExits {
+                description: &exit.description,
+            })
+        }
+        EngineState::Stopped { failure: Some(failure), .. } => {
+            Some(LogEvent::StoppedReplacementFailed { failure })
+        }
+    }
+}
+
+/// The engine log's account of a state change, when it records one.
+pub(super) fn log_line(state: &EngineState) -> Option<String> {
+    match log_event(state)? {
+        LogEvent::Restarting { description, attempt } => Some(format!(
+            "--- engine {description}; restarting (attempt {attempt}) ---\n"
         )),
-        EngineState::Stopped { exit, failure: None, .. } => Some(format!(
-            "--- engine {}; not restarting after repeated exits ---\n",
-            exit.description
+        LogEvent::StoppedAfterRepeatedExits { description } => Some(format!(
+            "--- engine {description}; not restarting after repeated exits ---\n"
         )),
-        EngineState::Stopped { failure: Some(failure), .. } => Some(format!(
+        LogEvent::StoppedReplacementFailed { failure } => Some(format!(
             "--- replacement engine could not start: {failure} ---\n"
         )),
     }

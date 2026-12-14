@@ -1,9 +1,10 @@
 /** Projects current document coordinates and host facts into navigable line rows. */
 import type { Text } from "@codemirror/state";
-import type { SecurityFinding } from "../../../api/types.ts";
+import type { FindingLevel, SecurityFinding } from "../../../api/types.ts";
 import { relativeTimeLabel } from "../../../time/time-copy.ts";
 import type { PaintedAgentMark } from "../../../files/documents/agent-paint-lifetime.ts";
 import { attributionForLine, findingLevelLabel, type AttributionMark, type FindingLineMark } from "./knowing-gutter-model.ts";
+import { AGENT_INTENT_STATE, AGENT_WORKER_DRAFT_STATE } from "../../../api/vocab.generated.ts";
 
 export type LineFactTarget =
   | { kind: "chat"; sessionId: string; toolCallId: string; jobId?: string; checkpointId?: string }
@@ -42,7 +43,14 @@ export function agentMarkLines(doc: Text, painted: PaintedAgentMark): { first: n
 function span(first: number, last: number): string {
   return first === last ? `line ${first}` : `lines ${first}–${last}`;
 }
-const SEVERITY = ["critical", "high", "medium", "low", "info", "unknown"];
+const SEVERITY_RANK = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+  info: 4,
+  unknown: 5,
+} as const satisfies Record<FindingLevel, number>;
 function currentFact(painted: PaintedAgentMark, doc: Text): LineFactRow {
   const { mark, color } = painted, source = mark.source;
   const { first, last } = agentMarkLines(doc, painted);
@@ -58,10 +66,10 @@ function currentFact(painted: PaintedAgentMark, doc: Text): LineFactRow {
     const item = source.item;
     const counts = item.insertions != null && item.deletions != null ? ` · +${item.insertions} −${item.deletions}` : "";
     return { ...base, key: `${mark.chat.sessionId}:draft:${item.worker_id}`,
-      fact: `${item.state === "landing" ? "Landing a worker draft" : "Worker draft ready to land"}${counts}`,
+      fact: `${item.state === AGENT_WORKER_DRAFT_STATE.LANDING ? "Landing a worker draft" : "Worker draft ready to land"}${counts}`,
       target: { kind: "worker", sessionId: mark.chat.sessionId, jobId: item.worker_id } };
   }
-  const item = source.item, waiting = item.state === "awaiting_approval";
+  const item = source.item, waiting = item.state === AGENT_INTENT_STATE.AWAITING_APPROVAL;
   const action = mark.kind === "insertion" ? `insert at line ${first}` : `${item.operation} ${where}`;
   return { ...base, key: `${mark.chat.sessionId}:intent:${item.id}`, waiting,
     fact: `${waiting ? "Waiting for your approval to" : "About to"} ${action}${item.to_path ? ` → ${item.to_path}` : ""}`,
@@ -70,7 +78,7 @@ function currentFact(painted: PaintedAgentMark, doc: Text): LineFactRow {
 }
 function nowRank(painted: PaintedAgentMark): number {
   const source = painted.mark.source;
-  return source.kind === "intent" ? (source.item.state === "awaiting_approval" ? 0 : 1) : source.kind === "draft" ? 2 : 3;
+  return source.kind === "intent" ? (source.item.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? 0 : 1) : source.kind === "draft" ? 2 : 3;
 }
 export function lineFacts(line: number, input: LineFactsInput): LineFacts {
   const now: LineFactRow[] = [], changed: LineFactRow[] = [], findings: LineFactRow[] = [];
@@ -100,7 +108,7 @@ export function lineFacts(line: number, input: LineFactsInput): LineFacts {
     });
   }
   for (const finding of (input.findings.find(mark => mark.line === line)?.findings ?? []).slice()
-    .sort((a, b) => SEVERITY.indexOf(a.level) - SEVERITY.indexOf(b.level))) {
+    .sort((a, b) => SEVERITY_RANK[a.level] - SEVERITY_RANK[b.level])) {
     const key = finding.fingerprints.primary;
     if (findings.some(row => row.key === key)) continue;
     findings.push({ key, title: finding.message, fact: `${findingLevelLabel(finding.level)} · ${finding.tool.name}`,

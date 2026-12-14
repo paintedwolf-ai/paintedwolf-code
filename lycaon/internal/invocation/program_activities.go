@@ -3,34 +3,28 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type activityInput struct {
-	receipt                  api.CommandExecutionReceipt
-	operation, family, scope string
-	arguments                map[string]any
-	span                     api.CommandActivitySpan
-	pipeline                 bool
+	receipt          api.CommandExecutionReceipt
+	operation, scope string
+	arguments        map[string]any
+	span             api.CommandActivitySpan
+	pipeline         bool
 }
 
-func activityOutcome(state string, status *int) string {
-	switch state {
-	case "prepared":
-		return "Preparing"
-	case "completed", "failed":
-		if status != nil && (state == "completed" || *status != 0) {
-			return fmt.Sprintf("Exited %d", *status)
-		}
-		return activityStateOutcome(state)
-	case "running", "waiting", "refused", "interrupted":
-		return activityStateOutcome(state)
-	default:
-		return "Outcome unknown"
+func activityOutcome(state api.CommandActivityState, status *int) string {
+	if status != nil && (state == api.CommandActivityStateCompleted || (state == api.CommandActivityStateFailed && *status != 0)) {
+		return fmt.Sprintf("Exited %d", *status)
 	}
+	return activityStateOutcome(state)
 }
+
+const preparingActivityOutcome = "Preparing"
 
 func failedActivityOutcome(activity api.CommandActivity) string {
 	if activity.FailedCount == 1 && activity.Repetitions == 1 {
@@ -43,7 +37,7 @@ func failedActivityOutcome(activity api.CommandActivity) string {
 	if activity.FailedCount < activity.ExecutionCount {
 		return fmt.Sprintf("Finished · %d steps reported failure", activity.FailedCount)
 	}
-	return activityStateOutcome("failed")
+	return activityStateOutcome(api.CommandActivityStateFailed)
 }
 
 func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandProgramReceipt, display func(string) string) ([]api.CommandActivity, error) {
@@ -52,28 +46,28 @@ func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandP
 		return nil, err
 	}
 	state := activityProgramSettled
-	if program.State == "running" || program.State == "waiting" {
+	if program.State.IsActive() {
 		state = activityProgramRunning
-	} else if program.State == "completed" && program.StatusCode != nil && *program.StatusCode == 0 {
+	} else if program.State == api.CommandProgramStateCompleted && program.StatusCode != nil && *program.StatusCode == 0 {
 		state = activityProgramSucceeded
 	}
 	activities := composeActivityGroups(groups, state)
 	if len(activities) == 0 && state != activityProgramRunning {
-		state := program.State
-		switch {
-		case state == "rejected":
-			state = "refused"
-		case state == "completed" && program.StatusCode != nil && *program.StatusCode != 0:
-			state = "failed"
+		state := program.State.SettledActivityState()
+		if state == api.CommandActivityStateCompleted && program.StatusCode != nil && *program.StatusCode != 0 {
+			state = api.CommandActivityStateFailed
 		}
 		outcome := activityOutcome(state, program.StatusCode)
-		activities = []api.CommandActivity{{ID: program.ID, Group: "Running commands", Phase: "execute", Label: "Run command", Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
+		fallback := defaultRunActivityRule()
+		activities = []api.CommandActivity{{ID: program.ID, Group: fallback.group, HeadlineTier: fallback.headlineTier, Phase: fallback.phase, Label: fallback.label, Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
 	}
 	return activities, nil
 }
 
 // admittedProgramExecution excludes execution rows that only record preparation or refusal.
-const admittedProgramExecution = `(state NOT IN ('prepared','refused') OR owner_started=1 OR approval_ref<>'' OR effect_certainty IN ('completed','unknown','attempted'))`
+//
+//go:embed admitted_program_execution.sql
+var admittedProgramExecution string
 
 // ActivitySummary reads complete counts without paging execution bodies.
 func (r *SQLRecorder) ActivitySummary(ctx context.Context, session, program string) (api.CommandProgramReceipt, error) {

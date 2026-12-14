@@ -85,14 +85,55 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		t.Fatalf("valid session authority = (%v, %q), want (true, \"\")", ok, code)
 	}
 
-	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
-	testutil.FailErr(t, "lookup coordinator watch state", err)
-	if !snap.HasWorkerCycle || len(snap.SettledWorkers) != 1 || snap.SettledWorkers[0].Status != "complete" {
-		t.Fatalf("coordinator watch state = %+v", snap)
-	}
+	assertWorkerWatchSettlement(t, b, ws, parent.ID)
 	gotParent, _, gotJob := resolveChildWorkerIdentity(b, t.Context(), "child-prod-1")
 	if gotParent != parent.ID || gotJob != "job-p1" {
 		t.Fatalf("resolveChildWorkerIdentity = (%q, %q), want (%q, job-p1)", gotParent, gotJob, parent.ID)
+	}
+}
+
+// Registration before or after terminal delivery observes the same watch outcome.
+func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store, sessionID string) {
+	t.Helper()
+	bridge := &worker.SessionOutcomeBridge{}
+	bindWorkerOutcomeWatches(b, bridge)
+	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID}
+	for _, status := range api.AllWorkerStatusValues() {
+		job := "watch-" + string(status)
+		_, err := b.storage.Database.ExecContext(t.Context(), `INSERT INTO worker_jobs
+			(id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', ?, 'work', 'work', '2026-05-01T10:00:00Z')`,
+			job, owner.ProjectID, sessionID, api.WorkerStatusRunning)
+		testutil.FailErr(t, "create running job", err)
+		condition := awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}
+		register := func(phase string) watch.RegisterReceipt {
+			r, err := ws.Register(t.Context(), watch.RegisterRequest{
+				Owner: owner, InvocationID: phase + "-" + string(status), Conditions: []awaitstore.Condition{condition},
+			})
+			testutil.FailErr(t, "register worker watch", err)
+			return r
+		}
+		live := register("live")
+		_, err = b.storage.Database.ExecContext(t.Context(), "UPDATE worker_jobs SET status = ? WHERE id = ?", status, job)
+		testutil.FailErr(t, "set job status", err)
+		replay := register("replay")
+		if !status.IsTerminal() {
+			if replay.PendingMatches != 0 {
+				t.Fatalf("nonterminal job %s matched on registration", status)
+			}
+			continue
+		}
+		if !bridge.OnWorkerWatchTerminal(t.Context(), sessionID, job, string(status), "done") {
+			t.Fatalf("terminal delivery for %s did not match", status)
+		}
+		before, err := ws.Inspect(t.Context(), owner, live.Handle)
+		testutil.FailErr(t, "inspect live watch", err)
+		after, err := ws.Inspect(t.Context(), owner, replay.Handle)
+		testutil.FailErr(t, "inspect replayed watch", err)
+		if replay.PendingMatches != 1 || before.LatestMatch == nil || after.LatestMatch == nil ||
+			before.LatestMatch.Outcome != after.LatestMatch.Outcome || before.LatestMatch.OccurrenceID != after.LatestMatch.OccurrenceID {
+			t.Fatalf("%s live and reconstructed matches differ: %+v, %+v", status, before.LatestMatch, after.LatestMatch)
+		}
 	}
 }
 

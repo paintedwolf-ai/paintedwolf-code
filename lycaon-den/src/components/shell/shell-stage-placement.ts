@@ -1,6 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
 import { createEffect, createSignal, untrack } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { companionPref, layoutViewportWidthPx, stagePlacementMode, preferredChatWidthPx, preferredNavWidthPx, saveStagePlacementMode, startupCompanionPref } from "../../shell/workspace-layout.ts";
 import { resolveSplitCompanion, startupPlacementDecision } from "../../shell/stage-placement.ts";
@@ -14,6 +13,7 @@ import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type StagePlacementDependencies = Pick<ShellScope, "shell" | "isPeerWindow" | "activeProjectId" | "readyChat" | "nav" | "stageAvailable">
   & Pick<ShellPaneVisibility, "windowNavUserCollapsed"> & Pick<ShellNavigation, "navigationIntent">

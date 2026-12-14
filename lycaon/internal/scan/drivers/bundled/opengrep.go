@@ -44,9 +44,6 @@ type OpenGrepOptions struct {
 
 func NewOpenGrepScanner(opts OpenGrepOptions) *OpenGrepScanner {
 	id := opts.ID
-	if id == "" {
-		id = "lycaon-sast"
-	}
 	jobs := opts.Jobs
 	if jobs <= 0 {
 		jobs = 2

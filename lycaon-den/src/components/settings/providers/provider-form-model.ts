@@ -1,5 +1,5 @@
 import { LycaonApiError } from "../../../api/http.ts";
-import type { ProviderKindTemplate, ProviderMeta, UpdateProviderRequest } from "../../../api/types.ts";
+import type { ProviderEndpointStyle, ProviderKindTemplate, ProviderMeta, UpdateProviderRequest } from "../../../api/types.ts";
 import { CLIENT_NOTICES } from "../../../notices/client-notices.generated.ts";
 import {
   groupProvidersByKind,
@@ -91,19 +91,30 @@ export function emptyForm(): NewProviderForm {
   };
 }
 
-type ProviderEndpointStyle = "url" | "region" | "derived";
+const ENDPOINT_STYLES = {
+  url: true,
+  region: true,
+  derived: true,
+} as const satisfies Record<ProviderEndpointStyle, true>;
 
-export function endpointStyle(value: string | undefined): ProviderEndpointStyle {
-  switch (value) {
-    case "region":
-    case "derived":
-      return value;
-    default:
-      return "url";
-  }
+/** The host omits the catalog default `url`; a style this version does not know stays unknown. */
+export function endpointStyle(value: string | undefined): ProviderEndpointStyle | "unknown" {
+  if (!value) return "url";
+  return Object.hasOwn(ENDPOINT_STYLES, value) ? value as ProviderEndpointStyle : "unknown";
 }
 
-export function endpointLabel(style: ProviderEndpointStyle): string {
+/** Only URL and region styles take a typed endpoint. */
+export function endpointEditable(style: ProviderEndpointStyle | "unknown"): style is "url" | "region" {
+  return style === "url" || style === "region";
+}
+
+/** The endpoint style a person types a value for; undefined for derived and unknown styles. */
+export function editableEndpointStyle(value: string | undefined): "url" | "region" | undefined {
+  const style = endpointStyle(value);
+  return endpointEditable(style) ? style : undefined;
+}
+
+export function endpointLabel(style: "url" | "region"): string {
   return style === "region"
     ? MODELS_SETTINGS_COPY.providerRegionLabel
     : MODELS_SETTINGS_COPY.providerBaseUrlLabel;

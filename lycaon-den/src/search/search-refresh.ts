@@ -1,25 +1,37 @@
-import type { SearchResponse } from "../api/types.ts";
+import type { SearchIssueReason, SearchResponse } from "../api/types.ts";
+
+const SEARCH_ISSUE_REASON_META = {
+  result_limit: { catalogWarming: false, indexWarming: false, needsRefinement: true, canAdvance: false },
+  executor_error: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+  files_skipped: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+  time_budget: { catalogWarming: false, indexWarming: false, needsRefinement: true, canAdvance: false },
+  catalog_warming: { catalogWarming: true, indexWarming: false, needsRefinement: false, canAdvance: false },
+  catalog_incomplete: { catalogWarming: true, indexWarming: false, needsRefinement: false, canAdvance: false },
+  catalog_bounded: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+  catalog_failed: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+  catalog_refresh_failed: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+  catalog_refreshing: { catalogWarming: true, indexWarming: false, needsRefinement: false, canAdvance: false },
+  index_warming: { catalogWarming: false, indexWarming: true, needsRefinement: true, canAdvance: true },
+  symbol_pending: { catalogWarming: false, indexWarming: false, needsRefinement: true, canAdvance: true },
+  symbol_budget: { catalogWarming: false, indexWarming: false, needsRefinement: false, canAdvance: false },
+} as const satisfies Record<
+  SearchIssueReason,
+  { catalogWarming: boolean; indexWarming: boolean; needsRefinement: boolean; canAdvance: boolean }
+>;
 
 /** The file index is building or refreshing; its source_index events announce each new generation. */
 function catalogWarming(result: Pick<SearchResponse, "issues">): boolean {
-  return result.issues?.some((issue) =>
-    issue.reason === "catalog_warming" ||
-    issue.reason === "catalog_incomplete" ||
-    issue.reason === "catalog_refreshing",
-  ) ?? false;
+  return result.issues?.some((issue) => SEARCH_ISSUE_REASON_META[issue.reason].catalogWarming) ?? false;
 }
 
 /** Indexing can fill missing generations and incomplete tree coverage. */
 export function searchWarming(result: Pick<SearchResponse, "issues">): boolean {
-  return catalogWarming(result) || (result.issues?.some((issue) => issue.reason === "index_warming") ?? false);
+  return catalogWarming(result) || (result.issues?.some((issue) => SEARCH_ISSUE_REASON_META[issue.reason].indexWarming) ?? false);
 }
 
 /** The interactive budget cut the answer short; the complete budget can extend it. */
 export function searchNeedsRefinement(result: Pick<SearchResponse, "issues">): boolean {
-  return result.issues?.some((issue) =>
-    issue.reason === "result_limit" || issue.reason === "time_budget" ||
-    issue.reason === "symbol_pending" || issue.reason === "index_warming",
-  ) ?? false;
+  return result.issues?.some((issue) => SEARCH_ISSUE_REASON_META[issue.reason].needsRefinement) ?? false;
 }
 
 type RefreshOptions = {
@@ -32,7 +44,7 @@ export function createSearchRefresh({ retryCatalog = true }: RefreshOptions = {}
   // Pending symbols retain a frontier and can advance without background indexing.
   const searchCanAdvance = (result: Pick<SearchResponse, "issues">) =>
     (retryCatalog && catalogWarming(result)) || (result.issues?.some((issue) =>
-      issue.reason === "index_warming" || issue.reason === "symbol_pending",
+      SEARCH_ISSUE_REASON_META[issue.reason].canAdvance,
     ) ?? false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;

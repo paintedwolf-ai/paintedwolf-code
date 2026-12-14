@@ -1,5 +1,5 @@
 import type { Message } from "../../../api/types.ts";
-import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
+import { TRANSCRIPT_ITEM_KIND_META, type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
 import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { finalizeTranscriptItems, messagesToTranscriptItems } from "./transcript-items.ts";
 import { sameWireValue } from "./wire-equal.ts";
@@ -41,7 +41,7 @@ function reconcileProse(
   const coordinatorSlotKeysInSpan = (rows: readonly RawTranscriptItem[]): Set<string> => {
     const keys = new Set<string>();
     for (const item of rows) {
-      if (item.kind === "assistant" || item.kind === "draft") {
+      if (TRANSCRIPT_ITEM_KIND_META[item.kind].prose) {
         keys.add(item.key);
       }
       if (item.kind === "tool") {
@@ -54,9 +54,9 @@ function reconcileProse(
 
   // Prose follows the newest build; a full row includes late-arriving grounding and card metadata.
   const reconciled = items.map((item) => {
-    if (item.kind !== "assistant" && item.kind !== "draft") return item;
+    if (!TRANSCRIPT_ITEM_KIND_META[item.kind].prose) return item;
     const fresh = freshProse.get(item.key);
-    if (!fresh || (fresh.kind !== "draft" && fresh.kind !== "assistant")) return item;
+    if (!fresh || !TRANSCRIPT_ITEM_KIND_META[fresh.kind].prose) return item;
     return sameWireValue(item, fresh) ? item : fresh;
   });
 
@@ -112,7 +112,7 @@ export function createTranscriptDisplayProjector() {
       let raw = spans ? reconcileProse(span, fresh) : [...span];
       if (spans) raw = raw.map((item) => {
         const current = fresh.get(item.key);
-        if (current?.kind === item.kind && (item.kind === "tool" || item.kind === "workflow_feedback")) {
+        if (current?.kind === item.kind && TRANSCRIPT_ITEM_KIND_META[item.kind].refreshable) {
           return current;
         }
         return item;

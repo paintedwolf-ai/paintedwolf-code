@@ -3,10 +3,9 @@ import { appMenuSurface } from "../../platform/desktop/app-menu-surface.ts";
 import { requestAppMenuOpen } from "../../platform/desktop/in-window-app-menu.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { createEffect, createSignal, onCleanup } from "solid-js";
-import { type ContextNavItemId, CONTEXT_NAV_CATALOG } from "../../../shared/app-state-types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { hiddenSplitPanePref, resetChatWidthPx, setSplitFocusRegion, stagePlacementMode, toggleWorkspaceOrientation, swapSplitColumns } from "../../shell/workspace-layout.ts";
-import { focusRegion, focusRegionsVersion, isFocusRegionMounted, type FocusRegionId, cycleFocusRegion } from "../../shortcuts/focus-region.ts";
+import { focusRegion, focusRegionsVersion, isFocusRegionMounted, cycleFocusRegion } from "../../shortcuts/focus-region.ts";
 import { sidebarNavigationOrder, adjacentSession, sidebarChatSections } from "../../store/projects-sidebar-model.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { findEverywhereSeed, findNext, findPrev, selectAllFindMatches, toggleFind, toggleFindReplace } from "../../find/find-controller.ts";
@@ -24,6 +23,7 @@ import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellPeerWindows } from "./shell-peer-windows.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellStagePlacement } from "./shell-stage-placement.ts";
+import { type ContextNavItemId, CONTEXT_NAV_CATALOG, type FocusRegionId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Dependencies = Pick<ShellScope,
   "activeProjectId" | "activeChat" | "readyChat" | "appStore" | "nav" | "setNav" | "showProjects" | "stageAvailable"

@@ -20,6 +20,21 @@ type WorkerMessageLine struct {
 	ArtifactRef string
 }
 
+// WorkerMessageRecipient is the side of a worker conversation a message page
+// is delivered to. Its value is also the inject surface the page renders on.
+type WorkerMessageRecipient string
+
+// The two recipients of a message page.
+const (
+	RecipientCoordinator WorkerMessageRecipient = "coordinator"
+	RecipientWorker      WorkerMessageRecipient = "worker"
+)
+
+// Valid reports one of the declared recipients.
+func (r WorkerMessageRecipient) Valid() bool {
+	return r == RecipientCoordinator || r == RecipientWorker
+}
+
 // WorkerMessagesBlock is a rendered message page: host framing and the
 // messages themselves as a separate part, so the bodies keep their sender's
 // authority instead of the host's.
@@ -28,27 +43,23 @@ type WorkerMessagesBlock struct {
 	Messages string
 }
 
-// RenderWorkerMessagesBlock renders a page for the coordinator ("coordinator")
-// or for a worker ("worker").
-func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID, recipient string, lines []WorkerMessageLine, more bool) WorkerMessagesBlock {
-	if renderer == nil || len(lines) == 0 {
+// RenderWorkerMessagesBlock renders a page for the coordinator or for a
+// worker. An undeclared recipient renders nothing.
+func RenderWorkerMessagesBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, recipient WorkerMessageRecipient, lines []WorkerMessageLine, more bool) WorkerMessagesBlock {
+	if renderer == nil || len(lines) == 0 || !recipient.Valid() {
 		return WorkerMessagesBlock{}
 	}
 	needsReply := false
 	for _, line := range lines {
 		needsReply = needsReply || line.NeedsReply
 	}
-	surface := "worker"
-	if recipient == "coordinator" {
-		surface = "coordinator"
-	}
-	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerMessages, anchor.MatchContext{Surface: surface, SessionID: sessionID}, renderer, map[string]any{
-		"recipient": recipient, "message_count": len(lines), "has_needs_reply": needsReply, "more": more,
+	header, err := anchor.RenderInform(ctx, anchor.InjectWorkerMessages, anchor.MatchContext{Surface: string(recipient), SessionID: sessionID}, renderer, map[string]any{
+		"recipient": string(recipient), "message_count": len(lines), "has_needs_reply": needsReply, "more": more,
 	})
 	if err != nil || strings.TrimSpace(header) == "" {
 		return WorkerMessagesBlock{}
 	}
-	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == "coordinator")}
+	return WorkerMessagesBlock{Header: strings.TrimSpace(header), Messages: workerMessageData(lines, recipient == RecipientCoordinator)}
 }
 
 func workerMessageData(lines []WorkerMessageLine, named bool) string {
@@ -79,9 +90,9 @@ func workerMessageData(lines []WorkerMessageLine, named bool) string {
 // WorkerMessagesParts places a page in a request: trusted host framing, then
 // the messages. A worker's words reach its coordinator as untrusted data; a
 // coordinator's instructions reach its worker with the coordinator's
-// authority over that worker.
-func WorkerMessagesParts(block WorkerMessagesBlock, recipient string) []api.MessageContentPart {
-	if block.Header == "" {
+// authority over that worker. An undeclared recipient gets no parts.
+func WorkerMessagesParts(block WorkerMessagesBlock, recipient WorkerMessageRecipient) []api.MessageContentPart {
+	if block.Header == "" || !recipient.Valid() {
 		return nil
 	}
 	parts := []api.MessageContentPart{{
@@ -89,7 +100,7 @@ func WorkerMessagesParts(block WorkerMessagesBlock, recipient string) []api.Mess
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 	}}
 	data := api.MessageContentPart{Content: block.Messages, Origin: api.MessageOriginPeerAgent, Source: "worker_messages"}
-	if recipient == "coordinator" {
+	if recipient == RecipientCoordinator {
 		data.Authority, data.TrustTier = api.ContentAuthorityNone, api.ContentTrustTierUntrusted
 	} else {
 		data.Authority, data.TrustTier = api.ContentAuthorityUser, api.ContentTrustTierTrusted

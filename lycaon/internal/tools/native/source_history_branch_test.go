@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -170,7 +171,7 @@ func TestSourceHistoryBranchScope(t *testing.T) {
 		f.record(branchScopeWorker, 60)
 		err = EditMiss(t.Context(), f.tc, "main.go", filepath.Join(f.dir, "main.go"), "package main\n", "package moved", "package main")
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "EDIT_TARGET_CHANGED_BY_OTHERS" {
+		if !errors.As(err, &reject) || reject.Code != policycode.EditTargetChangedByOthers {
 			t.Fatalf("edit miss = %v, want EDIT_TARGET_CHANGED_BY_OTHERS", err)
 		}
 		rows, _ := reject.Data["changed_by"].([]map[string]any)

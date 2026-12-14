@@ -1,12 +1,13 @@
 import { createEffect, createMemo, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScanEvent } from "../../api/types.ts";
-import { SCANS_LIVE_REFRESH_MS, SCANS_LIVE_REFRESH_MAX_MS } from "../../lib/scan-display.ts";
+import { isActiveScanStatus, SCANS_LIVE_REFRESH_MS, SCANS_LIVE_REFRESH_MAX_MS } from "../../lib/scan-display.ts";
 import { FINDINGS_QUERY_LIMIT } from "../../lib/scan-findings-table.ts";
 import type { CodeScanSubscription } from "../../store/app-state-model.ts";
 import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
+import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 /** A selected run stays observable even when it leaves the history page. */
 export function createScanDetail(options: {
@@ -28,11 +29,11 @@ export function createScanDetail(options: {
     required: false,
   });
   const scan = () => summary.value() ?? null;
-  const active = () => scan()?.status === "pending" || scan()?.status === "running";
+  const active = () => isActiveScanStatus(scan()?.status);
   const resultSource = createMemo(() => {
     const client = options.client(), projectId = options.projectId(), current = scan();
     const since = options.fixedSince();
-    if (!client || !projectId || current?.status !== "complete") return null;
+    if (!client || !projectId || current?.status !== CODE_SCAN_STATUS.COMPLETE) return null;
     const scope = `${projectId}:${current.id}`;
     return { client, projectId, scanId: current.id, since, scope,
       key: JSON.stringify([scope, current.finding_set_id, current.completed_at, since]) };

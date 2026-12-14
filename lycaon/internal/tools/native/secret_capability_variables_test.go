@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -94,7 +95,7 @@ func TestSecretRevokeByVariableAndValidationErrors(t *testing.T) {
 	// Reserved variable name -> SECRET_VARIABLE_INVALID with holder.
 	_, err = execSecretTool(t, reg, native.SecretGenerateTool, map[string]any{"name": "Key", "variable": "PATH"}, tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SECRET_VARIABLE_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SecretVariableInvalid {
 		t.Fatalf("reserved variable err = %v, want SECRET_VARIABLE_INVALID", err)
 	}
 
@@ -114,13 +115,13 @@ func TestSecretRevokeByVariableAndValidationErrors(t *testing.T) {
 
 	// Revoke with neither reference nor variable -> TOOL_ARGS_INVALID.
 	_, err = execSecretTool(t, reg, native.SecretRevokeTool, map[string]any{}, tctx)
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("empty revoke err = %v, want TOOL_ARGS_INVALID", err)
 	}
 
 	// Revoke with unset variable -> SECRET_VARIABLE_UNSET with live variable names.
 	_, err = execSecretTool(t, reg, native.SecretRevokeTool, map[string]any{"variable": "MISSING_VAR"}, tctx)
-	if !errors.As(err, &reject) || reject.Code != "SECRET_VARIABLE_UNSET" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SecretVariableUnset {
 		t.Fatalf("unset revoke err = %v, want SECRET_VARIABLE_UNSET", err)
 	}
 

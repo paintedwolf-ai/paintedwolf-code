@@ -235,7 +235,10 @@ func (m *Admission) initializeWorkflowStart(
 		}
 	}
 	vars = runstate.ApplyMergedParams(vars, params)
-	vars = runstate.ApplyAutoApproveEffects(vars, manifest)
+	vars, err = runstate.ApplyAutoApproveEffects(vars, manifest)
+	if err != nil {
+		return nil, err
+	}
 	vars = runstate.StampDepthParamSkips(vars, manifest)
 	vars = runstate.RecordWorkflowArtifactParams(vars, manifest)
 	if manifest.Controls.ContentReview != nil {

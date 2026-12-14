@@ -3,11 +3,11 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -144,7 +144,7 @@ func (p WorkerCompletionProof) WithSourceRuns(runs []WorkerInvocationReceipt) Wo
 
 func receiptIsCheck(tool string, args map[string]any) bool {
 	isCheck, _ := args["verification"].(bool)
-	return tool == "verify" || isCheck
+	return tool == toolcontract.ToolVerify || isCheck
 }
 
 func receiptCwd(args map[string]any) string {
@@ -200,7 +200,7 @@ func collectMutationTools(msgs []api.Message) []string {
 				continue
 			}
 			for _, name := range pending {
-				if toolcontract.MutatesContent(name) || name == "restore_version" {
+				if toolcontract.ChangesFiles(name) {
 					seen[name] = struct{}{}
 				}
 			}

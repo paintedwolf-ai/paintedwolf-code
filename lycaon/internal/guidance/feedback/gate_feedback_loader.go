@@ -3,6 +3,7 @@ package feedback
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"sort"
 	"strings"
 
@@ -324,10 +325,10 @@ func (c *GateFeedbackCatalog) RenderGateFeedback(ctx context.Context, leafID str
 func selectGateFeedbackSatisfy(def GateFeedbackDef, ctx map[string]any) []string {
 	mode, _ := ctx["advance_when_gate_met"].(string)
 	mode = strings.TrimSpace(mode)
-	if mode == "coordinator" && len(def.SatisfyCoordinator) > 0 {
+	if mode == string(api.AdvanceWhenGateMetCoordinator) && len(def.SatisfyCoordinator) > 0 {
 		return append([]string(nil), def.SatisfyCoordinator...)
 	}
-	if mode == "auto" && len(def.SatisfyAuto) > 0 {
+	if mode == string(api.AdvanceWhenGateMetAuto) && len(def.SatisfyAuto) > 0 {
 		return append([]string(nil), def.SatisfyAuto...)
 	}
 	return append([]string(nil), def.Satisfy...)

@@ -8,6 +8,10 @@ import {
   onCleanup,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
+import {
+  isApiErrorCodeSourcePresentationHistoryStale,
+  isApiErrorCodeSourcePresentationStale,
+} from "../../api/vocab-groups.generated.ts";
 import type {
   SourceStorage,
   SourceWalkEffect,
@@ -347,7 +351,7 @@ export function ReviewLens(props: Props) {
     } catch (err) {
       if (request !== reviewedRequest) return;
       reportSurfaceFailure(REVIEWED_UNAVAILABLE, err instanceof LycaonApiError &&
-        (err.code === "source_presentation_effect_changed" || err.code === "source_history_not_found")
+        isApiErrorCodeSourcePresentationHistoryStale(err.code)
         ? "This review has changed."
         : `Couldn’t load reviewed changes for ${row.basename}.`, props.projectId);
       requestScopeResolve(props.projectId);
@@ -371,7 +375,7 @@ export function ReviewLens(props: Props) {
       // A newer look replaced this one; the refreshed list shows where it stands.
       const superseded =
         err instanceof LycaonApiError &&
-        (err.code === "source_presentation_effect_changed" || err.code === "source_presentation_not_found");
+        isApiErrorCodeSourcePresentationStale(err.code);
       if (!superseded) reportSurfaceFailure(UNSEEN_FAILED, `Couldn’t mark ${row.basename} unseen.`, props.projectId);
     }
     requestScopeResolve(props.projectId);

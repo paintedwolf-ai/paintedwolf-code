@@ -47,7 +47,7 @@ func testDirectoryTransitionWork(t *testing.T, sizes []int) {
 				if head.Path != "moved/nested/0" || head.VersionID != original.VersionID {
 					t.Fatalf("descendant identity rewritten: %+v", head)
 				}
-				if (head.State == "absent") != (in.Op == api.SourceChangeOpDelete) {
+				if (head.State == api.SourceVersionStateAbsent) != (in.Op == api.SourceChangeOpDelete) {
 					t.Fatalf("descendant state = %s after %s", head.State, in.Op)
 				}
 			}
@@ -79,7 +79,7 @@ func TestDirectoryRecreationDoesNotResurrectOldChildren(t *testing.T) {
 	}
 	head, err := store.History.ResolveHeadByFile(ctx, "p1", sourcebranch.Trunk, original.FileID)
 	testutil.FailErr(t, "resolve tombstoned child", err)
-	if head.State != "absent" {
+	if head.State != api.SourceVersionStateAbsent {
 		t.Fatalf("recreated directory resurrected %+v", head)
 	}
 	if _, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "tree/old"); !errors.Is(err, ErrHistoryNotFound) {
@@ -108,7 +108,7 @@ func TestDirectoryTransitionsPreserveCurrentComparisonAndDeletedContent(t *testi
 	}
 	comparison, err = store.Comparisons.CompareScope(ctx, "p1", sourcebranch.Trunk, Baseline{}, original.FileID, ScopeComparisonOptions{})
 	testutil.FailErr(t, "compare child removed with parent", err)
-	if comparison.After.Availability != ContentAbsent || comparison.After.Content != "" {
+	if comparison.After.Availability != api.SourceContentAvailabilityAbsent || comparison.After.Content != "" {
 		t.Fatalf("comparison resurrected child: %+v", comparison)
 	}
 }
@@ -157,7 +157,7 @@ func TestPublicationRetiresStaleDestination(t *testing.T) {
 			for _, id := range []string{oldRoot.FileID, oldChild.FileID} {
 				head, err := store.History.ResolveHeadByFile(ctx, "p1", sourcebranch.Trunk, id)
 				testutil.FailErr(t, "resolve stale identity", err)
-				if head.State != "absent" {
+				if head.State != api.SourceVersionStateAbsent {
 					t.Fatalf("stale occupant remains visible: %+v", head)
 				}
 			}
@@ -184,7 +184,7 @@ func TestObservationOfReplacementFileRetiresDirectory(t *testing.T) {
 	for _, id := range []string{old.FileID, child.FileID} {
 		head, err := store.History.ResolveHeadByFile(ctx, "p1", sourcebranch.Trunk, id)
 		testutil.FailErr(t, "resolve retired identity", err)
-		if head.State != "absent" {
+		if head.State != api.SourceVersionStateAbsent {
 			t.Fatalf("replacement left stale directory visible: %+v", head)
 		}
 	}

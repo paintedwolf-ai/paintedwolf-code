@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -53,7 +54,7 @@ func releaseForeignTokens(
 	}
 	if resolution.Decision.Blocks() {
 		tc.Effects.Secrets.Withhold(ctx)
-		reject := &toolrejection.ToolReject{Code: toolrejection.OutboundSecretDeniedCode, Data: map[string]any{
+		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": secretmatch.ManagedRuleID, "host": destinationLabel,
 			"shape": secretmatch.GenericShape(foreign[0].token.Value), "tokens": names, "issuers": issuers,
 		}}

@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const procSubstPrefix = "/dev/fd/"
@@ -284,7 +286,7 @@ func (entry *procSubstEntry) isExpectedConsumerClosure() bool {
 			return true
 		}
 	}
-	if last := entry.frame.state.last; last != nil && last.Command == "external" {
+	if last := entry.frame.state.last; last != nil && toolcontract.IsExternalLaunchForm(last.Command) {
 		var executor ExecutorClosure
 		if errors.As(last.Diagnostic, &executor) && executor.ExpectedConsumerClosure() {
 			return true
@@ -377,7 +379,7 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f, item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
-				if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+				if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
 					expErr.OpaqueOperation = "subscript"
 				}
 				return nil, err

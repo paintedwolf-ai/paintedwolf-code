@@ -1,0 +1,393 @@
+{
+  "wait": {
+    "additionalProperties": false,
+    "properties": {
+      "capability_request": {
+        "additionalProperties": false,
+        "description": "Exact ports for loopback probes only.",
+        "properties": {
+          "loopback_connect": {
+            "additionalProperties": false,
+            "description": "Loopback probe access.",
+            "properties": {
+              "ports": {
+                "description": "Loopback TCP ports the readiness probe may connect to.",
+                "items": {
+                  "maximum": 65535,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "loopback_connect"
+        ],
+        "type": "object"
+      },
+      "conditions": {
+        "description": "First match wakes. A waited worker’s round notice or reply request also wakes (notice or message) while it runs.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "handles": {
+              "description": "process_done command handles, watch_match watch handles, or next_worker_done worker names. Omit for any where allowed.",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "host": {
+              "default": "localhost",
+              "description": "port_ready only; loopback hostname or IP.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "Event or readiness probe.",
+              "enum": [
+                "next_worker_done",
+                "all_workers_idle",
+                "overlay_promote_pending",
+                "scan_done",
+                "process_done",
+                "watch_match",
+                "http_ready",
+                "port_ready"
+              ],
+              "type": "string"
+            },
+            "method": {
+              "default": "GET",
+              "description": "http_ready only; probe method.",
+              "enum": [
+                "GET",
+                "HEAD"
+              ],
+              "type": "string"
+            },
+            "port": {
+              "description": "port_ready or optional explicit port for http_ready.",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "status_max": {
+              "default": 399,
+              "description": "http_ready only; highest satisfying status.",
+              "maximum": 599,
+              "minimum": 100,
+              "type": "integer"
+            },
+            "status_min": {
+              "default": 200,
+              "description": "http_ready only; lowest satisfying status.",
+              "maximum": 599,
+              "minimum": 100,
+              "type": "integer"
+            },
+            "url": {
+              "description": "http_ready only; required absolute HTTP(S) health URL.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "maxItems": 8,
+        "type": "array",
+        "uniqueItems": true
+      },
+      "reason": {
+        "description": "User-facing dependency; omit host internals.",
+        "maxLength": 240,
+        "type": "string"
+      },
+      "resume": {
+        "description": "Reuse prior conditions and deadline mode; explicit fields override.",
+        "type": "boolean"
+      },
+      "timeout_ms": {
+        "default": 60000,
+        "description": "Ends this call and leaves watches live. Defaults to 60000, or 1800000 with until_complete.",
+        "maximum": 1800000,
+        "minimum": 1000,
+        "type": "integer"
+      },
+      "until_complete": {
+        "description": "Wait for exact process_done or watch_match handles to settle. Sandbox refusal wakes with refused while the job runs. User input and cancellation can interrupt.",
+        "type": "boolean"
+      }
+    },
+    "type": "object"
+  },
+  "watch": {
+    "additionalProperties": false,
+    "properties": {
+      "capability_request": {
+        "additionalProperties": false,
+        "description": "Loopback port grant.",
+        "properties": {
+          "loopback_connect": {
+            "additionalProperties": false,
+            "description": "Loopback port list.",
+            "properties": {
+              "ports": {
+                "description": "Loopback TCP ports.",
+                "items": {
+                  "maximum": 65535,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "maxItems": 8,
+                "minItems": 1,
+                "type": "array",
+                "uniqueItems": true
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "loopback_connect"
+        ],
+        "type": "object"
+      },
+      "conditions": {
+        "description": "1-8 alternatives (refuses watch_match).",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "description": "Local YYYY-MM-DDTHH:MM.",
+              "type": "string"
+            },
+            "calendar": {
+              "additionalProperties": false,
+              "description": "Calendar schedule.",
+              "properties": {
+                "days": {
+                  "description": "Schedule days.",
+                  "items": {
+                    "enum": [
+                      "every_day",
+                      "weekdays",
+                      "monday",
+                      "tuesday",
+                      "wednesday",
+                      "thursday",
+                      "friday",
+                      "saturday",
+                      "sunday"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 7,
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "times": {
+                  "description": "Local HH:MM.",
+                  "items": {
+                    "maxLength": 5,
+                    "minLength": 5,
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "days",
+                "times"
+              ],
+              "type": "object"
+            },
+            "cursor": {
+              "description": "Start cursor.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "delay_ms": {
+              "description": "Delay ms.",
+              "minimum": 1000,
+              "type": "integer"
+            },
+            "glob": {
+              "description": "Optional glob.",
+              "maxLength": 256,
+              "type": "string"
+            },
+            "handle": {
+              "description": "Output command handle.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "handles": {
+              "description": "Command or worker handles.",
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 8,
+              "minItems": 1,
+              "type": "array",
+              "uniqueItems": true
+            },
+            "host": {
+              "default": "localhost",
+              "description": "Loopback host.",
+              "type": "string"
+            },
+            "include_own": {
+              "default": false,
+              "description": "Include own edits.",
+              "type": "boolean"
+            },
+            "kind": {
+              "description": "Condition kind.",
+              "enum": [
+                "next_worker_done",
+                "all_workers_idle",
+                "overlay_promote_pending",
+                "scan_done",
+                "process_done",
+                "http_ready",
+                "port_ready",
+                "worker_decision_needed",
+                "worker_failed",
+                "process_output",
+                "file_change",
+                "git_ref",
+                "timer"
+              ],
+              "type": "string"
+            },
+            "method": {
+              "default": "GET",
+              "description": "Probe method.",
+              "enum": [
+                "GET",
+                "HEAD"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "description": "Root-relative path.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "port": {
+              "description": "TCP port.",
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "ref": {
+              "description": "Full refs/ name.",
+              "minLength": 5,
+              "type": "string"
+            },
+            "root": {
+              "description": "Folder label.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "status_max": {
+              "default": 399,
+              "description": "Max status.",
+              "maximum": 599,
+              "minimum": 100,
+              "type": "integer"
+            },
+            "status_min": {
+              "default": 200,
+              "description": "Min status.",
+              "maximum": 599,
+              "minimum": 100,
+              "type": "integer"
+            },
+            "time_zone": {
+              "description": "IANA zone.",
+              "type": "string"
+            },
+            "url": {
+              "description": "HTTP(S) URL.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "maxItems": 8,
+        "minItems": 1,
+        "type": "array",
+        "uniqueItems": true
+      },
+      "delivery": {
+        "default": "collect",
+        "description": "collect (next turn) or wake (idle turn).",
+        "enum": [
+          "collect",
+          "wake"
+        ],
+        "type": "string"
+      },
+      "expires_at": {
+        "description": "RFC 3339 expiry (1m-30d).",
+        "type": "string"
+      },
+      "repeat": {
+        "default": false,
+        "description": "Keep live after match.",
+        "type": "boolean"
+      },
+      "standing": {
+        "additionalProperties": false,
+        "description": "Person-owned standing draft (timer/git_ref/file_change; collect). Unprompted: after requested work, \u003c=1/turn, one sentence; never re-propose WATCH_DRAFT_DISMISSED.",
+        "properties": {
+          "name": {
+            "description": "Watch name.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "description": "Run prompt.",
+            "maxLength": 8000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "replaces": {
+            "description": "Existing standing watch UUID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "prompt"
+        ],
+        "type": "object"
+      }
+    },
+    "required": [
+      "conditions"
+    ],
+    "type": "object"
+  }
+}
