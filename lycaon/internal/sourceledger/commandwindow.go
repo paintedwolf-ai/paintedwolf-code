@@ -37,8 +37,8 @@ const (
 
 // CommandWindowInput opens one host-run command's observation window.
 type CommandWindowInput struct {
-	ProjectID      string
-	Roots          []RootSpec
+	ProjectID string
+	Roots     []RootSpec
 	// OutsideOnly opens a window that observes only Outside roots without
 	// anchoring or claiming attached project roots (used for isolated workers
 	// whose overlay writes settle through promotion).

@@ -117,7 +117,7 @@ func TestOutsideRecordingPolicyDecisionsAndProtections(t *testing.T) {
 		t.Errorf("Decide(control plane) = %+v, want excluded", d)
 	}
 
-	// Broad data roots, protected paths, package stores, caches, state, and symlink escapes must be rejected even when explicit=true.
+	// Broad data roots, protected stores, caches, and symlink escapes stay excluded.
 	for _, denied := range []string{
 		shareDir,
 		xdgData,
