@@ -1927,6 +1927,10 @@
       "inputs": [
         "lycaon/internal/hostmarker/*",
         "lycaon/internal/session/workercompletion/leg_status.go",
+        "lycaon/internal/settingsoverlay/basenames.go",
+        "lycaon/config/runtime/scanners/overlay-dir.generated.yaml",
+        "lycaon/pkg/api/completion_leg_status_ids.generated.go",
+        "docs/openapi/vocab/CompletionLegStatus.yaml",
         "lycaon-den/src/chat/host-markers.generated.ts"
       ]
     },
