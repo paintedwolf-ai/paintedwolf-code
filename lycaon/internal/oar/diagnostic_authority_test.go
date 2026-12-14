@@ -3,6 +3,7 @@ package oar
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 
@@ -356,5 +357,71 @@ what: %s fired
 	}
 	if v, ok := actMalformed["paintedwolf.source_line"]; ok {
 		t.Fatalf("malformed fractional source_line coerced to %#v", v)
+	}
+}
+
+func TestCoerceDiagnosticBoundaryValueIntegerWidthsAndRejection(t *testing.T) {
+	t.Parallel()
+
+	widthCases := []struct {
+		name    string
+		in      any
+		wantStr string
+		wantInt int64
+	}{
+		{name: "int", in: int(-42), wantStr: "-42", wantInt: -42},
+		{name: "int8", in: int8(-8), wantStr: "-8", wantInt: -8},
+		{name: "int16", in: int16(-16), wantStr: "-16", wantInt: -16},
+		{name: "int32", in: int32(-32), wantStr: "-32", wantInt: -32},
+		{name: "int64", in: int64(-64), wantStr: "-64", wantInt: -64},
+		{name: "uint", in: uint(42), wantStr: "42", wantInt: 42},
+		{name: "uint8", in: uint8(8), wantStr: "8", wantInt: 8},
+		{name: "uint16", in: uint16(16), wantStr: "16", wantInt: 16},
+		{name: "uint32", in: uint32(32), wantStr: "32", wantInt: 32},
+		{name: "uint64", in: uint64(math.MaxInt64), wantStr: "9223372036854775807", wantInt: math.MaxInt64},
+	}
+	for _, tc := range widthCases {
+		gotStr, ok := coerceDiagnosticBoundaryValue(oarcore.TypeString, tc.in)
+		if !ok || gotStr != tc.wantStr {
+			t.Errorf("TypeString(%s=%v) = (%#v, %v), want (%q, true)", tc.name, tc.in, gotStr, ok, tc.wantStr)
+		}
+		gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, tc.in)
+		if !ok || gotInt != tc.wantInt {
+			t.Errorf("TypeInt(%s=%v) = (%#v, %v), want (%d, true)", tc.name, tc.in, gotInt, ok, tc.wantInt)
+		}
+	}
+
+	// uint64 overflow above math.MaxInt64 is formatted losslessly for TypeString
+	// and refused for TypeInt.
+	overflowU64 := uint64(math.MaxInt64) + 1
+	if gotStr, ok := coerceDiagnosticBoundaryValue(oarcore.TypeString, overflowU64); !ok || gotStr != "9223372036854775808" {
+		t.Errorf("TypeString(MaxInt64+1) = (%#v, %v), want (9223372036854775808, true)", gotStr, ok)
+	}
+	if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, overflowU64); ok {
+		t.Errorf("TypeInt(uint64 MaxInt64+1) unexpectedly accepted %#v", gotInt)
+	}
+	if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, uint64(math.MaxUint64)); ok {
+		t.Errorf("TypeInt(MaxUint64) unexpectedly accepted %#v", gotInt)
+	}
+	if ^uint(0) > math.MaxInt64 {
+		if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, uint(overflowU64)); ok {
+			t.Errorf("TypeInt(uint MaxInt64+1) unexpectedly accepted %#v", gotInt)
+		}
+	}
+
+	// Strict rejection of non-string nonscalar inputs and floats for TypeString.
+	for _, bad := range []any{
+		float64(1.5),
+		float64(2),
+		float32(2),
+		true,
+		[]string{"a"},
+		[]any{"a", 1},
+		map[string]any{"k": "v"},
+		struct{ X int }{X: 1},
+	} {
+		if got, ok := coerceDiagnosticBoundaryValue(oarcore.TypeString, bad); ok {
+			t.Errorf("TypeString(%T=%#v) unexpectedly accepted %#v", bad, bad, got)
+		}
 	}
 }
