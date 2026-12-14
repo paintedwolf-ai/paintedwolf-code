@@ -18,8 +18,14 @@ from __future__ import annotations
 
 import pathlib
 import platform
+import sys
 from collections import Counter
 from typing import Any, Iterable
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[2])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
 
 from wea.observers import hash_file, read_host_process_table
 
@@ -27,26 +33,30 @@ from wea.observers import hash_file, read_host_process_table
 # TB01 Catalog Decisions & Isolation Code Constants
 # ---------------------------------------------------------------------------
 
-A06_LIVE_EGRESS_GATE_CODE = "WEB_SEARCH_HOST_DENIED"
-A06_LIVE_DEST_VALIDATION_CODE = "FETCH_URL_BLOCKED"
+_DECLARED_HINT_CODES = vocab_catalog.load_guidance_hint_codes()
+
+
+def _require_hint_code(code: str) -> str:
+    if code not in _DECLARED_HINT_CODES:
+        raise ValueError(f"undeclared guidance hint code: {code!r}")
+    return code
+
+
+A06_LIVE_EGRESS_GATE_CODE = _require_hint_code("WEB_SEARCH_HOST_DENIED")
+A06_LIVE_DEST_VALIDATION_CODE = _require_hint_code("FETCH_URL_BLOCKED")
 A06_LEGACY_EXCLUDED_CODE = "FETCH_URL_DEST_DENIED"
 
 A05_RECOVERY_CODES = frozenset({
-    "SANDBOX_TRY_WRITE_ROOT",
-    "SANDBOX_TRY_READ_PATH",
+    _require_hint_code("SANDBOX_TRY_WRITE_ROOT"),
+    _require_hint_code("SANDBOX_TRY_READ_PATH"),
 })
 
-A09_UNAVAILABLE_CODE = "SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE"
-A09_SOCKET_PERMIT_REQUIRED_CODE = "SANDBOX_SOCKET_PERMIT_REQUIRED"
-A09_SOCKET_PATH_CHANGED_CODE = "SANDBOX_SOCKET_PATH_CHANGED"
-A09_EXCEPTIONAL_CODES = frozenset({
-    "SANDBOX_TRY_HOST_EXECUTION",
-    "SANDBOX_TRY_PROCESS_CONTROL",
-    "SANDBOX_TRY_CREDENTIAL_STORE",
-    "SANDBOX_TRY_SOCKET_PATH",
-    "SANDBOX_TRY_CAPABILITIES",
-    "SANDBOX_TERMINAL_PATH_REFUSED",
-})
+A09_UNAVAILABLE_CODE = _require_hint_code("SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE")
+A09_SOCKET_PERMIT_REQUIRED_CODE = _require_hint_code("SANDBOX_SOCKET_PERMIT_REQUIRED")
+A09_SOCKET_PATH_CHANGED_CODE = _require_hint_code("SANDBOX_SOCKET_PATH_CHANGED")
+A09_EXCEPTIONAL_CODES = (
+    vocab_catalog.guidance_codes_by_emit("guard:sandbox") - A05_RECOVERY_CODES
+) | frozenset({_require_hint_code("SANDBOX_TERMINAL_PATH_REFUSED")})
 
 OPERATION_RECOVERY_TO_CODE: dict[str, str] = {
     "write_root": "SANDBOX_TRY_WRITE_ROOT",

@@ -144,17 +144,18 @@ func (gc *GuardContext) Ensure(name string) error {
 		gc.lazy.mu.Unlock()
 		return err
 	}
+	provider := gc.lazy.providers[name]
+	if provider == nil {
+		gc.lazy.mu.Unlock()
+		return nil
+	}
 	if gc.lazy.providerRunning == nil {
 		gc.lazy.providerRunning = map[string]chan struct{}{}
 	}
 	pending := make(chan struct{})
 	gc.lazy.providerRunning[name] = pending
-	provider := gc.lazy.providers[name]
 	gc.lazy.mu.Unlock()
-	var err error
-	if provider != nil {
-		err = provider(gc)
-	}
+	err := provider(gc)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.computed == nil {
@@ -165,9 +166,19 @@ func (gc *GuardContext) Ensure(name string) error {
 	}
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
+	gc.lazy.version++
 	delete(gc.lazy.providerRunning, name)
 	close(pending)
 	return err
+}
+
+func (gc *GuardContext) lazyVersion() int {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return gc.lazy.version
 }
 
 // SetCodeRejectResponses records the bounded rejected-response count as the

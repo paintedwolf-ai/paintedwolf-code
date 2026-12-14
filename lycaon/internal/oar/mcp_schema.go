@@ -50,10 +50,20 @@ func (p *GuardPipeline) maybeApplyMCPSchema(
 	if !rulesNeedMCPSchema(rules) {
 		return nil
 	}
+	gc.lazy.mu.Lock()
 	if gc.lazy.mcpSchemaComputed {
-		return gc.lazy.mcpSchemaError
+		cachedErr := gc.lazy.mcpSchemaError
+		gc.lazy.mu.Unlock()
+		return cachedErr
 	}
-	defer func() { gc.lazy.mcpSchemaComputed = true; gc.lazy.mcpSchemaError = err }()
+	gc.lazy.mu.Unlock()
+	defer func() {
+		gc.lazy.mu.Lock()
+		gc.lazy.mcpSchemaComputed = true
+		gc.lazy.mcpSchemaError = err
+		gc.lazy.version++
+		gc.lazy.mu.Unlock()
+	}()
 	apply := p.mcpSchemaApply
 	if apply == nil {
 		list := p.mcpBindingsForSession(ctx, gc.Session.SessionID)

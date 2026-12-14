@@ -79,7 +79,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	for _, path := range result.Paths {
 		tc.RecordSourcePath(path, api.NavigationEntryKindFile)
 	}
-	if err == nil && result.Status != "failed" && result.Status != "conflicts" {
+	if err == nil && result.Status.Succeeded() {
 		if finErr := finish(); finErr != nil {
 			return result, finErr
 		}

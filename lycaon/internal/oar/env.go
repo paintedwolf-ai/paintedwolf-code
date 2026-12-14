@@ -17,15 +17,28 @@ type evalHolder struct {
 	counters    *CounterStore
 	rules       *RuleSet
 	currentRule *Rule
+	decl        *EngineDeclaration
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
+	// cachedAct reuses the occurrence's projected activation map across
+	// non-detector rules while lazy provider state is unchanged.
+	cachedAct      map[string]any
+	cachedGC       *GuardContext
+	cachedAnchor   string
+	cachedLazyVer  int
+	cachedObsFuncs map[string]func(any) (any, error)
 }
 
 func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *evalHolder {
+	return newEvalHolderWithDecl(gc, rules, counters, nil)
+}
+
+func newEvalHolderWithDecl(gc *GuardContext, rules *RuleSet, counters *CounterStore, decl *EngineDeclaration) *evalHolder {
 	h := &evalHolder{}
 	h.gc = gc
 	h.rules = rules
 	h.counters = counters
+	h.decl = decl
 	if gc != nil && counters != nil {
 		h.beginOccurrence(counters, gc.Session.SessionID)
 	}
@@ -34,6 +47,41 @@ func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *ev
 
 func (h *evalHolder) set(gc *GuardContext) { h.gc = gc }
 func (h *evalHolder) get() *GuardContext   { return h.gc }
+
+func (h *evalHolder) obsFuncs() map[string]func(any) (any, error) {
+	if h == nil {
+		return specObservationFuncs(nil)
+	}
+	if h.cachedObsFuncs == nil {
+		h.cachedObsFuncs = specObservationFuncs(h)
+	}
+	return h.cachedObsFuncs
+}
+
+func (h *evalHolder) activationFor(gc *GuardContext, isDetector bool) map[string]any {
+	if isDetector || h == nil {
+		return activation(gc)
+	}
+	anchor := ""
+	lazyVer := 0
+	if gc != nil {
+		anchor = gc.Anchor
+		lazyVer = gc.lazyVersion()
+	}
+	if h.cachedAct != nil && h.cachedGC == gc && h.cachedAnchor == anchor && h.cachedLazyVer == lazyVer {
+		if gc != nil {
+			h.cachedAct["fire_count"] = gc.Counters.FireCount
+			h.cachedAct["breaker_count"] = gc.Counters.BreakerCount
+		}
+		return h.cachedAct
+	}
+	act := activation(gc)
+	h.cachedAct = act
+	h.cachedGC = gc
+	h.cachedAnchor = anchor
+	h.cachedLazyVer = lazyVer
+	return act
+}
 
 func (h *evalHolder) setCurrentRule(r *Rule) {
 	if h != nil {
@@ -124,19 +172,43 @@ func zeroForFactType(t oarcore.FactType) any {
 
 // EvaluateCondition evaluates a standalone condition.
 func EvaluateCondition(when string, gc *GuardContext) (bool, error) {
-	return evalCondition(newEvalHolder(gc, nil, nil), when, gc)
+	ok, _, err := evalCondition(newEvalHolder(gc, nil, nil), when, gc, nil, false)
+	return ok, err
 }
 
-func evalCondition(holder *evalHolder, when string, gc *GuardContext) (bool, error) {
-	if strings.TrimSpace(when) == "" {
-		return true, nil
+// conditionInputs stays on the evaluation stack so branch observation uses the
+// exact compiled condition and activation that decided the branch.
+type conditionInputs struct {
+	rule       *oarcore.Rule
+	activation map[string]any
+	functions  map[string]func(any) (any, error)
+}
+
+func evalCondition(holder *evalHolder, when string, gc *GuardContext, compiled *oarcore.Rule, isDetector bool) (bool, conditionInputs, error) {
+	var inputs conditionInputs
+	if compiled == nil && strings.TrimSpace(when) == "" {
+		return true, inputs, nil
 	}
 	holder.set(gc)
-	env, err := capabilityEnvironment(InstalledEngineDeclaration())
-	if err != nil {
-		return false, err
+	if compiled == nil {
+		decl := InstalledEngineDeclaration()
+		if holder != nil && holder.decl != nil {
+			decl = holder.decl
+		}
+		env, err := capabilityEnvironment(decl)
+		if err != nil {
+			return false, inputs, err
+		}
+		compiled, err = oarcore.CompileCondition(when, env)
+		if err != nil {
+			return false, inputs, err
+		}
 	}
-	return oarcore.EvaluateCondition(when, env, activation(gc), specObservationFuncs(holder))
+	inputs.rule = compiled
+	inputs.activation = holder.activationFor(gc, isDetector)
+	inputs.functions = holder.obsFuncs()
+	ok, err := compiled.EvaluateCondition(inputs.activation, inputs.functions)
+	return ok, inputs, err
 }
 
 func capabilityEnvironment(cap *EngineDeclaration) (*oarcore.Environment, error) {
@@ -147,21 +219,12 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 	if r == nil {
 		return true, nil
 	}
-	holder.set(gc)
-	var (
-		ok  bool
-		err error
-	)
-	if r.document != nil {
-		ok, err = r.document.EvaluateCondition(activation(gc), specObservationFuncs(holder))
-	} else {
-		ok, err = evalCondition(holder, r.When, gc)
-	}
+	ok, inputs, err := evalCondition(holder, r.When, gc, r.document, r.Kind == KindDetector)
 	switch {
 	case err == nil && strings.TrimSpace(r.When) != "":
 		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
 		recordRuleBranch(recorder, r.Qualified(), "when", -1, gc, ok)
-		observeRuleCondition(recorder, r.Qualified(), "when", r.When, r.document, holder, gc, ok)
+		observeRuleCondition(recorder, r.Qualified(), "when", r.When, inputs, gc, ok)
 	case err != nil:
 		recorder := selectRuleRecorder(ctx, ActiveRuleBranchRecorder.Load())
 		observeRuleError(recorder, r.Qualified(), "when", r.When, strings.TrimSpace(r.OnError) != "", gc, err)

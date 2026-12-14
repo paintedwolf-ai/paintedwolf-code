@@ -15,9 +15,9 @@ func selectorMatches(sel Selector, values map[string]any) bool {
 
 // selectorFacts belongs to one selection pass; providers may change its source.
 type selectorFacts struct {
-	context  *GuardContext
-	values   map[string]any
-	computed int
+	context *GuardContext
+	values  map[string]any
+	lazyVer int
 }
 
 func (s *selectorFacts) match(r *Rule) (bool, error) {
@@ -27,16 +27,11 @@ func (s *selectorFacts) match(r *Rule) (bool, error) {
 	if len(r.Selector) == 0 {
 		return true, nil
 	}
-	computed := 0
-	if s.context != nil {
-		s.context.lazy.mu.Lock()
-		computed = len(s.context.lazy.computed)
-		s.context.lazy.mu.Unlock()
-	}
+	lazyVer := s.context.lazyVersion()
 	// A completed provider can publish several facts, including after an error.
-	if s.values == nil || s.computed != computed {
+	if s.values == nil || s.lazyVer != lazyVer {
 		s.values = activation(s.context)
-		s.computed = computed
+		s.lazyVer = lazyVer
 	}
 	if r.document != nil {
 		return r.document.MatchSelector(s.values)

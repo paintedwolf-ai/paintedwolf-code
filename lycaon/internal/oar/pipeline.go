@@ -137,7 +137,7 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)
 	gc.DeriveToolClassFacts()
-	holder := newEvalHolder(gc, rules, p.counters)
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, p.declaration())
 	publishOccurrenceAnchor(gc, "", p.declaration())
 	p.counters.applyRunCounts(gc, string(stage))
 
@@ -153,7 +153,10 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder, gc *GuardContext, matched []*Rule, selectionErrors map[*Rule]error, stage Stage, res *PipelineResult) error {
 	var blocks, nudges, warns []Decision
 	for _, r := range matched {
-		detectorState := captureDetectorFacts(gc)
+		var detectorState detectorFactState
+		if r.Kind == KindDetector {
+			detectorState = captureDetectorFacts(gc)
+		}
 		restoreRuleDetector := func() {
 			if r.Kind == KindDetector {
 				restoreDetectorFacts(gc, detectorState)
@@ -313,7 +316,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		return notFiredOutcome(r), nil
 	}
 	if r.document != nil {
-		if _, err := r.document.RenderCopy(activation(gc)); err != nil {
+		if _, err := r.document.RenderCopy(holder.activationFor(gc, r.Kind == KindDetector)); err != nil {
 			return TraceErrored, err
 		}
 	}
