@@ -61,11 +61,6 @@ func InvocationScopeFor(kind api.ContributionActionKind) api.ContributionInvocat
 	return actionKindSpecs[kind].Invocation
 }
 
-// Command scopes match keybinding dispatch strata.
-var commandScopes = map[string]bool{
-	"global": true, "files": true, "composer": true, "overlay": true,
-}
-
 // MenuSlot is the closed menu and context-menu placement vocabulary.
 type MenuSlot string
 

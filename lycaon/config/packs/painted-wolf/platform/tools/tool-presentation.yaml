@@ -63,6 +63,18 @@
 # schemas/agent-public-retirements.json that have no successor tool. Retired
 # tools with a successor tool resolve automatically to their first successor.
 
+# First matching condition wins, independently of subscription order. Watch
+# matches identify live activity but do not title stored tool cards.
+wait_conditions:
+  - {kind: process_done, label: Waiting for a command to finish}
+  - {kind: watch_match, label: Waiting for a watch, activity_only: true}
+  - {kind: http_ready, label: Waiting for a service}
+  - {kind: port_ready, label: Waiting for a port}
+  - {kind: overlay_promote_pending, label: Waiting to combine results}
+  - {kind: scan_done, label: Waiting for search to finish}
+  - {kind: all_workers_idle, label: Waiting for workers}
+  - {kind: next_worker_done, label: Waiting for workers}
+
 # Ordered arg keys tried when a tool has no entry-specific title_keys match.
 fallback_title_keys:
   - path

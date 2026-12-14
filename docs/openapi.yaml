@@ -5610,6 +5610,7 @@ paths:
       tags:
         - projects
       operationId: getProjectSourceRaw
+      x-image-response: true
       summary: Read a jailed image payload for the in-app image viewer
       description: |
         Streams image bytes under the same path jail as GET /source. Content
@@ -5672,6 +5673,10 @@ paths:
                 type: string
                 format: binary
             image/x-icon:
+              schema:
+                type: string
+                format: binary
+            image/vnd.microsoft.icon:
               schema:
                 type: string
                 format: binary
@@ -19862,11 +19867,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - purpose
-            - structure
-            - key_behavior
+          $ref: '#/components/schemas/FileBriefingSectionKind'
         text:
           type: string
           maxLength: 8192
@@ -41939,6 +41940,13 @@ components:
           type: string
         changed:
           type: boolean
+    FileBriefingSectionKind:
+      type: string
+      description: File briefing sections in presentation order.
+      enum:
+        - purpose
+        - structure
+        - key_behavior
     BriefingTextForm:
       type: string
       description: How a briefing input's stored text reads. The host declares it for every input it records.

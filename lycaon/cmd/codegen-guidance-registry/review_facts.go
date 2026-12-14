@@ -166,6 +166,9 @@ func syncGeneratedFile(target string, want []byte, check bool) error {
 		}
 		return nil
 	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		return err
+	}
 	if err := os.WriteFile(target, want, 0o600); err != nil {
 		return err
 	}

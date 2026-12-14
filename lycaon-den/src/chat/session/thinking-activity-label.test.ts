@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { parse } from "yaml";
 import { describe, expect, it, beforeEach } from "vitest";
 import type {
   Message,
@@ -118,6 +120,27 @@ describe("thinking-activity-label", () => {
         tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["process_done"],
       }],
     })).toBe("Waiting for a command to finish...");
+  });
+
+  it("projects the host's wait priority regardless of delivery order", () => {
+    const path = new URL("../../../../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml", import.meta.url);
+    const { wait_conditions: rows } = parse(readFileSync(path, "utf8")) as {
+      wait_conditions: { kind: string; label: string }[];
+    };
+    expect(rows.length).toBeGreaterThan(0);
+    const messages = [assistantWithTool("a1", "wait", {})];
+    for (const [index, row] of rows.entries()) {
+      const triggers = rows.slice(index).map(({ kind }) => kind);
+      for (const wait_triggers of [[row.kind], triggers, [...triggers].reverse()]) {
+        expect(resolveThinkingActivityLabel({
+          messages,
+          activities: [{
+            activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+            tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers,
+          }],
+        })).toBe(formatThinkingLabel(row.label));
+      }
+    }
   });
 
   describe("cut marker vs thinking dots", () => {

@@ -77,15 +77,19 @@ func renderTypeScript() string {
 		fmt.Fprintf(&b, "export const %s = %s;\n", marker.Name, strconv.Quote(marker.Value))
 	}
 
-	b.WriteString("\n/** Accepted worker verdicts. */\n")
-	b.WriteString("export const WORKER_LEG_STATUSES = [\n")
-	for _, status := range workercompletion.LegStatuses() {
-		fmt.Fprintf(&b, "  %s,\n", strconv.Quote(status))
-	}
-	b.WriteString("] as const;\n\n")
-	b.WriteString("export type WorkerLegStatus = (typeof WORKER_LEG_STATUSES)[number];\n")
-
+	writeLabels(&b, "ASK_COMPARE_LABELS", hostmarker.CompareLabels())
+	writeLabels(&b, "WORKER_SUMMARY_LABELS", hostmarker.WorkerSummaryLabels())
+	writeLabels(&b, "WORKER_LEG_STATUSES", workercompletion.LegStatuses())
+	b.WriteString("\nexport type WorkerLegStatus = (typeof WORKER_LEG_STATUSES)[number];\n")
 	return b.String()
+}
+
+func writeLabels(b *strings.Builder, name string, labels []string) {
+	fmt.Fprintf(b, "\nexport const %s = [\n", name)
+	for _, label := range labels {
+		fmt.Fprintf(b, "  %s,\n", strconv.Quote(label))
+	}
+	b.WriteString("] as const;\n")
 }
 
 func fatal(err error) {

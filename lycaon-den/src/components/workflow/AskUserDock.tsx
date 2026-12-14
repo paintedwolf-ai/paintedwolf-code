@@ -1,3 +1,4 @@
+import { ASK_COMPARE_LABELS } from "../../chat/host-markers.generated.ts";
 import { MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
@@ -42,7 +43,6 @@ type Props = {
   onResolved?: () => void;
 };
 
-const COMPARE_LABELS = ["A", "B", "C", "D"] as const;
 
 const PROMPT_MAX_HEIGHT = "12rem";
 
@@ -76,7 +76,7 @@ export function AskUserDock(props: Props) {
     const ids = (props.meta.artifact_ids ?? [])
       .map((id) => id.trim())
       .filter(Boolean)
-      .slice(0, 4);
+      .slice(0, ASK_COMPARE_LABELS.length);
     if (ids.length >= 2) return ids;
     const one = artifactId();
     return one ? [one] : [];
@@ -87,7 +87,7 @@ export function AskUserDock(props: Props) {
   const isText = () => responseType() === "text";
   const isSecret = () => responseType() === "secret";
   const compareOption = (index: number) =>
-    options()[index] ?? COMPARE_LABELS[index] ?? String(index + 1);
+    options()[index] ?? ASK_COMPARE_LABELS[index] ?? String(index + 1);
 
   let pickedSingle: string | null = null;
   let pickedCompare: string | null = null;

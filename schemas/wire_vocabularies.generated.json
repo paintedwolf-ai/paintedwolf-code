@@ -1389,6 +1389,13 @@
         ]
       }
     },
+    "FileBriefingSectionKind": {
+      "values": [
+        "purpose",
+        "structure",
+        "key_behavior"
+      ]
+    },
     "FindingDisposition": {
       "values": [
         "fix",

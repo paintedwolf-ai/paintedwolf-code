@@ -7,6 +7,8 @@ import {
   TOOL_CHICKLET_RUNNING_LABELS,
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
+  WAIT_CHICKLET_PRIORITY,
+  WAIT_CONDITION_LABELS,
 } from "./tool-presentation.generated.ts";
 
 const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
@@ -349,6 +351,13 @@ describe("tool-chicklet-titles", () => {
           caption: "watcher rebuilding",
         }),
       ).toBe("watcher rebuilding");
+    });
+
+    it("uses the wait display priority regardless of subscription order", () => {
+      for (const [index, kind] of WAIT_CHICKLET_PRIORITY.entries()) {
+        const conditions = WAIT_CHICKLET_PRIORITY.slice(index).reverse().map((item) => ({ kind: item }));
+        expect(resolveChickletTitle("wait", { conditions })).toBe(WAIT_CONDITION_LABELS[kind]);
+      }
     });
 
     it("titles wait calls from subscribed conditions, else the authored reason", () => {

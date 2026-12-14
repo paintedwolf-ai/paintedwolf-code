@@ -1,12 +1,20 @@
+import { CHORD_MODIFIER, CHORD_MODIFIERS, type ChordModifier } from "../../shared/shell-vocabulary.generated.ts";
 import {
   displayChord,
   displayChordParts,
+  isChordModifier,
   modPressed,
   shortcutPlatform,
 } from "./platform.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
 
-const MODIFIER_ORDER = ["Mod", "Ctrl", "Alt", "Shift", "Super"] as const;
+const MODIFIER_FIELD = {
+  [CHORD_MODIFIER.MOD]: "mod",
+  [CHORD_MODIFIER.CTRL]: "ctrl",
+  [CHORD_MODIFIER.ALT]: "alt",
+  [CHORD_MODIFIER.SHIFT]: "shift",
+  [CHORD_MODIFIER.SUPER]: "super",
+} as const satisfies Record<ChordModifier, Exclude<keyof ChordParts, "key">>;
 
 const NAMED_KEYS = new Set([
   "Enter",
@@ -95,14 +103,8 @@ function normalizeKeyToken(raw: string): string | null {
 
 /** Serialize parts to canonical chord string (fixed modifier order). */
 export function serializeChord(parts: ChordParts): string {
-  const tokens: string[] = [];
-  if (parts.mod) tokens.push("Mod");
-  if (parts.ctrl) tokens.push("Ctrl");
-  if (parts.alt) tokens.push("Alt");
-  if (parts.shift) tokens.push("Shift");
-  if (parts.super) tokens.push("Super");
-  tokens.push(parts.key);
-  return tokens.join("+");
+  const modifiers = CHORD_MODIFIERS.filter((token) => parts[MODIFIER_FIELD[token]]);
+  return [...modifiers, parts.key].join("+");
 }
 
 /** Parse a canonical chord string. Returns null on unknown / empty. */
@@ -118,29 +120,9 @@ export function parseChord(canonical: string): ChordParts | null {
   if (!key) return null;
   parts.key = key;
 
-  const seen = new Set<string>();
   for (const token of tokens.slice(0, -1)) {
-    if (seen.has(token)) return null;
-    seen.add(token);
-    switch (token) {
-      case "Mod":
-        parts.mod = true;
-        break;
-      case "Ctrl":
-        parts.ctrl = true;
-        break;
-      case "Alt":
-        parts.alt = true;
-        break;
-      case "Shift":
-        parts.shift = true;
-        break;
-      case "Super":
-        parts.super = true;
-        break;
-      default:
-        return null;
-    }
+    if (!isChordModifier(token) || parts[MODIFIER_FIELD[token]]) return null;
+    parts[MODIFIER_FIELD[token]] = true;
   }
   return parts;
 }
@@ -211,7 +193,7 @@ export function eventToChord(
 
   const fromKey = normalizeKeyToken(event.key === " " ? "Space" : event.key);
   if (!fromKey) return null;
-  if (MODIFIER_ORDER.includes(fromKey as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(fromKey)) {
     return null;
   }
   parts.key = fromKey;
@@ -292,7 +274,7 @@ export function parseSequence(canonical: string): SequenceParts | null {
   if (!leader || !chordHasNonShiftModifier(leader)) return null;
   const secondKey = normalizeKeyToken(secondRaw);
   if (!secondKey) return null;
-  if (MODIFIER_ORDER.includes(secondKey as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(secondKey)) {
     return null;
   }
   return { leader, secondKey };
@@ -309,7 +291,7 @@ export function serializeSequence(
   }
   const key = normalizeKeyToken(secondKey);
   if (!key) return null;
-  if (MODIFIER_ORDER.includes(key as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(key)) {
     return null;
   }
   return `${normalizedLeader} ${key}`;
@@ -353,7 +335,7 @@ export function eventToBareKey(event: KeyboardEventLike): string | null {
   }
   const fromKey = normalizeKeyToken(event.key === " " ? "Space" : event.key);
   if (!fromKey) return null;
-  if (MODIFIER_ORDER.includes(fromKey as (typeof MODIFIER_ORDER)[number])) {
+  if (isChordModifier(fromKey)) {
     return null;
   }
   if (event.shiftKey && /^[A-Z]$/.test(fromKey)) return null;

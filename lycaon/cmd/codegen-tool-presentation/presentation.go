@@ -244,6 +244,7 @@ type Entry struct {
 
 // Config is the parsed tool-presentation.yaml.
 type Config struct {
+	WaitConditions    []waitCondition  `yaml:"wait_conditions"`
 	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
 	RetiredTools      map[string]Entry `yaml:"retired_tools"`
 	Tools             map[string]Entry `yaml:"tools"`
@@ -271,6 +272,9 @@ func Load(path string) (Config, error) {
 func (c Config) Validate(schemas *toolschema.Config, retirements map[string]toolRetirement) error {
 	var problems []string
 
+	if err := validateWaitConditions(c.WaitConditions, toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)); err != nil {
+		problems = append(problems, err.Error())
+	}
 	if len(c.FallbackTitleKeys) == 0 {
 		problems = append(problems, "fallback_title_keys is empty")
 	}

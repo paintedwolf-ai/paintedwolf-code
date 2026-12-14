@@ -103,6 +103,7 @@ import type {
   ExternalAccessVisibility,
   ExternalAccessVisibilitySummary,
   FeedbackResponseType,
+  FileBriefingSectionKind,
   FileEditSource,
   FindingDisposition,
   FindingExportFormat,
@@ -1508,6 +1509,12 @@ export const FEEDBACK_RESPONSE_TYPE = {
   MULTI_CHOICE: "multi_choice",
   SECRET: "secret",
 } as const satisfies Record<string, FeedbackResponseType>;
+
+export const FILE_BRIEFING_SECTION_KIND = {
+  PURPOSE: "purpose",
+  STRUCTURE: "structure",
+  KEY_BEHAVIOR: "key_behavior",
+} as const satisfies Record<string, FileBriefingSectionKind>;
 
 export const FILE_EDIT_SOURCE = {
   FILE_EDIT: "file_edit",

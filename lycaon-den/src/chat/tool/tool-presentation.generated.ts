@@ -4,6 +4,36 @@
 
 import type { NavigationEntryKind } from "../../api/types.ts";
 
+export const WAIT_CONDITION_LABELS = {
+  process_done: "Waiting for a command to finish",
+  watch_match: "Waiting for a watch",
+  http_ready: "Waiting for a service",
+  port_ready: "Waiting for a port",
+  overlay_promote_pending: "Waiting to combine results",
+  scan_done: "Waiting for search to finish",
+  all_workers_idle: "Waiting for workers",
+  next_worker_done: "Waiting for workers",
+} as const;
+export const WAIT_CONDITION_PRIORITY = [
+  "process_done",
+  "watch_match",
+  "http_ready",
+  "port_ready",
+  "overlay_promote_pending",
+  "scan_done",
+  "all_workers_idle",
+  "next_worker_done",
+] as const;
+export const WAIT_CHICKLET_PRIORITY = [
+  "process_done",
+  "http_ready",
+  "port_ready",
+  "overlay_promote_pending",
+  "scan_done",
+  "all_workers_idle",
+  "next_worker_done",
+] as const;
+
 export const FALLBACK_CHICKLET_TITLE_KEYS: readonly string[] = [
   "path",
   "file",
