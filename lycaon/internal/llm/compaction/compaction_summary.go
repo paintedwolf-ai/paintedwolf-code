@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,14 +28,15 @@ func SummaryFormatRequested(ctx context.Context) bool {
 }
 
 type compactionSummary struct {
-	Level             string             `json:"-"`
-	SourceContext     *api.SourceContext `json:"-"`
-	SummaryThroughOrd int64              `json:"-"`
-	ThroughOrd        int64              `json:"-"`
-	ReferenceOnly     bool               `json:"-"`
-	Facts             []string           `json:"facts"`
-	Completed         []string           `json:"completed"`
-	Reacquire         []string           `json:"reacquire"`
+	Level             string                                `json:"-"`
+	SourceContext     *api.SourceContext                    `json:"-"`
+	SummaryThroughOrd int64                                 `json:"-"`
+	ThroughOrd        int64                                 `json:"-"`
+	NextSummaryPageID uint64                                `json:"-"`
+	ReferenceOnly     bool                                  `json:"-"`
+	Facts             []messageview.ContinuationSummaryItem `json:"facts"`
+	Completed         []messageview.ContinuationSummaryItem `json:"completed"`
+	Reacquire         []messageview.ContinuationSummaryItem `json:"reacquire"`
 }
 
 // parseCompactionSummary decodes one complete continuation record.
@@ -68,10 +70,14 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 			return compactionSummary{}, fmt.Errorf("missing %s", key)
 		}
 	}
-	var out compactionSummary
+	var raw struct {
+		Facts     []string `json:"facts"`
+		Completed []string `json:"completed"`
+		Reacquire []string `json:"reacquire"`
+	}
 	decoder := json.NewDecoder(strings.NewReader(trimmed))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&out); err != nil {
+	if err := decoder.Decode(&raw); err != nil {
 		return compactionSummary{}, err
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
@@ -80,14 +86,14 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		}
 		return compactionSummary{}, err
 	}
-	if out.Facts == nil || out.Completed == nil || out.Reacquire == nil {
+	if raw.Facts == nil || raw.Completed == nil || raw.Reacquire == nil {
 		return compactionSummary{}, fmt.Errorf("list fields must be arrays")
 	}
 	for _, field := range []struct {
 		name  string
 		lines *[]string
 		limit int
-	}{{"facts", &out.Facts, 8}, {"completed", &out.Completed, 5}, {"reacquire", &out.Reacquire, 8}} {
+	}{{"facts", &raw.Facts, 8}, {"completed", &raw.Completed, 5}, {"reacquire", &raw.Reacquire, 8}} {
 		lines := cleanSummaryLines(*field.lines)
 		if len(lines) > field.limit {
 			return compactionSummary{}, fmt.Errorf("%s exceeds %d items", field.name, field.limit)
@@ -99,10 +105,14 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		}
 		*field.lines = lines
 	}
-	if len(out.Facts) == 0 {
+	if len(raw.Facts) == 0 {
 		return compactionSummary{}, fmt.Errorf("facts must contain at least one item")
 	}
-	return out, nil
+	return compactionSummary{
+		Facts:     summaryItemsFromStrings(raw.Facts, 0, 0),
+		Completed: summaryItemsFromStrings(raw.Completed, 0, 0),
+		Reacquire: summaryItemsFromStrings(raw.Reacquire, 0, 0),
+	}, nil
 }
 
 func cleanSummaryLines(lines []string) []string {
@@ -111,6 +121,36 @@ func cleanSummaryLines(lines []string) []string {
 		if line = strings.TrimSpace(line); line != "" {
 			out = append(out, line)
 		}
+	}
+	return out
+}
+
+func summaryItemsFromStrings(lines []string, startOrd, endOrd int64) []messageview.ContinuationSummaryItem {
+	if len(lines) == 0 {
+		return nil
+	}
+	items := make([]messageview.ContinuationSummaryItem, len(lines))
+	for i, line := range lines {
+		items[i] = messageview.ContinuationSummaryItem{Text: line, StartOrd: startOrd, EndOrd: endOrd}
+	}
+	return items
+}
+
+func summaryItemTexts(items []messageview.ContinuationSummaryItem) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = item.Text
+	}
+	return out
+}
+
+func summaryItemTextsOrEmpty(items []messageview.ContinuationSummaryItem) []string {
+	out := make([]string, len(items))
+	for i, item := range items {
+		out[i] = item.Text
 	}
 	return out
 }
@@ -145,9 +185,9 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		"summary_through_ord": summary.SummaryThroughOrd,
 		"through_ord":         summary.ThroughOrd,
 		"reference_only":      summary.ReferenceOnly,
-		"facts":               summary.Facts,
-		"completed":           summary.Completed,
-		"reacquire":           summary.Reacquire,
+		"facts":               summaryItemTexts(summary.Facts),
+		"completed":           summaryItemTexts(summary.Completed),
+		"reacquire":           summaryItemTexts(summary.Reacquire),
 		"compacted_sources":   rows,
 		"recorded_details":    details,
 		"recorded_omitted":    omitted,

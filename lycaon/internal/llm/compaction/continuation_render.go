@@ -55,8 +55,8 @@ func continuationDisplayFor(record *messageview.Continuation, level string, deta
 	limit := 16
 	switch level {
 	case "compact":
-		summary.Facts = summary.Facts[:min(2, len(summary.Facts))]
-		summary.Completed = summary.Completed[:min(1, len(summary.Completed))]
+		summary.Facts = tailSummaryItems(summary.Facts, 2)
+		summary.Completed = tailSummaryItems(summary.Completed, 1)
 		summary.Reacquire = nil
 		limit = 4
 	case "references":

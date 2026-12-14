@@ -116,9 +116,9 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 			switch {
 			case tc.enriched:
 				record.Reason, record.SummaryThroughOrd = "summarized", record.ThroughOrd
-				record.Summary.Facts = []string{"Inventory checks passed."}
+				record.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "Inventory checks passed.", StartOrd: 1, EndOrd: record.ThroughOrd}}
 				if tc.level == "references" {
-					record.Summary.Facts = append(record.Summary.Facts, strings.Repeat("Inventory coverage observed in detail. ", 6))
+					record.Summary.Facts = append(record.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("Inventory coverage observed in detail. ", 6), StartOrd: 1, EndOrd: record.ThroughOrd})
 				}
 			case tc.name == "zero recorded rows":
 				record.Sources, record.RecordedRows = nil, 0
@@ -172,13 +172,28 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 	baseline := &messageview.Continuation{ThroughOrd: 2}
 	accepted, err := c.EnrichContinuation(t.Context(), SessionInfo{}, rows, baseline, nil)
 	testutil.FailErr(t, "synthesize two nonoverlapping pages", err)
-	want := []string{"Observation from the first page.", "Second page observation."}
-	if calls != 2 || accepted.SummaryThroughOrd != 2 || !reflect.DeepEqual(accepted.Summary.Facts, want) {
+	wantTexts := []string{"Observation from the first page.", "Second page observation."}
+	if calls != 2 || accepted.SummaryThroughOrd != 2 || !reflect.DeepEqual(summaryItemTexts(accepted.Summary.Facts), wantTexts) ||
+		accepted.Summary.Facts[0].StartOrd != 1 || accepted.Summary.Facts[1].EndOrd != 2 {
 		t.Fatalf("calls = %d, accepted = %+v", calls, accepted)
 	}
-	list := appendSummaryItems(append(append([]string(nil), want...), want[0]), []string{want[1], "Third page observation.", "Beyond the cap."}, 3)
-	if len(list) != 3 || !reflect.DeepEqual(list[:2], want) {
-		t.Fatalf("bounded append replaced earlier observations: %v", list)
+	want := accepted.Summary.Facts
+	list := appendSummaryItems(
+		append(append([]messageview.ContinuationSummaryItem(nil), want...), want[0]),
+		[]messageview.ContinuationSummaryItem{
+			{Text: want[1].Text, StartOrd: 3, EndOrd: 4},
+			{Text: "Third page observation.", StartOrd: 3, EndOrd: 4},
+			{Text: "Beyond the cap.", StartOrd: 3, EndOrd: 4},
+		},
+		3,
+	)
+	wantTail := []messageview.ContinuationSummaryItem{
+		{Text: want[1].Text, StartOrd: 3, EndOrd: 4},
+		{Text: "Third page observation.", StartOrd: 3, EndOrd: 4},
+		{Text: "Beyond the cap.", StartOrd: 3, EndOrd: 4},
+	}
+	if !reflect.DeepEqual(list, wantTail) {
+		t.Fatalf("bounded append did not keep newest observations: got %+v, want %+v", list, wantTail)
 	}
 	if prior := synthesisContext(accepted, 1); prior != nil {
 		t.Fatal("context bounding left an oversized prior summary")
