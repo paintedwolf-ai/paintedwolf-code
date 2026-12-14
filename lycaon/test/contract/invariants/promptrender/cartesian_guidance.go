@@ -392,8 +392,18 @@ func renderZeroToolUtilityPrompts(
 		"outcome": "complete", "report": "done", "reasoning": "verified",
 		"current_request": "continue", "prior_continuation": "{}",
 		"recent_messages": []map[string]any{
-			{"role": "user", "content": "hi", "compaction_strategy": "summary", "evidence_handles": []string{"read#1", "read#2"}, "host_secret_redaction": true, "host_secret_references": []string{"ref-1"}},
-			{"role": "assistant", "content": "ok"},
+			{
+				"message_id": "msg-tool-1", "ordinal": 2, "part": 1, "more": true,
+				"role": "tool", "origin": "tool_result", "authority": "none", "trust_tier": "observed",
+				"compaction_strategy": "summary", "host_secret_redaction": true, "host_secret_references": true,
+				"result_tool": "command", "result_call_id": "call-1", "evidence_handles": "read#1, read#2",
+				"payload": "first slice of command output",
+			},
+			{
+				"message_id": "msg-asst-2", "ordinal": 3, "part": 1, "more": false,
+				"role": "assistant", "origin": "model", "authority": "none", "trust_tier": "untrusted",
+				"payload": "ok",
+			},
 		},
 		"focus": "entry", "budget": 3,
 		"candidates": []map[string]any{

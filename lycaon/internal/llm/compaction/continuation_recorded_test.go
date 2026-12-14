@@ -92,7 +92,7 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 		rows = append(rows, recordedExchange(fmt.Sprintf("go test ./module-%02d # %s", i, strings.Repeat("α", 100)), int64(10+i*2))...)
 	}
 	prefix := ContextMessagesFromAPI(rows)
-	sources, _, err := continuationSegments(prefix, 512)
+	sources, _, err := prepareContinuationSources(prefix)
 	testutil.FailErr(t, "prepare recorded-source fixture", err)
 	baseline := continuationFor(SessionInfo{}, prefix, compactionSummary{}, sources, ErrNoLiteProvider)
 	for _, tc := range []struct {
@@ -166,8 +166,8 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 	c.cfg.SummaryInputTokens = 900
 	c.cfg.SummaryMessageTokens = 500
 	rows := []api.Message{
-		{ID: "one", Ord: 1, Role: api.MessageRoleAssistant, Content: "Recorded first observation."},
-		{ID: "two", Ord: 2, Role: api.MessageRoleAssistant, Content: "Recorded second observation."},
+		{ID: "one", Ord: 1, Role: api.MessageRoleAssistant, Content: strings.Repeat("Recorded first observation. ", 60)},
+		{ID: "two", Ord: 2, Role: api.MessageRoleAssistant, Content: strings.Repeat("Recorded second observation. ", 60)},
 	}
 	baseline := &messageview.Continuation{ThroughOrd: 2}
 	accepted, err := c.EnrichContinuation(t.Context(), SessionInfo{}, rows, baseline, nil)

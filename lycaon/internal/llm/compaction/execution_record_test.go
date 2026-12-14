@@ -1,7 +1,6 @@
 package compaction
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -20,7 +19,7 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 		CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "receipt", State: "completed", StatusCode: &code, Activities: []api.CommandActivity{{CompletedEffects: 2, UncertainEffects: 1, JobHandle: "job"}}},
 		Process:        &api.ToolProcessHandle{Handle: "process"}}
 	row := ContextMessageFromAPI(api.Message{ID: "result", Ord: 5, Role: api.MessageRoleTool, Content: "failed build", ToolResult: result})
-	sources, _, err := continuationSegments([]ContextMessage{row}, 64)
+	sources, _, err := prepareContinuationSources([]ContextMessage{row})
 	testutil.FailErr(t, "project execution", err)
 	if len(sources) != 1 || sources[0].Execution == nil || sources[0].Execution.ExitCode == nil || *sources[0].Execution.ExitCode != 1 {
 		t.Fatalf("execution lost: %+v", sources)
@@ -44,26 +43,25 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	}
 }
 
-func TestSummaryFragmentsKeepLinkageAndHandles(t *testing.T) {
+func TestSummaryPartsKeepIdentityAndHandles(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	row := ContextMessage{ID: "write-message", Ord: 4, Role: "assistant", ToolCalls: []api.ToolCall{{ID: "call", Name: "command", Args: map[string]any{"command": strings.Repeat("source", 200)}}}, EvidenceHandles: []string{"command#1"}}
-	_, fragments, err := continuationSegments([]ContextMessage{row}, 32)
-	testutil.FailErr(t, "split source", err)
-	if len(fragments) < 2 {
+	_, prepared, err := prepareContinuationSources([]ContextMessage{row})
+	testutil.FailErr(t, "prepare source", err)
+	page, err := buildCompactionPage(t.Context(), SessionInfo{}, prepared, summaryPageCursor{partNumber: 1}, 1024, 32)
+	testutil.FailErr(t, "build compaction page", err)
+	if len(page.Parts) < 2 {
 		t.Fatal("fixture did not split")
 	}
-	for _, fragment := range fragments {
-		var data map[string]any
-		testutil.FailErr(t, "decode fragment", json.Unmarshal([]byte(fragment.Content), &data))
-		if data["message_id"] != "write-message" || data["calls"] == nil {
-			t.Fatalf("fragment lost identity: %+v", data)
+	for i, part := range page.Parts {
+		if part.MessageID != "write-message" || part.Ord != 4 || part.Part != i+1 {
+			t.Fatalf("part %d lost identity: %+v", i, part)
+		}
+		if len(part.EvidenceHandles) != 1 || part.EvidenceHandles[0] != "command#1" {
+			t.Fatalf("part %d lost handles: %+v", i, part)
 		}
 	}
-	rows, _, err := compactionRecentMessages(fragments[:1])
-	testutil.FailErr(t, "prepare fragment", err)
-	rendered, err := renderCompactionUserPrompt(t.Context(), SessionInfo{}, rows)
-	testutil.FailErr(t, "render handles", err)
-	if !strings.Contains(rendered, "command#1") || strings.Contains(rendered, "interface {} Value") {
-		t.Fatalf("unusable handles: %s", rendered)
+	if !strings.Contains(page.Text, "evidence_handles=command#1") || strings.Contains(page.Text, "interface {} Value") {
+		t.Fatalf("unusable handles: %s", page.Text)
 	}
 }
