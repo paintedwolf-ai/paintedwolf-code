@@ -48,11 +48,15 @@ func TestSymbolResolverResolvesCompiledDeclarationsAndRejectsMissing(t *testing.
 	}
 }
 
-func TestGenerateIsDeterministicAndCoversResolvedSurfaces(t *testing.T) {
+func TestGenerateIsDeterministicAndRejectsUnboundObservations(t *testing.T) {
 	moduleRoot := configlayout.FindModuleRoot()
 	if moduleRoot == "" {
 		t.Fatal("module root not found")
 	}
+	if _, _, _, err := formatOARBindings(nil, NewSymbolResolver(moduleRoot)); err == nil {
+		t.Fatal("expected formatOARBindings to reject empty binding slice")
+	}
+
 	eff, err := extpacks.ResolveStockCatalog(context.Background(), nil)
 	testutil.FailErr(t, "ResolveStockCatalog", err)
 
@@ -65,6 +69,9 @@ func TestGenerateIsDeterministicAndCoversResolvedSurfaces(t *testing.T) {
 		t.Fatal("hostfactsdoc.Generate is non-deterministic across consecutive runs")
 	}
 	text := string(first)
+	if strings.Contains(text, "unbound (pending") {
+		t.Fatal("generated reference must not contain unbound pending rows")
+	}
 	for _, want := range []string{
 		"# Host facts reference",
 		"## Open Agent Rules (OAR) facts",
