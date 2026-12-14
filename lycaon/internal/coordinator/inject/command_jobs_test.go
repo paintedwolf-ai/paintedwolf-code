@@ -237,7 +237,7 @@ func TestCommandJobsBoundCommandPreviewWithoutDroppingHandle(t *testing.T) {
 		ProfileID: prompts.CoordinatorProfileID,
 		Declared:  true,
 		// A live job promotes its control tools onto the request.
-		Offered: append([]string{"command"}, toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...),
+		Offered: append([]string{"command", "recall"}, toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...),
 	})
 	testutil.FailErr(t, "coord reader", err)
 	block := inject.RenderCommandJobsBlock(context.Background(), promptstest.InjectRenderer(t), coordReader, projectedWaitSchemaForTest(t, []string{"process_done"}), "sess-inject-test", []bgprocess.JobSnapshot{{

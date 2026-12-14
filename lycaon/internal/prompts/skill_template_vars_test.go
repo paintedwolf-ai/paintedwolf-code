@@ -145,7 +145,7 @@ func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
 	if vars["profile_has_scan_query"] != true {
 		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_scan_query"])
 	}
-	if vars["profile_has_command_output"] != false {
-		t.Fatalf("resource-exclusive command_output must not render as addressable without handle: %v", vars["profile_has_command_output"])
+	if vars["profile_has_command_stop"] != false {
+		t.Fatalf("resource-exclusive command_stop must not render as addressable without handle: %v", vars["profile_has_command_stop"])
 	}
 }

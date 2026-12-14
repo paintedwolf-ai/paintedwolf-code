@@ -54,7 +54,7 @@ func TestTerminalSnapshotAltScreenGrid(t *testing.T) {
 	}()
 
 	// Advance the read cursor first — snapshot must still return the full grid.
-	_, err = reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
+	_, err = terminal.ReadHandler(bg)(context.Background(), map[string]any{
 		"id": handle, "idle_ms": 150.0, "timeout_ms": 2000.0,
 	}, tctx)
 	testutil.FailErr(t, "terminal_read settle", err)
