@@ -563,6 +563,23 @@ func pc11CountProjectedToolSchemas(
 	return wireTokens, fitTokens, oaiDelta, nil
 }
 
+// pc11RecallToolReach returns a toolreach.Request for the offered recall tool
+// carrying its projected bundled schema so guidance templates enable
+// can_recall_query, can_recall_history, and can_recall_history_record
+// (compaction_summary.go:141-145, compaction/continuation-record.md:23,30).
+func pc11RecallToolReach() (toolreach.Request, error) {
+	catalog, err := toolschema.LoadBundled()
+	if err != nil {
+		return toolreach.Request{}, fmt.Errorf("load bundled tool schemas for recall reach: %w", err)
+	}
+	meta, ok := catalog.ToolMeta("recall")
+	if !ok {
+		return toolreach.Request{}, fmt.Errorf("bundled tool catalog missing recall schema")
+	}
+	proj := toolschema.ProjectToolArgsSchema("recall", meta.ArgsSchema, toolschema.ProjectOptions{})
+	return toolreach.Offered([]string{"recall"}).WithSchemas(map[string]map[string]any{"recall": proj}), nil
+}
+
 // pc11RenderScriptedCompactionReplacement independently renders the 2-row
 // compaction replacement (checkpoint bridge + compaction.RenderContinuation,
 // compactor.go:142-175,212-214, session_reduction.go:54-64,143-173,
@@ -642,9 +659,13 @@ func pc11RenderScriptedCompactionReplacement(
 	if record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = "references_only"
 	}
-	// compaction_summary.go:141-145 requires recall toolreach in ctx to render
-	// the recovery hints and recall(...) addresses in the continuation record.
-	renderCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"recall"}))
+	// compaction_summary.go:141-145 requires recall toolreach with projected
+	// schemas in ctx to render the recovery hints and recall(...) addresses.
+	recallReach, err := pc11RecallToolReach()
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	renderCtx := toolreach.WithRequest(context.Background(), recallReach)
 	rendered, err := compaction.RenderContinuation(renderCtx, record, true, 0)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("render scripted continuation: %w", err)
@@ -685,15 +706,25 @@ func pc11RenderScriptedCompactionReplacement(
 		}},
 	}
 	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{ckptMsg, summaryMsg})
-	projCkpt := checkpointBridge
-	projCont := rendered
-	for _, m := range projected {
+	var projCkpt, projCont string
+	ckptCount, contCount := 0, 0
+	ckptIdx, contIdx := -1, -1
+	for i, m := range projected {
 		switch m.ID {
 		case ckptMsg.ID:
+			ckptCount++
+			ckptIdx = i
 			projCkpt = m.Content
 		case summaryMsg.ID:
+			contCount++
+			contIdx = i
 			projCont = m.Content
 		}
+	}
+	if ckptCount != 1 || contCount != 1 || ckptIdx < 0 || contIdx <= ckptIdx ||
+		strings.TrimSpace(projCkpt) == "" || strings.TrimSpace(projCont) == "" {
+		return nil, 0, 0, fmt.Errorf("transcript.ProjectFor continuation replacement invalid (ckptCount=%d idx=%d len=%d, contCount=%d idx=%d len=%d)",
+			ckptCount, ckptIdx, len(projCkpt), contCount, contIdx, len(projCont))
 	}
 	wCkpt, err := counter.Count(projCkpt)
 	if err != nil {
@@ -754,7 +785,10 @@ func pc11MeasureOmissionNotices(intervals [][2]int64, counter promptcachesim.Uni
 	if len(intervals) == 0 {
 		return 0, 0, nil
 	}
-	reach := toolreach.Offered([]string{"recall"})
+	reach, err := pc11RecallToolReach()
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, iv := range intervals {
 		text, rErr := guidance.RenderGuidanceWithReach(
 			context.Background(),
@@ -6202,5 +6236,28 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	if bindTok <= 0 || wireTok <= bindTok {
 		t.Fatalf("expected projected continuation wireTok (%d) > unprojected bindTok (%d) > 0", wireTok, bindTok)
+	}
+	// Verify recall toolreach carries projected schemas enabling query/history/record
+	// recovery clauses (compaction/continuation-record.md:23,30) and renders strictly
+	// larger continuation than schema-less Offered(["recall"]).
+	recallReach, err := pc11RecallToolReach()
+	testutil.FailErr(t, "pc11RecallToolReach", err)
+	noSchemaReach := toolreach.Offered([]string{"recall"})
+	for _, field := range []string{"query", "history", "history.message_id"} {
+		if !recallReach.AcceptsField("recall", field) {
+			t.Fatalf("pc11RecallToolReach missing recall schema field %q", field)
+		}
+		if noSchemaReach.AcceptsField("recall", field) {
+			t.Fatalf("schema-less Offered([recall]) unexpectedly accepted field %q", field)
+		}
+	}
+	noSchemaCtx := toolreach.WithRequest(context.Background(), noSchemaReach)
+	noSchemaRendered, err := compaction.RenderContinuation(noSchemaCtx, cont, true, 0)
+	testutil.FailErr(t, "RenderContinuation without schemas", err)
+	schemaCtx := toolreach.WithRequest(context.Background(), recallReach)
+	schemaRendered, err := compaction.RenderContinuation(schemaCtx, cont, true, 0)
+	testutil.FailErr(t, "RenderContinuation with schemas", err)
+	if len(schemaRendered) <= len(noSchemaRendered) {
+		t.Fatalf("expected schema-backed recall continuation (%d bytes) > schema-less (%d bytes)", len(schemaRendered), len(noSchemaRendered))
 	}
 }
