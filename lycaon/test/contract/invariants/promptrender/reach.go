@@ -462,20 +462,7 @@ func skillsNameOnlyOffered(r *invariants.Run) {
 	r.Expect(len(renders), "stock skill renders")
 	cache := hoststate.NewRenderCache()
 	for _, sr := range renders {
-		texts := make([]string, len(sr.Parts))
-		for i, part := range sr.Parts {
-			texts[i] = part.Text
-		}
-		joined := strings.Join(texts, "\n")
-		label := fmt.Sprintf("skill %s as read by %s", sr.Skill.Name, sr.Reader)
-		rKey := hoststate.RenderCacheKey("skillcheck:"+sr.Skill.Name, s.Catalog.Revision, nil, map[string]any{"body": joined})
-		checkClaimsCached(cache, rKey, sr.Authority.Digest, func(v string) { r.Report("%s", v) }, func() []string {
-			auth := sr.Authority
-			if !auth.Reader.Valid() {
-				auth.Reader = sr.State
-			}
-			return checkClaimsOnce(s, label, joined, auth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
-		})
+		checkSkillParts(s, sr, cache, func(v string) { r.Report("%s", v) })
 	}
 }
 

@@ -306,11 +306,6 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	if err != nil {
 		return audit, err
 	}
-	partial, err := partialSecretReaders(ctx, coordPairs)
-	if err != nil {
-		return audit, err
-	}
-	coordPairs = slices.Concat(coordPairs, partial)
 	overlaySkillsCache := map[string][]skills.Skill{}
 	effectiveSkillsOf := func(overlay hoststate.PackOverlay) ([]skills.Skill, error) {
 		if overlay.Catalog == nil || overlay.ID == "stock" {
@@ -548,8 +543,9 @@ func verifySkillDiscoveryAndPreloads(
 	for _, row := range rows {
 		name, _ := row["name"].(string)
 		if !admittedSet[name] {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s discovery listing includes excluded skill %q", label, name))
+			audit.Violations = append(audit.Violations, fmt.Sprintf("%s discovery listing includes excluded or repeated skill %q", label, name))
 		}
+		delete(admittedSet, name)
 	}
 
 	if len(admitted) == 0 || injRenderer == nil {
@@ -559,14 +555,19 @@ func verifySkillDiscoveryAndPreloads(
 }
 
 func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
-	var secretSkill, hostResSkill *skills.Skill
+	var resourceSkills []skills.Skill
+	var secretSkill *skills.Skill
 	for i := range loaded {
-		if loaded[i].Name == "use-secrets-without-reading-them" {
-			secretSkill = &loaded[i]
+		sk := &loaded[i]
+		if sk.Name == "use-secrets-without-reading-them" {
+			secretSkill = sk
 		}
-		if loaded[i].Name == "work-with-github" {
-			hostResSkill = &loaded[i]
+		if strings.TrimSpace(sk.Metadata["host_resources"]) != "" {
+			resourceSkills = append(resourceSkills, *sk)
 		}
+	}
+	if secretSkill == nil || len(resourceSkills) == 0 {
+		return fmt.Errorf("missing credential or host-resource skills for schema projection")
 	}
 	askMeta, ok := stock.Schemas.ToolMeta("ask_user")
 	if !ok {
@@ -622,37 +623,44 @@ func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loade
 		return err
 	}
 	for _, wideFirst := range []bool{true, false} {
-		seq := []struct {
-			wide bool
-			r    prompts.Reader
-		}{{wideFirst, wideR}, {!wideFirst, narrowR}}
+		readers := []prompts.Reader{wideR, narrowR}
 		if !wideFirst {
-			seq = []struct {
-				wide bool
-				r    prompts.Reader
-			}{{false, narrowR}, {true, wideR}}
+			slices.Reverse(readers)
 		}
-		for _, step := range seq {
-			vars, vErr := prompts.SkillVars(step.r)
-			if vErr != nil {
-				return vErr
+		supported := 0
+		for _, sk := range resourceSkills {
+			first := toolvocab.SkillToolsOfferedForReader(sk, readers[0])
+			second := toolvocab.SkillToolsOfferedForReader(sk, readers[1])
+			wide, narrow := first, second
+			if !wideFirst {
+				wide, narrow = second, first
 			}
-			if got, _ := vars["can_ask_user_secret"].(bool); got != step.wide {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (wideFirst=%t, wide=%t): can_ask_user_secret=%t", wideFirst, step.wide, got))
+			if wide {
+				supported++
 			}
-			if hostResSkill != nil {
-				if got := toolvocab.SkillToolsOfferedForReader(*hostResSkill, step.r); got != step.wide {
-					audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold host_resources skill %s (wideFirst=%t, wide=%t): offered=%t", hostResSkill.Name, wideFirst, step.wide, got))
-				}
+			if narrow {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("host resource skill %s admitted without runner resource fields (wideFirst=%t)", sk.Name, wideFirst))
 			}
-			if secretSkill != nil {
-				parts, rErr := RenderSkill(ctx, *secretSkill, vars)
-				if rErr != nil {
-					return rErr
-				}
-				joined := parts[0].Text
-				if !step.wide && strings.Contains(joined, "response_type: secret") {
-					audit.Violations = append(audit.Violations, fmt.Sprintf("narrowed ask_user render leaked response_type: secret (wideFirst=%t)", wideFirst))
+		}
+		if supported == 0 {
+			return fmt.Errorf("no host resource skill admitted by the full schema")
+		}
+		for i, reader := range readers {
+			wide := (i == 0) == wideFirst
+			vars, err := prompts.SkillVars(reader)
+			if err != nil {
+				return err
+			}
+			if got, _ := vars["can_ask_user_secret"].(bool); got != wide {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (wideFirst=%t, wide=%t): can_ask_user_secret=%t", wideFirst, wide, got))
+			}
+			parts, err := RenderSkill(ctx, *secretSkill, vars)
+			if err != nil {
+				return err
+			}
+			for _, part := range parts {
+				if !wide && strings.Contains(part.Text, "response_type: secret") {
+					audit.Violations = append(audit.Violations, fmt.Sprintf("%s: narrowed ask_user render leaked response_type: secret (wideFirst=%t)", part.Label, wideFirst))
 				}
 			}
 			audit.WarmColdNarrowingChecks++

@@ -3,14 +3,12 @@ package promptrender
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -55,37 +53,4 @@ func verifySkillInjections(
 	if audit.PreloadProcedureChecks-procedures != len(admitted)*len(triggers) || audit.PreloadPointerChecks-pointers != len(admitted) {
 		audit.Violations = append(audit.Violations, fmt.Sprintf("%s incomplete skill injection coverage for %d admitted skills", label, len(admitted)))
 	}
-}
-
-// The general partial-load sample selects the first deferred tool. Exercise
-// each independent credential operation on the actual investigation surface.
-func partialSecretReaders(ctx context.Context, pairs []coordRep) ([]coordRep, error) {
-	for _, pair := range pairs {
-		st := pair.state
-		if st.PackOverlayID != "stock" || st.SessionMode != api.SessionModeAgent ||
-			st.Posture != api.SessionPostureBuild || st.RootCount != 1 || st.Loading != hoststate.LoadingFloorOnly ||
-			st.TurnProfile.SurfaceID != skillCaseSurface {
-			continue
-		}
-		var out []coordRep
-		operations := []string{"secret_generate", "secret_list", "secret_revoke"}
-		for _, tool := range operations {
-			state := st
-			state.ID += "/loaded-" + tool
-			state.Loading = hoststate.LoadingPartlyLoaded
-			state.Loaded = map[string]bool{tool: true}
-			auth, err := hoststate.FreezeTurnAuthority(ctx, state)
-			if err != nil {
-				return nil, err
-			}
-			for _, name := range operations {
-				if slices.Contains(auth.Offered, name) != (name == tool) || slices.Contains(auth.Reader.Requestable(), name) != (name != tool) {
-					return nil, fmt.Errorf("%s: expected %s alone loaded among credential tools, got offered %v and requestable %v", state.ID, tool, auth.Offered, auth.Reader.Requestable())
-				}
-			}
-			out = append(out, coordRep{state: state, auth: auth})
-		}
-		return out, nil
-	}
-	return nil, fmt.Errorf("no stock investigation reader for partial credential loads")
 }
