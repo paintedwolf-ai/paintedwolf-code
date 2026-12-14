@@ -184,3 +184,43 @@ func TestWW07KeptDelayPreservesLaterFoldInstant(t *testing.T) {
 		t.Fatalf("zone change: %+v", edited)
 	}
 }
+
+func TestWH05StandingWatchTimerAfterLastFolderDetach(t *testing.T) {
+	ctx := t.Context()
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	input := StandingWatchInput{ProjectID: h.projectID, Name: "Checks", Prompt: "Summarize", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}}}
+	sw, err := h.engine.Create(ctx, h.ownerID, input)
+	testutil.FailErr(t, "new chat with primary root", err)
+	_, err = h.db.ExecContext(ctx, "DELETE FROM project_roots WHERE project_id=?", h.projectID)
+	testutil.FailErr(t, "detach last folder", err)
+	unavailable := func(err error) {
+		t.Helper()
+		var invalid *ValidationError
+		if !errors.As(err, &invalid) || invalid.Field != "target.kind" {
+			t.Fatalf("missing new chat workspace: %v", err)
+		}
+	}
+	_, err = h.engine.Create(ctx, h.ownerID, input)
+	unavailable(err)
+	_, err = h.engine.RunNow(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision)
+	unavailable(err)
+	paused, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+	if err != nil || paused.State != StatePaused || paused.StateReason != "target_unavailable" || len(h.dispatched) != 0 {
+		t.Fatalf("new chat dispatch after root removal: %+v %v", paused, err)
+	}
+	_, err = h.engine.Resume(ctx, h.ownerID, h.projectID, sw.WatchID, paused.Revision)
+	unavailable(err)
+	existing := &StandingTarget{Kind: "existing_chat", SessionID: "chat-1"}
+	repaired, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, paused.Revision, StandingWatchPatch{Target: existing})
+	testutil.FailErr(t, "switch to existing target", err)
+	_, err = h.engine.Resume(ctx, h.ownerID, h.projectID, sw.WatchID, repaired.Revision)
+	testutil.FailErr(t, "resume without folders", err)
+	source, err := h.store.Register(ctx, RegisterRequest{Owner: Owner{ProjectID: h.projectID, SessionID: "chat-1"}, Standing: &StandingDraft{Name: "Earlier", Prompt: "Check"}, Repeat: true, Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 1800000}}})
+	testutil.FailErr(t, "timer proposal", err)
+	_, _, err = h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{}, 0)
+	unavailable(err)
+	kept, receipt, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", source.Handle, StandingWatchInput{Target: existing}, 0)
+	if err != nil || receipt.Outcome != OutcomeKept || kept.Target != *existing {
+		t.Fatalf("keep without a new workspace %+v %+v %v", kept, receipt, err)
+	}
+}
