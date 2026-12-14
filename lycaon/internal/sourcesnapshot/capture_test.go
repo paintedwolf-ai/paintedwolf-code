@@ -32,12 +32,11 @@ func notifyChange(root string, paths ...string) {
 
 func TestSecondGenerationCostsOnlyWhatChanged(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	for _, name := range []string{"a.go", "b.go", "deep/c.go"} {
 		writeSource(t, root, name, "package x // "+name+"\n")
 	}
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	request := Request{Roots: []Root{{Path: root}}}
 	first, err := store.Ensure(t.Context(), request)
 	testutil.FailErr(t, "publish first generation", err)
@@ -98,9 +97,8 @@ func TestDeltaAddsNewDirectoriesAndDropsVanishedOnes(t *testing.T) {
 
 func TestRootIgnoreFileChangeForcesASurvey(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "src/a.go", "package a\n")
 	writeSource(t, root, "gen/out.go", "package gen\n")
 	request := Request{Roots: []Root{{Path: root}}}
@@ -176,12 +174,11 @@ func TestChangesDuringACaptureArePickedUpBeforePublishing(t *testing.T) {
 
 func TestIgnoredChurnDoesNotMoveTheGeneration(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
 	writeSource(t, root, ".gitignore", "build/\n")
 	writeSource(t, root, "src/a.go", "package a\n")
 	writeSource(t, root, "build/out.o", "x")
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	request := Request{Roots: []Root{{Path: root}}}
 	first, err := store.Ensure(t.Context(), request)
 	testutil.FailErr(t, "publish first generation", err)
@@ -208,9 +205,8 @@ func TestIgnoredChurnDoesNotMoveTheGeneration(t *testing.T) {
 // Changes during publication patch the surveyed candidate.
 func TestChangesAfterASurveyAreAppliedAsADelta(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "a.go", "package a\n")
 	surveys := surveyCount(t, store)
 	store.onSurvey = func(string) {
@@ -251,10 +247,8 @@ func TestUnreadableBoundaryCannotPublishExactCoverage(t *testing.T) {
 
 func TestMultiRootCaptureKeepsDeltasIndependent(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	roots := []Root{{Path: t.TempDir()}, {Path: t.TempDir()}}
-	coverRoot(t, roots[0].Path)
-	repochangetest.Watch(t, roots[1].Path)
+	coverControlledRoots(t, store, roots[0].Path, roots[1].Path)
 	for _, root := range roots {
 		writeSource(t, root.Path, "main.go", "package initial\n")
 	}

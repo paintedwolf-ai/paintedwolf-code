@@ -3,6 +3,7 @@
 package repochange
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -118,23 +119,28 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 	case <-timer.C:
 		t.Fatal("timed out waiting for resync delivery")
 	}
-	wantWatcherEvent(t, w, target)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	wantWatcherEventCtx(t, ctx, w, target)
 
 	// Enqueue a second resync followed by a distinct target and hand it directly
-	// to wantWatcherEvent without pre-draining the resync, exercising the test
+	// to wantWatcherEventCtx without pre-draining the resync, exercising the test
 	// reader's own ResyncChannel drain path.
 	target2 := filepath.Join(root, "after_second_resync.go")
 	w.enqueue(fseventsDelivery{resync: true})
 	w.enqueue(fseventsDelivery{event: fsnotify.Event{Name: target2, Op: fsnotify.Create}})
-	wantWatcherEvent(t, w, target2)
+	wantWatcherEventCtx(t, ctx, w, target2)
 }
 
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 	t.Helper()
+	wantWatcherEventCtx(t, t.Context(), w, target)
+}
+
+func wantWatcherEventCtx(t *testing.T, ctx context.Context, w platformWatcher, target string) {
+	t.Helper()
 	var seen []fsnotify.Event
 	resyncs := 0
-	timer := time.NewTimer(30 * time.Second)
-	defer timer.Stop()
 	for {
 		select {
 		case event, ok := <-w.EventChannel():
@@ -152,10 +158,8 @@ func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 				t.Fatalf("resync channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
 			}
 			resyncs++
-		case <-timer.C:
-			t.Fatalf("timed out after 30s waiting for event for %q; resyncs=%d received=%+v", target, resyncs, seen)
-		case <-t.Context().Done():
-			t.Fatalf("test context ended before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+		case <-ctx.Done():
+			t.Fatalf("context ended before event for %q (%v); resyncs=%d received=%+v", target, ctx.Err(), resyncs, seen)
 		}
 	}
 }

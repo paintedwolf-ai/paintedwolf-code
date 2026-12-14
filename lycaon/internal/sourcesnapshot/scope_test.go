@@ -94,9 +94,8 @@ func (p scopeProvider) Capture(_ context.Context, root string) *sourcescope.Scop
 
 func TestDeltaKeepsAGenerationBoundedWhileTheBoundaryIsCarried(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "src/main.go", "package main\n")
 	for i := range 8 {
 		writeSource(t, root, filepath.Join("data", "f"+string(rune('a'+i))), "x")

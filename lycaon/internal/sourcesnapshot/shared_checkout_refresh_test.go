@@ -15,11 +15,10 @@ import (
 
 func TestMilestoneSharedPhysicalBaseline(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	shared, a, b := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, r := range []string{shared, a, b} {
 		writeSource(t, r, "main.go", "package a\n")
-		coverRoot(t, r)
+		coverControlledRoots(t, store, r)
 	}
 	var sharedSurveys int
 	store.onSurvey = func(r string) {
@@ -78,11 +77,10 @@ func TestMilestoneScopeControl(t *testing.T) {
 
 func TestMilestoneConcurrentRescope(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	shared, a, b := t.TempDir(), t.TempDir(), t.TempDir()
 	for _, r := range []string{shared, a, b} {
 		writeSource(t, r, "keep.go", "package keep\n")
-		coverRoot(t, r)
+		coverControlledRoots(t, store, r)
 	}
 	request := func(roots ...string) Request {
 		req := Request{}
@@ -155,7 +153,6 @@ func TestMilestoneConcurrentRescope(t *testing.T) {
 func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing.T) {
 	repochangetest.Acquire(t)
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	var eventsMu sync.Mutex
 	var events []SurveyEvent
 	stopObserve := store.ObserveSurveys(func(ev SurveyEvent) {
@@ -191,7 +188,7 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing
 	// Under complete coverage, VerifyMetadata reuses covered manifest (0 surveys, 0 content reads),
 	// while explicit VerifyContent forces content rereading.
 	watched := t.TempDir()
-	coverRoot(t, watched)
+	coverControlledRoots(t, store, watched)
 	writeSource(t, watched, "verified.go", "package verified\n")
 	snapMeta, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: watched}}})
 	testutil.FailErr(t, "watched initial ensure", err)
@@ -237,7 +234,7 @@ func TestDuplicateDemandDuringRepairIncompleteWatcherAndVerifyContent(t *testing
 func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 	store := openSnapshotStore(t)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "public.go", "package pub\n")
 	writeSource(t, root, "hidden/secret.go", "package secret\n")
 
@@ -245,6 +242,7 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 	narrowScope := sourcescope.New(root, sourcescope.Options{Floor: []string{"hidden"}})
 
 	coldStore := openSnapshotStore(t)
+	coverControlledRoots(t, coldStore, root)
 	coldFull, err := coldStore.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Scope: fullScope})
 	testutil.FailErr(t, "cold full reference", err)
 	coldNarrow, err := coldStore.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Scope: narrowScope})
@@ -257,7 +255,7 @@ func TestMultiScopeSeparationBothOrderingsAndPostWaitFreshness(t *testing.T) {
 	}
 	for idx, seq := range orderings {
 		s := openSnapshotStore(t)
-		useControlledOrderedSettle(s)
+		coverControlledRoots(t, s, root)
 		var surveys int
 		s.onSurvey = func(r string) {
 			if r == root {

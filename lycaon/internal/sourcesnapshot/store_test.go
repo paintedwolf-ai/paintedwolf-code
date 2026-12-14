@@ -576,9 +576,8 @@ func TestSurveyForgetsVanishedPaths(t *testing.T) {
 // A delta that drops a path forgets its cache row too.
 func TestDeltaForgetsDroppedPaths(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "a.go", "package a\n")
 	writeSource(t, root, "gone/b.go", "package b\n")
 	request := Request{Roots: []Root{{Path: root}}}

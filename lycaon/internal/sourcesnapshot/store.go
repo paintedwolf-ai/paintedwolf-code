@@ -54,8 +54,10 @@ type Store struct {
 	onCapture func(abs string)
 	// onSurvey reports roots walked in full.
 	onSurvey func(root string)
-	// settleRoot overrides repochange.SettleRootStatus in white-box tests.
-	settleRoot func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
+	// settleRoot, ensureRoot, and coverageComplete override repochange calls in white-box tests.
+	settleRoot       func(ctx context.Context, root string, maxWait time.Duration) repochange.SettleStatus
+	ensureRoot       func(ctx context.Context, root string)
+	coverageComplete func(root string) bool
 
 	mu   sync.Mutex
 	jobs map[string]*buildJob

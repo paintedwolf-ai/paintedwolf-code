@@ -11,9 +11,8 @@ import (
 
 func TestRefreshDemandFollowsWatcherWhileCurrencyChecksDisk(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	writeSource(t, root, "main.go", "package first\n")
 	base, err := store.EnsurePath(t.Context(), root, VerifyStat)
 	testutil.FailErr(t, "publish base", err)
@@ -60,9 +59,8 @@ func TestRefreshDemandVerifiesUncoveredRoot(t *testing.T) {
 
 func TestRefreshDemandIgnoresExcludedChurnAndRebuildsChangedScope(t *testing.T) {
 	store := openSnapshotStore(t)
-	useControlledOrderedSettle(store)
 	root := t.TempDir()
-	coverRoot(t, root)
+	coverControlledRoots(t, store, root)
 	store.SetScopes(scopeProvider{plane: sourcescope.Plane{IgnoreFiles: true}})
 	writeSource(t, root, ".gitignore", "ignored.go\n")
 	writeSource(t, root, "main.go", "package main\n")
