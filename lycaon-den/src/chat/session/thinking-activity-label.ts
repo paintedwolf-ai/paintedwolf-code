@@ -574,7 +574,7 @@ function workerCandidate(
 }
 
 /** Format a host next_retry_at timestamp into a countdown without asserting a send at zero. */
-export function formatCapacityBackoffLabel(
+function formatCapacityBackoffLabel(
   nextRetryAt: string | undefined,
   nowMs: number = Date.now(),
 ): string {

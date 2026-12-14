@@ -416,12 +416,12 @@ func TestHeaderWaitAtomicArbitrationStaleCallbackAndLateHeaders(t *testing.T) {
 	})
 }
 
-func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
+func startInterim103Server(t *testing.T) (string, <-chan struct{}, func(), func()) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer ln.Close()
 
 	sent103 := make(chan struct{})
 	releaseFinalHeaders := make(chan struct{})
@@ -431,12 +431,12 @@ func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
 	unlockBody := func() { releaseBodyOnce.Do(func() { close(releaseBody) }) }
 	var srvWG sync.WaitGroup
 	srvWG.Add(1)
-	defer func() {
+	t.Cleanup(func() {
 		unlockFinal()
 		unlockBody()
 		_ = ln.Close()
 		srvWG.Wait()
-	}()
+	})
 	go func() {
 		defer srvWG.Done()
 		conn, err := ln.Accept()
@@ -462,6 +462,11 @@ func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
 		<-releaseBody
 		_, _ = io.WriteString(conn, "done")
 	}()
+	return ln.Addr().String(), sent103, unlockFinal, unlockBody
+}
+
+func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
+	addr, sent103, unlockFinal, unlockBody := startInterim103Server(t)
 
 	client := NewStreamingClient(time.Minute)
 	defer Retire(client)
@@ -469,7 +474,9 @@ func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
 	var wroteCount, clearedCount atomic.Int32
 	wroteCh := make(chan struct{}, 1)
 	clearedCh := make(chan struct{}, 1)
-	ctx := WithResponseHeaderTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ctx = WithResponseHeaderTimeout(ctx, 5*time.Minute)
 	ctx = httpclient.WithRoundTripWaitHooks(
 		ctx,
 		func() {
@@ -489,41 +496,89 @@ func TestRoundTripWaitHooksInterim103EarlyHints(t *testing.T) {
 	)
 
 	type doResult struct {
-		resp *http.Response
+		body string
 		err  error
 	}
+	headersCh := make(chan error, 1)
+	allowRead := make(chan struct{})
+	var allowReadOnce sync.Once
+	unlockRead := func() { allowReadOnce.Do(func() { close(allowRead) }) }
 	resCh := make(chan doResult, 1)
+	var clientWG sync.WaitGroup
+	clientWG.Add(1)
+	defer func() {
+		cancel()
+		unlockFinal()
+		unlockBody()
+		unlockRead()
+		clientWG.Wait()
+	}()
 	go func() {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+ln.Addr().String()+"/v1/chat", strings.NewReader("hi"))
+		defer clientWG.Done()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/chat", strings.NewReader("hi"))
+		if err != nil {
+			headersCh <- err
+			resCh <- doResult{err: err}
+			return
+		}
 		resp, err := client.Do(req)
-		resCh <- doResult{resp: resp, err: err}
+		if err != nil {
+			headersCh <- err
+			resCh <- doResult{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		headersCh <- nil
+		select {
+		case <-allowRead:
+		case <-ctx.Done():
+			resCh <- doResult{err: ctx.Err()}
+			return
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		resCh <- doResult{body: string(body), err: readErr}
 	}()
 
-	<-wroteCh
-	<-sent103
+	waitSignal := func(ch <-chan struct{}, label string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for %s: %v", label, ctx.Err())
+		}
+	}
+
+	waitSignal(wroteCh, "wroteCh")
+	waitSignal(sent103, "sent103")
 	if clearedCount.Load() != 0 {
 		t.Fatalf("interim 103 Early Hints prematurely cleared awaiting_response (cleared=%d)", clearedCount.Load())
 	}
 
 	unlockFinal()
-	<-clearedCh
-	res := <-resCh
-	if res.err != nil {
-		unlockBody()
-		t.Fatalf("client.Do failed: %v", res.err)
+	waitSignal(clearedCh, "clearedCh")
+	select {
+	case err := <-headersCh:
+		if err != nil {
+			t.Fatalf("client.Do failed: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for client.Do headers: %v", ctx.Err())
 	}
-	defer res.resp.Body.Close()
 	if wroteCount.Load() != 1 || clearedCount.Load() != 1 {
 		t.Fatalf("wrote=%d cleared=%d, want 1/1 before body bytes arrive", wroteCount.Load(), clearedCount.Load())
 	}
 
 	unlockBody()
-	body, err := io.ReadAll(res.resp.Body)
-	if err != nil || string(body) != "done" {
-		t.Fatalf("body=%q err=%v, want done/nil", string(body), err)
+	unlockRead()
+	select {
+	case res := <-resCh:
+		if res.err != nil || res.body != "done" {
+			t.Fatalf("body=%q err=%v, want done/nil", res.body, res.err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for response body: %v", ctx.Err())
 	}
-	_ = res.resp.Body.Close()
-	Retire(client)
+	clientWG.Wait()
 }
 
 func TestRoundTripWaitHooksFinal503BeforeBodyRead(t *testing.T) {

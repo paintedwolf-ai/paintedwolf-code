@@ -40,7 +40,7 @@ export function mutateSessionActivity(
 
 const MAX_TERMINATED_LLM_CALL_IDS = 32;
 
-export interface LlmCallOrderState {
+interface LlmCallOrderState {
   epoch?: string;
   retiredEpochs: Set<string>;
   highWaterSeq?: number;
@@ -72,7 +72,7 @@ function rememberTerminatedCallId(order: LlmCallOrderState, callId: string | und
 }
 
 /** Projects a host LLMCallEvent (live or bootstrap snapshot) into LlmTurnActivity. */
-export function projectLlmCallEvent(event: LLMCallEvent): LlmTurnActivity {
+function projectLlmCallEvent(event: LLMCallEvent): LlmTurnActivity {
   const status =
     event.status === "active"
       ? "active"
@@ -113,7 +113,7 @@ export function projectLlmCallEvent(event: LLMCallEvent): LlmTurnActivity {
  * discarding stale/out-of-order deliveries and preventing terminated or
  * replaced calls from being resurrected.
  */
-export function applyLlmCallToEntry(
+function applyLlmCallToEntry(
   tracker: LlmCallOrderTracker,
   sessionId: string,
   entry: SessionActivity,
