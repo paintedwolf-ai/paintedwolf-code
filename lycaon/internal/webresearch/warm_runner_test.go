@@ -72,20 +72,19 @@ func TestWarmRunnerStackWarmCrawlOnlyNoSeed(t *testing.T) {
 	index.Flush()
 	acts, err := index.RecentActivity(context.Background(), 10)
 	testutil.FailErr(t, "activity", err)
-	var crawl, seed int
+	var crawl int
 	for _, a := range acts {
 		if a.Trigger != api.IndexWarmingTriggerStack {
 			continue
 		}
 		switch a.Tier {
-		case "crawl":
+		case api.IndexWarmingTierCrawl:
 			crawl++
-		case "seed":
-			seed++
+		case api.IndexWarmingTierSeed, api.IndexWarmingTierCrawlSeed:
+			t.Fatalf("unexpected seeded tier %q in crawl_only (activity = %+v)", a.Tier, a)
+		default:
+			t.Fatalf("unexpected tier %q in crawl_only (activity = %+v)", a.Tier, a)
 		}
-	}
-	if seed != 0 {
-		t.Fatalf("seed rows = %d want none in crawl_only", seed)
 	}
 	if crawl != 1 {
 		t.Fatalf("crawl rows = %d want one stack_warm crawl", crawl)
