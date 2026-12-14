@@ -75,6 +75,10 @@ class LineRange:
         return cls(start=int(data["start"]), end=int(data["end"]))
 
 
+def read_range(path: str, start: int, end: int) -> dict[str, Any]:
+    return {"path": path, "start_line": start, "end_line": end}
+
+
 @dataclass(frozen=True)
 class DeliveryRecord:
     """Independent D3 delivery log record captured at the model/tool boundary.
