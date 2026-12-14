@@ -4,6 +4,7 @@ package repochange
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -139,27 +140,33 @@ func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 
 func wantWatcherEventCtx(t *testing.T, ctx context.Context, w platformWatcher, target string) {
 	t.Helper()
+	if err := awaitWatcherEvent(ctx, w, target); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func awaitWatcherEvent(ctx context.Context, w platformWatcher, target string) error {
 	var seen []fsnotify.Event
 	resyncs := 0
 	for {
 		select {
 		case event, ok := <-w.EventChannel():
 			if !ok {
-				t.Fatalf("event channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+				return fmt.Errorf("event channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
 			}
 			if len(seen) < 64 {
 				seen = append(seen, event)
 			}
 			if event.Name == target && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
-				return
+				return nil
 			}
 		case _, ok := <-w.ResyncChannel():
 			if !ok {
-				t.Fatalf("resync channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
+				return fmt.Errorf("resync channel closed before event for %q; resyncs=%d received=%+v", target, resyncs, seen)
 			}
 			resyncs++
 		case <-ctx.Done():
-			t.Fatalf("context ended before event for %q (%v); resyncs=%d received=%+v", target, ctx.Err(), resyncs, seen)
+			return fmt.Errorf("context ended before event for %q (%w); resyncs=%d received=%+v", target, ctx.Err(), resyncs, seen)
 		}
 	}
 }
