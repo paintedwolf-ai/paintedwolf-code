@@ -79,7 +79,7 @@ var caseEntries = map[string]caseEntry{
 // tool, code and doom inputs.
 var producerFacts = map[string]bool{
 	oar.KeySurfaceExecutionMode.Name: true,
-	"paintedwolf.operation": true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
+	"paintedwolf.operation":          true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
 	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true, "paintedwolf.surface": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
@@ -170,19 +170,19 @@ var credentialValues = []string{
 // producers the harness wires, one fresh session per case, and keeps every
 // guard evaluation the production evaluator recorded.
 type CaseProducer struct {
-	h         *Harness
-	env       *oarcore.Environment
+	h            *Harness
+	env          *oarcore.Environment
 	modeSurfaces []string
-	cells     map[string][]AuthCell
-	partition func(*oar.GuardContext) string
-	rules     map[string]*oar.Rule
-	altCodes  []string
-	fields    map[string]*factField
-	observed  map[string]*hoststate.ObservedCondition
-	runs      int
-	compiled  map[string]*oarcore.Rule
-	shadows   map[string]shadowResult
-	worktree  worktreeFixture
+	cells        map[string][]AuthCell
+	partition    func(*oar.GuardContext) string
+	rules        map[string]*oar.Rule
+	altCodes     []string
+	fields       map[string]*factField
+	observed     map[string]*hoststate.ObservedCondition
+	runs         int
+	compiled     map[string]*oarcore.Rule
+	shadows      map[string]shadowResult
+	worktree     worktreeFixture
 	// stock is the harness over the catalog the ledger judges; h is the one
 	// the current case runs on.
 	stock    *Harness
@@ -228,13 +228,15 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 	// Preserve one active surface per execution mode before bounding the
 	// recipient sample. The session observation supplies the surface, never
 	// the derived execution mode.
-	seenModes:=map[string]bool{}
-	for _, cell:=range cells {
-		if cell.Role!=RecipientCoordinator || !surfacecatalog.Declares(cell.SurfaceID) { continue }
-		mode:=surfacecatalog.ExecutionMode(cell.SurfaceID)
-		if mode!="" && !seenModes[mode]{
-			seenModes[mode]=true
-			p.modeSurfaces=append(p.modeSurfaces,cell.SurfaceID)
+	seenModes := map[string]bool{}
+	for _, cell := range cells {
+		if cell.Role != RecipientCoordinator || !surfacecatalog.Declares(cell.SurfaceID) {
+			continue
+		}
+		mode := surfacecatalog.ExecutionMode(cell.SurfaceID)
+		if mode != "" && !seenModes[mode] {
+			seenModes[mode] = true
+			p.modeSurfaces = append(p.modeSurfaces, cell.SurfaceID)
 		}
 	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
@@ -517,7 +519,7 @@ func (p *CaseProducer) surfaceKnob(sources []string) casegen.Knob {
 			values = append(values, s)
 		}
 	}
-	return casegen.Knob{Name: "surface", Facts: []string{oar.KeySurface.Name,oar.KeySurfaceExecutionMode.Name}, Values: values}
+	return casegen.Knob{Name: "surface", Facts: []string{oar.KeySurface.Name, oar.KeySurfaceExecutionMode.Name}, Values: values}
 }
 
 func cellSurfaces(cells []AuthCell) []string {

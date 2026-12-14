@@ -20,7 +20,7 @@ import (
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
 	// FindingBreakerBlocked is set only by the finding audit on a blocking escalation.
-	FindingBreakerBlocked bool `json:"-"`
+	FindingBreakerBlocked bool                                 `json:"-"`
 	SecretRequestPosition string                               `json:"-"`
 	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`

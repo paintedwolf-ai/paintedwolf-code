@@ -582,37 +582,45 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 		}
 	}
 
-	if err:=h.observeFindingBreaker(ctx,cells,&outcomes);err!=nil{return nil,err}
+	if err := h.observeFindingBreaker(ctx, cells, &outcomes); err != nil {
+		return nil, err
+	}
 	outcomes = append(outcomes, h.runDoomLoopRejectedProducers(ctx, cells)...)
 	return outcomes, nil
 }
 
 // A diagnostic sample cannot stand in for a finding breaker's state. Use
 // the real audit and the same frozen request for all points in the sequence.
-func (h *Harness) observeFindingBreaker(ctx context.Context,cells []AuthCell, outcomes *[]FiredOutcome) error {
-	for _,cell:=range cells {
-		if cell.Role!=RecipientWorker || !slices.Contains(cell.Auth.Offered,"record_finding") || !slices.Contains(cell.Auth.Offered,"recall") {continue}
-		service:=toolhost.GroundingService{
-			State:grounding.NewStateStore(),Ledger:evidenceStoreStub{},
-			Config:grounding.GroundingConfig{
-				Write:grounding.GroundingModeConfig{Mode:grounding.ModeBlock},
-				CircuitBreaker:grounding.CircuitBreakerConfig{MaxUngroundedWarnings:2,MaxConsecutiveUngrounded:2,EscalateMode:grounding.EscalateBlock},
+func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, outcomes *[]FiredOutcome) error {
+	for _, cell := range cells {
+		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
+			continue
+		}
+		service := toolhost.GroundingService{
+			State: grounding.NewStateStore(), Ledger: evidenceStoreStub{},
+			Config: grounding.GroundingConfig{
+				Write:          grounding.GroundingModeConfig{Mode: grounding.ModeBlock},
+				CircuitBreaker: grounding.CircuitBreakerConfig{MaxUngroundedWarnings: 2, MaxConsecutiveUngrounded: 2, EscalateMode: grounding.EscalateBlock},
 			},
 		}
-		const session="finding-breaker"
-		h.bindSession(session,cell)
-		cctx:=cell.Context(ctx,session)
-		tc:=tools.ToolContext{Identity:tools.InvocationIdentity{SessionID:session}}
-		for attempt:=1;attempt<=3;attempt++{
-			auditErr:=service.AuditFinding(cctx,"","grep#99",tc)
-			tr:=toolrejection.AsToolReject(auditErr)
-			if tr==nil{return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %v",attempt,auditErr)}
+		const session = "finding-breaker"
+		h.bindSession(session, cell)
+		cctx := cell.Context(ctx, session)
+		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: session}}
+		for attempt := 1; attempt <= 3; attempt++ {
+			auditErr := service.AuditFinding(cctx, "", "grep#99", tc)
+			tr := toolrejection.AsToolReject(auditErr)
+			if tr == nil {
+				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %v", attempt, auditErr)
+			}
 			h.resetExercisedEdges()
-			err:=RejectObservation(cctx,h.BlockPlane,"record_finding",cell.ProfileID,session,map[string]any{"ref":"grep#99"},tr)
+			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
 			h.EvalCount++
-			ref,ok:=guidance.RefusalFromError(err)
-			if !ok || ref==nil{return fmt.Errorf("finding audit attempt %d: expected refusal, got %v",attempt,err)}
-			h.recordRefusal(outcomes,oar.AnchorToolRejected,fmt.Sprintf("finding-breaker/%d",attempt),cell,ref,true)
+			ref, ok := guidance.RefusalFromError(err)
+			if !ok || ref == nil {
+				return fmt.Errorf("finding audit attempt %d: expected refusal, got %v", attempt, err)
+			}
+			h.recordRefusal(outcomes, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
 		}
 		return nil
 	}
