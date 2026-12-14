@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -136,7 +137,7 @@ func (inv *invocation) buildRequestArgs(cookieHeader string) (map[string]any, er
 		if !ok {
 			return nil, usage(o.user, "USER:PASSWORD; curl does not prompt")
 		}
-		args["auth"] = map[string]any{"scheme": "basic", "username": name, "password": password}
+		args["auth"] = httpaction.BasicAuthArgs(name, password)
 	}
 	if o.location {
 		args["redirects"] = "safe"
