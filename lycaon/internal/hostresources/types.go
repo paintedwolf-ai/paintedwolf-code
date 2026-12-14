@@ -94,20 +94,6 @@ const (
 	ConnectionCredentialStore  ConnectionMode = "credential_store"
 )
 
-// AllConnectionModes returns every declared host-resource connection mode.
-func AllConnectionModes() []ConnectionMode {
-	return []ConnectionMode{
-		ConnectionNone,
-		ConnectionProxy,
-		ConnectionSOCKS,
-		ConnectionBaselineLoopback,
-		ConnectionLocalService,
-		ConnectionDirectIP,
-		ConnectionDynamic,
-		ConnectionCredentialStore,
-	}
-}
-
 // ElevatedAccessEffect returns the elevated-access descriptor implied by this
 // connection mode, if any.
 func (m ConnectionMode) ElevatedAccessEffect() (api.ElevatedAccessEffect, bool) {

@@ -7,15 +7,16 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestExecutionCapabilitySpecsAndElevatedEffects(t *testing.T) {
-	caps := AllExecutionCapabilities()
-	if len(caps) == 0 {
-		t.Fatal("AllExecutionCapabilities returned empty slice")
+	if len(executionCapabilityRegistry) == 0 {
+		t.Fatal("executionCapabilityRegistry is empty")
 	}
-	for _, capName := range caps {
+	for _, entry := range executionCapabilityRegistry {
+		capName := entry.Capability
 		spec, ok := ExecutionCapabilitySpecFor(string(capName))
 		if !ok || spec.Capability != capName {
 			t.Fatalf("ExecutionCapabilitySpecFor(%q) = (%+v, %v)", capName, spec, ok)
@@ -44,18 +45,11 @@ func TestExecutionCapabilitySpecsAndElevatedEffects(t *testing.T) {
 }
 
 func TestApprovalGrantCategorySpecsComplete(t *testing.T) {
-	categories := AllApprovalGrantCategories()
-	if len(categories) == 0 {
-		t.Fatal("AllApprovalGrantCategories returned empty slice")
+	if len(approvalGrantCategoryRegistry) == 0 {
+		t.Fatal("approvalGrantCategoryRegistry is empty")
 	}
-	// Returned slice must be a defensive copy.
-	first := categories[0]
-	categories[0] = "mutated"
-	if got := AllApprovalGrantCategories()[0]; got != first {
-		t.Fatalf("AllApprovalGrantCategories returned aliased slice: got %q, want %q", got, first)
-	}
-
-	for _, cat := range AllApprovalGrantCategories() {
+	for _, entry := range approvalGrantCategoryRegistry {
+		cat := entry.Category
 		spec, ok := ApprovalGrantCategorySpecFor(cat)
 		if !ok || spec.Category != cat {
 			t.Fatalf("ApprovalGrantCategorySpecFor(%q) = (%+v, %v)", cat, spec, ok)
@@ -80,11 +74,11 @@ func TestApprovalGrantCategorySpecsComplete(t *testing.T) {
 }
 
 func TestApprovalTargetKindsCoverageAxes(t *testing.T) {
-	kinds := AllApprovalTargetKinds()
-	if len(kinds) == 0 {
-		t.Fatal("AllApprovalTargetKinds returned empty slice")
+	if len(approvalTargetRegistry) == 0 {
+		t.Fatal("approvalTargetRegistry is empty")
 	}
-	for _, kind := range kinds {
+	for _, entry := range approvalTargetRegistry {
+		kind := entry.Kind
 		if kind == api.ApprovalTargetKindPath {
 			readTarget := ApprovalTarget{Kind: kind, Label: "subject", Details: map[string]any{"access": string(pathgrant.AccessRead)}}
 			if got, ok := requiredCoverageAxis(readTarget); !ok || got != axisReadPath {
@@ -189,6 +183,8 @@ func TestQuietLabelCoversAllApprovalGatesAndUnobservedKinds(t *testing.T) {
 		case api.GateUserRule:
 			reason.RuleCategory = "host"
 			reason.RulePattern = "example.com"
+		default:
+			// Remaining gates use the default reason.Subject fixture above.
 		}
 		if got := quietLabel(reason, nil); got == "" {
 			t.Errorf("gate %s quietLabel(nil) = empty", g)
@@ -209,7 +205,11 @@ func TestQuietLabelCoversAllApprovalGatesAndUnobservedKinds(t *testing.T) {
 	if got := quietLabel(gate.Reason{Gate: api.ApprovalGate("unknown"), Subject: "raw"}, secret); got == "" {
 		t.Error("unknown gate quietLabel with secret = empty")
 	}
-	for _, kind := range gate.AllUnobservedChannelKinds() {
+	unobservedKinds, err := enumvalues.Of[gate.UnobservedChannelKind]()
+	if err != nil {
+		t.Fatalf("enumvalues.Of[UnobservedChannelKind]: %v", err)
+	}
+	for _, kind := range unobservedKinds {
 		reason := gate.Reason{
 			Gate:           api.GateUnobservedChannel,
 			Subject:        string(kind),

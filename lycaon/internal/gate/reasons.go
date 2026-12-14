@@ -15,23 +15,6 @@ const (
 	ProcessAccessSignal ProcessAccess = "signal"
 )
 
-// AllProcessAccessValues returns every declared native process operation.
-func AllProcessAccessValues() []ProcessAccess {
-	return []ProcessAccess{ProcessAccessList, ProcessAccessSignal}
-}
-
-// ParseProcessAccess maps a raw operation name to a declared ProcessAccess.
-func ParseProcessAccess(raw string) (ProcessAccess, bool) {
-	switch ProcessAccess(strings.TrimSpace(raw)) {
-	case ProcessAccessList:
-		return ProcessAccessList, true
-	case ProcessAccessSignal:
-		return ProcessAccessSignal, true
-	default:
-		return "", false
-	}
-}
-
 // Declared gate fact keys shared by producers and card/review consumers.
 const (
 	FactKeyFileExists       = "file.exists"
@@ -134,15 +117,6 @@ func buildUnobservedChannelIndex() map[UnobservedChannelKind]UnobservedChannelSp
 		idx[spec.Kind] = spec
 	}
 	return idx
-}
-
-// AllUnobservedChannelKinds returns every declared unobserved-channel kind in registry order.
-func AllUnobservedChannelKinds() []UnobservedChannelKind {
-	out := make([]UnobservedChannelKind, len(unobservedChannelRegistry))
-	for i, spec := range unobservedChannelRegistry {
-		out[i] = spec.Kind
-	}
-	return out
 }
 
 // UnobservedChannelSpecFor looks up the declared properties of kind.
