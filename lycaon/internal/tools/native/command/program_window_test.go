@@ -1077,10 +1077,12 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: workerBranch}}
 		tc.Source.WorkerBranchRoot = workerBranch
-		tc.Source.WorkerSourceRoots = []string{workerBranch}
+		tc.Source.WorkerSourceRoots = []string{f.Dir}
+		tc.Source.WorkerViewBoundary = func() confine.ViewBoundary {
+			return confine.ViewBoundary{ReopenedPaths: []string{workerBranch}}
+		}
 		tc.Source.BranchWorkspace = validBranchWorkspace{}
 		tc.Host.SessionScratchDir = scratchDir
-		tc.Host.WorkspacePath = workerBranch
 	}
 
 	outFile := filepath.Join(target, "worker-out.txt")
