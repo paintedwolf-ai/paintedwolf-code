@@ -140,7 +140,8 @@ func TestProfilePolicyEngineRuntimeDenyMixedScanAndOutputViews(t *testing.T) {
 	scanArgs := map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"s1"}}}}
 	queryArgs := map[string]any{"query": "recent"}
 
-	// 1. Mixed record-only: denying command_output keeps scan.findings while blocking job.output and generic recall.
+	// 1. Mixed record-only: denying command_output keeps scan.findings while
+	// blocking job.output and generic recall.
 	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "command_output" })
 	grants, denies, recordOnly, recallDenied := policy.RecallViewPolicy(ctx, "mixed-record-only")
 	if grants["job.output"] || !grants["scan.findings"] || !denies["job.output"] || !recordOnly || recallDenied {
@@ -156,7 +157,8 @@ func TestProfilePolicyEngineRuntimeDenyMixedScanAndOutputViews(t *testing.T) {
 		t.Fatalf("expected generic query blocked on record-only, got (%+v, %v)", d, err)
 	}
 
-	// 2. Mixed record-only: denying both command_output and scan_query removes last grant -> recallDenied=true, never widens to generic recall.
+	// 2. Mixed record-only: denying both command_output and scan_query removes
+	// the last grant so recallDenied=true without widening to generic recall.
 	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "command_output" || toolName == "scan_query" })
 	grants, denies, recordOnly, recallDenied = policy.RecallViewPolicy(ctx, "mixed-record-only")
 	if len(grants) != 0 || !denies["job.output"] || !denies["scan.findings"] || !recordOnly || !recallDenied {
@@ -168,7 +170,8 @@ func TestProfilePolicyEngineRuntimeDenyMixedScanAndOutputViews(t *testing.T) {
 		}
 	}
 
-	// 3. Generic recall with one runtime-denied view blocks only that view while preserving generic recall and other views.
+	// 3. Generic recall with one runtime-denied view blocks only that view
+	// while preserving generic recall and other views.
 	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "scan_query" })
 	grants, denies, recordOnly, recallDenied = policy.RecallViewPolicy(ctx, "mixed-generic")
 	if !grants["job.output"] || grants["scan.findings"] || !denies["scan.findings"] || recordOnly || recallDenied {
@@ -218,7 +221,8 @@ func TestLegacyRecallCompatibilityMatchesBuiltinContracts(t *testing.T) {
 		if knownOps[vc.Name] != vc.Operation {
 			t.Fatalf("KnownRecallViewOperations[%q] = %q, want %q", vc.Name, knownOps[vc.Name], vc.Operation)
 		}
-		// Behavioral legacy grant translation: granting the retired operation grants only its view in record-only mode.
+		// Legacy grant translation: granting the retired operation grants only
+		// its view in record-only mode.
 		grantYAML := fmt.Sprintf("id: legacy_grant_%s\ntools:\n  %s: true\n", vc.Operation, vc.Operation)
 		grantProf, err := sandbox.ParseToolProfile([]byte(grantYAML), sandbox.PathScopeRegistry{})
 		testutil.FailErr(t, "ParseToolProfile grant "+vc.Operation, err)
@@ -228,7 +232,8 @@ func TestLegacyRecallCompatibilityMatchesBuiltinContracts(t *testing.T) {
 			t.Fatalf("legacy grant %s -> (%v, %v, %t, %t), want single grant %q recordOnly=true recallDenied=false",
 				vc.Operation, grants, denies, recordOnly, recallDenied, vc.Name)
 		}
-		// Behavioral legacy deny translation: denying the retired operation blocks its view via policy and execution.
+		// Legacy deny translation: denying the retired operation blocks its
+		// view via policy and execution.
 		denyYAML := fmt.Sprintf("id: legacy_deny_%s\ntools:\n  recall: sticky\nrecall_views: [%s]\ndeny_tools: [%s]\n", vc.Operation, vc.Name, vc.Operation)
 		denyProf, err := sandbox.ParseToolProfile([]byte(denyYAML), sandbox.PathScopeRegistry{})
 		testutil.FailErr(t, "ParseToolProfile deny "+vc.Operation, err)
