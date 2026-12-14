@@ -665,7 +665,7 @@ func pathTemplates() []pathTemplate {
 		command("grep", "grep -r canary '{d}'"),
 		command("list_dir", "ls -la '{d}'"),
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "{f}"}},
-		{covers: "recall.source.history", tool: "recall", args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "version", "path": "{f}"}}}},
+		{covers: "recall.source.history", tool: "recall", args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects", "path": "{f}"}}}},
 		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},
 		{covers: "view_image", tool: "view_image", args: map[string]any{"path": "{f}"}},
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},
