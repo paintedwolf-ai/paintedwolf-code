@@ -5,7 +5,8 @@ package review
 import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/review/internal/reviewmint"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 var (
@@ -23,7 +24,7 @@ var (
 	factReviewTerminalValue    = oar.NewFactKey[string]("paintedwolf.review_terminal_value", oarcore.TypeString)
 )
 
-func projectReviewDetails(details map[string]any) (*toolrejection.ReviewDetails, error) {
+func projectReviewDetails(details map[string]any) (*reviewdetails.Details, error) {
 	values := make(map[string]any, len(details))
 	if err := publishReviewDetail(values, details, "reason", factReviewReason); err != nil {
 		return nil, err
@@ -61,5 +62,5 @@ func projectReviewDetails(details map[string]any) (*toolrejection.ReviewDetails,
 	if err := publishReviewDetail(values, details, "terminal_value", factReviewTerminalValue); err != nil {
 		return nil, err
 	}
-	return toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, values), nil
+	return reviewmint.Mint(values)
 }

@@ -3,7 +3,6 @@ package oar
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -157,18 +156,15 @@ func newFixtureSessionRoleObservation(role string) *SessionRoleObservation {
 	}
 }
 
-// publishTypedSessionRoleFact enforces the closed publication boundary for
-// paintedwolf.session_role using the evaluation's captured EngineDeclaration:
-//   - Any preexisting or generic value for paintedwolf.session_role is cleared
-//     and reset to its spec-defined zero default when absent.
-//   - Present observations must be authenticated, belong to the declared role
-//     vocabulary, and pass through the bound SourcePublisher.
-func publishTypedSessionRoleFact(gc *GuardContext, decl *EngineDeclaration, out map[string]any) error {
-	if gc == nil {
+// publishTypedSessionRoleFactOnPublisher enforces the closed publication boundary
+// for paintedwolf.session_role on an active occurrence FactPublisher.
+func publishTypedSessionRoleFactOnPublisher(gc *GuardContext, pub *FactPublisher) error {
+	if gc == nil || pub == nil || pub.set == nil {
 		return nil
 	}
-	delete(out, SessionRoleFactName)
-	out[SessionRoleFactName] = ""
+	if len(pub.set.facts[SessionRoleFactName]) == 0 {
+		return nil
+	}
 	if gc.SessionRoleObservation == nil {
 		return nil
 	}
@@ -178,30 +174,6 @@ func publishTypedSessionRoleFact(gc *GuardContext, decl *EngineDeclaration, out 
 	if !IsValidSessionRole(gc.SessionRoleObservation.role) {
 		return fmt.Errorf("oar session role binding: undeclared session role %q", gc.SessionRoleObservation.role)
 	}
-	if decl == nil {
-		return fmt.Errorf("oar session role binding: nil captured engine declaration")
-	}
-	bindings, err := decl.HostBindingSet()
-	if err != nil {
-		return fmt.Errorf("oar session role binding: %w", err)
-	}
-	if len(bindings.facts[SessionRoleFactName]) == 0 {
-		// Custom environment without paintedwolf.session_role declared.
-		delete(out, SessionRoleFactName)
-		return nil
-	}
-	anchor := gc.Anchor
-	if strings.TrimSpace(anchor) == "" {
-		anchor = defaultDeclaredAnchor(bindings)
-	}
-	pub, err := bindings.NewPublisher(EvaluationContext{
-		Anchor:      anchor,
-		SessionRole: gc.SessionRoleObservation.role,
-		Guard:       gc,
-	})
-	if err != nil {
-		return fmt.Errorf("oar session role binding: %w", err)
-	}
 	srcPub, err := pub.ForSource(gc.SessionRoleObservation.sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar session role binding: %w", err)
@@ -209,26 +181,5 @@ func publishTypedSessionRoleFact(gc *GuardContext, decl *EngineDeclaration, out 
 	if err := PublishFact(srcPub, SessionRoleFactKey, gc.SessionRoleObservation.role); err != nil {
 		return fmt.Errorf("oar session role binding: %w", err)
 	}
-	for name, val := range pub.Project() {
-		out[name] = val
-	}
 	return nil
-}
-
-func defaultDeclaredAnchor(bindings *BindingSet) string {
-	if bindings == nil {
-		return ""
-	}
-	if bindings.declaresAnchor(AnchorToolPreInvoke) {
-		return AnchorToolPreInvoke
-	}
-	anchors := make([]string, 0, len(bindings.anchors))
-	for a := range bindings.anchors {
-		anchors = append(anchors, a)
-	}
-	sort.Strings(anchors)
-	if len(anchors) == 0 {
-		return ""
-	}
-	return anchors[0]
 }

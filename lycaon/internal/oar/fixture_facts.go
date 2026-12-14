@@ -18,6 +18,11 @@ func factsToContext(facts map[string]any) *GuardContext {
 	if v, ok := facts["tool"].(string); ok {
 		gc.Invocation.Tool = v
 	}
+	if v, ok := facts["native_operation"].(string); ok {
+		gc.Invocation.NativeOperation = v
+	} else if v, ok := facts["operation"].(string); ok && v != gc.Invocation.Tool {
+		gc.Invocation.NativeOperation = v
+	}
 	if v, ok := facts["session_posture"].(string); ok {
 		gc.Session.SessionPosture = v
 	}
@@ -39,8 +44,32 @@ func factsToContext(facts map[string]any) *GuardContext {
 	if v, ok := facts["phase"].(string); ok {
 		gc.Session.Phase = v
 	}
+	if v, ok := facts["batch_phase"].(string); ok {
+		gc.Workflow.BatchPhase = v
+	}
 	if v, ok := facts["session_id"].(string); ok {
 		gc.Session.SessionID = v
+	}
+	if v, ok := facts["rejection_code"].(string); ok {
+		gc.ObservedRejectCode = v
+	}
+	if v, ok := facts["principal"].(string); ok {
+		gc.Session.Principal = v
+	}
+	if v, ok := facts["mcp_server_id"].(string); ok {
+		gc.MCP.MCPServerID = v
+	}
+	if v, ok := facts["mcp_tool_name"].(string); ok {
+		gc.MCP.MCPToolName = v
+	}
+	if v, ok := facts["mcp_qualified_tool"].(string); ok {
+		gc.MCP.MCPQualifiedTool = v
+	}
+	if v, ok := facts["mcp_error_code"].(string); ok {
+		gc.MCP.MCPErrorCode = v
+	}
+	if m, ok := facts["mcp_result"].(map[string]any); ok {
+		gc.MCP.MCPFields = m
 	}
 	setStringList := func(key string, dst *[]string) {
 		list, ok := facts[key].([]any)
@@ -59,6 +88,7 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setStringList("content_authorities", &gc.Content.ContentAuthorities)
 	setStringList("content_trust_tiers", &gc.Content.ContentTrustTiers)
 	setStringList("content_sources", &gc.Content.ContentSources)
+	setStringList("principal_roles", &gc.Session.PrincipalRoles)
 	if v, ok := facts["content_segment_count"].(float64); ok {
 		gc.Content.ContentSegmentCount = int64(v)
 	}
@@ -85,6 +115,10 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setBool("is_directory", &gc.Rejection.IsDirectory)
 	setBool("policy_denied", &gc.Rejection.PolicyDenied)
 	setBool("content_contains_untrusted", &gc.Content.ContentContainsUntrusted)
+	setBool("mcp_server_configured", &gc.MCP.MCPServerConfigured)
+	setBool("mcp_server_enabled", &gc.MCP.MCPServerEnabled)
+	setBool("mcp_call_ok", &gc.MCP.MCPCallOK)
+	setBool("mcp_schema_matched", &gc.MCP.MCPSchemaMatched)
 	if m, ok := facts["tool_args"].(map[string]any); ok {
 		gc.Invocation.ToolArgs = m
 	}
@@ -120,10 +154,67 @@ func factsToContext(facts map[string]any) *GuardContext {
 		gc.Anchor = v
 	}
 	gc.DeriveToolClassFacts()
+	attachFixtureMCPCatalog(gc, facts)
+	populateFixtureInputs(gc, facts)
+	return gc
+}
+
+type fixtureMCPCatalog struct {
+	configured []string
+	enabled    []string
+}
+
+func (c fixtureMCPCatalog) ProviderConfigured(id string) bool {
+	for _, s := range c.configured {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (c fixtureMCPCatalog) ProviderEnabled(id string) bool {
+	for _, s := range c.enabled {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (c fixtureMCPCatalog) ConfiguredProviderIDs() []string { return c.configured }
+func (c fixtureMCPCatalog) EnabledProviderIDs() []string    { return c.enabled }
+func (c fixtureMCPCatalog) ResolveQualifiedTool(string) (string, string, bool) {
+	return "", "", false
+}
+
+func attachFixtureMCPCatalog(gc *GuardContext, facts map[string]any) {
+	var configured, enabled []string
+	if list, ok := facts["mcp_configured_servers"].([]any); ok {
+		for _, v := range list {
+			if s, ok := v.(string); ok {
+				configured = append(configured, s)
+			}
+		}
+	}
+	if list, ok := facts["mcp_enabled_servers"].([]any); ok {
+		for _, v := range list {
+			if s, ok := v.(string); ok {
+				enabled = append(enabled, s)
+			}
+		}
+	}
+	if len(configured) > 0 || len(enabled) > 0 {
+		gc.MCP.MCPCatalog = fixtureMCPCatalog{configured: configured, enabled: enabled}
+	}
+}
+
+func populateFixtureInputs(gc *GuardContext, facts map[string]any) {
 	decl := InstalledEngineDeclaration()
 	reservedReview := reservedReviewFactNames(decl)
 	attachFixtureReviewObservation(gc, decl, facts)
-	gc.Published = make(map[string]any, len(facts))
+	gc.fixtureInputs = make(map[string]any, len(facts))
+	gc.Published = make(map[string]any)
 	for k, v := range facts {
 		published := k
 		if !strings.HasPrefix(k, oarcopy.HostFactNamespace+".") {
@@ -134,12 +225,24 @@ func factsToContext(facts map[string]any) *GuardContext {
 		if reservedReview[k] || reservedReview[published] {
 			continue
 		}
-		gc.Published[k] = v
-		if published != k {
+		if isDeclaredObservationFunctionName(published) {
 			gc.Published[published] = v
+			continue
+		}
+		// Prefer explicit qualified key over bare alias if both were present.
+		if _, already := gc.fixtureInputs[published]; !already || k == published {
+			gc.fixtureInputs[published] = v
 		}
 	}
-	return gc
+}
+
+func isDeclaredObservationFunctionName(name string) bool {
+	for _, fn := range observationFns {
+		if publishedName(fn.name, fn.tier) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // attachFixtureReviewObservation routes migrated review_detail fixture inputs through
@@ -164,7 +267,7 @@ func attachFixtureReviewObservation(gc *GuardContext, decl *EngineDeclaration, f
 		values[f.Name] = decodeFixtureReviewValue(f.Type, raw)
 	}
 	if len(values) > 0 {
-		gc.ReviewObservation = newFixtureReviewObservation(values)
+		gc.fixtureReviewValues = values
 	}
 }
 

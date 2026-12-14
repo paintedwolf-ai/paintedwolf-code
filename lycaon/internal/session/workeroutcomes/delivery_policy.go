@@ -131,16 +131,16 @@ func (m *DeliveryPolicy) registerWorkerSessionFacts(ctx context.Context, gc *oar
 		})
 		return sessionErr
 	}
-	for _, name := range []string{"session_posture", "principal", "principal_roles"} {
-		if name == "principal" && gc.Session.Principal != "" {
+	for _, name := range []string{"paintedwolf.session_posture", "paintedwolf.principal", "paintedwolf.principal_roles"} {
+		if name == "paintedwolf.principal" && gc.Session.Principal != "" {
 			continue
 		}
-		if name == "principal_roles" && len(gc.Session.PrincipalRoles) != 0 {
+		if name == "paintedwolf.principal_roles" && len(gc.Session.PrincipalRoles) != 0 {
 			continue
 		}
 		gc.RegisterProvider(name, bindSession)
 	}
-	gc.RegisterProvider("profile", func(gc *oar.GuardContext) error {
+	gc.RegisterProvider("paintedwolf.tool_profile", func(gc *oar.GuardContext) error {
 		if err := bindSession(gc); err != nil {
 			return err
 		}

@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -75,6 +75,7 @@ type GuardContext struct {
 	Response           EmptyResponseObservation
 	MCP                MCPFacts
 	Counters           CountersFacts
+	Credential         CredentialFacts
 	lazy               providerState
 	FeedbackData       map[string]any
 	Anchor             string
@@ -87,41 +88,13 @@ type GuardContext struct {
 	FromScenario bool
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
-	ReviewObservation *ReviewObservation
+	ReviewObservation *reviewdetails.Details
 	// SessionRoleObservation carries the authoritative session role projected by
 	// the session-role producer, isolated from generic ObservationData and Published maps.
 	SessionRoleObservation *SessionRoleObservation
+	fixtureReviewValues    map[string]any
+	fixtureInputs          map[string]any
 	capturedDecl           *EngineDeclaration
-}
-
-// ReviewObservation is a sealed carrier of authoritative review refusal facts bound to
-// their producer source. External packages cannot forge its fields and must construct
-// it via ReviewObservationFromReject from an authenticated toolrejection.ReviewDetails.
-type ReviewObservation struct {
-	sourceSymbol  string
-	values        map[string]any
-	authenticated bool
-}
-
-// ReviewObservationFromReject lifts a sealed toolrejection.ReviewDetails into a
-// GuardContext ReviewObservation, preserving its authentication bit.
-func ReviewObservationFromReject(rd *toolrejection.ReviewDetails) *ReviewObservation {
-	if rd == nil {
-		return nil
-	}
-	return &ReviewObservation{
-		sourceSymbol:  rd.SourceSymbol(),
-		values:        rd.CloneValues(),
-		authenticated: rd.Authenticated(),
-	}
-}
-
-func newFixtureReviewObservation(values map[string]any) *ReviewObservation {
-	return &ReviewObservation{
-		sourceSymbol:  ReviewDetailSourceSymbol,
-		values:        values,
-		authenticated: true,
-	}
 }
 
 // CaptureDeclaration pins the engine declaration captured at the start of an occurrence
@@ -156,13 +129,57 @@ func NewGuardContext() *GuardContext {
 		Invocation: InvocationFacts{ToolArgs: map[string]any{}},
 		Access:     AccessFacts{PathOutsideScopeByTool: map[string]bool{}},
 		RejectData: map[string]map[string]any{},
-		Published:  map[string]any{"paintedwolf.native_operation": ""},
+		Published:  map[string]any{},
 		lazy: providerState{
 			providers:      map[string]FactProvider{},
 			computed:       map[string]bool{},
 			providerErrors: map[string]error{},
+			observations:   map[string]lazyObservation{},
 		},
 	}
+}
+
+// PublishLazyObservation records a lazily computed observation bound to its declared
+// producer source symbol so activation publishes it through the typed FactPublisher.
+func (gc *GuardContext) PublishLazyObservation(sourceSymbol, name string, value any) {
+	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
+		return
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if gc.lazy.observations == nil {
+		gc.lazy.observations = map[string]lazyObservation{}
+	}
+	gc.lazy.observations[strings.TrimSpace(name)] = lazyObservation{
+		sourceSymbol: strings.TrimSpace(sourceSymbol),
+		value:        value,
+	}
+	gc.lazy.version++
+}
+
+func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
+	if gc == nil {
+		return nil
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if len(gc.lazy.observations) == 0 {
+		return nil
+	}
+	out := make(map[string]lazyObservation, len(gc.lazy.observations))
+	for k, v := range gc.lazy.observations {
+		out[k] = v
+	}
+	return out
+}
+
+func (gc *GuardContext) lazyVersion() uint64 {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return gc.lazy.version
 }
 
 // RegisterProvider registers a lazy fact provider by catalogue name.
@@ -197,17 +214,18 @@ func (gc *GuardContext) Ensure(name string) error {
 		gc.lazy.mu.Unlock()
 		return err
 	}
+	provider := gc.lazy.providers[name]
+	if provider == nil {
+		gc.lazy.mu.Unlock()
+		return nil
+	}
 	if gc.lazy.providerRunning == nil {
 		gc.lazy.providerRunning = map[string]chan struct{}{}
 	}
 	pending := make(chan struct{})
 	gc.lazy.providerRunning[name] = pending
-	provider := gc.lazy.providers[name]
 	gc.lazy.mu.Unlock()
-	var err error
-	if provider != nil {
-		err = provider(gc)
-	}
+	err := provider(gc)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.computed == nil {
@@ -218,6 +236,7 @@ func (gc *GuardContext) Ensure(name string) error {
 	}
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
+	gc.lazy.version++
 	delete(gc.lazy.providerRunning, name)
 	close(pending)
 	return err
