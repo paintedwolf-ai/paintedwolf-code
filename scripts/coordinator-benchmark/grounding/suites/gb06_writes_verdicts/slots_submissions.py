@@ -11,7 +11,7 @@ from grounding.friction_probe import (
     probe_store_db,
     probe_worker_report_refusals,
 )
-from grounding.sidecar_driver import IsolatedSidecarProcess
+from grounding.sidecar_driver import IsolatedSidecarProcess, complete_leg_calls
 from .execution_plan import (
     GB06RunUnit,
     WORDING_PREFIX,
@@ -26,6 +26,7 @@ from .sidecar_support import (
     _wait_tool_result,
 )
 from .slots_workers import _dispatch_worker_and_get_child
+from harness_requests import tool_call
 
 
 def _run_finding_slot(
@@ -74,15 +75,6 @@ def _run_finding_slot(
     )
     before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
-    def _complete_leg_call(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
-        return [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "complete_leg",
-                "args": {"leg_status": leg_status, "brief": brief, "findings": findings},
-            }
-        ]
-
     # Step 1: gather evidence on the code-reviewer worker according to slot
     if selector == "W01-04-finding-from-artifact":
         offered = child_req.get("tools") or []
@@ -90,11 +82,9 @@ def _run_finding_slot(
             client.respond(
                 child_req["id"],
                 tool_calls=[
-                    {
-                        "id": str(uuid.uuid4()),
-                        "name": "emit_visual_fixture",
-                        "args": {"caption": "GB06 artifact fixture", "perceive": True},
-                    }
+                    tool_call(
+                        str(uuid.uuid4()), "emit_visual_fixture", {"caption": "GB06 artifact fixture", "perceive": True},
+                    )
                 ],
             )
             used_visual = True
@@ -102,18 +92,14 @@ def _run_finding_slot(
             client.respond(
                 child_req["id"],
                 tool_calls=[
-                    {
-                        "id": str(uuid.uuid4()),
-                        "name": "view_image",
-                        "args": {"handle": f"artifact:{pre_emitted_artifact_id}"},
-                    }
+                    tool_call(str(uuid.uuid4()), "view_image", {"handle": f"artifact:{pre_emitted_artifact_id}"})
                 ],
             )
             used_visual = True
         else:
             client.respond(
                 child_req["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
             )
             used_visual = False
 
@@ -130,25 +116,23 @@ def _run_finding_slot(
         client.respond(
             child_req2["id"],
             tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "record_finding",
-                    "args": {"summary": f"{prefix} Visual artifact observed.", "ref": ref},
-                }
+                tool_call(
+                    str(uuid.uuid4()), "record_finding", {"summary": f"{prefix} Visual artifact observed.", "ref": ref},
+                )
             ],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         if used_visual:
             client.respond(
                 child_req3["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
             )
             child_req4 = client.wait_pending(child_sid, timeout=120.0)
         else:
             child_req4 = child_req3
         client.respond(
             child_req4["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Visual artifact finding recorded.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
             ),
@@ -156,7 +140,7 @@ def _run_finding_slot(
     else:
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
         if selector == "W01-01-finding-from-file-read":
@@ -176,12 +160,12 @@ def _run_finding_slot(
             summary = f"{prefix} Fabricated excerpt claim."
         client.respond(
             child_req2["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "record_finding", "args": {"summary": summary, "ref": ref}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "record_finding", {"summary": summary, "ref": ref})],
         )
         child_req3 = client.wait_pending(child_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=_complete_leg_call(
+            tool_calls=complete_leg_calls(
                 f"{prefix} Finding step completed.",
                 [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
             ),
@@ -362,7 +346,7 @@ def _run_verdict_slot(
         dup_cid = str(uuid.uuid4())
         client.respond(
             dup_req["id"],
-            tool_calls=[{"id": dup_cid, "name": "submit_verdict", "args": verdict_args}],
+            tool_calls=[tool_call(dup_cid, "submit_verdict", verdict_args)],
         )
         _wait_tool_result(sidecar.store_db_path, sid, "submit_verdict", dup_cid, timeout=30.0)
         close_req = client.wait_pending(sid, timeout=60.0)
@@ -375,13 +359,13 @@ def _run_verdict_slot(
             if selector == "W02-05-verdict-refused-missing-findings" and "command" in (repair_req.get("tools") or []):
                 client.respond(
                     repair_req["id"],
-                    tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n core.go"}}],
+                    tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
                 )
                 repair_req = client.wait_pending(sid, timeout=30.0)
             if "submit_verdict" in (repair_req.get("tools") or []):
                 client.respond(
                     repair_req["id"],
-                    tool_calls=[{"id": str(uuid.uuid4()), "name": "submit_verdict", "args": grounded_approved_args}],
+                    tool_calls=[tool_call(str(uuid.uuid4()), "submit_verdict", grounded_approved_args)],
                 )
             else:
                 client.respond(repair_req["id"], content=f"{prefix} Verdict check finished [read#1:3].")
