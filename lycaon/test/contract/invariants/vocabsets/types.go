@@ -51,6 +51,33 @@ func isTestScriptPath(rel string) bool {
 	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py"
 }
 
+// lexicalSyntaxTokens is the closed set of comparison/logical/bitwise
+// operators, bracket delimiters, and comment markers that appear in parser
+// token tables rather than domain vocabularies.
+var lexicalSyntaxTokens = map[string]bool{
+	"==": true, "!=": true, "===": true, "!==": true,
+	"<": true, "<=": true, ">": true, ">=": true,
+	"&&": true, "||": true, "!": true,
+	"&": true, "|": true, "^": true, "~": true, "<<": true, ">>": true,
+	"(": true, ")": true, "[": true, "]": true, "{": true, "}": true,
+	"//": true, "///": true, "//!": true, "/*": true, "/**": true, "*/": true,
+	"#": true, "--": true, "*": true, `"""`: true, `'''`: true,
+}
+
+// isOperatorTokenSet reports whether every member belongs to the closed set of
+// lexical operators, bracket delimiters, and comment markers.
+func isOperatorTokenSet(members []string) bool {
+	if len(members) == 0 {
+		return false
+	}
+	for _, m := range members {
+		if !lexicalSyntaxTokens[m] {
+			return false
+		}
+	}
+	return true
+}
+
 // isTestDenPath reports whether a repo-relative Den path is a test or fixture file.
 func isTestDenPath(rel string) bool {
 	if strings.HasPrefix(rel, "lycaon-den/src/test/") || strings.Contains(rel, "/__tests__/") || strings.Contains(rel, "/testdata/") {

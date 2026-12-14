@@ -116,8 +116,9 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 }
 
 type wireVocabFile struct {
-	Name   string `yaml:"name"`
-	Values []struct {
+	Name      string `yaml:"name"`
+	GoPackage string `yaml:"go_package"`
+	Values    []struct {
 		ID      string `yaml:"id"`
 		Retired bool   `yaml:"retired"`
 	} `yaml:"values"`
@@ -150,19 +151,25 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 		if len(vals)+len(retired) < 2 {
 			continue
 		}
+		goPkg := "pkg/api"
+		loaders := []string{
+			"docs/openapi",
+			"lycaon/cmd/codegen-wire-enums",
+			"lycaon/pkg/api",
+			"lycaon-den/src/api/types.ts",
+		}
+		if pkgDir := strings.Trim(doc.GoPackage, "/"); pkgDir != "" {
+			goPkg = strings.TrimPrefix(pkgDir, "lycaon/")
+			loaders = append(loaders, pkgDir)
+		}
 		out = append(out, &Vocabulary{
-			Name:      doc.Name,
-			Kind:      "wire-vocab",
-			Source:    rel,
-			Values:    vals,
-			Retired:   retired,
-			GoPackage: "pkg/api",
-			LoaderPrefixes: []string{
-				"docs/openapi",
-				"lycaon/cmd/codegen-wire-enums",
-				"lycaon/pkg/api",
-				"lycaon-den/src/api/types.ts",
-			},
+			Name:           doc.Name,
+			Kind:           "wire-vocab",
+			Source:         rel,
+			Values:         vals,
+			Retired:        retired,
+			GoPackage:      goPkg,
+			LoaderPrefixes: loaders,
 		})
 	}
 	return out, nil
