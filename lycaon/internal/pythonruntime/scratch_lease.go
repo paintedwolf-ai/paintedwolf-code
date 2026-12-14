@@ -1,5 +1,3 @@
-//go:build unix
-
 package pythonruntime
 
 import (
@@ -8,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
@@ -21,12 +19,12 @@ const (
 type scratchLease struct {
 	dirPath   string
 	leasePath string
-	file      *os.File
+	lock      *fseffect.FileLock
 }
 
 // lockScratchParent acquires an exclusive OS flock on the common parent lock
 // inside scratchRoot so creation and orphan discovery never race.
-func lockScratchParent(scratchRoot string) (*os.File, error) {
+func lockScratchParent(scratchRoot string) (*fseffect.FileLock, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		scratchRoot = os.TempDir()
@@ -34,38 +32,43 @@ func lockScratchParent(scratchRoot string) (*os.File, error) {
 	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(scratchRoot, scratchParentLockName), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
-func unlockScratchParent(f *os.File) {
-	if f == nil {
-		return
-	}
-	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	_ = f.Close()
+	return fseffect.LockFile(filepath.Join(scratchRoot, scratchParentLockName))
 }
 
 // createLeasedScratchDir atomically creates a per-invocation scratch directory
-// and acquires its sibling OS-held lease outside the guest-writable directory
-// while holding the common parent lock.
+// and, on platforms supporting OS-held advisory locks, acquires its sibling
+// lease outside the guest-writable directory while holding the parent lock.
 func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		scratchRoot = os.TempDir()
 	}
+	if !fseffect.SupportsFileLock() {
+		if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
+			return nil, err
+		}
+		seed, err := scratchDirSeed(entropy)
+		if err != nil {
+			return nil, fmt.Errorf("seed per-invocation scratch dir: %w", err)
+		}
+		for attempt := uint64(0); attempt < maxScratchDirAttempts; attempt++ {
+			invScratch := scratchCandidatePath(scratchRoot, seed, attempt)
+			if err := os.Mkdir(invScratch, 0o700); err != nil {
+				if errors.Is(err, os.ErrExist) {
+					continue
+				}
+				return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+			}
+			return &scratchLease{dirPath: invScratch}, nil
+		}
+		return nil, fmt.Errorf("create per-invocation scratch dir: exhausted candidates in %s", scratchRoot)
+	}
+
 	parentLock, err := lockScratchParent(scratchRoot)
 	if err != nil {
 		return nil, fmt.Errorf("lock scratch parent: %w", err)
 	}
-	defer unlockScratchParent(parentLock)
+	defer func() { _ = parentLock.Unlock() }()
 
 	seed, err := scratchDirSeed(entropy)
 	if err != nil {
@@ -80,7 +83,7 @@ func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease,
 			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
 		}
 		leasePath := invScratch + scratchLeaseSuffix
-		lf, err := os.OpenFile(leasePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		lock, err := fseffect.CreateExclusiveFileLock(leasePath)
 		if err != nil {
 			_ = os.Remove(invScratch)
 			if errors.Is(err, os.ErrExist) {
@@ -88,16 +91,10 @@ func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease,
 			}
 			return nil, fmt.Errorf("create sibling scratch lease: %w", err)
 		}
-		if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-			_ = lf.Close()
-			_ = os.Remove(leasePath)
-			_ = os.RemoveAll(invScratch)
-			return nil, fmt.Errorf("lock sibling scratch lease: %w", err)
-		}
 		return &scratchLease{
 			dirPath:   invScratch,
 			leasePath: leasePath,
-			file:      lf,
+			lock:      lock,
 		}, nil
 	}
 	return nil, fmt.Errorf("create per-invocation scratch dir: exhausted candidates in %s", scratchRoot)
@@ -113,7 +110,17 @@ func (l *scratchLease) Dir() string {
 // Release removes the invocation scratch directory and sibling lease file while
 // still holding the exclusive OS lease, then unlocks and closes the lease fd.
 func (l *scratchLease) Release() {
-	if l == nil || l.file == nil {
+	if l == nil {
+		return
+	}
+	if !fseffect.SupportsFileLock() {
+		if l.dirPath != "" {
+			_ = os.RemoveAll(l.dirPath)
+			l.dirPath = ""
+		}
+		return
+	}
+	if l.lock == nil {
 		return
 	}
 	if l.dirPath != "" {
@@ -122,17 +129,16 @@ func (l *scratchLease) Release() {
 	if l.leasePath != "" {
 		_ = os.Remove(l.leasePath)
 	}
-	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-	_ = l.file.Close()
-	l.file = nil
+	_ = l.lock.Unlock()
+	l.lock = nil
 }
 
-// cleanupStaleScratchLocked reclaims orphaned per-invocation scratch directories
-// under scratchRoot using the common parent lock, holding each target's sibling
-// lease through identity revalidation and removal, and failing closed on
-// unexpected probe errors.
+// cleanupStaleScratchPlatform reclaims orphaned per-invocation scratch
+// directories under scratchRoot using the common parent lock, holding each
+// target's sibling lease through identity revalidation and removal, and
+// failing closed on unexpected probe errors.
 func cleanupStaleScratchPlatform(scratchRoot string) (int, error) {
-	if scratchRoot == "" {
+	if !fseffect.SupportsFileLock() || scratchRoot == "" {
 		return 0, nil
 	}
 	if _, err := os.Stat(scratchRoot); err != nil {
@@ -145,7 +151,7 @@ func cleanupStaleScratchPlatform(scratchRoot string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer unlockScratchParent(parentLock)
+	defer func() { _ = parentLock.Unlock() }()
 
 	entries, err := os.ReadDir(scratchRoot)
 	if err != nil {
@@ -183,27 +189,21 @@ func cleanupStaleScratchPlatform(scratchRoot string) (int, error) {
 		origDev, origIno, hasID := fspath.StatDevIno(info)
 
 		leasePath := dirPath + scratchLeaseSuffix
-		lf, oerr := os.OpenFile(leasePath, os.O_CREATE|os.O_RDWR, 0o600)
+		lock, oerr := fseffect.TryLockFile(leasePath)
 		if oerr != nil {
-			// Fail closed on unexpected probe failures.
-			recordErr(oerr)
-			continue
-		}
-		if flockErr := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); flockErr != nil {
-			_ = lf.Close()
-			if errors.Is(flockErr, syscall.EWOULDBLOCK) || errors.Is(flockErr, syscall.EAGAIN) {
+			if errors.Is(oerr, fseffect.ErrFileLockBusy) {
 				// Active invocation holds this lease; leave intact.
 				continue
 			}
-			recordErr(flockErr)
+			// Fail closed on unexpected probe failures.
+			recordErr(oerr)
 			continue
 		}
 
 		// Revalidate directory identity while holding the exclusive sibling lease.
 		curInfo, cerr := os.Lstat(dirPath)
 		if cerr != nil || curInfo.Mode()&os.ModeSymlink != 0 || !curInfo.IsDir() {
-			_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
-			_ = lf.Close()
+			_ = lock.Unlock()
 			if cerr != nil && !os.IsNotExist(cerr) {
 				recordErr(cerr)
 			}
@@ -212,8 +212,7 @@ func cleanupStaleScratchPlatform(scratchRoot string) (int, error) {
 		if hasID {
 			curDev, curIno, ok := fspath.StatDevIno(curInfo)
 			if !ok || curDev != origDev || curIno != origIno {
-				_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
-				_ = lf.Close()
+				_ = lock.Unlock()
 				continue
 			}
 		}
@@ -225,8 +224,7 @@ func cleanupStaleScratchPlatform(scratchRoot string) (int, error) {
 			_ = os.Remove(leasePath)
 			removed++
 		}
-		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
-		_ = lf.Close()
+		_ = lock.Unlock()
 	}
 
 	return removed, firstErr

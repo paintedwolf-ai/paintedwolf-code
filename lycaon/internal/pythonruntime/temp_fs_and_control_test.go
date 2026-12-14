@@ -253,7 +253,7 @@ func TestConfinedTempFSStaleFreshnessRefusalOnOrdinaryFileAndOpenWritableFD(t *t
 		t.Fatalf("Symlink: %v", errno)
 	}
 
-	// Open an ordinary non-hardlinked writable regular file and confirm mutations succeed before revocation.
+	// Open an ordinary non-hard-linked writable regular file and confirm mutations succeed before revocation.
 	wf, errno := tfs.OpenFile("sub/ordinary.txt", experimentalsys.O_RDWR|experimentalsys.O_CREAT|experimentalsys.O_TRUNC, 0)
 	if errno != 0 {
 		t.Fatalf("OpenFile ordinary writable: %v", errno)

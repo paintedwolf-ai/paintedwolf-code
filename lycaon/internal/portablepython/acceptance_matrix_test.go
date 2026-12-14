@@ -131,72 +131,11 @@ func TestCommandPythonParityDuplicateScriptAndTempHandoff(t *testing.T) {
 	})
 
 	t.Run("multi-root worker default pwd matches Python os.getcwd on branch view", func(t *testing.T) {
-		branchDir := filepath.Join(base, "worker-branch")
-		testutil.FailErr(t, "mkdir worker branch", os.MkdirAll(branchDir, 0o755))
-		testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchDir), workspace.JobMeta{
-			Roots: []workspace.JobMetaRoot{
-				{ID: "root-main", Label: "main", Path: mainDir, IsPrimary: true},
-				{ID: "root-sib", Label: "sib", Path: sibDir},
-			},
-		}))
-		probeTC := tools.ToolContext{
-			Identity: tools.InvocationIdentity{WorkerJobID: "worker-job-1"},
-			Source: tools.InvocationSource{
-				ActiveRootID:     "root-main",
-				WorkerBranchRoot: branchDir,
-				BranchWorkspace:  testutil.CompleteBranchWorkspace{},
-				Roots: []projectroot.RootRef{
-					{ID: "root-main", Label: "main", Variable: "main", Path: mainDir, IsPrimary: true},
-					{ID: "root-sib", Label: "sib", Variable: "sib", Path: sibDir},
-				},
-			},
-		}
-		seeded := projectpaths.FolderVariables(probeTC)
-		for _, dir := range seeded {
-			testutil.FailErr(t, "mkdir worker root "+dir, os.MkdirAll(dir, 0o755))
-		}
-		for _, tc := range []struct {
-			name     string
-			activeID string
-			wantDir  string
-		}{
-			{"primary_active", "root-main", seeded["main"]},
-			{"nonprimary_active", "root-sib", seeded["sib"]},
-		} {
-			cmdPwd := extractStdout(t, runTool(t, "command", map[string]any{"command": "pwd"}, tc.activeID, branchDir))
-			pyCwd := extractStdout(t, runTool(t, "python", map[string]any{"code": "import os; print(os.getcwd())"}, tc.activeID, branchDir))
-			want := filepath.ToSlash(tc.wantDir)
-			if filepath.ToSlash(cmdPwd) != want || filepath.ToSlash(pyCwd) != want {
-				t.Fatalf("multi-root worker (%s): command pwd=%q python getcwd=%q, want %q", tc.name, cmdPwd, pyCwd, want)
-			}
-		}
+		verifyMultiRootWorkerBranchParity(t, base, mainDir, sibDir, runTool, extractStdout)
 	})
 
 	t.Run("duplicate check.py selects sibling subdir script with helper import and argv", func(t *testing.T) {
-		raw := runTool(t, "python", map[string]any{
-			"cwd":    "$sib/sub",
-			"script": "check.py",
-			"args":   []any{"alpha", "beta"},
-		}, "root-main", "")
-		out := extractStdout(t, raw)
-		if !strings.Contains(out, "SIB_CHECK SIB_HELPER_OK ['alpha', 'beta']") || !strings.Contains(out, filepath.ToSlash(sibSubDir)) {
-			t.Fatalf("unexpected duplicate-script output: %q (raw=%s)", out, raw)
-		}
-		// Verify persisted ExecutionRecord carries exact SubmittedSource and SubmittedSourceSHA256.
-		sum := sha256.Sum256([]byte("check.py"))
-		wantSHA := hex.EncodeToString(sum[:])
-		execs, loadErr := receiptSink.LoadExecutions()
-		testutil.FailErr(t, "LoadExecutions", loadErr)
-		found := false
-		for _, rec := range execs {
-			if rec.SubmittedSource == "check.py" && rec.SubmittedSourceSHA256 == wantSHA {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("expected ExecutionRecord with SubmittedSource=%q and SubmittedSourceSHA256=%q, got %+v", "check.py", wantSHA, execs)
-		}
+		verifyDuplicateScriptAndRecord(t, sibSubDir, receiptSink, runTool, extractStdout)
 	})
 
 	t.Run("python writes untracked TMPDIR file and later command reads it", func(t *testing.T) {
@@ -220,4 +159,85 @@ print(os.environ["TMPDIR"], os.environ["TMP"], os.environ["TEMP"])
 			t.Fatalf("later command reading Python TMPDIR file = %q, want TEMP_HANDOFF_OK", got)
 		}
 	})
+}
+
+func verifyDuplicateScriptAndRecord(
+	t *testing.T,
+	sibSubDir string,
+	receiptSink *portablepython.FileReceiptStore,
+	runTool func(*testing.T, string, map[string]any, string, string) string,
+	extractStdout func(*testing.T, string) string,
+) {
+	t.Helper()
+	raw := runTool(t, "python", map[string]any{
+		"cwd":    "$sib/sub",
+		"script": "check.py",
+		"args":   []any{"alpha", "beta"},
+	}, "root-main", "")
+	out := extractStdout(t, raw)
+	if !strings.Contains(out, "SIB_CHECK SIB_HELPER_OK ['alpha', 'beta']") || !strings.Contains(out, filepath.ToSlash(sibSubDir)) {
+		t.Fatalf("unexpected duplicate-script output: %q (raw=%s)", out, raw)
+	}
+	sum := sha256.Sum256([]byte("check.py"))
+	wantSHA := hex.EncodeToString(sum[:])
+	execs, loadErr := receiptSink.LoadExecutions()
+	testutil.FailErr(t, "LoadExecutions", loadErr)
+	found := false
+	for _, rec := range execs {
+		if rec.SubmittedSource == "check.py" && rec.SubmittedSourceSHA256 == wantSHA {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected ExecutionRecord with SubmittedSource=%q and SubmittedSourceSHA256=%q, got %+v", "check.py", wantSHA, execs)
+	}
+}
+
+func verifyMultiRootWorkerBranchParity(
+	t *testing.T,
+	base, mainDir, sibDir string,
+	runTool func(*testing.T, string, map[string]any, string, string) string,
+	extractStdout func(*testing.T, string) string,
+) {
+	t.Helper()
+	branchDir := filepath.Join(base, "worker-branch")
+	testutil.FailErr(t, "mkdir worker branch", os.MkdirAll(branchDir, 0o755))
+	testutil.FailErr(t, "write job meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchDir), workspace.JobMeta{
+		Roots: []workspace.JobMetaRoot{
+			{ID: "root-main", Label: "main", Path: mainDir, IsPrimary: true},
+			{ID: "root-sib", Label: "sib", Path: sibDir},
+		},
+	}))
+	probeTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "worker-job-1"},
+		Source: tools.InvocationSource{
+			ActiveRootID:     "root-main",
+			WorkerBranchRoot: branchDir,
+			BranchWorkspace:  testutil.CompleteBranchWorkspace{},
+			Roots: []projectroot.RootRef{
+				{ID: "root-main", Label: "main", Variable: "main", Path: mainDir, IsPrimary: true},
+				{ID: "root-sib", Label: "sib", Variable: "sib", Path: sibDir},
+			},
+		},
+	}
+	seeded := projectpaths.FolderVariables(probeTC)
+	for _, dir := range seeded {
+		testutil.FailErr(t, "mkdir worker root "+dir, os.MkdirAll(dir, 0o755))
+	}
+	for _, tc := range []struct {
+		name     string
+		activeID string
+		wantDir  string
+	}{
+		{"primary_active", "root-main", seeded["main"]},
+		{"nonprimary_active", "root-sib", seeded["sib"]},
+	} {
+		cmdPwd := extractStdout(t, runTool(t, "command", map[string]any{"command": "pwd"}, tc.activeID, branchDir))
+		pyCwd := extractStdout(t, runTool(t, "python", map[string]any{"code": "import os; print(os.getcwd())"}, tc.activeID, branchDir))
+		want := filepath.ToSlash(tc.wantDir)
+		if filepath.ToSlash(cmdPwd) != want || filepath.ToSlash(pyCwd) != want {
+			t.Fatalf("multi-root worker (%s): command pwd=%q python getcwd=%q, want %q", tc.name, cmdPwd, pyCwd, want)
+		}
+	}
 }

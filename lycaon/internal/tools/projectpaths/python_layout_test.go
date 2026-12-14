@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -22,7 +23,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 	outputDir := filepath.Join(tmp, "output")
 	for _, d := range []string{apiDir, webDir, scratchDir, outputDir} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "create directory", err)
 		}
 	}
 
@@ -106,11 +107,11 @@ func TestBindPythonCWDAndScript(t *testing.T) {
 	apiDir := filepath.Join(tmp, "api")
 	subDir := filepath.Join(apiDir, "tests")
 	if err := os.MkdirAll(subDir, 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	filePath := filepath.Join(subDir, "check.py")
 	if err := os.WriteFile(filePath, []byte("print('ok')\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	tc := tools.ToolContext{
@@ -178,16 +179,16 @@ func TestTrailingSpaceCWDAndRevalidationAfterReplacementAndBranchSwitch(t *testi
 	dirSpace := filepath.Join(apiDir, "dir ")
 	for _, d := range []string{dirPlain, dirSpace} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "create directory", err)
 		}
 	}
 	plainScript := filepath.Join(dirPlain, "check.py")
 	spaceScript := filepath.Join(dirSpace, "check.py")
 	if err := os.WriteFile(plainScript, []byte("print('plain')\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(spaceScript, []byte("print('space')\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	tc := tools.ToolContext{
@@ -226,10 +227,10 @@ func TestTrailingSpaceCWDAndRevalidationAfterReplacementAndBranchSwitch(t *testi
 	// Replacing the script file with a new inode invalidates revalidation.
 	tmpNew := filepath.Join(dirSpace, "check.py.new")
 	if err := os.WriteFile(tmpNew, []byte("print('replaced')\n"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.Rename(tmpNew, spaceScript); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "os.Rename failed", err)
 	}
 	if err := RevalidatePythonBoundTarget(context.Background(), tc, layout, scriptSpace); err == nil {
 		t.Fatal("expected revalidation to reject replaced script file")
@@ -238,7 +239,7 @@ func TestTrailingSpaceCWDAndRevalidationAfterReplacementAndBranchSwitch(t *testi
 	// Switching worker branch invalidates revalidation.
 	branchRoot := filepath.Join(tmp, "worker-branch")
 	if err := os.MkdirAll(branchRoot, 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	switchedTC := tc
 	switchedTC.Source.WorkerBranchRoot = branchRoot

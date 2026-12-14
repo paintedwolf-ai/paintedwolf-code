@@ -398,8 +398,8 @@ func buildPortablePythonRequest(
 			SharedTempDir:   layout.SharedTempDir,
 			AllowSharedTemp: !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
 		},
-		Editor:             editorBridge,
-		MutationDoor:       mutationDoor,
+		Editor:       editorBridge,
+		MutationDoor: mutationDoor,
 	}, layout
 }
 

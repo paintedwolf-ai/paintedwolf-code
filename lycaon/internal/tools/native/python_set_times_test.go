@@ -25,11 +25,11 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "data.txt")
 	if err := os.WriteFile(filePath, []byte("hello"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	baseTime := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
 	if err := os.Chtimes(filePath, baseTime, baseTime); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "os.Chtimes failed", err)
 	}
 
 	tc := tools.ToolContext{
@@ -99,7 +99,7 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 	// Actor B changes mtime on disk with identical bytes before Actor A settles.
 	winnerTime := time.Date(2025, 8, 1, 0, 0, 0, 0, time.UTC)
 	if err := os.Chtimes(filePath, winnerTime, winnerTime); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "os.Chtimes failed", err)
 	}
 	conflictReport, err := actorA.Settle(ctx, true)
 	if err == nil || len(conflictReport.Conflicts) == 0 {
@@ -140,13 +140,15 @@ func (s *stubSetTimesEditor) VisitUnsavedDocuments(_ context.Context, _ string, 
 func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "doc.txt")
-	testutil.FailErr(t, "write doc.txt", os.WriteFile(filePath, []byte("same-bytes\n"), 0o644))
 	initialTime := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
-	testutil.FailErr(t, "chtimes initial", os.Chtimes(filePath, initialTime, initialTime))
 
 	t.Run("unchanged bytes on replaced backing file conflicts", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		filePath := filepath.Join(dir, "doc.txt")
+		testutil.FailErr(t, "write doc.txt", os.WriteFile(filePath, []byte("same-bytes\n"), 0o644))
+		testutil.FailErr(t, "chtimes initial", os.Chtimes(filePath, initialTime, initialTime))
+
 		tc := tools.ToolContext{
 			Source: tools.InvocationSource{
 				ActiveRootID: "r1",
@@ -182,6 +184,12 @@ func TestPythonMutationDoorSetTimesReplacedBackingFileAndEditorIdentity(t *testi
 	})
 
 	t.Run("clean editor document and replacement editor ID with same revision conflict", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		filePath := filepath.Join(dir, "doc.txt")
+		testutil.FailErr(t, "write doc.txt", os.WriteFile(filePath, []byte("same-bytes\n"), 0o644))
+		testutil.FailErr(t, "chtimes initial", os.Chtimes(filePath, initialTime, initialTime))
+
 		editor := &stubSetTimesEditor{
 			found: true,
 			doc: tools.EditorDocumentText{

@@ -677,50 +677,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
-	guestCWD := req.CWD
-	if !strings.HasPrefix(guestCWD, "/") {
-		var defaultGuestPath string
-		for _, rs := range rootSpecs {
-			if rs.Default && strings.HasPrefix(rs.GuestPath, "/") {
-				defaultGuestPath = rs.GuestPath
-				break
-			}
-		}
-		if defaultGuestPath == "" {
-			for _, rs := range rootSpecs {
-				if strings.HasPrefix(rs.GuestPath, "/") {
-					defaultGuestPath = rs.GuestPath
-					break
-				}
-			}
-		}
-		if defaultGuestPath != "" {
-			guestCWD = defaultGuestPath
-			if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
-				if defaultGuestPath == "/" {
-					guestCWD = "/" + relCWD
-				} else {
-					guestCWD = defaultGuestPath + "/" + relCWD
-				}
-			}
-		} else {
-			guestCWD = ""
-		}
-	}
-
-	var mounts []pythonruntime.MountSpec
-	for _, rs := range rootSpecs {
-		if strings.HasPrefix(rs.GuestPath, "/") {
-			mounts = append(mounts, pythonruntime.MountSpec{
-				GuestPath: rs.GuestPath,
-				Namespace: pythonruntime.NamespaceWorkspace,
-				RootID:    rs.ID,
-				Branch:    rs.Branch,
-				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
-				ReadOnly:  rs.ReadOnly,
-			})
-		}
-	}
+	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
+	mounts := buildWorkspaceMounts(overlay, rootSpecs)
 
 	var (
 		tempGuestPath string
@@ -803,4 +761,53 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 
 func (s *Service) newDurableExecutionID() string {
 	return uuid.NewString()
+}
+
+func resolveGuestCWD(reqCWD string, rootSpecs []pythondocuments.RootSpec) string {
+	if strings.HasPrefix(reqCWD, "/") {
+		return reqCWD
+	}
+	var defaultGuestPath string
+	for _, rs := range rootSpecs {
+		if rs.Default && strings.HasPrefix(rs.GuestPath, "/") {
+			defaultGuestPath = rs.GuestPath
+			break
+		}
+	}
+	if defaultGuestPath == "" {
+		for _, rs := range rootSpecs {
+			if strings.HasPrefix(rs.GuestPath, "/") {
+				defaultGuestPath = rs.GuestPath
+				break
+			}
+		}
+	}
+	if defaultGuestPath == "" {
+		return ""
+	}
+	relCWD := strings.Trim(strings.TrimSpace(reqCWD), "/")
+	if relCWD == "" || relCWD == "." {
+		return defaultGuestPath
+	}
+	if defaultGuestPath == "/" {
+		return "/" + relCWD
+	}
+	return defaultGuestPath + "/" + relCWD
+}
+
+func buildWorkspaceMounts(overlay *pythondocuments.OverlayAdapter, rootSpecs []pythondocuments.RootSpec) []pythonruntime.MountSpec {
+	var mounts []pythonruntime.MountSpec
+	for _, rs := range rootSpecs {
+		if strings.HasPrefix(rs.GuestPath, "/") {
+			mounts = append(mounts, pythonruntime.MountSpec{
+				GuestPath: rs.GuestPath,
+				Namespace: pythonruntime.NamespaceWorkspace,
+				RootID:    rs.ID,
+				Branch:    rs.Branch,
+				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:  rs.ReadOnly,
+			})
+		}
+	}
+	return mounts
 }

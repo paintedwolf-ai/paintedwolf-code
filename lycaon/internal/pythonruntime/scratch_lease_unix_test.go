@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestUnixScratchLeaseOrphanCollisionPreservesExistingLease(t *testing.T) {
@@ -38,7 +40,7 @@ func TestUnixScratchLeaseOrphanCollisionPreservesExistingLease(t *testing.T) {
 		t.Fatalf("orphan lease altered: %q, %v", string(gotOrphan), err)
 	}
 	if err := os.WriteFile(filepath.Join(lease1.Dir(), "ok.txt"), []byte("ok"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if ent.reads != 0 {
 		t.Fatalf("deterministic scratch naming consumed %d Entropy.Reader() calls, want 0", ent.reads)
@@ -59,7 +61,6 @@ func TestUnixScratchLeaseReplacementAndStaleCleanupIsolation(t *testing.T) {
 		t.Fatalf("nil lease Dir() = %q, want empty", nilLease.Dir())
 	}
 	nilLease.Release()
-	unlockScratchParent(nil)
 
 	root := t.TempDir()
 	outside := t.TempDir()

@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,8 +54,8 @@ func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.A
 	return nil
 }
 
-func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)   { return false, nil }
-func (*pythonPauseApprovalGate) GrantCovers(hitl.ProposedAction) bool          { return false }
+func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)      { return false, nil }
+func (*pythonPauseApprovalGate) GrantCovers(hitl.ProposedAction) bool             { return false }
 func (*pythonPauseApprovalGate) HostResourceLeaseCovers(hitl.ProposedAction) bool { return false }
 func (*pythonPauseApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
 	return hitl.AskQuiet{}, false
@@ -239,6 +239,11 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 	}
 
 	// 4. Worker branch mapping with distinct content + branch switch during approval pause.
+	verifyWorkerBranchApprovalPauseRevalidation(t, base, executor, pauseMgr)
+}
+
+func verifyWorkerBranchApprovalPauseRevalidation(t *testing.T, base string, executor *toolexecution.Executor, pauseMgr *pythonPauseHITL) {
+	t.Helper()
 	trunkDir := filepath.Join(base, "trunk-app")
 	branchRoot := filepath.Join(base, "worker-branch")
 	testutil.FailErr(t, "mkdir trunk", os.MkdirAll(filepath.Join(trunkDir, "tools"), 0o755))
@@ -277,7 +282,7 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 	pauseMgr.onPause = func() {
 		branchHook.switched.Store(true)
 	}
-	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/which.py"}, workerTC)
+	_, err := executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/which.py"}, workerTC)
 	if pauseMgr.calls.Load() != beforePause+1 {
 		t.Fatalf("approval pause count = %d, want %d", pauseMgr.calls.Load(), beforePause+1)
 	}

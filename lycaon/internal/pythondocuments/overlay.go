@@ -22,31 +22,31 @@ const (
 )
 
 type overlayNode struct {
-	mu               sync.Mutex
-	kind             nodeKind
-	target           pythonruntime.CanonicalTarget
-	data             []byte
-	dataShared       bool
-	mode             fs.FileMode
-	accessTime       time.Time
-	modTime          time.Time
-	atimeExplicit    bool
-	mtimeExplicit    bool
+	mu                 sync.Mutex
+	kind               nodeKind
+	target             pythonruntime.CanonicalTarget
+	data               []byte
+	dataShared         bool
+	mode               fs.FileMode
+	accessTime         time.Time
+	modTime            time.Time
+	atimeExplicit      bool
+	mtimeExplicit      bool
 	metadataModified   bool
 	metadataSeq        uint64
 	metadataParentOpID string
-	dev              uint64
-	inode            uint64
-	linkTarget       string
-	createdInOverlay bool
-	contentModified  bool
-	unlinked         bool
-	openReadHandles  int
-	originTarget     *pythonruntime.CanonicalTarget
-	mutationSeq      uint64
-	parentOpID       string
-	writeOriginFrame *pythonruntime.DeclaredFrame
-	flushCloseFrame  *pythonruntime.DeclaredFrame
+	dev                uint64
+	inode              uint64
+	linkTarget         string
+	createdInOverlay   bool
+	contentModified    bool
+	unlinked           bool
+	openReadHandles    int
+	originTarget       *pythonruntime.CanonicalTarget
+	mutationSeq        uint64
+	parentOpID         string
+	writeOriginFrame   *pythonruntime.DeclaredFrame
+	flushCloseFrame    *pythonruntime.DeclaredFrame
 }
 
 // OverlayConfig configures an OverlayAdapter for one Portable Python execution.

@@ -124,7 +124,11 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 
 	checkInstalledRetainedStdout(t, rt, svc, wsSource)
+	checkInstalledSessionOutboundHTTP(t, rt, svc, wsSource)
+}
 
+func checkInstalledSessionOutboundHTTP(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
+	t.Helper()
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
 	// the installed session through the native HTTP authority.
 	var gotPostBody string
@@ -192,7 +196,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("allowed server observed hits=%d body=%q", allowedHits.Load(), gotPostBody)
 	}
 
-	// 3b. Refused outbound POST stops with COMMAND_EFFECT_NOT_ALLOWED and 0 hits.
+	// 3b. Refused outbound POST stops with HTTP_REQUEST_HOST_DENIED and 0 hits.
 	denyRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`,
 		"args": []any{deniedSrv.URL + "/blocked"},

@@ -11,7 +11,7 @@ for the host/desktop stream (`VERSION` + `v*` git tags). See
 
 ### Changed
 
-- Portable Python mounts admitted project folders, session scratch, and read-only session output at their real host paths instead of synthetic `/workspace`, `@label`, `/scratch`, `/runtime`, or `/tmp` guest spellings. Update any scripts or workflows that referenced those retired guest paths to use relative paths, real host paths, `$<folder>` / `os.environ["<folder>"]` bindings, or `TMPDIR`.
+- Portable Python mounts admitted project folders, session scratch, and read-only session output at their real host paths instead of synthetic `/workspace`, `/scratch`, `/runtime`, or `/tmp` guest spellings. Structured `@label/path` tool arguments remain supported where accepted, and `/tmp` or `/workspace` may still be ordinary admitted host paths. Update any scripts or workflows that depended on those retired synthetic guest mounts to use relative paths, real host paths, `$name` folder variables in commands, `os.environ["name"]` in direct Python, or `TMPDIR`.
 
 ## [1.0.3-rc2]
 

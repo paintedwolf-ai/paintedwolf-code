@@ -18,6 +18,7 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 	ctx := context.Background()
 
 	t.Run("preexisting .tmp symlink fails closed", func(t *testing.T) {
+		t.Parallel()
 		base := t.TempDir()
 		scratchDir := filepath.Join(base, "scratch")
 		outsideDir := filepath.Join(base, "outside")
@@ -26,12 +27,12 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 		testutil.FailErr(t, "symlink .tmp", os.Symlink(outsideDir, filepath.Join(scratchDir, ".tmp")))
 
 		_, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			ExecutionID:     "exec-shared-tmp-symlink",
-			SessionID:       "sess-shared-tmp",
-			Actor:           "agent:coder",
-			View:            "workspace",
-			Mode:            pythonruntime.ModeCode,
-			Code:            "print('should-not-run')",
+			ExecutionID: "exec-shared-tmp-symlink",
+			SessionID:   "sess-shared-tmp",
+			Actor:       "agent:coder",
+			View:        "workspace",
+			Mode:        pythonruntime.ModeCode,
+			Code:        "print('should-not-run')",
 			TempLayout: portablepython.TempLayoutConfig{
 				AllowSharedTemp: true,
 				SharedTempDir:   filepath.ToSlash(filepath.Join(scratchDir, ".tmp")),
@@ -43,18 +44,19 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 	})
 
 	t.Run("read-only invocation cannot write shared temp through enclosing parent", func(t *testing.T) {
+		t.Parallel()
 		base := t.TempDir()
 		scratchDir := filepath.Join(base, "scratch")
 		sharedTmp := filepath.Join(scratchDir, ".tmp")
 		testutil.FailErr(t, "mkdir shared tmp", os.MkdirAll(sharedTmp, 0o700))
 
 		resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
-			ExecutionID:     "exec-ro-shared-tmp",
-			SessionID:       "sess-ro-shared-tmp",
-			Actor:           "agent:coder",
-			View:            "workspace",
-			Mode:            pythonruntime.ModeCode,
-			ReadOnly:        true,
+			ExecutionID: "exec-ro-shared-tmp",
+			SessionID:   "sess-ro-shared-tmp",
+			Actor:       "agent:coder",
+			View:        "workspace",
+			Mode:        pythonruntime.ModeCode,
+			ReadOnly:    true,
 			TempLayout: portablepython.TempLayoutConfig{
 				AllowSharedTemp: true,
 				SharedTempDir:   filepath.ToSlash(sharedTmp),

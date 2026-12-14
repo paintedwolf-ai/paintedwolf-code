@@ -217,10 +217,12 @@ func (c *controlBridgeFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	return c.Stat(p)
 }
 
-func (c *controlBridgeFS) Mkdir(string, fs.FileMode) experimentalsys.Errno { return experimentalsys.EROFS }
-func (c *controlBridgeFS) Unlink(string) experimentalsys.Errno             { return experimentalsys.EROFS }
-func (c *controlBridgeFS) Rmdir(string) experimentalsys.Errno              { return experimentalsys.EROFS }
-func (c *controlBridgeFS) Rename(string, string) experimentalsys.Errno     { return experimentalsys.EROFS }
+func (c *controlBridgeFS) Mkdir(string, fs.FileMode) experimentalsys.Errno {
+	return experimentalsys.EROFS
+}
+func (c *controlBridgeFS) Unlink(string) experimentalsys.Errno         { return experimentalsys.EROFS }
+func (c *controlBridgeFS) Rmdir(string) experimentalsys.Errno          { return experimentalsys.EROFS }
+func (c *controlBridgeFS) Rename(string, string) experimentalsys.Errno { return experimentalsys.EROFS }
 
 type controlBridgeDirFile struct {
 	experimentalsys.UnimplementedFile

@@ -129,7 +129,7 @@ func (f *ConfinedTempFS) OpenFile(p string, flag experimentalsys.Oflag, perm fs.
 			_ = of.Close()
 			return nil, osErrToSysErrno(serr)
 		}
-		if !info.IsDir() && fileNlink(info) > 1 {
+		if !info.IsDir() && fspath.LinkCount(info) > 1 {
 			_ = of.Close()
 			return nil, experimentalsys.EACCES
 		}
@@ -288,7 +288,7 @@ func (f *ConfinedTempFS) UtimensWithFollow(p string, atim, mtim int64, follow bo
 	if serr != nil {
 		return osErrToSysErrno(serr)
 	}
-	if !info.IsDir() && fileNlink(info) > 1 {
+	if !info.IsDir() && fspath.LinkCount(info) > 1 {
 		return experimentalsys.EACCES
 	}
 	aTime, mTime := resolveConfinedTimes(info, atim, mtim)
@@ -350,7 +350,7 @@ func (hf *confinedTempFile) checkWriteAllowed() experimentalsys.Errno {
 	if err != nil {
 		return osErrToSysErrno(err)
 	}
-	if !info.IsDir() && fileNlink(info) > 1 {
+	if !info.IsDir() && fspath.LinkCount(info) > 1 {
 		return experimentalsys.EACCES
 	}
 	return 0

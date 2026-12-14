@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestViewGateOneWayAndControlBridge(t *testing.T) {
@@ -194,9 +196,9 @@ func TestCleanupStaleScratchRespectsOSHeldLease(t *testing.T) {
 	}
 
 	// Create an orphaned directory (no active lease).
-	orphanDir, err := os.MkdirTemp(root, "pw-py-scratch-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp orphan: %v", err)
+	orphanDir := filepath.Join(root, "pw-py-scratch-orphan")
+	if err := os.Mkdir(orphanDir, 0o700); err != nil {
+		t.Fatalf("Mkdir orphan: %v", err)
 	}
 
 	removed, err := CleanOrphanedScratchDirs(root)
@@ -219,14 +221,14 @@ func TestConfinedTempFSRejectsHardLinkBeforeTruncateAndStaleHandles(t *testing.T
 	base := t.TempDir()
 	tracked := filepath.Join(base, "tracked.txt")
 	if err := os.WriteFile(tracked, []byte("KEEP_ME"), 0o644); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	tmpDir := filepath.Join(base, "tmp")
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.Link(tracked, filepath.Join(tmpDir, "hardlink.txt")); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "os.Link failed", err)
 	}
 
 	stale := false
@@ -236,9 +238,7 @@ func TestConfinedTempFSRejectsHardLinkBeforeTruncateAndStaleHandles(t *testing.T
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "NewConfinedTempFS failed", err)
 	defer func() { _ = ctfs.Close() }()
 
 	// Opening an existing hard link with O_WRONLY|O_TRUNC must fail WITHOUT truncating tracked.txt!
@@ -276,6 +276,7 @@ func TestSharedAccountingSpansMultiRootMountsForBudgetAndUnclosedWriters(t *test
 	t.Parallel()
 
 	t.Run("unclosed writer on second mount tracked independently without budget stop", func(t *testing.T) {
+		t.Parallel()
 		gate := NewViewGate()
 		gate.Activate()
 		latch := NewStopLatch(nil)
@@ -338,6 +339,7 @@ func TestSharedAccountingSpansMultiRootMountsForBudgetAndUnclosedWriters(t *test
 	})
 
 	t.Run("shared staged-byte budget spans two mounts and latches stop", func(t *testing.T) {
+		t.Parallel()
 		gate := NewViewGate()
 		gate.Activate()
 		latch := NewStopLatch(nil)
@@ -436,10 +438,10 @@ func TestDeterministicScratchCollisionsIsolationAndDisposal(t *testing.T) {
 
 	// Isolation: files in lease1 and lease2 are independent.
 	if err := os.WriteFile(filepath.Join(lease1.Dir(), "marker.txt"), []byte("one"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := os.WriteFile(filepath.Join(lease2.Dir(), "marker.txt"), []byte("two"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 
 	// Independent disposal: releasing lease1 leaves lease2 intact.

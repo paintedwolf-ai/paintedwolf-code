@@ -305,26 +305,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		}
 	}
 
-	var argv []string
-	if r.useTrustedBootstrap {
-		cwd := resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD)
-		argv, err = BuildBootstrapArgv(BootstrapConfig{
-			Mode:           inv.Mode,
-			Code:           inv.Code,
-			Script:         inv.Script,
-			Module:         inv.Module,
-			CLI:            inv.CLI,
-			ConsoleEntry:   inv.ConsoleEntry,
-			CWD:            cwd,
-			Args:           inv.Args,
-			PackagesMount:  DefaultGuestPackagesMount,
-			ScratchMount:   tempGuestPath,
-			ActivatePath:   GuestActivatePath,
-			HTTPBridgePath: inv.HTTPBridgePath,
-		})
-	} else {
-		argv, err = BuildArgv(inv)
-	}
+	argv, err := buildExecutionArgv(r.useTrustedBootstrap, r.workspaceMount, tempGuestPath, inv)
 	if err != nil {
 		return nil, err
 	}
@@ -352,34 +333,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 		if mErr != nil {
 			return nil, fmt.Errorf("compile metered wasm module: %w", mErr)
 		}
-		// Instantiate without auto-running _start so we can seed __pw_fuel first.
-		mod, runErr = r.rt.InstantiateModule(execCtx, targetMod, modCfg.WithStartFunctions())
-		if runErr == nil && mod != nil {
-			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				if mg, ok := g.(api.MutableGlobal); ok {
-					mg.Set(inv.Limits.MaxGuestWork)
-				}
-			}
-			if startFn := mod.ExportedFunction("_start"); startFn != nil {
-				_, runErr = startFn.Call(execCtx)
-			}
-			if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
-				rem := signedWASI64(g.Get())
-				if rem < 0 {
-					fuelUsed := inv.Limits.MaxGuestWork
-					if fuelUsed < math.MaxUint64 {
-						fuelUsed++
-					}
-					meter.SetGuestWork(fuelUsed)
-					latch.Trigger(TerminalStop{
-						Code:   StopWorkLimitExceeded,
-						Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", inv.Limits.MaxGuestWork),
-					})
-				} else if uint64(rem) <= inv.Limits.MaxGuestWork {
-					meter.SetGuestWork(inv.Limits.MaxGuestWork - uint64(rem))
-				}
-			}
-		}
+		mod, runErr = runMeteredWasmModule(execCtx, r.rt, targetMod, modCfg, inv.Limits.MaxGuestWork, meter, latch)
 	} else {
 		mod, runErr = r.rt.InstantiateModule(execCtx, r.compiled, modCfg)
 	}
@@ -430,6 +384,68 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	settlePythonWorkspace(execCtx, inv.Workspace, res, latch)
 
 	return res, nil
+}
+
+func buildExecutionArgv(useTrustedBootstrap bool, workspaceMount, tempGuestPath string, inv Invocation) ([]string, error) {
+	if !useTrustedBootstrap {
+		return BuildArgv(inv)
+	}
+	cwd := resolveBootstrapCWD(workspaceMount, tempGuestPath, inv.CWD)
+	return BuildBootstrapArgv(BootstrapConfig{
+		Mode:           inv.Mode,
+		Code:           inv.Code,
+		Script:         inv.Script,
+		Module:         inv.Module,
+		CLI:            inv.CLI,
+		ConsoleEntry:   inv.ConsoleEntry,
+		CWD:            cwd,
+		Args:           inv.Args,
+		PackagesMount:  DefaultGuestPackagesMount,
+		ScratchMount:   tempGuestPath,
+		ActivatePath:   GuestActivatePath,
+		HTTPBridgePath: inv.HTTPBridgePath,
+	})
+}
+
+func runMeteredWasmModule(
+	execCtx context.Context,
+	rt wazero.Runtime,
+	targetMod wazero.CompiledModule,
+	modCfg wazero.ModuleConfig,
+	maxGuestWork uint64,
+	meter *WorkMeter,
+	latch *StopLatch,
+) (api.Module, error) {
+	// Instantiate without auto-running _start so we can seed __pw_fuel first.
+	mod, runErr := rt.InstantiateModule(execCtx, targetMod, modCfg.WithStartFunctions())
+	if runErr != nil || mod == nil {
+		return mod, runErr
+	}
+	if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
+		if mg, ok := g.(api.MutableGlobal); ok {
+			mg.Set(maxGuestWork)
+		}
+	}
+	if startFn := mod.ExportedFunction("_start"); startFn != nil {
+		_, runErr = startFn.Call(execCtx)
+	}
+	if g := mod.ExportedGlobal(FuelGlobalExportName); g != nil {
+		rem := signedWASI64(g.Get())
+		if rem < 0 {
+			fuelUsed := maxGuestWork
+			if fuelUsed < math.MaxUint64 {
+				fuelUsed++
+			}
+			meter.SetGuestWork(fuelUsed)
+			latch.Trigger(TerminalStop{
+				Code:   StopWorkLimitExceeded,
+				Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", maxGuestWork),
+			})
+		} else if uint64(rem) <= maxGuestWork {
+			meter.SetGuestWork(maxGuestWork - uint64(rem))
+		}
+	}
+	return mod, runErr
 }
 
 func wasiClockResolution(nanos int64) sys.ClockResolution {

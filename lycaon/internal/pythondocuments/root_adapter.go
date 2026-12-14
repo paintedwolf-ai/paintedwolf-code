@@ -22,9 +22,9 @@ type RootAdapter struct {
 }
 
 var (
-	_ pythonruntime.WorkspaceAdapter = (*RootAdapter)(nil)
-	_ pythonruntime.TimestampAdapter = (*RootAdapter)(nil)
-	_ pythonruntime.TimestampAdapter = (*OverlayAdapter)(nil)
+	_ pythonruntime.WorkspaceAdapter   = (*RootAdapter)(nil)
+	_ pythonruntime.TimestampAdapter   = (*RootAdapter)(nil)
+	_ pythonruntime.TimestampAdapter   = (*OverlayAdapter)(nil)
 	_ pythonruntime.TimestampGuestFile = (*overlayFile)(nil)
 )
 

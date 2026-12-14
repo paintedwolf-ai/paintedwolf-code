@@ -509,6 +509,61 @@ func isPreviewAccessErrno(errno pythonruntime.Errno) bool {
 	return errno == pythonruntime.ErrnoEACCES || errno == pythonruntime.ErrnoEPERM
 }
 
+func resolvePreviewDirectoryIndex(
+	r *http.Request,
+	w http.ResponseWriter,
+	workspace pythonruntime.WorkspaceAdapter,
+	observer pythonruntime.OperationObserver,
+	reqSeq *atomic.Uint64,
+	execID string,
+	boundDir boundPreviewDir,
+	dirPath string,
+	readOpID string,
+) (string, string, pythonruntime.CanonicalTarget, bool) {
+	ctx := r.Context()
+	indexPath := joinWorkspacePath(dirPath, "index.html")
+	idxInfo, idxErrno := workspace.Stat(ctx, indexPath)
+	if idxErrno != pythonruntime.ErrnoSuccess {
+		observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{
+			Succeeded: false,
+			Errno:     idxErrno,
+		})
+		if isPreviewAccessErrno(idxErrno) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return "", "", pythonruntime.CanonicalTarget{}, false
+		}
+		http.NotFound(w, r)
+		return "", "", pythonruntime.CanonicalTarget{}, false
+	}
+	idxTarget := normalizePreviewTarget(idxInfo.Target, indexPath)
+	if idxInfo.IsDir || !targetWithinBoundDir(idxTarget, boundDir.target) {
+		observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{
+			Succeeded: false,
+			Errno:     pythonruntime.ErrnoEACCES,
+		})
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return "", "", pythonruntime.CanonicalTarget{}, false
+	}
+	idxOpID := fmt.Sprintf("preview-read-%d", reqSeq.Add(1))
+	idxDec, idxErr := observer.Admit(ctx, pythonruntime.ReachedOperation{
+		OperationID: idxOpID,
+		ExecutionID: execID,
+		Family:      pythonruntime.EffectFilesystemRead,
+		Operation:   "preview.read",
+		Target:      idxTarget,
+	})
+	if idxErr != nil || idxDec.Kind != pythonruntime.DecisionAllow {
+		observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{
+			Succeeded: false,
+			Errno:     pythonruntime.ErrnoEACCES,
+		})
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return "", "", pythonruntime.CanonicalTarget{}, false
+	}
+	observer.RecordOutcome(ctx, readOpID, pythonruntime.OperationOutcome{Succeeded: true})
+	return indexPath, idxOpID, idxTarget, true
+}
+
 func newScopedWorkspaceHandler(
 	workspace pythonruntime.WorkspaceAdapter,
 	observer pythonruntime.OperationObserver,
@@ -577,45 +632,13 @@ func newScopedWorkspaceHandler(
 		}
 
 		if info.IsDir {
-			targetPath = joinWorkspacePath(targetPath, "index.html")
-			idxInfo, idxErrno := workspace.Stat(r.Context(), targetPath)
-			if idxErrno != pythonruntime.ErrnoSuccess {
-				observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
-					Succeeded: false,
-					Errno:     idxErrno,
-				})
-				if isPreviewAccessErrno(idxErrno) {
-					http.Error(w, "forbidden", http.StatusForbidden)
-					return
-				}
-				http.NotFound(w, r)
+			var ok bool
+			targetPath, readOpID, canonicalTarget, ok = resolvePreviewDirectoryIndex(
+				r, w, workspace, observer, &reqSeq, execID, boundDir, targetPath, readOpID,
+			)
+			if !ok {
 				return
 			}
-			idxTarget := normalizePreviewTarget(idxInfo.Target, targetPath)
-			if idxInfo.IsDir || !targetWithinBoundDir(idxTarget, boundDir.target) {
-				observer.RecordOutcome(r.Context(), readOpID, pythonruntime.OperationOutcome{
-					Succeeded: false,
-					Errno:     pythonruntime.ErrnoEACCES,
-				})
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			// Re-admit resolved index.html canonical target as well.
-			idxOpID := fmt.Sprintf("preview-read-%d", reqSeq.Add(1))
-			idxDec, idxErr := observer.Admit(r.Context(), pythonruntime.ReachedOperation{
-				OperationID: idxOpID,
-				ExecutionID: execID,
-				Family:      pythonruntime.EffectFilesystemRead,
-				Operation:   "preview.read",
-				Target:      idxTarget,
-			})
-			if idxErr != nil || idxDec.Kind != pythonruntime.DecisionAllow {
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
-			readOpID = idxOpID
-			info = idxInfo
-			canonicalTarget = idxTarget
 		}
 
 		f, errno := workspace.Open(r.Context(), pythonruntime.OpenRequest{

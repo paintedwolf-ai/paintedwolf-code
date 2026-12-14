@@ -85,3 +85,15 @@ func StatDevIno(info os.FileInfo) (dev, ino uint64, ok bool) {
 	}
 	return uint64(st.Dev), st.Ino, true
 }
+
+// LinkCount returns the hard-link count for info when available, 0 for nil, and
+// 1 when the underlying OS metadata does not expose a link count.
+func LinkCount(info os.FileInfo) uint64 {
+	if info == nil {
+		return 0
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return uint64(st.Nlink)
+	}
+	return 1
+}

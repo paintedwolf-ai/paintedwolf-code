@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestHostSpelledMountsActivationAndTimesBothEngines(t *testing.T) {
@@ -44,20 +46,34 @@ func TestHostSpelledMountsActivationAndTimesBothEngines(t *testing.T) {
 			t.Cleanup(func() { _ = rt.Close(context.Background()) })
 
 			t.Run("slash_root_shadowing_and_post_activation", func(t *testing.T) {
-				gate := NewViewGate()
-				// Place shadowing project modules at "/" to prove trusted
-				// bootstrap loads only from verified image roots before activation.
-				ws := newMemWorkspaceAdapter(map[string][]byte{
-					"json.py":   []byte("raise RuntimeError('shadowed json loaded during bootstrap')\n"),
-					"yaml.py":   []byte("raise RuntimeError('shadowed yaml loaded during bootstrap')\n"),
-					"hello.txt": []byte("from-slash-root"),
-				})
-				var stdout, stderr bytes.Buffer
-				res, err := rt.Execute(context.Background(), Invocation{
-					ExecutionID: "slash-shadow-" + string(backend),
-					Mode:        ModeCode,
-					CWD:         "/",
-					Code: `import os
+				verifySlashRootShadowing(t, rt, backend)
+			})
+			t.Run("host_paths_parent_eperm_and_confined_temp_utime_copy2", func(t *testing.T) {
+				verifyHostPathsAndConfinedTemp(t, rt, backend)
+			})
+			t.Run("admitted /tmp and slash mounts independent of disposable private temp and concurrent lease", func(t *testing.T) {
+				verifyAdmittedTmpAndSlashDualMount(t, rt, backend)
+			})
+		})
+	}
+}
+
+func verifySlashRootShadowing(t *testing.T, rt Runtime, backend BackendKind) {
+	t.Helper()
+	gate := NewViewGate()
+	// Place shadowing project modules at "/" to prove trusted
+	// bootstrap loads only from verified image roots before activation.
+	ws := newMemWorkspaceAdapter(map[string][]byte{
+		"json.py":   []byte("raise RuntimeError('shadowed json loaded during bootstrap')\n"),
+		"yaml.py":   []byte("raise RuntimeError('shadowed yaml loaded during bootstrap')\n"),
+		"hello.txt": []byte("from-slash-root"),
+	})
+	var stdout, stderr bytes.Buffer
+	res, err := rt.Execute(context.Background(), Invocation{
+		ExecutionID: "slash-shadow-" + string(backend),
+		Mode:        ModeCode,
+		CWD:         "/",
+		Code: `import os
 assert os.getcwd() == "/", os.getcwd()
 assert open("/hello.txt").read() == "from-slash-root"
 assert "hello.txt" in os.listdir("/")
@@ -69,58 +85,57 @@ except PermissionError:
     pass
 print("slash-ok")
 `,
-					Mounts: []MountSpec{{
-						GuestPath: "/",
-						Namespace: NamespaceWorkspace,
-						RootID:    "slash",
-						Adapter:   ws,
-					}},
-					ViewGate: gate,
-					Limits:   ResourceLimits{Timeout: 60 * time.Second},
-					Stdout:   &stdout,
-					Stderr:   &stderr,
-				})
-				if err != nil {
-					t.Fatalf("Execute: %v", err)
-				}
-				if !gate.Active() || res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(stdout.String()) != "slash-ok" {
-					t.Fatalf("slash run failed: active=%v exit=%d clean=%v stdout=%q stderr=%q", gate.Active(), res.ExitCode, res.CleanCompletion, stdout.String(), stderr.String())
-				}
-			})
+		Mounts: []MountSpec{{
+			GuestPath: "/",
+			Namespace: NamespaceWorkspace,
+			RootID:    "slash",
+			Adapter:   ws,
+		}},
+		ViewGate: gate,
+		Limits:   ResourceLimits{Timeout: 60 * time.Second},
+		Stdout:   &stdout,
+		Stderr:   &stderr,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if !gate.Active() || res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(stdout.String()) != "slash-ok" {
+		t.Fatalf("slash run failed: active=%v exit=%d clean=%v stdout=%q stderr=%q", gate.Active(), res.ExitCode, res.CleanCompletion, stdout.String(), stderr.String())
+	}
+}
 
-			t.Run("host_paths_parent_eperm_and_confined_temp_utime_copy2", func(t *testing.T) {
-				base := t.TempDir()
-				projPath := filepath.ToSlash(filepath.Join(base, "project"))
-				sibPath := filepath.ToSlash(filepath.Join(base, "sibling"))
-				sharedTmp := filepath.Join(base, "shared-tmp")
-				if err := os.MkdirAll(sharedTmp, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(sharedTmp, "one.txt"), []byte("alpha"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(sharedTmp, "two.txt"), []byte("beta"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				ctfs, err := NewConfinedTempFS(sharedTmp, false, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = ctfs.Close() }()
+func verifyHostPathsAndConfinedTemp(t *testing.T, rt Runtime, backend BackendKind) {
+	t.Helper()
+	base := t.TempDir()
+	projPath := filepath.ToSlash(filepath.Join(base, "project"))
+	sibPath := filepath.ToSlash(filepath.Join(base, "sibling"))
+	sharedTmp := filepath.Join(base, "shared-tmp")
+	if err := os.MkdirAll(sharedTmp, 0o700); err != nil {
+		testutil.FailErr(t, "create directory", err)
+	}
+	if err := os.WriteFile(filepath.Join(sharedTmp, "one.txt"), []byte("alpha"), 0o644); err != nil {
+		testutil.FailErr(t, "write file", err)
+	}
+	if err := os.WriteFile(filepath.Join(sharedTmp, "two.txt"), []byte("beta"), 0o644); err != nil {
+		testutil.FailErr(t, "write file", err)
+	}
+	ctfs, err := NewConfinedTempFS(sharedTmp, false, nil)
+	testutil.FailErr(t, "NewConfinedTempFS failed", err)
+	defer func() { _ = ctfs.Close() }()
 
-				projWS := newMemWorkspaceAdapter(map[string][]byte{"note.txt": []byte("proj-note")})
-				sibWS := newMemWorkspaceAdapter(map[string][]byte{"data.txt": []byte("sib-data")})
+	projWS := newMemWorkspaceAdapter(map[string][]byte{"note.txt": []byte("proj-note")})
+	sibWS := newMemWorkspaceAdapter(map[string][]byte{"data.txt": []byte("sib-data")})
 
-				var stdout, stderr bytes.Buffer
-				res, err := rt.Execute(context.Background(), Invocation{
-					ExecutionID: "host-paths-" + string(backend),
-					Mode:        ModeCode,
-					CWD:         projPath,
-					Env: map[string]string{
-						"PROJ": projPath,
-						"SIB":  sibPath,
-					},
-					Code: `import errno, os, shutil
+	var stdout, stderr bytes.Buffer
+	res, err := rt.Execute(context.Background(), Invocation{
+		ExecutionID: "host-paths-" + string(backend),
+		Mode:        ModeCode,
+		CWD:         projPath,
+		Env: map[string]string{
+			"PROJ": projPath,
+			"SIB":  sibPath,
+		},
+		Code: `import errno, os, shutil
 assert os.getcwd() == os.environ["PROJ"], os.getcwd()
 assert open("note.txt").read() == "proj-note"
 assert open(os.path.join(os.environ["SIB"], "data.txt")).read() == "sib-data"
@@ -147,35 +162,36 @@ st = os.stat(one)
 assert int(st.st_mtime) == 1700000100, st.st_mtime
 print("host-paths-ok")
 `,
-					Mounts: []MountSpec{
-						{GuestPath: projPath, Namespace: NamespaceWorkspace, RootID: "proj", Adapter: projWS},
-						{GuestPath: sibPath, Namespace: NamespaceWorkspace, RootID: "sib", Adapter: sibWS},
-					},
-					TempGuestPath: filepath.ToSlash(sharedTmp),
-					TempHostFS:    ctfs,
-					Limits:        ResourceLimits{Timeout: 60 * time.Second},
-					Stdout:        &stdout,
-					Stderr:        &stderr,
-				})
-				if err != nil {
-					t.Fatalf("Execute: %v", err)
-				}
-				if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(stdout.String()) != "host-paths-ok" {
-					t.Fatalf("host-paths run failed: exit=%d clean=%v stdout=%q stderr=%q", res.ExitCode, res.CleanCompletion, stdout.String(), stderr.String())
-				}
-			})
+		Mounts: []MountSpec{
+			{GuestPath: projPath, Namespace: NamespaceWorkspace, RootID: "proj", Adapter: projWS},
+			{GuestPath: sibPath, Namespace: NamespaceWorkspace, RootID: "sib", Adapter: sibWS},
+		},
+		TempGuestPath: filepath.ToSlash(sharedTmp),
+		TempHostFS:    ctfs,
+		Limits:        ResourceLimits{Timeout: 60 * time.Second},
+		Stdout:        &stdout,
+		Stderr:        &stderr,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(stdout.String()) != "host-paths-ok" {
+		t.Fatalf("host-paths run failed: exit=%d clean=%v stdout=%q stderr=%q", res.ExitCode, res.CleanCompletion, stdout.String(), stderr.String())
+	}
+}
 
-			t.Run("admitted /tmp and slash mounts independent of disposable private temp and concurrent lease", func(t *testing.T) {
-				tmpWS := newMemWorkspaceAdapter(map[string][]byte{"admitted.txt": []byte("from-admitted-tmp")})
-				slashWS := newMemWorkspaceAdapter(map[string][]byte{"root_marker.txt": []byte("from-slash-root")})
+func verifyAdmittedTmpAndSlashDualMount(t *testing.T, rt Runtime, backend BackendKind) {
+	t.Helper()
+	tmpWS := newMemWorkspaceAdapter(map[string][]byte{"admitted.txt": []byte("from-admitted-tmp")})
+	slashWS := newMemWorkspaceAdapter(map[string][]byte{"root_marker.txt": []byte("from-slash-root")})
 
-				runOne := func(id string) error {
-					var out, errBuf bytes.Buffer
-					res, err := rt.Execute(context.Background(), Invocation{
-						ExecutionID: id,
-						Mode:        ModeCode,
-						CWD:         "/tmp",
-						Code: `import os
+	runOne := func(id string) error {
+		var out, errBuf bytes.Buffer
+		res, err := rt.Execute(context.Background(), Invocation{
+			ExecutionID: id,
+			Mode:        ModeCode,
+			CWD:         "/tmp",
+			Code: `import os
 assert open("/tmp/admitted.txt").read() == "from-admitted-tmp"
 assert open("/root_marker.txt").read() == "from-slash-root"
 td = os.environ["TMPDIR"]
@@ -185,32 +201,29 @@ open(p, "w").write("private-ok")
 assert open(p).read() == "private-ok"
 print("dual-mount-ok")
 `,
-						Mounts: []MountSpec{
-							{GuestPath: "/tmp", Namespace: NamespaceWorkspace, RootID: "tmp-root", Adapter: tmpWS},
-							{GuestPath: "/", Namespace: NamespaceWorkspace, RootID: "slash-root", Adapter: slashWS},
-						},
-						Limits: ResourceLimits{Timeout: 60 * time.Second},
-						Stdout: &out,
-						Stderr: &errBuf,
-					})
-					if err != nil {
-						return err
-					}
-					if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(out.String()) != "dual-mount-ok" {
-						return os.ErrInvalid
-					}
-					return nil
-				}
-
-				errCh := make(chan error, 2)
-				go func() { errCh <- runOne("exec-concurrent-1-" + string(backend)) }()
-				go func() { errCh <- runOne("exec-concurrent-2-" + string(backend)) }()
-				for i := 0; i < 2; i++ {
-					if err := <-errCh; err != nil {
-						t.Fatalf("concurrent dual-mount execution failed: %v", err)
-					}
-				}
-			})
+			Mounts: []MountSpec{
+				{GuestPath: "/tmp", Namespace: NamespaceWorkspace, RootID: "tmp-root", Adapter: tmpWS},
+				{GuestPath: "/", Namespace: NamespaceWorkspace, RootID: "slash-root", Adapter: slashWS},
+			},
+			Limits: ResourceLimits{Timeout: 60 * time.Second},
+			Stdout: &out,
+			Stderr: &errBuf,
 		})
+		if err != nil {
+			return err
+		}
+		if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(out.String()) != "dual-mount-ok" {
+			return os.ErrInvalid
+		}
+		return nil
+	}
+
+	errCh := make(chan error, 2)
+	go func() { errCh <- runOne("exec-concurrent-1-" + string(backend)) }()
+	go func() { errCh <- runOne("exec-concurrent-2-" + string(backend)) }()
+	for i := 0; i < 2; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent dual-mount execution failed: %v", err)
+		}
 	}
 }
