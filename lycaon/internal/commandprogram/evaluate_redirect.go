@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -156,7 +157,7 @@ func preflight(list []commandsurface.Statement, ports EvaluationPorts) error {
 	var err error
 	refuse := func(loc commandsurface.SyntaxLocation, expected string) {
 		if err == nil {
-			err = &EvaluationRefusal{SourceUnitID: ports.Invocation.SourceUnitID, Code: "COMMAND_SYNTAX_UNSUPPORTED", Node: loc, Expected: expected}
+			err = &EvaluationRefusal{SourceUnitID: ports.Invocation.SourceUnitID, Code: policycode.CommandSyntaxUnsupported, Node: loc, Expected: expected}
 		}
 	}
 	var statements func([]commandsurface.Statement)

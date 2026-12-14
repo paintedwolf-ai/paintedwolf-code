@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 	"time"
 )
@@ -143,10 +144,10 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	owner = owner.Normalized()
 	if mode != DeliveryCollect && mode != DeliveryWake {
-		return "", &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "delivery", Message: "delivery must be collect or wake"}
+		return "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "delivery", Message: "delivery must be collect or wake"}
 	}
 	if owner.Kind == OwnerJob && mode == DeliveryWake {
-		return "", &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "worker watches cannot request ambient wake"}
+		return "", &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "worker watches cannot request ambient wake"}
 	}
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -164,12 +165,12 @@ func (s *Store) SetDelivery(ctx context.Context, owner Owner, handle string, mod
 	}
 	if mode == DeliveryWake {
 		if reg.Cursors[standingDraftCursorKey] != "" {
-			return "", &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "standing watch drafts cannot use ambient wake"}
+			return "", &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "standing watch drafts cannot use ambient wake"}
 		}
 		if reg.Lifecycle.Repeat {
 			for _, cond := range reg.Conditions {
 				if cond.Kind == "timer" {
-					return "", &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "repeating timer watches cannot request ambient wake"}
+					return "", &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "repeating timer watches cannot request ambient wake"}
 				}
 			}
 		}

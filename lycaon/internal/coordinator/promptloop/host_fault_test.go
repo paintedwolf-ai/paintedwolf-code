@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/google/uuid"
@@ -41,7 +42,7 @@ func (r *refusingRecorder) Settle(_ context.Context, id string, in invocation.Se
 		Receipt: &api.InvocationReceipt{
 			ID: id, Status: api.InvocationStatusError, Invoked: in.Invoked,
 			Evidence: api.InvocationEvidence{Kind: invocation.EvidenceKindHostFault},
-			Failure:  &api.InvocationFailure{Code: invocation.SettlementRefusedCode, Class: api.FailureClassHostFault},
+			Failure:  &api.InvocationFailure{Code: policycode.InvocationSettlementRefused.String(), Class: api.FailureClassHostFault},
 		},
 		Violation: errors.New("fixture violation"),
 	}
@@ -116,7 +117,7 @@ func TestRefusedSettlementEndsTurnAsHostFault(t *testing.T) {
 	}
 	first := results["first"]
 	if first == nil || first.Outcome != api.ToolResultOutcomeError ||
-		!strings.Contains(first.Content, invocation.SettlementRefusedCode) ||
+		!strings.Contains(first.Content, policycode.InvocationSettlementRefused.String()) ||
 		strings.Contains(first.Content, "Wrote 3 bytes") ||
 		first.Invocation == nil || first.Invocation.Failure == nil ||
 		first.Invocation.Failure.Class != api.FailureClassHostFault {

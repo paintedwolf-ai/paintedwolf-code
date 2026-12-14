@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -42,7 +43,7 @@ func (t *SourceHistoryTool) runDiff(
 	if versionID == "" {
 		if baseVersionID != "" {
 			return "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_REQUIRED",
+				Code: policycode.SourceVersionRequired,
 				Data: map[string]any{
 					"mode":   "diff",
 					"detail": "base_version_id requires version_id",
@@ -61,7 +62,7 @@ func (t *SourceHistoryTool) runDiff(
 		head, err := ledger.Files.ResolveHead(ctx, tctx.Identity.ProjectID, branch, rootID, rel)
 		if err != nil {
 			return "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_NOT_FOUND",
+				Code: policycode.SourceVersionNotFound,
 				Data: map[string]any{
 					"version_id": baseVersionID,
 					"detail":     fmt.Sprintf("cannot resolve %s head for %s: %v", baseVersionID, display, err),
@@ -86,7 +87,7 @@ func (t *SourceHistoryTool) runDiff(
 			expectedPath = comp.Before.Path
 		}
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_PATH_MISMATCH",
+			Code: policycode.SourceVersionPathMismatch,
 			Data: map[string]any{
 				"version_id":    versionID,
 				"path":          display,
@@ -288,7 +289,7 @@ func resolveDiffEnd(
 func comparisonError(err error, versionID string) error {
 	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
 		return &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_NOT_FOUND",
+			Code: policycode.SourceVersionNotFound,
 			Data: map[string]any{
 				"version_id": versionID,
 				"detail":     "one of the requested versions was not found in this project",
@@ -335,7 +336,7 @@ func rejectUndiffableSide(name string, side sourceledger.ComparisonSide) error {
 	switch side.Availability {
 	case api.SourceContentAvailabilityUnavailable, api.SourceContentAvailabilityNotCaptured, api.SourceContentAvailabilityBinary, api.SourceContentAvailabilityUnresolved:
 		return &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_UNAVAILABLE",
+			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
 				"version_id": side.VersionID,
 				"side":       name,

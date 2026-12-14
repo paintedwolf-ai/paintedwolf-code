@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestOffenderIdentityDistinguishesHandlesOnSharedPath(t *testing.T) {
@@ -62,7 +63,7 @@ func TestOffenderIdentityDistinguishesHandlesOnSharedPath(t *testing.T) {
 				}
 				seenOffenders[offender] = subj.name
 
-				key := GroundingOffenderKey(InvestCitationUnverifiableCode, OffenderHintData([]string{offender}))
+				key := GroundingOffenderKey(policycode.InvestCitationUnverifiable.String(), OffenderHintData([]string{offender}))
 				if prev, dup := seenKeys[key]; dup {
 					t.Errorf("key collision %q between %s and %s", key, prev, subj.name)
 				}
@@ -119,7 +120,7 @@ func TestOffenderIdentityHandleOnlyEmptyPath(t *testing.T) {
 		if offender != tc.want {
 			t.Errorf("%s: FormatResolutionOffender = %q, want %q", tc.name, offender, tc.want)
 		}
-		key := GroundingOffenderKey(InvestCitationUnverifiableCode, OffenderHintData([]string{offender}))
+		key := GroundingOffenderKey(policycode.InvestCitationUnverifiable.String(), OffenderHintData([]string{offender}))
 		if prev, dup := seenKeys[key]; dup {
 			t.Errorf("key collision %q between %s and %s", key, prev, tc.name)
 		}
@@ -138,8 +139,8 @@ func TestOffenderIdentityIdenticalTupleProducesIdenticalKey(t *testing.T) {
 	if offA != offB {
 		t.Fatalf("identical tuple produced different offenders: %q vs %q", offA, offB)
 	}
-	keyA := GroundingOffenderKey(InvestCitationUnverifiableCode, OffenderHintData([]string{offA}))
-	keyB := GroundingOffenderKey(InvestCitationUnverifiableCode, OffenderHintData([]string{offB}))
+	keyA := GroundingOffenderKey(policycode.InvestCitationUnverifiable.String(), OffenderHintData([]string{offA}))
+	keyB := GroundingOffenderKey(policycode.InvestCitationUnverifiable.String(), OffenderHintData([]string{offB}))
 	if keyA != keyB {
 		t.Fatalf("identical tuple produced different keys: %q vs %q", keyA, keyB)
 	}

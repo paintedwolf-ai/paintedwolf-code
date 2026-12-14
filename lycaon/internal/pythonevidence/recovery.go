@@ -6,22 +6,13 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-)
-
-// OAR policy and ordinary-failure codes handled by the PY05 recovery contract.
-const (
-	StopPythonToolRequired   pythonruntime.StopCode = "PYTHON_TOOL_REQUIRED"
-	StopHTTPHostDenied       pythonruntime.StopCode = "HTTP_REQUEST_HOST_DENIED"
-	StopWritePathDenied      pythonruntime.StopCode = "WRITE_PATH_DENIED"
-	StopPythonException      pythonruntime.StopCode = "PYTHON_RUNTIME_EXCEPTION"
-	StopProjectRunnerFailure pythonruntime.StopCode = "PROJECT_RUNNER_FAILURE"
-	StopShellStageFailure    pythonruntime.StopCode = "SHELL_STAGE_FAILURE"
 )
 
 // RuntimeKind classifies the child operation or stage independently of the
@@ -71,7 +62,7 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 // RecoveryStopContext captures the initiating tool, stopped stage/child facts,
 // and prior effects needed to populate pack-owned OAR recovery facts.
 type RecoveryStopContext struct {
-	PolicyCode            pythonruntime.StopCode          `json:"policy_code"`
+	PolicyCode            policycode.Code                 `json:"policy_code"`
 	InitiatingTool        string                          `json:"initiating_tool,omitempty"`
 	StageName             string                          `json:"stage_name,omitempty"`
 	ChildOperation        string                          `json:"child_operation,omitempty"`
@@ -123,7 +114,7 @@ type NativeReadCallForm struct {
 // InitiatingTool (`Invocation.Tool`) and stage/runtime facts are preserved
 // independently; no inline Go recovery prose is generated.
 type OARRecoveryFacts struct {
-	PolicyCode             pythonruntime.StopCode          `json:"policy_code"`
+	PolicyCode             policycode.Code                 `json:"policy_code"`
 	InitiatingTool         string                          `json:"initiating_tool,omitempty"`
 	StageName              string                          `json:"stage_name,omitempty"`
 	ChildOperation         string                          `json:"child_operation,omitempty"`
@@ -161,19 +152,17 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 	}
 
 	switch {
-	case ctx.PolicyCode == StopPythonToolRequired:
-		populatePythonToolRequired(surface, &facts)
-	case ctx.PolicyCode == StopPythonException || (facts.InitiatingTool == "python" && facts.RuntimeKind == RuntimeKindPortablePython && ctx.PolicyCode == ""):
+	case facts.InitiatingTool == "python" && facts.RuntimeKind == RuntimeKindPortablePython && ctx.PolicyCode.IsZero():
 		populateDirectPythonException(surface, &facts)
-	case ctx.PolicyCode == StopProjectRunnerFailure || facts.RuntimeKind == RuntimeKindProjectRunner:
+	case facts.RuntimeKind == RuntimeKindProjectRunner:
 		populateProjectRunnerFailure(surface, &facts)
-	case ctx.PolicyCode == StopShellStageFailure || facts.RuntimeKind == RuntimeKindShellStage:
+	case facts.RuntimeKind == RuntimeKindShellStage:
 		facts.DiagnosticPreserved = true
-	case ctx.PolicyCode == StopHTTPHostDenied || ctx.PolicyCode == StopWritePathDenied:
+	case ctx.PolicyCode == policycode.HttpRequestHostDenied || ctx.PolicyCode == policycode.WritePathDenied:
 		// Switching languages cannot grant permission; preserve denial and any held op.
-	case ctx.PolicyCode == pythonruntime.StopRevisionConflict:
+	case ctx.PolicyCode == policycode.CommandRevisionConflict:
 		populateRevisionConflict(surface, ctx, &facts)
-	case ctx.PolicyCode == pythonruntime.StopEffectNotAllowed:
+	case ctx.PolicyCode == policycode.CommandEffectNotAllowed:
 		populateEffectNotAllowed(surface, ctx, &facts)
 	default:
 		if !surface.ReadOnly && surface.DirectPythonOffered && facts.PendingHeldOperationID == "" {
@@ -281,15 +270,6 @@ func populateDirectPythonException(surface ReachableSurface, facts *OARRecoveryF
 
 func populateProjectRunnerFailure(surface ReachableSurface, facts *OARRecoveryFacts) {
 	facts.DiagnosticPreserved = true
-	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
-}
-
-func populatePythonToolRequired(surface ReachableSurface, facts *OARRecoveryFacts) {
-	if surface.DirectPythonOffered {
-		facts.ReachableDirectPython = directPythonForm()
-	} else if surface.RequestToolsAvailable && slices.Contains(surface.RequestableTools, "python") {
-		facts.RequestableNeed = requestPythonNeedForm()
-	}
 	facts.AdmittedExternalRunner = admittedRunnerForm(surface)
 }
 

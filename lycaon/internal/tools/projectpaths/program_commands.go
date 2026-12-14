@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -79,7 +80,7 @@ func (p *ProgramPaths) commandOutput(ctx context.Context, name string, argv comm
 	}
 	args := bound.Operands().Values()
 	usage := func(reason string) error {
-		return &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: name, Command: name, ExpectedForm: spec.Argv, Cause: errors.New(reason)}
+		return &PathError{Code: policycode.CommandOperandInvalid, Operand: name, Command: name, ExpectedForm: spec.Argv, Cause: errors.New(reason)}
 	}
 	if name == "native_path" {
 		if !bound.EndOfOptions || len(args) == 0 || !operandsFollowEnd(argv) {

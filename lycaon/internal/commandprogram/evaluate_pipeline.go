@@ -256,7 +256,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 
 func (r stageResult) incomplete() error {
 	t := r.result.Terminal
-	if r.err != nil || r.result.StopCode != "" || (t != toolcontract.ProducerCompleted && t != toolcontract.ProducerFailed) {
+	if r.err != nil || !r.result.StopCode.IsZero() || (t != toolcontract.ProducerCompleted && t != toolcontract.ProducerFailed) {
 		return errStageIncomplete
 	}
 	return nil

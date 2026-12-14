@@ -9,6 +9,7 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-review-identity: [unaccounted_group_ids]
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-families: [verdict_repairable]
 message: The review leaves scanner groups unaccounted.
 what: '{{ paintedwolf.rejection_reason }}{% if paintedwolf.unaccounted_group_ids %}: {{ paintedwolf.unaccounted_group_ids }}{% if paintedwolf.unaccounted_omitted %} and {{ paintedwolf.unaccounted_omitted }} more{% endif %}{% endif %}.'
 cause: The review must account for every scanner group before the report phase.

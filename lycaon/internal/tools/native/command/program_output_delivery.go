@@ -4,14 +4,14 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -108,7 +108,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		DetailRef:                projection.DetailReference,
 		State:                    projection.Program.State,
 		Status:                   result.Status,
-		StopCode:                 result.StopCode,
+		StopCode:                 result.StopCode.String(),
 		ExecutedChildren:         projection.ExecutedChildren,
 		CompletedEffects:         projection.CompletedEffects,
 		UncertainEffects:         projection.UncertainEffects,

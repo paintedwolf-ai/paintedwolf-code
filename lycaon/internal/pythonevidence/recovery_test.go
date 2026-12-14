@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -86,7 +87,6 @@ func TestReachableSurfaceFromRequestDerivesFromFrozenToolReach(t *testing.T) {
 
 func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 	stopCtx := RecoveryStopContext{
-		PolicyCode:            StopPythonToolRequired,
 		InitiatingTool:        "command",
 		StoppedOperationID:    "op-cmd-1",
 		StoppedOperation:      "python3 script.py",
@@ -134,12 +134,14 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 	}
 
 	// 3. Completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
+
+	// A completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
 	f3 := BuildOARRecoveryFacts(ReachableSurface{}, stopCtx)
 	if !f3.NoRecoveryRoute || f3.PriorEffects != 2 || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
 		t.Fatalf("expected NoRecoveryRoute with prior effects preserved, got %+v", f3)
 	}
 
-	// 4. Read-only surface must NEVER emit external runner or mutating python retry.
+	// A read-only surface must NEVER emit external runner or mutating python retry.
 	f4 := BuildOARRecoveryFacts(ReachableSurface{
 		DirectPythonOffered:    true,
 		CommandOffered:         true,
@@ -148,7 +150,7 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		NativeReadOffered:      true,
 		ReadOnly:               true,
 	}, RecoveryStopContext{
-		PolicyCode:            pythonruntime.StopEffectNotAllowed,
+		PolicyCode:            policycode.CommandEffectNotAllowed,
 		InitiatingTool:        "command",
 		StoppedOperationID:    "op-write-1",
 		PriorCompletedEffects: 1,

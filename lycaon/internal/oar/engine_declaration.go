@@ -87,6 +87,7 @@ type AnchorProfileMap struct {
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
 	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
+	ToolProperty string `yaml:"tool_property,omitempty" json:"-"`
 	Name         string `yaml:"name" json:"name"`
 	Type         string `yaml:"type" json:"type"`
 	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
@@ -159,12 +160,19 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 	}
 	facts := make(map[string]string, len(d.HostFacts))
 	details := make(map[string]bool)
+	toolProps := make(map[string]bool)
 	for _, f := range d.HostFacts {
 		if f.ReviewDetail != "" {
 			if details[f.ReviewDetail] {
 				return nil, fmt.Errorf("duplicate review detail %q", f.ReviewDetail)
 			}
 			details[f.ReviewDetail] = true
+		}
+		if f.ToolProperty != "" {
+			if toolProps[f.ToolProperty] {
+				return nil, fmt.Errorf("duplicate tool property %q", f.ToolProperty)
+			}
+			toolProps[f.ToolProperty] = true
 		}
 		if _, dup := facts[f.Name]; dup {
 			return nil, fmt.Errorf("[OAR-FACT-19] host fact %s is declared twice", f.Name)

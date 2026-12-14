@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/structrewrite"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,7 +31,7 @@ func TestMutationTimeoutPreservesFileAndReportsHostCause(t *testing.T) {
 	tool := &WriteTool{Boundary: nativefixture.Boundary(t)}
 	_, err := tool.Run(context.Background(), map[string]any{"path": "script.sh", "content": proposed}, nativefixture.Context(dir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "MUTATION_PARSE_INCOMPLETE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.MutationParseIncomplete {
 		t.Fatalf("write result = %v", err)
 	}
 	if reject.Data["parse_reason"] != "timeout" || reject.Data["parse_timeout_ms"] != int64(1) || reject.Data["parse_source_bytes"] != len(proposed) || reject.Data["parse_phase"] != "candidate" {
@@ -72,7 +73,7 @@ func TestCleanCandidateDoesNotRequireParsingExhaustedOriginal(t *testing.T) {
 func TestPatternParserFailureIsNotBadPattern(t *testing.T) {
 	failure := &tsparse.Failure{Reason: "canceled", Language: "swift", TimeoutMS: 5000, SourceBytes: 30}
 	reject := sourceview.ParseReject("Level.swift", "source", &structrewrite.PatternError{Cause: failure})
-	if reject == nil || reject.Code != "SOURCE_PARSE_INCOMPLETE" || reject.Data["parse_phase"] != "pattern" {
+	if reject == nil || reject.Code != policycode.SourceParseIncomplete || reject.Data["parse_phase"] != "pattern" {
 		t.Fatalf("lost pattern parser failure: %+v", reject)
 	}
 }
@@ -89,7 +90,7 @@ func TestWriteSyntaxOverrideStillChecksContentAndRecordsReason(t *testing.T) {
 	testutil.FailErr(t, "write with explicit override", err)
 	got, err := os.ReadFile(filepath.Join(dir, "a.go"))
 	testutil.FailErr(t, "read overridden mutation", err)
-	if string(got) != content || !tc.Effects.Out.Facts.HasCode(tools.SyntaxCheckOverriddenCode) {
+	if string(got) != content || !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatalf("mutation or override record missing: %q %+v", got, tc.Effects.Out.Facts)
 	}
 	_, err = tool.Run(context.Background(), map[string]any{

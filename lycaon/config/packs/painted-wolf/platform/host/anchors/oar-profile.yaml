@@ -317,19 +317,26 @@ host_facts:
    observation: Agent-policy files, relative to the write root, that gained unmerged Git index stages during the command; empty when none.
  - name: paintedwolf.tool_is_state
    type: bool
+   tool_property: state
  - name: paintedwolf.tool_is_delegation
    type: bool
+   tool_property: delegation
  - name: paintedwolf.tool_is_python
    type: bool
+   tool_property: python
  - name: paintedwolf.tool_is_program
    type: bool
+   tool_property: program
  - name: paintedwolf.tool_is_task
    type: bool
+   tool_property: task
  - name: paintedwolf.tool_payload_chunkable
    type: bool
+   tool_property: payload_chunkable
    observation: True when this tool's arguments carry a free-form payload the model can split across calls; false when its arguments are always small.
  - name: paintedwolf.tool_is_handoff
    type: bool
+   tool_property: handoff
  - name: paintedwolf.unobserved_cited_paths
    type: list<string>
  - name: paintedwolf.unobserved_cited_urls

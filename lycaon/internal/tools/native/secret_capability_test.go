@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -107,7 +108,7 @@ func TestSecretGenerateProjectScopeRequiresPurpose(t *testing.T) {
 			ToolCallID: "generate-project"},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SECRET_GENERATE_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SecretGenerateInvalid {
 		t.Fatalf("error = %v want SECRET_GENERATE_INVALID", err)
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -191,7 +192,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	testutil.FailErr(t, "execute refused outbound POST from installed session", err)
 	var denyResp portablepython.ToolResponse
 	testutil.FailErr(t, "decode refused POST response", json.Unmarshal([]byte(denyRaw), &denyResp))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
 	if deniedHits.Load() != 0 {

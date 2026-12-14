@@ -19,11 +19,11 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -464,7 +464,7 @@ func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st 
 		}
 	}
 	if blocked {
-		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != toolrejection.ToolActionInTextCode {
+		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != policycode.ToolActionInText {
 			return true, reject
 		}
 		st.output.rejection = reject

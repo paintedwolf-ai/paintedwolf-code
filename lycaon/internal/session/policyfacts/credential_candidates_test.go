@@ -41,10 +41,10 @@ func TestCredentialCandidateObservationDoesNotLatchOrFilter(t *testing.T) {
 		for _, name := range []string{"paintedwolf.credential_harvested", "paintedwolf.credential_length", "paintedwolf.credential_fingerprint"} {
 			testutil.FailErr(t, "produce "+name, gc.Ensure(name))
 		}
-		if gc.Published["paintedwolf.credential_harvested"] != true || gc.Published["paintedwolf.credential_length"] != 8 {
-			t.Fatalf("facts = %#v", gc.Published)
+		if !gc.Credential.CredentialHarvested || gc.Credential.CredentialLength != 8 {
+			t.Fatalf("facts = %#v", gc.Credential)
 		}
-		if gc.Published["paintedwolf.credential_fingerprint"] == "password" {
+		if gc.Credential.CredentialFingerprint == "password" {
 			t.Fatal("plaintext fingerprint")
 		}
 	}

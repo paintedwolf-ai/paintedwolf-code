@@ -16,9 +16,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -125,8 +126,8 @@ func assertOtherSessionListenerGuidance(t *testing.T, registry *tools.DefaultReg
 	if outcome.Listener == nil || outcome.Listener.Handle != "bg-1" {
 		t.Fatalf("unexpected sidecar listener: %+v", outcome.Listener)
 	}
-	if !outcome.Facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode) {
-		t.Fatalf("expected %s to be raised, got %+v", toolrejection.HTTPRequestLoopbackOtherSessionCode, outcome.Facts)
+	if !outcome.Facts.HasCode(policycode.HttpRequestLoopbackOtherSession) {
+		t.Fatalf("expected %s to be raised, got %+v", policycode.HttpRequestLoopbackOtherSession, outcome.Facts)
 	}
 }
 
@@ -175,8 +176,8 @@ func assertReplacedListenerAmbiguity(t *testing.T, registry *tools.DefaultRegist
 	if parsed.Listener.Kind != "" || parsed.Listener.PID != 0 || len(parsed.Listener.Holders) != 2 {
 		t.Fatalf("expected 2 holders without guessing single identity, got %+v", parsed.Listener)
 	}
-	if !outcome.Facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode) {
-		t.Fatalf("expected %s when replaced holder includes other_session", toolrejection.HTTPRequestLoopbackOtherSessionCode)
+	if !outcome.Facts.HasCode(policycode.HttpRequestLoopbackOtherSession) {
+		t.Fatalf("expected %s when replaced holder includes other_session", policycode.HttpRequestLoopbackOtherSession)
 	}
 }
 
@@ -221,8 +222,8 @@ func assertContainerMismatchGuidance(t *testing.T, registry *tools.DefaultRegist
 	if outcome.Listener == nil || !outcome.Listener.ContainerMismatch || outcome.Listener.PublishedContainer == nil {
 		t.Fatalf("expected container_mismatch on listener fact, got %+v", outcome.Listener)
 	}
-	if !outcome.Facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode) {
-		t.Fatalf("expected %s on container mismatch", toolrejection.HTTPRequestLoopbackOtherSessionCode)
+	if !outcome.Facts.HasCode(policycode.HttpRequestLoopbackOtherSession) {
+		t.Fatalf("expected %s on container mismatch", policycode.HttpRequestLoopbackOtherSession)
 	}
 }
 
@@ -247,7 +248,7 @@ func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
 				t.Errorf("kind %q on fact %v: listener not attached", kind, onFact)
 			}
 			want := kind == api.LoopbackHolderKindOtherSession
-			if got := outcome.Facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode); got != want {
+			if got := outcome.Facts.HasCode(policycode.HttpRequestLoopbackOtherSession); got != want {
 				t.Errorf("kind %q on fact %v: warned %v, want %v", kind, onFact, got, want)
 			}
 		}

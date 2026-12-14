@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -28,7 +29,7 @@ func TestProviderJSONRecoveryCopyIsBounded(t *testing.T) {
 		gc.SetContentObservation(ContentObservation{ToolCallUnparsed: true, ToolCallDiagnostic: tc.diagnostic})
 		res, err := p.EvaluateBlock(context.Background(), AnchorContentOutput, gc)
 		testutil.FailErr(t, "evaluate", err)
-		if !res.Enforced || res.Decision == nil || res.Decision.Code != "TOOL_CALL_UNPARSED" {
+		if !res.Enforced || res.Decision == nil || res.Decision.Code != policycode.ToolCallUnparsed {
 			t.Fatalf("missing parser rejection: %#v", res)
 		}
 		if !strings.Contains(res.Decision.Copy["cause"], tc.cause) {

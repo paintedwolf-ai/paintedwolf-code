@@ -54,7 +54,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	if err := validateNativeManifest(cfg); err != nil {
+	if err := validateNativeManifest(cfg, retirements); err != nil {
 		return err
 	}
 
@@ -142,7 +142,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 }
 
 // validateNativeManifest checks every declared native tool contract table.
-func validateNativeManifest(cfg nativemanifest.Config) error {
+func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]string) error {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		return err
 	}
@@ -158,6 +158,7 @@ func validateNativeManifest(cfg nativemanifest.Config) error {
 		cfg.ValidateGrantTargetScopes,
 		cfg.ValidateSpawnsProcess,
 		cfg.ValidateSurveyNeutral,
+		cfg.ValidateToolClasses,
 		cfg.ValidateBoundedInProcess,
 		cfg.ValidateChunkablePayload,
 		cfg.ValidateDetachAfterBudget,
@@ -172,6 +173,13 @@ func validateNativeManifest(cfg nativemanifest.Config) error {
 		if err := check(known); err != nil {
 			return err
 		}
+	}
+	retired := func(tool string) bool {
+		_, ok := retirements[tool]
+		return ok
+	}
+	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
+		return err
 	}
 	// Path mutations include host-produced tools without model schemas.
 	knownOrHostProduced := func(tool string) bool {
@@ -306,6 +314,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		}
 	}
 	b.WriteString("}\n\n")
+	renderToolNames(&b, rows)
+	renderCatalogNames(&b, cfg, rows)
+	renderToolClasses(&b, cfg, rows)
 	b.WriteString("var compiledFamilies = map[string][]string{\n")
 	for _, id := range cfg.FamilyIDs() {
 		b.WriteString("\t")

@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -75,7 +75,7 @@ func (e *Capabilities) preflightSocketCapability(
 	// Held sessions cannot outlive one-action direct-IP review.
 	if capReq.DirectIP != nil && !contract.Supports(toolcontract.CapabilityDirectIP) {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeDirectIPRequestInvalid,
+			Code: policycode.SandboxDirectIpRequestInvalid,
 			Data: map[string]any{
 				"reason":                     "a held session cannot hold one-action direct network authority",
 				"successor":                  "command",
@@ -206,7 +206,7 @@ func (e *Capabilities) preflightSocketCapability(
 	for _, grant := range requested {
 		if !capabilitygrants.GrantAuthorized(grant, authorized) {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-				Code: isolation.CodeSocketPathChanged,
+				Code: policycode.SandboxSocketPathChanged,
 				Data: map[string]any{"reason": "approval did not install current-call socket authority"},
 			})
 		}

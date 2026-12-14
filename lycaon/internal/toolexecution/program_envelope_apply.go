@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -69,7 +70,7 @@ func (e *Executor) ApplyProgramProgress(
 		surfaceTools, err := surfaceCommandFormTools(tc.Turn.TurnSurfaceID)
 		if err != nil || (surfaceTools != nil && !surfaceTools["update_progress"]) {
 			return result, &toolrejection.ToolReject{
-				Code:         "TOOL_NOT_OFFERED",
+				Code:         policycode.ToolNotOffered,
 				OwnerRef:     "progress",
 				BeforeEffect: true,
 				Data: map[string]any{

@@ -230,6 +230,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 			return sourcecatalog.Snapshot{}, nil
 		}
 	})
+
 	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project", err)
 	rootA := proj.Roots[0].Path

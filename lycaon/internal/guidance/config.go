@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/pkg/api"
 
 	"gopkg.in/yaml.v3"
 )
@@ -64,17 +65,20 @@ func (c *HintConfig) InSessionRetryCodes() []string {
 
 // HintEntry holds rule metadata and its normalized presentation fields.
 type HintEntry struct {
-	Emit          string        `yaml:"x-paintedwolf-emit,omitempty"`
-	Effect        string        `yaml:"effect,omitempty"`
-	Anchor        string        `yaml:"on,omitempty"`
-	Tools         []string      `yaml:"tools,omitempty"`
-	Message       string        `yaml:"message,omitempty"`
-	What          string        `yaml:"what,omitempty"`
-	Cause         string        `yaml:"cause,omitempty"`
-	Why           string        `yaml:"why,omitempty"`
-	Fix           string        `yaml:"fix,omitempty"`
-	Instead       string        `yaml:"instead,omitempty"`
-	Evidence      *EvidenceMeta `yaml:"x-paintedwolf-evidence,omitempty"`
+	Emit     string        `yaml:"x-paintedwolf-emit,omitempty"`
+	Effect   string        `yaml:"effect,omitempty"`
+	Anchor   string        `yaml:"on,omitempty"`
+	Tools    []string      `yaml:"tools,omitempty"`
+	Message  string        `yaml:"message,omitempty"`
+	What     string        `yaml:"what,omitempty"`
+	Cause    string        `yaml:"cause,omitempty"`
+	Why      string        `yaml:"why,omitempty"`
+	Fix      string        `yaml:"fix,omitempty"`
+	Instead  string        `yaml:"instead,omitempty"`
+	Evidence *EvidenceMeta `yaml:"x-paintedwolf-evidence,omitempty"`
+	// UIVisibility is the result visibility the registry derived from the
+	// code's declared category, severity and emit channel.
+	UIVisibility  api.ToolResultUiVisibility `yaml:"-"`
 	HintEntryRule `yaml:",inline"`
 }
 

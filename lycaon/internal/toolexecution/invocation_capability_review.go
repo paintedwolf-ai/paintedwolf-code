@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -219,15 +219,15 @@ func buildComposedApprovalRaise(
 
 func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
 	if final == nil {
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	}
 	switch final.Status {
 	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	case hitl.DecisionStatusExpired:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
 	case hitl.DecisionStatusCanceled:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
@@ -463,7 +463,7 @@ func (e *Executor) collectToolPolicyReviews(
 			// follow the profile, so they are asked apart.
 			if reached && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
 				var reject *toolrejection.ToolReject
-				if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
+				if errors.As(policyErr, &reject) && reject.Code != policycode.ApprovalRuleDenied {
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}
@@ -630,31 +630,32 @@ func (e *Executor) bindPreflightStageOperation(evalTool string, command toolcont
 // capabilityReviewDenialCodeAndPath is the refusal a declined capability card
 // reports for its first target kind that has one; a path-backed refusal also
 // names the target's label. The switch names every approval target kind.
-func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
+func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
-		return isolation.CodeApprovalUnavailable, ""
+		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
 		case api.ApprovalTargetKindWriteRoot, api.ApprovalTargetKindCredentialFile, api.ApprovalTargetKindKeyMaterial:
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
 		case api.ApprovalTargetKindReadPath:
-			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 		case api.ApprovalTargetKindPath:
 			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
-				return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+				return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 			}
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
 		case api.ApprovalTargetKindSocket:
-			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxSocketPathDenied, strings.TrimSpace(target.Label)
 		case api.ApprovalTargetKindProcessControl, api.ApprovalTargetKindCredentialStore, api.ApprovalTargetKindHostExecution:
-			return isolation.CodeExecutionCapabilityDenied, ""
+			return policycode.SandboxExecutionCapabilityDenied, ""
 		case api.ApprovalTargetKindDirectIP:
-			return isolation.CodeDirectIPDenied, ""
+			return policycode.SandboxDirectIpDenied, ""
 		case api.ApprovalTargetKindLocalPort:
 			return localPortDenialCode(target), ""
+			return localPortDenialCode(target), ""
 		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
-			return isolation.CodeLocalNetworkDenied, ""
+			return policycode.SandboxLocalNetworkDenied, ""
 		case api.ApprovalTargetKindAction, api.ApprovalTargetKindActionSet, api.ApprovalTargetKindTool,
 			api.ApprovalTargetKindHostResource, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
 			api.ApprovalTargetKindSecret, api.ApprovalTargetKindSecretRecipient,
@@ -662,21 +663,21 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string)
 			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
 	}
-	return isolation.CodeApprovalUnavailable, ""
+	return policycode.SandboxApprovalUnavailable, ""
 }
 
 // localPortDenialCode is the refusal the single-axis and combined local
 // network reviews give for the directions a local port target asks for.
-func localPortDenialCode(target hitl.ApprovalTarget) string {
+func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 	listen, _ := target.Details["listen"].(bool)
 	connect, _ := target.Details["connect"].(bool)
 	switch {
 	case listen && connect:
-		return isolation.CodeLocalNetworkDenied
+		return policycode.SandboxLocalNetworkDenied
 	case listen:
-		return isolation.CodeLocalListenDenied
+		return policycode.SandboxLocalListenDenied
 	default:
-		return isolation.CodeLoopbackConnectDenied
+		return policycode.SandboxLoopbackConnectDenied
 	}
 }
 

@@ -128,9 +128,9 @@ func FactsFromData(data map[string]any) map[string]any {
 	publishParserFacts(out)
 	tool, _ := data["tool"].(string)
 	if tool != "" {
-		python, program := ToolExecutionClasses(tool)
-		out["paintedwolf.tool_is_python"] = python
-		out["paintedwolf.tool_is_program"] = program
+		classes := toolcontract.InvocationClassesOf(tool)
+		out["paintedwolf.tool_is_python"] = classes.Python
+		out["paintedwolf.tool_is_program"] = classes.Program
 	}
 	args, _ := data["tool_args"].(map[string]any)
 	snapshot, observed := data[CapabilitySnapshotKey].(toolcontract.ToolCapabilitySnapshot)

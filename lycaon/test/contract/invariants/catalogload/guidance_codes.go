@@ -5,8 +5,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -70,23 +71,23 @@ func hintCode(code string) invariants.Anchor {
 var guidanceCodes = []invariants.Invariant{
 	codesOnChannel("ambient-grounding-codes-emit-on-their-guard", "guard:ambient_grounding", true, AmbientGroundingCodes...),
 	codesOnChannel("coordinator-batch-guard-codes-emit-on-their-guard", "guard:coordinator", true,
-		guard.CoordinatorBatchAlreadyClosedCode, guard.CoordinatorBatchWrongPhaseCode),
+		policycode.CoordinatorBatchAlreadyClosed.String(), policycode.CoordinatorBatchWrongPhase.String()),
 	codesOnChannel("investigate-guard-codes-emit-on-their-guard", "guard:coordinator_investigate", true, InvestigateGroundingCodes...),
 	codesOnChannel("synthesis-guard-codes-emit-on-their-guard", "guard:coordinator_synthesis", true, SynthesisGroundingCodes...),
 	codesOnChannel("worker-summary-guard-codes-have-emission-sites", "", true, append(append([]string{}, workerSummaryCodes...), WorkerGroundingCodes...)...),
 	codesOnChannel("worker-grounding-codes-emit-on-the-worker-summary-guard", "guard:worker_summary", false, WorkerGroundingCodes...),
-	codesOnChannel("host-turn-requires-wait-code-emits-on-the-coordinator-guard", "guard:coordinator", true, guard.CoordinatorHostTurnRequiresWaitCode),
+	codesOnChannel("host-turn-requires-wait-code-emits-on-the-coordinator-guard", "guard:coordinator", true, policycode.CoordinatorHostTurnRequiresWait.String()),
 	codesOnChannel("tool-envelope-hint-codes-have-production-emission", "", true, toolEnvelopeHintCodes...),
 	codesOnChannel("doom-loop-hint-codes-emit-on-their-guard", "guard:doom_loop", false, "DOOM_LOOP_REPEAT", "DOOM_LOOP_REPEAT_WARN"),
 	{
 		// Synthesis grounding retries in session, except the missing-citation
 		// warning, which the model cannot fix by retrying.
 		Name:    "synthesis-grounding-retry-policy",
-		Anchors: append(hintAnchors(SynthesisGroundingCodes), hintCode(guidance.SynthCitationsRequiredCode)),
+		Anchors: append(hintAnchors(SynthesisGroundingCodes), hintCode(policycode.SynthCitationsRequired.String())),
 		Check: func(r *invariants.Run) {
 			cfg := invariants.HintConfig(r.Corpus)
 			for _, code := range SynthesisGroundingCodes {
-				if want := code != guidance.SynthCitationsRequiredCode; cfg.IsInSessionRetry(code) != want {
+				if want := code != policycode.SynthCitationsRequired.String(); cfg.IsInSessionRetry(code) != want {
 					r.Report("synthesis code %s in-session retry = %v, want %v", code, !want, want)
 				}
 			}

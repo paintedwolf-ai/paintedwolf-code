@@ -20,6 +20,14 @@ type evalHolder struct {
 	decl        *EngineDeclaration
 	// snapshot precedes this occurrence's side-effects ([OAR-FIRE-5]).
 	snapshot map[string]map[CounterKind]int64
+	// cachedAct reuses the occurrence's projected activation map across
+	// non-detector rules while lazy provider state is unchanged.
+	cachedAct      map[string]any
+	cachedGC       *GuardContext
+	cachedDecl     *EngineDeclaration
+	cachedAnchor   string
+	cachedLazyVer  uint64
+	cachedObsFuncs map[string]func(any) (any, error)
 }
 
 func newEvalHolder(gc *GuardContext, rules *RuleSet, counters *CounterStore) *evalHolder {
@@ -43,6 +51,45 @@ func newEvalHolderWithDecl(gc *GuardContext, rules *RuleSet, counters *CounterSt
 
 func (h *evalHolder) set(gc *GuardContext) { h.gc = gc }
 func (h *evalHolder) get() *GuardContext   { return h.gc }
+
+func (h *evalHolder) obsFuncs() map[string]func(any) (any, error) {
+	if h == nil {
+		return specObservationFuncs(nil)
+	}
+	if h.cachedObsFuncs == nil {
+		h.cachedObsFuncs = specObservationFuncs(h)
+	}
+	return h.cachedObsFuncs
+}
+
+func (h *evalHolder) activationFor(gc *GuardContext, decl *EngineDeclaration, isDetector bool) (map[string]any, error) {
+	if isDetector || h == nil {
+		return activationWithDeclaration(gc, decl)
+	}
+	anchor := ""
+	var lazyVer uint64
+	if gc != nil {
+		anchor = gc.Anchor
+		lazyVer = gc.lazyVersion()
+	}
+	if h.cachedAct != nil && h.cachedGC == gc && h.cachedDecl == decl && h.cachedAnchor == anchor && h.cachedLazyVer == lazyVer {
+		if gc != nil {
+			h.cachedAct["fire_count"] = gc.Counters.FireCount
+			h.cachedAct["breaker_count"] = gc.Counters.BreakerCount
+		}
+		return h.cachedAct, nil
+	}
+	act, err := activationWithDeclaration(gc, decl)
+	if err != nil {
+		return nil, err
+	}
+	h.cachedAct = act
+	h.cachedGC = gc
+	h.cachedDecl = decl
+	h.cachedAnchor = anchor
+	h.cachedLazyVer = lazyVer
+	return act, nil
+}
 
 func (h *evalHolder) setCurrentRule(r *Rule) {
 	if h != nil {
@@ -109,7 +156,7 @@ func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) 
 		name := publishedName(fn.name, fn.tier)
 		out[name] = func(arg any) (any, error) {
 			gc := holder.get()
-			if gc != nil && gc.Published != nil {
+			if gc != nil && gc.FromScenario && gc.Published != nil {
 				if v, ok := gc.Published[name]; ok {
 					return v, nil
 				}
@@ -199,9 +246,9 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 			decl = gc.effectiveDeclaration()
 		}
 		var act map[string]any
-		act, err = activationWithDeclaration(gc, decl)
+		act, err = holder.activationFor(gc, decl, r.Kind == KindDetector)
 		if err == nil {
-			ok, err = r.document.EvaluateCondition(act, specObservationFuncs(holder))
+			ok, err = r.document.EvaluateCondition(act, holder.obsFuncs())
 		}
 	} else {
 		ok, err = evalCondition(holder, r.When, gc)

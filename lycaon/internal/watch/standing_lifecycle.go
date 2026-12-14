@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,7 +84,7 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 			return StandingWatch{}, tErr
 		}
 		if !exists {
-			return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "choose an available target chat before resuming"}
+			return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "target.session_id", Message: "choose an available target chat before resuming"}
 		}
 	}
 	now := e.store.clock.Now()

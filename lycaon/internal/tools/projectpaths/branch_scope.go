@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -179,7 +180,7 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 		mappedRel, mappedDisplay, mapErr := branchCwdFromAbs(tctx, cwdArg)
 		if mapErr != nil {
 			return "", "", &toolrejection.ToolReject{
-				Code: "CWD_OUT_OF_SCOPE",
+				Code: policycode.CwdOutOfScope,
 				Data: map[string]any{"cwd": cwdArg},
 			}
 		}
@@ -191,7 +192,7 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 		rel, disp, mapErr := projectroot.WorkerBranchRelative(tctx.Source.Roots, tctx.Source.ActiveRootID, cwdArg)
 		if mapErr != nil {
 			return "", "", &toolrejection.ToolReject{
-				Code: "CWD_OUT_OF_SCOPE",
+				Code: policycode.CwdOutOfScope,
 				Data: map[string]any{"cwd": cwdArg},
 			}
 		}
@@ -200,7 +201,7 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 	scopeRel := filepath.ToSlash(filepath.Clean(branchRel))
 	if scopeRel == ".." || strings.HasPrefix(scopeRel, "../") {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_OUT_OF_SCOPE",
+			Code: policycode.CwdOutOfScope,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
@@ -210,7 +211,7 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 	if branchErr := prepareBranchPath(ctx, tctx, scopeRel, sandbox.PathOpRead); branchErr != nil {
 		if os.IsNotExist(branchErr) || errors.Is(branchErr, os.ErrNotExist) {
 			return "", "", &toolrejection.ToolReject{
-				Code: "CWD_NOT_DIRECTORY",
+				Code: policycode.CwdNotDirectory,
 				Data: map[string]any{"cwd": cwdArg},
 			}
 		}
@@ -220,14 +221,14 @@ func commandCwdUnderBranch(ctx context.Context, tctx tools.ToolContext, branch, 
 	rel, relErr := filepath.Rel(branch, abs)
 	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_OUT_OF_SCOPE",
+			Code: policycode.CwdOutOfScope,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}
 	info, statErr := os.Stat(abs)
 	if statErr != nil || !info.IsDir() {
 		return "", "", &toolrejection.ToolReject{
-			Code: "CWD_NOT_DIRECTORY",
+			Code: policycode.CwdNotDirectory,
 			Data: map[string]any{"cwd": cwdArg},
 		}
 	}

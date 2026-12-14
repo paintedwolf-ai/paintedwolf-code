@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -55,13 +56,13 @@ func TestRedirectSpoolReleasesAdmissionOnSettlement(t *testing.T) {
 			case "limit":
 				staged.(*fileStage).maximum = 5
 				_, err = staged.Write([]byte("overflow"))
-				if r := toolrejection.AsToolReject(err); r == nil || r.Code != "COMMAND_LIMIT_EXCEEDED" {
+				if r := toolrejection.AsToolReject(err); r == nil || r.Code != policycode.CommandLimitExceeded {
 					t.Fatalf("limit = %v", err)
 				}
 			case "quota":
 				h.quota.refuse = true
 				_, err = staged.Write([]byte(strings.Repeat("x", 1<<20)))
-				if r := toolrejection.AsToolReject(err); r == nil || r.Code != "COMMAND_LIMIT_EXCEEDED" {
+				if r := toolrejection.AsToolReject(err); r == nil || r.Code != policycode.CommandLimitExceeded {
 					t.Fatalf("quota = %v", err)
 				}
 			case "storage", "snapshot":

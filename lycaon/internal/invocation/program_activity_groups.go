@@ -138,7 +138,7 @@ func appendActivityStep(a *api.CommandActivity, g activityGroup) {
 	outcome := activityStateOutcome(state)
 	switch {
 	case state == api.CommandActivityStateRunning && g.input.receipt.State == api.CommandExecutionStatePrepared:
-		outcome = preparingActivityOutcome
+		outcome = activityOutcome("prepared", nil)
 	case state == api.CommandActivityStateCompleted, state == api.CommandActivityStateFailed && c.total == 1:
 		outcome = activityOutcome(state, g.input.receipt.StatusCode)
 	}

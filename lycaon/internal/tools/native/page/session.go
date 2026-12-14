@@ -5,16 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/progress"
-	"github.com/lycaon/lycaon/internal/sourceledger"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/preview"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -219,7 +220,7 @@ func capacityReject(err error, sessionID string) error {
 	var capacity *pagesession.CapacityError
 	if errors.As(err, &capacity) {
 		return &toolrejection.ToolReject{
-			Code: "PAGE_CAP_REACHED",
+			Code: policycode.PageCapReached,
 			Data: map[string]any{
 				"max_pages":     capacity.Limit,
 				"live_pages":    capacity.IDs,
@@ -240,10 +241,10 @@ func requirePage(pages *pagesession.Registry, sessionID, id string) (*pagesessio
 }
 
 func mapPageLifecycleReject(err error, id string) error {
-	code := "PAGE_NOT_FOUND"
+	code := policycode.PageNotFound
 	reason := "not_found"
 	if errors.Is(err, pagesession.ErrPageNotRunning) {
-		code = "PAGE_NOT_RUNNING"
+		code = policycode.PageNotRunning
 		reason = "not_running"
 	}
 	return &toolrejection.ToolReject{Code: code, Data: map[string]any{"id": id, "reason": reason}}

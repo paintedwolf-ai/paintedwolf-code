@@ -1,16 +1,14 @@
 package surface
 
 import (
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -370,7 +368,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 		}
 		plan = applyAskCatalogCeiling(plan)
 		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", progress.AuthoringToolID)
+			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
 		}
 	}
 	return plan, err

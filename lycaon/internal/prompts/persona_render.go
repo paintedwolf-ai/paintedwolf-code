@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -149,7 +150,13 @@ func validatePersonaContractRenderForReader(
 		if must == "" {
 			continue
 		}
-		if must == "web_search" && !webEnabled {
+		if must == "Stale-training check" && !webEnabled {
+			if !strings.Contains(body, "External facts:") {
+				violations = append(violations, "missing_substring:External facts:")
+			}
+			continue
+		}
+		if must == toolcontract.ToolWebSearch && !webEnabled {
 			continue
 		}
 		canReach := held[must] || (held["request_tools"] && slices.Contains(reqTools, must))

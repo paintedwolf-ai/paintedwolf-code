@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -115,8 +116,8 @@ func TestCredentialDeniedNamesTheKeptRecipient(t *testing.T) {
 				}
 				return
 			}
-			if reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode {
-				t.Fatalf("want %s refusal, got %+v", toolrejection.OutboundSecretDeniedCode, reject)
+			if reject == nil || reject.Code != policycode.OutboundSecretDenied {
+				t.Fatalf("want %s refusal, got %+v", policycode.OutboundSecretDenied, reject)
 			}
 			if reject.Data["host"] != tc.wantHost || reject.Data["surface"] != "command" ||
 				reject.Data["rule_id"] != secretmatch.ManagedRuleID || reject.Data["shape"] != savedCredentialShape ||
@@ -194,7 +195,7 @@ func TestDeclinedCredentialSettlesTheOutboundSecretRefusal(t *testing.T) {
 		{"git", "clone", remoteURL, "denied-clone"},
 	} {
 		run := h.exec(argv...)
-		run.refused(t, "denied "+strings.Join(argv, " "), toolrejection.OutboundSecretDeniedCode)
+		run.refused(t, "denied "+strings.Join(argv, " "), policycode.OutboundSecretDenied.String())
 		if host, ok := deniedHost(run.err); !ok || host != server.URL {
 			t.Fatalf("%v: refusal names %q (ok %v), want %q", argv, host, ok, server.URL)
 		}

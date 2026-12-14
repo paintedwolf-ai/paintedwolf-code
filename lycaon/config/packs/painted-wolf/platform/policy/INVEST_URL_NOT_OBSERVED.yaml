@@ -8,6 +8,7 @@ when: paintedwolf.surface == "implement_investigate" && size(paintedwolf.unobser
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate
+x-paintedwolf-families: [citation_repair]
 message: 'Investigate cited URLs not observed in the report evidence'
 what: 'Investigate cited {{ paintedwolf.offender_count }} URL(s) absent from the coordinator and worker evidence available to this report.'
 cause: 'A cited link must point at a URL already recorded in the evidence for this chat. Writing a link does not fetch it.'

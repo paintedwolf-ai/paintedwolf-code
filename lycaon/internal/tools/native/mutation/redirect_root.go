@@ -6,8 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -28,7 +28,7 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 		subject, subErr := pathgrant.OutputRedirectSubject(path)
 		if pathgrant.IsPathTooLong(subErr) {
 			return bound, tc, &toolrejection.ToolReject{
-				Code: isolation.CodePathTooLong,
+				Code: policycode.SandboxPathTooLong,
 				Data: map[string]any{"path": path, "operator": destination.Redirect.Operator},
 			}
 		}
@@ -52,7 +52,7 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 		subject, subErr := pathgrant.InputRedirectSubject(path)
 		if pathgrant.IsPathTooLong(subErr) {
 			return bound, tc, &toolrejection.ToolReject{
-				Code: isolation.CodePathTooLong,
+				Code: policycode.SandboxPathTooLong,
 				Data: map[string]any{"path": path, "operator": operator},
 			}
 		}
@@ -72,7 +72,7 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 // an approval could open. Worker branches and engine state never ask.
 func (p *Publication) reviewable(err error, path string, write bool) bool {
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || !filepath.IsAbs(path) {
+	if reject == nil || reject.Code != policycode.SurveyPathEscape || !filepath.IsAbs(path) {
 		return false
 	}
 	host := p.Tools.Host

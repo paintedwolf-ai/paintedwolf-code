@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -121,7 +122,7 @@ func TestPreviewForSessionRejectsUnchangedPath(t *testing.T) {
 		Reject: mergeRejectFmt(t),
 	}
 	_, err := svc.PreviewForSession(ctx, "parent-1", "job-oos", "hunks", []string{"other.go"})
-	if err == nil || !strings.Contains(err.Error(), worker.OverlayPromoteNoPathsCode) {
+	if err == nil || !strings.Contains(err.Error(), policycode.OverlayPromoteNoPaths.String()) {
 		t.Fatalf("expected no changed paths: %v", err)
 	}
 }
@@ -717,7 +718,7 @@ func TestPreviewOverlayDescendantSelectionAndPrefixNonMatch(t *testing.T) {
 
 	// 5. Unmatched path returns OVERLAY_PROMOTE_NO_PATHS.
 	_, err = svc.PreviewForSession(ctx, "parent-1", "job-desc", "hunks", []string{"does-not-exist"})
-	if err == nil || !strings.Contains(err.Error(), worker.OverlayPromoteNoPathsCode) {
+	if err == nil || !strings.Contains(err.Error(), policycode.OverlayPromoteNoPaths.String()) {
 		t.Fatalf("expected OVERLAY_PROMOTE_NO_PATHS, got %v", err)
 	}
 }
@@ -748,7 +749,7 @@ func TestPromoteRejectionsBoundedI11(t *testing.T) {
 			}
 
 			// Render OVERLAY_PROMOTE_CONFLICT through OAR.
-			errConflict := toolrejection.FormatDecisionReject(worker.OverlayPromoteConflictCode, map[string]any{
+			errConflict := toolrejection.FormatDecisionReject(policycode.OverlayPromoteConflict, map[string]any{
 				"overlay_id":     "result-1",
 				"worker":         "worker-a",
 				"conflict_count": count,
@@ -765,7 +766,7 @@ func TestPromoteRejectionsBoundedI11(t *testing.T) {
 			}
 
 			// Render OVERLAY_PROMOTE_NO_PATHS through OAR.
-			errNoPaths := toolrejection.FormatDecisionReject(worker.OverlayPromoteNoPathsCode, map[string]any{
+			errNoPaths := toolrejection.FormatDecisionReject(policycode.OverlayPromoteNoPaths, map[string]any{
 				"overlay_id":              "result-1",
 				"worker":                  "worker-a",
 				"remaining_overlay_paths": sample,
@@ -841,7 +842,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 			paths[i] = fmt.Sprintf("pkg/mod/file_%05d.go", i)
 		}
 		sample, omitted := worker.BoundRejectPathList(paths)
-		errC := toolrejection.FormatDecisionReject(worker.OverlayPromoteConflictCode, map[string]any{
+		errC := toolrejection.FormatDecisionReject(policycode.OverlayPromoteConflict, map[string]any{
 			"overlay_id":     "result-1",
 			"worker":         "worker-a",
 			"conflict_count": count,
@@ -851,7 +852,7 @@ func TestBR02RenderReceipts(t *testing.T) {
 		}, fmtReject)
 		writeReceipt(fmt.Sprintf("reject-conflict-%d.txt", count), fmt.Sprintf("bytes=%d\n\n%s\n", len(errC.Error()), errC.Error()))
 
-		errN := toolrejection.FormatDecisionReject(worker.OverlayPromoteNoPathsCode, map[string]any{
+		errN := toolrejection.FormatDecisionReject(policycode.OverlayPromoteNoPaths, map[string]any{
 			"overlay_id":              "result-1",
 			"worker":                  "worker-a",
 			"remaining_overlay_paths": sample,

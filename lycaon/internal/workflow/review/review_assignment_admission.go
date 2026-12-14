@@ -4,14 +4,13 @@ import (
 	"context"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const ReviewRequiredCode = "SUBMIT_VERDICT_REVIEW_REQUIRED"
 
 type assessedAssignment struct {
 	binding reviewcoverage.Binding
@@ -126,7 +125,7 @@ func (r Assignments) validate(ctx context.Context, run *api.WorkflowRun, def wor
 			if len(active) > 0 {
 				action = "wait_for_work"
 			}
-			return &toolrejection.ToolReject{Code: ReviewRequiredCode, Data: map[string]any{"action": action, "work_ids": []string{reviewWorkID(agent)}, "agent": agent, "job_ids": active}}, nil
+			return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": action, "work_ids": []string{reviewWorkID(agent)}, "agent": agent, "job_ids": active}}, nil
 		}
 	}
 	vars, err := r.Runs.GetScaffoldVars(ctx, run.ID)
@@ -154,7 +153,7 @@ func (r Assignments) validate(ctx context.Context, run *api.WorkflowRun, def wor
 				if len(active) > 0 {
 					action = "wait_for_work"
 				}
-				return &toolrejection.ToolReject{Code: ReviewRequiredCode, Data: map[string]any{"action": action, "work_ids": []string{questionReviewWorkID(q.ID)}, "agent": agent, "job_ids": active}}, nil
+				return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewRequired, Data: map[string]any{"action": action, "work_ids": []string{questionReviewWorkID(q.ID)}, "agent": agent, "job_ids": active}}, nil
 			}
 		}
 	}

@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -101,8 +102,8 @@ func TestHTTPCoordinatorBatchCapRejectE2E(t *testing.T) {
 	if enqueued != wantCap {
 		t.Fatalf("enqueued = %d want %d before cap reject", enqueued, wantCap)
 	}
-	if !strings.Contains(flattenMessages(msgs), workeradmission.CoordinatorWorkerInFlightCode) {
-		t.Fatalf("expected %s over HTTP on cap exceed, transcript:\n%s", workeradmission.CoordinatorWorkerInFlightCode, flattenMessages(msgs))
+	if !strings.Contains(flattenMessages(msgs), policycode.CoordinatorWorkerInFlight.String()) {
+		t.Fatalf("expected %s over HTTP on cap exceed, transcript:\n%s", policycode.CoordinatorWorkerInFlight, flattenMessages(msgs))
 	}
 }
 

@@ -2,6 +2,7 @@ package toolcontract
 
 import (
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
 )
 
@@ -120,7 +121,7 @@ type DeliveryMapping struct {
 type ProducerResult struct {
 	Status              int
 	Terminal            ProducerTerminal
-	StopCode            string
+	StopCode            policycode.Code
 	Complete            bool
 	PublicationEligible bool
 	PublicationBasis    PublicationBasis
@@ -170,7 +171,7 @@ func (r ProducerResult) Validate() error {
 	if !slices.Contains(allEffectCertaintyValues, r.EffectCertainty) {
 		return fmt.Errorf("invalid effect certainty")
 	}
-	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || r.StopCode != "") {
+	if r.PublicationEligible && (!r.Complete || r.Terminal != ProducerCompleted || !r.StopCode.IsZero()) {
 		return fmt.Errorf("incomplete or stopped producer is not publication eligible")
 	}
 	if r.PublicationEligible {

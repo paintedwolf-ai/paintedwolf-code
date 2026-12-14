@@ -40,11 +40,17 @@ const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/rev
 
 // HostBindings assembles and validates the host's typed OAR bindings against decl.
 // Required facts and functions are derived independently from decl and its resolved
-// environment (never from the registration slice itself), covering:
-//   - all engine-maintained core counters and occurrence identity facts across all anchors,
-//   - all review_detail-annotated host facts at AnchorToolRejected, and
-//   - every observation function declared in the resolved environment.
+// environment (never from the registration slice itself), covering every declared fact
+// (except external tool-property facts registered through their own domain provider),
+// review_detail-annotated host facts at AnchorToolRejected, and every observation
+// function declared in the resolved environment.
 func HostBindings(decl *EngineDeclaration) (*BindingSet, error) {
+	return HostBindingsWithDomains(decl)
+}
+
+// HostBindingsWithDomains assembles the host's typed OAR bindings together with
+// additional domain registration providers (for example, tool-property facts).
+func HostBindingsWithDomains(decl *EngineDeclaration, extra ...DomainBindingProvider) (*BindingSet, error) {
 	if decl == nil {
 		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
 	}
@@ -52,7 +58,7 @@ func HostBindings(decl *EngineDeclaration) (*BindingSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	regs, err := buildHostBindingRegistrations(decl, env)
+	regs, err := buildHostBindingRegistrations(decl, env, extra...)
 	if err != nil {
 		return nil, err
 	}
@@ -74,29 +80,41 @@ func assembleHostBindings(
 }
 
 // requiredHostTargets derives the required migrated bindings independently from decl and env.
+// Every declared fact and function in the effective paintedwolf environment is required
+// with zero exemptions; anchor-scoped facts require their exact applicable anchors.
 func requiredHostTargets(
 	decl *EngineDeclaration,
 	env *oarcore.Environment,
 ) (requiredFacts []string, requiredFactAnchors map[string][]string, requiredFns []string) {
-	factSet := map[string]bool{}
-	for name := range env.Facts {
-		if oarcore.IsEngineMaintained(name) || occurrenceIdentityFacts[name] {
-			factSet[name] = true
-		}
-	}
-	for name := range factSet {
-		requiredFacts = append(requiredFacts, name)
-	}
-	sort.Strings(requiredFacts)
-
 	requiredFactAnchors = make(map[string][]string)
 	for _, f := range decl.HostFacts {
 		if strings.TrimSpace(f.ReviewDetail) != "" {
 			requiredFactAnchors[f.Name] = []string{AnchorToolRejected}
 		}
 	}
+	for name := range env.Facts {
+		if credentialAnchorScopedFacts[name] {
+			requiredFactAnchors[name] = []string{AnchorCredentialAssignment}
+		}
+	}
+
+	isPaintedWolf := isPaintedWolfHost(decl)
+	hostPrefix := strings.TrimSpace(decl.Host) + "."
+	for name := range env.Facts {
+		if _, anchorScoped := requiredFactAnchors[name]; anchorScoped {
+			continue
+		}
+		if !isPaintedWolf && hostPrefix != "." && strings.HasPrefix(name, hostPrefix) {
+			continue
+		}
+		requiredFacts = append(requiredFacts, name)
+	}
+	sort.Strings(requiredFacts)
 
 	for name := range env.Functions {
+		if !isPaintedWolf && hostPrefix != "." && strings.HasPrefix(name, hostPrefix) {
+			continue
+		}
 		requiredFns = append(requiredFns, name)
 	}
 	sort.Strings(requiredFns)
@@ -106,47 +124,58 @@ func requiredHostTargets(
 func buildHostBindingRegistrations(
 	decl *EngineDeclaration,
 	env *oarcore.Environment,
+	extra ...DomainBindingProvider,
 ) ([]BindingRegistration, error) {
+	isPaintedWolf := isPaintedWolfHost(decl)
 	var regs []BindingRegistration
-	regs = append(regs, engineIdentityRegistrations(env)...)
+	for _, b := range hostTypedDomainBindings {
+		if !b.appliesToEnv(env, isPaintedWolf) {
+			continue
+		}
+		regs = append(regs, b.registration)
+	}
 	reviewRegs, err := reviewDetailRegistrations(decl, env)
 	if err != nil {
 		return nil, err
 	}
 	regs = append(regs, reviewRegs...)
-	regs = append(regs, hostFunctionRegistrations(env)...)
+	toolPropRegs, err := toolPropertyRegistrations(decl, env)
+	if err != nil {
+		return nil, err
+	}
+	regs = append(regs, toolPropRegs...)
+	if isPaintedWolf {
+		regs = appendDeclaredFactRegistrations(regs, env, invocationRecoveryRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, socketReferenceRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, diagnosticKnowledgeRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, []BindingRegistration{nextStepsRegistration()})
+		regs = appendDeclaredFactRegistrations(regs, env, recoveryToolsDomainRegistrations())
+		regs = appendDeclaredFactRegistrations(regs, env, diagnosticProjectionRegistrations(decl, env))
+	}
+	for _, provider := range extra {
+		if provider == nil {
+			continue
+		}
+		more, err := provider(decl, env)
+		if err != nil {
+			return nil, err
+		}
+		regs = append(regs, more...)
+	}
+	if err := validateNoDuplicateProviderName(regs); err != nil {
+		return nil, err
+	}
+	regs = append(regs, hostFunctionRegistrations(decl, env)...)
 	return regs, nil
 }
 
-func engineIdentityRegistrations(env *oarcore.Environment) []BindingRegistration {
-	allAnchors := FactApplicability{AllApplicableAnchors: true}
-	counterSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.CounterStore", Kind: SourceEngineCounter}
-	anchorSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor", Kind: SourceTypedEvent}
-	rejectSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations", Kind: SourceTypedEvent}
-	guardSrc := FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.GuardContext", Kind: SourceTypedEvent}
-
-	candidates := []BindingRegistration{
-		ScalarBinding(NewFactKey[int64]("fire_count", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[int64]("breaker_count", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[int64]("same_code_reject_run", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[int64]("same_call_run", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[string]("paintedwolf.anchor", oarcore.TypeString), anchorSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[string]("paintedwolf.rejection_code", oarcore.TypeString), rejectSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[string]("paintedwolf.session_role", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[string]("paintedwolf.tool_profile", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[string]("paintedwolf.session_posture", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[string]("paintedwolf.principal", oarcore.TypeString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[[]string]("paintedwolf.principal_roles", oarcore.TypeListString), guardSrc, allAnchors, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine),
-		ScalarBinding(NewFactKey[int64]("paintedwolf.credential_decisions", oarcore.TypeInt), counterSrc, allAnchors, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
-	}
-	out := make([]BindingRegistration, 0, len(candidates))
-	for _, reg := range candidates {
-		if _, ok := env.Facts[reg.Name]; !ok {
-			continue
+func appendDeclaredFactRegistrations(dst []BindingRegistration, env *oarcore.Environment, src []BindingRegistration) []BindingRegistration {
+	for _, reg := range src {
+		if _, declared := env.Facts[reg.Name]; declared {
+			dst = append(dst, reg)
 		}
-		out = append(out, reg)
 	}
-	return out
+	return dst
 }
 
 // typedReviewDetailBinding pairs one compiled FactKey[T] registration (never copied from
@@ -239,7 +268,7 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 
 // hostFunctionRegistrations binds the real domain implementations for core, standard-profile,
 // and host observation functions. It never fabricates placeholder handlers from env.Functions.
-func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
+func hostFunctionRegistrations(decl *EngineDeclaration, env *oarcore.Environment) []BindingRegistration {
 	allAnchors := FactApplicability{AllApplicableAnchors: true}
 	regs := []BindingRegistration{
 		CallableBinding(
@@ -264,30 +293,38 @@ func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
 				return evalCtx.CounterReader(ruleID, CounterBreaker), nil
 			},
 		),
-		CallableBinding(
-			NewFunctionKey[string, string](oarcopy.HostFactNamespace+".tool_arg_string", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeString}),
-			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgString", Kind: SourceTypedEvent, Description: "string tool argument accessor"},
-			allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(evalCtx EvaluationContext, key string) (string, error) {
-				return EvalToolArgString(evalCtx.Guard, key), nil
-			},
-		),
-		CallableBinding(
-			NewFunctionKey[string, int64](oarcopy.HostFactNamespace+".tool_arg_int", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeInt}),
-			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgInt", Kind: SourceTypedEvent, Description: "integer tool argument accessor"},
-			allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(evalCtx EvaluationContext, key string) (int64, error) {
-				return EvalToolArgInt(evalCtx.Guard, key), nil
-			},
-		),
-		CallableBinding(
-			NewFunctionKey[string, bool](oarcopy.HostFactNamespace+".tool_arg_bool", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeBool}),
-			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgBool", Kind: SourceTypedEvent, Description: "boolean tool argument accessor"},
-			allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(evalCtx EvaluationContext, key string) (bool, error) {
-				return EvalToolArgBool(evalCtx.Guard, key), nil
-			},
-		),
+	}
+	if isPaintedWolfHost(decl) {
+		for _, reg := range []BindingRegistration{
+			CallableBinding(
+				NewFunctionKey[string, string](oarcopy.HostFactNamespace+".tool_arg_string", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeString}),
+				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgString", Kind: SourceTypedEvent, Description: "string tool argument accessor"},
+				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+				func(evalCtx EvaluationContext, key string) (string, error) {
+					return EvalToolArgString(evalCtx.Guard, key), nil
+				},
+			),
+			CallableBinding(
+				NewFunctionKey[string, int64](oarcopy.HostFactNamespace+".tool_arg_int", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeInt}),
+				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgInt", Kind: SourceTypedEvent, Description: "integer tool argument accessor"},
+				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+				func(evalCtx EvaluationContext, key string) (int64, error) {
+					return EvalToolArgInt(evalCtx.Guard, key), nil
+				},
+			),
+			CallableBinding(
+				NewFunctionKey[string, bool](oarcopy.HostFactNamespace+".tool_arg_bool", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeBool}),
+				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgBool", Kind: SourceTypedEvent, Description: "boolean tool argument accessor"},
+				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+				func(evalCtx EvaluationContext, key string) (bool, error) {
+					return EvalToolArgBool(evalCtx.Guard, key), nil
+				},
+			),
+		} {
+			if _, declared := env.Functions[reg.Name]; declared {
+				regs = append(regs, reg)
+			}
+		}
 	}
 	if env.Profiles[oarcopy.ProfileMCP] {
 		regs = append(regs,
@@ -400,41 +437,21 @@ func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 	return decl.resolvedHostBindings().reservedReview
 }
 
-// publishTypedReviewFacts enforces the closed publication boundary for migrated review
-// refusal facts using the evaluation's captured EngineDeclaration:
-//   - Any preexisting or generic value for a reserved review fact is unconditionally
-//     cleared.
-//   - Absent ReviewObservation leaves all review facts explicitly absent (zero default).
+// publishTypedReviewFactsOnPublisher enforces the closed publication boundary for
+// migrated review refusal facts directly on the occurrence's FactPublisher:
+//   - Absent ReviewObservation leaves all review facts absent (zero default).
 //   - Present ReviewObservation must be authenticated and match its declared source symbol,
 //     applicable anchor, and declared OAR type; any failure is returned directly rather
 //     than swallowed so OAR's error/diagnostic contract handles it.
-func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved map[string]bool, out map[string]any) error {
+func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, reserved map[string]bool) error {
 	if gc == nil {
 		return nil
-	}
-	for name := range reserved {
-		delete(out, name)
 	}
 	if gc.ReviewObservation == nil {
 		return nil
 	}
 	if !gc.ReviewObservation.authenticated {
 		return fmt.Errorf("oar review binding: unauthenticated review observation")
-	}
-	if decl == nil {
-		return fmt.Errorf("oar review binding: nil captured engine declaration")
-	}
-	bindings, err := decl.HostBindingSet()
-	if err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
-	}
-	pub, err := bindings.NewPublisher(EvaluationContext{
-		Anchor:      gc.Anchor,
-		SessionRole: gc.Session.Role,
-		Guard:       gc,
-	})
-	if err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
 	}
 	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
 	if err != nil {
@@ -457,11 +474,6 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 			return fmt.Errorf("oar review binding: %w", pubErr)
 		}
 	}
-	if err := pub.ValidateRequired(); err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
-	}
-	for name, val := range pub.Project() {
-		out[name] = val
-	}
+	_ = reserved
 	return nil
 }
