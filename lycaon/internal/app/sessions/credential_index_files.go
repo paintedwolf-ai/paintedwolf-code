@@ -41,6 +41,7 @@ type knownMutation struct {
 type credentialBatch struct {
 	files        *credentialFiles
 	projectID    string
+	jobSeq       uint64
 	known        map[string]bool
 	onCommitted  func([]knownMutation)
 	capture      *secretharvest.FileCapture
@@ -102,8 +103,9 @@ func (b *credentialBatch) commit() error {
 
 // refresh walks paths under root. Bindings read before a failure stay
 // published; known-path membership updates only with each committed batch.
-func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
+func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, jobSeq uint64, paths []string, stats *credentialStepStats) (err error) {
 	batch := i.newCredentialBatch(root, stats)
+	batch.jobSeq = jobSeq
 	defer func() { err = errors.Join(err, batch.commit()) }()
 	for _, path := range paths {
 		if err := i.scan(ctx, root, path, batch); err != nil {
@@ -563,13 +565,19 @@ func (i *credentialIndex) processAnchoredEntry(
 }
 
 func (i *credentialIndex) reportWorkUnit(root *credentialRoot, units uint64) {
-	if i.onWorkUnit == nil || units == 0 {
+	if units == 0 {
 		return
 	}
 	i.mu.Lock()
 	jobSeq := root.trace.owner.jobSeq
 	i.mu.Unlock()
-	i.onWorkUnit(root.projectID, root.id, jobSeq, units)
+	total := root.jobCompletedUnits.Add(units)
+	if jobSeq != 0 {
+		root.notifyWorkUnit(jobSeq, total)
+	}
+	if i.onWorkUnit != nil {
+		i.onWorkUnit(root.projectID, root.id, jobSeq, units)
+	}
 }
 
 func (i *credentialIndex) descendAnchoredSubdirs(

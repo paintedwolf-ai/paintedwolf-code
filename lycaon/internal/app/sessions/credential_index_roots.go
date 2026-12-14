@@ -21,6 +21,7 @@ func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialR
 		id:             row.ID,
 		path:           row.Path,
 		label:          row.Label,
+		lifetimeID:     nextCredentialRootLifetime.Add(1),
 		fsIdentity:     fsIdentity,
 		known:          map[string]bool{},
 		committedKnown: map[string]struct{}{},

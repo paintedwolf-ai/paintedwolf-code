@@ -529,10 +529,30 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			var holdEnabled atomic.Bool
 			holdEnabled.Store(true)
 
+			type waitEnteredEvent struct {
+				rootID      string
+				callID      string
+				waitMode    string
+				joinedJobID string
+				owner       credentialJobOwner
+			}
+			waitEnteredCh := make(chan waitEnteredEvent, 4)
 			if tc.name == "foreground_screen_with_basis" {
 				files.index.onScan = func(_, _ string) {
 					if holdEnabled.Load() {
 						_ = hold.block(t.Context())
+					}
+				}
+				files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
+					select {
+					case waitEnteredCh <- waitEnteredEvent{
+						rootID:      rootID,
+						callID:      callID,
+						waitMode:    waitMode,
+						joinedJobID: joinedJobID,
+						owner:       owner,
+					}:
+					default:
 					}
 				}
 				files.startCredentialIndex()
@@ -621,22 +641,15 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			}()
 
 			testutil.AwaitClosed(t, "required child hold entered: "+tc.name, hold.entered)
+			var credWaitEv waitEnteredEvent
 			if tc.name == "foreground_screen_with_basis" {
-				// Wait for the foreground turn to actually enter credential_wait on gateMon
-				// (since onScan runs on the background index goroutine).
-				deadline := time.Now().Add(3 * time.Second)
-				for time.Now().Before(deadline) {
-					var enteredWait bool
-					for _, rec := range logs.records(t) {
-						if rec["msg"] == "host phase" && rec["phase"] == "credential_wait" && rec["state"] == "entered" {
-							enteredWait = true
-							break
-						}
-					}
-					if enteredWait {
-						break
-					}
-					time.Sleep(10 * time.Millisecond)
+				select {
+				case credWaitEv = <-waitEnteredCh:
+				case <-time.After(5 * time.Second):
+					t.Fatal("foreground coordinator did not enter credential_wait via causal barrier")
+				}
+				if credWaitEv.joinedJobID == "" || credWaitEv.owner.jobSeq == 0 || credWaitEv.callID == "" {
+					t.Fatalf("credential_wait causal barrier missing identity/job metadata: %+v", credWaitEv)
 				}
 			}
 			// Initial 30s stall timer is armed synchronously when the active monitor starts.
@@ -661,6 +674,11 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			}
 			if snap.Phase != tc.wantPhase || snap.Cancel == nil {
 				t.Fatalf("required child %s stalled snapshot = %+v, want phase %q", tc.name, snap, tc.wantPhase)
+			}
+			if tc.name == "foreground_screen_with_basis" {
+				if snap.JoinedJobID != credWaitEv.joinedJobID || snap.OwnerJobSeq != credWaitEv.owner.jobSeq || snap.OwnerCallID != credWaitEv.owner.callID || snap.OwnerRole != credWaitEv.owner.role {
+					t.Fatalf("credential_wait stalled snapshot = %+v, want joined=%q owner=%+v", snap, credWaitEv.joinedJobID, credWaitEv.owner)
+				}
 			}
 			if got := coordCount.Load(); got != 0 {
 				t.Fatalf("required child %s dispatched at 30s", tc.name)
@@ -910,6 +928,211 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
 	})
 	testutil.FailErr(t, "clean retry after stale cancel", retryErr)
+	if got := coordCount.Load(); got != 1 {
+		t.Fatalf("clean retry provider writes = %d, want 1", got)
+	}
+}
+
+func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	files := credentialFilesFixture(t)
+	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	buildEightDirFixture(t, root)
+
+	bgHold := newCI04Hold("bg_credential_scan")
+	var holdEnabled atomic.Bool
+	holdEnabled.Store(true)
+
+	type waitEnteredEvent struct {
+		rootID      string
+		callID      string
+		waitMode    string
+		joinedJobID string
+		owner       credentialJobOwner
+	}
+	waitEnteredCh := make(chan waitEnteredEvent, 4)
+
+	files.index.onScan = func(_, _ string) {
+		if holdEnabled.Load() {
+			_ = bgHold.block(t.Context())
+		}
+	}
+	files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
+		select {
+		case waitEnteredCh <- waitEnteredEvent{
+			rootID:      rootID,
+			callID:      callID,
+			waitMode:    waitMode,
+			joinedJobID: joinedJobID,
+			owner:       owner,
+		}:
+		default:
+		}
+	}
+	files.startCredentialIndex()
+	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
+	defer bgHold.releaseOnce()
+
+	// Start a background-owned cold scan first so the foreground coordinator joins as a waiter.
+	files.Start("proj-1")
+	testutil.AwaitClosed(t, "background credential scan entered", bgHold.entered)
+
+	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
+	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
+	sess := &api.Session{ID: "sess-bg-join", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
+	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true})
+	defer polSvc.Close()
+	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	reg := toolstest.NewRegistry()
+
+	deps := promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{
+			Tools:  reg,
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+			},
+			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return h, nil
+			},
+			PrepareAgentPolicy: func(ctx context.Context, s *api.Session, msgs []api.Message) (tools.AgentPolicyBinding, error) {
+				return polSvc.PrepareBinding(ctx, s, msgs)
+			},
+		},
+		Model: promptloop.ModelDeps{
+			LLMService: coordSvc,
+			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+					return modelcall.RequestBudget{Window: 200000, Input: 128, Output: 1024, Headroom: 512}
+				}), nil)
+			},
+		},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
+		},
+	}
+
+	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = fakeClock.PhaseClock()
+	stalledCh := make(chan observability.PrepStallSnapshot, 4)
+	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) {
+		stalledCh <- snap
+	})
+
+	turnDone := make(chan error, 1)
+	go func() {
+		_, err := promptloop.NewPromptLoop(deps).Run(runCtx, promptloop.PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-bg-join", AttemptID: "att-1",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Join background scan"}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
+		turnDone <- err
+	}()
+
+	var waitEv waitEnteredEvent
+	select {
+	case waitEv = <-waitEnteredCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("foreground coordinator did not join background credential_wait via causal barrier")
+	}
+	if waitEv.waitMode != "waiter" || waitEv.owner.role != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.owner.jobSeq == 0 {
+		t.Fatalf("unexpected background join metadata: %+v", waitEv)
+	}
+	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
+
+	files.index.mu.Lock()
+	var rootEntry *credentialRoot
+	for _, r := range files.index.roots {
+		if r.id == waitEv.rootID {
+			rootEntry = r
+			break
+		}
+	}
+	files.index.mu.Unlock()
+	if rootEntry == nil {
+		t.Fatalf("missing credentialRoot for %q", waitEv.rootID)
+	}
+
+	// Unrelated jobSeq progress must NOT extend the watchdog deadline.
+	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq+99, 1)
+	fakeClock.advance(30 * time.Second)
+	var firstSnap observability.PrepStallSnapshot
+	select {
+	case firstSnap = <-stalledCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected stalled snapshot at 30s despite unrelated jobSeq progress")
+	}
+	if firstSnap.Phase != "credential_wait" || firstSnap.JoinedJobID != waitEv.joinedJobID || firstSnap.OwnerJobSeq != waitEv.owner.jobSeq || firstSnap.OwnerRole != string(observability.CallRoleBackground) || firstSnap.Cancel == nil {
+		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
+	}
+
+	// Actual completed work units on the joined job every 20s across 120s (>90s)
+	// must keep the foreground attempt alive without false cancellation!
+	for step := 0; step < 6; step++ {
+		total := rootEntry.jobCompletedUnits.Add(1)
+		rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, total)
+		fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
+		fakeClock.advance(20 * time.Second)
+		select {
+		case err := <-turnDone:
+			t.Fatalf("progressing joined scan canceled prematurely at step %d: %v", step+1, err)
+		default:
+		}
+	}
+	if got := coordCount.Load(); got != 0 {
+		t.Fatalf("dispatched %d provider writes while credential scan still held, want 0", got)
+	}
+
+	// Duplicate cumulative progress (same count) must NOT reset the deadline:
+	// advancing 10s more (30s since last real unit) must surface a fresh stall!
+	dupCount := rootEntry.jobCompletedUnits.Load()
+	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, dupCount)
+	fakeClock.advance(10 * time.Second)
+	var secondSnap observability.PrepStallSnapshot
+	select {
+	case secondSnap = <-stalledCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected stalled snapshot after duplicate work-unit report did not reset clock")
+	}
+	if secondSnap.Phase != "credential_wait" || secondSnap.JoinedJobID != waitEv.joinedJobID || secondSnap.Cancel == nil {
+		t.Fatalf("second stalled snapshot = %+v", secondSnap)
+	}
+
+	// Cancel the foreground waiter cleanly, verify detach and zero provider writes.
+	secondSnap.Cancel()
+	var cancelErr error
+	select {
+	case cancelErr = <-turnDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("turn did not return after Cancel on joined credential_wait")
+	}
+	if cancelErr == nil {
+		t.Fatal("expected error after Cancel on joined credential_wait")
+	}
+	if got := coordCount.Load(); got != 0 {
+		t.Fatalf("provider writes after cancel = %d, want 0", got)
+	}
+	rootEntry.waitersMu.Lock()
+	remainingWaiters := len(rootEntry.waiters)
+	rootEntry.waitersMu.Unlock()
+	if remainingWaiters != 0 {
+		t.Fatalf("waiter not detached after cancel: %d remaining", remainingWaiters)
+	}
+
+	// Release background scan and verify clean foreground retry succeeds with 1 transport write.
+	holdEnabled.Store(false)
+	bgHold.releaseOnce()
+	deps.Model.PrepClock = observability.PhaseClock{}
+	_, retryErr := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: sess.ID, Session: sess, TurnID: "turn-bg-join", AttemptID: "att-2",
+		History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Clean retry after detach"}},
+		ProfileID: "explore_readonly",
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+	})
+	testutil.FailErr(t, "clean retry after background scan release", retryErr)
 	if got := coordCount.Load(); got != 1 {
 		t.Fatalf("clean retry provider writes = %d, want 1", got)
 	}
