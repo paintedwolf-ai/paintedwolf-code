@@ -1071,7 +1071,10 @@ func replayOnePairedCell(
 	switch {
 	case len(cellMismatchReasons) > 0:
 		cell.Status = "failed_or_unmatched"
-		cell.IncomparableOrErrorReasons = append(cellMismatchReasons, rep.IncomparableReasons...)
+		combined := make([]string, 0, len(cellMismatchReasons)+len(rep.IncomparableReasons))
+		combined = append(combined, cellMismatchReasons...)
+		combined = append(combined, rep.IncomparableReasons...)
+		cell.IncomparableOrErrorReasons = combined
 	case cell.Comparable && rep.ModeledCostDelta != nil:
 		cell.Status = "comparable_priced"
 		cell.ModeledCostDelta = encodeReplayRational(rep.ModeledCostDelta, 4)
