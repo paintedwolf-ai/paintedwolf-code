@@ -121,7 +121,7 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 			LegacyChangedPaths []string `json:"changed_paths,omitempty"`
 		}
 		if err := json.Unmarshal([]byte(proofJSON), &parsed); err == nil {
-			env.Proof = parsed.ParentProof.Proof()
+			env.Proof = parsed.Proof()
 			// Preserve explicit modern summaries over legacy changed_paths;
 			// project legacy historical envelopes on read without rewriting stored text.
 			if (env.Proof.Changed == nil || env.Proof.Changed.Empty()) && len(parsed.LegacyChangedPaths) > 0 {
