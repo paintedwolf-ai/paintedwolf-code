@@ -478,12 +478,16 @@ type pc11ScriptedOccurrenceSizes struct {
 
 const (
 	// Fixed-width synthetic source metadata matching invocation.SourceRevisionForRoot
-	// (UUID:revision format), SHA-256 root digest, and session output path attached
-	// to settled tool receipts.
-	pc11SynthSourceRevision    = "00000000-0000-4000-8000-000000000099:1"
-	pc11SynthSourceRootDigest  = "0000000000000000000000000000000000000000000000000000000000000000"
-	pc11SynthCommandOutputPath = "/var/folders/pw/session-output/sessions/00000000-0000-4000-8000-000000000021/outputs/00000000-0000-4000-8000-000000000002-stdout.log"
+	// (UUID:revision format) and SHA-256 root digest attached to settled tool receipts.
+	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:1"
+	pc11SynthSourceRootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 )
+
+// pc11CommandOutputAddress formats the host session output address and ref
+// matching program_output_sources.go and program_output_test.go across OSes.
+func pc11CommandOutputAddress(progID, stream string) (ref, outputPath string) {
+	return "output:program:" + progID + ":" + stream, "@output/" + progID + "." + stream
+}
 
 func pc11CountPair(counter promptcachesim.UnitCounter, a, b string) (int, error) {
 	na, err := counter.Count(a)
@@ -530,6 +534,7 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 	)
 	status := 0
 	lineCount := strings.Count(stdout, "\n")
+	stdoutRef, stdoutPath := pc11CommandOutputAddress(progID, "stdout")
 	outcome := command.ProgramOutcome{
 		ResultVersion: 1,
 		Outcome:       "completed",
@@ -539,11 +544,11 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		Status:        status,
 		Stdout:        stdout,
 		Stderr:        "",
-		StdoutRef:     "stdout:" + progID,
+		StdoutRef:     stdoutRef,
 		Outputs: []api.CommandProgramOutputWindow{{
 			Stream:      "stdout",
-			Ref:         "stdout:" + progID,
-			OutputPath:  pc11SynthCommandOutputPath,
+			Ref:         stdoutRef,
+			OutputPath:  stdoutPath,
 			TotalBytes:  int64(len(stdout)),
 			TotalLines:  lineCount,
 			Complete:    true,
@@ -804,6 +809,7 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 	status := 0
 	startedAt := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	settledAt := startedAt.Add(10 * time.Millisecond)
+	stdoutRef, stdoutPath := pc11CommandOutputAddress(progID, "stdout")
 	lineCount := strings.Count(mod001RawJSON, "\n")
 	// Order and fields mirror internal/recall/history_record.go (tool_result
 	// excludes $.content and $.invocation via json_remove).
@@ -873,8 +879,8 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 				}},
 				Outputs: []api.CommandProgramOutputWindow{{
 					Stream:      "stdout",
-					Ref:         "stdout:" + progID,
-					OutputPath:  pc11SynthCommandOutputPath,
+					Ref:         stdoutRef,
+					OutputPath:  stdoutPath,
 					TotalBytes:  int64(len(mod001RawJSON)),
 					TotalLines:  lineCount,
 					Complete:    true,
@@ -1599,16 +1605,18 @@ func pc11CountWorkerLegInject(counter promptcachesim.UnitCounter, workerTools []
 	if err != nil {
 		return 0, fmt.Errorf("declared reader for worker-leg inject: %w", err)
 	}
-	block, err := inject.RenderWorkerLegInject(context.Background(), renderer, reader, synthWorkerSessionID, inject.WorkerLegContext{
-		LegID:        "worker-a",
-		Phase:        "implement_investigate",
-		AllowedTools: workerTools,
+	legCtx := inject.BuildWorkerPromptContext(inject.WorkerLegContext{
+		LegID:     "worker-a",
+		AgentType: orchestration.ProfileRepoResearcher,
+		PhaseID:   "implement_investigate",
+		LegTools:  workerTools,
 	})
+	block, err := inject.RenderWorkerLegInject(context.Background(), renderer, reader, synthWorkerSessionID, legCtx)
 	if err != nil {
 		return 0, fmt.Errorf("render worker-leg inject: %w", err)
 	}
 	if strings.TrimSpace(block) == "" {
-		return 0, nil
+		return 0, fmt.Errorf("render worker-leg inject returned empty block")
 	}
 	return counter.Count(block)
 }
