@@ -153,7 +153,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session) error
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	decision, implState, _ := m.evaluateFinishEligibility(ctx, sess, nil, "", true, false, nil, false)
+	decision, implState := m.evaluateFinishEligibility(ctx, sess, nil, "", true, false, nil, false)
 	if decision.Status == promptresult.EligibilityStatusUnknown || implState.WorkerReadUnknown {
 		cause := guidance.ErrCloseoutStopped
 		if decision.Inputs.Unknown != nil {
