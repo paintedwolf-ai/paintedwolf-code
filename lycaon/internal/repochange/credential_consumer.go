@@ -114,32 +114,22 @@ func (s *watchStartup) finish() chan struct{} {
 	return ch
 }
 
-func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) bool {
+func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	if w == nil {
-		return false
+		return
 	}
 	w.mu.Lock()
 	ready := w.startup.openingReady
-	opened := w.opened
 	closed := w.closed
 	w.mu.Unlock()
-	if closed {
-		return false
-	}
-	if ready == nil {
-		return opened.Value != 0
+	if closed || ready == nil {
+		return
 	}
 	select {
 	case <-ready:
 	case <-w.done:
-		return false
 	case <-ctx.Done():
-		return false
 	}
-	w.mu.Lock()
-	ok := !w.closed && w.opened.Value != 0
-	w.mu.Unlock()
-	return ok
 }
 
 // CredentialWatchCoverage describes watcher completeness for the credential
@@ -737,7 +727,7 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 			credWatched++
 		}
 	}
-	live := healthy && rootWatched && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && w.cred.registered && w.opened.Value != 0
+	live := healthy && rootWatched && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && !w.startup.openingPending && w.cred.registered
 	complete := live && missing == 0 && !w.watchLimit
 	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit)
 	return CredentialWatchCoverage{
