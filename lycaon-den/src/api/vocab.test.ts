@@ -4,14 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse as parseYAML } from "yaml";
 import { openAPIBundlePath, parseTSEnumUnions } from "./openapi-sync.ts";
-import type { EventTopic, MessageKind, SessionStatus, SourceEncoding } from "./types.ts";
 import * as vocab from "./vocab.generated.ts";
-import {
-  EVENT_TOPIC,
-  MESSAGE_KIND,
-  SESSION_STATUS,
-  SOURCE_ENCODING,
-} from "./vocab.generated.ts";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -24,6 +17,17 @@ type OpenAPIDocument = {
 type VocabDeclaration = {
   name?: unknown;
   values?: Array<string | { id?: unknown }>;
+};
+
+/**
+ * Compile-time constraint: every exported vocab namespace member must preserve
+ * a narrowed string literal type (if `as const` were dropped, `string extends T`
+ * evaluates to `never` and `den:typecheck` fails).
+ */
+type NarrowedVocabModule<M> = {
+  [K in keyof M]: M[K] extends Record<string, string>
+    ? { readonly [P in keyof M[K]]: string extends M[K][P] ? never : M[K][P] }
+    : never;
 };
 
 function toScreamingSnake(name: string): string {
@@ -89,7 +93,8 @@ describe("generated Den vocab value constants", () => {
     // docs/openapi.yaml string enums and types.ts string unions must match bidirectionally.
     expect([...tsEnums.keys()].sort()).toEqual([...openapiEnums.keys()].sort());
 
-    const exported = vocab as Record<string, Record<string, string>>;
+    const exported: Record<string, Record<string, string>> =
+      vocab satisfies NarrowedVocabModule<typeof vocab>;
     const expectedExportNames = new Set<string>();
 
     // Forward check: every declared OpenAPI string enum and wire member is present.
@@ -107,21 +112,5 @@ describe("generated Den vocab value constants", () => {
       .filter((name) => name !== "$$moduleUrl")
       .sort();
     expect(actualExportNames).toEqual([...expectedExportNames].sort());
-  });
-
-  it("preserves exact literal types and wire values", () => {
-    const idle: "idle" = SESSION_STATUS.IDLE;
-    const status: SessionStatus = idle;
-    const utf8: "utf-8" = SOURCE_ENCODING.UTF_8;
-    const encoding: SourceEncoding = utf8;
-    const watchUpdated: "watch.updated" = EVENT_TOPIC.WATCH_UPDATED;
-    const topic: EventTopic = watchUpdated;
-    const boundary: "workflow_boundary" = MESSAGE_KIND.WORKFLOW_BOUNDARY;
-    const kind: MessageKind = boundary;
-
-    expect(status).toBe("idle");
-    expect(encoding).toBe("utf-8");
-    expect(topic).toBe("watch.updated");
-    expect(kind).toBe("workflow_boundary");
   });
 });
