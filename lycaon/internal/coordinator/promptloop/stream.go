@@ -447,22 +447,12 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 	}
 	if proseFinish {
-		kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
-		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
-			if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
-				retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
-				if st != nil {
-					st.output.sourceContext = retryComp.SourceContext
-				}
-				completion = retryComp
-				tokens = retryTokens
-			}
+		completion, tokens, err = l.finalizeProseFinishCompletion(
+			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,
+		)
+		if err != nil {
+			return nil, nil, err
 		}
-		// Calls the final turn will not run are the model's miss, not a silent provider.
-		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
-			return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
-		}
-		completion.ToolCalls = kept
 	}
 	// Empty completions fail before the terminal event.
 	if !modelcall.CompletionHasPayload(completion) {
@@ -475,6 +465,37 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	completion.ProviderID = providerID
 	completion.Model = model
+	return completion, tokens, nil
+}
+
+func (l *modelTurn) finalizeProseFinishCompletion(
+	ctx context.Context,
+	sess *api.Session,
+	st *promptLoopTurnState,
+	client modelcall.LLMClient,
+	req modelcall.CompletionRequest,
+	sourceRequest *modelcall.SourceRequestCapture,
+	onProgress func(*modelcall.Completion),
+	llmCallID, providerID, model string,
+	completion *modelcall.Completion,
+	tokens []string,
+) (*modelcall.Completion, []string, error) {
+	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
+		if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
+			retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
+			if st != nil {
+				st.output.sourceContext = retryComp.SourceContext
+			}
+			completion = retryComp
+			tokens = retryTokens
+		}
+	}
+	// Distinguish unoffered tool calls from an empty completion.
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
+		return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
+	}
+	completion.ToolCalls = kept
 	return completion, tokens, nil
 }
 

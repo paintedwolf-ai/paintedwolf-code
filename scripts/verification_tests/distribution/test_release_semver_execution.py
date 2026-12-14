@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
-import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 import unittest
+from unittest import mock
 
 from scripts import release_semver as semver
+
+
+@contextmanager
+def _record_visited_identifiers() -> Iterator[dict[str, list[str]]]:
+    visited: dict[str, list[str]] = {"prerelease": [], "build": []}
+    real_validate = semver._validate_identifier
+
+    def _recording_validate(part: str, raw: str, *, reject_numeric_leading_zero: bool) -> None:
+        role = "prerelease" if reject_numeric_leading_zero else "build"
+        visited[role].append(part)
+        real_validate(part, raw, reject_numeric_leading_zero=reject_numeric_leading_zero)
+
+    with mock.patch.object(semver, "_validate_identifier", side_effect=_recording_validate):
+        yield visited
 
 
 class ReleaseSemVerTests(unittest.TestCase):
@@ -80,29 +96,33 @@ class ReleaseSemVerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     semver.parse(candidate)
 
-    def test_long_valid_and_malformed_versions_parse_in_bounded_time(self) -> None:
-        long_valid = (
-            "1.2.3-"
-            + ".".join(["alpha1"] * 5000)
-            + "+"
-            + ".".join(["build001"] * 5000)
-        )
-        start = time.monotonic()
-        parsed = semver.parse(long_valid)
-        elapsed_valid = time.monotonic() - start
-        self.assertEqual(len(parsed.prerelease or ()), 5000)
-        self.assertLess(elapsed_valid, 1.0)
+    def test_long_valid_and_malformed_versions_visit_identifiers_once(self) -> None:
+        # Records single-pass identifier dispatch independently per role.
+        prerelease_parts = [f"alpha{i}" for i in range(5000)]
+        build_parts = [f"build{i:04d}" for i in range(5000)]
+        long_valid = f"1.2.3-{'.'.join(prerelease_parts)}+{'.'.join(build_parts)}"
 
-        for malformed in (
-            "1.2.3-" + "a" * 50_000 + "!",
-            "1.2.3-" + "a." * 20_000 + "!",
-            "1.2.3-" + "0a-" * 20_000 + "!",
-            "1.2.3+" + "b." * 20_000 + "!",
-        ):
-            start = time.monotonic()
-            with self.assertRaises(ValueError):
-                semver.parse(malformed)
-            self.assertLess(time.monotonic() - start, 1.0)
+        with _record_visited_identifiers() as visited:
+            parsed = semver.parse(long_valid)
+        self.assertEqual(parsed.prerelease, tuple(prerelease_parts))
+        self.assertEqual(visited["prerelease"], prerelease_parts)
+        self.assertEqual(visited["build"], build_parts)
+
+        malformed_cases = (
+            ("prerelease", "-", ["a" * 50_000 + "!"]),
+            ("prerelease", "-", [f"a{i}" for i in range(20_000)] + ["!"]),
+            ("prerelease", "-", ["0a-" * 20_000 + "!"]),
+            ("build", "+", [f"b{i}" for i in range(20_000)] + ["!"]),
+        )
+        for role, separator, parts in malformed_cases:
+            malformed = f"1.2.3{separator}{'.'.join(parts)}"
+            other_role = "build" if role == "prerelease" else "prerelease"
+            with self.subTest(role=role, length=len(malformed)):
+                with _record_visited_identifiers() as visited:
+                    with self.assertRaises(ValueError):
+                        semver.parse(malformed)
+                self.assertEqual(visited[role], parts)
+                self.assertEqual(visited[other_role], [])
 
 
 if __name__ == "__main__":
