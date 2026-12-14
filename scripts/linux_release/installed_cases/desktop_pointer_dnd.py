@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from .app import InstalledApp, session_environment
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .desktop_ui import COMPOSER_FIELDS, DesktopUI, interactive_window, retry_inventory
 from .pointer.drop import drop_project_file, project_session
 from .records import CaseFailed, CaseUnavailable, retain
 
@@ -114,9 +114,7 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
                         continue
                     if int(node.getRole()) in editable_roles:
                         candidates.append((identity, node))
-            composers = [(identity, node) for identity, node in candidates if (node.name or "") in {
-                "What would you like to work on?", "Message", "Ask anything", "Chat input", "Ask anything…", "Message…",
-            }]
+            composers = [(identity, node) for identity, node in candidates if (node.name or "") in COMPOSER_FIELDS]
             if len(composers) == 1:
                 return composers[0]
             if len(composers) > 1:

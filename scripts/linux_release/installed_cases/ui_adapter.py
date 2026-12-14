@@ -11,7 +11,7 @@ from pathlib import Path
 import time
 import uuid
 
-from .desktop_ui import DesktopUI, retry_inventory
+from .desktop_ui import COMPOSER_FIELDS, ONBOARDING_MODEL_DISMISS, ONBOARDING_STEPS, DesktopUI, retry_inventory
 from .process import run
 from .provider import GUI_API_KEY, MODEL
 from .profile_observer import (
@@ -23,8 +23,6 @@ from .profile_observer import (
 )
 from .records import CaseFailed, CaseUnavailable
 
-ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
-ONBOARDING_STEPS = ('Continue', 'Get started')
 SETTLED_SHELL_BUTTONS = frozenset({'Settings', 'Add AI provider', 'AI providers', 'All projects', 'Open a folder…', 'Files'})
 PROVIDER_NAME_FIELDS = ('Name (optional)', 'Name (optional) e.g. GPU box, Work account')
 PROVIDER_URL_FIELDS = ('Endpoint URL', 'Endpoint URL http://127.0.0.1:8080/v1')
@@ -526,7 +524,6 @@ class GuiToolTurn:
         names = [call.get('name') for call in self.provider.calls]
         task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
-            fields = {'What would you like to work on?', 'Message…', 'Message', 'Ask anything', 'Chat input', 'Ask anything…'}
             deadline = time.monotonic() + 25
             while time.monotonic() < deadline:
                 available = []
@@ -539,7 +536,7 @@ class GuiToolTurn:
                             name = node.name
                             if node.getRole() == ui.api.ROLE_PUSH_BUTTON and name == 'Got it':
                                 dismiss = True
-                            if node.getRole() == ui.api.ROLE_ENTRY and name in fields:
+                            if node.getRole() == ui.api.ROLE_ENTRY and name in COMPOSER_FIELDS:
                                 available.append(name)
                 except Exception as error:
                     if retry_inventory(ui.app, error):
