@@ -135,8 +135,8 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 				delete(m.inflight, key)
 			}
 			m.buildMu.Unlock()
-			close(b.done)
 			buildSpan.End(buildErr)
+			close(b.done)
 		}()
 	} else {
 		m.buildMu.Unlock()
