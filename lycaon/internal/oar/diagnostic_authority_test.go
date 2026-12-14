@@ -464,9 +464,9 @@ what: %s fired
 	pubAbsent, _, err := publishOccurrence(gcAbsent, decl)
 	testutil.FailErr(t, "publishOccurrence absent role", err)
 	if pubAbsent.Present(KeySessionRole.Name) {
-		t.Fatalf("absent session role must not be marked Present (source=%q)", pubAbsent.SourceOf(KeySessionRole.Name))
+		t.Fatalf("absent session role must not be marked Present (source=%q)", pubAbsent.writtenBy[KeySessionRole.Name])
 	}
-	if src := pubAbsent.SourceOf(KeySessionRole.Name); src != "" {
+	if src := pubAbsent.writtenBy[KeySessionRole.Name]; src != "" {
 		t.Fatalf("absent session role invented source %q", src)
 	}
 	resEmpty, err := emptyRolePipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsent)
@@ -487,7 +487,7 @@ what: %s fired
 	pubDiag, _, err := publishOccurrence(gcDiagOnly, decl)
 	testutil.FailErr(t, "publishOccurrence diagnostic-only role", err)
 	if pubDiag.Present(KeySessionRole.Name) {
-		t.Fatalf("diagnostic-only session_role must not mark fact Present (source=%q)", pubDiag.SourceOf(KeySessionRole.Name))
+		t.Fatalf("diagnostic-only session_role must not mark fact Present (source=%q)", pubDiag.writtenBy[KeySessionRole.Name])
 	}
 	resCoordDiag, err := coordRolePipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcDiagOnly)
 	testutil.FailErr(t, "evaluate coord rule on diagnostic-only role", err)
@@ -521,8 +521,9 @@ what: %s fired
 		if !pubReal.Present(KeySessionRole.Name) {
 			t.Fatalf("real role %q must mark %s Present", tc.role, KeySessionRole.Name)
 		}
-		if src := pubReal.SourceOf(KeySessionRole.Name); src != GuardContextSourceSymbol {
-			t.Fatalf("real role %q source = %q, want %q", tc.role, src, GuardContextSourceSymbol)
+		const guardSource = "github.com/lycaon/lycaon/internal/oar.GuardContext"
+		if src := pubReal.writtenBy[KeySessionRole.Name]; src != guardSource {
+			t.Fatalf("real role %q source = %q, want %q", tc.role, src, guardSource)
 		}
 		resMatch, err := tc.matchPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcReal)
 		testutil.FailErr(t, "evaluate match rule for "+tc.role, err)

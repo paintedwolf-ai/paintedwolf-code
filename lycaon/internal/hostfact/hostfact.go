@@ -2,7 +2,6 @@ package hostfact
 
 import (
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -25,25 +24,6 @@ func AllRoles() []string {
 // ValidRole reports whether role is a declared session role.
 func ValidRole(role string) bool {
 	return validRoles[strings.TrimSpace(role)]
-}
-
-// NormalizeSortedUnique trims, deduplicates, and sorts non-empty strings.
-func NormalizeSortedUnique(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool, len(values))
-	out := make([]string, 0, len(values))
-	for _, raw := range values {
-		v := strings.TrimSpace(raw)
-		if v == "" || seen[v] {
-			continue
-		}
-		seen[v] = true
-		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // CloneValue deep-copies mutable slices and maps while preserving nil vs empty
