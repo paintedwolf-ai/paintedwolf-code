@@ -1192,15 +1192,15 @@ export function isProgressStateTerminal(value: string | undefined): boolean {
   return isProgressState(value) && (PROGRESS_STATE_GROUPS[value] as readonly ProgressStateGroup[]).includes("terminal");
 }
 
-export type ScanCategoryGroup = "slot";
+export type ScanCategoryGroup = "request_default" | "slot";
 
 /** The groups each ScanCategory value belongs to. */
 export const SCAN_CATEGORY_GROUPS = {
-  security: [],
+  security: ["request_default"],
   sast: ["slot"],
   sca: ["slot"],
   container: [],
-  secret: ["slot"],
+  secret: ["slot", "request_default"],
   lint: [],
   types: [],
   style: [],
@@ -1211,6 +1211,13 @@ export const SCAN_CATEGORY_GROUPS = {
 /** Whether value is a ScanCategory this build knows. */
 export function isScanCategory(value: string | undefined): value is ScanCategory {
   return value !== undefined && Object.hasOwn(SCAN_CATEGORY_GROUPS, value);
+}
+
+/**
+ * request_default: Default categories for an empty scan request.
+ */
+export function isScanCategoryRequestDefault(value: string | undefined): boolean {
+  return isScanCategory(value) && (SCAN_CATEGORY_GROUPS[value] as readonly ScanCategoryGroup[]).includes("request_default");
 }
 
 /**
