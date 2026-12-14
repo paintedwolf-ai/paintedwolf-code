@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-type SessionPosture string
-
-const (
-	SessionPostureSpec        SessionPosture = "spec"
-	SessionPostureBuild       SessionPosture = "build"
-	SessionPostureOrchestrate SessionPosture = "orchestrate"
-	SessionPostureVet         SessionPosture = "vet"
-)
-
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
 func (s *Session) IsWorkerChild() bool {
 	return s != nil && strings.TrimSpace(s.ParentSessionID) != ""

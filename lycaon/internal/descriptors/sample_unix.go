@@ -9,6 +9,11 @@ import (
 	"syscall"
 )
 
+// ProcessHandleGauge is the runtime gauge name for native process descriptors.
+const ProcessHandleGauge = "process_fds"
+
+const watchReservesProcessSlots = WatchEntryDescriptors
+
 func platformLimit(error) Limit { return NoLimit }
 
 // ObserveNative reads the current process handles from the operating system.
