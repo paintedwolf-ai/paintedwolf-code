@@ -9,9 +9,10 @@ import subprocess
 import tempfile
 import time
 
+from .records import clipboard_unavailable, node_observation
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
-from .records import CaseFailed, CaseUnavailable, clipboard_unavailable, node_observation, retain
+from .records import CaseFailed, CaseUnavailable, retain
 from .x11 import ownership as _x11_ownership
 
 _ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")

@@ -14,10 +14,11 @@ import time
 import uuid
 import zlib
 
+from .approval import approved_checkpoint
 from .document_suite.raster import BOX_COLUMNS
 from .document_suite.session import qualify
 from .app import InstalledApp
-from .approval import approved_checkpoint, token
+from .approval import token
 from .process import run
 from .provider import ProviderFixture
 from .products import require_owned_guest

@@ -17,6 +17,8 @@ import subprocess
 import tempfile
 import time
 
+from .desktop_kconfig_proxy import _isolated_kconfig_env
+from ..installed_evidence import command_output
 from .records import CaseFailed, CaseUnavailable, retain
 
 NETWORKING_CASES = frozenset({
@@ -67,11 +69,7 @@ def _run_pw_system_proxy(pw_bin: str, target_url: str, env: dict[str, str], *, s
         timeout=15,
         check=False,
     )
-    return {
-        "exit_code": proc.returncode,
-        "stdout": proc.stdout.decode("utf-8", "replace").strip(),
-        "stderr": proc.stderr.decode("utf-8", "replace").strip(),
-    }
+    return command_output(proc, trim=True)
 
 
 class _IsolatedGSettingsSession:
@@ -182,14 +180,7 @@ def _verify_kde_kioslaverc_proxy(pw_bin: str) -> dict:
             )
             os.chmod(kioslaverc, 0o600)
             env = _clean_proxy_env()
-            env.update({
-                "HOME": str(home),
-                "PATH": "/usr/bin:/bin",
-                "LC_ALL": "C",
-                "XDG_CURRENT_DESKTOP": "KDE",
-                "XDG_CONFIG_HOME": str(xdg_config),
-                "XDG_CONFIG_DIRS": str(xdg_dirs),
-            })
+            env.update(_isolated_kconfig_env(home, xdg_config, [xdg_dirs]))
             proxied = _run_pw_system_proxy(pw_bin, "https://kde-target.example/", env)
             exempt = _run_pw_system_proxy(pw_bin, "https://kde-direct.example/", env)
             expected = f"http://127.0.0.1:{port}"
