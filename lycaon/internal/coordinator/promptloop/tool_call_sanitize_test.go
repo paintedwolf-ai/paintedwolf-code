@@ -228,9 +228,8 @@ func TestRequestReachEnforcesRecallViewAuthorityForProductionOARRemedies(t *test
 		Args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects"}}},
 	}
 	reviewStep := toolreach.Call{
-		Tool:     "recall",
-		Args:     map[string]any{"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "summary"}}},
-		Complete: true,
+		Tool: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "summary"}}},
 	}
 
 	// Production promptLoopTurnState with source.history granted and workflow.review ungranted.

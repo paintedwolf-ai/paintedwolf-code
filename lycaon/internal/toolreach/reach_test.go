@@ -339,10 +339,10 @@ func TestSequenceValidatesRecallRecordViewAuthorityAndClosedParams(t *testing.T)
 		t.Fatal("out-of-range integral exponent limit=1e5 must be rejected")
 	}
 
-	// 5. Complete vs partial calls: missing required param is rejected when Complete=true
-	// and admitted when Complete=false (partial suggestion).
-	partialHeld := Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": "held.call"}}, Complete: false}
-	completeHeld := Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": "held.call"}}, Complete: true}
+	// 5. Complete vs partial calls: missing required param is rejected when Partial=false
+	// (default) and admitted when Partial=true (partial suggestion).
+	partialHeld := Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": "held.call"}}, Partial: true}
+	completeHeld := Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": "held.call"}}}
 	if _, ok := allowedAll.Sequence(ctx, partialHeld); !ok {
 		t.Fatal("partial held.call suggestion without handle should be admitted")
 	}

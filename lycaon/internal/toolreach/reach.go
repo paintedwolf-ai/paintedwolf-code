@@ -554,14 +554,14 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 	canonArgs := canonicalMap(call.Args)
 	if call.Tool == "recall" {
 		if rawRec, hasRec := canonArgs["record"]; hasRec {
-			if !recallRecordArgsAdmitted(r, rawRec, hasSchema, call.Complete) {
+			if !recallRecordArgsAdmitted(r, rawRec, hasSchema, !call.Partial) {
 				return nil, false
 			}
 		}
 	}
 	switch r.Status(call.Tool) {
 	case Callable:
-		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonArgs, call.Complete) {
+		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonArgs) {
 			return nil, false
 		}
 		return []Call{call}, true
@@ -571,7 +571,7 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 			return []Call{load, call}, true
 		}
 		if hasSchema {
-			if !callArgsAdmitted(r, "", call.Tool, canonArgs, call.Complete) {
+			if !callArgsAdmitted(r, "", call.Tool, canonArgs) {
 				return nil, false
 			}
 			return []Call{load, call}, true
@@ -585,7 +585,7 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 	}
 }
 
-func callArgsAdmitted(r Request, prefix, tool string, args map[string]any, complete bool) bool {
+func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool {
 	for key, val := range args {
 		// Sequence already validates recall.record against the view contract and authority.
 		if prefix == "" && tool == "recall" && key == "record" {
@@ -599,7 +599,7 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any, compl
 			if !r.AcceptsField(tool, path) {
 				return false
 			}
-			if !callArgsAdmitted(r, path, tool, nested, complete) {
+			if !callArgsAdmitted(r, path, tool, nested) {
 				return false
 			}
 			continue
@@ -610,7 +610,7 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any, compl
 			}
 			for _, elem := range list {
 				if em, isMap := elem.(map[string]any); isMap {
-					if !callArgsAdmitted(r, path, tool, em, complete) {
+					if !callArgsAdmitted(r, path, tool, em) {
 						return false
 					}
 				} else if es, isStr := elem.(string); isStr && !r.AcceptsStringValue(tool, path, es) {
