@@ -50,7 +50,10 @@ func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []a
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if err == nil && m != nil && sess != nil {
-		fitted.Debug.HistoryCut = m.cutoffs.takeFacts(sess.ID)
+		view := m.requestView(ctx, sess)
+		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, view, history, fitted.Messages)
+		fitted.Debug.HistoryCut = facts
+		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
 	}
 	return fitted, err
 }

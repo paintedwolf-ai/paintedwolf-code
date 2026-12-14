@@ -116,8 +116,11 @@ type cutoffState struct {
 	tail, work, fit cutoffMark
 	// bodies is the last ordinal whose recorded tool body later requests replay
 	// as a recoverable projection.
-	bodies int64
-	change string
+	bodies     int64
+	coveredOrd int64
+	coveredID  string
+	change     string
+	prev       *cutoffState
 }
 
 // note records why a cutoff moved without hiding a pending reset reason.
@@ -154,15 +157,21 @@ func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Messa
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
+	prevCopy := st
+	prevCopy.prev = nil
 	switch {
 	case !found:
 		st = cutoffState{key: key, change: cutoffRebuilt}
 	case st.key.generation != key.generation:
-		st = cutoffState{key: key, change: cutoffViewChanged}
+		st = cutoffState{key: key, change: cutoffViewChanged, prev: &prevCopy}
 	case st.key != key:
-		st = cutoffState{key: key, change: cutoffConfigChanged}
+		st = cutoffState{key: key, change: cutoffConfigChanged, prev: &prevCopy}
 	case !st.lineageHolds(rows):
-		st = cutoffState{key: key, change: cutoffLineageChanged}
+		st = cutoffState{key: key, change: cutoffLineageChanged, prev: &prevCopy}
+	default:
+		if st.prev == nil {
+			st.prev = &prevCopy
+		}
 	}
 	apply(&st)
 	t.sessions.Store(sessionID, st)
@@ -173,19 +182,49 @@ func (t *cutoffTracker) heldWorkingSet(sessionID string) int64 {
 	return st.work.ord
 }
 
-// takeFacts reports the current cutoffs and consumes the pending change reason.
-func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
+// takeFactsAndReceipts reports the current cutoffs, disjoint omissions, and
+// scoped change receipts for the transition since the previous dispatch.
+func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.CompactionView, original, fitted []api.Message) (modelcall.HistoryCutFacts, []modelcall.PromptChangeReceipt) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
+	omissions := disjointOmissionIntervals(original, fitted)
 	if !found {
-		return modelcall.HistoryCutFacts{}
+		if view == nil && len(omissions) == 0 {
+			return modelcall.HistoryCutFacts{}, nil
+		}
+		facts := modelcall.HistoryCutFacts{Omissions: omissions}
+		if view != nil {
+			facts.Generation = view.Generation
+			facts.CoveredThroughOrd = view.CoveredThroughOrd
+			facts.CoveredThroughID = view.CoveredThroughID
+		}
+		return facts, buildCutoffReceipts(cutoffState{}, cutoffState{key: cutoffKey{generation: facts.Generation}}, view, omissions, fitted)
 	}
-	facts := modelcall.HistoryCutFacts{Generation: st.key.generation, TailOrd: st.tail.ord,
-		WorkingSetOrd: st.work.ord, FitOrd: st.fit.ord, BodiesOrd: st.bodies, Change: st.change}
+	var prev cutoffState
+	if st.prev != nil {
+		prev = *st.prev
+	}
+	if view != nil {
+		st.coveredOrd = view.CoveredThroughOrd
+		st.coveredID = view.CoveredThroughID
+	}
+	receipts := buildCutoffReceipts(prev, st, view, omissions, fitted)
+	facts := modelcall.HistoryCutFacts{
+		Generation:        st.key.generation,
+		CoveredThroughOrd: st.coveredOrd,
+		CoveredThroughID:  st.coveredID,
+		TailOrd:           st.tail.ord,
+		WorkingSetOrd:     st.work.ord,
+		FitOrd:            st.fit.ord,
+		BodiesOrd:         st.bodies,
+		Change:            st.change,
+		Omissions:         omissions,
+	}
 	st.change = ""
+	st.prev = nil
 	t.sessions.Store(sessionID, st)
-	return facts
+	return facts, receipts
 }
 
 func (m *Service) cutoffKey(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig, view *store.CompactionView) cutoffKey {
