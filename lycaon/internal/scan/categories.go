@@ -14,12 +14,7 @@ var ErrInvalidScanCategory = errors.New("invalid scan category")
 
 // PackScanCategories are the broad host-scan categories used when agents request "all".
 func PackScanCategories() []api.ScanCategory {
-	return []api.ScanCategory{
-		api.ScanCategorySecurity,
-		api.ScanCategorySAST,
-		api.ScanCategorySecret,
-		api.ScanCategorySCA,
-	}
+	return append([]api.ScanCategory{api.ScanCategorySecurity}, api.ScanCategorySlotValues()...)
 }
 
 // ResolveScanCategories normalizes agent/API category requests.
