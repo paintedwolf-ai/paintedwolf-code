@@ -17,6 +17,7 @@ import zlib
 from .document_suite.session import qualify
 from .app import InstalledApp
 from .approval import token
+from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
 from .provider import ProviderFixture
 from .products import require_owned_guest
@@ -321,7 +322,7 @@ def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:
     text = re.sub('[^A-Z0-9]', '', ' '.join(word['text'] for word in words).upper())
     return {'image_sha256': hashlib.sha256(raw).hexdigest(), 'image_bytes': len(raw), 'words': words,
             'public_heading_read': 'PAINTEDWOLFCODE' in text, 'fixture_canary_read': CANARY in text}, \
-           {key: result[key] for key in ('stdout', 'stderr')}
+           {key: result[key] for key in PROCESS_STREAMS}
 
 
 def visual_roundtrip(binding: dict, verify_redaction: bool) -> tuple[dict, dict]:
@@ -392,7 +393,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         observations, streams, failed = {}, {}, False
         for role in ('ocr-engine', 'document-core'):
             result = run(binding, 'pw', ['diagnostics', role], timeout=90)
-            streams.update({role + '-' + key: result.pop(key) for key in ('stdout', 'stderr')})
+            streams.update({role + '-' + key: result.pop(key) for key in PROCESS_STREAMS})
             observations[role] = result
             failed |= result['exit_code'] != 0 or result['timed_out'] or result['output_limit']
         if not failed:

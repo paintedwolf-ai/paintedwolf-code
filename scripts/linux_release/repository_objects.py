@@ -9,6 +9,7 @@ import tempfile
 
 FIELDS = {"format_version", "generation", "activation_sha256", "expected", "operation",
           "storage_prefix", "base_url", "phase"}
+ACTIVATION_STATES = {"pending", "completed"}
 
 
 def encoded(value):
@@ -51,7 +52,7 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
         return plan
     if (not isinstance(pending, dict) or set(pending) != {"format_version", "state", "plan"}
             or type(pending["format_version"]) is not int or pending["format_version"] != 1
-            or pending["state"] not in {"pending", "completed"}
+            or pending["state"] not in ACTIVATION_STATES
             or not isinstance(pending["plan"], dict) or set(pending["plan"]) != FIELDS):
         raise ValueError("repository pending activation has an unsupported shape")
     previous = pending["plan"]
@@ -72,6 +73,6 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
 
 
 def marker(plan, state):
-    if state not in {"pending", "completed"}:
+    if state not in ACTIVATION_STATES:
         raise ValueError("unsupported repository activation marker state")
     return {"format_version": 1, "state": state, "plan": plan}

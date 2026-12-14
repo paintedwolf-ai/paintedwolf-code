@@ -26,6 +26,8 @@ ARCHES = {"x86_64": ("amd64", 62), "aarch64": ("arm64", 183)}
 ROLES = {"painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen"}
 SETUID_LAUNCHER = Path("/") / RELATIVE_SETUID_LAUNCHER
 MANIFEST_LIMIT = 16 << 20
+# The order binds captured pipes to their retained log files.
+PROCESS_STREAMS = ("stdout", "stderr")
 
 
 def file_identity(path: Path) -> dict:

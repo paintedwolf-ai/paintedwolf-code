@@ -349,11 +349,14 @@ def continue_worker(application, session, project, seed, script):
             rows = db.execute('SELECT id,status,merge_status FROM worker_jobs WHERE child_session_id=? AND id<>?', (seed['child_session_id'], seed['job_id'])).fetchall()
         if len(rows) > 1:
             raise RuntimeError('continuation created multiple jobs')
-        if not rows or rows[0][1] in WORKER_EXECUTING:
+        if not rows:
             return None
-        if rows[0][1:] != ('complete', 'pending'):
+        job_id, status, merge_status = rows[0]
+        if status in WORKER_EXECUTING:
+            return None
+        if status != 'complete' or merge_status != 'pending':
             raise RuntimeError('worker continuation did not return a complete overlay: ' + str(rows))
-        return rows[0][0]
+        return job_id
     job = application.wait_for(completed, 'deterministic worker continuation', session)
     invoke(application, session, 'wait', {'timeout_ms': 5000, 'conditions': [{'kind': 'next_worker_done'}]})
     # The partial return's own overlay is superseded by the continuation on the same child.
