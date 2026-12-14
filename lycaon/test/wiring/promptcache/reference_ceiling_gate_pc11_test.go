@@ -584,9 +584,12 @@ func pc11ProjectToolMetas(
 	}
 	watchConditions := slices.Clone(prof.WatchConditions)
 	waitConditions := slices.Clone(prof.WaitConditions)
-	hasWait := slices.Contains(names, "wait")
+	// executor_tool_metadata.go:160-166 (ProfileCanPark): checks whether "wait"
+	// is visible to the profile (prof.Tools["wait"]), not merely on the current
+	// surface's immediate floor.
+	profileHasWait := prof.Tools["wait"] || prof.StickyTools["wait"]
 	hasProgress := !askMode && slices.Contains(names, "update_progress")
-	canPark := toolschema.CanParkCommand(profileID, hasWait, waitConditions)
+	canPark := toolschema.CanParkCommand(profileID, profileHasWait, waitConditions)
 	opts := toolschema.ProjectOptions{
 		CommandReadOnly:     askMode || !prof.CommandEffects.Allows(extExecEffects),
 		CommandHideProgress: !hasProgress,
@@ -2504,6 +2507,19 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("project tool schemas %s: %w", surfaceID, err)
 	}
+	// preparation.go:29-40 (TurnTools.Projection): ProjectedSchemas carries both
+	// deferred and immediate callable tool schemas.
+	if deferred := plan.DeferredNames(); len(deferred) > 0 {
+		_, defSchemas, dErr := pc11ProjectToolMetas(schemas, constrainedProfiles, prompts.CoordinatorProfileID, deferred, askMode)
+		if dErr != nil {
+			return prompts.Reader{}, fmt.Errorf("project deferred tool schemas %s: %w", surfaceID, dErr)
+		}
+		for name, schema := range defSchemas {
+			if _, exists := projectedSchemas[name]; !exists {
+				projectedSchemas[name] = schema
+			}
+		}
+	}
 	projectedOffered := make([]string, 0, len(metas))
 	for _, m := range metas {
 		projectedOffered = append(projectedOffered, m.Name)
@@ -2537,7 +2553,8 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 // inject.RenderToolProceduresBlock.
 func pc11RenderCoordinatorStandingPrompt(
 	counter promptcachesim.UnitCounter,
-	surfaceID, surfaceTpl, modeTpl string,
+	surfaceID, surfaceTpl string,
+	modeTpls []string,
 ) (int, error) {
 	const synthSessionID = "00000000-0000-4000-8000-000000000040"
 	root := configlayout.FindModuleRoot()
@@ -2551,6 +2568,9 @@ func pc11RenderCoordinatorStandingPrompt(
 	occ := map[string]any{
 		"project_dir":    "/workspace",
 		"skills_heading": "##",
+		"workspace_roots": []map[string]any{
+			{"label": "root", "is_primary": true},
+		},
 	}
 	declaredAgents := spawn.AmbientAllowedAgents()
 	if surfaceID == "observe_investigate" {
@@ -2605,10 +2625,15 @@ func pc11RenderCoordinatorStandingPrompt(
 		}
 		prompts.MergeUnitVars(varsNoProc, blocksNoProc)
 	}
-	// standing_prompt.go:162-191 joins CoordinatorCoreTemplate, ModeRefs, and
-	// SurfaceTemplate with "\n\n" into one standing system prompt message.
+	// standing_prompt.go:162-191 joins CoordinatorCoreTemplate, ModeRefs
+	// (including RunStateRunning overlay when an active workflow is bound,
+	// surface/profile.go:73-75,262-265), and SurfaceTemplate with "\n\n".
+	templates := make([]string, 0, 2+len(modeTpls))
+	templates = append(templates, "agents/coordinator-core.md")
+	templates = append(templates, modeTpls...)
+	templates = append(templates, surfaceTpl)
 	var parts []string
-	for _, tpl := range []string{"agents/coordinator-core.md", modeTpl, surfaceTpl} {
+	for _, tpl := range templates {
 		rendered, rErr := engine.Render(context.Background(), tpl, vars)
 		if rErr != nil {
 			return 0, fmt.Errorf("render %s (%s): %w", tpl, surfaceID, rErr)
@@ -2978,19 +3003,22 @@ func measurePC11ExecutableScriptedSources(
 	counter promptcachesim.UnitCounter,
 ) (pc11ExecutableSourceCounts, error) {
 	askPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
-		counter, "observe_investigate", "agents/coordinator-surface-ask.md", "agents/coordinator-mode-observe-investigate.md",
+		counter, "observe_investigate", "agents/coordinator-surface-ask.md",
+		[]string{"agents/coordinator-mode-observe-investigate.md"},
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
 	buildPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
-		counter, "implement_investigate", "agents/coordinator-surface-investigate.md", "agents/coordinator-mode-implement-investigate.md",
+		counter, "implement_investigate", "agents/coordinator-surface-investigate.md",
+		[]string{"agents/coordinator-mode-implement-investigate.md", "agents/coordinator-mode-running.md"},
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
 	parkPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
-		counter, "implement_park", "agents/coordinator-surface-build.md", "agents/coordinator-mode-implement-park.md",
+		counter, "implement_park", "agents/coordinator-surface-build.md",
+		[]string{"agents/coordinator-mode-implement-park.md", "agents/coordinator-mode-running.md"},
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -3205,19 +3233,22 @@ func measurePC11ExecutableScriptedSources(
 	// shifts foreground-fit or background-compaction boundaries.
 	hostEst := pc11HostEstimateCounter()
 	fitAskPrompt, err := pc11RenderCoordinatorStandingPrompt(
-		hostEst, "observe_investigate", "agents/coordinator-surface-ask.md", "agents/coordinator-mode-observe-investigate.md",
+		hostEst, "observe_investigate", "agents/coordinator-surface-ask.md",
+		[]string{"agents/coordinator-mode-observe-investigate.md"},
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
 	fitBuildPrompt, err := pc11RenderCoordinatorStandingPrompt(
-		hostEst, "implement_investigate", "agents/coordinator-surface-investigate.md", "agents/coordinator-mode-implement-investigate.md",
+		hostEst, "implement_investigate", "agents/coordinator-surface-investigate.md",
+		[]string{"agents/coordinator-mode-implement-investigate.md", "agents/coordinator-mode-running.md"},
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
 	fitParkPrompt, err := pc11RenderCoordinatorStandingPrompt(
-		hostEst, "implement_park", "agents/coordinator-surface-build.md", "agents/coordinator-mode-implement-park.md",
+		hostEst, "implement_park", "agents/coordinator-surface-build.md",
+		[]string{"agents/coordinator-mode-implement-park.md", "agents/coordinator-mode-running.md"},
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -7864,6 +7895,36 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	requireBoolVar(askVars, "observe_investigate", "profile_command_external_exec", false)
 	requireBoolVar(buildVars, "implement_investigate", "profile_command_mutation", true)
 	requireBoolVar(buildVars, "implement_investigate", "profile_command_external_exec", true)
+	// ProfileCanPark control (executor_tool_metadata.go:160-166): coordinator
+	// Build retains command park fields even when wait is deferred (not in
+	// implement_investigate floor), while explore_readonly prunes them.
+	_, buildCoordProj, err := pc11ProjectToolMetas(catalog, toolProfiles, prompts.CoordinatorProfileID, buildList, false)
+	testutil.FailErr(t, "pc11ProjectToolMetas coordinator build", err)
+	buildCmdProps, ok := buildCoordProj["command"]["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("coordinator build command schema missing properties map")
+	}
+	if _, hasPark := buildCmdProps["park_after_seconds"]; !hasPark {
+		t.Fatalf("coordinator build command schema must retain park_after_seconds (wait is visible in coordinator profile)")
+	}
+	if _, hasPark := workerCmdProps["park_after_seconds"]; hasPark {
+		t.Fatalf("explore_readonly command schema must prune park_after_seconds")
+	}
+	// RunStateRunning overlay control (surface/profile.go:73-75,262-265):
+	// binding the running workflow overlay increases standing prompt tokens.
+	implNoOverlay, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "implement_investigate", "agents/coordinator-surface-investigate.md",
+		[]string{"agents/coordinator-mode-implement-investigate.md"},
+	)
+	testutil.FailErr(t, "pc11RenderCoordinatorStandingPrompt without running overlay", err)
+	implWithOverlay, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "implement_investigate", "agents/coordinator-surface-investigate.md",
+		[]string{"agents/coordinator-mode-implement-investigate.md", "agents/coordinator-mode-running.md"},
+	)
+	testutil.FailErr(t, "pc11RenderCoordinatorStandingPrompt with running overlay", err)
+	if implWithOverlay <= implNoOverlay {
+		t.Fatalf("expected RunStateRunning overlay to add standing prompt tokens: with=%d without=%d", implWithOverlay, implNoOverlay)
+	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
 		testutil.FailErr(t, "pc11CompileSurfaceToolPlan "+surfaceID, rErr)
