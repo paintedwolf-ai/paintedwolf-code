@@ -283,9 +283,10 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 		{ID: "readonly", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	// Surviving mixed-mode mutating invocations (`sed -i`, `yq -i`, `patch`)
-	// require command mutation: unguarded they are gated off read-only readers,
-	// and guarded on profile_command_mutation they validate for both profiles.
+	// Surviving mixed-mode (`sed -i`, `yq -i`, `patch`) and pure-mutation
+	// (`mkdir`, `chmod`, `tee`) command invocations require command mutation:
+	// unguarded they are gated off read-only readers, offered to mutation-enabled
+	// readers, and guarded on profile_command_mutation they validate for both.
 	for _, form := range []struct {
 		name string
 		cmd  string
@@ -293,6 +294,9 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 		{"sed-i", "sed -i 's/a/b/' FILE"},
 		{"yq-i", "yq -i '.k = 1' FILE"},
 		{"patch", "patch -p1 < diff.patch"},
+		{"mkdir", "mkdir -p build"},
+		{"chmod", "chmod +x script.sh"},
+		{"tee", "tee out.txt"},
 	} {
 		t.Run("unguarded/"+form.name, func(t *testing.T) {
 			sk := skills.Skill{Name: "fixer", Body: "Run `" + form.cmd + "` to apply the change."}
@@ -315,6 +319,21 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 				if err := validateWith(t, catalog, profile, sk); err != nil {
 					t.Fatalf("profile=%s form=%s: %v", profile, form.name, err)
 				}
+			}
+		})
+	}
+	// Read-only patch --dry-run and ordinary prose remain offered to read-only readers.
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"patch_dry_run", "Preview with `patch --dry-run -p1 < diff.patch` before applying."},
+		{"ordinary_prose", "Do not use mkdir, chmod, tee, or patch directly on read-only surfaces."},
+	} {
+		t.Run("readonly_control/"+tc.name, func(t *testing.T) {
+			sk := skills.Skill{Name: "ctrl-" + tc.name, Body: tc.body}
+			if !skillOffered(t, sk, map[string]bool{"command": true}) {
+				t.Fatalf("%s was wrongly hidden from a read-only command reader", tc.name)
 			}
 		})
 	}
