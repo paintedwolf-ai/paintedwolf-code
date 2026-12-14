@@ -70,7 +70,7 @@ export function indexWarmingTopicNote(topic: string, trigger: IndexWarmingMeta["
 }
 
 export function indexWarmingTierDetail(tier?: IndexWarmingMeta["tier"]): string | null {
-  if (tier === undefined || tier === "") return null;
+  if (!tier) return null;
   if (!isIndexWarmingTier(tier)) return "Unrecognized warming tier.";
   return isIndexWarmingTierSeeded(tier)
     ? "Also asked Summarizer for new publisher names to cache."
