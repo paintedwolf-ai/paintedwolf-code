@@ -176,7 +176,17 @@ func pyUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string
 		case "function_definition", "class_definition", "keyword_argument":
 			parts = append(parts, s.text(s.field(p, "name")))
 		case "call":
-			parts = append(parts, s.text(s.field(p, "function"))+"()")
+			fn := s.field(p, "function")
+			if s.kind(fn) == "attribute" {
+				// The receiver's literal shape and members are already part of
+				// the identity. Its formatting and data values are not bindings.
+				object := s.field(fn, "object")
+				if object != nil && object.StartByte() == n.StartByte() && object.EndByte() == n.EndByte() {
+					parts = append(parts, "literal."+s.text(s.field(fn, "attribute"))+"()")
+					continue
+				}
+			}
+			parts = append(parts, s.text(fn)+"()")
 		case "assignment":
 			parts = append(parts, "="+s.text(s.field(p, "left")))
 		case "pair":
