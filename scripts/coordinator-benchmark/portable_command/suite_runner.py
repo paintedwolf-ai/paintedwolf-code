@@ -45,16 +45,20 @@ def _probe_call(application, request, session_id, args):
     return call_id, wait_tool_result(application, session_id, call_id)
 
 
-def _query_committed_revision(db_path, session_id):
+def _progress_snapshot(db_path, session_id):
+    """Read one consistent progress document. Only absence of both header and rows is empty."""
     with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_progress'").fetchone():
-            cols = {r[1] for r in db.execute('PRAGMA table_info(session_progress)').fetchall()}
-            col = 'document_version' if 'document_version' in cols else ('revision' if 'revision' in cols else None)
-            if col:
-                row = db.execute(f'SELECT {col} FROM session_progress WHERE session_id=?', (session_id,)).fetchone()
-                if row and isinstance(row[0], int) and row[0] > 0:
-                    return row[0]
-    return None
+        db.execute('BEGIN')
+        headers = db.execute("SELECT document_version FROM session_progress WHERE session_id=?", (session_id,)).fetchall()
+        rows = db.execute(
+            "SELECT item_id, ord, state, label, verification_json FROM session_progress_items WHERE session_id=? ORDER BY ord",
+            (session_id,),
+        ).fetchall()
+    if not headers and not rows:
+        return None, []
+    if len(headers) != 1 or type(headers[0][0]) is not int or headers[0][0] <= 0:
+        raise ValueError('missing or invalid session progress header')
+    return headers[0][0], rows
 
 
 def probe_command_envelope(
@@ -77,6 +81,7 @@ def probe_command_envelope(
     sse, session_id, offered_tools, command_schema = None, None, [], None
     call_id = tool_result = control_call_id = control_result = None
     missing_id = missing_result = initial_rev = original_rev = committed_rev = None
+    initial_rows = original_rows = committed_rows = []
     invocation_args = {'command': program, 'progress_update': {'replace': [
         {'label': 'Probe native envelope'}, {'label': 'Setup', 'state': 'done'},
     ]}}
@@ -108,13 +113,13 @@ def probe_command_envelope(
         save(raw_dir / 'pending-schemas.json', {'tools': offered_tools, 'tool_schemas': tool_schemas})
         if 'command' in offered_tools:
             # All-terminal replacement is valid once a plan exists. Exercise the initial-plan rule first.
-            initial_rev = _query_committed_revision(ledger_path(app_dir), session_id)
+            initial_rev, initial_rows = _progress_snapshot(ledger_path(app_dir), session_id)
             control_call_id, control_result = _probe_call(application, req, session_id, control_args)
             req = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope valid plan', session_id)
-            original_rev = _query_committed_revision(ledger_path(app_dir), session_id)
+            original_rev, original_rows = _progress_snapshot(ledger_path(app_dir), session_id)
             call_id, tool_result = _probe_call(application, req, session_id, invocation_args)
             req = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope missing item', session_id)
-            committed_rev = _query_committed_revision(ledger_path(app_dir), session_id)
+            committed_rev, committed_rows = _progress_snapshot(ledger_path(app_dir), session_id)
             missing_id, missing_result = _probe_call(application, req, session_id, missing_args)
         application.request(f'/v1/sessions/{session_id}/abort', {})
     finally:
@@ -135,7 +140,7 @@ def probe_command_envelope(
             if r_ids:
                 ph = ','.join('?' for _ in r_ids)
                 programs = [dict(p) for p in db.execute(
-                    f'SELECT id, parent_receipt_id, state FROM invocation_programs WHERE parent_receipt_id IN ({ph})', r_ids,
+                    f'SELECT id, parent_receipt_id, state, progress_state, progress_ref FROM invocation_programs WHERE parent_receipt_id IN ({ph})', r_ids,
                 ).fetchall()]
             p_ids = [p['id'] for p in programs]
             if p_ids and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invocation_program_progress'").fetchone():
@@ -147,19 +152,22 @@ def probe_command_envelope(
     schema_has_progress = 'progress_update' in props
     command_ids = {r['id'] for r in receipts if r['tool_name'] == 'command' and r['tool_call_id'] == call_id
                    and r['status'] == 'completed'}
-    program_ids = {p['id'] for p in programs if p['parent_receipt_id'] in command_ids and p['state'] == 'completed'}
-    progress_ids = [pp['execution_id'] for pp in prog_progress if pp['program_id'] in program_ids
+    program_refs = {p['id']: p['progress_ref'] for p in programs if p['parent_receipt_id'] in command_ids
+                    and p['state'] == 'completed' and p['progress_state'] == 'committed'}
+    progress_ids = [pp['execution_id'] for pp in prog_progress if program_refs.get(pp['program_id']) == pp['execution_id']
                     and pp['session_id'] == session_id and pp['state'] == 'committed' and pp['owner_invoked'] == 1]
-    independent_receipts = (len(progress_ids) == 1 and bool(progress_ids[0])
-                            and progress_ids[0] not in program_ids | command_ids)
+    independent_receipts = (len(command_ids) == len(program_refs) == len(progress_ids) == 1 and bool(progress_ids[0])
+                            and progress_ids[0] not in program_refs.keys() | command_ids)
     _, parsed_payload = parse_tool_result({'tool_result_json': json.dumps(tool_result)}) if tool_result else ({}, {})
     ctrl_code = _refusal_code(control_result)
     missing_code = _refusal_code(missing_result)
     outcome = (tool_result or {}).get('outcome')
-    post_control_rev = _query_committed_revision(ledger_path(app_dir), session_id) if session_id else None
-    preserved = committed_rev is not None and committed_rev == post_control_rev
-    advanced = committed_rev is not None and (original_rev is None or committed_rev > original_rev)
-    refused = ctrl_code == 'PROGRESS_NO_OPEN_STEP' and initial_rev == original_rev
+    post_control_rev, post_rows = _progress_snapshot(ledger_path(app_dir), session_id)
+    preserved = committed_rev is not None and committed_rev == post_control_rev and committed_rows == post_rows
+    expected_rows = [(r.get('state', 'pending'), r['label']) for r in invocation_args['progress_update']['replace']]
+    advanced = (committed_rev is not None and (original_rev is None or committed_rev > original_rev)
+                and [(state, label) for _, _, state, label, _ in committed_rows] == expected_rows)
+    refused = ctrl_code == 'PROGRESS_NO_OPEN_STEP' and initial_rev == original_rev and not initial_rows and not original_rows
     missing_refused = missing_code == 'PROGRESS_ITEM_NOT_FOUND' and preserved
     if 'command' not in offered_tools:
         status = 'unavailable'
