@@ -750,6 +750,52 @@ paths:
                 $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/workers/{worker_id}/workspace:
+    get:
+      tags:
+        - sessions
+      operationId: getWorkerJobWorkspace
+      summary: Get the worker workspace a job writes in
+      description: |
+        Summary of the worker's own copy of the project that holds this job's
+        writes, for links that name only the job. Computed from database facts
+        and volume stats; takes no lease and rebuilds nothing. A job without
+        its own copy of the project (one that reads the shared project tree or
+        reviews a result) has no worker workspace.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: worker_id
+          in: path
+          required: true
+          description: Worker job in the session family.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The job's worker workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace facts are temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/sessions/{id}/messages:
     get:
       tags:
@@ -20370,6 +20416,9 @@ components:
         text:
           type: string
           description: The excerpt submitted; absent for items that were not sent.
+        text_form:
+          $ref: '#/components/schemas/BriefingTextForm'
+          description: How the stored text reads; absent on records stored before the host declared it.
     BriefingRecordSection:
       x-go-generate: true
       type: object
@@ -23993,6 +24042,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
+        instruction:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WorkerInstructReceipt'
+          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -26627,6 +26680,7 @@ components:
         - rules
         - managed_rules
         - merged_from
+        - approval_posture
         - ai_rationale_enabled
         - never_ask
       additionalProperties: false
@@ -27153,6 +27207,7 @@ components:
         - kind
         - configured
         - credential_present
+        - credential_source
         - requires_api_key
         - features
         - models
@@ -32108,6 +32163,7 @@ components:
       required:
         - id
         - group
+        - headline_tier
         - label
         - subject
         - outcome
@@ -32120,6 +32176,11 @@ components:
           format: uuid
         group:
           type: string
+        headline_tier:
+          type: integer
+          minimum: 0
+          maximum: 2
+          description: 'Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group.'
         phase:
           $ref: '#/components/schemas/CommandActivityPhase'
         label:
@@ -32458,6 +32519,9 @@ components:
         media_type:
           type: string
           description: Optional MIME type for this text projection.
+        attachment_kind:
+          $ref: '#/components/schemas/AttachmentKind'
+          description: Family the host detected for a payload attachment. Absent on other parts.
         artifact_id:
           type: string
           format: uuid
@@ -33044,6 +33108,10 @@ components:
           type: string
         tier:
           type: string
+          description: 'Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.'
+          enum:
+            - crawl
+            - crawl+seed
         topic:
           type: string
         hosts:
@@ -33301,6 +33369,32 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
+    WorkerInstructOutcome:
+      type: string
+      description: What an instruction to a worker did.
+      enum:
+        - queued
+        - started
+    WorkerInstructReceipt:
+      x-go-generate: true
+      type: object
+      required:
+        - outcome
+        - instruction_seq
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: '#/components/schemas/WorkerInstructOutcome'
+        round:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The worker round the instruction reached.
+        instruction_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -33629,6 +33723,24 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    FileEditCheckout:
+      x-go-generate: true
+      type: object
+      required:
+        - worktree_id
+        - root_id
+        - path
+      additionalProperties: false
+      description: Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
     FileEditSource:
       type: string
       enum:
@@ -33677,6 +33789,9 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
+        checkout:
+          x-go-pointer: true
+          $ref: '#/components/schemas/FileEditCheckout'
         reference:
           $ref: '#/components/schemas/FileEditReference'
         added:
@@ -33712,6 +33827,9 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
+        checkout:
+          x-go-pointer: true
+          $ref: '#/components/schemas/FileEditCheckout'
         before:
           type:
             - string
@@ -34709,6 +34827,14 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
+    PackageIdentityStatus:
+      type: string
+      description: Registry identity the host resolved for a package target.
+      enum:
+        - resolved
+        - not_found
+        - unavailable
+        - unsupported
     ApprovalTarget:
       x-go-generate: true
       type: object
@@ -34721,6 +34847,13 @@ components:
           $ref: '#/components/schemas/ApprovalTargetKind'
         label:
           type: string
+        identity_status:
+          $ref: '#/components/schemas/PackageIdentityStatus'
+        holders:
+          type: array
+          description: Listeners holding the reviewed local ports, on local listen and loopback connect targets.
+          items:
+            $ref: '#/components/schemas/LoopbackListenerHolder'
         details:
           type: object
           additionalProperties: true
@@ -37316,6 +37449,18 @@ components:
         - failed
         - canceled
         - interrupted
+    SourceOperationPhase:
+      type: string
+      description: Current work phase of a durable file operation. Progress counts describe that phase and may reset on phase changes.
+      enum:
+        - preparing
+        - preserving
+        - copying
+        - restoring
+        - verifying
+        - applying
+        - completed
+        - interrupted
     ProjectSourceEntryCreatedResponse:
       x-go-generate: true
       type: object
@@ -37417,8 +37562,7 @@ components:
         state:
           $ref: '#/components/schemas/SourceOperationState'
         phase:
-          type: string
-          description: Current work phase. Progress counts describe that phase and may reset on phase changes.
+          $ref: '#/components/schemas/SourceOperationPhase'
         operation:
           type: string
           enum:
@@ -41653,6 +41797,17 @@ components:
           type: string
         changed:
           type: boolean
+    BriefingTextForm:
+      type: string
+      description: How a briefing input's stored text reads. The host declares it for every input it records.
+      enum:
+        - prose
+        - literal
+        - recent_results
+        - action
+        - receipts
+        - call_result
+        - diffs
     SourceSeenFile:
       x-go-generate: true
       type: object
@@ -43217,6 +43372,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SearchReplaceApplyFile'
+    SearchReplaceSkipReason:
+      type: string
+      description: Why a selected file was left unchanged by a search-and-replace apply.
+      enum:
+        - source_path_denied
+        - source_binary
+        - source_too_large
+        - source_write_conflict
+        - source_not_found
+        - source_write_failed
+        - no_hunks_selected
     SearchReplaceFileOutcome:
       x-go-generate: true
       type: object
@@ -43237,7 +43403,7 @@ components:
         skipped:
           type: boolean
         reason:
-          type: string
+          $ref: '#/components/schemas/SearchReplaceSkipReason'
         matches:
           type: integer
     SearchReplaceApplyResponse:
@@ -44188,6 +44354,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ApprovalRecentAskRow'
+    DetectionPackRejectCode:
+      type: string
+      description: Why a project detection-pack row was refused. Clients branch on this rather than on detail.
+      enum:
+        - project_unknown_id
+        - project_fields_forbidden
+        - project_unreadable
+        - duplicate_id
+        - invalid_entry
     DetectionPackRejectedRow:
       x-go-generate: true
       type: object
@@ -44200,9 +44375,7 @@ components:
           pattern: ^[a-z0-9_-]+$
           description: The pack id the row named. Absent when the row omitted one.
         code:
-          type: string
-          description: |
-            Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail.
+          $ref: '#/components/schemas/DetectionPackRejectCode'
         detail:
           type: string
           description: What was wrong, for display beside the row.
@@ -44430,6 +44603,40 @@ components:
           format: int64
           minimum: 0
           description: Uncompressed retained content referenced by this class, deduplicated within the class. SQLite classes count serialized detail fields, excluding row and page overhead. Shared bodies can appear in multiple classes; this is neither exclusive disk allocation nor reclaimable bytes.
+    HistoryStorageLaneId:
+      type: string
+      description: A store whose retained bytes Storage settings reports.
+      enum:
+        - store.db
+        - store.db-wal
+        - store.db-shm
+        - store.db-journal
+        - artifact_cleanup
+        - attachments
+        - checkpoint_content
+        - source_content
+        - model_and_evidence
+        - recordings
+        - artifacts
+        - document-outbox
+        - upgrade-recovery
+        - worker-branches
+        - session-checkpoints
+        - drafts
+        - worker-baselines
+        - restore_recovery
+        - web_index
+        - source_observations
+        - source_catalog
+        - fetch_cache
+        - osv_cache
+        - modelfeed
+        - pricing_cache
+        - browser_cache
+        - extension_cache
+        - debug_logs
+        - scan_scratch
+        - session_scratch
     HistoryStorageLane:
       type: object
       x-go-generate: true
@@ -44441,8 +44648,7 @@ components:
         - shared_bytes
       properties:
         id:
-          type: string
-          pattern: ^[a-z0-9_-]+$
+          $ref: '#/components/schemas/HistoryStorageLaneId'
         stored_bytes:
           type: integer
           format: int64
@@ -44999,6 +45205,14 @@ components:
           type: array
           items:
             type: string
+    EditorActionPreset:
+      type: string
+      description: The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+      enum:
+        - inspect_file
+        - edit_file
+        - edit_sibling
+        - fix_finding
     ContributionEditorAction:
       x-go-generate: true
       type: object
@@ -45008,6 +45222,7 @@ components:
         - title
         - target_kind
         - preset
+        - writes
       properties:
         id:
           type: string
@@ -45019,7 +45234,10 @@ components:
         target_required:
           type: boolean
         preset:
-          type: string
+          $ref: '#/components/schemas/EditorActionPreset'
+        writes:
+          type: boolean
+          description: True when the preset's boundary lets the action write; a read-only action answers in prose.
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
