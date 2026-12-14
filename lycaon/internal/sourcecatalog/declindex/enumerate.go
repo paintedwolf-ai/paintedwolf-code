@@ -540,11 +540,12 @@ func finalizeResult(
 		declFilesReused.Add(store.rootID, int64(result.FilesReused))
 	}
 
-	persistedRows, examined, err := queryPersisted(ctx, db, req, draftPaths, subtree, pathAllowed)
+	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, draftPaths, subtree, pathAllowed)
 	if err != nil {
 		return result, err
 	}
 	result.RowsExamined = examined
+	result.SubseqSteps = subseqSteps
 	if examined > 0 {
 		declRowsExamined.Add(store.rootID, examined)
 	}

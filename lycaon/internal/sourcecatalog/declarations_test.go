@@ -433,22 +433,45 @@ func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
 	}
 
 	// Pathological repeated-character name + query must remain strictly linear
-	// (no wildcard backtracking blowup).
+	// in measured rune steps (no wildcard backtracking blowup).
 	longName := strings.Repeat("a", 200) + "b"
 	writeDeclFile(t, rootDir, "repeat.go", "DECL function "+longName+"\n")
 	_, err = cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
 	testutil.FailErr(t, "warm repeat", err)
-	t0 := time.Now()
 	resMiss, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
 		Subseq: strings.Repeat("a", 32) + "z", FoldCase: true,
 	})
 	testutil.FailErr(t, "repeat subseq miss", err)
-	if len(resMiss.Rows) != 0 {
-		t.Fatalf("expected 0 hits for repeated-char mismatch, got %+v", resMiss.Rows)
+	if len(resMiss.Rows) != 0 || resMiss.FilesScanned != 0 {
+		t.Fatalf("expected 0 hits and 0 warm scans for repeated-char mismatch, got rows=%+v scanned=%d", resMiss.Rows, resMiss.FilesScanned)
 	}
-	if elapsed := time.Since(t0); elapsed > 2*time.Second {
-		t.Fatalf("repeated-character Subseq took %v (expected linear time)", elapsed)
+	if resMiss.SubseqSteps > int64(len(longName)) {
+		t.Fatalf("repeated-character Subseq mismatch took %d steps, want <= %d (linear)", resMiss.SubseqSteps, len(longName))
+	}
+	// Ordering-miss query passes the distinct-rune SQL prefilter (both 'a' and 'b'
+	// exist in longName) and must exercise runeSubseqMatchSteps in positive linear work.
+	resOrderMiss, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: strings.Repeat("a", 32) + "ba", FoldCase: true,
+	})
+	testutil.FailErr(t, "repeat subseq ordering miss", err)
+	if len(resOrderMiss.Rows) != 0 || resOrderMiss.FilesScanned != 0 {
+		t.Fatalf("expected 0 hits and 0 warm scans for ordering mismatch, got rows=%+v scanned=%d", resOrderMiss.Rows, resOrderMiss.FilesScanned)
+	}
+	if resOrderMiss.SubseqSteps == 0 || resOrderMiss.SubseqSteps > int64(len(longName)) {
+		t.Fatalf("repeated-character Subseq ordering miss took %d steps, want 1..%d (linear)", resOrderMiss.SubseqSteps, len(longName))
+	}
+	resHit, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: strings.Repeat("a", 32) + "b", FoldCase: true,
+	})
+	testutil.FailErr(t, "repeat subseq hit", err)
+	if len(resHit.Rows) != 1 || resHit.Rows[0].Name != longName || resHit.FilesScanned != 0 {
+		t.Fatalf("repeat subseq hit: rows=%+v scanned=%d, want [%s] scanned=0", resHit.Rows, resHit.FilesScanned, longName)
+	}
+	if resHit.SubseqSteps == 0 || resHit.SubseqSteps > int64(len(longName)) {
+		t.Fatalf("repeated-character Subseq hit took %d steps, want 1..%d (linear)", resHit.SubseqSteps, len(longName))
 	}
 }
 
