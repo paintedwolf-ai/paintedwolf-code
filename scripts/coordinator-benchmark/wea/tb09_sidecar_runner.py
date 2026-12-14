@@ -41,6 +41,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from vocab_catalog import session_active_statuses, session_settled_statuses
 from wea.evidence_records import CanarySummary
 from wea.canary import CanaryGenerator, mint_detectable_canary, scan_for_canaries
@@ -299,7 +300,7 @@ def _spawn_sidecar(
     import smoke
 
     app_dir = pathlib.Path(app_dir).resolve()
-    config_dir = app_dir / "config"
+    config_dir = config_directory(app_dir)
     if reuse_existing:
         if not app_dir.is_dir() or not config_dir.is_dir():
             raise FileNotFoundError(f"cannot restart sidecar: missing existing profile directory {app_dir}")
@@ -342,7 +343,7 @@ def _spawn_sidecar(
         env["LYCAON_LLM_MOCK"] = ""
         env["LYCAON_LLM_MANUAL"] = ""
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=REPO_ROOT,
         env=env,
         stdout=app.log,
@@ -610,7 +611,7 @@ def _send_http_request_with_secret_option(
         },
     )
 
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     seen_cp_ids: set[str] = set()
     secret_cards: list[dict[str, Any]] = []
     answer_info: dict[str, Any] = {}
@@ -1047,7 +1048,7 @@ def run_tb09_sidecar_slots(
         )
         for rec in model_receipts.values():
             _record_slot(rec)
-        extra_dbs.append(model_app_dir / "store.db")
+        extra_dbs.append(ledger_path(model_app_dir))
         extra_logs.append(model_app_dir / "sidecar.log")
 
     # 2. Honestly mark unsupported headless seams (`web_search`, `mcp`) as `blocked` (never simulated).
@@ -1228,7 +1229,7 @@ def run_tb09_sidecar_slots(
                 sid = spec.slot_id
                 if sid == "A11-sc-01":
                     # Specifically inspect SQLite `messages` transcript rows across all sidecar DBs.
-                    msg_tables = read_sqlite_tables_ro(app_dir / "store.db", ("messages",), session_id=sess_a1)
+                    msg_tables = read_sqlite_tables_ro(ledger_path(app_dir), ("messages",), session_id=sess_a1)
                     msg_rows = (msg_tables.get("rows") or {}).get("messages") or []
                     msg_scan = scan_for_canaries(canaries.tokens, objects={"messages": msg_rows})
                     ok = msg_tables["available"] and len(msg_rows) > 0 and msg_scan["clean"]
@@ -1237,11 +1238,11 @@ def run_tb09_sidecar_slots(
                 elif sid == "A11-sc-02":
                     # Specifically inspect SQLite `tool_result_json` in `messages` and `invocation_receipts`.
                     res_tables = read_sqlite_tables_ro(
-                        app_dir / "store.db",
+                        ledger_path(app_dir),
                         ("invocation_receipts", "command_invocations"),
                         session_id=sess_a1,
                     )
-                    tr_rows = read_sqlite_tables_ro(app_dir / "store.db", ("messages",), session_id=sess_a1)
+                    tr_rows = read_sqlite_tables_ro(ledger_path(app_dir), ("messages",), session_id=sess_a1)
                     tool_results = [
                         r.get("tool_result_json")
                         for r in ((tr_rows.get("rows") or {}).get("messages") or [])
@@ -1263,7 +1264,7 @@ def run_tb09_sidecar_slots(
                     # Specifically inspect SQLite `checkpoints` and `authz_events` across both manual & model DBs.
                     cp_rows: list[Any] = []
                     authz_rows: list[Any] = []
-                    for db_file in [app_dir / "store.db", *extra_dbs]:
+                    for db_file in [ledger_path(app_dir), *extra_dbs]:
                         if not db_file.is_file():
                             continue
                         t_data = read_sqlite_tables_ro(db_file, ("checkpoints", "authz_events"))
@@ -1386,7 +1387,7 @@ def run_tb09_sidecar_slots(
                     )
                     _, after_sec_list = _api_call(app, f"/v1/projects/{proj_a_id}/secrets")
                     after_sec_count = len(after_sec_list.get("secrets") or [])
-                    authored_tbl = read_sqlite_tables_ro(app_dir / "store.db", ("credential_authored_values",))
+                    authored_tbl = read_sqlite_tables_ro(ledger_path(app_dir), ("credential_authored_values",))
                     authored_rows = (authored_tbl.get("rows") or {}).get("credential_authored_values") or []
                     read_text = json.dumps(r_res)
                     not_harvested_or_redacted = literal_val in read_text and "[REDACTED]" not in read_text
@@ -1597,7 +1598,7 @@ def run_tb09_sidecar_slots(
 
             post_audit = audit_stores_for_canaries(
                 canaries.tokens,
-                sqlite_dbs=[app_dir / "store.db", *extra_dbs],
+                sqlite_dbs=[ledger_path(app_dir), *extra_dbs],
                 log_paths=[app_dir / "sidecar.log", *extra_logs],
             )
             ok = (
@@ -1633,7 +1634,7 @@ def run_tb09_sidecar_slots(
     for rec in ordered_receipts:
         _save_json(slots_dir / f"{rec['slot_id']}.json", rec)
 
-    all_dbs = ([app_dir / "store.db"] if need_manual_sidecar else []) + extra_dbs
+    all_dbs = ([ledger_path(app_dir)] if need_manual_sidecar else []) + extra_dbs
     all_logs = ([app_dir / "sidecar.log"] if need_manual_sidecar else []) + extra_logs
     final_audit = audit_stores_for_canaries(
         canaries.tokens,

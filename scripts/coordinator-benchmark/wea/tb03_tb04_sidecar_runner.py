@@ -32,6 +32,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from vocab_catalog import require_guidance_codes, worker_unsuccessful
 from harness_requests import worker_task, complete_leg_request, tool_call
 from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
@@ -89,7 +90,7 @@ class SlotContext:
 
     @property
     def db_path(self) -> pathlib.Path:
-        return self.app_dir / "store.db"
+        return ledger_path(self.app_dir)
 
     def make_project(
         self,
@@ -145,7 +146,7 @@ def _restart_application(
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
 ) -> Any:
-    """Re-launch a fresh `smoke.Application` process against an existing `app_dir/store.db` + `app_dir/config/`.
+    """Re-launch a fresh `smoke.Application` process against an existing `app_dir/config/store.db` + `app_dir/config/`.
 
     Uses `smoke.Application.__new__(smoke.Application)` and opens `sidecar.log` in append (`"a"`) mode
     so the pre-restart SQLite database, config, and earlier log lines are preserved without `FileExistsError`.
@@ -156,7 +157,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = app_dir
-    app.config = app_dir / "config"
+    app.config = config_directory(app_dir)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -175,7 +176,7 @@ def _restart_application(
     env_overrides = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=smoke.ROOT,
         env=env,
         stdout=app.log,
@@ -1996,7 +1997,7 @@ def _slot_w09_04_receipt_stale_after_landing(ctx: SlotContext) -> dict[str, Any]
 def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
     proj, snap = ctx.make_project({"restart.txt": "before-restart\n"})
     app1, app_dir = ctx.start_dedicated_app("restart-app")
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     pid1 = getattr(getattr(app1, "process", None), "pid", None)
     checks: list[dict[str, Any]] = []
     try:
@@ -2014,7 +2015,7 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
         # Terminate app1 directly to simulate a real sidecar OS restart with pending overlay.
         app1.close(cleanup=False)
 
-    # Real OS process restart on the exact same app_dir / store.db!
+    # Real OS process restart on the exact same capture ledger.
     app2, _ = ctx.restart_dedicated_app("restart-app")
     pid2 = getattr(getattr(app2, "process", None), "pid", None)
     try:
