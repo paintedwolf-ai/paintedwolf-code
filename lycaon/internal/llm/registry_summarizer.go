@@ -155,7 +155,7 @@ func (r *RegistrySummarizer) answerTokens(ctx context.Context, p modelcall.Provi
 }
 
 func (r *RegistrySummarizer) summarizeWith(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int) (string, error) {
-	today, err := guidance.RenderTodayLine(ctx, time.Now(), ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
+	today, err := guidance.RenderTodayLine(ctx, time.Now(), modelinfo.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if err != nil {
 		return "", err
 	}

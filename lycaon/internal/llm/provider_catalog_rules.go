@@ -39,8 +39,8 @@ func filterLocalThinkingRules(rules []modelinfo.ThinkingRule) ([]modelinfo.Think
 	return kept, diags
 }
 
-func filterLocalCutoffRules(rules []CutoffRule) ([]CutoffRule, []ProviderCatalogDiagnostic) {
-	kept := make([]CutoffRule, 0, len(rules))
+func filterLocalCutoffRules(rules []modelinfo.CutoffRule) ([]modelinfo.CutoffRule, []ProviderCatalogDiagnostic) {
+	kept := make([]modelinfo.CutoffRule, 0, len(rules))
 	var diags []ProviderCatalogDiagnostic
 	for i, rule := range rules {
 		if len(rule.LegacyMatch) > 0 {

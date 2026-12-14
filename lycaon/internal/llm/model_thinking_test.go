@@ -321,7 +321,7 @@ func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) 
 	testutil.FailErr(t, "load bundled context windows", err)
 	modelinfo.SetModelIDNamespaces(kinds.ModelIDNamespaces())
 	withThinkingRules(t, cfg.ModelThinking)
-	setCutoffRules(t, []CutoffRule{
+	setCutoffRules(t, []modelinfo.CutoffRule{
 		{Models: []string{"gpt-5.6-sol"}, Cutoff: "2026-01"},
 		{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"},
 		{Prefixes: []string{"kimi-k2p6"}, Cutoff: "2025-11"},
@@ -356,7 +356,7 @@ func TestProviderKindModelIDNamespacesResolveIdenticallyToBareIDs(t *testing.T) 
 				t.Fatalf("kind %q ns %q model %q -> %q window mismatch: (%d,%v) vs (%d,%v)",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsWin, nsWinOK, bareWin, bareWinOK)
 			}
-			if bareCut, nsCut := ResolveModelCutoffFor(p.ModelIDNamespace, bare), ResolveModelCutoffFor(p.ModelIDNamespace, namespaced); bareCut != nsCut {
+			if bareCut, nsCut := modelinfo.ResolveModelCutoffFor(p.ModelIDNamespace, bare), modelinfo.ResolveModelCutoffFor(p.ModelIDNamespace, namespaced); bareCut != nsCut {
 				t.Fatalf("kind %q ns %q model %q -> %q cutoff mismatch: %q vs %q",
 					p.Kind, p.ModelIDNamespace, bare, namespaced, nsCut, bareCut)
 			}
@@ -370,7 +370,7 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	windows, err := modelinfo.LoadModelContextWindows()
 	testutil.FailErr(t, "load bundled context windows", err)
 	withThinkingRules(t, cfg.ModelThinking)
-	setCutoffRules(t, []CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}})
+	setCutoffRules(t, []modelinfo.CutoffRule{{Prefixes: []string{"claude-sonnet-4"}, Cutoff: "2025-09"}})
 	providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
 	t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
 
@@ -402,7 +402,7 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 
 	// 3. Cutoff: ModelIDNamespaceNone does not strip foreign namespaces.
 	for _, id := range foreignIDs {
-		if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, id); got != "" {
+		if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, id); got != "" {
 			t.Fatalf("none namespace matched cutoff %q for foreign ID %q", got, id)
 		}
 	}
@@ -432,7 +432,7 @@ func TestNoneNamespaceProviderDoesNotInheritForeignNamespaces(t *testing.T) {
 	if _, ok := modelinfo.MatchThinkingRule("accounts/fireworks/models/kimi-k2p7-code"); !ok {
 		t.Fatal("model-only thinking fallback failed to strip declared fireworks namespace")
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceVendorSlash, "anthropic/claude-sonnet-4-6"); got != "2025-09" {
 		t.Fatalf("vendor_slash cutoff = %q, want 2025-09", got)
 	}
 	if n, ok := windows.Lookup("accounts/fireworks/models/kimi-k2p7-code"); !ok || n != 262144 {
@@ -547,10 +547,10 @@ model_prompt_cache:
 	if got, ok := modelinfo.MatchThinkingRule("kept-local-model"); !ok || got.Style != string(modelinfo.ThinkStyleBooleanThink) {
 		t.Fatalf("kept local thinking rule = (%+v, %v)", got, ok)
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "legacy-cutoff"); got != "" {
 		t.Fatalf("skipped legacy cutoff rule matched: %q", got)
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "kept-cutoff-model"); got != "2026-02" {
 		t.Fatalf("kept local cutoff rule = %q, want 2026-02", got)
 	}
 	if got := openaiPolicy.ForModel("legacy-cache"); got.Mode != providerprofile.PromptCacheAutomaticPrefix {

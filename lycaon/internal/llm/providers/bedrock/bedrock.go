@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerauth"
 	"github.com/lycaon/lycaon/internal/llm/providerhttp"
-	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -56,7 +55,6 @@ func New(id, region, apiKey string, models []modelinfo.Entry) *Provider {
 	// This transport emits no reasoning controls.
 	profile.ThinkingStyles = nil
 	profile.Discovery = providerprofile.DiscoveryBedrock
-	profile.ModelIDNamespace = providerkind.ModelIDNamespaceBedrockProfile
 	profile.ToolCallID = providerprofile.ToolCallIDWireRoundTrip
 	profile.CompleteResponseHeaderTimeout = providerprofile.HostedCompleteResponseHeaderTimeout
 	return &Provider{

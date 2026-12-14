@@ -21,23 +21,77 @@ func DeclaredModelIDNamespaces() []providerkind.ModelIDNamespace {
 	}
 }
 
-type modelRulesSnapshot struct {
+// CatalogSnapshot is one validated, immutable generation of all catalog-derived
+// model lookup tables (namespaces, thinking rules, cutoff rules, and prompt-cache
+// rules) published atomically together so correlated reads never observe mixed
+// generations.
+type CatalogSnapshot struct {
 	namespacesExplicit bool
 	namespaces         []providerkind.ModelIDNamespace
 	thinking           []ThinkingRule
+	cutoffs            []CutoffRule
+	promptCache        any
 }
 
-func (s *modelRulesSnapshot) activeNamespaces() []providerkind.ModelIDNamespace {
+// ActiveNamespaces returns a defensive copy of this snapshot's active namespaces.
+func (s *CatalogSnapshot) ActiveNamespaces() []providerkind.ModelIDNamespace {
 	if s != nil && s.namespacesExplicit {
 		return slices.Clone(s.namespaces)
 	}
 	return DeclaredModelIDNamespaces()
 }
 
+// PromptCacheRules returns the immutable prompt-cache rule slice pinned to this snapshot.
+func (s *CatalogSnapshot) PromptCacheRules() any {
+	if s == nil {
+		return nil
+	}
+	return s.promptCache
+}
+
+// MatchThinkingRule resolves model against this snapshot's thinking rules using
+// this snapshot's namespace set.
+func (s *CatalogSnapshot) MatchThinkingRule(model string) (ThinkingRule, bool) {
+	if s == nil {
+		return ThinkingRule{}, false
+	}
+	return matchModelRuleWithNamespaces(s.ActiveNamespaces(), model, s.thinking, func(r ThinkingRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
+}
+
+// MatchThinkingRuleFor resolves model against this snapshot's thinking rules
+// under a known provider namespace.
+func (s *CatalogSnapshot) MatchThinkingRuleFor(ns providerkind.ModelIDNamespace, model string) (ThinkingRule, bool) {
+	if s == nil {
+		return ThinkingRule{}, false
+	}
+	return MatchThinkingRuleInFor(ns, model, s.thinking)
+}
+
+// ResolveContinuationPolicyFor resolves the continuation policy against this
+// snapshot under a known provider namespace.
+func (s *CatalogSnapshot) ResolveContinuationPolicyFor(ns providerkind.ModelIDNamespace, model string) ContinuationPolicy {
+	if rule, ok := s.MatchThinkingRuleFor(ns, model); ok {
+		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
+			return policy
+		}
+	}
+	return ContinuationPolicyDefault
+}
+
 var (
-	modelRulesWriteMu sync.Mutex
-	activeModelRules  atomic.Pointer[modelRulesSnapshot]
+	catalogWriteMu sync.Mutex
+	activeCatalog  atomic.Pointer[CatalogSnapshot]
 )
+
+func copyCatalogSnapshot(prev *CatalogSnapshot) *CatalogSnapshot {
+	if prev == nil {
+		return &CatalogSnapshot{}
+	}
+	cp := *prev
+	return &cp
+}
 
 func cloneNamespaces(namespaces []providerkind.ModelIDNamespace) (explicit bool, unique []providerkind.ModelIDNamespace) {
 	if namespaces == nil {
@@ -67,19 +121,42 @@ func cloneThinkingRules(rules []ThinkingRule) []ThinkingRule {
 	return own
 }
 
-// SetCatalogRules atomically replaces both the active provider namespace set
-// and the active thinking rule table from one validated catalog generation.
-// A non-nil empty namespaces slice installs an empty active namespace set.
-func SetCatalogRules(namespaces []providerkind.ModelIDNamespace, thinking []ThinkingRule) {
+// PublishCatalogSnapshot atomically replaces all catalog-derived lookup tables
+// (namespaces, thinking, cutoffs, and prompt-cache rules) in one generation
+// swap and returns the published immutable snapshot.
+func PublishCatalogSnapshot(
+	namespaces []providerkind.ModelIDNamespace,
+	thinking []ThinkingRule,
+	cutoffs []CutoffRule,
+	promptCache any,
+) *CatalogSnapshot {
 	explicit, unique := cloneNamespaces(namespaces)
-	snap := &modelRulesSnapshot{
+	snap := &CatalogSnapshot{
 		namespacesExplicit: explicit,
 		namespaces:         unique,
 		thinking:           cloneThinkingRules(thinking),
+		cutoffs:            cloneCutoffRules(cutoffs),
+		promptCache:        promptCache,
 	}
-	modelRulesWriteMu.Lock()
-	activeModelRules.Store(snap)
-	modelRulesWriteMu.Unlock()
+	catalogWriteMu.Lock()
+	activeCatalog.Store(snap)
+	catalogWriteMu.Unlock()
+	return snap
+}
+
+// ActiveCatalogSnapshot returns the current immutable catalog snapshot for
+// pinned correlated lookups.
+func ActiveCatalogSnapshot() *CatalogSnapshot {
+	return activeCatalog.Load()
+}
+
+// SetPromptCacheRules updates only the prompt-cache rules on the active catalog snapshot.
+func SetPromptCacheRules(rules any) {
+	catalogWriteMu.Lock()
+	next := copyCatalogSnapshot(activeCatalog.Load())
+	next.promptCache = rules
+	activeCatalog.Store(next)
+	catalogWriteMu.Unlock()
 }
 
 // SetModelIDNamespaces installs the unique non-empty namespace forms declared
@@ -87,25 +164,19 @@ func SetCatalogRules(namespaces []providerkind.ModelIDNamespace, thinking []Thin
 // default set; a non-nil empty slice installs an empty active namespace set.
 func SetModelIDNamespaces(namespaces []providerkind.ModelIDNamespace) {
 	explicit, unique := cloneNamespaces(namespaces)
-	modelRulesWriteMu.Lock()
-	prev := activeModelRules.Load()
-	var thinking []ThinkingRule
-	if prev != nil {
-		thinking = prev.thinking
-	}
-	activeModelRules.Store(&modelRulesSnapshot{
-		namespacesExplicit: explicit,
-		namespaces:         unique,
-		thinking:           thinking,
-	})
-	modelRulesWriteMu.Unlock()
+	catalogWriteMu.Lock()
+	next := copyCatalogSnapshot(activeCatalog.Load())
+	next.namespacesExplicit = explicit
+	next.namespaces = unique
+	activeCatalog.Store(next)
+	catalogWriteMu.Unlock()
 }
 
 // ActiveModelIDNamespaces returns a copy of the active provider namespace
 // forms, defaulting to DeclaredModelIDNamespaces when no catalog has installed
 // a set.
 func ActiveModelIDNamespaces() []providerkind.ModelIDNamespace {
-	return activeModelRules.Load().activeNamespaces()
+	return activeCatalog.Load().ActiveNamespaces()
 }
 
 var bedrockGeoPrefixes = []string{

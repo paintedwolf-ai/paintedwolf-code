@@ -22,7 +22,7 @@ type ProviderConfig struct {
 	// ModelThinking is the ordered model-family thinking policy.
 	ModelThinking []modelinfo.ThinkingRule `yaml:"model_thinking,omitempty"`
 	// ModelCutoff is the ordered model-family cutoff policy.
-	ModelCutoff []CutoffRule `yaml:"model_cutoff,omitempty"`
+	ModelCutoff []modelinfo.CutoffRule `yaml:"model_cutoff,omitempty"`
 	// PromptCacheProfiles are named ship-catalog prompt-cache policies. Live
 	// instances inherit the policy of their provider kind.
 	PromptCacheProfiles map[string]providerprofile.PromptCachePolicy `yaml:"prompt_cache_profiles,omitempty"`

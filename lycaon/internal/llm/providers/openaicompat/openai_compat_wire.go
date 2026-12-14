@@ -274,7 +274,7 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 	if proj.ReasoningWire == providerprofile.ReasoningWireNone {
 		scope = providerwire.ReasoningReplayNone
 	}
-	msgs = providerwire.ProjectReasoning(msgs, proj.ProviderID, proj.Model, scope)
+	msgs = providerwire.ProjectReasoning(msgs, proj.ProviderID, proj.Model, proj.PromptCache.ModelIDNamespace, scope)
 	out := make([]Message, 0, len(msgs))
 	pendingToolCallIDs := make(providerwire.ToolCallPairs)
 	vision := proj.Vision

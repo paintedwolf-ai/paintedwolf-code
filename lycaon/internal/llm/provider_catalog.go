@@ -60,6 +60,9 @@ type CatalogEntry struct {
 	RejectionReasonsOverride bool
 	// PromptCache is the provider kind's prompt-cache policy.
 	PromptCache providerprofile.PromptCachePolicy
+	// ModelIDNamespaceSet reports whether this entry explicitly declared
+	// model_id_namespace (including explicit "none") instead of inheriting its kind.
+	ModelIDNamespaceSet bool
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
 }
@@ -176,7 +179,7 @@ func (c *ProviderCatalog) Reload() error {
 	if err := modelinfo.ValidateThinkingRules(ship.ModelThinking); err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
 	}
-	if err := ValidateCutoffRules(ship.ModelCutoff); err != nil {
+	if err := modelinfo.ValidateCutoffRules(ship.ModelCutoff); err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
 	}
 	kinds, err := providerkind.Load()
@@ -238,7 +241,7 @@ func (c *ProviderCatalog) Reload() error {
 	}
 	localCutoff, cutoffDiags := filterLocalCutoffRules(local.ModelCutoff)
 	diagnostics = append(diagnostics, cutoffDiags...)
-	if err := ValidateCutoffRules(localCutoff); err != nil {
+	if err := modelinfo.ValidateCutoffRules(localCutoff); err != nil {
 		return fmt.Errorf("local providers: %w", err)
 	}
 	if len(local.PromptCacheProfiles) > 0 {
@@ -291,7 +294,7 @@ func (c *ProviderCatalog) Reload() error {
 		return err
 	}
 	thinkingRules = append(append([]modelinfo.ThinkingRule(nil), localThinking...), thinkingRules...)
-	cutoffRules = append(append([]CutoffRule(nil), localCutoff...), cutoffRules...)
+	cutoffRules = append(append([]modelinfo.CutoffRule(nil), localCutoff...), cutoffRules...)
 
 	capacity, err := ship.Capacity.Policy()
 	if err != nil {
@@ -305,14 +308,13 @@ func (c *ProviderCatalog) Reload() error {
 	}
 
 	namespaces := kinds.ModelIDNamespaces()
-	rev := newCatalogRevision(namespaces, thinkingRules, cutoffRules, promptCacheRules, capacity)
+	clonedCache := providerprofile.ClonePromptCacheRules(promptCacheRules)
 
 	c.mu.Lock()
+	snap := modelinfo.PublishCatalogSnapshot(namespaces, thinkingRules, cutoffRules, clonedCache)
+	rev := newCatalogRevision(snap, capacity)
 	c.revision.Store(rev)
 	activeCatalogRevision.Store(rev)
-	modelinfo.SetCatalogRules(namespaces, thinkingRules)
-	SetModelCutoffRules(cutoffRules)
-	providerprofile.SetPromptCacheRules(promptCacheRules)
 	c.templates = templates
 	c.entries = entries
 	c.capacity = capacity
@@ -423,6 +425,7 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 		}
 	}
 	if p.ModelIDNamespaceSet {
+		entry.ModelIDNamespaceSet = true
 		entry.PromptCache.ModelIDNamespace = p.ModelIDNamespace
 	} else {
 		entry.PromptCache.ModelIDNamespace = kindSpec.ModelIDNamespace

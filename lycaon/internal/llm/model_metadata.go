@@ -3,15 +3,13 @@ package llm
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
-	"sync/atomic"
-	"time"
 )
 
 // ModelCatalogUnavailableError means discovery could not establish an assignment.
@@ -26,79 +24,6 @@ func (e *ModelCatalogUnavailableError) Error() string {
 }
 
 func (e *ModelCatalogUnavailableError) Unwrap() error { return e.Cause }
-
-// Model-family knowledge cutoffs define training data recency for prompt assembly.
-
-// CutoffRule maps exact model IDs or declared prefixes to a knowledge-cutoff month.
-type CutoffRule struct {
-	// Models is a list of case-insensitive exact model IDs.
-	Models []string `yaml:"models,omitempty"`
-	// Prefixes is a list of case-insensitive model ID prefixes.
-	Prefixes []string `yaml:"prefixes,omitempty"`
-	// LegacyMatch captures the retired `match:` key when decoding local config
-	// so local rules can be skipped with a settings diagnostic while shipped
-	// catalogs refuse it at load.
-	LegacyMatch []string `yaml:"match,omitempty"`
-	// Cutoff is the approximate end of the family's training data, "YYYY-MM".
-	Cutoff string `yaml:"cutoff"`
-}
-
-var modelCutoffRules atomic.Pointer[[]CutoffRule]
-
-// SetModelCutoffRules installs the active rule set (local first, then shipped).
-func SetModelCutoffRules(rules []CutoffRule) {
-	own := append([]CutoffRule(nil), rules...)
-	for i := range own {
-		own[i].Models = append([]string(nil), own[i].Models...)
-		own[i].Prefixes = append([]string(nil), own[i].Prefixes...)
-		own[i].LegacyMatch = append([]string(nil), own[i].LegacyMatch...)
-	}
-	modelCutoffRules.Store(&own)
-}
-
-func activeModelCutoffRules() []CutoffRule {
-	if p := modelCutoffRules.Load(); p != nil {
-		return *p
-	}
-	return nil
-}
-
-const cutoffMonthLayout = "2006-01"
-
-// ValidateCutoffRules rejects rules with retired match: keys, empty or
-// duplicate IDs/prefixes, or a cutoff that is not a YYYY-MM month.
-func ValidateCutoffRules(rules []CutoffRule) error {
-	specs := make([]modelinfo.ModelIDRuleSpec, len(rules))
-	for i, rule := range rules {
-		specs[i] = modelinfo.ModelIDRuleSpec{
-			Models:      rule.Models,
-			Prefixes:    rule.Prefixes,
-			LegacyMatch: rule.LegacyMatch,
-		}
-	}
-	if err := modelinfo.ValidateModelRuleSet("model_cutoff", specs); err != nil {
-		return err
-	}
-	for i, rule := range rules {
-		if _, err := time.Parse(cutoffMonthLayout, strings.TrimSpace(rule.Cutoff)); err != nil {
-			return fmt.Errorf("model_cutoff[%d]: cutoff %q is not YYYY-MM", i, rule.Cutoff)
-		}
-	}
-	return nil
-}
-
-// ResolveModelCutoffFor returns the knowledge-cutoff month ("YYYY-MM") for a
-// model id under a known provider namespace (exact ID, else longest declared
-// prefix), or "" when no rule matches.
-func ResolveModelCutoffFor(ns providerkind.ModelIDNamespace, model string) string {
-	rule, ok := modelinfo.MatchModelRuleFor(ns, model, activeModelCutoffRules(), func(r CutoffRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
-	})
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(rule.Cutoff)
-}
 
 // resolveSelectedModel uses the current catalog for a known model. Unknown
 // selections still require discovery before role and capability validation.

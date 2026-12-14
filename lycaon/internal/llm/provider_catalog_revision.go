@@ -9,62 +9,21 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
-// CatalogRevision is one validated, immutable provider-catalog generation that
-// pins namespaces, thinking rules, cutoff rules, prompt-cache rules, and
-// capacity together so correlated lookups observe one consistent revision.
+// CatalogRevision pairs one validated, immutable modelinfo.CatalogSnapshot with
+// the catalog's validated CapacityPolicy so correlated lookups observe a single
+// published generation.
 type CatalogRevision struct {
-	Namespaces       []providerkind.ModelIDNamespace
-	ThinkingRules    []modelinfo.ThinkingRule
-	CutoffRules      []CutoffRule
-	PromptCacheRules []providerprofile.PromptCacheRule
-	Capacity         CapacityPolicy
+	Snapshot *modelinfo.CatalogSnapshot
+	Capacity CapacityPolicy
 }
 
 var activeCatalogRevision atomic.Pointer[CatalogRevision]
 
-func newCatalogRevision(
-	namespaces []providerkind.ModelIDNamespace,
-	thinking []modelinfo.ThinkingRule,
-	cutoffs []CutoffRule,
-	promptCache []providerprofile.PromptCacheRule,
-	capacity CapacityPolicy,
-) *CatalogRevision {
-	ns := make([]providerkind.ModelIDNamespace, len(namespaces))
-	copy(ns, namespaces)
-
-	think := make([]modelinfo.ThinkingRule, len(thinking))
-	for i, r := range thinking {
-		r.Models = slices.Clone(r.Models)
-		r.Prefixes = slices.Clone(r.Prefixes)
-		r.LegacyMatch = slices.Clone(r.LegacyMatch)
-		r.Controls = r.Controls.Clone()
-		think[i] = r
-	}
-
-	cuts := make([]CutoffRule, len(cutoffs))
-	for i, r := range cutoffs {
-		r.Models = slices.Clone(r.Models)
-		r.Prefixes = slices.Clone(r.Prefixes)
-		r.LegacyMatch = slices.Clone(r.LegacyMatch)
-		cuts[i] = r
-	}
-
-	cache := make([]providerprofile.PromptCacheRule, len(promptCache))
-	for i, r := range promptCache {
-		r.Profiles = slices.Clone(r.Profiles)
-		r.Models = slices.Clone(r.Models)
-		r.Prefixes = slices.Clone(r.Prefixes)
-		r.LegacyMatch = slices.Clone(r.LegacyMatch)
-		cache[i] = r
-	}
-
+func newCatalogRevision(snap *modelinfo.CatalogSnapshot, capacity CapacityPolicy) *CatalogRevision {
 	capacity.HoldWaitMs = slices.Clone(capacity.HoldWaitMs)
 	return &CatalogRevision{
-		Namespaces:       ns,
-		ThinkingRules:    think,
-		CutoffRules:      cuts,
-		PromptCacheRules: cache,
-		Capacity:         capacity,
+		Snapshot: snap,
+		Capacity: capacity,
 	}
 }
 
@@ -84,13 +43,21 @@ func (c *ProviderCatalog) Revision() *CatalogRevision {
 	return c.revision.Load()
 }
 
+// Namespaces returns a defensive copy of this revision's active namespaces.
+func (r *CatalogRevision) Namespaces() []providerkind.ModelIDNamespace {
+	if r == nil {
+		return modelinfo.DeclaredModelIDNamespaces()
+	}
+	return r.Snapshot.ActiveNamespaces()
+}
+
 // MatchThinkingRule resolves model against this revision's thinking rules using
 // this revision's namespace set.
 func (r *CatalogRevision) MatchThinkingRule(model string) (modelinfo.ThinkingRule, bool) {
 	if r == nil {
 		return modelinfo.ThinkingRule{}, false
 	}
-	return modelinfo.MatchThinkingRuleInWithNamespaces(r.Namespaces, model, r.ThinkingRules)
+	return r.Snapshot.MatchThinkingRule(model)
 }
 
 // MatchThinkingRuleFor resolves model against this revision's thinking rules
@@ -99,7 +66,7 @@ func (r *CatalogRevision) MatchThinkingRuleFor(ns providerkind.ModelIDNamespace,
 	if r == nil {
 		return modelinfo.ThinkingRule{}, false
 	}
-	return modelinfo.MatchThinkingRuleInFor(ns, model, r.ThinkingRules)
+	return r.Snapshot.MatchThinkingRuleFor(ns, model)
 }
 
 // ResolveModelCutoffFor resolves the knowledge cutoff month for model against
@@ -108,13 +75,7 @@ func (r *CatalogRevision) ResolveModelCutoffFor(ns providerkind.ModelIDNamespace
 	if r == nil {
 		return ""
 	}
-	rule, ok := modelinfo.MatchModelRuleFor(ns, model, r.CutoffRules, func(c CutoffRule) ([]string, []string, bool) {
-		return c.Models, c.Prefixes, true
-	})
-	if !ok {
-		return ""
-	}
-	return rule.Cutoff
+	return r.Snapshot.ResolveModelCutoffFor(ns, model)
 }
 
 // PromptCacheForModel resolves the prompt-cache policy for model against this
@@ -123,5 +84,5 @@ func (r *CatalogRevision) PromptCacheForModel(base providerprofile.PromptCachePo
 	if r == nil {
 		return base
 	}
-	return base.ForModelIn(model, r.PromptCacheRules)
+	return base.ForModelSnapshot(r.Snapshot, model)
 }

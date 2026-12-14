@@ -205,19 +205,15 @@ func (m *ReasoningMarkers) Validate() error {
 // shipped — local overrides shipped on the same exact ID or prefix).
 func SetThinkingRules(rules []ThinkingRule) {
 	own := cloneThinkingRules(rules)
-	modelRulesWriteMu.Lock()
-	prev := activeModelRules.Load()
-	next := &modelRulesSnapshot{thinking: own}
-	if prev != nil {
-		next.namespacesExplicit = prev.namespacesExplicit
-		next.namespaces = prev.namespaces
-	}
-	activeModelRules.Store(next)
-	modelRulesWriteMu.Unlock()
+	catalogWriteMu.Lock()
+	next := copyCatalogSnapshot(activeCatalog.Load())
+	next.thinking = own
+	activeCatalog.Store(next)
+	catalogWriteMu.Unlock()
 }
 
 func ActiveThinkingRules() []ThinkingRule {
-	if snap := activeModelRules.Load(); snap != nil {
+	if snap := activeCatalog.Load(); snap != nil {
 		return snap.thinking
 	}
 	return nil
@@ -281,12 +277,7 @@ func ParseContinuationPolicy(s string) (ContinuationPolicy, bool) {
 // ResolveContinuationPolicyFor resolves the continuation policy under a known
 // provider namespace.
 func ResolveContinuationPolicyFor(ns providerkind.ModelIDNamespace, model string) ContinuationPolicy {
-	if rule, ok := MatchThinkingRuleFor(ns, model); ok {
-		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
-			return policy
-		}
-	}
-	return ContinuationPolicyDefault
+	return activeCatalog.Load().ResolveContinuationPolicyFor(ns, model)
 }
 
 // ResolveContinuationPolicy is the model-only fallback for callers without
@@ -340,13 +331,7 @@ func MatchThinkingRuleInFor(ns providerkind.ModelIDNamespace, model string, rule
 // MatchThinkingRule is the model-only fallback when no provider namespace is
 // known; prefer MatchThinkingRuleFor whenever a provider or profile is known.
 func MatchThinkingRule(model string) (ThinkingRule, bool) {
-	snap := activeModelRules.Load()
-	if snap == nil {
-		return ThinkingRule{}, false
-	}
-	return matchModelRuleWithNamespaces(snap.activeNamespaces(), model, snap.thinking, func(r ThinkingRule) ([]string, []string, bool) {
-		return r.Models, r.Prefixes, true
-	})
+	return activeCatalog.Load().MatchThinkingRule(model)
 }
 
 // MatchThinkingRuleIn resolves model against rules using model-only fallback

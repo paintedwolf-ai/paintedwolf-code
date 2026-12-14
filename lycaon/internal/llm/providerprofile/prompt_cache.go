@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -315,13 +314,12 @@ func ValidatePromptCache(profiles map[string]PromptCachePolicy, rules []PromptCa
 	return modelinfo.ValidateModelRuleSet("model_prompt_cache", specs)
 }
 
-var promptCacheRules struct {
-	mu    sync.RWMutex
-	rules []PromptCacheRule
-}
-
-// SetPromptCacheRules installs the active model rules (local first, then shipped).
-func SetPromptCacheRules(rules []PromptCacheRule) {
+// ClonePromptCacheRules returns an immutable copy of rules for publication into
+// the single catalog snapshot.
+func ClonePromptCacheRules(rules []PromptCacheRule) []PromptCacheRule {
+	if len(rules) == 0 {
+		return nil
+	}
 	own := make([]PromptCacheRule, len(rules))
 	for i, r := range rules {
 		r.Profiles = append([]string(nil), r.Profiles...)
@@ -330,18 +328,29 @@ func SetPromptCacheRules(rules []PromptCacheRule) {
 		r.LegacyMatch = append([]string(nil), r.LegacyMatch...)
 		own[i] = r
 	}
-	promptCacheRules.mu.Lock()
-	promptCacheRules.rules = own
-	promptCacheRules.mu.Unlock()
+	return own
+}
+
+// SetPromptCacheRules installs the active model rules (local first, then shipped)
+// on the unified catalog snapshot.
+func SetPromptCacheRules(rules []PromptCacheRule) {
+	modelinfo.SetPromptCacheRules(ClonePromptCacheRules(rules))
 }
 
 // ForModel returns the policy one model gets: an exact model ID wins, else
 // the longest matching prefix for this profile refines it. Only this policy's
 // declared ModelIDNamespace is stripped.
 func (p PromptCachePolicy) ForModel(model string) PromptCachePolicy {
-	promptCacheRules.mu.RLock()
-	rules := promptCacheRules.rules
-	promptCacheRules.mu.RUnlock()
+	return p.ForModelSnapshot(modelinfo.ActiveCatalogSnapshot(), model)
+}
+
+// ForModelSnapshot resolves the model's prompt-cache policy against one pinned
+// catalog snapshot so correlated readers stay on a single catalog revision.
+func (p PromptCachePolicy) ForModelSnapshot(snap *modelinfo.CatalogSnapshot, model string) PromptCachePolicy {
+	var rules []PromptCacheRule
+	if snap != nil {
+		rules, _ = snap.PromptCacheRules().([]PromptCacheRule)
+	}
 	return p.ForModelIn(model, rules)
 }
 

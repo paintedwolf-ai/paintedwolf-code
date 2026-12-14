@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -97,8 +98,8 @@ const (
 )
 
 // ProjectReasoning selects replay state without changing durable messages.
-func ProjectReasoning(messages []api.Message, providerID, model string, scope ReasoningReplayScope) []api.Message {
-	policy := modelinfo.ResolveContinuationPolicy(model)
+func ProjectReasoning(messages []api.Message, providerID, model string, ns providerkind.ModelIDNamespace, scope ReasoningReplayScope) []api.Message {
+	policy := modelinfo.ResolveContinuationPolicyFor(ns, model)
 	switch policy {
 	case modelinfo.ContinuationPolicyStripReasoning:
 		scope = ReasoningReplayNone

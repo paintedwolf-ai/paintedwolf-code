@@ -132,6 +132,12 @@ components:
           - stale
           - unavailable
           description: models.dev document freshness for catalog merge.
+        bundled_runtime:
+          type: boolean
+          description: >
+            True when this provider uses the bundled local generation runtime
+            (derived from provider-kinds.yaml), independent of local_runtime
+            status availability.
         local_runtime:
           x-go-pointer: true
           $ref: local-runtime.yaml#/components/schemas/LocalGenerationStatus

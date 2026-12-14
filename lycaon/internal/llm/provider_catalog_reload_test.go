@@ -43,9 +43,7 @@ provider_capacity:
 	t.Cleanup(func() {
 		if kinds, kErr := providerkind.Load(); kErr == nil {
 			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				modelinfo.SetCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking)
-				SetModelCutoffRules(cfg.ModelCutoff)
-				providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
+				modelinfo.PublishCatalogSnapshot(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, providerprofile.ClonePromptCacheRules(cfg.ModelPromptCache))
 			}
 		}
 	})
@@ -53,7 +51,7 @@ provider_capacity:
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); !ok {
 		t.Fatal("v1 thinking rule not active")
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
 		t.Fatalf("v1 cutoff = %q, want 2026-01", got)
 	}
 	openaiCache := providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheAutomaticPrefix}
@@ -93,10 +91,10 @@ provider_capacity:
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); !ok {
 		t.Fatal("failed reload dropped last valid thinking rule")
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
 		t.Fatalf("failed reload altered cutoff = %q, want 2026-01", got)
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-bad"); got != "" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-bad"); got != "" {
 		t.Fatalf("failed reload leaked cutoff = %q", got)
 	}
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheNone {
@@ -139,7 +137,7 @@ provider_capacity:
 	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "" {
 		t.Fatalf("valid replacement inherited stale v1 cutoff = %q", got)
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); got != "2026-03" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); got != "2026-03" {
 		t.Fatalf("v3 cutoff = %q, want 2026-03", got)
 	}
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheAutomaticPrefix {
@@ -151,22 +149,27 @@ provider_capacity:
 }
 
 func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
-	prevNS := modelinfo.ActiveModelIDNamespaces()
-	prevThink := modelinfo.ActiveThinkingRules()
-	t.Cleanup(func() { modelinfo.SetCatalogRules(prevNS, prevThink) })
+	prevSnap := modelinfo.ActiveCatalogSnapshot()
+	t.Cleanup(func() {
+		if prevSnap != nil {
+			modelinfo.PublishCatalogSnapshot(prevSnap.ActiveNamespaces(), modelinfo.ActiveThinkingRules(), modelinfo.ActiveCutoffRules(), prevSnap.PromptCacheRules())
+		}
+	})
 
-	modelinfo.SetCatalogRules(
+	modelinfo.PublishCatalogSnapshot(
 		[]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
+		nil, nil,
 	)
 	if _, ok := modelinfo.MatchThinkingRule("anthropic/ns-probe"); !ok {
 		t.Fatal("expected vendor_slash namespace to strip before empty replacement")
 	}
 
 	// Explicit non-nil empty namespace list must NOT inherit stale namespaces or defaults.
-	modelinfo.SetCatalogRules(
+	modelinfo.PublishCatalogSnapshot(
 		[]providerkind.ModelIDNamespace{},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
+		nil, nil,
 	)
 	if got := modelinfo.ActiveModelIDNamespaces(); len(got) != 0 {
 		t.Fatalf("empty namespace declaration returned %v, want empty", got)
@@ -264,9 +267,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 	t.Cleanup(func() {
 		if kinds, kErr := providerkind.Load(); kErr == nil {
 			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				modelinfo.SetCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking)
-				SetModelCutoffRules(cfg.ModelCutoff)
-				providerprofile.SetPromptCacheRules(cfg.ModelPromptCache)
+				modelinfo.PublishCatalogSnapshot(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, providerprofile.ClonePromptCacheRules(cfg.ModelPromptCache))
 			}
 		}
 	})
@@ -300,7 +301,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 			cutoff:     cutoff,
 			cacheMode:  cache.Mode,
 			holdMax:    rev.Capacity.HoldMax,
-			hasNS:      slices.Contains(rev.Namespaces, providerkind.ModelIDNamespaceVendorSlash),
+			hasNS:      slices.Contains(rev.Namespaces(), providerkind.ModelIDNamespaceVendorSlash),
 		}
 	}
 

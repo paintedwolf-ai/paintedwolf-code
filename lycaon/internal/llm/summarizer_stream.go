@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,7 +78,7 @@ type streamLiteResult struct {
 
 func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string)) streamLiteResult {
 	observe := r.observingLiteSlot(ctx, p)
-	today, todayErr := guidance.RenderTodayLine(ctx, time.Now(), ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
+	today, todayErr := guidance.RenderTodayLine(ctx, time.Now(), modelinfo.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if todayErr != nil {
 		return streamLiteResult{setupErr: todayErr}
 	}

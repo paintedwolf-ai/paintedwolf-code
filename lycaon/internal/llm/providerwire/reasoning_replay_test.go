@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,7 +39,7 @@ func TestReasoningReplayScopes(t *testing.T) {
 		{"model switch", ReasoningReplayHistory, "p", "other", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out := ProjectReasoning(messages, tc.provider, tc.model, tc.scope)
+			out := ProjectReasoning(messages, tc.provider, tc.model, providerkind.ModelIDNamespaceNone, tc.scope)
 			for i, m := range out {
 				if (m.ModelReasoning != nil) != tc.kept[i] {
 					t.Fatalf("row %d replay eligibility incorrect", i)
@@ -52,7 +53,7 @@ func TestReasoningReplayScopes(t *testing.T) {
 			}
 		})
 	}
-	if ProjectReasoning(nil, "p", "m", ReasoningReplayHistory) != nil {
+	if ProjectReasoning(nil, "p", "m", providerkind.ModelIDNamespaceNone, ReasoningReplayHistory) != nil {
 		t.Fatal("empty projection allocated history")
 	}
 }
@@ -79,7 +80,7 @@ func TestProjectReasoningContinuationPolicies(t *testing.T) {
 			Details:    original,
 		},
 	}
-	projected := ProjectReasoning([]api.Message{msg}, "anthropic", "claude-opus-4-7", ReasoningReplayHistory)
+	projected := ProjectReasoning([]api.Message{msg}, "anthropic", "claude-opus-4-7", providerkind.ModelIDNamespaceNone, ReasoningReplayHistory)
 	if projected[0].ModelReasoning == nil || len(projected[0].ModelReasoning.Details) != 2 {
 		t.Fatalf("projected details = %+v", projected[0].ModelReasoning)
 	}
@@ -96,9 +97,23 @@ func TestProjectReasoningContinuationPolicies(t *testing.T) {
 	stripped := ProjectReasoning([]api.Message{{
 		Role:           api.MessageRoleAssistant,
 		ModelReasoning: &api.ModelReasoning{ProviderID: "p", Model: "strip-model", Text: "secret"},
-	}}, "p", "strip-model", ReasoningReplayHistory)
+	}}, "p", "strip-model", providerkind.ModelIDNamespaceNone, ReasoningReplayHistory)
 	if stripped[0].ModelReasoning != nil {
 		t.Fatalf("strip_reasoning kept reasoning: %+v", stripped[0].ModelReasoning)
+	}
+	foreignNotStripped := ProjectReasoning([]api.Message{{
+		Role:           api.MessageRoleAssistant,
+		ModelReasoning: &api.ModelReasoning{ProviderID: "p", Model: "vendor/strip-model", Text: "secret"},
+	}}, "p", "vendor/strip-model", providerkind.ModelIDNamespaceNone, ReasoningReplayHistory)
+	if foreignNotStripped[0].ModelReasoning == nil {
+		t.Fatal("ModelIDNamespaceNone stripped foreign vendor/ namespace on ProjectReasoning")
+	}
+	vendorStripped := ProjectReasoning([]api.Message{{
+		Role:           api.MessageRoleAssistant,
+		ModelReasoning: &api.ModelReasoning{ProviderID: "p", Model: "vendor/strip-model", Text: "secret"},
+	}}, "p", "vendor/strip-model", providerkind.ModelIDNamespaceVendorSlash, ReasoningReplayHistory)
+	if vendorStripped[0].ModelReasoning != nil {
+		t.Fatal("ModelIDNamespaceVendorSlash failed to strip own vendor/ namespace on ProjectReasoning")
 	}
 
 	loopHistory := []api.Message{
@@ -115,7 +130,7 @@ func TestProjectReasoningContinuationPolicies(t *testing.T) {
 			ModelReasoning: &api.ModelReasoning{ProviderID: "p", Model: "loop-model", Text: "active tool thought"},
 		},
 	}
-	loopProjected := ProjectReasoning(loopHistory, "p", "loop-model", ReasoningReplayHistory)
+	loopProjected := ProjectReasoning(loopHistory, "p", "loop-model", providerkind.ModelIDNamespaceNone, ReasoningReplayHistory)
 	if loopProjected[1].ModelReasoning != nil || loopProjected[3].ModelReasoning == nil {
 		t.Fatalf("tool_loop_only projection = %+v / %+v", loopProjected[1].ModelReasoning, loopProjected[3].ModelReasoning)
 	}
