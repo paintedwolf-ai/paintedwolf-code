@@ -532,7 +532,16 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
 		t.Fatal("expected unobserved lower change to keep Verification.GateState passed")
 	}
-	proofFresh := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proofFresh, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	testutil.FailErr(t, "inspect worker proof", err)
+	if proofFresh.Changed == nil || proofFresh.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
 	if status, _, _ := workercompletion.SourceEvidenceView(proofFresh); status != workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected unobserved lower change to preserve a satisfied source proof, got %s", status)
 	}
@@ -688,7 +697,16 @@ func assertObservedChangeInvalidatesProof(
 	depPath layeredfs.QualifiedPath,
 ) {
 	t.Helper()
-	proofStale := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, "selected-check", curRev)
+	runs, err := mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "load retained source results", err)
+	if len(runs) == 0 {
+		t.Fatal("worker verification was not retained")
+	}
+	proofStale, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", curRev)
+	testutil.FailErr(t, "inspect worker proof", err)
+	if proofStale.Changed == nil || proofStale.Changed.Empty() {
+		t.Fatal("dirty overlay did not create a validation obligation")
+	}
 	if status, _, _ := workercompletion.SourceEvidenceView(proofStale); status == workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected observed dependency change via repochange.Notify to invalidate the source proof receipt, got %s", status)
 	}

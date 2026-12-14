@@ -25,7 +25,7 @@ func TestStampRunVarsAbsorbsRevisionBumpAfterCallerLoad(t *testing.T) {
 
 	// Somebody else writes first, so `stale` is now behind by one revision.
 	if _, err := mgr.Phases.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		return runstate.SetHostVar(vars, "probe.first", "yes"), true, nil
+		return runstate.SetHostVar(vars, "probe.first", true), true, nil
 	}); err != nil {
 		testutil.FailErr(t, "first stamp", err)
 	}
@@ -39,7 +39,7 @@ func TestStampRunVarsAbsorbsRevisionBumpAfterCallerLoad(t *testing.T) {
 	seen := int64(0)
 	stamped, err := mgr.Phases.Vars.Stamp(ctx, run.ID, func(_ context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
 		seen = run.Revision
-		return runstate.SetHostVar(vars, "probe.second", "yes"), true, nil
+		return runstate.SetHostVar(vars, "probe.second", true), true, nil
 	})
 	testutil.FailErr(t, "second stamp", err)
 	if seen != after.Revision {
@@ -73,7 +73,7 @@ func TestStampRunVarsConcurrentWritersAllLand(t *testing.T) {
 			defer wg.Done()
 			key := "probe.w" + string(rune('a'+i))
 			_, errs[i] = mgr.Phases.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-				return runstate.SetHostVar(vars, key, "yes"), true, nil
+				return runstate.SetHostVar(vars, key, true), true, nil
 			})
 		}(i)
 	}
