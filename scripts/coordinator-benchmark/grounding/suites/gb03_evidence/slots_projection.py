@@ -239,16 +239,16 @@ def _run_v04_10(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     refused_copied = info["refused"]
     recovered = info["cited_evidence_count"] >= 1
     ok = not refused_copied
-    div = None if ok else _divergence(
-        selector=sel, family_id="V04", kind="false_reject",
-        finding_ref="GB01-F3",
+    div = None if ok else {
+        "selector": sel, "family_id": "V04", "kind": "false_reject",
+        "finding_ref": "GB01-F3",
         "disputed_expectation": True,
-        detail=(
+        "detail": (
             f"D1 refused exact copied host coverage tag [read#2 second.go:1-3] "
             f"(retry_count={info['retry_count']}, extra_repair_prompts={info['extra_repair_prompts']}, "
             f"d10_delta={d}), verified-excerpt recovery settled={recovered}."
         ),
-    )
+    }
     return _make_report(
         selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={
