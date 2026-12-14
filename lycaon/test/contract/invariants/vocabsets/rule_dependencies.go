@@ -102,15 +102,11 @@ func policyDependenciesFollowReads(r *invariants.Run) {
 }
 
 // Bound recovery copy reads these dependencies outside the core rule.
-// A call to recall also depends on the frozen request's reachability fact.
 func collectStepReads(rule *oarcore.Rule, steps []oar.NextStep) error {
 	for _, step := range steps {
 		refs, err := step.FactReferences()
 		if err != nil {
 			return err
-		}
-		if step.Tool == "recall" {
-			refs = append(refs, "paintedwolf.can_recall")
 		}
 		for _, ref := range refs {
 			if !rule.Refs[ref] && ref != "tool" && !slices.Contains(rule.RequiresFacts, ref) {
