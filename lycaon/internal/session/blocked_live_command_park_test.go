@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -258,6 +259,119 @@ func (c *recoveryCaptureClient) Stream(ctx context.Context, req modelcall.Comple
 	return c.LLMClient.Stream(ctx, req)
 }
 
+func assertFailedRecoveryBaseline(t *testing.T, sessionStore *store.Repositories, sessID string) (store.CompactionView, map[string]int64, []api.Message) {
+	t.Helper()
+	got, err := sessionStore.Sessions.Get(t.Context(), sessID)
+	testutil.FailErr(t, "get session after failure", err)
+	if got.CompactionGeneration == 0 {
+		t.Fatalf("failed synthesis lost its independent baseline: generation %d", got.CompactionGeneration)
+	}
+	failedView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sessID)
+	if viewErr != nil || !ok || failedView.Continuation == nil {
+		t.Fatalf("failed synthesis did not retain a view: ok=%v err=%v", ok, viewErr)
+	}
+	if failedView.Continuation.Reason != "references_only" || failedView.Continuation.ThroughOrd == 0 || failedView.Continuation.SummaryThroughOrd != 0 || failedView.CoveredThroughOrd <= failedView.Continuation.ThroughOrd {
+		t.Fatalf("failed synthesis view = reason:%q through:%d summary_through:%d covered:%d, want references_only with through>0, summary_through==0, covered>through",
+			failedView.Continuation.Reason, failedView.Continuation.ThroughOrd, failedView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd)
+	}
+	canonicalAfterFailure, err := sessionStore.Transcript.GetMessages(t.Context(), sessID)
+	testutil.FailErr(t, "list canonical history after failure", err)
+	ordByID := make(map[string]int64, len(canonicalAfterFailure))
+	for _, msg := range canonicalAfterFailure {
+		ordByID[msg.ID] = msg.Ord
+	}
+	var retainedTail []api.Message
+	checkpointCount := 0
+	summaryCount := 0
+	for _, msg := range failedView.Messages {
+		if msg.CompactionCheckpoint {
+			checkpointCount++
+			continue
+		}
+		if messageview.IsCompactionSummary(msg.ContentParts) {
+			summaryCount++
+			continue
+		}
+		ord, exists := ordByID[msg.ID]
+		if !exists || ord <= failedView.Continuation.ThroughOrd || ord > failedView.CoveredThroughOrd {
+			t.Fatalf("failed synthesis retained row %q canonical_ord=%d (exists=%v checkpoint=%v) outside (%d, %d]", msg.ID, ord, exists, msg.CompactionCheckpoint, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+		}
+		retainedTail = append(retainedTail, msg)
+	}
+	if checkpointCount != 1 || summaryCount != 1 {
+		t.Fatalf("failed synthesis synthetic rows = checkpoints:%d summaries:%d, want 1 checkpoint and 1 summary", checkpointCount, summaryCount)
+	}
+	if len(retainedTail) == 0 {
+		t.Fatalf("failed synthesis view has no retained tail rows between through_ord=%d and covered_through_ord=%d", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+	}
+	lastRetained := retainedTail[len(retainedTail)-1]
+	if lastOrd := ordByID[lastRetained.ID]; lastOrd != failedView.CoveredThroughOrd || (failedView.CoveredThroughID != "" && lastRetained.ID != failedView.CoveredThroughID) {
+		t.Fatalf("failed synthesis last retained row = id:%q canonical_ord:%d, want id:%q covered_through_ord:%d", lastRetained.ID, lastOrd, failedView.CoveredThroughID, failedView.CoveredThroughOrd)
+	}
+	return failedView, ordByID, retainedTail
+}
+
+func assertImmediateRecoveryDeliveryAndBudget(
+	t *testing.T,
+	cfg compaction.CompactionConfig,
+	retryReq modelcall.CompletionRequest,
+	failedView store.CompactionView,
+	ordByID map[string]int64,
+	retainedTail []api.Message,
+) {
+	t.Helper()
+	summaryIdx := -1
+	var summaryMsg api.Message
+	for i, msg := range retryReq.Messages {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
+			summaryIdx = i
+			summaryMsg = msg
+			break
+		}
+	}
+	if summaryIdx < 0 {
+		t.Fatalf("immediate retry request did not carry a compaction continuation message")
+	}
+	if strings.TrimSpace(summaryMsg.Content) == "" {
+		t.Fatalf("immediate retry continuation message had empty content")
+	}
+	for i, msg := range retryReq.Messages {
+		if msg.ID == "" || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) {
+			continue
+		}
+		if ord, exists := ordByID[msg.ID]; exists && ord <= failedView.Continuation.ThroughOrd {
+			t.Fatalf("immediate retry request leaked compacted row %q canonical_ord=%d <= through_ord=%d (summary_idx=%d msg_idx=%d)",
+				msg.ID, ord, failedView.Continuation.ThroughOrd, summaryIdx, i)
+		}
+	}
+	searchFrom := summaryIdx + 1
+	for _, wantTail := range retainedTail {
+		foundIdx := -1
+		for i := searchFrom; i < len(retryReq.Messages); i++ {
+			gotMsg := retryReq.Messages[i]
+			if gotMsg.ID == wantTail.ID && gotMsg.Role == wantTail.Role && gotMsg.Content == wantTail.Content {
+				foundIdx = i
+				break
+			}
+		}
+		if foundIdx < 0 {
+			t.Fatalf("immediate retry request missing retained tail row id=%q canonical_ord=%d (covered_through_ord=%d)", wantTail.ID, ordByID[wantTail.ID], failedView.CoveredThroughOrd)
+		}
+		searchFrom = foundIdx + 1
+	}
+	assembledInput := modelcall.EstimateRequestInput(retryReq)
+	headroom := min(1024, max(0, cfg.ModelContextWindow/8))
+	initialReserve := max(128, min(4096, cfg.ModelContextWindow/8))
+	effectiveCeiling := min(cfg.HardCeilingTokens, cfg.ModelContextWindow-headroom-initialReserve)
+	if assembledInput > effectiveCeiling {
+		t.Fatalf("immediate retry whole-request input = %d tokens, exceeds effective ceiling %d (hard=%d, window=%d, headroom=%d, reserve=%d)",
+			assembledInput, effectiveCeiling, cfg.HardCeilingTokens, cfg.ModelContextWindow, headroom, initialReserve)
+	}
+	t.Logf("recovery_retry_budget: window=%d hard_ceiling=%d headroom=%d initial_reserve=%d effective_ceiling=%d target=%d assembled_input=%d hard_margin=%d effective_margin=%d req_max_tokens=%d window_slack=%d",
+		cfg.ModelContextWindow, cfg.HardCeilingTokens, headroom, initialReserve, effectiveCeiling, cfg.TargetTokens, assembledInput,
+		cfg.HardCeilingTokens-assembledInput, effectiveCeiling-assembledInput, retryReq.MaxTokens, cfg.ModelContextWindow-headroom-retryReq.MaxTokens-assembledInput)
+}
+
 func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	cfg := compaction.DefaultCompactionConfig()
@@ -309,56 +423,11 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		}
 	}
 
+	// Phase 1: failed synthesis publishes a recoverable references_only baseline.
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "first attempt")
 	testutil.FailErr(t, "first prompt", err)
 	mgr.Runner.History.Wait()
-	got, err := sessionStore.Sessions.Get(t.Context(), sess.ID)
-	testutil.FailErr(t, "get session after failure", err)
-	if got.CompactionGeneration == 0 {
-		t.Fatalf("failed synthesis lost its independent baseline: generation %d", got.CompactionGeneration)
-	}
-	failedView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
-	if viewErr != nil || !ok || failedView.Continuation == nil {
-		t.Fatalf("failed synthesis did not retain a view: ok=%v err=%v", ok, viewErr)
-	}
-	if failedView.Continuation.Reason != "references_only" || failedView.Continuation.ThroughOrd == 0 || failedView.Continuation.SummaryThroughOrd != 0 || failedView.CoveredThroughOrd <= failedView.Continuation.ThroughOrd {
-		t.Fatalf("failed synthesis view = reason:%q through:%d summary_through:%d covered:%d, want references_only with through>0, summary_through==0, covered>through",
-			failedView.Continuation.Reason, failedView.Continuation.ThroughOrd, failedView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd)
-	}
-	canonicalAfterFailure, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "list canonical history after failure", err)
-	ordByID := make(map[string]int64, len(canonicalAfterFailure))
-	for _, msg := range canonicalAfterFailure {
-		ordByID[msg.ID] = msg.Ord
-	}
-	var retainedTail []api.Message
-	checkpointCount := 0
-	summaryCount := 0
-	for _, msg := range failedView.Messages {
-		if msg.CompactionCheckpoint {
-			checkpointCount++
-			continue
-		}
-		if messageview.IsCompactionSummary(msg.ContentParts) {
-			summaryCount++
-			continue
-		}
-		ord, exists := ordByID[msg.ID]
-		if !exists || ord <= failedView.Continuation.ThroughOrd || ord > failedView.CoveredThroughOrd {
-			t.Fatalf("failed synthesis retained row %q canonical_ord=%d (exists=%v checkpoint=%v) outside (%d, %d]", msg.ID, ord, exists, msg.CompactionCheckpoint, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
-		}
-		retainedTail = append(retainedTail, msg)
-	}
-	if checkpointCount != 1 || summaryCount != 1 {
-		t.Fatalf("failed synthesis synthetic rows = checkpoints:%d summaries:%d, want 1 checkpoint and 1 summary", checkpointCount, summaryCount)
-	}
-	if len(retainedTail) == 0 {
-		t.Fatalf("failed synthesis view has no retained tail rows between through_ord=%d and covered_through_ord=%d", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
-	}
-	lastRetained := retainedTail[len(retainedTail)-1]
-	if lastOrd := ordByID[lastRetained.ID]; lastOrd != failedView.CoveredThroughOrd || (failedView.CoveredThroughID != "" && lastRetained.ID != failedView.CoveredThroughID) {
-		t.Fatalf("failed synthesis last retained row = id:%q canonical_ord:%d, want id:%q covered_through_ord:%d", lastRetained.ID, lastOrd, failedView.CoveredThroughID, failedView.CoveredThroughOrd)
-	}
+	failedView, ordByID, retainedTail := assertFailedRecoveryBaseline(t, sessionStore, sess.ID)
 	assertSeedIntact("after failure")
 
 	// Phase 2: immediate retry with no extra seed succeeds using the published
@@ -371,58 +440,8 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if len(capture.requests) <= reqsBeforeRetry {
 		t.Fatalf("immediate retry did not dispatch a provider request: before=%d after=%d", reqsBeforeRetry, len(capture.requests))
 	}
-	retryReq := capture.requests[reqsBeforeRetry]
-	summaryIdx := -1
-	var summaryMsg api.Message
-	for i, msg := range retryReq.Messages {
-		if messageview.IsCompactionSummary(msg.ContentParts) {
-			summaryIdx = i
-			summaryMsg = msg
-			break
-		}
-	}
-	if summaryIdx < 0 {
-		t.Fatalf("immediate retry request did not carry a compaction continuation message")
-	}
-	if strings.TrimSpace(summaryMsg.Content) == "" {
-		t.Fatalf("immediate retry continuation message had empty content")
-	}
-	for i, msg := range retryReq.Messages {
-		if msg.ID == "" || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) {
-			continue
-		}
-		if ord, exists := ordByID[msg.ID]; exists && ord <= failedView.Continuation.ThroughOrd {
-			t.Fatalf("immediate retry request leaked compacted row %q canonical_ord=%d <= through_ord=%d (summary_idx=%d msg_idx=%d)",
-				msg.ID, ord, failedView.Continuation.ThroughOrd, summaryIdx, i)
-		}
-	}
-	searchFrom := summaryIdx + 1
-	for _, wantTail := range retainedTail {
-		foundIdx := -1
-		for i := searchFrom; i < len(retryReq.Messages); i++ {
-			gotMsg := retryReq.Messages[i]
-			if gotMsg.ID == wantTail.ID && gotMsg.Role == wantTail.Role && gotMsg.Content == wantTail.Content {
-				foundIdx = i
-				break
-			}
-		}
-		if foundIdx < 0 {
-			t.Fatalf("immediate retry request missing retained tail row id=%q canonical_ord=%d (covered_through_ord=%d)", wantTail.ID, ordByID[wantTail.ID], failedView.CoveredThroughOrd)
-		}
-		searchFrom = foundIdx + 1
-	}
-	assembledInput := modelcall.EstimateRequestInput(retryReq)
-	headroom := min(1024, max(0, cfg.ModelContextWindow/8))
-	initialReserve := max(128, min(4096, cfg.ModelContextWindow/8))
-	effectiveCeiling := min(cfg.HardCeilingTokens, cfg.ModelContextWindow-headroom-initialReserve)
-	if assembledInput > effectiveCeiling {
-		t.Fatalf("immediate retry whole-request input = %d tokens, exceeds effective ceiling %d (hard=%d, window=%d, headroom=%d, reserve=%d)",
-			assembledInput, effectiveCeiling, cfg.HardCeilingTokens, cfg.ModelContextWindow, headroom, initialReserve)
-	}
-	t.Logf("recovery_retry_budget: window=%d hard_ceiling=%d headroom=%d initial_reserve=%d effective_ceiling=%d target=%d assembled_input=%d hard_margin=%d effective_margin=%d req_max_tokens=%d window_slack=%d",
-		cfg.ModelContextWindow, cfg.HardCeilingTokens, headroom, initialReserve, effectiveCeiling, cfg.TargetTokens, assembledInput,
-		cfg.HardCeilingTokens-assembledInput, effectiveCeiling-assembledInput, retryReq.MaxTokens, cfg.ModelContextWindow-headroom-retryReq.MaxTokens-assembledInput)
-	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
+	assertImmediateRecoveryDeliveryAndBudget(t, cfg, capture.requests[reqsBeforeRetry], failedView, ordByID, retainedTail)
+	got, err := sessionStore.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get session after immediate retry", err)
 	if got.CompactionGeneration < failedView.Generation {
 		t.Fatalf("immediate retry lost recovery generation: got %d, failed %d", got.CompactionGeneration, failedView.Generation)
