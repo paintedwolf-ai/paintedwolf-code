@@ -251,7 +251,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		t.Fatalf("older scan gen=%d should not have published over gen=%d, published=%v", gen1, gen2, published)
 	}
 
-	rows, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
+	rows, _, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
 	testutil.FailErr(t, "query after race", err)
 	if len(rows) != 1 || rows[0].Name != "NewGen" {
 		t.Fatalf("rows = %+v, want [NewGen] preserved against older scan", rows)
@@ -345,7 +345,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 	if len(published) != n {
 		t.Fatalf("published = %d, want %d", len(published), n)
 	}
-	rows, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
+	rows, _, _, err := queryPersisted(ctx, db, Query{}, nil, ".", nil)
 	testutil.FailErr(t, "queryPersisted", err)
 	if len(rows) != n {
 		t.Fatalf("rows = %d, want %d", len(rows), n)
@@ -417,7 +417,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	if len(pub2) != 1 {
 		t.Fatalf("order1 gen2 published = %d, want 1", len(pub2))
 	}
-	rows1, _, err := queryPersisted(ctx, db1, Query{}, nil, ".", nil)
+	rows1, _, _, err := queryPersisted(ctx, db1, Query{}, nil, ".", nil)
 	testutil.FailErr(t, "order1 query", err)
 	if len(rows1) != 1 || rows1[0].Name != "NewSym" {
 		t.Fatalf("order1 rows = %+v, want single [NewSym]", rows1)
@@ -435,7 +435,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	if len(pubOld) != 0 {
 		t.Fatalf("order2 older gen1 published = %v, want empty", pubOld)
 	}
-	rows2, _, err := queryPersisted(ctx, db2, Query{}, nil, ".", nil)
+	rows2, _, _, err := queryPersisted(ctx, db2, Query{}, nil, ".", nil)
 	testutil.FailErr(t, "order2 query", err)
 	if len(rows2) != 1 || rows2[0].Name != "NewSym" {
 		t.Fatalf("order2 rows = %+v, want single [NewSym]", rows2)
@@ -450,7 +450,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 	if cancelErr == nil {
 		t.Fatal("expected error for canceled context")
 	}
-	rows3, _, err := queryPersisted(ctx, db3, Query{}, nil, ".", nil)
+	rows3, _, _, err := queryPersisted(ctx, db3, Query{}, nil, ".", nil)
 	testutil.FailErr(t, "cancel query", err)
 	if len(rows3) != 0 {
 		t.Fatalf("canceled scan left rows = %+v, want empty", rows3)
@@ -572,12 +572,12 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 		t.Fatalf("batch2 published = %d, want 299 (b2/f010.go guarded by g2)", len(pub2))
 	}
 
-	rows, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, nil, ".", nil)
+	rows, _, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, nil, ".", nil)
 	testutil.FailErr(t, "query NewerG2Sym", err)
 	if len(rows) != 1 || rows[0].Path != "b2/f010.go" {
 		t.Fatalf("NewerG2Sym rows = %+v, want single row for b2/f010.go", rows)
 	}
-	staleRows, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym010"}, nil, ".", nil)
+	staleRows, _, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym010"}, nil, ".", nil)
 	testutil.FailErr(t, "query stale", err)
 	if len(staleRows) != 0 {
 		t.Fatalf("stale B2OldSym010 overwrote g2: %+v", staleRows)
