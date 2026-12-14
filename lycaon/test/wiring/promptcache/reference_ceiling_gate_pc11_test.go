@@ -484,9 +484,9 @@ const (
 )
 
 // pc11CommandOutputAddress formats the host session output address and ref
-// matching program_output_sources.go and program_output_test.go across OSes.
+// matching program_transport.go and program_output_test.go across OSes.
 func pc11CommandOutputAddress(progID, stream string) (ref, outputPath string) {
-	return "output:program:" + progID + ":" + stream, "@output/" + progID + "." + stream
+	return "output:program:" + progID + ":" + stream, "$output/" + progID + "." + stream
 }
 
 func pc11CountPair(counter promptcachesim.UnitCounter, a, b string) (int, error) {
@@ -977,10 +977,11 @@ func pc11ProjectRecallBlocks(
 
 // pc11MeasureRecallIndexTurn models step 1 of two-step recall
 // (host_48cell_matrix_test.go:976-986): the fixture query matches the user
-// opener, the mod001 tool result (with both read and command handles), and the
-// assistant's recall search call, each carrying a typed recall.HistoryRequest.
+// opener, the mod001 tool result (with both read and command handles), any
+// restart Boot 2 user prompt containing the anchor, and the assistant's recall
+// search call, each carrying a typed recall.HistoryRequest.
 func pc11MeasureRecallIndexTurn(
-	anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID string,
+	workload, anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID string,
 	mod001Handles []string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
@@ -988,6 +989,7 @@ func pc11MeasureRecallIndexTurn(
 	const (
 		idxInvID    = "00000000-0000-4000-8000-000000000211"
 		idxResMsgID = "00000000-0000-4000-8000-000000000212"
+		boot2MsgID  = "00000000-0000-4000-8000-000000000204"
 	)
 	idxArgsJSON, err := json.Marshal(map[string]any{
 		"history": map[string]any{"search": anchorQuery, "through_ord": 900},
@@ -1007,12 +1009,22 @@ func pc11MeasureRecallIndexTurn(
 			Content: pc11PreviewRunes(mod001RawJSON, 120), Runes: utf8.RuneCountInString(mod001RawJSON), Seq: 1,
 			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: toolMsgID, SourceSeq: 1},
 		},
-		{
-			MessageID: asstMsgID, Ord: 5, Role: "assistant",
-			Content: pc11PreviewRunes(asstPreviewSrc, 120), Runes: utf8.RuneCountInString(asstPreviewSrc), Seq: 1,
-			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: asstMsgID, SourceSeq: 1},
-		},
 	}
+	if workload == "restart_mid_session" {
+		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
+		if strings.Contains(boot2Prompt, anchorQuery) {
+			idxEntries = append(idxEntries, recall.HistoryEntry{
+				MessageID: boot2MsgID, Ord: 301, Role: "user",
+				Content: pc11PreviewRunes(boot2Prompt, 120), Runes: utf8.RuneCountInString(boot2Prompt), Seq: 1,
+				Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: boot2MsgID, SourceSeq: 1},
+			})
+		}
+	}
+	idxEntries = append(idxEntries, recall.HistoryEntry{
+		MessageID: asstMsgID, Ord: 5, Role: "assistant",
+		Content: pc11PreviewRunes(asstPreviewSrc, 120), Runes: utf8.RuneCountInString(asstPreviewSrc), Seq: 1,
+		Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: asstMsgID, SourceSeq: 1},
+	})
 	idxBytes := 0
 	for _, e := range idxEntries {
 		idxBytes += len(e.Content)
@@ -1179,7 +1191,7 @@ func pc11MeasureRecallTurns(
 	if workload == "restart_mid_session" {
 		anchorQuery = "H48RestartAnchor001"
 	}
-	idxTok, idxRes, err := pc11MeasureRecallIndexTurn(anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handles, chunkThreshold, counter)
+	idxTok, idxRes, err := pc11MeasureRecallIndexTurn(workload, anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handles, chunkThreshold, counter)
 	if err != nil {
 		return 0, 0, err
 	}
