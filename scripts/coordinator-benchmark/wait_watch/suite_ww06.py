@@ -26,7 +26,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from application_environment import application_environment, sidecar_overrides  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
     create_isolated_session,
@@ -79,7 +79,7 @@ class RestartableSidecarApplication(WaitWatchApplication):
         old_pid = self.process.pid if self.process is not None else None
         self.close(cleanup=False)
         if self.process is not None:
-            checkpoint_closed_store(self.directory / "store.db", self.process)
+            checkpoint_closed_store(ledger_path(self.directory), self.process)
 
         self._restart_count += 1
         self.token = secrets.token_hex(24)
@@ -93,7 +93,7 @@ class RestartableSidecarApplication(WaitWatchApplication):
             sidecar_overrides(self, REPO_ROOT, manual_mode='1')
         )
         self.process = subprocess.Popen(
-            [str(self._engine_bin), "serve", "--db", str(self.directory / "store.db")],
+            [str(self._engine_bin), "serve", "--db", str(ledger_path(self.directory))],
             cwd=REPO_ROOT,
             env=env,
             stdout=self.log,
@@ -146,7 +146,7 @@ def _wait_session_idle(
 
     def _settled() -> bool:
         nonlocal drained
-        snap = StorageObserver(app.directory / "store.db", clock_domain="system").snapshot(session_id)
+        snap = StorageObserver(ledger_path(app.directory), clock_domain="system").snapshot(session_id)
         subs = snap.get("tables", {}).get("prompt_submissions") or []
         if not subs:
             return False
@@ -335,7 +335,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         barrier.wait_child_exited(timeout_s=min(10.0, timeout_s))
 
         pending_match = _poll_storage(
-            app_dir / "store.db",
+            ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
@@ -408,7 +408,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
 
         # Wait for delivery to commit in SQLite and correlate receipt_id to persisted watch_deliveries row.
         delivered_match = _poll_storage(
-            app_dir / "store.db",
+            ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
@@ -477,8 +477,8 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     deliveries = [
         d
         for d in (storage_snap.get("tables", {}).get("watch_deliveries") or [])
@@ -567,7 +567,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         wait_cond = watch_parsed.get("wait_condition") or {"kind": "watch_match", "handles": [watch_handle]}
         driver.call_wait([wait_cond], until_complete=False, timeout_ms=60000, reason="WW06 C20 park before Stop")
 
-        parked_proof = _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        parked_proof = _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
         checks["parked_before_stop"] = bool(parked_proof)
         source_obs.record_event("parked_confirmed", proof=parked_proof)
 
@@ -578,7 +578,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
 
         # 4. Verify watch canceled and armed lease canceled in SQLite.
         canceled_reg = _poll_storage(
-            app_dir / "store.db",
+            ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
@@ -597,7 +597,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         checks["evidence_retained_final_receipt"] = bool((canceled_reg or {}).get("final_receipt_id"))
 
         # Snapshot durable SQLite admissions & stop_fence_seq immediately after Stop.
-        snap_at_stop = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_at_stop = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         sess_state_at_stop = (snap_at_stop.get("tables", {}).get("watch_session_state") or [{}])[0]
         stop_fence_seq_at_stop = int(sess_state_at_stop.get("stop_fence_seq") or 0)
         checks["stop_fence_seq_recorded"] = stop_fence_seq_at_stop >= 1 and bool(sess_state_at_stop.get("stopped_at"))
@@ -619,7 +619,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         if pending_after_stop is not None:
             errors.append(f"unexpected watch-originated replacement turn after Stop: {pending_after_stop.get('id')}")
 
-        snap_while_stopped = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_while_stopped = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         new_subs_while_stopped = [
             s
             for s in (snap_while_stopped.get("tables", {}).get("prompt_submissions") or [])
@@ -653,7 +653,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
             drain_followups=True,
         )
 
-        snap_after_user = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_after_user = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         live_after_user = [
             r for r in (snap_after_user.get("tables", {}).get("watch_registrations") or []) if r.get("state") == "live"
         ]
@@ -687,8 +687,8 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({**barrier.source_facts(), "watch_handle": watch_handle, "watch_id": watch_id})
     observers = correlate_observers(
         source=source_obs.snapshot(),
@@ -768,7 +768,7 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
         time.sleep(1.0)
         observation["pid_alive_after_stop"] = _pid_alive(barrier.child_pid)
 
-        snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         progs = snap.get("tables", {}).get("invocation_programs") or []
         observation["invocation_program_states_after_stop"] = [
             {"id": p.get("id"), "state": p.get("state"), "status_code": p.get("status_code")} for p in progs
@@ -795,8 +795,8 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({**barrier.source_facts(), "observation": observation})
     observers = correlate_observers(
         source=source_obs.snapshot(),
@@ -921,7 +921,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         )
 
         # Check durable wake_admissions_json before restart.
-        snap_before = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_before = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         sess_rows_before = snap_before.get("tables", {}).get("watch_session_state") or []
         admissions_before = json.loads((sess_rows_before[0].get("wake_admissions_json") or "[]")) if sess_rows_before else []
         checks["wake_budget_recorded_before_restart"] = len(admissions_before) >= 1 and all(
@@ -944,7 +944,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         sse.start()
 
         # Verify exact wake_admissions_json entries/timestamps survived cold restart.
-        snap_after = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_after = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         sess_rows_after = snap_after.get("tables", {}).get("watch_session_state") or []
         admissions_after = json.loads((sess_rows_after[0].get("wake_admissions_json") or "[]")) if sess_rows_after else []
         checks["durable_hourly_budget_survived_restart"] = admissions_after == admissions_before and len(admissions_after) >= 1
@@ -1019,8 +1019,8 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({"restart": restart_info, "checks": checks})
     observers = correlate_observers(
         source=source_obs.snapshot(),

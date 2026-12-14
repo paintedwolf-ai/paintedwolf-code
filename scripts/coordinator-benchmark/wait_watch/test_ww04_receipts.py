@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww04
 from wait_watch.barriers import BarrierTimeoutError
 
@@ -42,7 +43,7 @@ def sidecar_fixture():
 
 
 def storage(root, case, statements):
-    path = root / case / "app" / "store.db"
+    path = ledger_path(root / case / "app")
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
         db.executescript(statements)

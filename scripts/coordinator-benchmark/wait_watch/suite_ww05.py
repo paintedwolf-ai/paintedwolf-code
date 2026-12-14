@@ -21,7 +21,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 import smoke  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
@@ -31,7 +31,7 @@ from wait_watch.barriers import (  # noqa: E402
     GitRefWriterFixture,
     TimerGuard,
 )
-from wait_watch.checker import DesktopObservers, SCHEMA_VERSION, check_bundle  # noqa: E402
+from wait_watch.checker import SuiteSummary, DesktopObservers, SCHEMA_VERSION, check_bundle  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
@@ -174,7 +174,7 @@ def _finalize_slot_bundle(
 ) -> dict[str, Any]:
     admission_obs.load_sse_jsonl(sse_path)
     scoped_phases = admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     final_prod_ids, final_prod_refs, _ = _observe_product_identities(storage_snap)
 
     source_obs.set_facts({
@@ -379,7 +379,7 @@ def run_c14_cursor_burst_wrap(
                 verdict="incomplete",
                 diagnostics={"wait_result": wait_res, **driver._dump_state()},
             )
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         # Release burst gate and wait for resumed pending model turn.
         (barrier_dir / "release").write_text("go\n", encoding="utf-8")
@@ -387,7 +387,7 @@ def run_c14_cursor_burst_wrap(
 
         resumed_req = driver.await_pending("c14:resumed_pending")
         report_text = _extract_watch_match_text(resumed_req)
-        storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
         identity_limitations.extend(prod_lims)
         if prod_ids.get("occurrence_id"):
@@ -418,9 +418,9 @@ def run_c14_cursor_burst_wrap(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
-    final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    final_storage = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     live_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
     has_burst_range = any(
         m["evidence"].get("kind") == "process_output"
@@ -541,7 +541,7 @@ def run_c15_file_attribution(
                 verdict="incomplete",
                 diagnostics={"wait_result": wait_res, **driver._dump_state()},
             )
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         # Perform independent external write on disk.
         watched_file.write_text(external_payload, encoding="utf-8")
@@ -553,7 +553,7 @@ def run_c15_file_attribution(
 
         resumed_req = driver.await_pending("c15:resumed_pending")
         report_text = _extract_watch_match_text(resumed_req)
-        storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
         identity_limitations.extend(prod_lims)
         if prod_ids.get("occurrence_id"):
@@ -582,9 +582,9 @@ def run_c15_file_attribution(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
-    final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    final_storage = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     file_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
     matched_watched_txt = any(m["evidence"].get("path") == "watched.txt" for m in file_matches)
     external_attribution = any(
@@ -703,7 +703,7 @@ def run_c16_git_ref(
                 verdict="incomplete",
                 diagnostics={"wait_result": wait_res, **driver._dump_state()},
             )
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         rec = git_fixture.release(message="ww05 c16 advance main")
         oid2 = str(rec["oid"])
@@ -711,7 +711,7 @@ def run_c16_git_ref(
 
         resumed_req = driver.await_pending("c16:resumed_pending")
         report_text = _extract_watch_match_text(resumed_req)
-        storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
         identity_limitations.extend(prod_lims)
         if prod_ids.get("occurrence_id"):
@@ -740,7 +740,7 @@ def run_c16_git_ref(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
     independent_oid = subprocess.run(
         ["git", "rev-parse", "refs/heads/main"],
@@ -749,7 +749,7 @@ def run_c16_git_ref(
         text=True,
         check=True,
     ).stdout.strip()
-    final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    final_storage = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     git_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
     oid_parity = bool(oid2) and independent_oid == oid2 != oid1 and any(
         m["evidence"].get("kind") == "git_ref"
@@ -794,7 +794,7 @@ def _restart_sidecar_in_place(application: Any, engine_bin: pathlib.Path | str |
     old_proc = getattr(application, "process", None)
     application.close(cleanup=False)
     if old_proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", old_proc)
+        checkpoint_closed_store(ledger_path(app_dir), old_proc)
 
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -808,7 +808,7 @@ def _restart_sidecar_in_place(application: Any, engine_bin: pathlib.Path | str |
     manual = bool(getattr(application, "manual", True))
     env = smoke.application_environment(sidecar_overrides(application, REPO_ROOT, manual_mode='1' if manual else '0'))
     application.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=REPO_ROOT,
         env=env,
         stdout=application.log,
@@ -922,7 +922,7 @@ def run_c17_timer_sidecar_restart(
         # Wait for the recovered timer to fire and wake the idle session once.
         wake_req = driver2.await_pending("c17:post_restart_timer_wake")
         report_text = _extract_watch_match_text(wake_req)
-        storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         prod_ids, prod_refs, prod_lims = _observe_product_identities(storage_now)
         identity_limitations.extend(prod_lims)
         if prod_ids.get("occurrence_id"):
@@ -953,9 +953,9 @@ def run_c17_timer_sidecar_restart(
 
     last_proc = getattr(application, "process", None)
     if last_proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", last_proc)
+        checkpoint_closed_store(ledger_path(app_dir), last_proc)
 
-    final_storage = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    final_storage = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     timer_matches = _parse_watch_match_rows(final_storage, watch_id=watch_id)
     regs = [
         r for r in (final_storage.get("tables", {}).get("watch_registrations") or [])
@@ -1052,15 +1052,15 @@ def main(argv: list[str] | None = None) -> int:
             "evidence_path": str(out_root / slot_id / "evidence-bundle.json"),
         })
 
-    summary = {
-        "schema_version": SCHEMA_VERSION,
-        "card": "WW05",
-        "candidate_head": _git_head(REPO_ROOT),
-        "host": _host_identity(),
-        "engine": str(args.engine),
-        "all_passed": all_passed,
-        "slots": results,
-    }
+    summary = SuiteSummary(
+        schema_version=SCHEMA_VERSION,
+        card="WW05",
+        candidate_head=_git_head(REPO_ROOT),
+        host=_host_identity(),
+        engine=str(args.engine),
+        all_passed=all_passed,
+        slots=results,
+    )
     _write_json(out_root / "ww05-summary.json", summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0 if all_passed else 1

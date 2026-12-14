@@ -20,7 +20,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 import smoke  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from wait_watch.barriers import ProcessBarrier, TimerGuard  # noqa: E402
@@ -189,7 +189,7 @@ def run_watch_boundary_case(
             verdict = "fail"
             defect_codes.append("watch_registration_missing")
 
-        db_path = app_dir / "store.db"
+        db_path = ledger_path(app_dir)
         if delivery_mode == "collect":
             # Release barrier so match is recorded, then issue a tool call so the engine builds
             # a fresh model request AFTER watch_matches >= 1 (triggering ReserveCollectBatch -> CommitCollectBatch).
@@ -257,8 +257,8 @@ def run_watch_boundary_case(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
-    storage_snap = StorageObserver(app_dir / "store.db").snapshot(session_id)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
+    storage_snap = StorageObserver(ledger_path(app_dir)).snapshot(session_id)
     committed_matching = sum(
         1
         for row in ((storage_snap.get("tables") or {}).get("watch_deliveries") or [])

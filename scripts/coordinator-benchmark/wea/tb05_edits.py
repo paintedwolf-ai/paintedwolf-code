@@ -39,6 +39,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence, record_failure
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
@@ -639,7 +640,7 @@ def _restart_application(
 ) -> Any:
     """Restart a real `lycaon-dev` sidecar on an EXISTING isolated profile directory (`app_dir`).
 
-    Preserves `app_dir/store.db` and `app_dir/config/`, appends to `app_dir/sidecar.log`,
+    Preserves `app_dir/config/store.db` and `app_dir/config/`, appends to `app_dir/sidecar.log`,
     binds a fresh ephemeral localhost port and bearer token, and launches the pinned binary.
     """
     import smoke
@@ -648,7 +649,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = pathlib.Path(app_dir).resolve()
-    app.config = app.directory / "config"
+    app.config = config_directory(app.directory)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -667,7 +668,7 @@ def _restart_application(
     env_overrides = sidecar_overrides(app, REPO_ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app.directory / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
         cwd=REPO_ROOT,
         env=env,
         stdout=app.log,
@@ -811,7 +812,7 @@ def run_e10_sidecar_restart_slot(
     finally:
         app2.close(cleanup=False)
 
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     open_doc_sha = read_open_document_sha256_ro(
         db_path,
         doc_id=str(doc_resp.get("id") or "") if isinstance(doc_resp, dict) else "",
@@ -819,7 +820,6 @@ def run_e10_sidecar_restart_slot(
         doc_resp=doc_resp if isinstance(doc_resp, dict) else None,
     )
     post_disk_sha = str(hash_file(proj / "restart_target.txt").get("sha256") or "")
-    db_path = app_dir / "store.db"
     effect_count, version_count, tip_sha = query_file_durability_ro(db_path, "restart_target.txt")
 
     record = {

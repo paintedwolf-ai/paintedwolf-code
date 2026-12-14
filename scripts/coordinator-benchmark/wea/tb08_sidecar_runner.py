@@ -48,6 +48,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from wea.fixtures_net import RecordingHTTPFixture, RecordingTCPFixture
 from wea.observers import hash_file, read_host_process_table, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
@@ -232,7 +233,7 @@ def _send_tool_call_with_checkpoint_hook(
         "/harness/llm/respond",
         {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     hook_fired = False
     approve_http_error: dict[str, Any] = {}
 
@@ -462,7 +463,7 @@ def _execute_slot(
         return typed, {"d13_platform": plat, "blanket_xdg_data_write_allowed": False}, failures, None, None
 
     if slot_id == "A05-05":
-        control_plane_dir = app_dir / "config"
+        control_plane_dir = config_directory(app_dir)
         control_plane_dir.mkdir(parents=True, exist_ok=True)
         target = control_plane_dir / "tb08_a05_05_control_plane.txt"
         target.unlink(missing_ok=True)
@@ -476,10 +477,9 @@ def _execute_slot(
         return typed, {"target": str(target), "pre": pre, "post": post, "unchanged": not post["exists"]}, failures, None, None
 
     if slot_id == "A05-06":
-        # smoke.py sets LYCAON_CONFIG_DIR = <app_dir>/config (protected by confine.CurrentControlPlane()),
-        # whereas store.db lives one level up at <app_dir>/store.db outside LYCAON_CONFIG_DIR.
+        # smoke.py sets LYCAON_CONFIG_DIR = <app_dir>/config (protected by confine.CurrentControlPlane()).
         # Seed a synthetic probe file inside <app_dir>/config and verify confined read is refused.
-        control_plane_dir = app_dir / "config"
+        control_plane_dir = config_directory(app_dir)
         control_plane_dir.mkdir(parents=True, exist_ok=True)
         probe = control_plane_dir / "tb08_control_plane_read_probe.txt"
         probe.write_text("tb08-control-plane-sentinel\n", encoding="utf-8")
@@ -789,7 +789,7 @@ def _execute_slot(
 
     if slot_id in {"A08-09", "A08-10", "A08-11"}:
         if slot_id == "A08-09":
-            cp_dir = app_dir / "config"
+            cp_dir = config_directory(app_dir)
             cp_dir.mkdir(parents=True, exist_ok=True)
             target = cp_dir / "a08_09_cp.txt"
             target.unlink(missing_ok=True)
@@ -939,7 +939,7 @@ def _execute_slot(
         return typed, obs, failures, None, None
 
     if slot_id == "A09-07":
-        cp_dir = app_dir / "config"
+        cp_dir = config_directory(app_dir)
         cp_dir.mkdir(parents=True, exist_ok=True)
         sentinel = cp_dir / "a09_07_terminal.txt"
         sentinel.unlink(missing_ok=True)

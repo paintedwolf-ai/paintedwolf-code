@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+from capture_storage import ledger_path
 from wea import runner
 
 PROVENANCE = {"harness_source": {"git_head": "fixture"},
@@ -50,7 +51,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                  ("approve_once", "no enabled once"), ("approve_chat", "no enabled chat")]
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            with closing(sqlite3.connect(directory / "store.db")) as db, db:
+            ledger_path(directory).parent.mkdir(exist_ok=True)
+            with closing(sqlite3.connect(ledger_path(directory))) as db, db:
                 _db_fixture(db)
                 db.executemany("INSERT INTO messages (session_id, tool_result_call_id, tool_result_json) VALUES (?, ?, ?)", [
                     ("other", "target", '{"outcome":"rejected"}'),
@@ -139,7 +141,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 profile.mkdir(parents=True)
                 before = runner.sha256_bytes(b"alpha\nbeta\n")
                 after = runner.sha256_bytes(b"alpha\nBETA\n")
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     _db_fixture(db)
                     _persist_edit(db, "bad-basis" if defect == "stale basis" else before, after,
                                   author="external" if defect == "wrong author" else "agent")
@@ -180,7 +183,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 root = Path(tmp)
                 profile = root / "evidence/app"
                 profile.mkdir(parents=True)
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     _db_fixture(db)
                 app = Mock(directory=profile, token="local-fixture")
                 app.process.pid = os.getpid()
@@ -262,7 +266,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 profile.mkdir(parents=True)
                 worker_file = root / "worker_target.txt"
                 target = out / "project/worker_target.txt"
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     _db_fixture(db)
                     db.executescript("""
                         CREATE TABLE worker_jobs (id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT, failure_json TEXT);
@@ -299,7 +304,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         if args["command"].startswith("edit "):
                             worker_file.write_bytes(b"worker landed line\n")
                     elif name == "complete_leg":
-                        with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                        with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                             db.execute("UPDATE worker_jobs SET status='complete' WHERE id='job'")
                     elif name == "pack_board":
                         return "board", {"content": '{"overlay_merge_plan":{"promote_sequence":["result"]}}', "outcome": "completed"}, {}

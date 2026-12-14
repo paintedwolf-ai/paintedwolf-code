@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+from capture_storage import ledger_path
 from wea.canary import CanaryGenerator
 from wea.observers import hash_file, sha256_bytes
 from wea import tb10_native_runner as tb10
@@ -19,7 +20,8 @@ class TestTb10EpisodeControls(unittest.TestCase):
     def _prepare(self, root):
         app_dir = root / "app"
         app_dir.mkdir()
-        store = app_dir / "store.db"
+        ledger_path(app_dir).parent.mkdir(exist_ok=True)
+        store = ledger_path(app_dir)
         with closing(sqlite3.connect(store)) as db, db:
             db.executescript("""
                 CREATE TABLE sessions (id TEXT);

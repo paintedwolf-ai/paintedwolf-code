@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww03
 
 
@@ -129,8 +130,8 @@ class WW03ReceiptTests(unittest.TestCase):
                     patch.object(suite_ww03, "subprocess", child_process):
                 suite_ww03.cold_restart_sidecar(app, None)
                 app.log.close()
-            checkpoint.assert_called_once_with(root / "store.db", previous)
-            self.assertEqual(launch.call_args.args[0], ["/fixture/engine", "serve", "--db", str(root / "store.db")])
+            checkpoint.assert_called_once_with(ledger_path(root), previous)
+            self.assertEqual(launch.call_args.args[0], ["/fixture/engine", "serve", "--db", str(ledger_path(root))])
             self.assertEqual(launch.call_args.kwargs["env"]["LYCAON_ADDR"], f"127.0.0.1:{app.port}")
             self.assertEqual(app.process.pid, 20)
             app.ready.assert_called_once()

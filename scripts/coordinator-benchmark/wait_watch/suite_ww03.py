@@ -22,7 +22,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 import smoke  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
@@ -118,7 +118,7 @@ def cold_restart_sidecar(app: WaitWatchApplication, engine_bin: pathlib.Path | N
     app.close(cleanup=False)
     proc_prev = getattr(app, "process", None)
     if proc_prev is not None:
-        checkpoint_closed_store(app.directory / "store.db", proc_prev)
+        checkpoint_closed_store(ledger_path(app.directory), proc_prev)
 
     binary, _ = resolve_engine_binary(REPO_ROOT, engine_bin)
     with socket.socket() as sock:
@@ -128,7 +128,7 @@ def cold_restart_sidecar(app: WaitWatchApplication, engine_bin: pathlib.Path | N
     app.log = (app.directory / "sidecar.log").open("a", encoding="utf-8")
     env = smoke.application_environment(sidecar_overrides(app, REPO_ROOT, manual_mode='1' if app.manual else '0'))
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app.directory / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
         cwd=REPO_ROOT,
         env=env,
         stdout=app.log,
@@ -330,7 +330,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
         # Park on exact handle_a.
         driver.call_wait([{"kind": "process_done", "handles": [handle_a]}], until_complete=True, timeout_ms=int(timeout_s * 1000), reason="C02 exact handle A")
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         # Release primary; sibling stays blocked at barrier.
         b_primary.release()
@@ -369,7 +369,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
             reason="C02 retry handle",
         )
         assertions["stale_attempt_did_not_settle_retry"] = (wait_retry_parsed.get("status") == "parked")
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         b_retry.release()
         resumed_retry = driver.await_pending("c02:resumed_retry")
@@ -395,10 +395,10 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
     proc = getattr(app, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
     admission_obs.load_sse_jsonl(sse_path)
     admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({
         "primary": b_primary.source_facts(),
         "sibling": b_sibling.source_facts(),
@@ -495,9 +495,9 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         assertions["until_complete_watch_match_parked"] = (
             wait_parsed.get("status") == "parked" and bool(wait_parsed.get("until_complete"))
         )
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
-        pre_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        pre_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         pre_tables = pre_snap.get("tables", {})
         selected_lease_ids = {
             row.get("lease_id") for row in pre_tables.get("watch_wait_selections", [])
@@ -510,7 +510,7 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         assertions["armed_lease_persisted_before_restart"] = len(armed_lease_ids) == 1
         source_obs.record_event("pre_restart_snapshot", armed_lease_ids=sorted(armed_lease_ids))
 
-        # Cold restart of the sidecar in-place against the same app_dir/store.db (D4).
+        # Cold restart of the sidecar in-place against the same app_dir/config/store.db (D4).
         if sse is not None:
             sse.close()
             sse = None
@@ -520,7 +520,7 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         assertions["sidecar_restarted_cleanly"] = before_pid > 0 and after_pid > 0 and before_pid != after_pid
         source_obs.record_event("sidecar_restarted", port=app.port, before_pid=before_pid, after_pid=after_pid)
 
-        post_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        post_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         watches_after = post_snap.get("tables", {}).get("watch_registrations") or []
         leases_after = post_snap.get("tables", {}).get("wait_leases") or []
         assertions["watch_and_lease_survived_restart"] = any(
@@ -546,10 +546,10 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
     proc = getattr(app, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
     admission_obs.load_sse_jsonl(sse_path)
     admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({"barrier": barrier.source_facts(), "proc_handle": proc_handle, "watch_handle": watch_handle})
     return _build_bundle(
         slot_id="C03-until-complete-watch-match",
@@ -673,10 +673,10 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
     proc = getattr(app, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
     admission_obs.load_sse_jsonl(sse_path)
     admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts(fixture.source_facts())
     return _build_bundle(
         slot_id="C05-http-port-readiness",
@@ -897,7 +897,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
         # 2. Park wait BEFORE triggering expected refusal.
         driver.call_wait([{"kind": "process_done", "handles": [handle]}], until_complete=True, timeout_ms=int(timeout_s * 1000), reason="C06 wait before refusal")
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
         assertions["parked_wait_before_refusal"] = True
 
         # 3. Trigger real floor/outside/unix refusal while command stays live.
@@ -938,7 +938,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
         # 5. Re-park on the same still-live handle, then release barrier for distinct terminal exit 17.
         driver.call_wait([{"kind": "process_done", "handles": [handle]}], until_complete=True, timeout_ms=int(timeout_s * 1000), reason="C06 wait for terminal exit")
-        _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
 
         rel_info = barrier.release()
         source_obs.record_event("barrier_released", handle=handle, **rel_info)
@@ -946,7 +946,7 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         resumed = driver.await_pending("c06:terminal_resumed")
         terminal_report_text, terminal_exit_code, obs_h = _extract_terminal_report_for_handle(resumed, handle)
 
-        storage_now = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        storage_now = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         prod_ids, prod_refs, _ = _observe_product_identities(storage_now)
         report_pub_fact = _observe_report_publication(app_dir / "sidecar.log", session_id=session_id, handle=handle)
         if report_pub_fact is not None:
@@ -996,10 +996,10 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
 
     proc = getattr(app, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
     admission_obs.load_sse_jsonl(sse_path)
     admission_obs.load_phase_records(app_dir / "sidecar.log", session_id=session_id or None)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     prod_ids, prod_refs, _ = _observe_product_identities(storage_snap)
     source_obs.set_facts({
         **barrier.source_facts(),

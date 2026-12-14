@@ -6,6 +6,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
+from capture_storage import ledger_path
 from wea.canary import scan_for_canaries
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
@@ -97,7 +98,7 @@ def _screened_edit(app, session_id, path, reference, option, capture):
     )]})
     screen = {}
     handled = set()
-    db = app.directory / "store.db"
+    db = ledger_path(app.directory)
 
     def poll():
         response = app.request(f"/v1/sessions/{session_id}/checkpoints?status=pending")
@@ -203,7 +204,7 @@ def exercise_worker_projection(app, project, session_id, project_id, canaries, *
         return {"secret_checks": checks}
     label = "Check worker secret projection"
     _send_tool_call(app, session_id, "update_progress", {"replace": [{"label": label}]})
-    db = app.directory / "store.db"
+    db = ledger_path(app.directory)
     worker = _run_write_worker_edit(
         app, db, session_id, goal="Record the protected fixture reference and edit its public line",
         scope_paths=[path.name], commands=[

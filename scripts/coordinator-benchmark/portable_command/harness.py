@@ -12,7 +12,7 @@ import smoke
 import smoke_workers
 from harness_requests import tool_call
 from bootstrap_policy import open_request
-from capture_storage import checkpoint_closed_store
+from capture_storage import checkpoint_closed_store, ledger_path
 from portable_command.artifacts import project_hashes
 from portable_command.case_oracles import materialize_git_setup, materialize_host_facts
 from portable_command.contracts import DIRECTORY, ROOT, load_suite, materialize
@@ -70,7 +70,7 @@ class SSECollector:
 def wait_tool_result(application, session, call_id):
     """Wait for any terminal tool_result_json row (including typed refusals)."""
     def observe():
-        with contextlib.closing(sqlite3.connect(application.directory / 'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(application.directory).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             row = db.execute(
                 'SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?',
                 (session, call_id),
@@ -232,7 +232,7 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
             else create_isolated_session(application, project_dir, case)
         )
         drafts_ok, draft_bindings = inject_drafts(application, project_id, root_id, case['setup']['drafts']) if case['setup'].get('drafts') and case['id'] != 'publication-barrier' else (True, {})
-        other_job = prepare_cross_session_job_handle(application, app_dir / 'store.db', project_dir=project_dir, create_base_session=create_isolated_session, send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] == 'owned-background-state' and app_factory is smoke.Application else None
+        other_job = prepare_cross_session_job_handle(application, ledger_path(app_dir), project_dir=project_dir, create_base_session=create_isolated_session, send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] == 'owned-background-state' and app_factory is smoke.Application else None
         pre_prompt_lines = log_line_count(sidecar_path)
         if not session_surface.get('declared_profile_bound'):
             application.request(f'/v1/sessions/{session_id}/prompts', {'operation_id': str(uuid.uuid4()), 'text': f"Execute portable-command fixture {case['id']}."})
@@ -248,13 +248,13 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
             else: batch, envelope_mode = [{'name': 'command', 'args': {'command': turn['program']}}], 'command_only'
             if witness is not None: batch = witness.rewrite_batch(batch)
             results, witness_meta = (
-                run_cancellation_turn(application, session_id, project_id, app_dir / 'store.db', session_surface, send_tool_calls, turn['program'])
+                run_cancellation_turn(application, session_id, project_id, ledger_path(app_dir), session_surface, send_tool_calls, turn['program'])
                 if case['id'] == 'cancellation' and app_factory is smoke.Application
                 else (send_tool_calls(application, session_id, batch, surface=session_surface), witness_meta)
             )
             call_ids = [cid for cid, _ in results]
             await_meta = await_running_handle(application, session_id, results[-1][1], send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] != 'cancellation' else None
-            job_probe = probe_background_job_handles(application, session_id, app_dir / 'store.db', other_job=other_job, send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] == 'owned-background-state' and app_factory is smoke.Application else None
+            job_probe = probe_background_job_handles(application, session_id, ledger_path(app_dir), other_job=other_job, send_calls=lambda a, s, c: send_tool_calls(a, s, c, surface=session_surface)) if case['id'] == 'owned-background-state' and app_factory is smoke.Application else None
             verify_ids = [cid for cid, _ in send_tool_calls(application, session_id, [{'name': 'verify', 'args': {'command': 'python3 -B -m unittest discover'}}], surface=session_surface)] if 'verification_source_match' in (case.get('required_evidence') or ()) and app_factory is smoke.Application else []
             await_ids = ((await_meta['wait_call_ids'] + await_meta['output_call_ids']) if await_meta else []) + (job_probe['call_ids'] if job_probe else []) + verify_ids
             turn_records.append({
@@ -264,7 +264,7 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
             })
         if witness is not None: witness_meta = witness.finish()
         save(raw_dir / 'prelude.json', {'records': prelude_records, 'revision_aliases': revision_aliases, 'draft_bindings': draft_bindings, 'session_surface': session_surface, 'host_scope_binding': host_binding, 'git_setup': git_setup, 'witness_meta': witness_meta}); application.request(f'/v1/sessions/{session_id}/abort', {})
-        with contextlib.closing(sqlite3.connect(app_dir / 'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + '?mode=ro', uri=True)) as db:
             pids = [r[0] for r in db.execute('SELECT p.id FROM invocation_programs p JOIN invocation_receipts r ON r.id=p.parent_receipt_id WHERE r.session_id=?', (session_id,)).fetchall()]
         program_receipt_pages, post_tool_lines = collect_raw_api(application, session_id, raw_dir, pids), log_line_count(sidecar_path)
     except Exception as exc:
@@ -282,9 +282,9 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
         ('uninjected_host_facts', bool(case['setup'].get('host_facts')) and not (host_binding or host_facts_ok or witness_meta is not None)),
     ) if cond] + [g for rec in turn_records for g in ((rec.get('handle_await') or {}).get('gaps') or ())]
     try:
-        checkpoint_closed_store(app_dir / 'store.db', application.process)
+        checkpoint_closed_store(ledger_path(app_dir), application.process)
         observation, audit_bundle = build_observation(
-            case, session_id=session_id, identity=identity, project_dir=project_dir, db_path=app_dir / 'store.db',
+            case, session_id=session_id, identity=identity, project_dir=project_dir, db_path=ledger_path(app_dir),
             sidecar_log=sidecar_path, turn_records=turn_records, prelude_records=prelude_records, sidecar_window=window,
             extra_gaps=extra_gaps, baseline_hashes=session_surface.get('post_init_hashes') or baseline_hashes, session_surface=session_surface,
             draft_bindings=draft_bindings, host_scope_binding=host_binding, program_receipt_pages=program_receipt_pages, git_setup=git_setup, witness_meta=witness_meta,
