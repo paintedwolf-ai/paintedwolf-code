@@ -629,7 +629,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		releaseOnce := sync.OnceFunc(func() { close(release) })
-		t.Cleanup(releaseOnce)
+		defer releaseOnce()
 		var once sync.Once
 		triggerHold := func() {
 			once.Do(func() {
