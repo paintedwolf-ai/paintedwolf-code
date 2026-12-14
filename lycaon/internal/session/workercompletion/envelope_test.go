@@ -334,6 +334,7 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 		{name: "zero files", changedJSON: `{"files":0}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			xmlDoc := `<task agent_type="implementer" state="complete">
   <summary>explicit empty</summary>
   <proof_json>{"changed":` + tc.changedJSON + `,"changed_paths":["stale/resurrected.go"],"receipt_count":5,"workspace_dirty":false}</proof_json>
@@ -395,6 +396,7 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			xmlDoc := `<task agent_type="implementer" state="complete">
   <summary>malformed legacy</summary>
   <proof_json>` + tc.proofJSON + `</proof_json>
