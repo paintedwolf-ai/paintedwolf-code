@@ -3,6 +3,7 @@ package usernotice
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,20 +58,50 @@ func TestContextFromInterruptedResponseUsesProviderIdentity(t *testing.T) {
 	}
 }
 
-func TestContextFromPromptErrorProviderServerUsesOnlyStructuredFacts(t *testing.T) {
-	ctx := ContextFromPromptError(&failure.ProviderServerError{
-		ProviderID: "together-ai-1",
-		Model:      "zai-org/GLM-5.3-Flash",
-		Status:     500,
-		Attempts:   4,
-		Detail:     "EngineCore encountered an issue. See stack trace above.",
-	})
-	if ctx["provider_id"] != "together-ai-1" || ctx["model"] != "zai-org/GLM-5.3-Flash" ||
-		ctx["status"] != 500 || ctx["attempts"] != 4 {
-		t.Fatalf("server error ctx = %#v", ctx)
+func TestProviderHTTPNoticeContexts(t *testing.T) {
+	catalog := loadTestCatalog(t)
+	type noticeError interface {
+		error
+		NoticeCode() wire.NoticeCode
 	}
-	if _, leaked := ctx["detail"]; leaked {
-		t.Fatalf("server error context leaked provider prose: %#v", ctx)
+	for _, tc := range []struct {
+		id, model string
+		status, attempts int
+		want map[string]any
+	}{
+		{" host ", " model ", 503, 4, map[string]any{"provider_id":"host", "model":"model", "status":503, "attempts":4}},
+		{"host", " ", 0, 3, map[string]any{"provider_id":"host", "attempts":3}},
+		{" ", "model", 500, -1, map[string]any{"model":"model", "status":500}},
+		{"", "", -1, 0, map[string]any{}},
+	} {
+		for _, cause := range []noticeError{
+			&failure.ProviderRateLimitedError{ProviderID:tc.id, Model:tc.model, Status:tc.status, Attempts:tc.attempts, Detail:"private", RetryAfter:1},
+			&failure.ProviderOverloadedError{ProviderID:tc.id, Model:tc.model, Status:tc.status, Attempts:tc.attempts, Detail:"private", RetryAfter:1},
+			&failure.ProviderServerError{ProviderID:tc.id, Model:tc.model, Status:tc.status, Attempts:tc.attempts, Detail:"private", RetryAfter:1},
+		} {
+			code := string(cause.NoticeCode())
+			got := ContextFromPromptError(fmt.Errorf("transport: %w", cause))
+			if !maps.Equal(got, tc.want) {
+				t.Fatalf("%T/%s context = %#v, want %#v", cause, code, got, tc.want)
+			}
+			if _, ok := catalog.Render(code, got); !ok {
+				t.Fatalf("%s cannot render with %#v", code, got)
+			}
+			if len(tc.want) == 4 {
+				schema := catalog.cfg.UserNotices[code].ContextSchema
+				keys, ok := schema["optional"].([]any)
+				if !ok || len(keys) != len(got) || len(schema) != 1 {
+					t.Fatalf("%s schema = %#v, want all context keys optional", code, schema)
+				}
+				for _, key := range keys {
+					name, ok := key.(string)
+					if _, found := got[name]; !ok || !found {
+						t.Fatalf("%s missing or repeated field %#v", code, key)
+					}
+					delete(got, name)
+				}
+			}
+		}
 	}
 }
 
