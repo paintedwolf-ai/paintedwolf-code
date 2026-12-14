@@ -9,12 +9,12 @@ import (
 // A resolved import from the generated Den types is evidence of a wire
 // domain. Local aliases and arbitrary type assertions cannot prove coverage.
 type tsImports struct {
-	types map[string]string
+	types  map[string]string
 	values tsConstants
 }
 
 func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, generated tsConstants) tsImports {
-	imports := tsImports{types:map[string]string{},values: tsConstants{}}
+	imports := tsImports{types: map[string]string{}, values: tsConstants{}}
 	for i := 0; i < root.NamedChildCount(); i++ {
 		stmt := root.NamedChild(i)
 		if stmt.Type(lang) != "import_statement" {

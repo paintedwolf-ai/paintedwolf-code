@@ -123,9 +123,11 @@ func (imports tsImports) tsObjectStringKeyMembers(node *gotreesitter.Node, lang 
 		if key == nil {
 			return nil, false, false
 		}
-		if key.Type(lang) == "computed_property_name" && key.NamedChildCount()==1 {
+		if key.Type(lang) == "computed_property_name" && key.NamedChildCount() == 1 {
 			key = key.NamedChild(0)
-			if key.Type(lang)=="identifier" { return nil, false, false }
+			if key.Type(lang) == "identifier" {
+				return nil, false, false
+			}
 		}
 		if s, ok := imports.tsValue(key, lang, src); ok {
 			raw = append(raw, s)
