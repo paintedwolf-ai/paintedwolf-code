@@ -52,108 +52,60 @@ func TestProjectedSourceNavPolicySuppressesEmptySummaryAndRendersAllRoutes(t *te
 	}
 
 	for _, tc := range routes {
-		for _, blank := range []struct {
-			name    string
-			summary string
-		}{
-			{name: "empty", summary: ""},
-			{name: "whitespace", summary: "   \t\n"},
-		} {
-			gc := &GuardContext{
-				Anchor: AnchorToolPost,
-				Tool:   "command",
-				Source: SourceFacts{
-					SourceNavPolicy:  tc.policy,
-					SourceNavSummary: blank.summary,
-				},
-			}
-			got := activation(gc)
-			if got["paintedwolf.source_nav_policy"] != "" {
-				t.Fatalf("%s (%s summary) projected policy %q, want empty", tc.policy, blank.name, got["paintedwolf.source_nav_policy"])
-			}
-			res := pipeline.Evaluate(t.Context(), gc)
-			if res.Blocked || len(res.Advisories) != 0 {
-				t.Fatalf("%s (%s summary) fired unexpectedly: blocked=%v advisories=%+v", tc.policy, blank.name, res.Blocked, res.Advisories)
-			}
-		}
+		assertSourceNavSuppressed(t, pipeline, tc.policy, "empty_summary", newSourceNavContext(tc.policy, "", nil, nil))
+		assertSourceNavSuppressed(t, pipeline, tc.policy, "whitespace_summary", newSourceNavContext(tc.policy, "   \t\n", nil, nil))
+		assertSourceNavSuppressed(t, pipeline, tc.policy, "observation_blank_summary_override",
+			newSourceNavContext(tc.policy, tc.summary, map[string]any{"source_nav_summary": "   "}, nil))
+		assertSourceNavSuppressed(t, pipeline, tc.policy, "published_blank_summary_override",
+			newSourceNavContext(tc.policy, tc.summary, nil, map[string]any{"paintedwolf.source_nav_summary": ""}))
+		assertSourceNavSuppressed(t, pipeline, tc.policy, "observation_policy_override_without_summary",
+			newSourceNavContext("", "", map[string]any{"source_nav_policy": tc.policy}, nil))
+		assertSourceNavSuppressed(t, pipeline, tc.policy, "published_policy_override_without_summary",
+			newSourceNavContext("", "", nil, map[string]any{"paintedwolf.source_nav_policy": tc.policy}))
 
-		gc := &GuardContext{
-			Anchor: AnchorToolPost,
-			Tool:   "command",
-			Source: SourceFacts{
-				SourceNavPolicy:  tc.policy,
-				SourceNavSummary: tc.summary,
-			},
-		}
+		gc := newSourceNavContext(tc.policy, tc.summary, nil, nil)
 		got := activation(gc)
 		if got["paintedwolf.source_nav_policy"] != tc.policy {
 			t.Fatalf("%s projected policy %q, want %q", tc.policy, got["paintedwolf.source_nav_policy"], tc.policy)
 		}
-		res := pipeline.Evaluate(t.Context(), gc)
-		if res.Blocked || len(res.Advisories) != 1 || res.Advisories[0].Code != tc.policy || res.Advisories[0].Effect != oarcore.EffectWarn {
-			t.Fatalf("%s normal route unexpected evaluation: blocked=%v advisories=%+v", tc.policy, res.Blocked, res.Advisories)
+		res, evalErr := pipeline.Evaluate(t.Context(), AnchorToolPost, gc)
+		if evalErr != nil {
+			t.Fatalf("%s Evaluate: %v", tc.policy, evalErr)
 		}
-		rendered := renderer.RenderAdvisory(res.Advisories[0], gc)
-		if !strings.Contains(rendered, tc.summary) {
-			t.Fatalf("%s rendered advisory missing summary %q: %q", tc.policy, tc.summary, rendered)
+		if res == nil || res.Decision == nil || res.Decision.Code != tc.policy || res.Decision.Effect != oarcore.EffectWarn {
+			t.Fatalf("%s normal route unexpected result: %+v", tc.policy, res)
 		}
+		rendered, renderErr := renderer.Render(t.Context(), AnchorToolPost, res.Decision)
+		if renderErr != nil {
+			t.Fatalf("%s Render: %v", tc.policy, renderErr)
+		}
+		if len(rendered) != 1 || !strings.Contains(rendered[0].Text, tc.summary) {
+			t.Fatalf("%s rendered decision missing summary %q: %+v", tc.policy, tc.summary, rendered)
+		}
+	}
+}
 
-		// Overlay edge cases: ObservationData and Published must not bypass the
-		// coupled nonblank-summary invariant.
-		overlayCases := []struct {
-			name string
-			gc   *GuardContext
-		}{
-			{
-				name: "observation_blank_summary_override",
-				gc: &GuardContext{
-					Anchor: AnchorToolPost,
-					Tool:   "command",
-					Source: SourceFacts{
-						SourceNavPolicy:  tc.policy,
-						SourceNavSummary: tc.summary,
-					},
-					ObservationData: map[string]any{"source_nav_summary": "   "},
-				},
-			},
-			{
-				name: "published_blank_summary_override",
-				gc: &GuardContext{
-					Anchor: AnchorToolPost,
-					Tool:   "command",
-					Source: SourceFacts{
-						SourceNavPolicy:  tc.policy,
-						SourceNavSummary: tc.summary,
-					},
-					Published: map[string]any{"paintedwolf.source_nav_summary": ""},
-				},
-			},
-			{
-				name: "observation_policy_override_without_summary",
-				gc: &GuardContext{
-					Anchor:          AnchorToolPost,
-					Tool:            "command",
-					ObservationData: map[string]any{"source_nav_policy": tc.policy},
-				},
-			},
-			{
-				name: "published_policy_override_without_summary",
-				gc: &GuardContext{
-					Anchor:    AnchorToolPost,
-					Tool:      "command",
-					Published: map[string]any{"paintedwolf.source_nav_policy": tc.policy},
-				},
-			},
-		}
-		for _, oc := range overlayCases {
-			ovGot := activation(oc.gc)
-			if ovGot["paintedwolf.source_nav_policy"] != "" {
-				t.Fatalf("%s (%s) projected policy %q, want empty", tc.policy, oc.name, ovGot["paintedwolf.source_nav_policy"])
-			}
-			ovRes := pipeline.Evaluate(t.Context(), oc.gc)
-			if ovRes.Blocked || len(ovRes.Advisories) != 0 {
-				t.Fatalf("%s (%s) fired unexpectedly: blocked=%v advisories=%+v", tc.policy, oc.name, ovRes.Blocked, ovRes.Advisories)
-			}
-		}
+func newSourceNavContext(policy, summary string, obsData, published map[string]any) *GuardContext {
+	gc := NewGuardContext()
+	gc.Invocation.Tool = "command"
+	gc.Source.SourceNavPolicy = policy
+	gc.Source.SourceNavSummary = summary
+	gc.ObservationData = obsData
+	gc.Published = published
+	return gc
+}
+
+func assertSourceNavSuppressed(t *testing.T, pipeline *GuardPipeline, policy, label string, gc *GuardContext) {
+	t.Helper()
+	got := activation(gc)
+	if got["paintedwolf.source_nav_policy"] != "" {
+		t.Fatalf("%s (%s) projected policy %q, want empty", policy, label, got["paintedwolf.source_nav_policy"])
+	}
+	res, err := pipeline.Evaluate(t.Context(), AnchorToolPost, gc)
+	if err != nil {
+		t.Fatalf("%s (%s) Evaluate: %v", policy, label, err)
+	}
+	if res != nil && res.Decision != nil {
+		t.Fatalf("%s (%s) fired unexpectedly: decision=%+v", policy, label, res.Decision)
 	}
 }
