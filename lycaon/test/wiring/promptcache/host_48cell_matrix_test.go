@@ -582,6 +582,8 @@ func logHost48TokenBounds(t *testing.T, cellID string, attempts []ObservedWireAt
 			if a.InputTokens > maxWorker {
 				maxWorker = a.InputTokens
 			}
+		default:
+			// Helper/utility producers do not contribute to coordinator/worker bounds.
 		}
 	}
 	t.Logf("%s token bounds: first_coord=%d max_coord=%d first_worker=%d max_worker=%d", cellID, firstCoord, maxCoord, firstWorker, maxWorker)
