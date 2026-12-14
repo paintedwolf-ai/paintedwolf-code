@@ -1,0 +1,7 @@
+name: CommandActivityPhase
+go_const_prefix: CommandActivityPhase
+description: Typed phase of one command activity. Folding and headline ranking compare this, never the display group.
+values:
+  - id: inspect
+  - id: execute
+  - id: mutate

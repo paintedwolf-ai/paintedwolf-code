@@ -41,6 +41,17 @@ const (
 	CodeScanStatusSuperseded CodeScanStatus = "superseded"
 )
 
+// Active reports a scan that is queued or running. An undeclared status is
+// not active.
+func (s CodeScanStatus) Active() bool {
+	switch s {
+	case CodeScanStatusPending, CodeScanStatusRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // ScanCoverageStatus describes observed source coverage independently of process completion.
 // Bounded coverage includes all admitted files but leaves budget-excluded directories unobserved.
 type ScanCoverageStatus string
@@ -94,7 +105,8 @@ const (
 	ScanTriggerAuthorityRefresh ScanTrigger = "authority_refresh"
 )
 
-// FindingLevelRank returns lower values for more severe normalized levels.
+// FindingLevelRank returns lower values for more severe normalized levels. An
+// undeclared level ranks with unknown.
 func FindingLevelRank(level FindingLevel) int {
 	switch level {
 	case FindingLevelCritical:
@@ -105,10 +117,10 @@ func FindingLevelRank(level FindingLevel) int {
 		return 2
 	case FindingLevelLow:
 		return 3
-	case FindingLevelUnknown:
-		return 5
-	default:
+	case FindingLevelInfo:
 		return 4
+	default:
+		return 5
 	}
 }
 

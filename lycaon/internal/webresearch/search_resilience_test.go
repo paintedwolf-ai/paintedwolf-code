@@ -127,9 +127,9 @@ func (p *slowHTTPStubProvider) Search(ctx context.Context, _ Settings, _ string,
 	}
 	_, _, err = doProviderHTTP(ctx, req, 30, false, p.exchange)
 	if err != nil {
-		reason := "parse_error"
+		reason := ReasonParseError
 		if ctx.Err() != nil {
-			reason = "cut"
+			reason = ReasonCut
 		}
 		return providerOutcome{providerID: p.ID(), reason: reason, detail: err.Error()}
 	}
