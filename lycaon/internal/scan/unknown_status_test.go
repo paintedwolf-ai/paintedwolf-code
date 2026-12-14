@@ -25,15 +25,14 @@ func TestUnknownScanCoverageAndStatusFailClosed(t *testing.T) {
 		t.Fatalf("projectFixed(future_unknown) = %v, want unknown coverage status error", err)
 	}
 
-	ob := &WorkflowObligation{
-		Reads: stubWorkflowScanLedger{
-			scans: []api.CodeScan{{
-				ID:        "scan-unknown",
-				ScannerID: "lycaon-sast",
-				Status:    api.CodeScanStatus("future_status"),
-			}},
-		},
+	ledger := stubWorkflowScanLedger{
+		scans: []api.CodeScan{{
+			ID:        "scan-unknown",
+			ScannerID: "lycaon-sast",
+			Status:    api.CodeScanStatus("future_status"),
+		}},
 	}
+	ob := &WorkflowObligation{Reads: ledger, Passes: ledger}
 	res, err := ob.fullStatus(t.Context(), "run-1", obligationGateComplete)
 	if err != nil {
 		t.Fatalf("fullStatus error = %v", err)
