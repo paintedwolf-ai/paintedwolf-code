@@ -180,6 +180,7 @@ type pc11ScriptedStepSpec struct {
 	minStableStandingTokens      int
 	newHistoryCapTokens          int
 	newHistoryBindingTokens      int
+	newHistoryFitBindingTokens   int
 	minStableHistoryPerTurn      int
 	volatileTailTokens           int  // Decision 001 uncached volatile tail content (separate from framing)
 	framingAllowanceTokens       int  // wire framing/envelope allowance (no double-counting with volatile tail)
@@ -483,10 +484,13 @@ type pc11ScriptedOccurrenceSizes struct {
 	updateProgress         int
 	catModFirstMin         int // step 2: mod001.go WITH hidden sentinel
 	catModFirstCap         int
-	catModFirstBinding     int // canonical EstimateMessagesTokens for mod001.go
+	catModFirstBinding     int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
+	catModFirstFitBinding  int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
 	catModTurnMin          int // step >= 3: mod002.go+ WITHOUT hidden sentinel
 	catModTurnCap          int
-	catModTurnBinding      int // canonical EstimateMessagesTokens for mod002.go+
+	catModTurnBinding      int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
+	catModTurnFitBinding   int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
+	openaiToolCallDelta    int // wire_openai.go:183-190 JSON tool_call wrapper delta vs Anthropic tool_use
 	writeImplTurn          int
 	restartBoot2Turn       int
 	restartCkptTok         int
@@ -575,8 +579,6 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 			TotalLines:        lineCount,
 			Complete:          true,
 			Truncated:         false,
-			HeadEndByte:       int64(len(stdout)),
-			HeadEndLine:       lineCount,
 			InlineBudgetBytes: 12 << 10,
 		}},
 		ExecutedChildren: 1,
@@ -1299,7 +1301,7 @@ func pc11MeasureModReadTurns(
 	workload, windowMode string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (firstMin, firstCap, firstBinding, turnMin, turnCap, turnBinding int, mod001RawJSON string, err error) {
+) (firstMin, firstCap, firstBinding, firstFitBinding, turnMin, turnCap, turnBinding, turnFitBinding, openaiToolCallDelta int, mod001RawJSON string, err error) {
 	filler := ""
 	if workload == "implementation_long" {
 		if windowMode == "1m_explicit" {
@@ -1326,34 +1328,68 @@ func pc11MeasureModReadTurns(
 
 	mod001Blocks, mod001RawJSON, err := pc11ProjectCommandResultBlocks("call_h48_001", mod001File)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, "", err
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
 	mod002Blocks, mod002RawJSON, err := pc11ProjectCommandResultBlocks("call_h48_002", mod002File)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, "", err
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
 	firstMin, err = pc11CountPair(counter, mod001File, mod001Use)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, "", err
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
 	turnMin, err = pc11CountPair(counter, mod002File, mod002Use)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, "", err
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
 	mod001TurnCap, err := pc11CountAnthropicTurn(counter, mod001Use, mod001Blocks...)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, "", err
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
 	mod002TurnCap, err := pc11CountAnthropicTurn(counter, mod002Use, mod002Blocks...)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, "", err
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
-	// Canonical binding counts matching compaction.EstimateMessagesTokens
-	// (compaction/tokens.go:131-161) on unprojected stored api.Message rows.
+	// Canonical binding counts matching compaction.EstimateMessagesTokens:
+	// - Unprojected stored api.Message rows (compaction.go:76 background compaction).
+	// - Publisher-projected api.Message rows (assembly/engine.go:352 -> request_fit.go:103).
 	firstBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod001Args) + tokenest.EstimateDefault(mod001RawJSON)
 	turnBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod002Args) + tokenest.EstimateDefault(mod002RawJSON)
-	return firstMin, min(chunkThreshold, mod001TurnCap), min(chunkThreshold, firstBinding),
-		turnMin, min(chunkThreshold, mod002TurnCap), min(chunkThreshold, turnBinding), mod001RawJSON, nil
+	firstFitBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod001Args) + tokenest.EstimateDefault(mod001Blocks[0])
+	turnFitBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod002Args) + tokenest.EstimateDefault(mod002Blocks[0])
+	// OpenAI tool_call JSON framing delta vs Anthropic "name:args" (wire_openai.go:183-190).
+	oaiCallJSON, mErr := json.Marshal(struct {
+		Role     string `json:"role"`
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}{
+		Role: "assistant",
+		ID:   "call_h48_002",
+		Type: "function",
+		Function: struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		}{Name: "command", Arguments: mod002Args},
+	})
+	if mErr != nil {
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", mErr
+	}
+	oaiCallTok, err := counter.Count(string(oaiCallJSON))
+	if err != nil {
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+	}
+	anthCallTok, err := counter.Count(mod002Use)
+	if err != nil {
+		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+	}
+	openaiToolCallDelta = max(0, oaiCallTok-anthCallTok)
+	return firstMin, min(chunkThreshold, mod001TurnCap), min(chunkThreshold, firstBinding), min(chunkThreshold, firstFitBinding),
+		turnMin, min(chunkThreshold, mod002TurnCap), min(chunkThreshold, turnBinding), min(chunkThreshold, turnFitBinding),
+		openaiToolCallDelta, mod001RawJSON, nil
 }
 
 func pc11RenderWorkerAssignmentPrompt() (string, error) {
@@ -1505,7 +1541,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modFirstMin, modFirstCap, modFirstBinding, modTurnMin, modTurnCap, modTurnBinding, mod001RawJSON, err := pc11MeasureModReadTurns(workload, windowMode, chunkThreshold, counter)
+	modFirstMin, modFirstCap, modFirstBinding, modFirstFitBinding, modTurnMin, modTurnCap, modTurnBinding, modTurnFitBinding, oaiToolCallDelta, mod001RawJSON, err := pc11MeasureModReadTurns(workload, windowMode, chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -1535,9 +1571,12 @@ func measurePC11ScriptedOccurrences(
 		catModFirstMin:         modFirstMin,
 		catModFirstCap:         modFirstCap,
 		catModFirstBinding:     modFirstBinding,
+		catModFirstFitBinding:  modFirstFitBinding,
 		catModTurnMin:          modTurnMin,
 		catModTurnCap:          modTurnCap,
 		catModTurnBinding:      modTurnBinding,
+		catModTurnFitBinding:   modTurnFitBinding,
+		openaiToolCallDelta:    oaiToolCallDelta,
 		writeImplTurn:          min(chunkThreshold, writeImplTok),
 		restartBoot2Turn:       min(chunkThreshold, restartBoot2Tok),
 		restartCkptTok:         min(chunkThreshold, restartCkptTok),
@@ -1953,6 +1992,68 @@ func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord 
 	}
 }
 
+// pc11ScriptedCoordinatorTurnFitBindingTokens returns the publisher-projected
+// compaction.EstimateMessagesTokens size for coordinator step `step` (matching
+// assembly/engine.go:352 -> request_fit.go:103, excluding pre-history AGENTS.md).
+func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) int {
+	if step == 1 {
+		return occ.firstUserPromptBinding
+	}
+	switch workload {
+	case "implementation_long":
+		switch step {
+		case 2:
+			return occ.catModFirstFitBinding
+		case totalCoord - 3, totalCoord - 2, totalCoord - 1, totalCoord:
+			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
+			return capTok
+		default:
+			return occ.catModTurnFitBinding
+		}
+	case "restart_mid_session":
+		switch step {
+		case 2:
+			return occ.catModFirstFitBinding
+		case 151, totalCoord - 1, totalCoord:
+			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
+			return capTok
+		default:
+			return occ.catModTurnFitBinding
+		}
+	case "review_short":
+		switch step {
+		case 2:
+			return occ.catModFirstFitBinding
+		case totalCoord - 1, totalCoord:
+			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
+			return capTok
+		default:
+			return occ.catModTurnFitBinding
+		}
+	default:
+		capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
+		return capTok
+	}
+}
+
+// pc11ScriptedCoordinatorTurnOAIToolExtra returns the OpenAI wire tool_call
+// JSON framing delta (wire_openai.go:183-190) for the tool calls arriving at
+// coordinator step `step`: 0 for opener (step 1) and restart Boot 2 (step 151,
+// checkpoint assistant + user prompt have no tool calls), 3x for worker_fanout
+// step 3 (three parallel task calls), and 1x for single tool-exchange turns.
+func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step int, occ pc11ScriptedOccurrenceSizes) int {
+	if step <= 1 {
+		return 0
+	}
+	if workload == "restart_mid_session" && step == 151 {
+		return 0
+	}
+	if workload == "worker_fanout" && step == 3 {
+		return 3 * occ.openaiToolCallDelta
+	}
+	return occ.openaiToolCallDelta
+}
+
 type pc11DeclaredCompactionPolicy struct {
 	budgetTriggerPct         int
 	targetTokensPct          int
@@ -2054,7 +2155,9 @@ func pc11DeclaredCompactionTrigger(
 type pc11HistTurn struct {
 	capTokens         int
 	minTokens         int
-	bindingTokens     int // canonical compaction.EstimateMessagesTokens (defaults to capTokens when 0)
+	bindingTokens     int // unprojected canonical EstimateMessagesTokens (compaction.go:76)
+	fitBindingTokens  int // publisher-projected EstimateMessagesTokens (request_fit.go:103)
+	oaiToolExtra      int // OpenAI tool_call JSON framing delta for this turn (0 if no tool calls)
 	rows              int
 	isSummary         bool
 	isProtectedIntent bool
@@ -2067,24 +2170,83 @@ func (t pc11HistTurn) driverTokens() int {
 	return t.capTokens
 }
 
-// pc11BackgroundBudgetTokens models history.Service.BudgetTokens (compaction.go:76,
-// compaction_token_observation.go:43-49): scales canonical history-only workingEst
-// by the calibrated provider ratio (ReportedPromptTokens / TranscriptEstimate,
-// floored at 1), falling back to the clamped cold-start reserve before observation.
+func (t pc11HistTurn) fitDriverTokens() int {
+	if t.fitBindingTokens > 0 {
+		return t.fitBindingTokens
+	}
+	return t.driverTokens()
+}
+
+// pc11VisibleTurns projects canonical transcript turns through the in-memory
+// foreground held-fit cutoff (request_fit.go:245 applyFitCut), always retaining
+// compaction summaries and protected user-intent rows.
+func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart int) (vis []pc11HistTurn, visFitDriver, visCap, visMin, visRows, visOAIToolExtra int) {
+	if heldFitStart < 0 {
+		heldFitStart = 0
+	}
+	if heldFitStart > len(canonical) {
+		heldFitStart = len(canonical)
+	}
+	vis = make([]pc11HistTurn, 0, len(canonical))
+	for i, t := range canonical {
+		if i < heldFitStart && !t.isSummary && !t.isProtectedIntent {
+			continue
+		}
+		vis = append(vis, t)
+		visFitDriver += t.fitDriverTokens()
+		visCap += t.capTokens
+		visMin += t.minTokens
+		visRows += t.rows
+		visOAIToolExtra += t.oaiToolExtra
+	}
+	return vis, visFitDriver, visCap, visMin, visRows, visOAIToolExtra
+}
+
+func pc11AdvanceHeldFitStart(canonical []pc11HistTurn, heldFitStart, droppedCount int) int {
+	pos := heldFitStart
+	dropped := 0
+	for pos < len(canonical) && dropped < droppedCount {
+		if !canonical[pos].isSummary && !canonical[pos].isProtectedIntent {
+			dropped++
+		}
+		pos++
+	}
+	return pos
+}
+
+// pc11BackgroundBudgetTokens independently models the declared background
+// compaction budget scaling (compaction.go:76, compaction_token_observation.go:43-49)
+// using pure fixture integer arithmetic (never calling production ProjectBilled):
+//   - Before observation (cold start or immediately after reboot): adds the
+//     clamped cold-start reserve min(15000, effectiveLiveBudget*25/100) to
+//     history-only canonical workingEst.
+//   - After observation: scales workingEst by the floored integer ratio
+//     workingEst * prevReportedPrompt / prevTranscriptEst when
+//     prevReportedPrompt > prevTranscriptEst (flooring at workingEst otherwise).
+//
+// Here prevReportedPrompt is the scripted prior call's billed wire input
+// (standing + tools + volatile + wire-projected history), while
+// prevTranscriptEst is the canonical message estimate excluding tools
+// (turn_request.go:184). By contrast, foreground request fit (request_fit.go:101-108)
+// adds tools into TranscriptEstimate before scaling and then applies a +10%
+// composition-change margin onto the full frame+history input.
 func pc11BackgroundBudgetTokens(calibratedActive bool, workingEst, prevReportedPrompt, prevTranscriptEst, effectiveLiveBudget int) int {
+	if workingEst < 0 {
+		workingEst = 0
+	}
 	cold := 15000
 	if effectiveLiveBudget > 0 {
 		if capCold := effectiveLiveBudget * 25 / 100; cold > capCold {
 			cold = capCold
 		}
 	}
-	if !calibratedActive {
+	if !calibratedActive || prevReportedPrompt <= 0 || prevTranscriptEst <= 0 {
 		return workingEst + cold
 	}
-	return compaction.PromptTokenCalibration{
-		ReportedPromptTokens: prevReportedPrompt,
-		TranscriptEstimate:   prevTranscriptEst,
-	}.ProjectBilled(workingEst, cold)
+	if prevReportedPrompt <= prevTranscriptEst {
+		return workingEst
+	}
+	return int(int64(workingEst) * int64(prevReportedPrompt) / int64(prevTranscriptEst))
 }
 
 // pc11MeetsCompactionSavingsFloor checks both the absolute minimum savings
@@ -2314,7 +2476,7 @@ func pc11DropForegroundFitTurns(
 		overTokens := newDriver > fgTargetRoom
 		overRows := newRows > targetRows && newRows-turn.rows >= minTailRows
 		if !turn.isProtectedIntent && !turn.isSummary && i != lastUnprotected && (overTokens || overRows) {
-			newDriver -= turn.driverTokens()
+			newDriver -= turn.fitDriverTokens()
 			newCap -= turn.capTokens
 			newMin -= turn.minTokens
 			newRows -= turn.rows
@@ -2461,18 +2623,18 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	// stay ContextPinned across turns (including both Boot 1 opener and Boot 2 prompt).
 	instructionPinBudget := min(8192, max(256, hardCeiling/5))
 	trimNoticeTokens := tokenest.EstimateDefault(guidance.ContextTrimNotice)
+	heldFitStart := 0
 	prevReportedPrompt := 0
 	prevTranscriptEst := 0
 
 	for step := 1; step <= wSpec.coordCalls; step++ {
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepNewBinding := pc11ScriptedCoordinatorTurnBindingTokens(workload, step, wSpec.coordCalls, src.occ)
+		stepNewFitBinding := pc11ScriptedCoordinatorTurnFitBindingTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepRows := pc11ScriptedStepInputRows(workload, step)
 		if workload == "restart_mid_session" && step == 151 {
-			// Boot 2 starts a new human submission, closing Boot 1's active working set.
-			// Per promptassembly.MarkContextPins (assembly.go:87-117), prior user
-			// instruction messages stay ContextPinned iff their combined cost with
-			// Boot 2's prompt fits within instructionPinBudget; otherwise retire them.
+			// Boot 2 starts a new human submission, closing Boot 1's active working set
+			// and resetting in-memory cutoffTracker and calibration state.
 			remainingPin := instructionPinBudget - src.occ.restartBoot2PromptTok
 			for i := len(histTurns) - 1; i >= 0; i-- {
 				if !histTurns[i].isProtectedIntent {
@@ -2485,6 +2647,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				}
 			}
 			wsStart = len(histTurns)
+			heldFitStart = 0
 			prevReportedPrompt = 0
 			prevTranscriptEst = 0
 		} else if len(histTurns) > 1 {
@@ -2517,14 +2680,9 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			fitFrameInput = stepStandingDriver + stepVolatile
 		}
 		calibratedActive := step > 1 && !(workload == "restart_mid_session" && step == 151)
-		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(calibratedActive, fitFrameInput, curHistDriver, stepNewBinding, hardCeiling, physicalResidual)
-		if fgFit {
-			// DeterministicFitWithReserve reserves the transient trim notice cost
-			// before sizing the body drop (deterministic_fit.go:30).
-			fgTargetRoom = max(0, fgTargetRoom-trimNoticeTokens)
-		}
-		// Background compaction evaluates history-only canonical workingEst scaled
-		// through PromptTokenCalibration.ProjectBilled (compaction.go:76).
+		// Background compaction evaluates durable canonical history (histTurns,
+		// unprojected EstimateMessagesTokens) independently of in-memory foreground
+		// heldFit trims (compaction.go:76).
 		budgetEst := pc11BackgroundBudgetTokens(calibratedActive, curHistDriver, prevReportedPrompt, prevTranscriptEst, manifest.Window.EffectiveLiveBudgetTokens)
 		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
@@ -2545,33 +2703,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				Trigger:         "cutoff_rebuilt",
 				RetainedRows:    curRows,
 			})
-			retCap = curHistCap
-			retMin = curHistMin
-		} else if fgFit {
-			targetRows := maxLiveRows - stepRows
-			beforeRows := curRows
-			var droppedCount int
-			histTurns, curHistDriver, curHistCap, curHistMin, curRows, droppedCount = pc11DropForegroundFitTurns(
-				histTurns, curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, targetRows, compPolicy.pruneProtectTailMessages,
-			)
-			// Require actual drop progress (never dropping protected intent) before authorizing a cut.
-			if droppedCount > 0 {
-				authorizedCut = true
-				cutCount++
-				if firstCutStep == 0 {
-					firstCutStep = step
-				}
-				cutSteps = append(cutSteps, PC11AuthorizedCutStep{
-					CoordOccurrence: step,
-					PhysicalStep:    step + 1,
-					Trigger:         "foreground_fit",
-					DroppedRows:     beforeRows - curRows,
-					RetainedRows:    curRows,
-				})
-				wsStart = max(0, wsStart-droppedCount)
-				retCap = curHistCap
-				retMin = curHistMin
-			}
 		} else if backgroundEligible {
 			bgTargetRoom := min(
 				max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead),
@@ -2588,11 +2719,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				// isProtectedIntent turn in retained, placing the 2-row compaction
 				// replacement ahead of page.retained (session_reduction.go:22-23,63).
 				summaryTurn := pc11HistTurn{
-					capTokens:     compPolicy.summaryMessageTokens,
-					minTokens:     0,
-					bindingTokens: compPolicy.summaryMessageTokens,
-					rows:          pc11CompactionReplacementRows,
-					isSummary:     true,
+					capTokens:        compPolicy.summaryMessageTokens,
+					minTokens:        0,
+					bindingTokens:    compPolicy.summaryMessageTokens,
+					fitBindingTokens: compPolicy.summaryMessageTokens,
+					rows:             pc11CompactionReplacementRows,
+					isSummary:        true,
 				}
 				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
 				updated = append(updated, summaryTurn)
@@ -2611,9 +2743,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					updated = append(updated, turn)
 				}
 				// CompactionView covers through coveredThroughOrd post-FilterPromptHistory,
-				// so initial workflow boundary chrome rows are never reloaded again.
+				// so initial workflow boundary chrome rows are never reloaded again, and
+				// the new view generation invalidates any prior in-memory heldFit cutoff.
 				workflowBoundaryChromeRows = 0
 				histTurns = updated
+				heldFitStart = 0
 				wsStart = max(1, wsStart-dropCount+1)
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
@@ -2630,25 +2764,68 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					ReplacementRows: pc11CompactionReplacementRows,
 					RetainedRows:    curRows,
 				})
-				retCap = curHistCap
-				retMin = curHistMin
 			}
 		}
+		// Foreground request fit operates on the visible held-fit slice of canonical
+		// history (request_fit.go:153-162,245), advancing heldFitStart without mutating
+		// durable canonical histTurns.
+		visTurns, visFitDriver, visCap, visMin, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart)
+		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(calibratedActive, fitFrameInput, visFitDriver, stepNewFitBinding, hardCeiling, physicalResidual)
+		if fgFit {
+			// DeterministicFitWithReserve reserves the transient trim notice cost
+			// before sizing the body drop (deterministic_fit.go:30).
+			fgTargetRoom = max(0, fgTargetRoom-trimNoticeTokens)
+			targetRows := maxLiveRows - stepRows
+			beforeRows := visRows
+			var droppedCount int
+			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount = pc11DropForegroundFitTurns(
+				visTurns, visFitDriver, visCap, visMin, visRows, fgTargetRoom, targetRows, compPolicy.pruneProtectTailMessages,
+			)
+			// Require actual drop progress (never dropping protected intent or summary head).
+			if droppedCount > 0 {
+				heldFitStart = pc11AdvanceHeldFitStart(histTurns, heldFitStart, droppedCount)
+				visOAIToolExtra = 0
+				for _, vt := range visTurns {
+					visOAIToolExtra += vt.oaiToolExtra
+				}
+				if !authorizedCut {
+					authorizedCut = true
+					cutCount++
+					if firstCutStep == 0 {
+						firstCutStep = step
+					}
+					cutSteps = append(cutSteps, PC11AuthorizedCutStep{
+						CoordOccurrence: step,
+						PhysicalStep:    step + 1,
+						Trigger:         "foreground_fit",
+						DroppedRows:     beforeRows - visRows,
+						RetainedRows:    visRows,
+					})
+				}
+			}
+		}
+		if authorizedCut {
+			retCap = visCap
+			retMin = visMin
+		}
+		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, src.occ)
 		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
 		// On restart_mid_session step 151, store Boot 1's checkpoint assistant reply (unprotected,
-		// 1 row) separately from Boot 2's new human user prompt (isProtectedIntent=true, 1 row).
+		// 1 row, 0 tool calls) separately from Boot 2's new human user prompt (isProtectedIntent=true, 1 row).
 		if workload == "restart_mid_session" && step == 151 {
 			ckptCap := src.occ.restartCkptTok
 			boot2Cap := src.occ.restartBoot2PromptTok
 			histTurns = append(histTurns,
-				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, bindingTokens: ckptCap, rows: 1, isProtectedIntent: false},
-				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, bindingTokens: boot2Cap, rows: 1, isProtectedIntent: true},
+				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, bindingTokens: ckptCap, fitBindingTokens: ckptCap, oaiToolExtra: 0, rows: 1, isProtectedIntent: false},
+				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, bindingTokens: boot2Cap, fitBindingTokens: boot2Cap, oaiToolExtra: 0, rows: 1, isProtectedIntent: true},
 			)
 		} else {
 			histTurns = append(histTurns, pc11HistTurn{
 				capTokens:         stepNewCap,
 				minTokens:         stepNewMin,
 				bindingTokens:     stepNewBinding,
+				fitBindingTokens:  stepNewFitBinding,
+				oaiToolExtra:      stepOAIToolExtra,
 				rows:              stepRows,
 				isProtectedIntent: step == 1,
 			})
@@ -2657,10 +2834,15 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
 		curRows += stepRows
-		// Update in-memory token calibration for the next call (turn_request.go:184, stream.go:424):
-		// TranscriptEstimate excludes req.Tools; ReportedPromptTokens is the billed wire input.
-		prevTranscriptEst = src.coordStandingPromptOnly + src.preHistoryAgentsMDTokens + stepVolatile + curHistDriver
-		prevReportedPrompt = stepStandingDriver + stepVolatile + curHistCap
+		// Update in-memory token calibration from the actually sent (visible) request
+		// for the next call (turn_request.go:184, stream.go:424):
+		// TranscriptEstimate excludes req.Tools; ReportedPromptTokens includes wire framing.
+		oaiToolExtra := 0
+		if routeKind == "automatic_prefix" {
+			oaiToolExtra = visOAIToolExtra + stepOAIToolExtra
+		}
+		prevTranscriptEst = src.coordStandingPromptOnly + src.preHistoryAgentsMDTokens + stepVolatile + visFitDriver + stepNewFitBinding
+		prevReportedPrompt = stepStandingDriver + stepVolatile + visCap + stepNewCap + oaiToolExtra
 
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                     modelcall.ProducerCoordinator,
@@ -2671,6 +2853,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			minStableStandingTokens:      stepStandingMin,
 			newHistoryCapTokens:          stepNewCap,
 			newHistoryBindingTokens:      stepNewBinding,
+			newHistoryFitBindingTokens:   stepNewFitBinding,
 			minStableHistoryPerTurn:      stepNewMin,
 			volatileTailTokens:           stepVolatile,
 			framingAllowanceTokens:       framingAllowance,
@@ -3966,6 +4149,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				expectedFirstCut := 0
 				var simTurns []pc11HistTurn
 				accHist := 0
+				accFitHist := 0
 				accHistCap := 0
 				accRows := 0
 				wsStart := 0
@@ -3984,7 +4168,11 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if stepBind <= 0 {
 						stepBind = ps.newHistoryCapTokens
 					}
-					fgFit, _ := pc11ForegroundFitTrigger(calActive, fitFrameBase, accHist, stepBind, hardCeiling, plan.inputs.PhysicalResidualTokens)
+					stepFitBind := ps.newHistoryFitBindingTokens
+					if stepFitBind <= 0 {
+						stepFitBind = stepBind
+					}
+					fgFit, _ := pc11ForegroundFitTrigger(calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens)
 					budgetEst := pc11BackgroundBudgetTokens(calActive, accHist, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
@@ -4003,14 +4191,15 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						break
 					}
 					if ps.occurrenceIndex == 1 {
-						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, rows: stepRows, isProtectedIntent: true})
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, rows: stepRows, isProtectedIntent: true})
 					} else {
-						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, rows: stepRows})
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, rows: stepRows})
 					}
 					accHist += stepBind
+					accFitHist += stepFitBind
 					accHistCap += ps.newHistoryCapTokens
 					accRows += stepRows
-					prevTrans = src32k.coordStandingPromptOnly + src32k.preHistoryAgentsMDTokens + ps.volatileTailTokens + accHist
+					prevTrans = src32k.coordStandingPromptOnly + src32k.preHistoryAgentsMDTokens + ps.volatileTailTokens + accFitHist
 					prevRep = plan.inputs.ScriptedStandingDriverTokens + ps.volatileTailTokens + accHistCap
 				}
 				if expectedFirstCut <= 2 || plan.firstAuthorizedCutStep != expectedFirstCut {
@@ -4615,16 +4804,42 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		t.Fatalf("foreground fit must preserve summary head and drop oldest body turn using bindingTokens: dropped=%d drv=%d kept=%+v", droppedSum, drvSum, keptSum)
 	}
 	//    (f) Background compaction BudgetTokens (compaction.go:76) scales history-only
-	//        workingEst via PromptTokenCalibration.ProjectBilled (ratio floored at 1)
-	//        when calibrated, or adds clamped cold-start reserve before observation.
+	//        workingEst using independent integer arithmetic (ratio floored at 1,
+	//        integer truncation for nonintegral ratios) when calibrated, or adds
+	//        clamped cold-start reserve on cold start / post-reboot.
 	if got := pc11BackgroundBudgetTokens(false, 4000, 0, 0, 24576); got != 4000+24576*25/100 {
 		t.Fatalf("cold-start BudgetTokens = %d, want %d", got, 4000+24576*25/100)
 	}
 	if got := pc11BackgroundBudgetTokens(true, 40000, 60000, 50000, 98304); got != 48000 {
 		t.Fatalf("calibrated BudgetTokens = %d, want 48000 (40000 * 60000 / 50000)", got)
 	}
+	if got := pc11BackgroundBudgetTokens(true, 1000, 1234, 1001, 98304); got != 1232 {
+		t.Fatalf("nonintegral ratio BudgetTokens = %d, want 1232 (trunc(1000*1234/1001))", got)
+	}
 	if got := pc11BackgroundBudgetTokens(true, 40000, 45000, 50000, 98304); got != 40000 {
 		t.Fatalf("calibrated BudgetTokens with reported < transcript must floor ratio at 1: got %d, want 40000", got)
+	}
+	//    (g) Per-turn OpenAI tool-call framing delta: 0 on opener and restart Boot 2
+	//        (checkpoint assistant + user prompt have no tool calls), 3x on fanout step 3,
+	//        and preserved accurately through pc11VisibleTurns across drops.
+	sampleOcc := pc11ScriptedOccurrenceSizes{openaiToolCallDelta: 23}
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 1, sampleOcc); got != 0 {
+		t.Fatalf("opener oaiToolExtra = %d, want 0", got)
+	}
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 151, sampleOcc); got != 0 {
+		t.Fatalf("restart Boot 2 (step 151) oaiToolExtra = %d, want 0 (no tool calls)", got)
+	}
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("worker_fanout", 3, sampleOcc); got != 69 {
+		t.Fatalf("worker_fanout step 3 oaiToolExtra = %d, want 69 (3*23)", got)
+	}
+	visWithReboot := []pc11HistTurn{
+		{capTokens: 20, oaiToolExtra: 0, rows: 1, isProtectedIntent: true},
+		{capTokens: 200, oaiToolExtra: 23, rows: 2},
+		{capTokens: 30, oaiToolExtra: 0, rows: 1}, // Boot 1 checkpoint assistant (no tool calls)
+		{capTokens: 25, oaiToolExtra: 0, rows: 1, isProtectedIntent: true},
+	}
+	if _, _, _, _, _, extra := pc11VisibleTurns(visWithReboot, 2); extra != 0 {
+		t.Fatalf("pc11VisibleTurns after dropping tool turn and keeping checkpoint+Boot2 = %d, want 0", extra)
 	}
 	openerPlusWork := []pc11HistTurn{
 		{capTokens: 1056, rows: 1, isProtectedIntent: true},
