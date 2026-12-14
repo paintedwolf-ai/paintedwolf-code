@@ -309,7 +309,7 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 		handle, err := bg.Terminal.StartPTY(t.Context(), run.session, run.session, sess.ProjectID, hostcmd.Request{
 			ProjectDir: run.dir,
 			Launch:     lycexec.HostLaunch("secret-use live terminal"),
-			Stages:     []lycexec.Stage{{Argv: []string{"/bin/sh", "-c", "exec cat"}}},
+			Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", "exec cat"}}},
 		}, hostcmd.NewRunner(), lycexec.WinSize{}, confine.SpawnFacts{})
 		testutil.FailErr(t, "start live terminal", err)
 		t.Cleanup(func() { _, _ = bg.Terminal.ClosePTY(run.session, handle) })
