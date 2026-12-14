@@ -932,12 +932,17 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 		t.Fatalf("stale lookup after ClearSession+reopen installed background build: stats=%+v", st)
 	}
 
-	// Positive admission control: an active (non-stale) write on the reopened session
-	// MUST admit background preparation and warm the capture cache.
+	// Positive admission control: clear the test capture cache so the scope is
+	// demonstrably cold (>8 misses), assert the foreground lookup is partial,
+	// and verify background preparation is admitted and completes.
+	captures.InvalidateScope("scope-bg")
 	writeIn.TurnID = "t-active"
 	if ap, aok := svc.Prepare(t.Context(), writeIn); !aok || !ap.HasNote() {
 		t.Fatalf("positive control write failed on active session: ok=%v note=%+v", aok, ap.Note)
 	} else {
+		if ap.Note.CoverageComplete {
+			t.Fatalf("expected cold positive control lookup to be partial before background admission, got %+v", ap.Note)
+		}
 		svc.Settle(ap, true, true)
 	}
 	deadline := time.Now().Add(2 * time.Second)
