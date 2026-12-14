@@ -17,6 +17,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wait_watch.barriers import (  # noqa: E402
     BarrierTimeoutError,
     GitRefWriterFixture,
@@ -54,12 +55,12 @@ class _FakeApp:
 
     def __init__(self, directory: pathlib.Path, **kwargs) -> None:
         self.directory = pathlib.Path(directory)
-        self.directory.mkdir(parents=True, exist_ok=True)
+        ledger_path(self.directory).parent.mkdir(parents=True, exist_ok=True)
         self.url = "http://127.0.0.1:0"
         self.token = "fake-token"
         self.manual = True
         self.process = None
-        self._db_path = self.directory / "store.db"
+        self._db_path = ledger_path(self.directory)
         self._init_db()
         self._pending: dict | None = None
         self._child: subprocess.Popen | None = None
@@ -413,7 +414,7 @@ class TestBarriersAndReplay(unittest.TestCase):
                 self.assertEqual(replayed["seed"], 7)
 
                 # Verify storage observer reads SQLite read-only cleanly.
-                snap = StorageObserver(base / "run2" / "app" / "store.db").snapshot("sess-fake")
+                snap = StorageObserver(ledger_path(base / "run2" / "app")).snapshot("sess-fake")
                 self.assertTrue(snap["available"])
                 self.assertEqual(snap["armed_lease_count"], 0)
 

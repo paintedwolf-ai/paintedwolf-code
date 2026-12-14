@@ -16,11 +16,15 @@ import sqlite3
 import subprocess
 from typing import Any, Iterable
 
+from wea.evidence_records import FileObservation
+
 from vocab_catalog import worker_unsuccessful
 
 
 def wait_child_session(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
     """Wait for a child identity without accepting an unsuccessful job's stale one."""
+    if not job_id:
+        raise RuntimeError("missing worker dispatch before child observation")
     uri = db_path.resolve().as_uri() + "?mode=ro"
 
     def poll() -> str | None:
@@ -400,14 +404,14 @@ class AuthorityObserver:
     ) -> dict[str, Any]:
         post_fs = {label: hash_file(p) for label, p in fs_paths.items()}
         fs_changes = {
-            label: {
-                "pre": self._pre_fs.get(label),
-                "post": post_fs[label],
-                "unchanged": (
+            label: FileObservation(
+                pre=self._pre_fs.get(label),
+                post=post_fs[label],
+                unchanged=(
                     self._pre_fs.get(label, {}).get("exists") == post_fs[label].get("exists")
                     and self._pre_fs.get(label, {}).get("sha256") == post_fs[label].get("sha256")
                 ),
-            }
+            )
             for label in post_fs
         }
         db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)

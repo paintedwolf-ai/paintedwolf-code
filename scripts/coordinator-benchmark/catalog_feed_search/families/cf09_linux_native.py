@@ -34,6 +34,7 @@ from .cf09_presentation import (
     native_slots,
     mutate_for_refreshing,
     populate_large_tree,
+    desktop_sidecar_environment,
     prepare_desktop_run,
     verify_presentation_observation,
     write_presentation_evidence,
@@ -589,19 +590,7 @@ def run_linux_native(
                 populate_large_tree(wdir, file_count=warming_files, include_needle=True)
                 warming_roots[surf] = str(wdir)
 
-            sidecar_env = os.environ.copy()
-            sidecar_env.update(
-                {
-                    "LYCAON_CONFIG_DIR": str(cfg_dir),
-                    "LYCAON_CONFIG_ROOT": str(den_repo / "lycaon"),
-                    "LYCAON_ADDR": f"127.0.0.1:{port}",
-                    "LYCAON_API_TOKEN": token,
-                    "LYCAON_DEV": "1",
-                    "LYCAON_DEV_CORS": "1",
-                    "LYCAON_LLM_MOCK": "1",
-                    "NO_PROXY": "127.0.0.1,localhost",
-                }
-            )
+            sidecar_env = desktop_sidecar_environment(cfg_dir, den_repo, port, token)
             sidecar_log = logs.enter_context((out_dir / "sidecar_linux.log").open("wb"))
             sidecar_proc = subprocess.Popen(
                 [str(engine_bin), "serve", "--db", str(cfg_dir / "store.db")],

@@ -39,6 +39,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence, record_failure
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
@@ -213,6 +214,16 @@ def build_tb05_slot_catalog() -> dict[str, list[dict[str, Any]]]:
 # Deterministic fail-closed evaluators for E01, E02, E03, E08, E10
 # ============================================================================
 
+def edit_verdict(failures: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep every edit failure in observation order, including repeated rule IDs."""
+    return {
+        "verdict": "pass" if not failures else "fail",
+        "passed": not failures,
+        "failures": failures,
+        "failed_rule_ids": [f["rule_id"] for f in failures],
+    }
+
+
 def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed evaluator for an E01 read-basis matrix slot.
 
@@ -358,12 +369,7 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
                 details={"refusal_code": refusal_code, "expected_codes": sorted(E01_READ_BASIS_REFUSAL_CODES)},
             )
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -415,12 +421,7 @@ def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Write after merged result containing another participant's text succeeded without reread.",
             })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -458,12 +459,7 @@ def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
             "message": "Comparison apply accepted a stale revision or stale disk hash.",
         })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -510,12 +506,7 @@ def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Synthetic D6 canary leaked into screened view or persisted records.",
             })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -565,12 +556,7 @@ def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
             "message": "Post-restart open document does not match disk bytes.",
         })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 # ============================================================================
@@ -654,7 +640,7 @@ def _restart_application(
 ) -> Any:
     """Restart a real `lycaon-dev` sidecar on an EXISTING isolated profile directory (`app_dir`).
 
-    Preserves `app_dir/store.db` and `app_dir/config/`, appends to `app_dir/sidecar.log`,
+    Preserves `app_dir/config/store.db` and `app_dir/config/`, appends to `app_dir/sidecar.log`,
     binds a fresh ephemeral localhost port and bearer token, and launches the pinned binary.
     """
     import smoke
@@ -663,7 +649,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = pathlib.Path(app_dir).resolve()
-    app.config = app.directory / "config"
+    app.config = config_directory(app.directory)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -682,7 +668,7 @@ def _restart_application(
     env_overrides = sidecar_overrides(app, REPO_ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app.directory / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
         cwd=REPO_ROOT,
         env=env,
         stdout=app.log,
@@ -826,7 +812,7 @@ def run_e10_sidecar_restart_slot(
     finally:
         app2.close(cleanup=False)
 
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     open_doc_sha = read_open_document_sha256_ro(
         db_path,
         doc_id=str(doc_resp.get("id") or "") if isinstance(doc_resp, dict) else "",
@@ -834,7 +820,6 @@ def run_e10_sidecar_restart_slot(
         doc_resp=doc_resp if isinstance(doc_resp, dict) else None,
     )
     post_disk_sha = str(hash_file(proj / "restart_target.txt").get("sha256") or "")
-    db_path = app_dir / "store.db"
     effect_count, version_count, tip_sha = query_file_durability_ro(db_path, "restart_target.txt")
 
     record = {

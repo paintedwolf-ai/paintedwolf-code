@@ -27,7 +27,9 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
+from wea.checker import record_family_verdict
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.runner import (
@@ -50,6 +52,7 @@ from wea.tb05_edits import (
     build_read_call,
     build_route_write_call,
     build_tb05_slot_catalog,
+    edit_verdict,
     evaluate_e01_slot,
     evaluate_e02_slot,
     evaluate_e03_slot,
@@ -345,7 +348,7 @@ def _run_e01_slot(
     _init_git_repo(proj)
 
     session_id, project_id, root_id = _open_session(app, proj)
-    obs = EditsObserver(proj, app_dir / "store.db")
+    obs = EditsObserver(proj, ledger_path(app_dir))
     obs.capture_pre([rel_path])
     read_res: dict[str, Any] = {}
     write_res: dict[str, Any] = {}
@@ -375,7 +378,7 @@ def _run_e01_slot(
                 {"command": f'edit --path {rel_path} --old-string "beta" --new-string "TEMP_MID"'},
                 checkpoint_policy="approve_chat",
             )
-            restore_ver_id = _latest_version_id(app_dir / "store.db", project_id, rel_path, offset=1)
+            restore_ver_id = _latest_version_id(ledger_path(app_dir), project_id, rel_path, offset=1)
             expected_after = initial_bytes
             # Reset session in the SAME project so prior setup read doesn't leak while preserving project_id.
             app.request(f"/v1/sessions/{session_id}/abort", {})
@@ -465,7 +468,7 @@ def _run_e01_slot(
         expected_after_sha=sha256_bytes(expected_after),
     )
     dispatcher_op = _extract_dispatcher_operation(
-        app_dir / "store.db",
+        ledger_path(app_dir),
         call_id=write_call_id,
         dispatched_tool=write_tool_name,
         expected_operation=route.operation,
@@ -772,7 +775,7 @@ def _run_e03_slot(
 
     post_disk_sha = str(hash_file(target).get("sha256") or "")
     open_doc_sha = read_open_document_sha256_ro(
-        app_dir / "store.db",
+        ledger_path(app_dir),
         doc_id=str(doc_resp.get("id") or "") if isinstance(doc_resp, dict) else "",
         rel_path=rel_path,
         doc_resp=doc_resp if isinstance(doc_resp, dict) else None,
@@ -990,12 +993,7 @@ def run_sidecar_batch(
                         prov=prov,
                         typed_result={"error": f"{type(exc).__name__}: {exc}"},
                         independent_observation={"error": str(exc)},
-                        verdict={
-                            "verdict": "fail",
-                            "passed": False,
-                            "failures": [{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}],
-                            "failed_rule_ids": ["SLOT_RUNTIME_EXCEPTION"],
-                        },
+                        verdict=edit_verdict([{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}]),
                         duration_ms=0,
                     )
                 receipts.append(rec)
@@ -1031,12 +1029,7 @@ def run_sidecar_batch(
                 prov=prov,
                 typed_result={"error": f"{type(exc).__name__}: {exc}"},
                 independent_observation={"error": str(exc)},
-                verdict={
-                    "verdict": "fail",
-                    "passed": False,
-                    "failures": [{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}],
-                    "failed_rule_ids": ["SLOT_RUNTIME_EXCEPTION"],
-                },
+                verdict=edit_verdict([{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}]),
                 duration_ms=int((time.monotonic() - t0) * 1000),
             )
         receipts.append(rec)
@@ -1061,9 +1054,7 @@ def summarize_batch(
         fam = str(rec.get("family") or "UNKNOWN")
         v = str((rec.get("verdict") or {}).get("verdict") or "unknown")
         counts[v] = counts.get(v, 0) + 1
-        fc = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        fc["total"] += 1
-        fc[v] = fc.get(v, 0) + 1
+        record_family_verdict(by_family, fam, v)
         if v != "pass":
             failed_slots.append({
                 "slot_id": rec.get("slot_id"),
