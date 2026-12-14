@@ -141,25 +141,33 @@ type scannedFile struct {
 	tags []Tag
 }
 
-// taggerSlot serializes one grammar tagger.
+// taggerSlot caches one compiled, concurrency-safe tags query without
+// retaining source buffers or syntax trees between calls.
 type taggerSlot struct {
-	err error
-	tg  *gotreesitter.Tagger
-	mu  sync.Mutex
+	err      error
+	noTagger bool
+	query    *gotreesitter.Query
 }
 
 type taggerCache struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 	by map[string]*taggerSlot
 }
 
+var defaultTaggerCache = &taggerCache{}
+
 type tagParseResult struct {
 	tags     []gotreesitter.Tag
+	tree     *gotreesitter.Tree
 	noTagger bool
 	failure  *tsparse.Failure
 }
 
-func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) (result tagParseResult) {
+func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []byte) tagParseResult {
+	return c.tagWithOptions(ctx, entry, src, false)
+}
+
+func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEntry, src []byte, retainTree bool) (result tagParseResult) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			cause := fmt.Errorf("source analysis panic: %v", recovered)
@@ -173,14 +181,12 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 	if slot != nil && slot.err != nil {
 		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Cause: slot.err, Detail: slot.err.Error()}}
 	}
-	if slot == nil || slot.tg == nil {
+	if slot == nil || slot.noTagger || slot.query == nil {
 		return tagParseResult{noTagger: true}
 	}
-	slot.mu.Lock()
-	defer slot.mu.Unlock()
-	raw, err := tagWithRecover(slot.tg, func() (*gotreesitter.Tree, error) {
+	raw, tree, err := tagWithRecover(slot.query, func() (*gotreesitter.Tree, error) {
 		return tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
-	})
+	}, retainTree)
 	if err != nil {
 		var failure *tsparse.Failure
 		errors.As(err, &failure)
@@ -193,10 +199,19 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		}
 		return tagParseResult{failure: failure}
 	}
-	return tagParseResult{tags: raw}
+	return tagParseResult{tags: raw, tree: tree}
 }
 
 func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
+	c.mu.RLock()
+	if c.by != nil {
+		if s, ok := c.by[entry.Name]; ok {
+			c.mu.RUnlock()
+			return s
+		}
+	}
+	c.mu.RUnlock()
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.by == nil {
@@ -207,16 +222,19 @@ func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	}
 	q := grammars.ResolveTagsQuery(entry)
 	if strings.TrimSpace(q) == "" {
-		c.by[entry.Name] = &taggerSlot{}
-		return c.by[entry.Name]
+		s := &taggerSlot{noTagger: true}
+		c.by[entry.Name] = s
+		return s
 	}
-	t, err := gotreesitter.NewTagger(entry.Language(), q)
+	compiled, err := gotreesitter.NewQuery(q, entry.Language())
 	if err != nil {
-		c.by[entry.Name] = &taggerSlot{err: err}
-		return c.by[entry.Name]
+		s := &taggerSlot{err: err}
+		c.by[entry.Name] = s
+		return s
 	}
-	c.by[entry.Name] = &taggerSlot{tg: t}
-	return c.by[entry.Name]
+	s := &taggerSlot{query: compiled}
+	c.by[entry.Name] = s
+	return s
 }
 
 // Build returns the most detailed view that fits the scope.

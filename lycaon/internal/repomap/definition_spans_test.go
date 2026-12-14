@@ -28,11 +28,11 @@ func TestDefinitionSpansReportsCanceledParse(t *testing.T) {
 	entry := grammars.DetectLanguageByName("go")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	tagger, err := gotreesitter.NewTagger(entry.Language(), grammars.ResolveTagsQuery(*entry))
-	testutil.FailErr(t, "create Go tagger", err)
-	_, err = tagWithRecover(tagger, func() (*gotreesitter.Tree, error) {
+	query, err := gotreesitter.NewQuery(grammars.ResolveTagsQuery(*entry), entry.Language())
+	testutil.FailErr(t, "create Go tags query", err)
+	_, _, err = tagWithRecover(query, func() (*gotreesitter.Tree, error) {
 		return tsparse.Parse(ctx, entry.Language(), []byte("package p\nfunc Present() {}\n"), tsparse.Analysis)
-	})
+	}, false)
 	var failure *tsparse.Failure
 	if !errors.As(err, &failure) {
 		t.Fatalf("lost parse diagnostics: %v", err)
