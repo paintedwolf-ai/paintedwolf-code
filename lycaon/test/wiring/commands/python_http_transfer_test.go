@@ -171,7 +171,7 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 			if program.Refusal == nil || program.Refusal.Code != string(res.Stop.Code) || program.Refusal.Details["rejection_reason"] != res.Stop.Reason {
 				t.Error("durable stop differs from published refusal")
 			}
-			if program.Refusal == nil || program.Refusal.Details["python_guest"] != true || program.Refusal.Details["execution_id"] != res.ExecutionID || program.Refusal.Feedback == "" {
+			if program.Refusal == nil || program.Refusal.Details["python_guest"] != true || program.Refusal.Details["execution_id"] != program.PythonRuntimes[0].StageExecutionID || program.Refusal.Feedback == "" {
 				t.Fatal("command refusal lost guest attribution or recovery feedback")
 			}
 		})
