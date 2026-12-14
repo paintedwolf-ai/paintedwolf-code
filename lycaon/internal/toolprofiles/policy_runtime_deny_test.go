@@ -2,12 +2,14 @@ package toolprofiles_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 )
 
 func TestProfilePolicyEngineRuntimeDenyWebSearch(t *testing.T) {
@@ -199,5 +201,42 @@ func TestProfilePolicyEngineRuntimeDenyMixedScanAndOutputViews(t *testing.T) {
 		!genericGrants["job.output"] || !genericGrants["scan.findings"] || len(genericDenies) != 0 {
 		t.Fatalf("source profile maps mutated: mixed=(%v,%v) generic=(%v,%v)",
 			mixedGrants, mixedDenies, genericGrants, genericDenies)
+	}
+}
+
+func TestLegacyRecallCompatibilityMatchesBuiltinContracts(t *testing.T) {
+	ctx := context.Background()
+	contracts := toolcontract.BuiltinRecallViewContracts()
+	knownOps := sandbox.KnownRecallViewOperations()
+	if len(contracts) != 11 {
+		t.Fatalf("BuiltinRecallViewContracts count = %d, want 11", len(contracts))
+	}
+	if len(knownOps) != len(contracts) {
+		t.Fatalf("KnownRecallViewOperations count = %d, want %d (%v)", len(knownOps), len(contracts), knownOps)
+	}
+	for _, vc := range contracts {
+		if knownOps[vc.Name] != vc.Operation {
+			t.Fatalf("KnownRecallViewOperations[%q] = %q, want %q", vc.Name, knownOps[vc.Name], vc.Operation)
+		}
+		// Behavioral legacy grant translation: granting the retired operation grants only its view in record-only mode.
+		grantYAML := fmt.Sprintf("id: legacy_grant_%s\ntools:\n  %s: true\n", vc.Operation, vc.Operation)
+		grantProf, err := sandbox.ParseToolProfile([]byte(grantYAML), sandbox.PathScopeRegistry{})
+		testutil.FailErr(t, "ParseToolProfile grant "+vc.Operation, err)
+		grantEngine := toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{grantProf}))
+		grants, denies, recordOnly, recallDenied := grantEngine.RecallViewPolicy(ctx, grantProf.ID)
+		if !grants[vc.Name] || len(grants) != 1 || len(denies) != 0 || !recordOnly || recallDenied {
+			t.Fatalf("legacy grant %s -> (%v, %v, %t, %t), want single grant %q recordOnly=true recallDenied=false",
+				vc.Operation, grants, denies, recordOnly, recallDenied, vc.Name)
+		}
+		// Behavioral legacy deny translation: denying the retired operation blocks its view via policy and execution.
+		denyYAML := fmt.Sprintf("id: legacy_deny_%s\ntools:\n  recall: sticky\nrecall_views: [%s]\ndeny_tools: [%s]\n", vc.Operation, vc.Name, vc.Operation)
+		denyProf, err := sandbox.ParseToolProfile([]byte(denyYAML), sandbox.PathScopeRegistry{})
+		testutil.FailErr(t, "ParseToolProfile deny "+vc.Operation, err)
+		denyEngine := toolprofiles.NewProfilePolicyEngine(sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{denyProf}))
+		grants, denies, recordOnly, recallDenied = denyEngine.RecallViewPolicy(ctx, denyProf.ID)
+		if grants[vc.Name] || !denies[vc.Name] || recordOnly || recallDenied {
+			t.Fatalf("legacy deny %s -> (%v, %v, %t, %t), want %q denied on generic recall",
+				vc.Operation, grants, denies, recordOnly, recallDenied, vc.Name)
+		}
 	}
 }

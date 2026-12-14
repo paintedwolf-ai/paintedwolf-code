@@ -68,11 +68,11 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 	}
 	var clonedGrants, clonedDenies map[string]bool
 	mutated := false
-	for _, vc := range toolcontract.BuiltinRecallViewContracts() {
-		if vc.Operation == "" {
+	for view, op := range sandbox.KnownRecallViewOperations() {
+		if op == "" {
 			continue
 		}
-		if denied, _ := p.runtimeDenied(vc.Operation); denied {
+		if denied, _ := p.runtimeDenied(op); denied {
 			if !mutated {
 				clonedGrants = maps.Clone(grants)
 				clonedDenies = maps.Clone(denies)
@@ -81,8 +81,8 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 				}
 				mutated = true
 			}
-			delete(clonedGrants, vc.Name)
-			clonedDenies[vc.Name] = true
+			delete(clonedGrants, view)
+			clonedDenies[view] = true
 		}
 	}
 	if mutated {
