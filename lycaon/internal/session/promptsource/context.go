@@ -317,7 +317,7 @@ func (m *Context) RunContext(ctx context.Context, sessionID string) (api.Coordin
 		return api.CoordinatorRunContext{}, err
 	}
 	runCtx := frame.RunContext
-	state := m.WorkerState.ForSession(ctx, sess)
+	state := m.WorkerState.CountsForSession(ctx, sess)
 	if wirePhase := batch.ToWirePhase(state.BatchPhase); wirePhase != "" {
 		runCtx.BatchPhase = wirePhase
 		runCtx.BatchSeq = state.BatchSeq
