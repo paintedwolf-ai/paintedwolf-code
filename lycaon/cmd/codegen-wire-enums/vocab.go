@@ -15,20 +15,47 @@ import (
 
 // EnumDef is one docs/openapi/vocab/<Name>.yaml file.
 type EnumDef struct {
-	Name          string        `yaml:"name"`
-	Description   string        `yaml:"description"`
-	GoConstPrefix string        `yaml:"go_const_prefix"`
-	GoFile        string        `yaml:"go_file"`
-	JSONSchema    string        `yaml:"json_schema"`
-	HTTPStatus    bool          `yaml:"http_status"`
-	TSLabels      *TSLabels     `yaml:"ts_labels"`
-	StateMachine  *StateMachine `yaml:"state_machine"`
-	SQLCheck      *SQLCheck     `yaml:"sql_check"`
+	Name          string    `yaml:"name"`
+	Description   string    `yaml:"description"`
+	GoConstPrefix string    `yaml:"go_const_prefix"`
+	GoFile        string    `yaml:"go_file"`
+	JSONSchema    string    `yaml:"json_schema"`
+	HTTPStatus    bool      `yaml:"http_status"`
+	TSLabels      *TSLabels `yaml:"ts_labels"`
+	// TSGroups renders the groups as Den constants, so client code reads the
+	// same membership as the host.
+	TSGroups     *TSGroups     `yaml:"ts_groups"`
+	StateMachine *StateMachine `yaml:"state_machine"`
+	// ToolSchemas are repository paths of pack tool schemas whose lines marked
+	// "# codegen:<Name>" carry the complete value list as a flow sequence.
+	ToolSchemas []string `yaml:"tool_schemas"`
+	// GoPackage is the repository directory of the package that owns a
+	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
+	// into that package and SQL regions, and no OpenAPI schema.
+	GoPackage string `yaml:"go_package"`
+	// OpenAPI also renders a storage vocabulary's OpenAPI schema, for a wire
+	// field that carries its values while the Go stays in its package.
+	OpenAPI bool `yaml:"openapi"`
+	// GoUntyped renders a storage vocabulary's constants without a named
+	// type, for a package whose fields hold these values as plain strings.
+	GoUntyped bool `yaml:"go_untyped"`
+	// GoType names a storage vocabulary's Go type when the owning package
+	// already names it differently from the vocabulary.
+	GoType string `yaml:"go_type"`
 	// Groups names subsets of the values, each with the property its members
 	// share. Each value lists the groups it belongs to.
-	Groups     map[string]string `yaml:"groups"`
-	Values     []EnumValue       `yaml:"values"`
-	sourcePath string
+	Groups map[string]string `yaml:"groups"`
+	// Ranks names orderings over the values, each with what it orders. Every
+	// value declares its position in every rank.
+	Ranks map[string]string `yaml:"ranks"`
+	// Restrictive names the value a security decision takes for anything the
+	// vocabulary does not currently declare: the zero value, a retired value
+	// or a value no build declares. The generator emits Effective, and
+	// decisions read the value only through it.
+	Restrictive string      `yaml:"restrictive"`
+	Values      []EnumValue `yaml:"values"`
+	sourcePath    string
+	goPackageName string
 }
 
 type StateMachine struct {
@@ -37,11 +64,10 @@ type StateMachine struct {
 	TSFile      string              `yaml:"ts_file"`
 }
 
-// SQLCheck names the schema file and column whose IN (...) CHECK the
-// generator rewrites between the enum's codegen markers.
-type SQLCheck struct {
-	Path   string `yaml:"path"`
-	Column string `yaml:"column"`
+// TSGroups names the Den module that exports one set per group.
+type TSGroups struct {
+	Path       string `yaml:"path"`
+	TypeImport string `yaml:"type_import"`
 }
 
 // TSLabels supplies static enum labels absent from wire responses.
@@ -65,13 +91,18 @@ type EnumValue struct {
 	ModelHistory string `yaml:"model_history"`
 	// DenPresentation names the Den transcript item drawn for rows of a
 	// MessageKind, or hidden.
-	DenPresentation string   `yaml:"den_presentation"`
-	Deprecated      bool     `yaml:"deprecated"`
-	Successor       string   `yaml:"successor"`
-	Groups          []string `yaml:"groups"`
+	DenPresentation string `yaml:"den_presentation"`
+	// DenDispatch declares how Den routes an EventTopic: "store" applies it to
+	// AppStoreActions; "subscriber" delivers it only to per-topic handlers.
+	DenDispatch string   `yaml:"den_dispatch"`
+	Deprecated  bool     `yaml:"deprecated"`
+	Successor   string   `yaml:"successor"`
+	Groups      []string `yaml:"groups"`
 	// Retired marks a value with no writer, kept so values a published build
-	// stored stay readable.
-	Retired bool `yaml:"retired"`
+	// stored stay readable. Groups and value regions, which writers use, refuse
+	// it.
+	Retired bool           `yaml:"retired"`
+	Rank    map[string]int `yaml:"rank"`
 }
 
 func loadVocabDir(dir string) ([]EnumDef, error) {
@@ -105,6 +136,10 @@ func loadVocabDir(dir string) ([]EnumDef, error) {
 	return out, nil
 }
 
+func (e EnumDef) projectsToOpenAPI() bool {
+	return e.GoPackage == "" || e.OpenAPI
+}
+
 func (e *EnumDef) validate(fileName string) error {
 	e.Name = strings.TrimSpace(e.Name)
 	if e.Name == "" {
@@ -120,10 +155,18 @@ func (e *EnumDef) validate(fileName string) error {
 	if len(e.Values) == 0 {
 		return fmt.Errorf("values required")
 	}
+	if e.GoType != "" && e.GoPackage == "" {
+		return fmt.Errorf("go_type needs go_package")
+	}
+	if e.GoUntyped && (e.GoPackage == "" || e.StateMachine != nil || e.HTTPStatus || e.TSLabels != nil) {
+		return fmt.Errorf("go_untyped needs go_package and no state machine, HTTP status or labels")
+	}
 	seen := map[string]struct{}{}
 	for i := range e.Values {
 		id := strings.TrimSpace(e.Values[i].ID)
-		if id == "" {
+		// A storage vocabulary may store the empty string for "none yet";
+		// its constant needs an explicit name.
+		if id == "" && (e.GoPackage == "" || strings.TrimSpace(e.Values[i].Go) == "") {
 			return fmt.Errorf("values[%d]: id required", i)
 		}
 		if _, dup := seen[id]; dup {
@@ -155,6 +198,9 @@ func (e *EnumDef) validate(fileName string) error {
 		if err := e.validateDenPresentation(i); err != nil {
 			return err
 		}
+		if err := e.validateDenDispatch(i); err != nil {
+			return err
+		}
 	}
 	for i, value := range e.Values {
 		if value.Deprecated && value.Successor == "" {
@@ -166,7 +212,7 @@ func (e *EnumDef) validate(fileName string) error {
 		if !value.Deprecated && value.Successor != "" {
 			return fmt.Errorf("values[%d]: successor requires deprecated", i)
 		}
-		if value.Successor == value.ID {
+		if value.Deprecated && value.Successor == value.ID {
 			return fmt.Errorf("values[%d]: successor must differ from id", i)
 		}
 		if value.Successor != "" {
@@ -175,16 +221,50 @@ func (e *EnumDef) validate(fileName string) error {
 			}
 		}
 	}
+	if err := e.validateTSGroups(); err != nil {
+		return err
+	}
 	if err := e.validateTSLabels(); err != nil {
 		return err
+	}
+	for i, path := range e.ToolSchemas {
+		path = strings.TrimSpace(path)
+		if path == "" || filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
+			return fmt.Errorf("tool_schemas[%d]: repository-relative path required", i)
+		}
+		e.ToolSchemas[i] = path
 	}
 	if err := e.validateGroups(); err != nil {
 		return err
 	}
-	if err := e.validateSQLCheck(); err != nil {
+	if err := e.validateRanks(); err != nil {
+		return err
+	}
+	if err := e.validateRestrictive(); err != nil {
 		return err
 	}
 	return e.validateStateMachine(seen)
+}
+
+// validateRestrictive requires a restrictive value to be a current value of a
+// typed vocabulary, since Effective returns it in place of every other value.
+func (e *EnumDef) validateRestrictive() error {
+	e.Restrictive = strings.TrimSpace(e.Restrictive)
+	if e.Restrictive == "" {
+		return nil
+	}
+	if e.GoUntyped {
+		return fmt.Errorf("restrictive needs a typed vocabulary with listed values")
+	}
+	for _, value := range e.Values {
+		if value.ID == e.Restrictive {
+			if value.Retired || value.Deprecated {
+				return fmt.Errorf("restrictive value %q must be current", value.ID)
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("restrictive value %q is not in the vocabulary", e.Restrictive)
 }
 
 // validateModelHistory requires every MessageKind value to declare whether its
@@ -229,7 +309,27 @@ const denPresentationHidden = "hidden"
 const (
 	modelHistoryIncluded = "included"
 	modelHistoryExcluded = "excluded"
+	denDispatchStore     = "store"
+	denDispatchSub       = "subscriber"
 )
+
+// validateDenDispatch requires every EventTopic value to declare whether Den
+// routes it through AppStoreActions ("store") or subscriber handlers only
+// ("subscriber"), and rejects the declaration anywhere else.
+func (e *EnumDef) validateDenDispatch(i int) error {
+	e.Values[i].DenDispatch = strings.TrimSpace(e.Values[i].DenDispatch)
+	declared := e.Values[i].DenDispatch
+	if e.Name != "EventTopic" {
+		if declared != "" {
+			return fmt.Errorf("values[%d]: den_dispatch is only valid for EventTopic", i)
+		}
+		return nil
+	}
+	if declared != denDispatchStore && declared != denDispatchSub {
+		return fmt.Errorf("values[%d]: den_dispatch must be %s or %s, got %q", i, denDispatchStore, denDispatchSub, declared)
+	}
+	return nil
+}
 
 // validateStatus requires one HTTP error status per value of an enum that
 // declares http_status, and rejects statuses anywhere else.
@@ -272,8 +372,8 @@ func (e *EnumDef) validateStateMachine(values map[string]struct{}) error {
 			}
 		}
 	}
-	if strings.TrimSpace(e.JSONSchema) == "" || e.SQLCheck == nil || strings.TrimSpace(e.StateMachine.TSFile) == "" {
-		return fmt.Errorf("state_machine needs json_schema, sql_check, and ts_file")
+	if strings.TrimSpace(e.JSONSchema) == "" || strings.TrimSpace(e.StateMachine.TSFile) == "" {
+		return fmt.Errorf("state_machine needs json_schema and ts_file")
 	}
 	return nil
 }
@@ -294,6 +394,9 @@ func (e *EnumDef) validateGroups() error {
 		members[name] = 0
 	}
 	for _, value := range e.Values {
+		if value.Retired && len(value.Groups) > 0 {
+			return fmt.Errorf("retired value %q cannot belong to a group", value.ID)
+		}
 		seen := map[string]bool{}
 		for _, group := range value.Groups {
 			if _, ok := members[group]; !ok {
@@ -314,8 +417,52 @@ func (e *EnumDef) validateGroups() error {
 	return nil
 }
 
+// validateRanks requires each rank to be declared with what it orders and
+// every value to hold a distinct position in it.
+func (e *EnumDef) validateRanks() error {
+	for name, property := range e.Ranks {
+		if !groupName.MatchString(name) {
+			return fmt.Errorf("rank %q is not snake_case", name)
+		}
+		if strings.TrimSpace(property) == "" {
+			return fmt.Errorf("rank %q needs a description of what it orders", name)
+		}
+		positions := map[int]string{}
+		for _, value := range e.Values {
+			position, ok := value.Rank[name]
+			if !ok {
+				return fmt.Errorf("value %q has no position in rank %q", value.ID, name)
+			}
+			if other, dup := positions[position]; dup {
+				return fmt.Errorf("values %q and %q share position %d in rank %q", other, value.ID, position, name)
+			}
+			positions[position] = value.ID
+		}
+	}
+	for _, value := range e.Values {
+		for name := range value.Rank {
+			if _, ok := e.Ranks[name]; !ok {
+				return fmt.Errorf("value %q names undeclared rank %q", value.ID, name)
+			}
+		}
+	}
+	return nil
+}
+
+// currentValues returns the values a current build may write: every value but
+// the retired ones.
+func (e EnumDef) currentValues() []EnumValue {
+	out := make([]EnumValue, 0, len(e.Values))
+	for _, value := range e.Values {
+		if !value.Retired {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
 // groupValues returns the values of one group in vocab order, or every value
-// when group is empty.
+// a stored row may hold, retired ones included, when group is empty.
 func (e EnumDef) groupValues(group string) ([]EnumValue, error) {
 	if group == "" {
 		return e.Values, nil
@@ -339,6 +486,20 @@ func (e EnumDef) groupNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// validateTSGroups requires a Den path and type import for a wire
+// vocabulary that declares groups.
+func (e *EnumDef) validateTSGroups() error {
+	t := e.TSGroups
+	if t == nil {
+		return nil
+	}
+	t.Path, t.TypeImport = strings.TrimSpace(t.Path), strings.TrimSpace(t.TypeImport)
+	if t.Path == "" || t.TypeImport == "" || e.GoPackage != "" || len(e.Groups) == 0 {
+		return fmt.Errorf("ts_groups needs path, type_import, a wire vocabulary and groups")
+	}
+	return nil
 }
 
 // validateTSLabels requires complete label tables.
@@ -369,6 +530,55 @@ func (e *EnumDef) validateTSLabels() error {
 
 func (e EnumDef) openAPIFileName() string {
 	return kebabSchemaFile(e.Name) + ".generated.yaml"
+}
+
+// resolvePackage reads the package name from the Go sources in dir, so a
+// storage vocabulary renders into the package that owns it.
+func (e *EnumDef) resolvePackage(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("%s: go package %s: %w", e.Name, e.goDir(), err)
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == e.goFileName() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- repository Go source
+		if err != nil {
+			return err
+		}
+		if m := packageClause.FindSubmatch(data); m != nil {
+			e.goPackageName = string(m[1])
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: go package %s has no Go source to name its package", e.Name, e.goDir())
+}
+
+var packageClause = regexp.MustCompile(`(?m)^package ([a-z][a-z0-9_]*)\s*$`)
+
+func (e EnumDef) packageName() string {
+	if e.goPackageName != "" {
+		return e.goPackageName
+	}
+	return "api"
+}
+
+// goDir returns the repository directory the Go rendering belongs in.
+func (e EnumDef) goDir() string {
+	if e.GoPackage != "" {
+		return e.GoPackage
+	}
+	return "lycaon/pkg/api"
+}
+
+// goTypeName is the Go type the vocabulary renders.
+func (e EnumDef) goTypeName() string {
+	if e.GoType != "" {
+		return e.GoType
+	}
+	return e.Name
 }
 
 func (e EnumDef) goFileName() string {
@@ -418,14 +628,4 @@ func snakeToExported(id string) string {
 		}
 	}
 	return b.String()
-}
-
-func (e *EnumDef) validateSQLCheck() error {
-	if e.SQLCheck == nil {
-		return nil
-	}
-	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
-		return fmt.Errorf("sql_check needs path and column")
-	}
-	return nil
 }

@@ -677,11 +677,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     transcript_seq INTEGER NOT NULL DEFAULT 0,
     transcript_ord INTEGER NOT NULL DEFAULT 0,
     title TEXT,
-    status TEXT NOT NULL DEFAULT 'idle' CHECK (
+    status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN (
         -- codegen:SessionStatus:start
-        status IN ('preparing', 'idle', 'busy', 'error')
+        'preparing', 'idle', 'busy', 'error'
         -- codegen:SessionStatus:end
-    ),
+    )),
     doom_loop_json TEXT CHECK (doom_loop_json = '' OR json_valid(doom_loop_json)),
     scaffold_phase TEXT,
     created_at TEXT NOT NULL,
@@ -1438,17 +1438,17 @@ CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     entry_id TEXT NOT NULL UNIQUE REFERENCES session_entries(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (
+    role TEXT NOT NULL CHECK (role IN (
         -- codegen:MessageRole:start
-        role IN ('user', 'assistant', 'tool', 'system')
+        'user', 'assistant', 'tool', 'system'
         -- codegen:MessageRole:end
-    ),
+    )),
     content TEXT NOT NULL,
-    origin TEXT NOT NULL CHECK (
+    origin TEXT NOT NULL CHECK (origin IN (
         -- codegen:MessageOrigin:start
-        origin IN ('host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown')
+        'host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown'
         -- codegen:MessageOrigin:end
-    ),
+    )),
     authority TEXT NOT NULL CHECK (authority IN ('system', 'developer', 'user', 'none', 'unknown')),
     trust_tier TEXT NOT NULL CHECK (trust_tier IN ('trusted', 'untrusted', 'unknown')),
     -- The person who wrote a prompt message. Other user-role rows, such as a
