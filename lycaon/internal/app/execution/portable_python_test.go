@@ -74,6 +74,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	catalog := extpackstest.StockCatalog(t)
 	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
+	rt.Host.Authority.SealApprovalGate()
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
 		t.Fatal("discovered runtime was reported unavailable")

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -45,7 +46,7 @@ type stagedRuntime struct {
 	registry *tools.DefaultRegistry
 }
 
-func (rt stagedRuntime) invoke(t *testing.T, ctx context.Context, source string, tc tools.ToolContext) (string, error) {
+func (rt stagedRuntime) invoke(t *testing.T, ctx context.Context, source string, tc *tools.ToolContext) (string, error) {
 	t.Helper()
 	args := map[string]any{"command": source, "python_runtime": command.PythonRuntimeBundled}
 	return rt.fixture.Invoke(t, ctx, "command", args, func(ctx context.Context, args map[string]any, prepared tools.ToolContext) (string, error) {
@@ -54,7 +55,7 @@ func (rt stagedRuntime) invoke(t *testing.T, ctx context.Context, source string,
 		tc.Host = prepared.Host
 		tc.Turn.TurnOfferedToolNames = []string{"command"}
 		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
-		return rt.registry.Run(ctx, "command", args, tc)
+		return rt.registry.Run(ctx, "command", args, *tc)
 	})
 }
 
@@ -62,7 +63,7 @@ func runRegisteredPythonWithOut(t *testing.T, ctx context.Context, rt stagedRunt
 	t.Helper()
 	out := &tools.ToolInvocationOut{}
 	tc.Effects.Out = out
-	raw, err := rt.invoke(t, ctx, source, tc)
+	raw, err := rt.invoke(t, ctx, source, &tc)
 	if err != nil {
 		return out, api.ActionDescriptor{}, err
 	}
@@ -181,11 +182,11 @@ func runStagedA13(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID
 	// 4. Cancelled
 	cancelCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
-	_, desc, err = runRegisteredPythonWithOut(t, cancelCtx, rt, pythonInput("import time\ntime.sleep(5)"), tc)
+	out, desc, err = runRegisteredPythonWithOut(t, cancelCtx, rt, pythonInput("import time\ntime.sleep(5)"), tc)
 	testutil.FailErr(t, "A13 cancel", err)
 	resFact, ok = factOfKind(desc.Facts, api.ActionFactResult)
-	if !ok || resFact.Outcome != "interrupted" || desc.Status != "error" {
-		t.Fatalf("A13 cancel = status=%q result=%+v", desc.Status, resFact)
+	if !ok || resFact.Outcome != "refused" || out.Facts.PythonStageRuntimes[0].StopCode != string(pythonruntime.StopCancelled) || desc.Status != "error" {
+		t.Fatalf("A13 cancel = status=%q outcome=%q stage=%+v", desc.Status, resFact.Outcome, out.Facts.PythonStageRuntimes[0])
 	}
 
 	// 5. Preview server
@@ -199,7 +200,7 @@ func runStagedA13(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID
 	// 6. Refusal before Python ran (invalid args)
 	out = &tools.ToolInvocationOut{}
 	tc.Effects.Out = out
-	raw, err := rt.invoke(t, ctx, "", tc)
+	raw, err := rt.invoke(t, ctx, "", &tc)
 	if err == nil {
 		var refused command.ProgramOutcome
 		testutil.FailErr(t, "decode refusal", json.Unmarshal([]byte(raw), &refused))
