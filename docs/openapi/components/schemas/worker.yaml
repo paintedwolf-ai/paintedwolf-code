@@ -1,10 +1,7 @@
 components:
   schemas:
     ExecutionTarget:
-      type: string
-      enum:
-      - local
-      - runner
+      $ref: execution-target.generated.yaml#/components/schemas/ExecutionTarget
     SpawnReason:
       type: string
       enum:

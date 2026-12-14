@@ -124,7 +124,7 @@ func resolveDecision(t *testing.T, prompt workflowdef.UserFeedbackPrompt, choice
 			{
 				ID:                 "pick",
 				CompleteWhen:       "user_decision_received:pick",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 				OnEnter:            workflowdef.PhaseOnEnter{RequestUserFeedback: &prompt},
 				Next:               "done",
 			},

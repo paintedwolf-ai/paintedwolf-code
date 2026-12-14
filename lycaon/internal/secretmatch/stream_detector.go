@@ -32,7 +32,7 @@ func streamBudgetResource(resource string) string {
 	case "allocation_bytes":
 		return "screen_memory_bytes"
 	case "input_bytes":
-		return "screen_input_bytes"
+		return ScreenInputBytes
 	case "match_candidates":
 		return "screen_match_candidates"
 	default:

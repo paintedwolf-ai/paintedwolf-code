@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -30,17 +31,11 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		out.w = io.Discard
 	}
 	spec := p.command.spec
+	if p.operationMode.ReadOnly {
+		status, err := p.run(ctx, tc, streams)
+		return settle(status, err, spec.Name)
+	}
 	switch spec.Name {
-	case "git stash":
-		if len(p.command.beforeDash) > 0 && p.command.beforeDash[0] == "show" {
-			status, err := p.run(ctx, tc, streams)
-			return settle(status, err, spec.Name)
-		}
-	case "git clean":
-		if has(p.Argv, "-n") {
-			status, err := p.run(ctx, tc, streams)
-			return settle(status, err, spec.Name)
-		}
 	case "git init":
 		return runInit(ctx, p, tc, out, stderr)
 	case "git clone":
@@ -48,7 +43,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 	case "git apply":
 		return runApply(ctx, p, tc, streams, out, stderr)
 	}
-	write := spec.Name != "git ls-remote" && !bisectReads[spec.Name]
+	write := spec.Name != "git ls-remote" && !spec.ReadsOnly()
 	dir, repo, status, err := resolveCommandRepo(ctx, p, tc, stderr, write)
 	if err != nil || status != 0 {
 		return settle(status, err, spec.Name)
@@ -60,7 +55,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		// Refs and repository metadata are changes the file-change review never
 		// sees, so access prepared for that review cannot authorise them.
 		if projectpaths.ReliesOnPreparedAccess(tc, repo.Root) {
-			return settleMutationError(&toolrejection.ToolReject{Code: "FILE_CHANGE_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": repo.Root}}, toolcontract.EffectNone)
+			return settleMutationError(&toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": repo.Root}}, toolcontract.EffectNone)
 		}
 	}
 	scopedTC := withRepoRoot(tc, repo.Root)

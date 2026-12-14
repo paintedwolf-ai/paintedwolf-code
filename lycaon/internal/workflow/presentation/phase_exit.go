@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"strings"
 
@@ -83,7 +84,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 	auth := string(workflowdef.EffectiveAdvancePolicy(manifest, phase))
 	out := PhaseExitView{
 		AdvanceAuthority:    auth,
-		CoordinatorAdvances: auth == string(workflowdef.AdvanceWhenGateMetCoordinator),
+		CoordinatorAdvances: auth == string(api.AdvanceWhenGateMetCoordinator),
 		DepthParam:          strings.TrimSpace(phase.DepthParam),
 	}
 

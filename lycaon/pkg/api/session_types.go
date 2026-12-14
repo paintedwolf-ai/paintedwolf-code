@@ -310,17 +310,9 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
-)
-
-// CompletionReportDefectCode is the rejection code of a document requirement
-// a stored run report failed.
-type CompletionReportDefectCode string
-
-const (
-	CompletionReportDefectCodeFenceUnreadable      CompletionReportDefectCode = "REPORT_FENCE_UNREADABLE"
-	CompletionReportDefectCodeDocumentInvalid      CompletionReportDefectCode = "REPORT_DOCUMENT_INVALID"
-	CompletionReportDefectCodeClaimUnreported      CompletionReportDefectCode = "REPORT_CLAIM_UNREPORTED"
-	CompletionReportDefectCodeInventoryUnaccounted CompletionReportDefectCode = "REPORT_INVENTORY_UNACCOUNTED"
+	// BlueprintCardPhaseUnknown is a run on a phase that declares no role the
+	// card can show.
+	BlueprintCardPhaseUnknown BlueprintCardPhase = "unknown"
 )
 
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
@@ -397,28 +389,6 @@ const (
 	SourceTreeSectionKindProject SourceTreeSectionKind = "project"
 	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
-)
-
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
-// ContentTrustTier records whether the host trusts the content channel. Trust
-// never grants instruction authority.
-type ContentTrustTier string
-
-const (
-	ContentTrustTierTrusted   ContentTrustTier = "trusted"
-	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
-	ContentTrustTierUnknown   ContentTrustTier = "unknown"
 )
 
 // MessageReferenceKind identifies a retrieval target.
@@ -669,11 +639,27 @@ const (
 	FailureClassHostFault = "host_fault"
 )
 
+// failureClassCallerFault declares, for each failure class, whether the
+// outcome describes something the caller did. Only caller faults belong in
+// repetition accounting.
+var failureClassCallerFault = map[string]bool{
+	FailureClassOwnerError:             false,
+	FailureClassHostRejection:          true,
+	FailureClassPolicyRejection:        true,
+	FailureClassContentPolicyRejection: true,
+	FailureClassIsolationRejection:     true,
+	FailureClassHostFault:              false,
+}
+
 // CallerFault reports whether this outcome describes something the caller did.
-// Only these belong in repetition accounting. An outcome with no failure
-// recorded is a plain rejection and counts.
+// An outcome with no failure recorded is a plain rejection and counts; so does
+// a class nothing declares, since repetition accounting must not miss it.
 func (f *InvocationFailure) CallerFault() bool {
-	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
+	if f == nil {
+		return true
+	}
+	fault, declared := failureClassCallerFault[f.Class]
+	return fault || !declared
 }
 
 // VisualArtifactSource names the producer of a VisualArtifact.

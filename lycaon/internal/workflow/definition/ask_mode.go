@@ -31,10 +31,7 @@ func (m Manifest) PhaseRequiresAgent(phaseID string) bool {
 			return true
 		}
 	}
-	requiredEvidence := PhaseEvidenceRequirements(m, phaseID)
-	if slices.Contains(requiredEvidence, string(evidence.GateTypeVerify)) ||
-		slices.Contains(requiredEvidence, string(evidence.GateTypeTest)) ||
-		def.CompleteWhen == "closeout_gates_passed" {
+	if slices.Contains(PhaseEvidenceRequirements(m, phaseID), string(evidence.GateTypeVerify)) {
 		return true
 	}
 	binding, err := ResolveSurfaceBinding(m, phaseID, m.ID)
@@ -49,5 +46,5 @@ func (m Manifest) PhaseRequiresAgent(phaseID string) bool {
 		return true
 	}
 	row, err := catalog.Surface(binding.CoordinatorSurface)
-	return err != nil || row.RequiresAgent || row.Exit == "verdict"
+	return err != nil || row.RequiresAgent || row.Exit == surfacecatalog.ExitVerdict
 }

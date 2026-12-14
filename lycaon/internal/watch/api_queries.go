@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 // NotifyEvents wakes the host outbox after a watch or run transaction commits.
@@ -243,12 +244,7 @@ func IsAgentWatchKeepable(reg Registration) bool {
 	if reg.Owner.Kind == OwnerPerson || reg.Lifecycle.State != StateLive || len(reg.Conditions) == 0 {
 		return false
 	}
-	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
-			return false
-		}
-	}
-	return true
+	return allConditions(reg.Conditions, watchkind.IsStanding)
 }
 
 // SummarizeConditions formats watch conditions for Activity rows and proposal cards.

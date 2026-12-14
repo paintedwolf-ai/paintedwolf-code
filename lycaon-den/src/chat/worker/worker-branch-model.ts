@@ -1,4 +1,23 @@
-import type { WorkerTask } from "../../api/types.ts";
+import type { WorkerMergeStatus, WorkerResultDisposition, WorkerTask } from "../../api/types.ts";
+
+const RESULT_DISPOSITION_CLOSES_OVERLAY = {
+  unaccounted: false,
+  open: false,
+  accounted: false,
+  landed: true,
+  rejected: true,
+  shelved: true,
+} as const satisfies Record<WorkerResultDisposition, boolean>;
+
+const MERGE_STATUS_OVERLAY_OPEN = {
+  pending: true,
+  applying: true,
+  rebasing: true,
+  merged: false,
+  rejected: false,
+  orphaned: false,
+  aborted: false,
+} as const satisfies Record<WorkerMergeStatus, boolean>;
 
 function isWriteScoped(worker: WorkerTask): boolean {
   return worker.scope?.mode === "write";
@@ -6,23 +25,11 @@ function isWriteScoped(worker: WorkerTask): boolean {
 
 /** Pending, applying, and rebasing overlays remain open; terminal dispositions close them. */
 export function workerOverlayOpen(worker: WorkerTask): boolean {
-  if (
-    worker.result_disposition === "landed" ||
-    worker.result_disposition === "rejected" ||
-    worker.result_disposition === "shelved"
-  ) {
+  if (worker.result_disposition && RESULT_DISPOSITION_CLOSES_OVERLAY[worker.result_disposition]) {
     return false;
   }
-  switch (worker.merge_status) {
-    case "pending":
-    case "applying":
-    case "rebasing":
-      return true;
-    case "merged":
-    case "rejected":
-    case "orphaned":
-    case "aborted":
-      return false;
+  if (worker.merge_status) {
+    return MERGE_STATUS_OVERLAY_OPEN[worker.merge_status];
   }
   // Write worker finished before merge_status arrives on SSE.
   return isWriteScoped(worker) && worker.status === "complete";

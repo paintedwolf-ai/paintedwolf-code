@@ -1,13 +1,14 @@
 /** Formatting settings the host resolved from each tool's configuration. */
 
 import type { FormatSettings, FormatSettingsSource, FormatTool } from "../../../api/types.ts";
+import { FORMAT_TOOL } from "../../../api/vocab.generated.ts";
 
 export type FormatSources = readonly FormatSettingsSource[];
 
 const EDITORCONFIG = ".editorconfig";
 
 export function editorConfigSettings(sources: FormatSources): FormatSettings | undefined {
-  return sources.find((source) => source.tool === "editorconfig")?.settings;
+  return sources.find((source) => source.tool === FORMAT_TOOL.EDITORCONFIG)?.settings;
 }
 
 function configDepth(source: FormatSettingsSource): number {

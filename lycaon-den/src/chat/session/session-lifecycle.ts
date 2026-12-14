@@ -460,18 +460,18 @@ export async function sendChatPrompt(
       return;
     }
     // A replayed terminal submission remains a failure.
-    if (
-      accepted.status === "failed" ||
-      accepted.status === "interrupted" ||
-      accepted.status === "canceled"
-    ) {
-      const retryHint: Record<typeof accepted.status, string> = {
-        failed: "This prompt failed. Review its recorded actions and recovery options in the chat.",
-        interrupted:
-          "This prompt was interrupted. Review its recorded actions before continuing.",
-        canceled: "This prompt was canceled. Send it again to retry.",
-      };
-      throw new Error(retryHint[accepted.status]);
+    const retryHint = {
+      queued: null,
+      running: null,
+      complete: null,
+      failed: "This prompt failed. Review its recorded actions and recovery options in the chat.",
+      interrupted:
+        "This prompt was interrupted. Review its recorded actions before continuing.",
+      canceled: "This prompt was canceled. Send it again to retry.",
+    } as const satisfies Record<typeof accepted.status, string | null>;
+    const failureHint = retryHint[accepted.status];
+    if (failureHint !== null) {
+      throw new Error(failureHint);
     }
     admission.confirm();
     // Completed receipts require no admission hold.

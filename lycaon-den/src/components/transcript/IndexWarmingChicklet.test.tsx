@@ -7,6 +7,7 @@ import {
   indexWarmingChickletTitle,
   indexWarmingSkipNote,
   indexWarmingStatsLine,
+  indexWarmingTierDetail,
   indexWarmingToolName,
   indexWarmingTopicNote,
   indexWarmingTriggerDetail,
@@ -56,7 +57,7 @@ describe("IndexWarmingChicklet", () => {
           topic: "tailwind dark mode",
           hosts: ["tailwindcss.com"],
           pages: 2,
-          skip_reason: "hourly seed cap",
+          skip_reason: "hourly seed cap", skip_kind: "hourly_seed_cap",
         }}
       />
     ));
@@ -67,7 +68,7 @@ describe("IndexWarmingChicklet", () => {
     expect(title).not.toContain("tailwind dark mode");
     flush(() => fireEvent.click(disclosureToggle(card)));
     expect(container.textContent).toContain(
-      indexWarmingSkipNote("hourly seed cap"),
+      indexWarmingSkipNote("hourly seed cap", "hourly_seed_cap"),
     );
   });
 
@@ -126,6 +127,9 @@ describe("indexWarmingChickletTitle", () => {
   it("covers all session warm triggers without topic snippets", () => {
     expect(indexWarmingTriggerPhrase("search")).toBe("after web_search");
     expect(indexWarmingTriggerPhrase("fetch")).toBe("after fetch_url");
+    expect(indexWarmingTriggerPhrase("bootstrap")).toBe("background prefetch");
+    expect(indexWarmingTriggerDetail("stack_warm")).toContain("Background work");
+    expect(indexWarmingTopicNote("  docs.example  ", "history_rewarm")).toBe("docs.example");
     expect(
       indexWarmingChickletTitle({
         trigger: "fetch",
@@ -133,6 +137,54 @@ describe("indexWarmingChickletTitle", () => {
         topic: "Widget guide",
       }),
     ).toBe("after fetch_url · 0 hosts, 1 page");
+  });
+
+  it("covers declared warming tiers and skip kinds", () => {
+    expect(indexWarmingTierDetail(undefined)).toBeNull();
+    expect(indexWarmingTierDetail("crawl")).toContain("no Summarizer seed");
+    expect(indexWarmingTierDetail("seed")).toContain("Summarizer");
+    expect(indexWarmingTierDetail("crawl+seed")).toContain("Summarizer");
+    expect(indexWarmingSkipNote("timeout", "seed_failure")).toBe("Skipped — timeout.");
+    expect(indexWarmingSkipNote("other", undefined)).toBe("Skipped — other.");
+    expect(indexWarmingSkipNote("busy", "discovery_busy")).toContain("discovery slot");
+    expect(indexWarmingSkipNote("no model", "summarizer_unavailable")).toContain("no model");
+    expect(indexWarmingSkipNote("active", "interactive_search_active")).toContain("live search");
+  });
+
+  it("keeps unrecognized runtime trigger, tier, and skip_kind visibly unknown", () => {
+    const unknownTrigger = "future_trigger" as IndexWarmingMeta["trigger"];
+    const unknownTier = "future_tier" as IndexWarmingMeta["tier"];
+    const unknownSkipKind = "future_skip_kind" as IndexWarmingMeta["skip_kind"];
+
+    expect(indexWarmingTriggerPhrase(unknownTrigger)).toBe("unknown prefetch trigger");
+    expect(indexWarmingTriggerPhrase(unknownTrigger)).not.toBe("background prefetch");
+    expect(indexWarmingTriggerDetail(unknownTrigger)).toContain("unrecognized trigger");
+    expect(indexWarmingTriggerDetail(unknownTrigger)).not.toContain("Background work");
+    expect(indexWarmingTopicNote("  docs.example  ", unknownTrigger)).toBe("docs.example");
+    expect(indexWarmingTierDetail(unknownTier)).toContain("Unrecognized warming tier");
+    expect(indexWarmingSkipNote("custom limit", unknownSkipKind)).toBe(
+      "Skipped (unrecognized reason) — custom limit.",
+    );
+
+    const { container } = render(() => (
+      <IndexWarmingChicklet
+        meta={{
+          trigger: unknownTrigger,
+          tier: unknownTier,
+          topic: "docs.example",
+          pages: 1,
+          skip_reason: "custom limit",
+          skip_kind: unknownSkipKind,
+        }}
+      />
+    ));
+    const card = container.querySelector('[data-testid="index-warming-chicklet"]');
+    expect(rowSpokenLabel(card)).toContain("unknown prefetch trigger");
+    expect(rowSpokenLabel(card)).not.toContain("background prefetch");
+    flush(() => fireEvent.click(disclosureToggle(card)));
+    expect(container.textContent).toContain("unrecognized trigger");
+    expect(container.textContent).toContain("Unrecognized warming tier");
+    expect(container.textContent).toContain("Skipped (unrecognized reason) — custom limit.");
   });
 });
 

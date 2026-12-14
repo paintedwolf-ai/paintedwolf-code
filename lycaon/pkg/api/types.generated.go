@@ -537,7 +537,7 @@ type ApprovalConfigResponse struct {
 	// Read-only effective approval rules contributed by extension packs. Project entries are additive and can never replace device entries.
 	ManagedRules []ManagedApprovalRule `json:"managed_rules"`
 	// Effective ask-line (light|balanced|strict), after project overlay merge.
-	ApprovalPosture string `json:"approval_posture,omitempty"`
+	ApprovalPosture string `json:"approval_posture"`
 	// Effective AI rationale toggle after merge. Default true.
 	AIRationaleEnabled bool `json:"ai_rationale_enabled"`
 	// Effective never-ask override after merge. True means the approval layer is disabled outright — no discretionary, substrate, secret-screen, or detection asks. Global-only: a project overlay may restore asking but can never set this true. Default false.
@@ -895,9 +895,12 @@ func (v ApprovalSubject) MarshalJSON() ([]byte, error) {
 
 // ApprovalTarget
 type ApprovalTarget struct {
-	Kind    string         `json:"kind"`
-	Label   string         `json:"label"`
-	Details map[string]any `json:"details,omitempty"`
+	Kind           ApprovalTargetKind    `json:"kind"`
+	Label          string                `json:"label"`
+	IdentityStatus PackageIdentityStatus `json:"identity_status,omitempty"`
+	// Listeners holding the reviewed local ports, on local listen and loopback connect targets.
+	Holders []LoopbackListenerHolder `json:"holders,omitempty"`
+	Details map[string]any           `json:"details,omitempty"`
 }
 
 // ArtifactEvent A durable visual artifact was written or deleted. Clients re-read the artifact list for metadata and reference counts; written events carry content_hash so byte caches only invalidate when stored bytes change.
@@ -1301,7 +1304,7 @@ type BlueprintMeta struct {
 	Revision      int                       `json:"revision"`
 	RevisionKey   string                    `json:"revision_key"`
 	Status        BlueprintTranscriptStatus `json:"status"`
-	// Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which.
+	// Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared.
 	Phase          BlueprintCardPhase `json:"phase"`
 	PhaseLabel     string             `json:"phase_label"`
 	BlueprintTitle string             `json:"blueprint_title"`
@@ -1312,7 +1315,9 @@ type BlueprintMeta struct {
 
 // BlueprintSummary
 type BlueprintSummary struct {
-	ID    string `json:"id"`
+	ID string `json:"id"`
+	// Display label resolved from compatible workflows.
+	Label string `json:"label"`
 	Title string `json:"title"`
 	// Project-relative path under the overlay blueprints/ directory
 	Path                string          `json:"path"`
@@ -1585,6 +1590,8 @@ type BriefingRecordItem struct {
 	Reason     string `json:"reason,omitempty"`
 	// The excerpt submitted; absent for items that were not sent.
 	Text string `json:"text,omitempty"`
+	// How the stored text reads; absent on records stored before the host declared it.
+	TextForm BriefingTextForm `json:"text_form,omitempty"`
 }
 
 // BriefingRecordSection
@@ -2090,11 +2097,13 @@ func (v CodeScanPage) MarshalJSON() ([]byte, error) {
 
 // CommandActivity
 type CommandActivity struct {
-	ID      string               `json:"id"`
-	Group   string               `json:"group"`
-	Phase   CommandActivityPhase `json:"phase,omitempty"`
-	Label   string               `json:"label"`
-	Subject string               `json:"subject"`
+	ID    string `json:"id"`
+	Group string `json:"group"`
+	// Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group.
+	HeadlineTier int                  `json:"headline_tier"`
+	Phase        CommandActivityPhase `json:"phase,omitempty"`
+	Label        string               `json:"label"`
+	Subject      string               `json:"subject"`
 	// One-line screened process command for external processes and background launches; omitted for other activities.
 	ProcessTarget string `json:"process_target,omitempty"`
 	// Registered session-owned background job started by this activity.
@@ -2726,6 +2735,8 @@ func (v ComposeValidationDetails) MarshalJSON() ([]byte, error) {
 
 // ComposeValidationError
 type ComposeValidationError struct {
+	// Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body.
+	Path        string `json:"path,omitempty"`
 	Field       string `json:"field"`
 	Code        string `json:"code"`
 	Message     string `json:"message"`
@@ -2912,11 +2923,13 @@ func (v ContributionConfigurationProperty) MarshalJSON() ([]byte, error) {
 
 // ContributionEditorAction
 type ContributionEditorAction struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	TargetKind     string `json:"target_kind"`
-	TargetRequired bool   `json:"target_required,omitempty"`
-	Preset         string `json:"preset"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	TargetKind     string             `json:"target_kind"`
+	TargetRequired bool               `json:"target_required,omitempty"`
+	Preset         EditorActionPreset `json:"preset"`
+	// True when the preset's boundary lets the action write; a read-only action answers in prose.
+	Writes bool `json:"writes"`
 }
 
 // ContributionFrameResponse One complete projection of a captured contribution frame. Pure projection; never an independent source of truth.
@@ -3713,9 +3726,8 @@ func (v DetectionPackList) MarshalJSON() ([]byte, error) {
 // DetectionPackRejectedRow
 type DetectionPackRejectedRow struct {
 	// The pack id the row named. Absent when the row omitted one.
-	ID string `json:"id,omitempty"`
-	// Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail.
-	Code string `json:"code"`
+	ID   string                  `json:"id,omitempty"`
+	Code DetectionPackRejectCode `json:"code"`
 	// What was wrong, for display beside the row.
 	Detail string `json:"detail,omitempty"`
 }
@@ -4318,9 +4330,9 @@ type ExtensionPackSummary struct {
 	// SHA-256 package tree integrity from the scope lock
 	Integrity string `json:"integrity,omitempty"`
 	// Host API constraint declared by the package
-	ExtensionAPI      string `json:"extension_api"`
-	InstallationState string `json:"installation_state"`
-	InstallationScope string `json:"installation_scope"`
+	ExtensionAPI      string                     `json:"extension_api"`
+	InstallationState string                     `json:"installation_state"`
+	InstallationScope ExtensionInstallationScope `json:"installation_scope"`
 	// Direct dependency package ids mapped to requested SemVer constraints
 	Dependencies  map[string]string      `json:"dependencies"`
 	DependencyOf  []string               `json:"dependency_of,omitempty"`
@@ -4705,11 +4717,19 @@ type FileBriefingSection struct {
 	Text string `json:"text"`
 }
 
+// FileEditCheckout Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
+type FileEditCheckout struct {
+	WorktreeID string `json:"worktree_id"`
+	RootID     string `json:"root_id"`
+	Path       string `json:"path"`
+}
+
 // FileEditPreview
 type FileEditPreview struct {
 	Path string `json:"path"`
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID       string            `json:"root_id,omitempty"`
+	Checkout     *FileEditCheckout `json:"checkout,omitempty"`
 	Reference    FileEditReference `json:"reference"`
 	Added        int               `json:"added"`
 	Removed      int               `json:"removed"`
@@ -4733,10 +4753,11 @@ type FileEditSnapshot struct {
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID string `json:"root_id,omitempty"`
 	// The write removed the file; its diff has no current file target.
-	Deleted bool    `json:"deleted,omitempty"`
-	Path    string  `json:"path"`
-	Before  *string `json:"before,omitempty"`
-	After   string  `json:"after"`
+	Deleted  bool              `json:"deleted,omitempty"`
+	Path     string            `json:"path"`
+	Checkout *FileEditCheckout `json:"checkout,omitempty"`
+	Before   *string           `json:"before,omitempty"`
+	After    string            `json:"after"`
 }
 
 // FileSummariesSettingsResponse
@@ -5549,7 +5570,7 @@ type HistoryRetentionRule struct {
 
 // HistoryStorageLane
 type HistoryStorageLane struct {
-	ID string `json:"id"`
+	ID HistoryStorageLaneId `json:"id"`
 	// Retained file bytes, deduplicated within the lane. This is not exclusive filesystem allocation. The upgrade-recovery lane reports zero here because its independent snapshots may share physical extents with live files.
 	StoredBytes int64 `json:"stored_bytes"`
 	// Uncompressed content bytes where available. For upgrade-recovery, the sum of retained snapshot file lengths, which may share physical disk space and must not be added to a physical storage total.
@@ -5742,13 +5763,14 @@ func (v HostSecretRedactionMeta) MarshalJSON() ([]byte, error) {
 
 // IndexWarmingMeta
 type IndexWarmingMeta struct {
-	Trigger    string   `json:"trigger"`
-	Tier       string   `json:"tier,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
-	Pages      int      `json:"pages,omitempty"`
-	DurationMs int64    `json:"duration_ms,omitempty"`
-	SkipReason string   `json:"skip_reason,omitempty"`
+	Trigger    IndexWarmingTrigger  `json:"trigger"`
+	Tier       IndexWarmingTier     `json:"tier,omitempty"`
+	Topic      string               `json:"topic,omitempty"`
+	Hosts      []string             `json:"hosts,omitempty"`
+	Pages      int                  `json:"pages,omitempty"`
+	DurationMs int64                `json:"duration_ms,omitempty"`
+	SkipKind   IndexWarmingSkipKind `json:"skip_kind,omitempty"`
+	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
 // InvocationEvidence
@@ -6453,6 +6475,8 @@ type MessageContentPart struct {
 	Source string `json:"source,omitempty"`
 	// Optional MIME type for this text projection.
 	MediaType string `json:"media_type,omitempty"`
+	// Family the host detected for a payload attachment. Absent on other parts.
+	AttachmentKind AttachmentKind `json:"attachment_kind,omitempty"`
 	// Host-stamped visual derived from this attachment or path reference. Edit restoration keeps the original source part instead of relinking this derived image again.
 	ArtifactID string `json:"artifact_id,omitempty"`
 	// Stable blob ID for a payload attachment, used to restage Edit/rewind.
@@ -7714,7 +7738,7 @@ type ProviderMeta struct {
 	// True when credentials are saved for this provider instance.
 	CredentialPresent bool `json:"credential_present"`
 	// Credential source selected for this instance; environment hints are never a source.
-	CredentialSource string `json:"credential_source,omitempty"`
+	CredentialSource string `json:"credential_source"`
 	// When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
 	CredentialVerifiedAt *time.Time `json:"credential_verified_at,omitempty"`
 	// Outcome of the last explicit connection test for this instance's current configuration and credentials. Omitted until an explicit connection test runs after startup or the last configuration edit.
@@ -7875,8 +7899,8 @@ type QueueItem struct {
 // QueueMutateRequest
 type QueueMutateRequest struct {
 	// Upgrade the session to Agent when sending queued prompts.
-	Mode *SessionMode `json:"mode,omitempty"`
-	Op   string       `json:"op,omitempty"`
+	Mode *SessionMode  `json:"mode,omitempty"`
+	Op   QueueMutateOp `json:"op,omitempty"`
 	// Queue revision the mutation was authored against; stale mutations are rejected atomically.
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
@@ -8124,9 +8148,9 @@ func (v RestoreWorkerWorkspaceResponse) MarshalJSON() ([]byte, error) {
 
 // RetainedComparisonSource
 type RetainedComparisonSource struct {
-	Kind       string `json:"kind"`
-	ViewID     string `json:"view_id"`
-	Comparison string `json:"comparison"`
+	Kind       string                   `json:"kind"`
+	ViewID     string                   `json:"view_id"`
+	Comparison SourceRetainedComparison `json:"comparison"`
 	// The recorded outside file ID. Use without root_id or path.
 	FileID     string `json:"file_id,omitempty"`
 	RootID     string `json:"root_id,omitempty"`
@@ -8658,17 +8682,17 @@ type SearchHistogramBucket struct {
 // SearchHit
 type SearchHit struct {
 	// Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
-	HitID           string  `json:"hit_id"`
-	HitKind         string  `json:"hit_kind"`
-	Source          string  `json:"source"`
-	Score           float64 `json:"score,omitempty"`
-	SessionID       string  `json:"session_id,omitempty"`
-	SourceRef       string  `json:"source_ref,omitempty"`
-	LegID           string  `json:"leg_id,omitempty"`
-	Handle          string  `json:"handle,omitempty"`
-	ParentSessionID string  `json:"parent_session_id,omitempty"`
-	WorkerID        string  `json:"worker_id,omitempty"`
-	ProjectID       string  `json:"project_id"`
+	HitID           string        `json:"hit_id"`
+	HitKind         SearchHitKind `json:"hit_kind"`
+	Source          string        `json:"source"`
+	Score           float64       `json:"score,omitempty"`
+	SessionID       string        `json:"session_id,omitempty"`
+	SourceRef       string        `json:"source_ref,omitempty"`
+	LegID           string        `json:"leg_id,omitempty"`
+	Handle          string        `json:"handle,omitempty"`
+	ParentSessionID string        `json:"parent_session_id,omitempty"`
+	WorkerID        string        `json:"worker_id,omitempty"`
+	ProjectID       string        `json:"project_id"`
 	// Attached root for live file and code hits, when known.
 	RootID      string `json:"root_id,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
@@ -8784,12 +8808,12 @@ func (v SearchReplaceApplyResponse) MarshalJSON() ([]byte, error) {
 
 // SearchReplaceFileOutcome
 type SearchReplaceFileOutcome struct {
-	RootID  string `json:"root_id"`
-	Path    string `json:"path"`
-	Applied bool   `json:"applied"`
-	Skipped bool   `json:"skipped"`
-	Reason  string `json:"reason,omitempty"`
-	Matches int    `json:"matches,omitempty"`
+	RootID  string                  `json:"root_id"`
+	Path    string                  `json:"path"`
+	Applied bool                    `json:"applied"`
+	Skipped bool                    `json:"skipped"`
+	Reason  SearchReplaceSkipReason `json:"reason,omitempty"`
+	Matches int                     `json:"matches,omitempty"`
 }
 
 // SearchReplaceFilePreview
@@ -9980,8 +10004,8 @@ func (v SourceComparisonFrame) MarshalJSON() ([]byte, error) {
 
 // SourceComparisonIntent
 type SourceComparisonIntent struct {
-	Mode     string                 `json:"mode"`
-	Expanded []SourceComparisonFold `json:"expanded,omitempty"`
+	Mode     SourceComparisonDisplayMode `json:"mode"`
+	Expanded []SourceComparisonFold      `json:"expanded,omitempty"`
 }
 
 // SourceComparisonLocation
@@ -10598,9 +10622,8 @@ type SourceOperationStatus struct {
 	OperationID     string               `json:"operation_id"`
 	Complete        bool                 `json:"complete"`
 	State           SourceOperationState `json:"state"`
-	// Current work phase. Progress counts describe that phase and may reset on phase changes.
-	Phase     string `json:"phase"`
-	Operation string `json:"operation"`
+	Phase           SourceOperationPhase `json:"phase"`
+	Operation       string               `json:"operation"`
 	// Cancellation is available before filesystem publication; published changes finish reconciliation and support undo through file history.
 	Cancelable       bool           `json:"cancelable"`
 	EntriesProcessed int64          `json:"entries_processed"`
@@ -10711,11 +10734,11 @@ type SourceReaderMatch struct {
 
 // SourceReaderRow
 type SourceReaderRow struct {
-	Index int              `json:"index"`
-	End   int              `json:"end"`
-	Kind  string           `json:"kind"`
-	Text  string           `json:"text"`
-	Peer  *SourceReaderRow `json:"peer,omitempty"`
+	Index int                 `json:"index"`
+	End   int                 `json:"end"`
+	Kind  SourceReaderRowKind `json:"kind"`
+	Text  string              `json:"text"`
+	Peer  *SourceReaderRow    `json:"peer,omitempty"`
 	// UTF-16 offset within the original line for a bounded fragment.
 	Column       int                 `json:"column,omitempty"`
 	BeforeLine   int                 `json:"before_line"`
@@ -11619,8 +11642,8 @@ type StandingWatchRevisionRequest struct {
 
 // StandingWatchTarget
 type StandingWatchTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      StandingWatchTargetKind `json:"kind"`
+	SessionID string                  `json:"session_id,omitempty"`
 }
 
 // StartWorkflowRunRequest
@@ -11924,10 +11947,12 @@ type ToolResult struct {
 	Action *ActionDescriptor `json:"action,omitempty"`
 	// Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result.
 	CardFacts []ActionFact `json:"card_facts,omitempty"`
-	// Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+	// Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
+	// What an instruct_worker call did.
+	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
@@ -12632,7 +12657,7 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
+	Kind         WatchConditionKind     `json:"kind"`
 	ProcessID    string                 `json:"process_id,omitempty"`
 	Cursor       int64                  `json:"cursor,omitempty"`
 	URL          string                 `json:"url,omitempty"`
@@ -12663,11 +12688,11 @@ type WatchEvent struct {
 
 // WatchGate
 type WatchGate struct {
-	Kind   string `json:"kind"`
-	RootID string `json:"root_id,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Glob   string `json:"glob,omitempty"`
-	Ref    string `json:"ref,omitempty"`
+	Kind   WatchGateKind `json:"kind"`
+	RootID string        `json:"root_id,omitempty"`
+	Path   string        `json:"path,omitempty"`
+	Glob   string        `json:"glob,omitempty"`
+	Ref    string        `json:"ref,omitempty"`
 }
 
 // WatchRun
@@ -12836,15 +12861,15 @@ func (v WebResearchSettings) MarshalJSON() ([]byte, error) {
 
 // WebResearchWarmActivity
 type WebResearchWarmActivity struct {
-	At         string   `json:"at"`
-	Trigger    string   `json:"trigger"`
-	Tier       string   `json:"tier,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
-	Pages      int      `json:"pages,omitempty"`
-	DurationMs int64    `json:"duration_ms,omitempty"`
-	SkipReason string   `json:"skip_reason,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
+	At         string              `json:"at"`
+	Trigger    IndexWarmingTrigger `json:"trigger"`
+	Tier       IndexWarmingTier    `json:"tier,omitempty"`
+	Topic      string              `json:"topic,omitempty"`
+	Hosts      []string            `json:"hosts,omitempty"`
+	Pages      int                 `json:"pages,omitempty"`
+	DurationMs int64               `json:"duration_ms,omitempty"`
+	SkipReason string              `json:"skip_reason,omitempty"`
+	SessionID  string              `json:"session_id,omitempty"`
 }
 
 // WorkerChangeReport
@@ -13095,6 +13120,15 @@ type WorkerHistoryRound struct {
 	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
 	CreatedAt     string             `json:"created_at"`
 	SettledAt     string             `json:"settled_at,omitempty"`
+}
+
+// WorkerInstructReceipt
+type WorkerInstructReceipt struct {
+	Outcome WorkerInstructOutcome `json:"outcome"`
+	// The worker round the instruction reached.
+	Round int64 `json:"round,omitempty"`
+	// The instruction's place in the worker conversation.
+	InstructionSeq int64 `json:"instruction_seq"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.

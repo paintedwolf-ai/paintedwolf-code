@@ -2,7 +2,7 @@ package tools
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"net"
 	"os"
@@ -245,8 +245,8 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	tctx.Socket = InvocationSocket{
 		SocketGrants: []confine.SocketGrant{g}, SocketActionDigest: "action-digest", SocketCapabilityRuntime: sockets,
 	}
-	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != isolation.CodeSocketPermitRequired {
-		t.Fatalf("socket without a permit = %+v, want %s", reject, isolation.CodeSocketPermitRequired)
+	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
+		t.Fatalf("socket without a permit = %+v, want %s", reject, policycode.SandboxSocketPermitRequired)
 	}
 
 	tctx.Socket = InvocationSocket{}
@@ -254,8 +254,8 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 		DirectIPRequested: true, DirectIPActionDigest: "action-digest", DirectIPRequestDigest: "request",
 		DirectIPConfineDigest: "confinement", DirectIPCapabilityRuntime: emptyDirectIPRuntime{},
 	}
-	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != isolation.CodeDirectIPAuthorizationChanged {
-		t.Fatalf("direct IP without a permit = %+v, want %s", reject, isolation.CodeDirectIPAuthorizationChanged)
+	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != policycode.SandboxDirectIpAuthorizationChanged {
+		t.Fatalf("direct IP without a permit = %+v, want %s", reject, policycode.SandboxDirectIpAuthorizationChanged)
 	}
 }
 
@@ -293,7 +293,7 @@ func TestConfineRequestForSpawnConsumesPermit(t *testing.T) {
 	if reject == nil {
 		t.Fatal("expected reject after permit consumption")
 	}
-	if reject.Code != "SANDBOX_SOCKET_PERMIT_REQUIRED" {
+	if reject.Code != policycode.SandboxSocketPermitRequired {
 		t.Fatalf("reject code = %q, want SANDBOX_SOCKET_PERMIT_REQUIRED", reject.Code)
 	}
 }

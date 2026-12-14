@@ -126,7 +126,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindHostExecution, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
@@ -135,7 +135,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindProcessControl, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
@@ -144,7 +144,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindCredentialStore, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = CredentialStoreWhat
 		presentation.IfWrong = CredentialStoreIfWrong
@@ -207,13 +207,9 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 	)
 }
 
-// leadFactKeys orders the facts shown on the approval card. A missing target
-// leads: the human must see the path is not there before weighing a grant.
-var leadFactKeys = []string{"file.exists", "destination.state", "session.state", "effect.class"}
-
 // leadFact lifts the primary gate's most distinguishing citation onto the face.
 func leadFact(primary api.ApprovalGate, cited []PresentedFact) string {
-	for _, key := range leadFactKeys {
+	for _, key := range gate.LeadFactKeys() {
 		for _, fact := range cited {
 			if fact.Gate == primary && fact.Key == key && strings.TrimSpace(fact.Value) != "" {
 				return sentenceCase(fact.Value)
@@ -290,7 +286,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		}
 		details := map[string]any{
 			"system": pkg.System, "manager": execution.Manager,
-			"operation": execution.Operation, "identity_status": pkg.Status,
+			"operation":                   execution.Operation,
 			"ambient_credentials_removed": boundary.AmbientCredentialsRemoved,
 			"protected_reads_denied":      boundary.ProtectedReadsDenied,
 			"approved_read_paths":         boundary.ApprovedReadPaths,
@@ -323,7 +319,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		if pkg.StatusDetail != "" {
 			details["identity_detail"] = pkg.StatusDetail
 		}
-		targets = append(targets, ApprovalTarget{Kind: "package", Label: label, Details: details})
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindPackage, Label: label, IdentityStatus: pkg.Status, Details: details})
 	}
 	return ApprovalSubject{
 		Kind:    ApprovalSubjectPackageSet,
@@ -436,7 +432,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 		return ApprovalSubject{
 			Kind:    ApprovalSubjectAction,
 			Title:   firstNonEmpty(title, "Allow network: "+host),
-			Targets: []ApprovalTarget{{Kind: "destination", Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindDestination, Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 		}, nil
 	}
 	label := strings.TrimSpace(action.Presentation.Command)
@@ -452,7 +448,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 	}
 	return ApprovalSubject{
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
-		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindAction, Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 	}, nil
 }
 
@@ -460,7 +456,7 @@ func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) Appro
 	targets := make([]ApprovalTarget, 0, len(sockets))
 	for _, socket := range sockets {
 		// Subject paths are display; the authority deltas keep the exact bytes.
-		targets = append(targets, ApprovalTarget{Kind: "socket", Label: reviewDisplayText(socket.ApprovedPath), Details: map[string]any{
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindSocket, Label: reviewDisplayText(socket.ApprovedPath), Details: map[string]any{
 			"approved_path": reviewDisplayText(socket.ApprovedPath), "resolved_path": reviewDisplayText(socket.ResolvedPath),
 			"already_chat_granted": socket.AlreadyChatGranted,
 		}})
@@ -474,7 +470,7 @@ func directIPApprovalSubject(title string, direct *DirectIPCapability) ApprovalS
 		label = "Direct outbound networking"
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectDirectIP, Title: firstNonEmpty(title, "Allow direct network access"), Targets: []ApprovalTarget{{
-		Kind: "direct_ip", Label: label, Details: map[string]any{
+		Kind: api.ApprovalTargetKindDirectIP, Label: label, Details: map[string]any{
 			"visibility": direct.Visibility, "af_unix": direct.AFUnix,
 			"declared_destinations": direct.DeclaredDestinations,
 		},
@@ -493,7 +489,7 @@ func secretApprovalSubject(title string, secret *SecretScreen) ApprovalSubject {
 		details["occurrences"] = secret.Occurrences
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectSecret, Title: firstNonEmpty(title, "Review detected credential"), Targets: []ApprovalTarget{{
-		Kind: "secret", Label: secretEvidenceLabel(secret), Details: details,
+		Kind: api.ApprovalTargetKindSecret, Label: secretEvidenceLabel(secret), Details: details,
 	}}}
 }
 

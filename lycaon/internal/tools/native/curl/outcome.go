@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -186,7 +187,7 @@ func (inv *invocation) failure(err error) (toolcontract.ProducerResult, error) {
 }
 
 func (inv *invocation) refused(err error, code int) (toolcontract.ProducerResult, error) {
-	stop := "COMMAND_OPERAND_INVALID"
+	stop := policycode.CommandOperandInvalid
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		stop = reject.Code
 	}

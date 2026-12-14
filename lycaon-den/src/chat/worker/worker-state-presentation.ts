@@ -4,9 +4,10 @@ import type {
   WorkerState,
   WorkerTask,
 } from "../../api/types.ts";
+import { isWorkerStatusInProgress } from "../../api/vocab-groups.generated.ts";
 import type { PendingWorkerApproval } from "./worker-approval-model.ts";
 import { workerFailureDisplay } from "./worker-failure-model.ts";
-import { workerDependencyLabel } from "./workers-model.ts";
+import { summaryRowStatus, workerDependencyLabel } from "./workers-model.ts";
 
 export type WorkerDispositionBadge = {
   disposition: WorkerResultDisposition;
@@ -28,6 +29,15 @@ function clipOneLine(text: string | undefined, max = 120): string | undefined {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+const RESULT_DISPOSITION_STATE = {
+  unaccounted: "delivered",
+  open: "delivered",
+  landed: "idle",
+  rejected: "idle",
+  shelved: "idle",
+  accounted: "idle",
+} as const satisfies Record<WorkerResultDisposition, WorkerState>;
+
 /** Derived worker state from board or round facts; never marks change ops as execution. */
 function derivedWorkerState(
   worker?: WorkerTask,
@@ -37,7 +47,7 @@ function derivedWorkerState(
   if (!worker) return undefined;
   if (worker.status === "failed") return "failed";
   if (worker.status === "canceled") return "closed";
-  if (worker.status === "running" || worker.status === "waiting" || worker.status === "held") {
+  if (isWorkerStatusInProgress(worker.status)) {
     return "working";
   }
   if (worker.status === "pending") {
@@ -46,17 +56,16 @@ function derivedWorkerState(
       : "working";
   }
   if (worker.status === "complete") {
-    const resStatus = worker.result?.status?.trim().toLowerCase();
-    if (resStatus === "needs_decision" || resStatus === "needs_input") {
-      return "asking";
-    }
+    if (summaryRowStatus(worker.result?.status) === "needs_decision") return "asking";
     const disp = worker.result_disposition;
-    if (disp === "unaccounted" || disp === "open") return "delivered";
-    if (disp === "landed" || disp === "rejected" || disp === "shelved" || disp === "accounted") {
-      return "idle";
-    }
+    if (disp) return RESULT_DISPOSITION_STATE[disp];
   }
   return undefined;
+}
+
+/** Parked is the typed wait: the board's reason or the job's waiting status; reason text only describes it. */
+function workerParked(worker?: WorkerTask, boardWorker?: BoardWorker): boolean {
+  return boardWorker?.reason === "parked" || worker?.status === "waiting";
 }
 
 /** Sentence-case status badge label when collaboration state facts are present. */
@@ -68,15 +77,7 @@ export function workerStateBadgeLabel(
   if (pendingApproval || boardWorker?.reason === "approval_wait") {
     return "Waiting for approval";
   }
-  const parkedReason =
-    boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
-  if (
-    boardWorker?.reason === "parked" ||
-    worker?.status === "waiting" ||
-    Boolean(parkedReason)
-  ) {
-    return "Parked";
-  }
+  if (workerParked(worker, boardWorker)) return "Parked";
   const state = derivedWorkerState(worker, boardWorker);
   switch (state) {
     case "planned":
@@ -162,13 +163,9 @@ export function workerFactActivityLine(
     const question = clipOneLine(boardWorker?.question);
     return question ? `Asking: ${question}` : "Waiting for an answer";
   }
-  const parkedReason =
-    boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
-  if (
-    boardWorker?.reason === "parked" ||
-    worker?.status === "waiting" ||
-    Boolean(parkedReason)
-  ) {
+  if (workerParked(worker, boardWorker)) {
+    const parkedReason =
+      boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
     return parkedReason ? `Parked · ${parkedReason}` : "Parked — waiting for condition";
   }
   if (state === "failed" || worker?.status === "failed") {

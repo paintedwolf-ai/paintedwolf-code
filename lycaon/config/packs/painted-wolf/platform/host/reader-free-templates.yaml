@@ -1,0 +1,43 @@
+# Guidance templates that render without a reader, by how they render.
+#   utility: a zero-tool model utility prompt (no tools are offered).
+#   structural_guidance: a structural guidance fragment with no capability facts.
+#   structural_inject: a structural inject with no capability facts.
+# Every other guidance template needs a reader. Refs name guidance/<ref>.
+templates:
+  compaction/chunk-summary-system: utility
+  compaction/resume-user: utility
+  compaction/session-summary-system: utility
+  curator/system: utility
+  curator/user: utility
+  utility/activity-change-system: utility
+  utility/activity-change-user: utility
+  utility/commit-message-system: utility
+  utility/pick-seeds-system: utility
+  utility/pick-seeds-user: utility
+  utility/project-name-system: utility
+  utility/rationale-system: utility
+  utility/rationale-user: utility
+  utility/session-title-system: utility
+  utility/step-change-system: utility
+  utility/step-change-user: utility
+  utility/today-line: utility
+  utility/verify-detect-system: utility
+  utility/worker-result-system: utility
+  utility/worker-result-user: utility
+  enrich/overlay-parent-rejected: structural_guidance
+  reject/_reject: structural_guidance
+  reject/spec-posture-block: structural_guidance
+  survey/grep-empty-structural: structural_guidance
+  survey/grep-empty-text: structural_guidance
+  survey/grep-scope-dense: structural_guidance
+  survey/jq-zoom: structural_guidance
+  utility/catalog-discovery: structural_guidance
+  utility/source-remove-permanent: structural_guidance
+  agents-md: structural_inject
+  blueprint: structural_inject
+  execution-state: structural_inject
+  scan-guidance-ephemeral: structural_inject
+  synthesis-evidence: structural_inject
+  view-context: structural_inject
+  worker-messages: structural_inject
+  worker-round: structural_inject

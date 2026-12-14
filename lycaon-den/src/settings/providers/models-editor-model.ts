@@ -1,5 +1,6 @@
 import { localGenerationView, localModelDisplayName } from "./local-generation-model.ts";
 import type {
+  LocalRuntimeState,
   ModelPolicy,
   ModelPolicyPatch,
   ModelRef,
@@ -194,8 +195,12 @@ export function providerObservedStatusHints(provider: ProviderMeta): string[] {
       case "unreachable":
         hints.push(MODELS_SETTINGS_COPY.observedTestUnreachable(lastTest.checked_at));
         break;
-      default:
+      case "failed":
         hints.push(MODELS_SETTINGS_COPY.observedTestFailed(lastTest.checked_at));
+        break;
+      default:
+        lastTest.status satisfies never;
+        hints.push(MODELS_SETTINGS_COPY.observedTestUnknown(lastTest.checked_at));
         break;
     }
   } else if (provider.credential_verified_at) {
@@ -373,6 +378,19 @@ export function policyHasModelAssignments(policy: ModelPolicy): boolean {
   return refs.some((ref) => Boolean(ref?.provider_id && ref.model));
 }
 
+const ASSIGNABLE_MLX_STATES = {
+  downloading: false,
+  opted_out: false,
+  idle: true,
+  loading: true,
+  ready: false,
+  repairing: false,
+  unavailable: false,
+  repair_required: false,
+  insufficient_memory: true,
+  stopped: false,
+} as const satisfies Record<LocalRuntimeState, boolean>;
+
 function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined {
   const local = provider.local_runtime;
   if (
@@ -383,14 +401,7 @@ function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined
   ) {
     return undefined;
   }
-  switch (local.state) {
-    case "idle":
-    case "loading":
-    case "insufficient_memory":
-      return local.selected_model;
-    default:
-      return undefined;
-  }
+  return ASSIGNABLE_MLX_STATES[local.state] ? local.selected_model : undefined;
 }
 
 /** Flat list of provider models available for assignment. */

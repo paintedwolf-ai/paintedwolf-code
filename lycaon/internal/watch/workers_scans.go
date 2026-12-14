@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,7 +34,7 @@ type OpenWorkerDecisionFact struct {
 type SettledWorkerFact struct {
 	WorkerHandle string
 	JobID        string
-	Status       string
+	Status       api.WorkerStatus
 	Summary      string
 }
 
@@ -47,7 +48,7 @@ type ScanDoneFact struct {
 
 // WorkerWatchEvent describes a live worker lifecycle event delivered to a coordinator session.
 type WorkerWatchEvent struct {
-	Kind                  string
+	Kind                  watchkind.WorkerEvent
 	WorkerHandle          string
 	JobID                 string
 	Outcome               string
@@ -91,8 +92,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 	}
 	needsSnapshot := false
 	for _, cond := range req.Conditions {
-		switch cond.Kind {
-		case "worker_decision_needed", "worker_failed", "next_worker_done", "all_workers_idle", "overlay_promote_pending", "scan_done":
+		if watchkind.Is(cond.Kind, watchkind.NeedsCoordinatorSnapshot) {
 			needsSnapshot = true
 		}
 	}
@@ -139,7 +139,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				continue
 			}
 			for _, w := range snap.SettledWorkers {
-				if api.WorkerStatus(w.Status) != api.WorkerStatusFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
+				if w.Status != api.WorkerStatusFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
@@ -168,7 +168,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				outcome := awaitstore.OutcomeSatisfied
-				if api.WorkerStatus(w.Status) == api.WorkerStatusFailed {
+				if w.Status == api.WorkerStatusFailed {
 					outcome = awaitstore.OutcomeFailed
 				}
 				out = append(out, MatchInput{
@@ -179,7 +179,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 						"kind":    "next_worker_done",
 						"worker":  handle,
 						"job_id":  w.JobID,
-						"status":  w.Status,
+						"status":  string(w.Status),
 						"summary": w.Summary,
 					},
 				})
@@ -256,7 +256,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 	for _, reg := range regs {
 		matched := false
 		for _, cond := range reg.Conditions {
-			if (cond.Kind == "worker_decision_needed" || cond.Kind == "next_worker_done") &&
+			if watchkind.Is(cond.Kind, watchkind.MatchesWorkerDecision) &&
 				workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				matched = true
 				break
@@ -290,7 +290,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			continue
 		}
 		for _, cond := range reg.Conditions {
-			if cond.Kind != "worker_decision_needed" && cond.Kind != "next_worker_done" {
+			if !watchkind.Is(cond.Kind, watchkind.MatchesWorkerDecision) {
 				continue
 			}
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
@@ -394,7 +394,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 		for altIdx, cond := range reg.Conditions {
 			switch cond.Kind {
 			case "next_worker_done":
-				if (ev.Kind == "terminal" || ev.Kind == "notice" || ev.Kind == "message") &&
+				if ev.Kind.SettlesNextWorkerDone() &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					outcome := awaitstore.Outcome(strings.TrimSpace(ev.Outcome))
 					if outcome == "" {
@@ -419,7 +419,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "worker_failed":
-				if ev.Kind == "terminal" && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
+				if ev.Kind.ReportsFailure() && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					failOcc := occ
 					if failOcc == "" {

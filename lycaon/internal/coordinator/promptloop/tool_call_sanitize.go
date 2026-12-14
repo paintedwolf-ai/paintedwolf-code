@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
@@ -72,9 +73,9 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 
 func toolCallRepeatableStateful(tc api.ToolCall) bool {
 	switch normalizeToolName(tc.Name) {
-	case "terminal_send", "page_act":
+	case toolcontract.ToolTerminalSend, toolcontract.ToolPageAct:
 		return strings.TrimSpace(tc.ID) != ""
-	case "write":
+	case toolcontract.ToolWrite:
 		app, _ := tc.Args["append"].(bool)
 		return app && strings.TrimSpace(tc.ID) != ""
 	default:

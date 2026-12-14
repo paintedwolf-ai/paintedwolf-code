@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -19,13 +20,13 @@ func ProgramSyntaxObservation(tool string, err error) *toolrejection.ToolReject 
 		return nil
 	}
 	switch diagnostic.Code {
-	case "COMMAND_SYNTAX_INVALID", "COMMAND_SYNTAX_UNSUPPORTED", "COMMAND_LIMIT_EXCEEDED", "COMMAND_OPERAND_INVALID":
+	case policycode.CommandSyntaxInvalid, policycode.CommandSyntaxUnsupported, policycode.CommandLimitExceeded, policycode.CommandOperandInvalid:
 		unit := diagnostic.SourceName
 		if unit == "" {
 			unit = "submitted"
 		}
 		facts, projectionErr := (toolcontract.ProgramDiagnostic{
-			Stage: toolcontract.SyntaxDiagnosticStage, Code: diagnostic.Code,
+			Stage: toolcontract.SyntaxDiagnosticStage, Code: diagnostic.Code.String(),
 			SourceUnitID: unit, Span: diagnostic.Span, Expected: diagnostic.Expected,
 			Limit: diagnostic.Limit, Unit: diagnostic.Unit, Maximum: diagnostic.Maximum,
 			Observed: diagnostic.Observed, Parser: diagnostic.Parser,

@@ -53,6 +53,25 @@ func TestMessageUserInstructionContentExcludesAttachmentParts(t *testing.T) {
 	}
 }
 
+// Marking reads one declared axis: whether somebody outside this machine wrote
+// the bytes. Externally written content is never trusted for instructions, and
+// an origin nothing declares is neither marked nor trusted.
+func TestExternalAuthorshipIsOneAxis(t *testing.T) {
+	for origin, traits := range messageOrigins {
+		if got := defaultContentTrustTier(origin); got != traits.trust {
+			t.Errorf("defaultContentTrustTier(%q) = %q, want declared %q", origin, got, traits.trust)
+		}
+		if origin.IsExternallyAuthored() && traits.trust != ContentTrustTierUntrusted {
+			t.Errorf("origin %q is external but starts %q", origin, traits.trust)
+		}
+	}
+	for _, undeclared := range []MessageOrigin{"", MessageOrigin("undeclared_origin")} {
+		if undeclared.IsExternallyAuthored() || defaultContentTrustTier(undeclared) != ContentTrustTierUnknown {
+			t.Errorf("undeclared origin %q must be unmarked and of unknown trust", undeclared)
+		}
+	}
+}
+
 // Trust never increases under transformation: a summary of untrusted content
 // is not trusted, and nothing consumed is unknown rather than trusted.
 func TestTrustNeverIncreasesUnderTransformation(t *testing.T) {

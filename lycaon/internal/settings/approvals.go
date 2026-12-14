@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -33,29 +34,29 @@ const (
 type ApprovalCategory string
 
 const (
-	ApprovalCategoryTool    ApprovalCategory = "tool"
-	ApprovalCategoryCommand ApprovalCategory = "command"
-	ApprovalCategoryMCP     ApprovalCategory = "mcp"
-	ApprovalCategoryPath    ApprovalCategory = "path"
+	ApprovalCategoryTool    = ApprovalCategory(hitl.ApprovalGrantCategoryTool)
+	ApprovalCategoryCommand = ApprovalCategory(hitl.ApprovalGrantCategoryCommand)
+	ApprovalCategoryMCP     = ApprovalCategory(hitl.ApprovalGrantCategoryMCP)
+	ApprovalCategoryPath    = ApprovalCategory(hitl.ApprovalGrantCategoryPath)
 	// ApprovalCategoryHostResource gates process host resources.
-	ApprovalCategoryHostResource ApprovalCategory = "host_resource"
+	ApprovalCategoryHostResource = ApprovalCategory(hitl.ApprovalGrantCategoryHostResource)
 	// ApprovalCategoryHost gates outbound hostnames.
-	ApprovalCategoryHost ApprovalCategory = "host"
+	ApprovalCategoryHost = ApprovalCategory(hitl.ApprovalGrantCategoryHost)
 	// ApprovalCategorySocketPath is a durable exact AF_UNIX local-service lease.
-	ApprovalCategorySocketPath ApprovalCategory = hitl.ApprovalGrantCategorySocketPath
+	ApprovalCategorySocketPath = ApprovalCategory(hitl.ApprovalGrantCategorySocketPath)
 	// ApprovalCategorySecret grants exact secret identities.
-	ApprovalCategorySecret ApprovalCategory = hitl.ApprovalGrantCategorySecret
+	ApprovalCategorySecret = ApprovalCategory(hitl.ApprovalGrantCategorySecret)
 	// ApprovalCategorySecretRedact withholds exact secret identities.
-	ApprovalCategorySecretRedact ApprovalCategory = hitl.ApprovalGrantCategorySecretRedact
+	ApprovalCategorySecretRedact = ApprovalCategory(hitl.ApprovalGrantCategorySecretRedact)
 
 	// ApprovalCategoryActionSet is host-minted exact-action authority. Pattern is
 	// a digest of the enumerated GrantKeys; ExactActionSet carries the keys.
-	ApprovalCategoryActionSet ApprovalCategory = hitl.ApprovalGrantCategoryActionSet
+	ApprovalCategoryActionSet = ApprovalCategory(hitl.ApprovalGrantCategoryActionSet)
 
 	// ApprovalCategoryPackageCoordinate authorizes execution of verified package coordinates.
-	ApprovalCategoryPackageCoordinate ApprovalCategory = hitl.ApprovalGrantCategoryPackageCoordinate
+	ApprovalCategoryPackageCoordinate = ApprovalCategory(hitl.ApprovalGrantCategoryPackageCoordinate)
 	// ApprovalCategoryLocalPort authorizes local-network port listen and/or connect access.
-	ApprovalCategoryLocalPort ApprovalCategory = hitl.ApprovalGrantCategoryLocalPort
+	ApprovalCategoryLocalPort = ApprovalCategory(hitl.ApprovalGrantCategoryLocalPort)
 )
 
 // ApprovalRule is one deny/ask policy rule.
@@ -481,8 +482,7 @@ func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) [
 	defer s.mu.RUnlock()
 
 	layers := []string{"bundled"}
-	if s.global != nil && (len(s.global.Rules) > 0 || len(s.global.Grants) > 0 || s.global.Posture != "" ||
-		s.global.AIRationale != nil || s.global.NeverAsk != nil) {
+	if s.global != nil && approvalConfigHasContent(*s.global, true) {
 		layers = append(layers, "global")
 	}
 	if scope == llm.SettingsScopeProject && projectDir != "" {
@@ -495,7 +495,28 @@ func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) [
 }
 
 func projectOverlayActive(cfg ApprovalConfig) bool {
-	return len(cfg.Rules) > 0 || cfg.Posture != "" || cfg.AIRationale != nil || cfg.NeverAsk != nil
+	return approvalConfigHasContent(cfg, false)
+}
+
+func approvalConfigHasContent(cfg ApprovalConfig, includeGrants bool) bool {
+	if !includeGrants {
+		cfg.Grants = nil
+	}
+	v := reflect.ValueOf(cfg)
+	for i := range v.NumField() {
+		f := v.Field(i)
+		switch f.Kind() {
+		case reflect.Slice, reflect.Map:
+			if f.Len() > 0 {
+				return true
+			}
+		default:
+			if !f.IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // UpsertGlobalGrant stores a host-minted project or device lease.

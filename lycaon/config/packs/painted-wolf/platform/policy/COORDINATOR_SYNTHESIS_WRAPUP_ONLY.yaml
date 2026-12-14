@@ -8,6 +8,7 @@ when: paintedwolf.surface == "implement_synthesis" && paintedwolf.synthesis_wrap
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Tool not allowed on read-only report turn
 what: '{{ tool }} is not offered on the current synthesis report turn.'
 cause: The request admits only its declared report and evidence-recovery tools.

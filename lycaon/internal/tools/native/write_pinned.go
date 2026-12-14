@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -78,7 +79,7 @@ func conflictsWithPin(err error) bool {
 		return true
 	}
 	reject := toolrejection.AsToolReject(err)
-	return reject != nil && reject.Code == "TEXT_WRITE_CONFLICT"
+	return reject != nil && reject.Code == policycode.TextWriteConflict
 }
 
 // landPinnedText lands through the same document owner or write door as a
@@ -106,7 +107,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 	}
 	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
 	if !ok {
-		return landing{}, &toolrejection.ToolReject{Code: "EDITOR_DOCUMENT_CHANGING", Data: map[string]any{"path": resolved.DisplayPath}}
+		return landing{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	pin := input.Destination
 	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: pin.DocumentRevision, Content: newContent,
@@ -205,7 +206,7 @@ func (t *WriteTool) applyPinnedBytes(ctx context.Context, input WriteInput, tctx
 	exists := current.Mode != toolcontract.AbsentRevision
 	if st.Editor != nil {
 		if !utf8.Valid(input.Bytes) {
-			return WriteResult{}, &toolrejection.ToolReject{Code: "WRITE_BINARY_DENIED", Data: map[string]any{
+			return WriteResult{}, &toolrejection.ToolReject{Code: policycode.WriteBinaryDenied, Data: map[string]any{
 				"path": resolved.DisplayPath, "bytes": len(input.Bytes), "reason": "binary output into an open text document", "max_file_bytes": readcaps.MaxMutationBytes,
 			}}
 		}
@@ -287,7 +288,7 @@ func landPinnedBytes(ctx context.Context, tctx tools.ToolContext, resolved proje
 // verifyRawBase compares the held destination with the captured file bytes,
 // whatever their size or encoding; an empty base requires absence.
 func verifyRawBase(target fseffect.Target, path, baseSHA256 string) error {
-	conflict := &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": path, "text_base_changed": true}}
+	conflict := &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": path, "text_base_changed": true}}
 	if baseSHA256 == "" {
 		if _, err := target.Lstat(); os.IsNotExist(err) {
 			return nil

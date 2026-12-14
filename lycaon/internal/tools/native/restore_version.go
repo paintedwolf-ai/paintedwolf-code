@@ -4,18 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RestoreVersionTool restores a file to a retained source version.
@@ -73,7 +74,7 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 	ledger := tctx.Source.History.Files
 	if ledger == nil {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_UNAVAILABLE",
+			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
 				"path":   path,
 				"detail": "the source ledger is not configured for this session",
@@ -102,7 +103,7 @@ func (t *RestoreVersionTool) Run(ctx context.Context, args map[string]any, tctx 
 	targetContent, ok := targetVer.Text()
 	if !ok {
 		return "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_UNAVAILABLE",
+			Code: policycode.SourceVersionUnavailable,
 			Data: map[string]any{
 				"path":       path,
 				"version_id": targetVersionID,
@@ -139,7 +140,7 @@ func resolveRestorableVersion(
 	if targetVersionID == "" {
 		if errors.Is(err, sourceledger.ErrHistoryNotFound) || head.FileID == "" {
 			return sourceledger.RestorableVersion{}, "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_NOT_FOUND",
+				Code: policycode.SourceVersionNotFound,
 				Data: map[string]any{
 					"path":   path,
 					"detail": fmt.Sprintf("no recorded history for %s", path),
@@ -152,7 +153,7 @@ func resolveRestorableVersion(
 		}
 		if len(versionsResult.Versions) < 2 {
 			return sourceledger.RestorableVersion{}, "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_NO_PREDECESSOR",
+				Code: policycode.SourceVersionNoPredecessor,
 				Data: map[string]any{
 					"path":   path,
 					"detail": fmt.Sprintf("file %s has only one recorded version (%s)", path, head.VersionID),
@@ -169,7 +170,7 @@ func resolveRestorableVersion(
 		}
 		if curr != baseVersionID {
 			return sourceledger.RestorableVersion{}, "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_BASE_MISMATCH",
+				Code: policycode.SourceVersionBaseMismatch,
 				Data: map[string]any{
 					"path":     path,
 					"expected": baseVersionID,
@@ -184,7 +185,7 @@ func resolveRestorableVersion(
 	if err != nil {
 		if errors.Is(err, sourceledger.ErrHistoryNotFound) {
 			return sourceledger.RestorableVersion{}, "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_NOT_FOUND",
+				Code: policycode.SourceVersionNotFound,
 				Data: map[string]any{
 					"path":       path,
 					"version_id": targetVersionID,
@@ -194,7 +195,7 @@ func resolveRestorableVersion(
 		}
 		if errors.Is(err, sourceledger.ErrVersionUnavailable) {
 			return sourceledger.RestorableVersion{}, "", &toolrejection.ToolReject{
-				Code: "SOURCE_VERSION_UNAVAILABLE",
+				Code: policycode.SourceVersionUnavailable,
 				Data: map[string]any{
 					"path":       path,
 					"version_id": targetVersionID,
@@ -207,7 +208,7 @@ func resolveRestorableVersion(
 
 	if head.FileID != "" && targetVer.FileID != "" && targetVer.FileID != head.FileID {
 		return sourceledger.RestorableVersion{}, "", &toolrejection.ToolReject{
-			Code: "SOURCE_VERSION_PATH_MISMATCH",
+			Code: policycode.SourceVersionPathMismatch,
 			Data: map[string]any{
 				"path":       path,
 				"version_id": targetVersionID,

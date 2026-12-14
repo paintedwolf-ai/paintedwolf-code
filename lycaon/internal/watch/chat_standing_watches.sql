@@ -5,5 +5,5 @@ SELECT wr.watch_id, wr.project_id, sws.name, wr.revision
 		   'enabled', 'paused'
 		   -- codegen:WatchState.open:end
 		 )
-		   AND json_extract(sws.target_json, '$.kind') = 'existing_chat'
+		   AND json_extract(sws.target_json, '$.kind') = ?
 		   AND json_extract(sws.target_json, '$.session_id') = ?

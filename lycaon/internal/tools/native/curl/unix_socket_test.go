@@ -12,7 +12,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -66,7 +67,7 @@ func TestCurlUnixSocketReachesItsReviewedService(t *testing.T) {
 	h := newHarness(t)
 	path := serveSocket(t)
 	refused := h.curl(t.Context(), "-s", "--unix-socket", path, "http://localhost/version")
-	if reject := toolrejection.AsToolReject(refused.err); reject == nil || reject.Code != isolation.CodeSocketPermitRequired {
+	if reject := toolrejection.AsToolReject(refused.err); reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
 		t.Fatalf("unreviewed socket: %v", refused.err)
 	}
 	// The executor retains a reviewed socket argument as an object, as here.

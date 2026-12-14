@@ -12,6 +12,7 @@ import type {
   WatchRunEvent,
 } from "../api/types.ts";
 import { persistAppStateInBackground } from "../store/app-state-background-write.ts";
+import { projectWatchPayload } from "./project-watch-payload.ts";
 import {
   appStateUnwritten,
   flushAppState,
@@ -133,13 +134,41 @@ function getSessionState(sessionId: string): SessionState {
   return s;
 }
 
-function isEndedRunStatus(status: WatchRun["status"]): boolean {
+const WATCH_RUN_STATUS_META = {
+  pending: { active: false, ended: false, needsAttention: false },
+  queued: { active: false, ended: false, needsAttention: false },
+  running: { active: true, ended: false, needsAttention: false },
+  waiting_for_owner: { active: true, ended: false, needsAttention: true },
+  completed: { active: false, ended: true, needsAttention: false },
+  failed: { active: false, ended: true, needsAttention: false },
+  fenced: { active: false, ended: true, needsAttention: false },
+  canceled: { active: false, ended: true, needsAttention: false },
+  skipped_overlap: { active: false, ended: true, needsAttention: false },
+  skipped_unchanged: { active: false, ended: true, needsAttention: false },
+  skipped_daily_cap: { active: false, ended: true, needsAttention: false },
+  skipped_busy: { active: false, ended: true, needsAttention: false },
+  missed: { active: false, ended: true, needsAttention: false },
+} as const satisfies Record<WatchRun["status"], { active: boolean; ended: boolean; needsAttention: boolean }>;
+
+const STANDING_WATCH_PAUSE_REASON_ALERT = {
+  person: false,
+  consecutive_failures: true,
+  target_unavailable: true,
+  owner_access_revoked: false,
+} as const satisfies Record<NonNullable<StandingWatch["state_reason"]>, boolean>;
+
+export function isStandingWatchAlertPaused(
+  watch: Pick<StandingWatch, "state" | "state_reason">,
+): boolean {
   return (
-    status !== "pending" &&
-    status !== "queued" &&
-    status !== "running" &&
-    status !== "waiting_for_owner"
+    watch.state === "paused" &&
+    watch.state_reason != null &&
+    STANDING_WATCH_PAUSE_REASON_ALERT[watch.state_reason]
   );
+}
+
+function isEndedRunStatus(status: WatchRun["status"]): boolean {
+  return WATCH_RUN_STATUS_META[status].ended;
 }
 
 function buildProjectView(
@@ -178,10 +207,7 @@ function buildProjectView(
       seenRunIds.add(run.run_id);
       if (run.status === "queued") {
         queuedRuns.push(run);
-      } else if (
-        (run.status === "running" || run.status === "waiting_for_owner") &&
-        run.session_id
-      ) {
+      } else if (WATCH_RUN_STATUS_META[run.status].active && run.session_id) {
         activeRunBySession.set(run.session_id, { watch: sw, run });
       } else if (isEndedRunStatus(run.status) && run.ended_at) {
         const endedMs = Date.parse(run.ended_at);
@@ -200,10 +226,8 @@ function buildProjectView(
   const needsAttention = standingWatches.some(
     (w) =>
       w.state === "disabled" ||
-      (w.state === "paused" &&
-        (w.state_reason === "consecutive_failures" ||
-          w.state_reason === "target_unavailable")) ||
-      w.active_run?.status === "waiting_for_owner",
+      isStandingWatchAlertPaused(w) ||
+      (w.active_run != null && WATCH_RUN_STATUS_META[w.active_run.status].needsAttention),
   );
 
   return {
@@ -324,11 +348,12 @@ function applyProjectWatchesSnapshot(
   s.agent.clear();
   for (const item of snap.watches) {
     s.revisions.set(item.watch_id, item.revision);
-    if (item.standing_watch) {
-      s.standing.set(item.watch_id, item.standing_watch);
-    } else if (item.agent_watch) {
-      s.agent.set(item.watch_id, item.agent_watch);
-      upsertSessionWatchInternal(item.agent_watch);
+    const routed = projectWatchPayload(item);
+    if (routed?.kind === "standing") {
+      s.standing.set(item.watch_id, routed.watch);
+    } else if (routed?.kind === "agent") {
+      s.agent.set(item.watch_id, routed.watch);
+      upsertSessionWatchInternal(routed.watch);
     }
   }
   s.hasUnpriced = snap.has_unpriced_standing_watch;
@@ -484,10 +509,11 @@ export function ensureSessionWatchesHydrated(
 }
 
 function applyProjectedWatch(pw: ProjectWatch): void {
-  if (pw.standing_watch) {
-    upsertStandingWatchInStore(pw.standing_watch);
-  } else if (pw.agent_watch) {
-    upsertAgentWatchInStore(pw.agent_watch);
+  const routed = projectWatchPayload(pw);
+  if (routed?.kind === "standing") {
+    upsertStandingWatchInStore(routed.watch);
+  } else if (routed?.kind === "agent") {
+    upsertAgentWatchInStore(routed.watch);
   }
 }
 
@@ -528,8 +554,7 @@ export function applyWatchRunUpdatedEvent(
       const existingRuns = (sw.recent_runs ?? []).filter(
         (r) => r.run_id !== ev.run.run_id,
       );
-      const isActive =
-        ev.run.status === "running" || ev.run.status === "waiting_for_owner";
+      const isActive = WATCH_RUN_STATUS_META[ev.run.status].active;
       const nextActive = isActive
         ? ev.run
         : sw.active_run?.run_id === ev.run.run_id

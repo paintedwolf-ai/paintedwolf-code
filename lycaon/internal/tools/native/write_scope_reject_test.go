@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -70,7 +71,7 @@ func TestWriteToolPlanWriterScopeAllowedAndDenied(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := tc.run()
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "WRITE_SCOPE_DENIED" {
+			if reject == nil || reject.Code != policycode.WriteScopeDenied {
 				t.Fatalf("product mutation: result %q error %v, want WRITE_SCOPE_DENIED", out, err)
 			}
 			if reject.Data["tool"] != tc.tool || reject.Data["profile"] != "plan_write_only" || reject.Data["path"] != tc.path {

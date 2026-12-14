@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -155,7 +157,7 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	}
 	actorPersonID = strings.TrimSpace(actorPersonID)
 	if actorPersonID == "" {
-		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
@@ -197,7 +199,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	}
 	actorPersonID, sessionID, handle = strings.TrimSpace(actorPersonID), strings.TrimSpace(sessionID), strings.TrimSpace(handle)
 	if actorPersonID == "" {
-		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	agentReg, err := loadAgentWatchForKeep(ctx, e.store, sessionID, handle)
 	if err != nil {
@@ -281,7 +283,7 @@ func loadAgentWatchForKeep(ctx context.Context, s *Store, sessionID, handle stri
 		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
 	}
 	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
+		if !watchkind.Is(c.Kind, watchkind.IsStanding) {
 			return Registration{}, &KeepUnavailableError{Handle: handle, Reason: fmt.Sprintf("condition %s cannot be kept as a standing watch", c.Kind)}
 		}
 	}

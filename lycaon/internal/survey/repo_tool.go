@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -86,13 +87,13 @@ func (t *RepoTool) Run(ctx context.Context, args map[string]any, tctx tools.Tool
 func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.ToolContext) (RepoResponse, error) {
 	bundleID, relPath := request.Bundle, request.Path
 	if request.LayoutDepth != nil && *request.LayoutDepth < 0 {
-		return RepoResponse{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"operation": "survey_repo", "argument": "depth", "word": *request.LayoutDepth, "minimum": int64(0)})
+		return RepoResponse{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"operation": "survey_repo", "argument": "depth", "word": *request.LayoutDepth, "minimum": int64(0)})
 	}
 	if t == nil || t.Boundary == nil || t.BaseCatalog == nil {
 		return RepoResponse{}, fmt.Errorf("survey_repo: not configured")
 	}
 	if bundleID == "" {
-		return RepoResponse{}, &toolrejection.ToolReject{Code: "SURVEY_BUNDLE_REQUIRED", Data: map[string]any{}}
+		return RepoResponse{}, &toolrejection.ToolReject{Code: policycode.SurveyBundleRequired, Data: map[string]any{}}
 	}
 	if relPath == "" {
 		relPath = "."
@@ -111,7 +112,7 @@ func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.T
 	}
 	if _, ok := cat.Bundles[bundleID]; !ok {
 		return RepoResponse{}, &toolrejection.ToolReject{
-			Code: "SURVEY_BUNDLE_UNKNOWN",
+			Code: policycode.SurveyBundleUnknown,
 			Data: map[string]any{"bundle": bundleID, "available": cat.BundleIDs()},
 		}
 	}
@@ -130,7 +131,7 @@ func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.T
 	})
 	if err != nil {
 		if errors.Is(err, ErrSurveyPathEscape) {
-			return RepoResponse{}, &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": relPath}}
+			return RepoResponse{}, &toolrejection.ToolReject{Code: policycode.SurveyPathEscape, Data: map[string]any{"path": relPath}}
 		}
 		return RepoResponse{}, err
 	}

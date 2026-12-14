@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -155,7 +156,7 @@ func TestHeldProgramEnvelopeRejectsRelabeledRowAndInterveningReplace(t *testing.
 		})
 		outcome, err := executor.ApplyProgramProgress(t.Context(), prepared, store, nativeProgressFixture{store}, nil, marker, tc)
 		var rejected *toolrejection.ToolReject
-		if !errors.As(err, &rejected) || rejected.Code != "PROGRESS_STALE_BASIS" || !outcome.OwnerInvoked || outcome.Outcome.Updated {
+		if !errors.As(err, &rejected) || rejected.Code != policycode.ProgressStaleBasis || !outcome.OwnerInvoked || outcome.Outcome.Updated {
 			t.Fatalf("stale relabeled update = %+v / %v, want PROGRESS_STALE_BASIS", outcome, err)
 		}
 		changedIDs, _ := rejected.Data["changed_ids"].([]string)
@@ -202,7 +203,7 @@ func TestHeldProgramEnvelopeRejectsRelabeledRowAndInterveningReplace(t *testing.
 		})
 		outcome, err := executor.ApplyProgramProgress(t.Context(), prepared, store, nativeProgressFixture{store}, nil, marker, tc)
 		var rejected *toolrejection.ToolReject
-		if !errors.As(err, &rejected) || rejected.Code != "PROGRESS_STALE_BASIS" || !outcome.OwnerInvoked || outcome.Outcome.Updated {
+		if !errors.As(err, &rejected) || rejected.Code != policycode.ProgressStaleBasis || !outcome.OwnerInvoked || outcome.Outcome.Updated {
 			t.Fatalf("stale replace = %+v / %v, want PROGRESS_STALE_BASIS", outcome, err)
 		}
 		after, err := store.Snapshot(t.Context(), "session")

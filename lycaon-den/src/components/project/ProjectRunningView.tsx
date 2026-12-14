@@ -2,6 +2,7 @@ import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, ProjectBackgroundProcess } from "../../api/types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
+import { isSidecarDisconnected } from "../../platform/connection/sidecar-status.ts";
 import {
   activityFocusRequest,
   clearActivityFocusRequest,
@@ -132,9 +133,7 @@ export function ProjectRunningView(props: Props) {
     clearActivityFocusRequest(request.serial);
   });
 
-  const isDisconnected = () =>
-    props.appStore.state.sidecarStatus === "disconnected" ||
-    props.appStore.state.sidecarStatus === "reconnecting";
+  const isDisconnected = () => isSidecarDisconnected(props.appStore.state.sidecarStatus);
 
   const hasStandingSection = () =>
     watchesView().standingWatches.length > 0 || editorSeed() != null;

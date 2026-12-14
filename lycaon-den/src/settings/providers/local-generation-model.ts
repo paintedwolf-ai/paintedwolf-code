@@ -1,4 +1,5 @@
 import type { LocalGenerationStatus, ProviderMeta } from "../../api/types.ts";
+import { isLocalRuntimeStateBusy } from "../../api/vocab-groups.generated.ts";
 
 const STATES = {
   downloading: { label: "Installing", detail: "The model is being installed on this device." },
@@ -19,13 +20,15 @@ export function localModelWaitingForMemory(status?: LocalGenerationStatus): bool
 
 export function localGenerationView(provider: Pick<ProviderMeta, "local_runtime">) {
   const status = provider.local_runtime;
-  const state = status?.state ?? "unavailable";
+  const state = status?.state;
   const replace = state === "repair_required" && status?.recovery_action !== "repair";
   const action = replace ? "none" : status?.recovery_action ?? "none";
   const waitingForMemory = localModelWaitingForMemory(status);
   const presentation = waitingForMemory
     ? { label: "Waiting for memory", detail: "The local model will load when enough memory is available." }
-    : STATES[state];
+    : state !== undefined
+      ? STATES[state]
+      : STATES.unavailable;
   return {
     ...presentation,
     detail: replace ? "Download the model again or import a signed offline bundle." : presentation.detail,
@@ -34,7 +37,7 @@ export function localGenerationView(provider: Pick<ProviderMeta, "local_runtime"
     action,
     actionLabel: action === "repair" ? "Repair model" : state === "idle" ? "Load model" : "Try again",
     reinstall: action === "reinstall",
-    busy: state === "loading" || state === "repairing" || state === "downloading",
+    busy: isLocalRuntimeStateBusy(state),
   };
 }
 

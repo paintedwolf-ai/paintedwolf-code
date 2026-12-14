@@ -41,6 +41,37 @@ const (
 	SurfaceExtensionSuggestions = "extension_suggestions"
 )
 
+var agentPolicySurfaceLabels = map[string]string{
+	SurfaceAgentsMD:             "project instructions (AGENTS.md)",
+	SurfaceSkills:               "project skills",
+	SurfacePromptOverrides:      "project prompt overrides",
+	SurfaceProjectSettings:      "project approval and workflow settings",
+	SurfaceProjectMCP:           "project MCP providers",
+	SurfaceScanConfig:           "project scan settings",
+	SurfaceExtensionConfig:      "project extension settings",
+	SurfaceExtensionSuggestions: "project extension suggestions",
+}
+
+// AllAgentPolicySurfaces returns every declared project trust surface id.
+func AllAgentPolicySurfaces() []string {
+	return []string{
+		SurfaceAgentsMD,
+		SurfaceSkills,
+		SurfaceProjectSettings,
+		SurfaceProjectMCP,
+		SurfaceScanConfig,
+		SurfacePromptOverrides,
+		SurfaceExtensionConfig,
+		SurfaceExtensionSuggestions,
+	}
+}
+
+// SurfaceCoverageLabel returns the human-readable coverage copy for a trust surface.
+func SurfaceCoverageLabel(surface string) (string, bool) {
+	label, ok := agentPolicySurfaceLabels[surface]
+	return label, ok
+}
+
 // PromptFilesDirName holds a project's prompt replacements inside the overlay.
 const PromptFilesDirName = "prompt_files"
 

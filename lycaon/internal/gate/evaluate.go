@@ -12,6 +12,9 @@ import (
 // Verdict reports whether an action proceeds silently or requires review.
 type Verdict string
 
+// ExecutionBoundaryFact is the cited fact key naming the execution boundary.
+const ExecutionBoundaryFact = FactBoundaryExecution
+
 const (
 	// Silent means no live gate fired. The action proceeds and is recorded.
 	Silent Verdict = "silent"
@@ -28,6 +31,8 @@ type Decision struct {
 	Cited []Fact
 	// ReasonKey groups repeat diagnostics independently of authority.
 	ReasonKey string
+	// Reasons carries structured gate reasons matching ReasonKey.
+	Reasons []Reason
 	// Posture is the ask-line this decision was evaluated under. Downstream
 	// ladder shaping reads it here so the card and the verdict share one input.
 	Posture Posture
@@ -65,12 +70,14 @@ func (d *Decision) Reuse() Reuse {
 	}
 	out := Reuse{Shape: ReusePredicate, Scope: ScopeDevice, DayCarrier: ScopeDevice}
 	for _, cited := range d.Cited {
-		if cited.Key == "secret.issuer_unverified" {
+		n, ok := reuseCatalog.facts[cited.Key]
+		if !ok {
+			continue
+		}
+		if !n.reuse.Offered() {
 			return Reuse{}
 		}
-		if cited.Key == "boundary.execution" {
-			out = Reuse{Shape: ReusePredicate, Scope: ScopeChat, DayCarrier: ScopeChat}
-		}
+		out = Reuse{Shape: n.reuse.Shape, Scope: n.reuse.Scope, DayCarrier: n.reuse.Scope}
 	}
 	for _, g := range d.Gates() {
 		r := ReuseFor(g)
@@ -262,7 +269,7 @@ func packageExecutionKnown(execution *PackageExecution) bool {
 		return false
 	}
 	for _, pkg := range execution.Packages {
-		if pkg.Status != "resolved" || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
+		if pkg.Status != api.PackageIdentityResolved || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
 			return false
 		}
 	}
@@ -274,7 +281,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 		fact("package.manager", execution.Manager, "package_execution_catalog"),
 		fact("package.operation", execution.Operation, "package_execution_catalog"),
 		fact("boundary.ambient_secrets", "removed", "confinement"),
-		fact("boundary.egress", "registry-only without another decision", "confinement"),
+		fact(FactBoundaryEgress, "registry-only without another decision", "confinement"),
 	}
 	for _, pkg := range execution.Packages {
 		cited = append(cited, fact("package.system", pkg.System, "registry_identity"))
@@ -286,7 +293,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 		if pkg.AgeDays != nil {
 			cited = append(cited, fact("package.age_days", strconv.Itoa(*pkg.AgeDays), "registry_identity"))
 		}
-		cited = append(cited, fact("package.identity_status", pkg.Status, "registry_identity"))
+		cited = append(cited, fact("package.identity_status", string(pkg.Status), "registry_identity"))
 		if pkg.SourceRepository != "" {
 			cited = append(cited, fact("package.source_repository", pkg.SourceRepository, "registry_identity"))
 		}
@@ -371,10 +378,12 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 		missing = stampFacts(api.GateIncompleteFacts, missing)
 		// The reason key is a constant so hitl scopes this gate's quiet to the
 		// exact action; a quiet on "the host cannot tell" cannot generalise.
+		incompleteReason := Reason{Gate: api.GateIncompleteFacts, Subject: "unreported"}
 		return Ask, &Decision{
 			Primary:   api.GateIncompleteFacts,
 			Cited:     missing,
-			ReasonKey: string(api.GateIncompleteFacts) + ":unreported",
+			ReasonKey: incompleteReason.Segment(),
+			Reasons:   []Reason{incompleteReason},
 			Posture:   p,
 		}
 	}
@@ -385,10 +394,15 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 	sort.SliceStable(fired, func(i, j int) bool { return rank(fired[i]) < rank(fired[j]) })
 	cited := make([]Fact, 0)
 	var reasons []string
+	var structured []Reason
 	for _, firedGate := range fired {
 		cited = append(cited, stampFacts(firedGate, citedByGate[firedGate])...)
 		if reason := reasonByGate[firedGate]; reason != "" {
-			reasons = append(reasons, string(firedGate)+":"+reason)
+			segment := string(firedGate) + ":" + reason
+			reasons = append(reasons, segment)
+			if parsed, ok := ParseReasonSegment(segment); ok {
+				structured = append(structured, parsed)
+			}
 		}
 	}
 	return Ask, &Decision{
@@ -396,6 +410,7 @@ func Evaluate(f Facts, p Posture) (Verdict, *Decision) {
 		Also:      fired[1:],
 		Cited:     cited,
 		ReasonKey: strings.Join(reasons, "|"),
+		Reasons:   structured,
 		Posture:   p,
 	}
 }
@@ -497,7 +512,7 @@ func secretOutbound(f Facts, p Posture) (bool, []Fact, string) {
 		fact("secret.source", secretSourceValue(f.Payload.Source), "payload_provenance"),
 	}
 	if f.Payload.IssuerUnverified {
-		cited = append(cited, fact("secret.issuer_unverified", "true", "managed_response"))
+		cited = append(cited, fact(FactSecretIssuerUnverified, "true", "managed_response"))
 	}
 	if f.Payload.SourceKind != "" {
 		cited = append(cited, fact("secret.source_kind", f.Payload.SourceKind, "payload_provenance"))
@@ -539,17 +554,17 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 	if f.ProcessAccess != "" || f.Containment.HostExecution || f.Containment.ProcessControl || f.Containment.CredentialStore {
 		covered := f.LeasedExact || f.ExecutionCapabilityLeased
 		if !covered {
-			subject := "process_control"
+			subject := string(UnobservedProcessControl)
 			if f.Containment.CredentialStore && !f.Containment.ProcessControl {
-				subject = "credential_store"
+				subject = string(UnobservedCredentialStore)
 			}
 			if f.ProcessAccess != "" {
-				subject = "native_process:" + f.ProcessAccess
+				subject = string(UnobservedNativeProcess) + ":" + string(f.ProcessAccess)
 			}
 			if f.Containment.HostExecution {
-				subject = "host_execution"
+				subject = string(UnobservedHostExecution)
 			}
-			return true, []Fact{fact("boundary.execution", subject, "host")}, subject
+			return true, []Fact{fact(FactBoundaryExecution, subject, "host")}, subject
 		}
 		if f.Containment.HostExecution || f.ProcessAccess != "" {
 			return false, nil, ""
@@ -562,7 +577,7 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 		return true, []Fact{
 			fact("boundary.applied", "no", "confine"),
 			fact("boundary.visibility", "neither writes nor destinations are observed", "confine"),
-		}, "unconfined"
+		}, string(UnobservedUnconfined)
 	}
 	if f.Leased && f.Containment.SocketCount == 0 {
 		return false, nil, ""
@@ -570,7 +585,7 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 	switch {
 	case f.Containment.DirectIP && !f.Leased:
 		return true, []Fact{
-			fact("boundary.egress", EgressDirectIP, "confine"),
+			fact(FactBoundaryEgress, EgressDirectIP, "confine"),
 			fact("boundary.visibility", "destinations are not observed", "confine"),
 		}, EgressDirectIP
 	case f.Containment.SocketCount > 0:
@@ -594,20 +609,12 @@ func authorityMisuse(f Facts) (bool, []Fact, string) {
 	if !reaches && !f.Detection.Local {
 		return false, nil, ""
 	}
-	location := "local_machine"
-	if reaches {
-		location = "external_system"
-	}
-	recovery := "unknown"
-	if f.Detection.Unrecoverable {
-		recovery = "unrecoverable"
-	}
 	return true, []Fact{
 		fact("detection.rule", firstNonEmpty(f.Detection.RuleTitle, f.Detection.RuleID), "detection_pack"),
 		fact("detection.pack", f.Detection.PackID, "detection_pack"),
-		fact("effect.class", detectionEffectClass(*f.Detection, reaches), "detection_pack"),
-		fact("effect.location", location, "detection_pack"),
-		fact("effect.recovery", recovery, "detection_pack"),
+		fact(FactKeyEffectClass, detectionEffectClass(*f.Detection, reaches), "detection_pack"),
+		fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
+		fact("effect.recovery", string(EffectRecoveryOf(f.Detection.Unrecoverable)), "detection_pack"),
 	}, f.Detection.PackID + "/" + f.Detection.RuleID
 }
 
@@ -669,7 +676,7 @@ func fileFacts(t FileTarget) []Fact {
 	}
 	// Only a missing target is notable; an existing one cites no existence fact.
 	if t.Exists != nil && !*t.Exists {
-		facts = append(facts, fact("file.exists", "this path doesn't exist", "boundary"))
+		facts = append(facts, fact(FactKeyFileExists, "this path doesn't exist", "boundary"))
 	}
 	if t.OtherTargetCount > 0 {
 		facts = append(facts, fact("file.other_count", strconv.Itoa(t.OtherTargetCount), "tool_args"))
@@ -720,7 +727,7 @@ func agentChosenOutbound(f Facts, p Posture) (bool, []Fact, string) {
 	cited := []Fact{
 		fact("destination.host", endpointLabel(*f.Destination), "egress_broker"),
 		fact("destination.origin", origin, "egress_broker"),
-		fact("effect.class", reason, "egress_broker"),
+		fact(FactKeyEffectClass, reason, "egress_broker"),
 	}
 	if registry := f.Destination.PublicRegistry; registry != "" {
 		cited = append(cited, fact("destination.registry", "public package registry: "+registry, "package_registries"))
@@ -728,11 +735,11 @@ func agentChosenOutbound(f Facts, p Posture) (bool, []Fact, string) {
 	// Cite exposure only where it withdrew a baseline.
 	withdrawn := f.Destination.PublicRegistry != "" || f.Destination.DisplayedLink
 	if f.Ran.Has(ProducerExposure) && f.SecretExposed && withdrawn {
-		cited = append(cited, fact("session.state", "this chat has read credential-class content", "exposure_ledger"))
+		cited = append(cited, fact(FactKeySessionState, "this chat has read credential-class content", "exposure_ledger"))
 	}
 	// Cite ingestion only when its producer reported.
 	if f.Ran.Has(ProducerIngestion) && f.UntrustedIngested {
-		cited = append(cited, fact("session.state",
+		cited = append(cited, fact(FactKeySessionState,
 			"this chat has read content this app did not author", "evidence_ledger"))
 	}
 	return true, cited, f.Destination.Host
@@ -748,8 +755,8 @@ func secretExposedOutbound(f Facts) (bool, []Fact, string) {
 	}
 	return true, []Fact{
 		fact("destination.host", endpointLabel(*f.Destination), "egress_broker"),
-		fact("session.state", "this chat has read credential-class content", "exposure_ledger"),
-		fact("effect.class", "sends content out while a credential is in context", "egress_broker"),
+		fact(FactKeySessionState, "this chat has read credential-class content", "exposure_ledger"),
+		fact(FactKeyEffectClass, "sends content out while a credential is in context", "egress_broker"),
 	}, f.Destination.Host
 }
 
@@ -761,7 +768,7 @@ func firstHost(f Facts) (bool, []Fact, string) {
 	}
 	return true, []Fact{
 		fact("destination.host", endpointLabel(*f.Destination), "egress_broker"),
-		fact("destination.state", "first connection to this host in this chat", "egress_broker"),
+		fact(FactKeyDestinationState, "first connection to this host in this chat", "egress_broker"),
 	}, f.Destination.Host
 }
 

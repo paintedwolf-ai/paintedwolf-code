@@ -10,10 +10,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -97,7 +98,7 @@ func TestPythonPublishedFileLabelsRemainBoundedAndDistinct(t *testing.T) {
 	}
 	result := runRecordSteps(t, run, recordScript(code))[0]
 	for _, f := range result.Feedback {
-		if f.Code != toolrejection.SecretReferenceNotResolvedCode {
+		if f.Code != policycode.SecretReferenceNotResolved.String() {
 			continue
 		}
 		data, err := json.Marshal(f.Details["secret_unresolved_places"])

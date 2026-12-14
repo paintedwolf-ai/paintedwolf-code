@@ -9,11 +9,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/limits"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-var requestSlots = []string{"headers.[].value", "auth.username", "auth.password", "body_json", "body_form.[].value", "body_text"}
+// requestSlots are the http_request arguments the schema declares as secret
+// reference slots.
+var requestSlots = secretmatch.HTTPSecretSlots()
 
 type preparedHTTP struct {
 	args map[string]any
@@ -22,7 +25,7 @@ type preparedHTTP struct {
 }
 
 func outsideRequestSlot(position string) error {
-	return &toolrejection.ToolReject{Code: toolrejection.SecretReferenceOutsideSinkCode, BeforeEffect: true, SecretRequestPosition: position, Data: map[string]any{"secret_request_position": position, "python_guest": true}}
+	return &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, BeforeEffect: true, SecretRequestPosition: position, Data: map[string]any{"secret_request_position": position, "python_guest": true}}
 }
 
 func urlHoldsReference(raw string) bool {
@@ -137,7 +140,7 @@ func (p *preparedHTTP) setForm(body []byte) error {
 		return nil
 	}
 	if strings.Count(raw, "&") >= maxReferenceFormPairs {
-		return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true,
+		return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, BeforeEffect: true,
 			Data: map[string]any{"tool": "python", "reason": referenceFormPairLimitReason}}
 	}
 	pairs := strings.Split(raw, "&")

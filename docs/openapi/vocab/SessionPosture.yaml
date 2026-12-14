@@ -1,5 +1,5 @@
 name: SessionPosture
-description: Coordinator approval stage for a session.
+description: Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
 go_const_prefix: SessionPosture
 go_file: session_posture.generated.go
 sql_check:

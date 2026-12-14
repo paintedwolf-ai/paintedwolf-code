@@ -184,8 +184,15 @@ export function formatScanStatus(status?: CodeScan["status"], longRunning = fals
   }
 }
 
+const COVERAGE_HAS_LIMITATIONS = {
+  complete: false,
+  bounded: true,
+  partial: true,
+  unavailable: true,
+} as const satisfies Record<NonNullable<CodeScan["coverage_status"]>, boolean>;
+
 export function scanHasLimitations(scan: CodeScan): boolean {
-  return scan.coverage_status === "partial" || scan.coverage_status === "bounded" || scan.coverage_status === "unavailable" ||
+  return (scan.coverage_status !== undefined && COVERAGE_HAS_LIMITATIONS[scan.coverage_status]) ||
     (scan.warning_summary?.length ?? 0) > 0 || (scan.warnings?.length ?? 0) > 0;
 }
 
@@ -256,7 +263,19 @@ export function hintOverlaySnippet(finding: SecurityFinding): string {
     `  ${JSON.stringify(rule)}: ${code}`,
   ].join("\n");
 }
-const ACTIVE_SCAN_STATUSES = new Set<CodeScan["status"]>(["pending", "running"]);
+const SCAN_STATUS_LIFECYCLE = {
+  pending: { active: true, terminal: false },
+  running: { active: true, terminal: false },
+  complete: { active: false, terminal: true },
+  failed: { active: false, terminal: true },
+  timed_out: { active: false, terminal: true },
+  canceled: { active: false, terminal: true },
+  superseded: { active: false, terminal: true },
+} as const satisfies Record<CodeScan["status"], { active: boolean; terminal: boolean }>;
+
+export function isActiveScanStatus(status: CodeScan["status"] | undefined): boolean {
+  return status !== undefined && SCAN_STATUS_LIFECYCLE[status].active;
+}
 
 export function scansWantLiveRefresh(
   history: CodeScan[],
@@ -264,10 +283,10 @@ export function scansWantLiveRefresh(
   selected?: CodeScan | null,
 ): boolean {
   const observed = selected ? [selected, ...history.filter((scan) => scan.id !== selected.id)] : history;
-  if (observed.some((scan) => ACTIVE_SCAN_STATUSES.has(scan.status))) {
+  if (observed.some((scan) => isActiveScanStatus(scan.status))) {
     return true;
   }
-  return !!liveScan && !observed.some((scan) => scan.id === liveScan.scan_id) && ACTIVE_SCAN_STATUSES.has(liveScan.status);
+  return !!liveScan && !observed.some((scan) => scan.id === liveScan.scan_id) && isActiveScanStatus(liveScan.status);
 }
 
 export const SCANS_LIVE_REFRESH_MS = 3000;
@@ -328,14 +347,8 @@ export function liveScanWantsListRefresh(
   return isTerminalScanStatus(status);
 }
 
-function isTerminalScanStatus(status: CodeScan["status"]): boolean {
-  return (
-    status === "complete" ||
-    status === "failed" ||
-    status === "timed_out" ||
-    status === "canceled" ||
-    status === "superseded"
-  );
+export function isTerminalScanStatus(status: CodeScan["status"]): boolean {
+  return SCAN_STATUS_LIFECYCLE[status].terminal;
 }
 
 export function pickDefaultScanId(

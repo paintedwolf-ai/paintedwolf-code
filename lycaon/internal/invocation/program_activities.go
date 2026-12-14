@@ -10,11 +10,11 @@ import (
 )
 
 type activityInput struct {
-	receipt                  api.CommandExecutionReceipt
-	operation, family, scope string
-	arguments                map[string]any
-	span                     api.CommandActivitySpan
-	pipeline                 bool
+	receipt          api.CommandExecutionReceipt
+	operation, scope string
+	arguments        map[string]any
+	span             api.CommandActivitySpan
+	pipeline         bool
 }
 
 func activityOutcome(state api.CommandActivityState, status *int) string {
@@ -58,7 +58,8 @@ func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandP
 			state = api.CommandActivityStateFailed
 		}
 		outcome := activityOutcome(state, program.StatusCode)
-		activities = []api.CommandActivity{{ID: program.ID, Group: "Running commands", Phase: api.CommandActivityPhaseExecute, Label: "Run command", Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
+		fallback := defaultRunActivityRule()
+		activities = []api.CommandActivity{{ID: program.ID, Group: fallback.group, HeadlineTier: fallback.headlineTier, Phase: fallback.phase, Label: fallback.label, Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
 	}
 	return activities, nil
 }

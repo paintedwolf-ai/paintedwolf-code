@@ -2,7 +2,6 @@ package toolexecution_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolexecution"
 	"path/filepath"
 	"testing"
 
@@ -11,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,7 +72,7 @@ func TestExecutorPolicyBlockEmitsToolDenied(t *testing.T) {
 	}
 	exec := toolexecution.NewExecutor(stubPolicy{decision: &platform.PolicyDecision{
 		Blocked:     true,
-		RejectCode:  "TOOL_PROFILE_DENIED",
+		RejectCode:  policycode.ToolProfileDenied,
 		BlockReason: "TOOL_PROFILE_DENIED",
 	}}, reg, "implement")
 	exec.Approvals.SetAuthzRecorder(rec)

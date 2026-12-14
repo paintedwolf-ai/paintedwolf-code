@@ -1,8 +1,6 @@
 package contract
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"go/ast"
 	"go/token"
 	"os"
@@ -12,10 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/pkg/testcorpus"
@@ -38,7 +38,7 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 	registered := map[string]isolation.Outcome{}
 	var terminal []string
 	for _, outcome := range isolation.Outcomes() {
-		if prior, duplicate := registered[outcome.Code]; duplicate {
+		if prior, duplicate := registered[outcome.Code.String()]; duplicate {
 			t.Errorf("duplicate isolation outcome %q (%s and %s)", outcome.Code, prior.Disposition, outcome.Disposition)
 			continue
 		}
@@ -47,8 +47,8 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 			t.Errorf("%s has unknown isolation disposition %q", outcome.Code, outcome.Disposition)
 			continue
 		}
-		registered[outcome.Code] = outcome
-		entry, ok := hints.HintCodes[outcome.Code]
+		registered[outcome.Code.String()] = outcome
+		entry, ok := hints.HintCodes[outcome.Code.String()]
 		if !ok {
 			t.Errorf("%s has no stock guidance", outcome.Code)
 			continue
@@ -58,7 +58,7 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 				outcome.Code, entry.Category, category, outcome.Disposition)
 		}
 		if outcome.Disposition == isolation.DispositionControlPlane {
-			terminal = append(terminal, outcome.Code)
+			terminal = append(terminal, outcome.Code.String())
 		}
 	}
 
@@ -73,12 +73,13 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 		}
 	}
 	sort.Strings(terminal)
-	if len(terminal) != 2 || terminal[0] != isolation.CodeControlPlaneDenied || terminal[1] != isolation.CodeTerminalPathRefused {
+	if len(terminal) != 2 || terminal[0] != policycode.SandboxControlPlaneDenied.String() || terminal[1] != policycode.SandboxTerminalPathRefused.String() {
 		t.Fatalf("system-terminal isolation outcomes = %v, want preflight and observed control-plane refusals", terminal)
 	}
 }
 
-// Production isolation codes come from one outcome registry.
+// Production isolation codes come from one outcome registry; the policy code
+// values it names are generated from the catalog.
 func TestIsolationCodesHaveOneRegistry(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
@@ -88,7 +89,8 @@ func TestIsolationCodesHaveOneRegistry(t *testing.T) {
 	const registry = "isolation/outcomes.go"
 	production := make([]testcorpus.GoFile, 0, len(corpus.Files()))
 	for _, file := range corpus.Files() {
-		if !file.IsTest && file.Rel != registry {
+		generated := strings.HasPrefix(file.Rel, "policycode/") && strings.HasSuffix(file.Rel, ".generated.go")
+		if !file.IsTest && file.Rel != registry && !generated {
 			production = append(production, file)
 		}
 	}

@@ -1,17 +1,15 @@
 package surface
 
 import (
-	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -359,14 +357,14 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 				}
 			}
 		}
-		if profile.AdvanceWhenGateMet == "coordinator" {
+		if profile.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator) {
 			if promoted, filterErr := FilterSurfaceToolsForRootCount([]string{"workflow_advance"}, rootCount); filterErr == nil && len(promoted) > 0 {
 				plan = plan.Promote(promoted...)
 			}
 		}
 		plan = applyAskCatalogCeiling(plan)
 		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", progress.AuthoringToolID)
+			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
 		}
 	}
 	return plan, err

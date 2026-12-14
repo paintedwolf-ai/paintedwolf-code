@@ -121,7 +121,7 @@ func TestTerminalCompletionSettlesWithoutAmbientWake(t *testing.T) {
 	now := time.Now().UTC()
 	run := &api.WorkflowRun{
 		ID: "options-run", SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkflowID: "options", WorkflowVersion: "1.0.0", Status: api.WorkflowRunStatusComplete,
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Status: api.WorkflowRunStatusComplete,
 		CurrentPhase: "done", CreatedAt: now, UpdatedAt: now, CompletedAt: &now,
 	}
 	testutil.FailErr(t, "create workflow state", wfStore.State.CreateState(ctx, run, projectDir, nil))

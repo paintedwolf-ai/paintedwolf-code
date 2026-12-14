@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
@@ -157,7 +158,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 		capped, _ := capHandleList(overlap)
 		data["overlap_overlay_ids"] = capped
 	}
-	return s.reject(ctx, OverlayPromoteConflictCode, data)
+	return s.reject(ctx, policycode.OverlayPromoteConflict, data)
 }
 
 type promoteFinishInput struct {

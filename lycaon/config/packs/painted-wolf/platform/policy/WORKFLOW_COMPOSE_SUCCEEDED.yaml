@@ -1,4 +1,5 @@
 spec_version: "1.0"
 id: WORKFLOW_COMPOSE_SUCCEEDED
 kind: hint
+x-paintedwolf-category: expected_behavior
 message: Compose succeeded — paraphrase `coordinator_brief` from host context, then start the workflow run.

@@ -71,7 +71,7 @@ describe("presence SSOT invariant", () => {
         content: "warming",
         visibility: "transcript",
         status: "complete",
-        index_warming: { trigger: "manual" },
+        index_warming: { trigger: "search" },
         created_at: "t",
       },
     ];

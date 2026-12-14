@@ -121,6 +121,18 @@ async function refreshEffectiveLimits(store: SettingsStore, client: LycaonClient
   store.actions.setEffectiveLimits(projectId, limits);
 }
 
+const SETTINGS_SLICE_TARGETS = {
+  providers: { panel: "providers", refreshEffectiveLimits: false },
+  model_policy: { panel: "providers", refreshEffectiveLimits: false },
+  approvals: { panel: "approvals", refreshEffectiveLimits: false },
+  limits: { panel: "budgets", refreshEffectiveLimits: true },
+  pricing: { panel: "pricing", refreshEffectiveLimits: false },
+  review: { panel: "edit-review", refreshEffectiveLimits: false },
+} as const satisfies Record<
+  SettingsInvalidationSlice,
+  { panel: SettingsStorePanel; refreshEffectiveLimits: boolean }
+>;
+
 export async function refreshSettingsSlices(
   store: SettingsStore,
   client: LycaonClient,
@@ -130,13 +142,14 @@ export async function refreshSettingsSlices(
 ): Promise<void> {
   store.invalidate();
   const panels = new Set<SettingsStorePanel>();
-  if (slices.includes("providers") || slices.includes("model_policy")) panels.add("providers");
-  if (slices.includes("approvals")) panels.add("approvals");
-  if (slices.includes("limits")) panels.add("budgets");
-  if (slices.includes("pricing")) panels.add("pricing");
-  if (slices.includes("review")) panels.add("edit-review");
+  let needsEffectiveLimits = false;
+  for (const slice of slices) {
+    const target = SETTINGS_SLICE_TARGETS[slice];
+    panels.add(target.panel);
+    if (target.refreshEffectiveLimits) needsEffectiveLimits = true;
+  }
   await Promise.all([
     ...[...panels].map((panel) => loadSettingsPanel(store, client, projects, panel, projectDir)),
-    ...(slices.includes("limits") ? [refreshEffectiveLimits(store, client)] : []),
+    ...(needsEffectiveLimits ? [refreshEffectiveLimits(store, client)] : []),
   ]);
 }

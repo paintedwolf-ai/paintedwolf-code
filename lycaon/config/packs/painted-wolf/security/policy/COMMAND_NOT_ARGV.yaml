@@ -11,6 +11,8 @@ when: paintedwolf.rejection_code == "COMMAND_NOT_ARGV"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_surface
+# Shown with the tools before use, so the model can avoid the refusal.
+x-paintedwolf-preventive: true
 message: command rejected
 what: 'This invocation could not be admitted as literal executable arguments{% if paintedwolf.command %}: `{{ paintedwolf.command }}`{% endif %}.'
 cause: '{{ paintedwolf.rejection_reason }}'

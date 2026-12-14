@@ -84,9 +84,10 @@ func TestBuildEvalContextUsesBoundCoordinatorTurnFrame(t *testing.T) {
 		ProjectRootCount: 2,
 		OverlayRootPaths: []string{"/project/.paintedwolf"},
 		Runtime: inject.WorkflowRuntimeSnapshot{
-			Blueprint:     &inject.BlueprintView{Path: "plan.md"},
-			BlueprintBody: "# plan",
-			PhaseExit:     &inject.PhaseExitView{ReviewLoopKey: "review"},
+			Blueprint:          &inject.BlueprintView{Path: "plan.md"},
+			BlueprintBody:      "# plan",
+			PhaseExit:          &inject.PhaseExitView{ReviewLoopKey: "review"},
+			PhaseHumanApproval: true,
 		},
 	}
 
@@ -109,7 +110,7 @@ func TestBuildEvalContextUsesBoundCoordinatorTurnFrame(t *testing.T) {
 	if len(eval.PostureRules) != 1 || eval.PostureRules[0] != "postures/spec.yaml" {
 		t.Fatalf("posture rules = %v", eval.PostureRules)
 	}
-	if !eval.ReviewLoopActive || eval.BlueprintPath != "plan.md" || eval.PlanContent != "# plan" {
+	if !eval.ReviewLoopActive || !eval.PhaseDeclaresHumanApproval || eval.BlueprintPath != "plan.md" || eval.PlanContent != "# plan" {
 		t.Fatalf("frame policy state = %+v", eval)
 	}
 	if eval.Vars["dispatch"] != "sealed" {

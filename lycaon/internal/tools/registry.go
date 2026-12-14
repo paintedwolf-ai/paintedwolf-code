@@ -82,6 +82,8 @@ type ToolInvocationOut struct {
 	Facts guidance.ToolResultFacts
 	// Dispatch is a producer-stated worker enqueue outcome.
 	Dispatch *api.WorkerDispatch
+	// Instruction is what an instruct_worker call did.
+	Instruction *api.WorkerInstructReceipt
 	// Completion is a producer-stated lifecycle completion outcome.
 	WorkerReport     *api.WorkerReportAcceptance
 	Completion       *api.ToolCompletion
@@ -387,11 +389,13 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
-	ProcessReview       ProcessReviewer
-	ProcessControl      bool
-	CredentialStore     bool
-	HostExecution       bool
+	VerificationCheck bool
+	ProcessReview     ProcessReviewer
+	ProcessControl    bool
+	CredentialStore   bool
+	HostExecution     bool
+	// OSCredentialStores are the declared OS credential stores boot loaded.
+	OSCredentialStores  confine.OSCredentialStores
 	executionPermit     *executionPermit
 	currentActionReview *currentActionReview
 }

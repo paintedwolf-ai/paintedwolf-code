@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -33,7 +34,7 @@ type MessageCoordinatorDeps struct {
 func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		if tools.OutOfSessionScope(MessageCoordinatorTool, tctx) {
-			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_ADDRESSED_SESSION", Data: map[string]any{"tool": MessageCoordinatorTool}}
+			return "", &toolrejection.ToolReject{Code: policycode.MessageCoordinatorAddressedSession, Data: map[string]any{"tool": MessageCoordinatorTool}}
 		}
 		if deps.Records == nil {
 			return "", fmt.Errorf("worker records required")
@@ -56,7 +57,7 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		actor := workerrecords.Actor{SessionID: child, Role: workerrecords.RoleWorker, PrincipalID: child}
 		worker, err := deps.Records.Self(ctx, actor)
 		if errors.Is(err, workerrecords.ErrWorkerNotFound) {
-			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_NO_WORKER", Data: map[string]any{"tool": MessageCoordinatorTool}}
+			return "", &toolrejection.ToolReject{Code: policycode.MessageCoordinatorNoWorker, Data: map[string]any{"tool": MessageCoordinatorTool}}
 		}
 		if err != nil {
 			return "", fmt.Errorf("resolve worker: %w", err)
@@ -64,7 +65,7 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 		receipt, err := deps.Records.AppendMessage(ctx, actor, workerrecords.Op{ID: "message_coordinator:" + child + ":" + callID}, worker.ID,
 			workerrecords.MessageSpec{Body: text, ReplyToSeq: replyTo, NeedsReply: needsReply})
 		if errors.Is(err, workerrecords.ErrReplyUnknown) {
-			return "", &toolrejection.ToolReject{Code: "MESSAGE_COORDINATOR_REPLY_UNKNOWN", Data: map[string]any{"reply_to": replyTo}}
+			return "", &toolrejection.ToolReject{Code: policycode.MessageCoordinatorReplyUnknown, Data: map[string]any{"reply_to": replyTo}}
 		}
 		if err != nil {
 			return "", fmt.Errorf("store message: %w", err)

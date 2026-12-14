@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -142,13 +144,9 @@ func ResolveReviewRepair(vars map[string]any, phase string) (map[string]any, err
 }
 
 func RepairableVerdictCodes(codes []string) bool {
-	for _, code := range codes {
-		switch code {
-		case "TOOL_ARGS_INVALID", "WORKFLOW_REVIEW_LOOP_VERDICT_INVALID", "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED", "SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN", "SUBMIT_VERDICT_QUESTION_INVALID", "SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_CITATION_UNGROUNDED", "SUBMIT_VERDICT_REVIEWER_UNCITED":
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(codes, func(code string) bool {
+		return hintregistry.InFamily(code, hintregistry.FamilyVerdictRepairable)
+	})
 }
 
 func ReviewIssueFingerprint(feedback []api.ToolFeedback) string {
@@ -167,15 +165,12 @@ func ReviewIssueFingerprint(feedback []api.ToolFeedback) string {
 	return reviewcoverage.Identity(signatures)
 }
 
+// ReviewDiagnosticIdentity keys a diagnostic by its code and the detail fields
+// the code's policy declares as its review identity, so wording, examples and
+// candidate text never make a repeated repair look new.
 func ReviewDiagnosticIdentity(code string, details map[string]any) string {
-	// Stable typed fields exclude wording, examples, and candidate text.
 	sig := map[string]any{"code": code}
-	for _, key := range []string{"field", "field_path", "expected_type", "json_malformed", "json_encoded", "did_you_mean"} {
-		if value, ok := details[key]; ok {
-			sig[key] = value
-		}
-	}
-	for _, key := range []string{"unknown_groups", "unaccounted_group_ids", "ungrounded_sample", "schema_issues", "conflict_keys", "missing_reviewers"} {
+	for _, key := range guidance.ReviewIdentityFields(code) {
 		if value, ok := details[key]; ok {
 			sig[key] = canonicalDiagnosticSet(value)
 		}
@@ -195,7 +190,7 @@ func ReviewDiagnosticIdentity(code string, details map[string]any) string {
 		if decodeDiagnosticRows(raw, &repairs) {
 			stable := make([]string, 0, len(repairs))
 			for _, repair := range repairs {
-				identity := ReviewDiagnosticIdentity(repair.Code, repair.Details)
+				identity := ReviewDiagnosticIdentity(repair.Code.String(), repair.Details)
 				if identity == "" {
 					return ""
 				}
@@ -219,6 +214,7 @@ func decodeDiagnosticRows(raw, out any) bool {
 	return json.Unmarshal(encoded, out) == nil
 }
 
+// canonicalDiagnosticSet compares a list value as a set; any other value is kept.
 func canonicalDiagnosticSet(value any) any {
 	encoded, err := json.Marshal(value)
 	if err != nil {

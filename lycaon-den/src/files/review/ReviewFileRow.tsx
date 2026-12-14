@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js";
 import type { SourceWalkEffect } from "../../api/types.ts";
+import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
 import { relativeTimeLabel } from "../../time/time-copy.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
@@ -195,7 +196,7 @@ export function ReviewFileRow(props: Props) {
           </button>
         </Show>
 
-        <Show when={props.onRevert && !props.row.liveVerb && (!props.row.commit || (props.row.headMatch !== "same" && ["available", "absent"].includes(props.row.commit.availability)))}>
+        <Show when={props.onRevert && !props.row.liveVerb && (!props.row.commit || (props.row.headMatch !== "same" && isSourceContentAvailabilityRestorable(props.row.commit.availability)))}>
           <button
             type="button"
             class={["den-review-revert den-icon-target", { "den-review-revert--ready": props.row.op === "delete" }]}
@@ -224,7 +225,7 @@ export function ReviewFileRow(props: Props) {
               </DenButton>
             </div>
           </Show>
-          <Show when={props.row.commit && !["available", "absent"].includes(props.row.commit?.availability ?? "unavailable")}>
+          <Show when={props.row.commit && !isSourceContentAvailabilityRestorable(props.row.commit.availability)}>
             <p class="den-review-detail__summary">Content preview is unavailable for this path. Git still reports it as changed.</p>
           </Show>
           <Show when={props.row.commit?.history_truncated}>

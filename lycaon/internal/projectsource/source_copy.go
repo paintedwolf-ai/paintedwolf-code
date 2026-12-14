@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (s *SourceEffects) applySourceCopy(ctx context.Context, row *sourceMutationRow) error {
@@ -61,7 +62,7 @@ func (s *SourceEffects) prepareSourceCopy(ctx context.Context, row *sourceMutati
 		if err := s.Journal.update(ctx, row); err != nil {
 			return err
 		}
-		transfer.capture, err = s.recovery.beginRecoveryCapture(ctx, plan, "copying")
+		transfer.capture, err = s.recovery.beginRecoveryCapture(ctx, plan, api.SourceOperationPhaseCopying)
 		if err != nil {
 			return err
 		}
@@ -69,7 +70,7 @@ func (s *SourceEffects) prepareSourceCopy(ctx context.Context, row *sourceMutati
 		transfer.progress = transfer.capture.progress
 		transfer.digest = transfer.capture.digest
 	} else {
-		transfer.progress = newSourceWorkProgress(ctx, "copying")
+		transfer.progress = newSourceWorkProgress(ctx, api.SourceOperationPhaseCopying)
 	}
 	if err := transfer.copyEntry(source, base, stage, "entry", "."); err != nil {
 		return err

@@ -17,6 +17,8 @@ const (
 	SandboxAskJoin
 	// SandboxAskSkipToolCall marks an invocation whose ask was already handled.
 	SandboxAskSkipToolCall
+	// SandboxAskNoChat refuses an ask that names no chat session; nothing is minted.
+	SandboxAskNoChat
 )
 
 type publishLockEntry struct {
@@ -46,12 +48,14 @@ func (g *sandboxAskGuard) key(raw string) string {
 	return g.normalizeKey(raw)
 }
 
-func (g *sandboxAskGuard) state(sessionID string) *sandboxGuardState {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
+// state returns the chat's guard state, creating it. An empty chat session ID
+// has no state.
+func (g *sandboxAskGuard) state(sessionID string) (*sandboxGuardState, bool) {
+	chat, ok := chatKey(sessionID)
+	if !ok {
+		return nil, false
 	}
-	st, ok := g.bySession[sessionID]
+	st, ok := g.bySession[chat]
 	if !ok {
 		if g.bySession == nil {
 			g.bySession = make(map[string]*sandboxGuardState)
@@ -60,9 +64,9 @@ func (g *sandboxAskGuard) state(sessionID string) *sandboxGuardState {
 			pending:      make(map[string]string),
 			publishLocks: make(map[string]*publishLockEntry),
 		}
-		g.bySession[sessionID] = st
+		g.bySession[chat] = st
 	}
-	return st
+	return st, true
 }
 
 // begin reserves an invocation before checkpoint creation.
@@ -74,7 +78,10 @@ func (g *sandboxAskGuard) begin(sessionID, rawKey, toolCallID string) (SandboxAs
 	toolCallID = strings.TrimSpace(toolCallID)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
+	st, ok := g.state(sessionID)
+	if !ok {
+		return SandboxAskNoChat, ""
+	}
 	if key != "" {
 		if id, pending := st.pending[key]; pending && strings.TrimSpace(id) != "" {
 			return SandboxAskJoin, id
@@ -101,7 +108,9 @@ func (g *sandboxAskGuard) registerPending(sessionID, rawKey, checkpointID string
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.state(sessionID).pending[key] = checkpointID
+	if st, ok := g.state(sessionID); ok {
+		st.pending[key] = checkpointID
+	}
 }
 
 // abortMint clears a tool_call reservation when RequestCheckpoint fails after a mint.
@@ -115,7 +124,9 @@ func (g *sandboxAskGuard) abortMint(sessionID, toolCallID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.state(sessionID).toolCallSeen.Delete(toolCallID)
+	if st, ok := g.state(sessionID); ok {
+		st.toolCallSeen.Delete(toolCallID)
+	}
 }
 
 // lockPublish serializes checkpoint publication per (sessionID, key) so
@@ -129,7 +140,11 @@ func (g *sandboxAskGuard) lockPublish(sessionID, rawKey string) func() {
 		return func() {}
 	}
 	g.mu.Lock()
-	st := g.state(sessionID)
+	st, ok := g.state(sessionID)
+	if !ok {
+		g.mu.Unlock()
+		return func() {}
+	}
 	entry, ok := st.publishLocks[key]
 	if !ok {
 		entry = &publishLockEntry{}
@@ -161,8 +176,9 @@ func (g *sandboxAskGuard) finish(sessionID, rawKey string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
-	delete(st.pending, key)
+	if st, ok := g.state(sessionID); ok {
+		delete(st.pending, key)
+	}
 }
 
 // finishCheckpoint clears the pending checkpoint only when it still matches checkpointID.
@@ -177,8 +193,7 @@ func (g *sandboxAskGuard) finishCheckpoint(sessionID, rawKey, checkpointID strin
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
-	if st.pending[key] == checkpointID {
+	if st, ok := g.state(sessionID); ok && st.pending[key] == checkpointID {
 		delete(st.pending, key)
 	}
 }
@@ -195,11 +210,9 @@ func (g *sandboxAskGuard) forgetSession(sessionID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
+	if chat, ok := chatKey(sessionID); ok {
+		delete(g.bySession, chat)
 	}
-	delete(g.bySession, sessionID)
 }
 
 // AskGate is the guard surface a broker drives.

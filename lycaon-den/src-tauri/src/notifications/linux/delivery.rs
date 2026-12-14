@@ -48,6 +48,33 @@ pub(super) struct Delivery {
     subscriptions: Vec<gio::SignalSubscriptionId>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DeliveryInitError {
+    ServiceNotInstalled,
+    Other(String),
+}
+
+impl std::fmt::Display for DeliveryInitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ServiceNotInstalled => f.write_str("No desktop notification service is installed"),
+            Self::Other(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl From<String> for DeliveryInitError {
+    fn from(msg: String) -> Self {
+        Self::Other(msg)
+    }
+}
+
+impl From<&str> for DeliveryInitError {
+    fn from(msg: &str) -> Self {
+        Self::Other(msg.to_owned())
+    }
+}
+
 impl Delivery {
     /// `desktop_entry` is the application identifier, which names the
     /// installed desktop entry the server uses for the icon and grouping.
@@ -56,7 +83,7 @@ impl Delivery {
         desktop_entry: String,
         activated: impl Fn(Option<String>, Option<String>) + 'static,
         deadline: Instant,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, DeliveryInitError> {
         let owner = resolve_owner(&connection, deadline)?;
         let reply = call(&connection, &owner, "GetCapabilities", None, deadline)?;
         let (capabilities,) = reply
@@ -291,7 +318,10 @@ impl Drop for Delivery {
 }
 
 /// The running owner, or the owner started from an installed service file.
-fn resolve_owner(connection: &gio::DBusConnection, deadline: Instant) -> Result<String, String> {
+fn resolve_owner(
+    connection: &gio::DBusConnection,
+    deadline: Instant,
+) -> Result<String, DeliveryInitError> {
     if let Ok(owner) = current_owner(connection, deadline) {
         return Ok(owner);
     }
@@ -300,7 +330,7 @@ fn resolve_owner(connection: &gio::DBusConnection, deadline: Instant) -> Result<
         .get::<(Vec<String>,)>()
         .ok_or("Invalid desktop service listing")?;
     if !names.iter().any(|name| name == SERVICE) {
-        return Err("No desktop notification service is installed".into());
+        return Err(DeliveryInitError::ServiceNotInstalled);
     }
     bus_call(
         connection,
@@ -308,7 +338,7 @@ fn resolve_owner(connection: &gio::DBusConnection, deadline: Instant) -> Result<
         Some(&(SERVICE, 0u32).to_variant()),
         remaining(deadline)?,
     )?;
-    current_owner(connection, deadline)
+    current_owner(connection, deadline).map_err(DeliveryInitError::Other)
 }
 
 fn current_owner(connection: &gio::DBusConnection, deadline: Instant) -> Result<String, String> {

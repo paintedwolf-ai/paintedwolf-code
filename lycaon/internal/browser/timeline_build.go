@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/contactsheet"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -44,7 +45,7 @@ func (r Recording) Recorded() bool {
 // console logs, and errors. Failed steps return partial recordings up to the failure.
 func (h *HeldPage) Record(ctx context.Context, actions []CaptureAction, opts RecordOpts, onAction func(CaptureAction, json.RawMessage)) (Recording, error) {
 	if h == nil || h.Page == nil {
-		return Recording{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
+		return Recording{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
 	if err := ValidateRecordOpts(opts); err != nil {
 		return Recording{}, err
@@ -140,7 +141,7 @@ type screenedFrame struct {
 func buildTimeline(ctx context.Context, h *HeldPage, in timelineInput) (Recording, error) {
 	frames := framesInWindow(in.frames, in.startWallMS, in.endWallMS)
 	if len(frames) == 0 {
-		return Recording{}, browserengine.Reject("CAPTURE_RECORD_EMPTY", map[string]any{"reason": "no_frames"})
+		return Recording{}, browserengine.Reject(policycode.CaptureRecordEmpty, map[string]any{"reason": "no_frames"})
 	}
 	frames = thinFrames(frames, maxTimelineFrames)
 	screened, err := screenFrames(ctx, h, in, frames)
@@ -230,7 +231,7 @@ func screenFrames(ctx context.Context, h *HeldPage, in timelineInput, frames []r
 	for _, f := range frames {
 		mask, ok := bracketingMask(in.regions, masks, f.wallMS)
 		if !ok {
-			return nil, browserengine.Reject("CAPTURE_RECORD_EMPTY", map[string]any{"reason": "no_screening_geometry"})
+			return nil, browserengine.Reject(policycode.CaptureRecordEmpty, map[string]any{"reason": "no_screening_geometry"})
 		}
 		safe, err := mask.Apply("image/jpeg", f.jpeg)
 		if err != nil {
@@ -346,7 +347,7 @@ func packWithinBudget(m timelinearchive.Manifest, frames []screenedFrame, poster
 			odd = !odd
 		}
 		if !dropped {
-			return nil, m, browserengine.Reject("CAPTURE_OUTPUT_OVERSIZED", map[string]any{
+			return nil, m, browserengine.Reject(policycode.CaptureOutputOversized, map[string]any{
 				"bytes": len(archive), "max_bytes": visual.MaxFrameArchiveBytes, "capture_output_kind": "timeline archive",
 			})
 		}

@@ -124,5 +124,5 @@ func bindingTier(b *anchor.Binding) string {
 	if b == nil {
 		return ""
 	}
-	return b.Tier
+	return string(b.Tier)
 }

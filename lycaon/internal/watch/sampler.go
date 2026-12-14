@@ -25,6 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const (
@@ -330,7 +332,7 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	})
 
 	stateChanged := false
-	if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
+	if watchkind.Is(snapshot.condition.Kind, watchkind.IsSourceBacked) {
 		seenWatch := map[string]bool{}
 		for _, sub := range subs {
 			if seenWatch[sub.watchID] {
@@ -542,7 +544,7 @@ func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 		},
 	})
 	if _, denied := egressgate.Denied(reqCtx); denied {
-		return probeOutcome{Denied: true, Code: "HTTP_REQUEST_HOST_DENIED"}
+		return probeOutcome{Denied: true, Code: policycode.HttpRequestHostDenied.String()}
 	}
 	if err != nil {
 		// On loopback, connection refusal is an observed not-ready state; DNS/context errors stay unknown.

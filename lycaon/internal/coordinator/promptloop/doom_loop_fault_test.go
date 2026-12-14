@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -34,7 +35,7 @@ func (g *recordingDoomLoop) RecordAttempt(_ context.Context, _, _, _ string, _ m
 	return nil
 }
 
-func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.InvocationFailure, code string) singleToolOutcome {
+func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.InvocationFailure, code policycode.Code) singleToolOutcome {
 	t.Helper()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Nudges: NudgesDeps{
@@ -45,7 +46,7 @@ func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.Invocati
 		},
 	})
 	run := toolInvocation{
-		content: "Rejected: something\nCode: " + code,
+		content: "Rejected: something\nCode: " + code.String(),
 		facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(code),
 		failure: failure,
 	}
@@ -59,9 +60,9 @@ func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.Invocati
 func TestOwnerFailureIsNotChargedToTheCaller(t *testing.T) {
 	guard := &recordingDoomLoop{}
 	settleFailure(t, guard, &api.InvocationFailure{
-		Code:  toolrejection.ToolOwnerFailedCode,
+		Code:  policycode.ToolOwnerFailed.String(),
 		Class: api.FailureClassOwnerError,
-	}, toolrejection.ToolOwnerFailedCode)
+	}, policycode.ToolOwnerFailed)
 
 	if len(guard.codes) != 0 {
 		t.Errorf("recorded %v against the caller, want nothing for a host-managed failure", guard.codes)
@@ -73,7 +74,7 @@ func TestCallerRejectionIsStillCharged(t *testing.T) {
 	settleFailure(t, guard, &api.InvocationFailure{
 		Code:  "PROGRESS_MISSING",
 		Class: api.FailureClassHostRejection,
-	}, "PROGRESS_MISSING")
+	}, policycode.ProgressMissing)
 
 	if len(guard.codes) != 1 || guard.codes[0] != "PROGRESS_MISSING" {
 		t.Errorf("recorded %v, want one PROGRESS_MISSING", guard.codes)
@@ -81,8 +82,8 @@ func TestCallerRejectionIsStillCharged(t *testing.T) {
 }
 
 func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
-	rendered := guidance.NewRefusal("HTTP_REQUEST_FAILED", "request failed").WithCause(&toolrejection.ToolReject{
-		Code: "HTTP_TRANSPORT_ENDED", FailureClass: api.FailureClassOwnerError, Retryable: true,
+	rendered := guidance.NewRefusal(policycode.HttpRequestFailed, "request failed").WithCause(&toolrejection.ToolReject{
+		Code: policycode.McpToolError, FailureClass: api.FailureClassOwnerError, Retryable: true,
 		Data: map[string]any{"reason": "remote ended the response"},
 	})
 	registry := toolstest.NewRegistry()
@@ -108,7 +109,7 @@ func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
 	}
 
 	guard := &recordingDoomLoop{}
-	settleFailure(t, guard, failure, failure.Code)
+	settleFailure(t, guard, failure, policycode.McpToolError)
 	if len(guard.codes) != 0 {
 		t.Errorf("recorded %v against the caller, want nothing for a rendered owner failure", guard.codes)
 	}
@@ -117,7 +118,7 @@ func TestRenderedOwnerFailureKeepsOwnershipClassification(t *testing.T) {
 // A rejection with no typed failure is a plain rejection and keeps counting.
 func TestUntypedRejectionKeepsCounting(t *testing.T) {
 	guard := &recordingDoomLoop{}
-	settleFailure(t, guard, nil, "SOME_CODE")
+	settleFailure(t, guard, nil, policycode.ToolArgsInvalid)
 	if len(guard.codes) != 1 {
 		t.Errorf("recorded %v, want the rejection counted", guard.codes)
 	}
@@ -214,7 +215,7 @@ func TestBatchProgressConsumesInvocationFactsBeforeTranscriptProjection(t *testi
 			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{Tools: registry}, Tools: ToolsDeps{
 				BeforeToolRun: func(_ context.Context, _ *api.Session, _ []api.Message, name string, _ map[string]any) (string, bool, error) {
 					if tc.refused && name == "edit" {
-						return "", false, guidance.NewRefusal("TOOL_ARGS_INVALID", "Rejected fixture")
+						return "", false, guidance.NewRefusal(policycode.ToolArgsInvalid, "Rejected fixture")
 					}
 					return "", false, nil
 				},

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -139,7 +140,7 @@ func TestWriteRefusesUnsupportedExistingTextWithoutChangingIt(t *testing.T) {
 		"path": "unsupported.txt", "content": "replacement\n",
 	}, nativefixture.Context(dir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "READ_BINARY_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ReadBinaryDenied {
 		t.Fatalf("err = %v, want READ_BINARY_DENIED", err)
 	}
 	after, readErr := os.ReadFile(path)
@@ -201,7 +202,7 @@ func TestNativeMutationRejectsChangeAfterOpenAndBeforeCommit(t *testing.T) {
 				"path": "notes.txt", "content": "agent replacement\n",
 			}, nativefixture.Context(dir))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "TEXT_WRITE_CONFLICT" {
+			if !errors.As(err, &reject) || reject.Code != policycode.TextWriteConflict {
 				t.Fatalf("error = %v, want TEXT_WRITE_CONFLICT", err)
 			}
 			after, readErr := os.ReadFile(path)

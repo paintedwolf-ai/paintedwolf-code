@@ -2,14 +2,15 @@ package review
 
 import (
 	"fmt"
-	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,7 +55,7 @@ func CheckReportDocument(report guidance.CoordinatorCompletionReport, facts Repo
 		checkClaimsCarried(report, facts.Claims),
 		checkInventoryAccounted(report, facts),
 	} {
-		if issue.Code != "" {
+		if !issue.Code.IsZero() {
 			out = append(out, issue)
 		}
 	}
@@ -62,7 +63,7 @@ func CheckReportDocument(report guidance.CoordinatorCompletionReport, facts Repo
 }
 
 func invalid(format string, args ...any) guidance.ReportDocumentIssue {
-	return guidance.ReportDocumentIssue{Code: guidance.ReportDocumentInvalidCode, Reason: fmt.Sprintf(format, args...)}
+	return guidance.ReportDocumentIssue{Code: policycode.ReportDocumentInvalid, Reason: fmt.Sprintf(format, args...)}
 }
 
 // ClaimAnswers maps each claim the review answered to its answers; a finding
@@ -92,7 +93,7 @@ func checkReportFindings(report guidance.CoordinatorCompletionReport, facts Repo
 				out = append(out, invalid("finding %q contradicts its resolved claim", f.ID))
 			}
 		}
-		if issue := checkReportFinding(f, facts.Brief, adjudicated); issue.Code != "" {
+		if issue := checkReportFinding(f, facts.Brief, adjudicated); !issue.Code.IsZero() {
 			out = append(out, issue)
 		}
 	}
@@ -133,7 +134,7 @@ func checkReportFinding(f guidance.CoordinatorFinding, brief *workflowdef.Brief,
 			return invalid("finding %s answers: %v; answer %s", name, err, brief.DescribeAnswers())
 		}
 	}
-	if issue := checkRatedSeverity(name, f.Severity, brief, answers); issue.Code != "" {
+	if issue := checkRatedSeverity(name, f.Severity, brief, answers); !issue.Code.IsZero() {
 		return issue
 	}
 	return guidance.ReportDocumentIssue{}
@@ -233,7 +234,7 @@ func checkClaimsCarried(report guidance.CoordinatorCompletionReport, claims []wo
 	}
 	sort.Strings(missing)
 	return guidance.ReportDocumentIssue{
-		Code:      guidance.ReportClaimUnreportedCode,
+		Code:      policycode.ReportClaimUnreported,
 		Reason:    "claims the review left open or overturned need a finding with the same id",
 		Offenders: sampleStrings(missing, 8),
 		Count:     len(missing),
@@ -256,7 +257,7 @@ func inventoryAccounting(report guidance.CoordinatorCompletionReport, facts Repo
 	account := scanfindings.AccountInventory(inv.Groups, ReportLinkedGroups(report, facts.Claims), sets)
 	if inv.Settled && len(account.Unknown) > 0 {
 		return guidance.ReportDocumentIssue{
-			Code:      guidance.ReportInventoryUnaccountedCode,
+			Code:      policycode.ReportInventoryUnaccounted,
 			Reason:    "these scan_group_ids name no group in this run's scans",
 			Offenders: sampleStrings(account.Unknown, 8),
 			Count:     len(account.Unknown),
@@ -276,7 +277,7 @@ func inventoryAccounting(report guidance.CoordinatorCompletionReport, facts Repo
 		offenders = append(offenders, formatInventoryOffender(g))
 	}
 	return guidance.ReportDocumentIssue{
-		Code:      guidance.ReportInventoryUnaccountedCode,
+		Code:      policycode.ReportInventoryUnaccounted,
 		Reason:    fmt.Sprintf("%d of %d scanner groups have no assessment and no set-aside", len(left), len(inv.Groups)),
 		Offenders: offenders,
 		Count:     len(left),
