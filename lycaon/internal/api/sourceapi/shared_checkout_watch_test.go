@@ -124,6 +124,9 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 	if snapB.ID != snapA.ID {
 		t.Fatalf("second project snapshot ID = %s, want %s", snapB.ID, snapA.ID)
 	}
+	if snapB.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("second project snapshot quality = %q, want %q", snapB.Quality, sourcesnapshot.CaptureExact)
+	}
 	if gotSurveys := snapStore.Metrics().Surveys - snapBeforeB.Surveys; gotSurveys != baselineSurveys {
 		t.Fatalf("second project ensure ran %d physical surveys, want %d (matching unchanged baseline)", gotSurveys, baselineSurveys)
 	}
@@ -155,6 +158,9 @@ func measureUnchangedSnapshotBaseline(t *testing.T, snapStore *sourcesnapshot.St
 	testutil.FailErr(t, "projA unchanged baseline snapshot ensure", err)
 	if snap.ID != wantID {
 		t.Fatalf("unchanged projA baseline snapshot ID = %s, want %s", snap.ID, wantID)
+	}
+	if snap.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("unchanged projA baseline snapshot quality = %q, want %q", snap.Quality, sourcesnapshot.CaptureExact)
 	}
 	surveys := snapStore.Metrics().Surveys - before.Surveys
 	if surveys != wantSurveys {
