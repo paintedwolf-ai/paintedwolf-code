@@ -238,9 +238,9 @@ const PROVIDER_PICKER_GROUP_ORDER = ["local", "cloud", "custom", "other"] as con
 export type ProviderPickerGroup = (typeof PROVIDER_PICKER_GROUP_ORDER)[number];
 
 export function isIncludedProvider(
-  provider: Pick<ProviderMeta, "local_runtime">,
+  provider: Pick<ProviderMeta, "bundled_runtime">,
 ): boolean {
-  return provider.local_runtime !== undefined;
+  return provider.bundled_runtime === true;
 }
 
 /** Empty platforms and unknown hosts allow the provider. */

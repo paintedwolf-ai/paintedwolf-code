@@ -52,6 +52,7 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 		if spec, _ := providerkind.Lookup(out[i].Kind); !spec.BundledRuntime() {
 			continue
 		}
+		out[i].BundledRuntime = true
 		status := r.LocalGenerationStatus()
 		out[i].LocalRuntime = &status
 		out[i].Configured = r.localRuntime != nil && status.SelectionState == "selected" && status.State != "stopped" && status.State != "unavailable"

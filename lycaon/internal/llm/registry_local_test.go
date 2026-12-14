@@ -22,10 +22,10 @@ func TestCachedProviderListUsesCurrentLocalReadiness(t *testing.T) {
 	_, _, _, generation := r.listCache.Read()
 	r.listCache.Store(cached, generation)
 	first := r.ListCached(t.Context())
-	if first[0].LocalRuntime == nil || first[0].LocalRuntime.State != "idle" || first[0].Configured || first[0].ReadyToAssign {
+	if first[0].LocalRuntime == nil || !first[0].BundledRuntime || first[0].LocalRuntime.State != "idle" || first[0].Configured || first[0].ReadyToAssign {
 		t.Fatalf("cached local readiness: %+v", first[0])
 	}
-	if !first[1].Configured || !first[1].ReadyToAssign || first[1].LocalRuntime != nil {
+	if !first[1].Configured || !first[1].ReadyToAssign || first[1].LocalRuntime != nil || first[1].BundledRuntime {
 		t.Fatalf("changed external provider: %+v", first[1])
 	}
 	testutil.FailErr(t, "close local runtime", r.localRuntime.Close())
@@ -67,5 +67,26 @@ func TestUnavailableGenerationReportsSavedSelection(t *testing.T) {
 	r.localRuntime.SelectionStatus(&out)
 	if out.State != "unavailable" || out.SelectionState != "opted_out" {
 		t.Fatalf("unavailable runtime: %+v", out)
+	}
+}
+
+func TestBundledRuntimeFlagIndependentOfLocalRuntimeMetadata(t *testing.T) {
+	r := &Registry{}
+	r.catalog = mustCatalogCloneShipToLocal(t, "providers:\n  - id: local\n    kind: nativegen\n"+MinimalShipHTTPRetryYAML+"  - id: external\n    kind: openai-compatible\n    base_url: http://localhost:1/v1\n"+MinimalShipHTTPRetryYAML)
+	localEntry, ok := r.catalog.Get("local")
+	if !ok {
+		t.Fatal("missing local entry")
+	}
+	externalEntry, ok := r.catalog.Get("external")
+	if !ok {
+		t.Fatal("missing external entry")
+	}
+	localMeta := r.catalogOnlyMeta(localEntry, nil)
+	if !localMeta.BundledRuntime || localMeta.LocalRuntime != nil {
+		t.Fatalf("expected bundled_runtime=true without local_runtime metadata, got %+v", localMeta)
+	}
+	externalMeta := r.catalogOnlyMeta(externalEntry, nil)
+	if externalMeta.BundledRuntime || externalMeta.LocalRuntime != nil {
+		t.Fatalf("expected bundled_runtime=false for external kind, got %+v", externalMeta)
 	}
 }

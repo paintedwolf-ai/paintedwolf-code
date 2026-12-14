@@ -27216,6 +27216,10 @@ components:
             - stale
             - unavailable
           description: models.dev document freshness for catalog merge.
+        bundled_runtime:
+          type: boolean
+          description: |
+            True when this provider uses the host's bundled local runtime, independent of live runtime status metadata. Omitted means false.
         local_runtime:
           x-go-pointer: true
           $ref: '#/components/schemas/LocalGenerationStatus'

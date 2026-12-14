@@ -8,7 +8,11 @@ describe("included model readiness", () => {
     const included = includedProvider();
     expect(isIncludedProvider(included)).toBe(true);
     expect(isIncludedProvider({ ...included, id: "custom-local", kind: "custom-local" })).toBe(true);
-    expect(isIncludedProvider({ ...included, local_runtime: undefined })).toBe(false);
+    expect(isIncludedProvider({ ...included, local_runtime: undefined })).toBe(true);
+    expect(isIncludedProvider({ ...included, bundled_runtime: false })).toBe(false);
+    expect(isIncludedProvider({ ...included, bundled_runtime: false, local_runtime: undefined })).toBe(false);
+    expect(isIncludedProvider({ ...included, bundled_runtime: undefined })).toBe(false);
+    expect(isIncludedProvider({ ...included, bundled_runtime: undefined, local_runtime: undefined })).toBe(false);
     expect(providerPickerGroup(included)).toBe("local");
     expect(groupProvidersByKind([included])[0]?.kind).toBe("nativegen");
   });

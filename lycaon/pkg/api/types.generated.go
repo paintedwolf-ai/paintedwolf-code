@@ -7731,9 +7731,11 @@ type ProviderMeta struct {
 	// True when this kind is mapped to models.dev and a usable modelfeed document is present (catalog-first merge).
 	CatalogAuthoritative bool `json:"catalog_authoritative,omitempty"`
 	// models.dev document freshness for catalog merge.
-	CatalogStatus string                 `json:"catalog_status,omitempty"`
-	LocalRuntime  *LocalGenerationStatus `json:"local_runtime,omitempty"`
-	PickerGroup   ProviderPickerGroup    `json:"picker_group,omitempty"`
+	CatalogStatus string `json:"catalog_status,omitempty"`
+	// True when this provider uses the host's bundled local runtime, independent of live runtime status metadata. Omitted means false.
+	BundledRuntime bool                   `json:"bundled_runtime,omitempty"`
+	LocalRuntime   *LocalGenerationStatus `json:"local_runtime,omitempty"`
+	PickerGroup    ProviderPickerGroup    `json:"picker_group,omitempty"`
 	// Live /models discovery outcome for this list projection.
 	DiscoveryStatus string `json:"discovery_status,omitempty"`
 }
