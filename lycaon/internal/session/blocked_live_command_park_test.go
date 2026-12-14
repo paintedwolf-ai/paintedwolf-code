@@ -21,6 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/promptsource"
@@ -246,6 +248,16 @@ func (failedCompactionSummarizer) Summarize(context.Context, string, string, int
 	return "", errors.New("local summarizer unavailable")
 }
 
+type recoveryCaptureClient struct {
+	modelcall.LLMClient
+	requests []modelcall.CompletionRequest
+}
+
+func (c *recoveryCaptureClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.requests = append(c.requests, req)
+	return c.LLMClient.Stream(ctx, req)
+}
+
 func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	cfg := compaction.DefaultCompactionConfig()
@@ -261,6 +273,8 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	capture := &recoveryCaptureClient{LLMClient: mgr.Coordinator.Model.LLM}
+	mgr.Coordinator.Model.LLM = capture
 	oartest.InstallCloseoutPolicy(t, mgr)
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, failedCompactionSummarizer{}))
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
@@ -314,10 +328,31 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 
 	// Phase 2: immediate retry with no extra seed succeeds using the published
 	// recovery view without lowering the durable compaction threshold.
+	reqsBeforeRetry := len(capture.requests)
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "validated continuation"}))
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "retry")
 	testutil.FailErr(t, "immediate retry prompt", err)
 	mgr.Runner.History.Wait()
+	if len(capture.requests) <= reqsBeforeRetry {
+		t.Fatalf("immediate retry did not dispatch a provider request: before=%d after=%d", reqsBeforeRetry, len(capture.requests))
+	}
+	retryReq := capture.requests[len(capture.requests)-1]
+	deliveredRecovery := false
+	for _, msg := range retryReq.Messages {
+		if messageview.IsCompactionSummary(msg.ContentParts) && strings.Contains(msg.Content, fmt.Sprintf("%d", failedView.CoveredThroughOrd)) {
+			deliveredRecovery = true
+			break
+		}
+	}
+	if !deliveredRecovery {
+		t.Fatalf("immediate retry request did not carry the published recovery view (covered_through_ord=%d)", failedView.CoveredThroughOrd)
+	}
+	assembledInput := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(retryReq.Messages))
+	if assembledInput > cfg.HardCeilingTokens {
+		t.Fatalf("immediate retry assembled input = %d tokens, exceeds ceiling %d", assembledInput, cfg.HardCeilingTokens)
+	}
+	t.Logf("recovery_retry_budget: window=%d effective_ceiling=%d target=%d assembled_input=%d reserved_output=%d margin=%d",
+		cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens, assembledInput, retryReq.MaxTokens, cfg.HardCeilingTokens-assembledInput)
 	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get session after immediate retry", err)
 	if got.CompactionGeneration < failedView.Generation {
