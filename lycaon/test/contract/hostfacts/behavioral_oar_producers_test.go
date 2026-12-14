@@ -198,8 +198,10 @@ type stubScoreDetector struct {
 	findings []oar.Finding
 }
 
-func (d stubScoreDetector) Name() string                         { return d.name }
-func (d stubScoreDetector) Inspect(*oar.GuardContext) ([]oar.Finding, error) { return d.findings, nil }
+func (d stubScoreDetector) Name() string { return d.name }
+func (d stubScoreDetector) Inspect(*oar.GuardContext) ([]oar.Finding, error) {
+	return d.findings, nil
+}
 
 // TestOARAccessAndContentProducerToEvaluator exercises real Access, Content
 // (SetContentObservation / SetContentSegments), and Detector producers through
