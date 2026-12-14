@@ -67,6 +67,22 @@ func parseVisiblePaths(stdout string) map[string]bool {
 	return out
 }
 
+// parseRgFilesPaths parses raw rg --files output without filtering dot-prefixed
+// entries, so leaked .gitignore, .paintedwolf/*, or ../outside lines fail exact
+// set comparison against the fixture reference.
+func parseRgFilesPaths(stdout string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		p := strings.TrimSpace(line)
+		p = strings.TrimPrefix(p, "./")
+		if p == "" {
+			continue
+		}
+		out[p] = true
+	}
+	return out
+}
+
 func parseGrepMatchedFiles(stdout string) map[string]bool {
 	out := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
@@ -126,7 +142,7 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 			name: "rg_files",
 			cmd:  "rg --files",
 			verify: func(t *testing.T, raw string) bool {
-				got := parseVisiblePaths(raw)
+				got := parseRgFilesPaths(raw)
 				if !maps.Equal(got, wantNonIgnored) {
 					t.Errorf("rg --files cold output paths = %v, want %v (raw=%q)", got, wantNonIgnored, raw)
 					return false
@@ -293,7 +309,7 @@ func TestIS08RgFilesKnownWarmingFallback(t *testing.T) {
 		"pkg_00/file_001.txt": true,
 		"pkg_01/file_000.txt": true,
 	}
-	got := parseVisiblePaths(outcome.Stdout)
+	got := parseRgFilesPaths(outcome.Stdout)
 	if !maps.Equal(got, wantNonIgnored) {
 		t.Fatalf("rg --files during known warming paths = %v, want %v (raw=%q)", got, wantNonIgnored, outcome.Stdout)
 	}
@@ -307,7 +323,12 @@ func TestIS08RgFilesKnownWarmingFallback(t *testing.T) {
 	if warmOutcome.Status != 0 {
 		t.Fatalf("rg --files after warming exited %d: stdout=%q stderr=%q", warmOutcome.Status, warmOutcome.Stdout, warmOutcome.Stderr)
 	}
-	if gotWarm := parseVisiblePaths(warmOutcome.Stdout); !maps.Equal(gotWarm, wantNonIgnored) {
+	if gotWarm := parseRgFilesPaths(warmOutcome.Stdout); !maps.Equal(gotWarm, wantNonIgnored) {
 		t.Fatalf("rg --files after warming paths = %v, want %v (raw=%q)", gotWarm, wantNonIgnored, warmOutcome.Stdout)
+	}
+
+	// Negative control on parser boundary: dot-prefixed extras must never be dropped.
+	if gotLeaked := parseRgFilesPaths(outcome.Stdout + ".gitignore\n.paintedwolf/leak\n../outside\n"); maps.Equal(gotLeaked, wantNonIgnored) {
+		t.Fatalf("parseRgFilesPaths silently dropped dot-prefixed extras: %v", gotLeaked)
 	}
 }
