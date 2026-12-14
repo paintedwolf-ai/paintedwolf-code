@@ -30,19 +30,6 @@ type AdvisoryRetentionDeps struct {
 	MaxRetentionBytes      int
 }
 
-// AdvisoryDeliveryMeta aliases guidance.AdvisoryDeliveryMeta for policyfeedback callers.
-type AdvisoryDeliveryMeta = guidance.AdvisoryDeliveryMeta
-
-// WithAdvisoryDeliveryMeta attaches per-invocation advisory delivery metadata.
-func WithAdvisoryDeliveryMeta(ctx context.Context, meta AdvisoryDeliveryMeta) context.Context {
-	return guidance.WithAdvisoryDeliveryMeta(ctx, meta)
-}
-
-// AdvisoryDeliveryMetaFromContext extracts advisory delivery metadata from ctx.
-func AdvisoryDeliveryMetaFromContext(ctx context.Context) AdvisoryDeliveryMeta {
-	return guidance.AdvisoryDeliveryMetaFromContext(ctx)
-}
-
 // SetAdvisoryRetention configures overflow retention for optional inline warnings.
 func (m *Service) SetAdvisoryRetention(deps AdvisoryRetentionDeps) {
 	if m != nil {
@@ -75,7 +62,7 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	decision *oar.Decision,
 	initialBody string,
 	needsSep bool,
-	meta AdvisoryDeliveryMeta,
+	meta guidance.AdvisoryDeliveryMeta,
 ) boundedWarnOutcome {
 	rawDetails := Details(decision.Rule, decision.Data)
 	// Keep selected raised occurrence identity (including nil Subject) completely
@@ -151,7 +138,7 @@ func (m *Service) failClosedScreeningOutcome(
 	origSubject *api.FeedbackSubject,
 	ceiling int,
 	needsSep bool,
-	meta AdvisoryDeliveryMeta,
+	meta guidance.AdvisoryDeliveryMeta,
 ) boundedWarnOutcome {
 	ret := advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
 	safeDetails := map[string]any{
@@ -251,7 +238,7 @@ func (m *Service) retainAdvisoryOverflow(
 	ctx context.Context,
 	decision *oar.Decision,
 	fullRender string,
-	meta AdvisoryDeliveryMeta,
+	meta guidance.AdvisoryDeliveryMeta,
 ) advisoryRetentionResult {
 	if m == nil || m.retention.ScreenText == nil {
 		return advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
@@ -329,7 +316,7 @@ func (m *Service) retainAdvisoryOverflow(
 	return res
 }
 
-func advisoryOccurrenceKey(meta AdvisoryDeliveryMeta, code string) string {
+func advisoryOccurrenceKey(meta guidance.AdvisoryDeliveryMeta, code string) string {
 	base := strings.TrimSpace(meta.OccurrenceKey)
 	if base == "" {
 		base = strings.TrimSpace(meta.ToolCallID)
@@ -344,7 +331,7 @@ func advisoryOccurrenceKey(meta AdvisoryDeliveryMeta, code string) string {
 	return "advisory:" + base + ":" + strings.TrimSpace(code)
 }
 
-func buildAdvisoryDetailDocument(decision *oar.Decision, fullRender string, meta AdvisoryDeliveryMeta) (string, bool) {
+func buildAdvisoryDetailDocument(decision *oar.Decision, fullRender string, meta guidance.AdvisoryDeliveryMeta) (string, bool) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Advisory: %s\n", decision.Code)
 	if meta.ToolName != "" {
@@ -407,16 +394,16 @@ func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bo
 	case toolrejection.GrepStoppedFilesCode:
 		items := stringSliceFromAny(data["grep_stopped_inputs"])
 		total := intFromAny(data["grep_stopped_count"], len(items))
-		complete := boolFromAny(data["grep_stopped_inputs_complete"], true) && len(items) >= total
+		complete := boolFromAny(data["grep_stopped_inputs_complete"]) && len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
 	case "OPTIONAL_PROTECTED_READ_WITHHELD":
 		items := stringSliceFromAny(data["paths"])
-		complete := boolFromAny(data["optional_read_paths_complete"], true)
+		complete := boolFromAny(data["optional_read_paths_complete"])
 		return advisoryListInfo{items: items, total: len(items)}, complete
 	case "SYNTAX_CHECK_OVERRIDDEN":
 		items := stringSliceFromAny(data["paths"])
 		total := intFromAny(data["paths_total"], len(items))
-		complete := boolFromAny(data["paths_complete"], true) && len(items) >= total
+		complete := boolFromAny(data["paths_complete"]) && len(items) >= total
 		return advisoryListInfo{items: items, total: total}, complete
 	case toolrejection.SourceAnalysisUnavailableCode:
 		items := stringSliceFromAny(data["parse_paths"])
@@ -434,7 +421,7 @@ func extractAdvisoryList(code string, data map[string]any) (advisoryListInfo, bo
 			}
 		}
 		total := intFromAny(data["editorconfig_files_total"], len(items))
-		complete := boolFromAny(data["editorconfig_lines_complete"], true)
+		complete := boolFromAny(data["editorconfig_lines_complete"])
 		return advisoryListInfo{items: items, total: total}, complete
 	case toolrejection.SecretReferenceNotResolvedCode:
 		items := pythonPlaceLabels(data["secret_unresolved_places"])
@@ -665,9 +652,9 @@ func intFromAny(raw any, fallback int) int {
 	}
 }
 
-func boolFromAny(raw any, fallback bool) bool {
+func boolFromAny(raw any) bool {
 	if v, ok := raw.(bool); ok {
 		return v
 	}
-	return fallback
+	return true
 }

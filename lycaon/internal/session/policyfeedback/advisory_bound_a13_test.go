@@ -142,7 +142,18 @@ func TestStockPostInvokeOptionalInventoryCompleteness(t *testing.T) {
 	rs, err := loader.LoadEffectivePolicyWithCatalog(catalog)
 	testutil.FailErr(t, "load effective policy", err)
 
-	wantOptional := guidance.OptionalPostInvokeWarnInventory()
+	wantOptional := []string{
+		"COMMAND_SETTLED_PROCESSES",
+		"EDITORCONFIG_MISMATCH",
+		"GIT_NO_REPOSITORY_ON_WRITE_LEG",
+		"GREP_STOPPED_FILES",
+		"HTTP_REQUEST_LOOPBACK_OTHER_SESSION",
+		"HTTP_REQUEST_WEB_PAGE",
+		"OPTIONAL_PROTECTED_READ_WITHHELD",
+		"SECRET_REFERENCE_NOT_RESOLVED",
+		"SOURCE_ANALYSIS_UNAVAILABLE",
+		"SYNTAX_CHECK_OVERRIDDEN",
+	}
 	var gotOptional []string
 	var gotMandatory []string
 	for _, r := range rs.OnAnchor(oar.AnchorToolPost) {
@@ -192,7 +203,7 @@ func TestSmallOptionalPostInvokeMessagesRemainUnchanged(t *testing.T) {
 		res := &oar.PipelineResult{Enforced: true, Decision: d}
 		expectedRef, _, err := f.svc.RenderResult(t.Context(), oar.AnchorToolPost, res)
 		testutil.FailErr(t, "render baseline", err)
-		ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+		ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 			SessionID:        f.sessionID,
 			ProjectID:        f.projectID,
 			ToolName:         "command",
@@ -374,7 +385,7 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 				if !r.unknownReach {
 					baseCtx = reachCtx(baseCtx, r.offered, r.filePrograms, r.recallSchema)
 				}
-				ctx := policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, policyfeedback.AdvisoryDeliveryMeta{
+				ctx := guidance.WithAdvisoryDeliveryMeta(baseCtx, guidance.AdvisoryDeliveryMeta{
 					SessionID:        f.sessionID,
 					ProjectID:        f.projectID,
 					ToolName:         "command",
@@ -454,7 +465,7 @@ func TestScreeningFailsClosedWhenAbsentOrErrored(t *testing.T) {
 			"what":    "Protected read withheld at /tmp/" + syntheticTestSecret + ".txt.",
 		},
 	}
-	prodCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+	prodCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID: prod.sessionID, ProjectID: prod.projectID, ToolName: "command", ToolCallID: "call-short-secret", OccurrenceKey: "occ-short-secret",
 		SessionOutputDir: prod.outputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
@@ -497,7 +508,7 @@ func TestScreeningFailsClosedWhenAbsentOrErrored(t *testing.T) {
 						"what":    what,
 					},
 				}
-				ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+				ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 					SessionID:        f.sessionID,
 					ProjectID:        f.projectID,
 					ToolName:         "command",
@@ -549,7 +560,7 @@ func TestActionablePointerPreferredOverPointerlessStage1(t *testing.T) {
 			"cause":   strings.Repeat("budget detail ", 30),
 		},
 	}
-	withReaderCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+	withReaderCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-ptr-prio", OccurrenceKey: "occ-ptr-prio",
 		SessionOutputDir: f.outputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
@@ -581,7 +592,7 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 			"cause":   "Budget exceeded.",
 		},
 	}
-	ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+	ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID:        f.sessionID,
 		ProjectID:        f.projectID,
 		ToolName:         "command",
@@ -719,7 +730,7 @@ func verifySameSessionGrantLossAndIsolation(
 		t.Fatalf("same-session view after grant loss err = %v, want ErrOutputViewNotFound", err)
 	}
 	// Subsequent advisory in the SAME session with lost file grant falls back cleanly to recall window.
-	revokedCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"recall"}, false, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+	revokedCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"recall"}, false, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID:        f.sessionID,
 		ProjectID:        f.projectID,
 		ToolName:         "command",
@@ -770,7 +781,7 @@ func verifySameSessionGrantLossAndIsolation(
 
 	// Quota exceeded on sibling view falls back cleanly to CT09 recall handle without dangling @output/ path.
 	tight := newAdvisoryFixture(t, 16)
-	tightCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+	tightCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID:        tight.sessionID,
 		ProjectID:        tight.projectID,
 		ToolName:         "command",
@@ -809,14 +820,14 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 	}
 
 	// 1. Replay of identical (session, occurrence, revision, code) is idempotent.
-	baseMeta := policyfeedback.AdvisoryDeliveryMeta{
+	baseMeta := guidance.AdvisoryDeliveryMeta{
 		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-1",
 		OccurrenceKey: "occ-1", Revision: "rev-A", SessionOutputDir: f.outputDir,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	}
 	baseCtx := reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema)
-	_, facts1 := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("A")})
-	_, factsReplay := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("A")})
+	_, facts1 := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("A")})
+	_, factsReplay := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("A")})
 	p1 := facts1.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"]
 	pReplay := factsReplay.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"]
 	if p1 == "" || p1 != pReplay {
@@ -826,14 +837,14 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 	// 2. Different revision produces a distinct sibling view.
 	revBMeta := baseMeta
 	revBMeta.Revision = "rev-B"
-	_, factsRevB := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, revBMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("B")})
+	_, factsRevB := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, revBMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("B")})
 	pRevB := factsRevB.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"]
 	if pRevB == "" || pRevB == p1 {
 		t.Fatalf("distinct revision did not get distinct sibling view: revA=%v revB=%v", p1, pRevB)
 	}
 
 	// 3. Duplicate (session, occurrence, revision, code) with conflicting content is refused (never overwrites).
-	_, factsConflict := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("CONFLICT")})
+	_, factsConflict := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: mkDecision("CONFLICT")})
 	if factsConflict.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_detail_unavailable_reason"] != "unavailable" {
 		t.Fatalf("conflicting replay did not refuse overwrite: %+v", factsConflict.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details)
 	}
@@ -844,13 +855,13 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 	cur := "base"
 	var omittedFacts guidance.ToolResultFacts
 	for i := 0; i < 8; i++ {
-		meta := policyfeedback.AdvisoryDeliveryMeta{
+		meta := guidance.AdvisoryDeliveryMeta{
 			SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command",
 			ToolCallID: fmt.Sprintf("call-many-%d", i), OccurrenceKey: fmt.Sprintf("occ-many-%d", i),
 			Revision: "rev-many", SessionOutputDir: f.outputDir, Budget: budget,
 		}
 		var step guidance.ToolResultFacts
-		cur, step = f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, meta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mkDecision(fmt.Sprintf("%d", i))})
+		cur, step = f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, meta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mkDecision(fmt.Sprintf("%d", i))})
 		if !step.RenderedCode(toolrejection.GrepStoppedFilesCode) {
 			omittedFacts = step
 		}
@@ -873,7 +884,7 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 		Effect: oarcore.EffectWarn, Code: "SANDBOX_TRY_READ_PATH", Category: "recoverable",
 		Copy: map[string]string{"what": mandatoryText},
 	}
-	withMandatory, _ := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mandatory})
+	withMandatory, _ := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mandatory})
 	if !strings.Contains(withMandatory, mandatoryText) {
 		t.Fatal("mandatory recoverable warning was shrunk or omitted by optional budget")
 	}
@@ -881,7 +892,7 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 		Effect: oarcore.EffectWarn, Code: "CREDENTIAL_ASSIGNMENT_WARN", Category: "informational",
 		Copy: map[string]string{"what": mandatoryText},
 	}
-	withCred, _ := f.svc.DeliverPostToolResult(policyfeedback.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorCredentialAssignment, withMandatory, &oar.PipelineResult{Enforced: true, Decision: credWarn})
+	withCred, _ := f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, baseMeta), oar.AnchorCredentialAssignment, withMandatory, &oar.PipelineResult{Enforced: true, Decision: credWarn})
 	if strings.Count(withCred, mandatoryText) != 2 {
 		t.Fatal("credential.assignment anchor warning was affected by tool.post_invoke optional budget")
 	}
@@ -900,7 +911,7 @@ func TestNeverSplitsNameAndNeverFabricatesIncompleteTotal(t *testing.T) {
 			"what":    "The command exited successfully with protected reads withheld at [" + hugeName + "].",
 		},
 	}
-	ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"wait"}, false, nil), policyfeedback.AdvisoryDeliveryMeta{
+	ctx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"wait"}, false, nil), guidance.AdvisoryDeliveryMeta{
 		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-nosplit", OccurrenceKey: "occ-nosplit",
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
