@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -90,39 +89,10 @@ type GuardContext struct {
 	FromScenario bool
 	// ReviewObservation carries authoritative review refusal facts projected by the
 	// review producer, isolated from generic ObservationData and Published maps.
-	ReviewObservation *ReviewObservation
-	fixtureInputs     map[string]any
-	capturedDecl      *EngineDeclaration
-}
-
-// ReviewObservation is a sealed carrier of authoritative review refusal facts bound to
-// their producer source. External packages cannot forge its fields and must construct
-// it via ReviewObservationFromReject from an authenticated toolrejection.ReviewDetails.
-type ReviewObservation struct {
-	sourceSymbol  string
-	values        map[string]any
-	authenticated bool
-}
-
-// ReviewObservationFromReject lifts a sealed toolrejection.ReviewDetails into a
-// GuardContext ReviewObservation, preserving its authentication bit.
-func ReviewObservationFromReject(rd *toolrejection.ReviewDetails) *ReviewObservation {
-	if rd == nil {
-		return nil
-	}
-	return &ReviewObservation{
-		sourceSymbol:  rd.SourceSymbol(),
-		values:        rd.CloneValues(),
-		authenticated: rd.Authenticated(),
-	}
-}
-
-func newFixtureReviewObservation(values map[string]any) *ReviewObservation {
-	return &ReviewObservation{
-		sourceSymbol:  ReviewDetailSourceSymbol,
-		values:        values,
-		authenticated: true,
-	}
+	ReviewObservation   *oarcopy.ReviewDetails
+	fixtureReviewValues map[string]any
+	fixtureInputs       map[string]any
+	capturedDecl        *EngineDeclaration
 }
 
 // CaptureDeclaration pins the engine declaration captured at the start of an occurrence
