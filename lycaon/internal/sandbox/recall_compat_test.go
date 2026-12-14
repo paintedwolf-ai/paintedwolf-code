@@ -288,12 +288,13 @@ recall_views:
   - worker.history
   - held.call
 deny_tools:
-  - "*_history"
+  - "source_*"
+  - "worker_*"
 `)
 		p, err := ParseToolProfile(raw, scopes)
 		testutil.FailErr(t, "parse wildcard_deny_over_explicit", err)
 		if p.RecallViewAllowed("source.history") || p.RecallViewAllowed("worker.history") {
-			t.Fatalf("wildcard *_history must deny source.history and worker.history: grants=%v denies=%v",
+			t.Fatalf("prefix denies source_*/worker_* must deny source.history and worker.history: grants=%v denies=%v",
 				p.RecallViewGrants, p.RecallViewDenies)
 		}
 		if !p.RecallViewAllowed("held.call") || !p.RecallRecordOnlyProjection() {

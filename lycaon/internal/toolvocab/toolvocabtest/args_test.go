@@ -20,10 +20,10 @@ import (
 func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, argProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
-	// source_history's schema as it stands once a timeout_ms parameter is
+	// git_status's schema as it stands once a timeout_ms parameter is
 	// dropped; recall reports none.
 	schemas := map[string]map[string]any{
-		"source_history": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
+		"git_status": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
 	}
 	schema := func(tool string) (map[string]any, bool) {
 		s, ok := schemas[tool]
@@ -34,22 +34,22 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 		want []toolvocabtest.ArgClaim
 	}{
 		"call with an unknown argument": {
-			text: "Call `source_history(path=\"a.go\", wait_ms=500)` first.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "wait_ms"}},
+			text: "Call `git_status(path=\"a.go\", wait_ms=500)` first.",
+			want: []toolvocabtest.ArgClaim{{Tool: "git_status", Arg: "wait_ms"}},
 		},
 		"colon form and dotted path": {
-			text: "Pass `source_history(depth: 2)`; `source_history.since` is ignored.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "depth"}, {Tool: "source_history", Arg: "since"}},
+			text: "Pass `git_status(depth: 2)`; `git_status.since` is ignored.",
+			want: []toolvocabtest.ArgClaim{{Tool: "git_status", Arg: "depth"}, {Tool: "git_status", Arg: "since"}},
 		},
-		"accepted arguments":             {text: "Use `source_history(path=\"a=b\", mode=diff)` or `source_history.path`."},
+		"accepted arguments":             {text: "Use `git_status(path=\"a=b\", mode=diff)` or `git_status.path`."},
 		"unknown tool is not attributed": {text: "Call `frobnicate(wait_ms=1)`."},
 		"dropped argument": {
-			text: "Call `source_history(path=\"a.go\", timeout_ms=500)`; raise `source_history.timeout_ms` when slow.",
-			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "timeout_ms"}},
+			text: "Call `git_status(path=\"a.go\", timeout_ms=500)`; raise `git_status.timeout_ms` when slow.",
+			want: []toolvocabtest.ArgClaim{{Tool: "git_status", Arg: "timeout_ms"}},
 		},
-		"own argument":                   {text: "Call `source_history(mode=diff)`."},
+		"own argument":                   {text: "Call `git_status(mode=diff)`."},
 		"tool without a reported schema": {text: "Call `recall(wait_ms=1)`."},
-		"prose parentheses":              {text: "The history (see source_history) has no arguments here."},
+		"prose parentheses":              {text: "The status (see git_status) has no arguments here."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := toolvocabtest.UnacceptedArgs(catalog, tc.text, schema); !reflect.DeepEqual(got, tc.want) {
@@ -84,17 +84,17 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 	webWait["properties"].(map[string]any)["conditions"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)["enum"] = []any{"http_ready", "port_ready"}
 
 	projected := map[string]map[string]any{
-		"command":        readOnlyCommand,
-		"ask_user":       askUserNarrowed,
-		"wait":           webWait,
-		"complete_leg":   baseSchema("complete_leg"),
-		"verify":         baseSchema("verify"),
-		"page_open":      baseSchema("page_open"),
-		"source_history": baseSchema("source_history"),
+		"command":      readOnlyCommand,
+		"ask_user":     askUserNarrowed,
+		"wait":         webWait,
+		"complete_leg": baseSchema("complete_leg"),
+		"verify":       baseSchema("verify"),
+		"page_open":    baseSchema("page_open"),
+		"recall":       baseSchema("recall"),
 	}
 	offered := map[string]bool{
 		"command": true, "ask_user": true, "wait": true,
-		"complete_leg": true, "verify": true, "page_open": true, "source_history": true,
+		"complete_leg": true, "verify": true, "page_open": true, "recall": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
 		s, ok := projected[tool]
@@ -191,7 +191,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 
 func argProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "source_history": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "git_status": true}},
 		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
 	}
 }

@@ -24,7 +24,7 @@ import (
 func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	sk := skills.Skill{Name: "search", Body: "Use `source_history` to locate the definition."}
+	sk := skills.Skill{Name: "search", Body: "Use `git_status` to locate the definition."}
 	// explore_readonly holds the tool, so the skill is offered and validates.
 	if err := toolvocab.ValidateSkills(catalog, []toolvocab.AgentSurface{{AgentID: "reader", ProfileID: "explore_readonly", Skills: skills.Selector{All: true}}}, []skills.Skill{sk}); err != nil {
 		t.Fatalf("profile=explore_readonly: %v", err)
@@ -240,9 +240,9 @@ func TestSkillResourceMentionsMustBeReachable(t *testing.T) {
 func TestSkillDescriptionsNameNoTools(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	body := "Use `source_history` to locate the definition."
+	body := "Use `git_status` to locate the definition."
 	// The reader holds the tool, yet the roster line reaches surfaces that do not.
-	named := skills.Skill{Name: "search", Description: "Locate a definition with `source_history`.", Body: body}
+	named := skills.Skill{Name: "search", Description: "Locate a definition with `git_status`.", Body: body}
 	if err := validateWith(t, catalog, "explore_readonly", named); err == nil {
 		t.Fatal("a skill description naming a tool was accepted")
 	}
@@ -769,11 +769,11 @@ func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
 		deny      []string
 		want      bool
 	}{
-		{"loaded_mutating", allEffects, []string{"command", "python", "source_history"}, nil, nil, true},
-		{"deferred_mutating", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, true},
-		{"deferred_readonly", readOnly, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, false},
-		{"deferred_mutating_deny_patch", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, []string{"patch"}, false},
-		{"no_loader_deferred_mutating", allEffects, []string{"python", "source_history"}, []string{"command"}, nil, false},
+		{"loaded_mutating", allEffects, []string{"command", "python", "recall"}, nil, nil, true},
+		{"deferred_mutating", allEffects, []string{"request_tools", "python", "recall"}, []string{"command"}, nil, true},
+		{"deferred_readonly", readOnly, []string{"request_tools", "python", "recall"}, []string{"command"}, nil, false},
+		{"deferred_mutating_deny_patch", allEffects, []string{"request_tools", "python", "recall"}, []string{"command"}, []string{"patch"}, false},
+		{"no_loader_deferred_mutating", allEffects, []string{"python", "recall"}, []string{"command"}, nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

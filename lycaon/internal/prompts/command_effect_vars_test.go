@@ -282,20 +282,20 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	// 1. Offered vs discoverable-only vs absent (varying tool reach one dimension at a time).
-	floorOut, floorCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 1, true)
+	floorOut, floorCmd := renderAsk(t, []string{"command", "recall", "task"}, nil, 1, true)
 	for _, want := range []string{
 		"`command`",
-		"`source_history`",
+		"`recall`",
 	} {
 		if !strings.Contains(floorOut, want) {
 			t.Fatalf("offered floor render missing %q:\n%s", want, floorOut)
 		}
 	}
 
-	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "source_history", "task"}, 1, true)
+	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "recall", "task"}, 1, true)
 	for _, want := range []string{
 		"`request_tools(need=\"command\")`",
-		"`request_tools(need=\"source_history\")`",
+		"`request_tools(need=\"recall\")`",
 		"`request_tools(need=\"task\")`",
 	} {
 		if !strings.Contains(deferredOut, want) {
@@ -304,7 +304,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 	for _, forbidden := range []string{
 		"`command`",
-		"`source_history`",
+		"`recall`",
 	} {
 		if strings.Contains(deferredOut, forbidden) {
 			t.Fatalf("discoverable-only render claimed offered floor tool %q:\n%s", forbidden, deferredOut)

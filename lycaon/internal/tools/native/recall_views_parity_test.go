@@ -33,48 +33,45 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 
 	reg := tools.NewDefaultRegistry()
 
-	// Register all 5 legacy standalone readers with deterministic domain payloads
-	// and structured errors to verify exact side-by-side parity through recall.
-	testutil.FailErr(t, "register held_result", reg.Register("held_result", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-		if args["handle"] == "missing-handle" {
-			return "", &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Retryable: false, Data: map[string]any{"handle": "missing-handle"}}
-		}
-		return `{"handle":"h-1","tool":"command","state":"settled","elapsed_ms":42,"outcome":"completed","result":{"ok":true}}`, nil
-	}))
-	testutil.FailErr(t, "register source_history", reg.Register("source_history", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return `{"mode":"effects","path":"server.go","effects":[{"ordinal":12,"op":"write"}],"next_before_ordinal":12}`, nil
-	}))
-	testutil.FailErr(t, "register worker_history", reg.Register("worker_history", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-		if _, hasBeforeRound := args["before_round"]; hasBeforeRound {
-			return `{"worker":"scout","rounds":[{"ordinal":2}],"before_round":2}`, nil
-		}
-		return `{"worker":"scout","messages":[{"seq":9,"text":"hi"}],"before":9,"before_round":3}`, nil
-	}))
-	testutil.FailErr(t, "register read_findings", reg.Register("read_findings", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-		if _, hasID := args["finding_id"]; hasID {
-			return `{"finding":{"id":7,"title":"Race","body":"details"}}`, nil
-		}
-		return `{"findings":[{"id":7,"title":"Race"}],"next_after":7,"has_more":true}`, nil
-	}))
-	testutil.FailErr(t, "register read_review", reg.Register("read_review", func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		if tctx.Identity.ParentSessionID != "" && args["assignment_id"] == "sibling-asg" {
-			return "", &toolrejection.ToolReject{Code: "READ_REVIEW_INVALID", Retryable: false, Data: map[string]any{"reason": "assignment belongs to another worker"}}
-		}
-		return `{"assignments":[{"assignment_id":"asg-1"}],"next_cursor":"cur-2"}`, nil
-	}))
+	// Deterministic domain handlers representing the 5 retired standalone readers
+	// to verify exact payload parity and canonical next_request construction through recall.
+	handlers := map[string]DomainReaderFunc{
+		"held_result": func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+			if args["handle"] == "missing-handle" {
+				return "", &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Retryable: false, Data: map[string]any{"handle": "missing-handle"}}
+			}
+			return `{"handle":"h-1","tool":"command","state":"settled","elapsed_ms":42,"outcome":"completed","result":{"ok":true}}`, nil
+		},
+		"source_history": func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+			return `{"mode":"effects","path":"server.go","effects":[{"ordinal":12,"op":"write"}],"next_before_ordinal":12}`, nil
+		},
+		"worker_history": func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+			if _, hasBeforeRound := args["before_round"]; hasBeforeRound {
+				return `{"worker":"scout","rounds":[{"ordinal":2}],"before_round":2}`, nil
+			}
+			return `{"worker":"scout","messages":[{"seq":9,"text":"hi"}],"before":9,"before_round":3}`, nil
+		},
+		"read_findings": func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+			if _, hasID := args["finding_id"]; hasID {
+				return `{"finding":{"id":7,"title":"Race","body":"details"}}`, nil
+			}
+			return `{"findings":[{"id":7,"title":"Race"}],"next_after":7,"has_more":true}`, nil
+		},
+		"read_review": func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			if tctx.Identity.ParentSessionID != "" && args["assignment_id"] == "sibling-asg" {
+				return "", &toolrejection.ToolReject{Code: "READ_REVIEW_INVALID", Retryable: false, Data: map[string]any{"reason": "assignment belongs to another worker"}}
+			}
+			return `{"assignments":[{"assignment_id":"asg-1"}],"next_cursor":"cur-2"}`, nil
+		},
+	}
 
 	svc := recall.NewService(sqlDB, dir)
-	delegate := func(op string) DomainReaderFunc {
-		return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-			return reg.Run(ctx, op, args, tctx)
-		}
-	}
 	testutil.FailErr(t, "bind views", BindRecallDomainViews(svc, DomainViewBindings{
-		HeldCall:       delegate("held_result"),
-		SourceHistory:  delegate("source_history"),
-		WorkerHistory:  delegate("worker_history"),
-		SharedFindings: delegate("read_findings"),
-		WorkflowReview: delegate("read_review"),
+		HeldCall:       handlers["held_result"],
+		SourceHistory:  handlers["source_history"],
+		WorkerHistory:  handlers["worker_history"],
+		SharedFindings: handlers["read_findings"],
+		WorkflowReview: handlers["read_review"],
 	}))
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(allowAllRecallGate)
@@ -151,8 +148,8 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 
 	for _, tc := range parityCases {
 		t.Run(tc.view, func(t *testing.T) {
-			legacyOut, err := reg.Run(t.Context(), tc.legacyOp, tc.params, tctx)
-			testutil.FailErr(t, "legacy "+tc.legacyOp, err)
+			legacyOut, err := handlers[tc.legacyOp](t.Context(), tc.params, tctx)
+			testutil.FailErr(t, "direct "+tc.legacyOp, err)
 			var legacyData any
 			testutil.FailErr(t, "decode legacy", json.Unmarshal([]byte(legacyOut), &legacyData))
 
@@ -349,17 +346,51 @@ func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) 
 		t.Fatalf("unloaded Loadable call invoked %d handlers", called)
 	}
 
-	// Context with frozen toolreach allowing only read_findings as Callable.
-	overrideCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall", "read_findings"}))
+	// Retired shared.findings is authorized only by actual RecallViewGrants
+	// intersected with frozen callable recall reach (never by retired tool names).
+	overrideCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall"}))
+
+	// Negative 1: without RecallViewGrants, shared.findings is denied (0 calls).
 	_, err = reg.Run(overrideCtx, recall.ToolName, map[string]any{
-		"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "overview"}},
-	}, loadableCtx)
-	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted {
-		t.Fatalf("explicitly denied source.history: expected %s, got %v", recallScopeNotPermitted, err)
-	}
-	out, err := reg.Run(overrideCtx, recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
 	}, loadableCtx)
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
+		t.Fatalf("ungranted shared.findings: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
+	}
+
+	// Negative 2: granted shared.findings but recall is deferred/unoffered (0 calls).
+	grantedCtx := loadableCtx
+	grantedCtx.Turn.RecallViewGrants = map[string]bool{"shared.findings": true}
+	deferredRecallCtx := toolreach.WithRequest(t.Context(), toolreach.FromToolSurface(toolsurface.Compile(nil, []string{"recall"})))
+	_, err = reg.Run(deferredRecallCtx, recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
+	}, grantedCtx)
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
+		t.Fatalf("deferred recall shared.findings: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
+	}
+
+	// Negative 3: explicitly denied shared.findings even with grant + callable recall (0 calls).
+	deniedCtx := grantedCtx
+	deniedCtx.Turn.RecallViewDenies = map[string]bool{"shared.findings": true}
+	_, err = reg.Run(overrideCtx, recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
+	}, deniedCtx)
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
+		t.Fatalf("explicitly denied shared.findings: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
+	}
+
+	// Negative 4: ungranted sibling source.history remains denied (0 calls).
+	_, err = reg.Run(overrideCtx, recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "overview"}},
+	}, grantedCtx)
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
+		t.Fatalf("ungranted source.history: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
+	}
+
+	// Positive: granted shared.findings + frozen callable recall dispatches once.
+	out, err := reg.Run(overrideCtx, recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
+	}, grantedCtx)
 	testutil.FailErr(t, "authorized shared.findings", err)
 	if !strings.Contains(out, `"shared.findings"`) || called != 1 {
 		t.Fatalf("unexpected authorized output: %s (called=%d)", out, called)
