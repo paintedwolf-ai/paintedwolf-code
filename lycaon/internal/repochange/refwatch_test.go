@@ -2,6 +2,7 @@ package repochange_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -29,6 +30,25 @@ func seedBareGitLayout(t *testing.T, root string) {
 			[]byte("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"), 0o644))
 	testutil.FailErr(t, "write reflog",
 		os.WriteFile(filepath.Join(gitDir, "logs", "HEAD"), []byte(""), 0o644))
+}
+
+func waitForRefEvent(t *testing.T, step string, limit time.Duration, cond func() bool, diag func() string) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	timedOut := false
+	testutil.WaitFor(t, step, func() bool {
+		if cond() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			timedOut = true
+			return true
+		}
+		return false
+	})
+	if timedOut {
+		t.Fatalf("%s did not occur within %v (%s)", step, limit, diag())
+	}
 }
 
 func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
@@ -75,22 +95,15 @@ func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
 	testutil.FailErr(t, "move branch", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"),
 		[]byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
 
-	deadline := time.NewTimer(15 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(5 * time.Millisecond)
-	defer ticker.Stop()
-	for headMoved.Load() == 0 {
-		select {
-		case <-ticker.C:
-		case <-deadline.C:
+	waitForRefEvent(t, "the outside commit is reported as HeadMoved", 15*time.Second,
+		func() bool { return headMoved.Load() > 0 },
+		func() string {
 			mu.Lock()
 			gotWorktree := slices.Clone(worktree)
 			mu.Unlock()
-			t.Fatalf("outside commit was not reported as HeadMoved within 15s (worktree=%v coverage=%+v)", gotWorktree, repochange.Coverage(root))
-		case <-t.Context().Done():
-			t.Fatalf("test ended before outside commit was reported as HeadMoved: %v", t.Context().Err())
-		}
-	}
+			return fmt.Sprintf("worktree=%v coverage=%+v", gotWorktree, repochange.Coverage(root))
+		},
+	)
 	repochange.ResetDebouncerForTest(t.Context())
 	mu.Lock()
 	defer mu.Unlock()
@@ -121,7 +134,10 @@ func TestRefWatchReportsIndexChanges(t *testing.T) {
 	testutil.FailErr(t, "write index lock", os.WriteFile(filepath.Join(gitDir, "index.lock"), []byte("x"), 0o644))
 	testutil.FailErr(t, "write index", os.WriteFile(filepath.Join(gitDir, "index"), []byte("x"), 0o644))
 	testutil.FailErr(t, "write fetch head", os.WriteFile(filepath.Join(gitDir, "FETCH_HEAD"), []byte("x"), 0o644))
-	testutil.WaitFor(t, "the index change invalidates status", func() bool { return indexChanged.Load() > 0 })
+	waitForRefEvent(t, "the index change invalidates status", 15*time.Second,
+		func() bool { return indexChanged.Load() > 0 },
+		func() string { return fmt.Sprintf("indexChanged=%d coverage=%+v", indexChanged.Load(), repochange.Coverage(root)) },
+	)
 }
 
 func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
@@ -148,6 +164,13 @@ func TestRefWatchEmitsForLinkedWorktreeCommonDirectory(t *testing.T) {
 		}
 	}))
 	ensureLiveRoot(t, root)
+	repochange.ResetDebouncerForTest(t.Context())
+	beforeMove := headMoved.Load()
 	testutil.FailErr(t, "move shared branch", os.WriteFile(branch, []byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
-	testutil.WaitFor(t, "the head move is reported", func() bool { return headMoved.Load() > 0 })
+	waitForRefEvent(t, "the head move is reported", 15*time.Second,
+		func() bool { return headMoved.Load() > beforeMove },
+		func() string {
+			return fmt.Sprintf("beforeMove=%d headMoved=%d coverage=%+v", beforeMove, headMoved.Load(), repochange.Coverage(root))
+		},
+	)
 }
