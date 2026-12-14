@@ -48,9 +48,8 @@ type EnumDef struct {
 	Groups map[string]string `yaml:"groups"`
 	// Ranks names orderings over the values, each with what it orders. Every
 	// value declares its position in every rank.
-	Ranks    map[string]string `yaml:"ranks"`
-	SQLCheck *SQLCheck         `yaml:"sql_check"`
-	Values   []EnumValue       `yaml:"values"`
+	Ranks  map[string]string `yaml:"ranks"`
+	Values []EnumValue       `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
 	PolicyFamily  string `yaml:"policy_family"`
@@ -606,14 +605,4 @@ func policyFamilyValues(family hintregistry.Family) ([]EnumValue, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
-}
-
-func (e *EnumDef) validateSQLCheck() error {
-	if e.SQLCheck == nil {
-		return nil
-	}
-	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
-		return fmt.Errorf("sql_check needs path and column")
-	}
-	return nil
 }
