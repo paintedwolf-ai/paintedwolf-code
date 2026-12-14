@@ -58,8 +58,15 @@ def command(target: dict, arguments: list[str]) -> list[str]:
 
 
 def run_guest(target: dict, source: str, tree: str, output: Path) -> Path:
-    request = {"format_version": 1, "execution_nonce": secrets.token_hex(16), "source_commit": source,
-               "driver_tree": tree, "artifact_id": target["artifact_id"], "environment_id": target["environment_id"], "variant_id": target["variant_id"]}
+    request = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=secrets.token_hex(16),
+        source_commit=source,
+        driver_tree=tree,
+        artifact_id=target["artifact_id"],
+        environment_id=target["environment_id"],
+        variant_id=target["variant_id"],
+    )
     arguments = ["./task", "test:linux:installed", "--", "--run-cases", "--source-commit", source,
                  "--driver-tree", tree, "--variant-id", target["variant_id"], "--snapshot", json.dumps(target["snapshot"], sort_keys=True, separators=(",", ":")), "--execution-nonce", request["execution_nonce"], "--artifact-id", target["artifact_id"], "--environment-id", target["environment_id"]]
     for field in ("final_artifacts", "file_root", "install_root", "output", "nix_program", "case_inputs"):
@@ -96,9 +103,15 @@ def run_guest(target: dict, source: str, tree: str, output: Path) -> Path:
 def verify_execution_receipt(directory: Path, target: dict, source: str, tree: str) -> dict:
     request = read(directory / "execution-request.json")
     nonce = request.get("execution_nonce") if isinstance(request, dict) else None
-    expected = {"format_version": 1, "execution_nonce": nonce, "source_commit": source,
-                "driver_tree": tree, "artifact_id": target["artifact_id"],
-                "environment_id": target["environment_id"], "variant_id": target.get("variant_id")}
+    expected = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=nonce,
+        source_commit=source,
+        driver_tree=tree,
+        artifact_id=target["artifact_id"],
+        environment_id=target["environment_id"],
+        variant_id=target.get("variant_id"),
+    )
     if (not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce)
             or type(request.get("format_version")) is not int or request != expected):
         raise ValueError("installed execution request differs from its independently selected plan")

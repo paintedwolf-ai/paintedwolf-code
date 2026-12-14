@@ -7,6 +7,7 @@ import re
 
 from .environment import query
 from ..support_matrix import support
+from ..installed_evidence import CaseResult
 from ..installed_cases.records import CaseUnavailable
 from ..support_matrix import variants
 
@@ -117,7 +118,9 @@ def aggregate(catalog: dict, observations: dict[str, list[tuple[str, dict]]], kn
             samples = [next(case for case in row['cases'] if case['id'] == case_id) for row in actual.values()]
             status = ('failed' if any(case['status'] == 'failed' for case in samples) else
                       'unverified' if set(actual) != required or any(case['status'] != 'passed' for case in samples) else 'passed')
-            cases.append({'id': case_id, 'status': status, 'evidence': [record for case in samples for record in case['evidence']]})
+            cases.append(CaseResult(id=case_id, status=status, evidence=[
+                record for case in samples for record in case['evidence']
+            ]))
         status = ('failed' if any(case['status'] == 'failed' for case in cases) else
                   'unverified' if any(case['status'] != 'passed' for case in cases) else 'passed')
         facts = {name: json.dumps({identifier: {'sha256': hashlib.sha256(row['environment_facts'][name].encode()).hexdigest(),

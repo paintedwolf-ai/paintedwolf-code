@@ -5,14 +5,12 @@ import hashlib
 import json
 import re
 
-from ..installed_evidence import IDENTIFIER
+from ..installed_evidence import IDENTIFIER, ExecutionBinding
 from ..installed_cases.provider import GUI_LABEL, GUI_API_KEY, gui_endpoint
 
 EDITOR_TEXT = 'Installed editor fixture changed through the native UI.\nFind the qualification needle.\n'
 MAX_TRANSACTIONS = 128
 MAX_DOCUMENT = 16 << 10
-_BINDING = {'format_version', 'execution_nonce', 'source_commit', 'driver_tree',
-            'artifact_id', 'environment_id', 'variant_id'}
 
 
 def _editor_steps() -> tuple[tuple[str, ...], ...]:
@@ -88,7 +86,7 @@ def canonical(document: dict) -> bytes:
 
 
 def binding(value: dict) -> dict:
-    if (not isinstance(value, dict) or set(value) != _BINDING
+    if (not isinstance(value, dict) or set(value) != ExecutionBinding.__required_keys__
             or type(value['format_version']) is not int or value['format_version'] != 1):
         raise ValueError('native input requires the exact execution binding')
     nonce(value['execution_nonce'])

@@ -45,8 +45,9 @@ def _retain_driver_failure(binding: dict, capability: str, case: str, retained: 
         raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
         with path.open("xb") as stream:
             stream.write(raw)
-        return {"id": case, "status": "failed",
-                "evidence": [{"path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest()}]}
+        return evidence.CaseResult(id=case, status="failed", evidence=[{
+            "path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest(),
+        }])
     return retain(binding, capability, case, retained, "failed", reason)
 
 
@@ -166,11 +167,18 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise ValueError("fresh native installation failed; retained transaction requires recovery review")
     binding = bind(final, source, artifact_id, file_root, install_root, nix_program)
     binding['execution_nonce'] = execution_nonce
+    execution = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=execution_nonce,
+        source_commit=source,
+        driver_tree=driver_tree,
+        artifact_id=artifact_id,
+        environment_id=environment_id,
+        variant_id=variant_id,
+    )
     if input_vm_id is not None:
         from ..installed_input.mailbox import Mailbox
-        execution_binding = {'format_version': 1, 'execution_nonce': execution_nonce, 'source_commit': source,
-            'driver_tree': driver_tree, 'artifact_id': artifact_id, 'environment_id': environment_id,
-            'variant_id': variant_id}
+        execution_binding = execution.copy()
         mailbox = Mailbox(execution_binding, input_vm_id)
         mailbox.create()
         binding['native_input'] = {'format_version': 1, 'vm_id': input_vm_id, 'binding': execution_binding}
@@ -261,8 +269,6 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         signal.signal(signal.SIGTERM, previous_sigterm)
     campaign = {"format_version": 1, "source_commit": source, "artifacts": final["artifacts"], "results": results}
     (output / "campaign.json").write_text(json.dumps(campaign, indent=2, sort_keys=True) + "\n")
-    execution = {"format_version": 1, "execution_nonce": execution_nonce, "source_commit": source,
-                 "driver_tree": driver_tree, "artifact_id": artifact_id, "environment_id": environment_id, "variant_id": variant_id}
     with (output / "execution.json").open("x") as stream:
         json.dump(execution, stream, sort_keys=True)
         stream.write("\n")

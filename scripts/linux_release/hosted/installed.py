@@ -18,7 +18,7 @@ from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.guests import verify_execution_receipt
 from ..campaign.capacity import limits
 from ..campaign.environment import release
-from ..installed_evidence import artifacts, retained_file
+from ..installed_evidence import ExecutionBinding, artifacts, retained_file
 from ..campaign.execution import read
 from ..installed_results import admit
 from ..campaign.runtime import file_identity, stable
@@ -108,9 +108,15 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     if len(variants) != 1:
         raise ValueError('hosted Ubuntu baseline differs from the independently declared support catalog')
     nonce = secrets.token_hex(16)
-    request = {'format_version': 1, 'execution_nonce': nonce, 'source_commit': selected['source_commit'],
-               'driver_tree': selected['controller_tree'], 'artifact_id': artifact['id'],
-               'environment_id': environment, 'variant_id': variants[0]['id']}
+    request = ExecutionBinding(
+        format_version=1,
+        execution_nonce=nonce,
+        source_commit=selected['source_commit'],
+        driver_tree=selected['controller_tree'],
+        artifact_id=artifact['id'],
+        environment_id=environment,
+        variant_id=variants[0]['id'],
+    )
     inputs = {'native_packages': {'format_version': 1, 'current_package': str(target),
                                  'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
     output = Path(account.pw_dir) / 'installed-observations'

@@ -27,7 +27,7 @@ def case_results(raw: object, required: list[str], root: Path) -> list[str]:
         raise ValueError("cases must be a list")
     seen, errors = set(), []
     for value in raw:
-        case = evidence.object_fields(value, {"id", "status", "evidence"})
+        case = evidence.object_fields(value, evidence.CaseResult.__required_keys__)
         key = case["id"]
         if not isinstance(key, str) or key not in required or key in seen:
             raise ValueError("unknown or duplicate case id")
