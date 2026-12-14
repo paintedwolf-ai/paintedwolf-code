@@ -7,7 +7,7 @@ import type {
 import { isApiErrorCodeSourceViewReopen } from "./vocab-groups.generated.ts";
 import { clientIdentity } from "../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../ui/paged-view/source-view-session.ts";
-import { SOURCE_VIEW_KIND, SOURCE_VIEW_STATE } from "./vocab.generated.ts";
+import { SOURCE_READER_ROW_KIND, SOURCE_VIEW_KIND, SOURCE_VIEW_STATE } from "./vocab.generated.ts";
 
 export type ComparisonMode = SourceComparisonIntent["mode"];
 export type ComparisonSide = "before" | "after";
@@ -87,7 +87,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
   async reveal(row: number, signal?: AbortSignal): Promise<SourceComparisonFrame> {
     await this.ready(signal);
     let frame = await this.frameAt({ row }, signal);
-    const folded = frame.rows.find(candidate => candidate.kind === "gap" && candidate.index <= row && candidate.end > row);
+    const folded = frame.rows.find(candidate => candidate.kind === SOURCE_READER_ROW_KIND.GAP && candidate.index <= row && candidate.end > row);
     if (folded) {
       await this.unfold(folded.index, folded.end);
       signal?.throwIfAborted();

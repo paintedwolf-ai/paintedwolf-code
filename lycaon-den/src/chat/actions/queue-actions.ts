@@ -3,7 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { QueueDraft, QueueMutateRequest } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, QUEUE_MUTATE_OP } from "../../api/vocab.generated.ts";
 
 /** Ignore refreshes older than their triggering event. */
 export async function refreshQueue(
@@ -30,7 +30,7 @@ async function mutateQueue(
   if (!sessionId.trim()) return;
   const epoch = appStore.state.sessionViewEpoch;
   const expectedRevision = appStore.state.queueDraft?.revision ?? 0;
-  const upgrading = (body.op === "send" || body.op === "fire_now") &&
+  const upgrading = (body.op === QUEUE_MUTATE_OP.SEND || body.op === QUEUE_MUTATE_OP.FIRE_NOW) &&
     sessionModeView(appStore, sessionId).upgrade !== undefined;
   try {
     const draft = await client.updateSessionQueue(sessionId, {

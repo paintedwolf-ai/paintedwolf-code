@@ -1,3 +1,4 @@
+import { SEARCH_HIT_KIND } from "../api/vocab.generated.ts";
 import type { SearchHit } from "../api/types.ts";
 import { formatSentenceCase } from "../format/format-sentence-case.ts";
 import { highlightIndexes } from "../files/tree/file-inventory.ts";
@@ -46,7 +47,7 @@ function unescapeJsonish(text: string): string {
 
 function kindDisplayLabel(hit: SearchHit): string {
   const kind = normalizeSearchHitKind(hit.hit_kind);
-  if (kind === "symbol") {
+  if (kind === SEARCH_HIT_KIND.SYMBOL) {
     return hit.symbol_kind ? formatSentenceCase(hit.symbol_kind) : SEARCH_HIT_KIND_META.symbol.label;
   }
   if (kind) return SEARCH_HIT_KIND_META[kind].label;
@@ -58,7 +59,7 @@ function openLabelFor(hit: SearchHit): string {
   const kind = normalizeSearchHitKind(hit.hit_kind);
   if (kind) {
     if (SEARCH_HIT_KIND_META[kind].openTarget === "chat") return "Open in chat";
-    if (kind === "outcome" || kind === "network") {
+    if (kind === SEARCH_HIT_KIND.OUTCOME || kind === SEARCH_HIT_KIND.NETWORK) {
       return hit.session_id ? "Open in chat" : "Open";
     }
     return "Open";

@@ -1,3 +1,4 @@
+import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import { LycaonApiError } from "../api/http.ts";
 import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
@@ -79,7 +80,7 @@ function formatWatchCondition(
 ): string {
   const tz = opts?.timeZone?.trim();
   switch (cond.kind) {
-    case "timer": {
+    case WATCH_CONDITION_KIND.TIMER: {
       const schedule = watchTimerSchedule(cond);
       switch (schedule.mode) {
         case "calendar":
@@ -106,33 +107,33 @@ function formatWatchCondition(
           return "Timer";
       }
     }
-    case "git_ref":
+    case WATCH_CONDITION_KIND.GIT_REF:
       return `When \`${cond.ref ?? "HEAD"}\` changes`;
-    case "file_change":
+    case WATCH_CONDITION_KIND.FILE_CHANGE:
       return `When files in \`${cond.path || "."}\` change`;
-    case "process_done":
+    case WATCH_CONDITION_KIND.PROCESS_DONE:
       return cond.process_id
         ? `When command ${cond.process_id} finishes`
         : "When command finishes";
-    case "process_output":
+    case WATCH_CONDITION_KIND.PROCESS_OUTPUT:
       return cond.process_id
         ? `When command ${cond.process_id} writes output`
         : "When command writes output";
-    case "http_ready":
+    case WATCH_CONDITION_KIND.HTTP_READY:
       return `When ${cond.url ?? "endpoint"} responds`;
-    case "port_ready":
+    case WATCH_CONDITION_KIND.PORT_READY:
       return `When ${cond.host ?? "127.0.0.1"}:${cond.port ?? 0} opens`;
-    case "next_worker_done":
+    case WATCH_CONDITION_KIND.NEXT_WORKER_DONE:
       return "When next worker finishes";
-    case "all_workers_idle":
+    case WATCH_CONDITION_KIND.ALL_WORKERS_IDLE:
       return "When all workers are idle";
-    case "worker_decision_needed":
+    case WATCH_CONDITION_KIND.WORKER_DECISION_NEEDED:
       return "When a worker needs a decision";
-    case "worker_failed":
+    case WATCH_CONDITION_KIND.WORKER_FAILED:
       return "When a worker fails";
-    case "overlay_promote_pending":
+    case WATCH_CONDITION_KIND.OVERLAY_PROMOTE_PENDING:
       return "When worker changes are ready";
-    case "scan_done":
+    case WATCH_CONDITION_KIND.SCAN_DONE:
       return "When scan finishes";
   }
 }

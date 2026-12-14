@@ -1,3 +1,4 @@
+import { INDEX_WARMING_SKIP_KIND, INDEX_WARMING_TRIGGER } from "../../../api/vocab.generated.ts";
 import { isIndexWarmingTier, isIndexWarmingTierSeeded } from "../../../api/vocab-groups.generated.ts";
 import type { IndexWarmingMeta } from "../../../api/types.ts";
 
@@ -10,17 +11,17 @@ export const indexWarmingToolName = "Index prefetch";
 
 export function indexWarmingTriggerPhrase(trigger: IndexWarmingMeta["trigger"]): string {
   switch (trigger) {
-    case "declared_url":
+    case INDEX_WARMING_TRIGGER.DECLARED_URL:
       return "prefetch for shared link";
-    case "search":
+    case INDEX_WARMING_TRIGGER.SEARCH:
       return "after web_search";
-    case "fetch":
+    case INDEX_WARMING_TRIGGER.FETCH:
       return "after fetch_url";
-    case "search_seed":
-    case "stack_warm":
-    case "history_rewarm":
-    case "starved_rewarm":
-    case "bootstrap":
+    case INDEX_WARMING_TRIGGER.SEARCH_SEED:
+    case INDEX_WARMING_TRIGGER.STACK_WARM:
+    case INDEX_WARMING_TRIGGER.HISTORY_REWARM:
+    case INDEX_WARMING_TRIGGER.STARVED_REWARM:
+    case INDEX_WARMING_TRIGGER.BOOTSTRAP:
       return "background prefetch";
     default:
       trigger satisfies never;
@@ -30,17 +31,17 @@ export function indexWarmingTriggerPhrase(trigger: IndexWarmingMeta["trigger"]):
 
 export function indexWarmingTriggerDetail(trigger: IndexWarmingMeta["trigger"]): string {
   switch (trigger) {
-    case "declared_url":
+    case INDEX_WARMING_TRIGGER.DECLARED_URL:
       return "Cached the explicitly shared link and nearby pages on your device.";
-    case "search":
+    case INDEX_WARMING_TRIGGER.SEARCH:
       return "Cached hosts from that web_search locally for faster follow-ups.";
-    case "fetch":
+    case INDEX_WARMING_TRIGGER.FETCH:
       return "Cached the opened page's site locally.";
-    case "search_seed":
-    case "stack_warm":
-    case "history_rewarm":
-    case "starved_rewarm":
-    case "bootstrap":
+    case INDEX_WARMING_TRIGGER.SEARCH_SEED:
+    case INDEX_WARMING_TRIGGER.STACK_WARM:
+    case INDEX_WARMING_TRIGGER.HISTORY_REWARM:
+    case INDEX_WARMING_TRIGGER.STARVED_REWARM:
+    case INDEX_WARMING_TRIGGER.BOOTSTRAP:
       return "Background work cached pages into your local web index.";
     default:
       trigger satisfies never;
@@ -51,17 +52,17 @@ export function indexWarmingTriggerDetail(trigger: IndexWarmingMeta["trigger"]):
 export function indexWarmingTopicNote(topic: string, trigger: IndexWarmingMeta["trigger"]): string {
   const trimmed = topic.trim();
   switch (trigger) {
-    case "declared_url":
+    case INDEX_WARMING_TRIGGER.DECLARED_URL:
       return `Site cache for the shared link: "${trimmed}".`;
-    case "search":
+    case INDEX_WARMING_TRIGGER.SEARCH:
       return `Follow-up cache for web_search: "${trimmed}".`;
-    case "fetch":
+    case INDEX_WARMING_TRIGGER.FETCH:
       return `Site cache around "${trimmed}".`;
-    case "search_seed":
-    case "stack_warm":
-    case "history_rewarm":
-    case "starved_rewarm":
-    case "bootstrap":
+    case INDEX_WARMING_TRIGGER.SEARCH_SEED:
+    case INDEX_WARMING_TRIGGER.STACK_WARM:
+    case INDEX_WARMING_TRIGGER.HISTORY_REWARM:
+    case INDEX_WARMING_TRIGGER.STARVED_REWARM:
+    case INDEX_WARMING_TRIGGER.BOOTSTRAP:
       return trimmed;
     default:
       trigger satisfies never;
@@ -95,15 +96,15 @@ export function indexWarmingChickletTitle(meta: IndexWarmingMeta): string {
 
 export function indexWarmingSkipNote(skipReason: string, kind: IndexWarmingMeta["skip_kind"]): string {
   switch (kind) {
-    case "hourly_seed_cap":
+    case INDEX_WARMING_SKIP_KIND.HOURLY_SEED_CAP:
       return "Summarizer seed skipped — hourly cap reached.";
-    case "summarizer_unavailable":
+    case INDEX_WARMING_SKIP_KIND.SUMMARIZER_UNAVAILABLE:
       return "Summarizer seed skipped — no model configured.";
-    case "interactive_search_active":
+    case INDEX_WARMING_SKIP_KIND.INTERACTIVE_SEARCH_ACTIVE:
       return "Summarizer seed skipped — a live search was in progress.";
-    case "discovery_busy":
+    case INDEX_WARMING_SKIP_KIND.DISCOVERY_BUSY:
       return "Skipped — another crawl held the discovery slot.";
-    case "seed_failure":
+    case INDEX_WARMING_SKIP_KIND.SEED_FAILURE:
     case undefined:
       return `Skipped — ${skipReason}.`;
     default:

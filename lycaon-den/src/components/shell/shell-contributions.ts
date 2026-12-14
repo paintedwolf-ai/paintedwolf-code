@@ -1,3 +1,4 @@
+import { CONTRIBUTION_RESULT_TREATMENT } from "../../api/vocab.generated.ts";
 import { type Nav } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import type { createShellPeerWindows } from "./shell-peer-windows.ts";
@@ -207,7 +208,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     });
     const activateContribution = (commandId: string) => {
       const command = contributionCommand(commandId);
-      if (command && (command.input?.length || command.interaction || command.result_treatment === "output")) {
+      if (command && (command.input?.length || command.interaction || command.result_treatment === CONTRIBUTION_RESULT_TREATMENT.OUTPUT)) {
         options.openCommand(commandId);
         return;
       }
