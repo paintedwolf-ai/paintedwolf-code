@@ -165,6 +165,25 @@ func TestExplicitUserDataTargetAndOverlapHandling(t *testing.T) {
 		t.Fatalf("ambient sibling %s leaked into outside roots %v", sibling, paths)
 	}
 
+	// Prior standing grant on a data subfolder WITHOUT a current-action explicit target
+	// must NOT capture ambient changes on a later command.
+	priorGrantTC := outsideRootsContext(target)
+	if priorGot, _ := priorGrantTC.OutsideWriteRoots(); len(priorGot) != 0 {
+		t.Fatalf("prior standing grant on data subfolder observed without explicit target: %+v", priorGot)
+	}
+
+	// XDG_STATE_HOME / ~/.local/state and whole data root stay excluded across all platforms.
+	stateDir := filepath.Join(home, ".local", "state", "app")
+	testutil.FailErr(t, "mkdir state", os.MkdirAll(stateDir, 0o700))
+	stateTC := outsideRootsContext(stateDir)
+	stateTC.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: stateDir, ExactFile: false}}
+	if stateGot, _ := stateTC.OutsideWriteRoots(); len(stateGot) != 0 {
+		t.Fatalf("state dir entered OutsideWriteRoots: %+v", stateGot)
+	}
+	if _, _, ok := stateTC.RecordedWriteLocation(filepath.Join(stateDir, "a.log")); ok {
+		t.Fatal("state dir bypassed RecordedWriteLocation")
+	}
+
 	// Protected path (e.g. ~/.local/share/pki) stays excluded even when directly granted.
 	protectedPKI := filepath.Join(share, "pki")
 	testutil.FailErr(t, "mkdir pki", os.MkdirAll(protectedPKI, 0o700))
@@ -174,6 +193,15 @@ func TestExplicitUserDataTargetAndOverlapHandling(t *testing.T) {
 	}
 	if _, _, ok := protectedTC.RecordedWriteLocation(filepath.Join(protectedPKI, "cert9.db")); ok {
 		t.Fatal("protected ~/.local/share/pki bypassed RecordedWriteLocation")
+	}
+
+	// Missing authoritative policy fails closed through actual callers (OutsideWriteRoots + RecordedWriteLocation).
+	confine.SetProtectedObservationPathsSource(nil)
+	if closedGot, _ := tc.OutsideWriteRoots(); len(closedGot) != 0 {
+		t.Fatalf("OutsideWriteRoots did not fail closed without policy: %+v", closedGot)
+	}
+	if _, _, ok := tc.RecordedWriteLocation(filePath); ok {
+		t.Fatal("RecordedWriteLocation did not fail closed without policy")
 	}
 }
 

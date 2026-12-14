@@ -7,22 +7,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -863,5 +870,148 @@ func TestPublishedNoChangeWindowSurvivesSettlementAndRestart(t *testing.T) {
 	testutil.FailErr(t, "collect deleted chat observations", err)
 	if collected != 1 {
 		t.Fatalf("collected windows = %d, want 1", collected)
+	}
+}
+
+func walkRecordedPaths(walk sourceledger.WalkResult) map[string]bool {
+	out := map[string]bool{}
+	for _, file := range walk.Files {
+		for _, eff := range file.Effects {
+			out[eff.Path] = true
+		}
+	}
+	return out
+}
+
+func assertDiskFileContains(t *testing.T, path, wantSubstr string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	testutil.FailErr(t, "read disk file "+path, err)
+	if !strings.Contains(string(raw), wantSubstr) {
+		t.Fatalf("disk file %s = %q, want substring %q", path, string(raw), wantSubstr)
+	}
+}
+
+func TestProgramExplicitDataSubfolderConfinedEndToEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell test uses /bin/sh")
+	}
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+
+	share := filepath.Join(home, ".local", "share")
+	target := filepath.Join(share, "my-project")
+	sibling := filepath.Join(share, "ambient-sibling")
+	ordinaryOutside := filepath.Join(home, "ordinary-outside")
+	for _, dir := range []string{target, sibling, ordinaryOutside} {
+		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o700))
+	}
+
+	f := newWindowFixture(t, sourceledger.Timing{})
+	outsideID, err := db.New(f.ledger.LedgerDB()).GetProjectOutsideRootID(t.Context(), testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "read outside root id", err)
+
+	standingGrants := []string{target, sibling}
+	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
+		return append([]string(nil), standingGrants...)
+	})
+	baseConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		baseConfigure(tc)
+		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
+	}
+	f.Runtime.Executor.Boundary.SetWriteRootPreflight(func(_ context.Context, _ string, _ map[string]any, _ tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
+		subj, err := pathgrant.CapabilityRequestSubject(root, pathgrant.AccessWrite)
+		if err != nil {
+			return toolexecution.PathPreflightResult{}, err
+		}
+		return toolexecution.PathPreflightResult{Authorized: true, ValidatedSubject: &subj}, nil
+	})
+
+	logPath := filepath.Join(target, "run.log")
+	sidePath := filepath.Join(target, "summary.txt")
+	siblingPath := filepath.Join(sibling, "noise.txt")
+
+	script1 := fmt.Sprintf(
+		`external -- /bin/sh -c 'i=0; while [ $i -lt 3313 ]; do echo "line $i"; i=$((i+1)); done > %q; echo side-payload > %q; echo sibling-noise > %q'`,
+		logPath, sidePath, siblingPath,
+	)
+	raw1, err := f.CallArgs(t, t.Context(), map[string]any{
+		"command":            script1,
+		"capability_request": map[string]any{"write_root": target},
+	})
+	testutil.FailErr(t, "call 1 with explicit write_root", err)
+	if out1 := decodeOutcome(t, raw1); out1.Status != 0 {
+		t.Fatalf("call 1 exit status = %d (stderr=%q), want 0", out1.Status, out1.Stderr)
+	}
+	assertDiskFileContains(t, logPath, "line 3312")
+	assertDiskFileContains(t, sidePath, "side-payload")
+	assertDiskFileContains(t, siblingPath, "sibling-noise")
+
+	walk1, err := f.ledger.Walk.QueryWalk(t.Context(), testdbseed.DefaultProjectID, sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: f.Session}, 100, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "walk after call 1", err)
+	recorded1 := walkRecordedPaths(walk1)
+	logRel, _ := projectroot.OutsideRel(logPath)
+	sideRel, _ := projectroot.OutsideRel(sidePath)
+	siblingRel, _ := projectroot.OutsideRel(siblingPath)
+	if !recorded1[logRel] || !recorded1[sideRel] {
+		t.Fatalf("call 1 missing in-scope files: got %v, want %q and %q", recorded1, logRel, sideRel)
+	}
+	if recorded1[siblingRel] {
+		t.Fatalf("call 1 leaked ambient sibling %q into source history: %v", siblingRel, recorded1)
+	}
+
+	standingGrants = append(standingGrants, ordinaryOutside, target)
+	afterTarget := filepath.Join(target, "after-no-decl.log")
+	afterSibling := filepath.Join(sibling, "after-noise.txt")
+	ordinaryFile := filepath.Join(ordinaryOutside, "ordinary.txt")
+	script2 := fmt.Sprintf(
+		`external -- /bin/sh -c 'echo after-payload > %q; echo noise2 > %q; echo ordinary-ok > %q'`,
+		afterTarget, afterSibling, ordinaryFile,
+	)
+	raw2, err := f.CallArgs(t, t.Context(), map[string]any{"command": script2})
+	testutil.FailErr(t, "call 2 without write_root", err)
+	if out2 := decodeOutcome(t, raw2); out2.Status != 0 {
+		t.Fatalf("call 2 exit status = %d (stderr=%q), want 0", out2.Status, out2.Stderr)
+	}
+	assertDiskFileContains(t, afterTarget, "after-payload")
+	assertDiskFileContains(t, afterSibling, "noise2")
+	assertDiskFileContains(t, ordinaryFile, "ordinary-ok")
+
+	walk2, err := f.ledger.Walk.QueryWalk(t.Context(), testdbseed.DefaultProjectID, sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: f.Session}, 100, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "walk after call 2", err)
+	recorded2 := walkRecordedPaths(walk2)
+	afterRel, _ := projectroot.OutsideRel(afterTarget)
+	afterSibRel, _ := projectroot.OutsideRel(afterSibling)
+	ordinaryRel, _ := projectroot.OutsideRel(ordinaryFile)
+	if !recorded2[ordinaryRel] {
+		t.Fatalf("call 2 ordinary standing grant file %q not recorded: %v", ordinaryRel, recorded2)
+	}
+	if recorded2[afterRel] || recorded2[afterSibRel] {
+		t.Fatalf("call 2 without write_root leaked data-root files into source history: %v", recorded2)
+	}
+
+	partialPath := filepath.Join(target, "partial.log")
+	script3 := fmt.Sprintf(`external -- /bin/sh -c 'echo partial-data > %q; exit 1'`, partialPath)
+	raw3, err := f.CallArgs(t, t.Context(), map[string]any{
+		"command":            script3,
+		"capability_request": map[string]any{"write_root": target},
+	})
+	testutil.FailErr(t, "call 3 failed command with partial write", err)
+	if out3 := decodeOutcome(t, raw3); out3.Status != 1 {
+		t.Fatalf("call 3 exit status = %d, want 1", out3.Status)
+	}
+	assertDiskFileContains(t, partialPath, "partial-data")
+
+	walk3, err := f.ledger.Walk.QueryWalk(t.Context(), testdbseed.DefaultProjectID, sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: f.Session}, 100, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "walk after call 3", err)
+	partialRel, _ := projectroot.OutsideRel(partialPath)
+	if !walkRecordedPaths(walk3)[partialRel] {
+		t.Fatalf("failed command partial write %q not recorded in history (got %v)", partialRel, walkRecordedPaths(walk3))
 	}
 }

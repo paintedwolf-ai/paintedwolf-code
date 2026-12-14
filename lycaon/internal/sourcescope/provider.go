@@ -50,7 +50,7 @@ func (p *Provider) Capture(ctx context.Context, root string) *Scope {
 }
 
 // Outside applies the floor and outside budgets without reading ignore files,
-// omitting subtrees covered elsewhere and outside-observation protected roots.
+// omitting subtrees covered elsewhere and outside-recording policy exclusions.
 func (p *Provider) Outside(root string, omit []string) *Scope {
 	var plane Plane
 	var floor []string
@@ -58,7 +58,8 @@ func (p *Provider) Outside(root string, omit []string) *Scope {
 		plane, floor = p.config.Outside, p.floor
 	}
 	plane.IgnoreFiles = false
-	combined := append(append([]string(nil), omit...), confine.OutsideObservationProtectedRoots()...)
+	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	combined := append(append([]string(nil), omit...), policy.OmissionsFor(root)...)
 	return New(root, Options{Plane: plane, Floor: floor, Omit: relativeFolders(root, combined)})
 }
 

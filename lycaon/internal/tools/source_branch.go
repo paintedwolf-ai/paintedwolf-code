@@ -53,59 +53,36 @@ func (tc ToolContext) RecordedLocation(path string) (projectroot.RootRef, string
 	return tc.outsideLocation(path)
 }
 
+// OutsideRecordingPolicy constructs the single host recording decision for
+// outside paths using this invocation's scratch and context roots.
+func (tc ToolContext) OutsideRecordingPolicy() confine.OutsideRecordingPolicy {
+	return confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{
+		SessionScratch:   tc.Host.SessionScratchDir,
+		UnrecordedExtras: tc.contextUnrecordedRoots(),
+	})
+}
+
 // RecordedWriteLocation maps an authorized write destination to where source
 // history records it: an attached root, an ordinary recordable outside path,
-// or an eligible strict descendant of a user data directory. Hard-protected
-// exclusions always run before outside classification so ordinary paths on
-// platforms without a blanket data-root exclusion never bypass protection.
+// or an eligible strict descendant of a user data directory. Uses the single
+// OutsideRecordingPolicy so hard-protected exclusions and fail-closed data-root
+// rules apply identically across all platforms.
 func (tc ToolContext) RecordedWriteLocation(path string) (projectroot.RootRef, string, bool) {
 	if root, rel, ok := tc.SourceLocation(path); ok {
 		return root, rel, true
 	}
-	if !filepath.IsAbs(path) {
+	if tc.Source.OutsideRoot.ID == "" {
 		return projectroot.RootRef{}, "", false
 	}
-	abs := fspath.CanonicalPath(path)
-	if abs == "" {
-		abs = filepath.Clean(path)
-	}
-	if confine.PathOutsideObservationRestricted(abs, nil) {
+	decision := tc.OutsideRecordingPolicy().Decide(path, true)
+	if !decision.Allowed {
 		return projectroot.RootRef{}, "", false
 	}
-	if root, rel, ok := tc.outsideLocation(abs); ok {
-		return root, rel, true
-	}
-	return tc.explicitDataWriteLocation(abs)
-}
-
-func (tc ToolContext) explicitDataWriteLocation(path string) (projectroot.RootRef, string, bool) {
-	if tc.Source.OutsideRoot.ID == "" || !filepath.IsAbs(path) {
-		return projectroot.RootRef{}, "", false
-	}
-	abs := fspath.CanonicalPath(path)
-	if abs == "" {
-		abs = filepath.Clean(path)
-	}
-	if !confine.IsStrictUserDataDescendant(abs) || tc.underContextUnrecordedRoot(abs) {
-		return projectroot.RootRef{}, "", false
-	}
-	rel, ok := projectroot.OutsideRel(abs)
+	rel, ok := projectroot.OutsideRel(decision.Canonical)
 	if !ok {
 		return projectroot.RootRef{}, "", false
 	}
 	return tc.Source.OutsideRoot, rel, true
-}
-
-func (tc ToolContext) underContextUnrecordedRoot(canonical string) bool {
-	for _, root := range tc.contextUnrecordedRoots() {
-		if root == "" {
-			continue
-		}
-		if r := fspath.CanonicalPath(root); r != "" && confine.PathAtOrUnder(canonical, r) {
-			return true
-		}
-	}
-	return false
 }
 
 func (tc ToolContext) contextUnrecordedRoots() []string {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -36,13 +37,14 @@ const (
 
 // CommandWindowInput opens one host-run command's observation window.
 type CommandWindowInput struct {
-	ProjectID   string
-	Roots       []RootSpec
-	SessionID   string
-	Turn        int
-	ToolCallID  string
-	ToolName    string
-	CommandLine string
+	ProjectID      string
+	Roots          []RootSpec
+	SessionID      string
+	SessionScratch string
+	Turn           int
+	ToolCallID     string
+	ToolName       string
+	CommandLine    string
 	// Outside are the command's write roots beyond the project.
 	Outside []OutsideRootSpec
 }
@@ -77,11 +79,12 @@ type OpenCommandWindow struct {
 }
 
 type openCommandWindow struct {
-	id         string
-	projectID  string
-	roots      []RootSpec
-	sessionID  string
-	turn       int
+	id             string
+	projectID      string
+	roots          []RootSpec
+	sessionID      string
+	sessionScratch string
+	turn           int
 	toolCallID string
 	toolName   string
 	// startSnapshotID anchors subsequent changes. It moves when the window
@@ -194,7 +197,8 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 		outside: &outsideObservation{rootID: outsideID, joins: make(chan struct{}, 1)}, retained: newRetainedSet(),
 		id: newID(), projectID: in.ProjectID,
 		roots: append([]RootSpec(nil), in.Roots...), sessionID: strings.TrimSpace(in.SessionID),
-		turn: in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
+		sessionScratch: strings.TrimSpace(in.SessionScratch),
+		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
 		active:          true,
@@ -669,9 +673,9 @@ type Commands struct {
 type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
-	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, omit []string, comparison outsideComparison) ([]string, error)
-	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, protected []string) error
-	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, omit []string, end sourcesnapshot.Snapshot) ([]string, error)
+	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
+	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, explicit bool, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error
+	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }
 
 type commandsGitPort interface {

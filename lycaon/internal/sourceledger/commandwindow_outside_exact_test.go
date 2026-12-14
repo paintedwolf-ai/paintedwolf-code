@@ -1,6 +1,7 @@
 package sourceledger
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,18 +14,55 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func openExplicitOutsideWindow(t *testing.T, store *Store, ctx context.Context, root string, outside ...string) *OpenCommandWindow {
+	t.Helper()
+	specs := make([]OutsideRootSpec, 0, len(outside))
+	for _, path := range outside {
+		specs = append(specs, OutsideRootSpec{Path: path, Explicit: true})
+	}
+	window, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", Roots: onDiskRoots(root), Outside: specs, SessionID: "s1", Turn: 3,
+		ToolCallID: "call-1", ToolName: "command", CommandLine: "make install",
+	})
+	testutil.FailErr(t, "open explicit command window", err)
+	return window
+}
+
+func walkEffectCounts(walk WalkResult) map[string]int {
+	got := map[string]int{}
+	for _, file := range walk.Files {
+		for _, eff := range file.Effects {
+			got[eff.Path]++
+		}
+	}
+	return got
+}
+
+func walkAllEffects(walk WalkResult) []Effect {
+	var out []Effect
+	for _, file := range walk.Files {
+		out = append(out, file.Effects...)
+	}
+	return out
+}
+
 func TestExplicitDataSubfolderRecordsInScopeAndIgnoresAmbientSibling(t *testing.T) {
 	store, ctx, root := openLedgerOnDisk(t)
 	insertChat(t, store, ctx, "s1", "")
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+
 	share := filepath.Join(home, ".local", "share")
 	target := filepath.Join(share, "my-project")
 	sibling := filepath.Join(share, "ambient-sibling")
 	testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
 	testutil.FailErr(t, "mkdir sibling", os.MkdirAll(sibling, 0o700))
 
-	window := openOutsideWindow(t, store, ctx, root, target)
+	window := openExplicitOutsideWindow(t, store, ctx, root, target)
 	logLines := strings.Repeat("log line payload\n", 3313)
 	logPath := filepath.Join(target, "run.log")
 	sidePath := filepath.Join(target, "summary.txt")
@@ -65,7 +103,7 @@ func TestOverlappingOutsideRootsBothJoinOrders(t *testing.T) {
 			testutil.FailErr(t, "mkdir sibling", os.MkdirAll(sibling, 0o700))
 
 			parentSpec := OutsideRootSpec{Path: parent, Omit: []string{dataDir}}
-			childSpec := OutsideRootSpec{Path: target}
+			childSpec := OutsideRootSpec{Path: target, Explicit: true}
 
 			var first, second []OutsideRootSpec
 			if order == "parent_first" {
@@ -89,11 +127,7 @@ func TestOverlappingOutsideRootsBothJoinOrders(t *testing.T) {
 			testutil.FailErr(t, "write sibling file", os.WriteFile(siblingFile, []byte("noise\n"), 0o600))
 			closeAndSettle(t, ctx, window)
 
-			walk := sessionWalk(t, store, ctx)
-			got := map[string]int{}
-			for _, ev := range walk.Effects {
-				got[ev.Path]++
-			}
+			got := walkEffectCounts(sessionWalk(t, store, ctx))
 			if got[outsideRel(t, parentFile)] != 1 {
 				t.Fatalf("parent file count = %d, want 1 (all=%v)", got[outsideRel(t, parentFile)], got)
 			}
@@ -119,7 +153,7 @@ func TestExactFileOutsideObservationNeverSnapshotsParent(t *testing.T) {
 	// 1. Absent-at-start exact file created during command -> recorded, parent never snapshotted.
 	window, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
 		ProjectID: "p1", Roots: onDiskRoots(root),
-		Outside: []OutsideRootSpec{{Path: target, ExactFile: true}},
+		Outside:   []OutsideRootSpec{{Path: target, ExactFile: true, Explicit: true}},
 		SessionID: "s1", Turn: 1, ToolCallID: "call-create", ToolName: "command", CommandLine: "write",
 	})
 	testutil.FailErr(t, "open create window", err)
@@ -130,21 +164,21 @@ func TestExactFileOutsideObservationNeverSnapshotsParent(t *testing.T) {
 	if fault.captures() != 0 {
 		t.Fatalf("exact-file observation triggered %d parent directory snapshots, want 0", fault.captures())
 	}
-	walk := sessionWalk(t, store, ctx)
-	if len(walk.Effects) != 1 || walk.Effects[0].Path != outsideRel(t, target) || walk.Effects[0].Op != api.SourceChangeOpCreate {
-		t.Fatalf("effects after create = %+v, want 1 create for %s", walk.Effects, target)
+	effs := walkAllEffects(sessionWalk(t, store, ctx))
+	if len(effs) != 1 || effs[0].Path != outsideRel(t, target) || effs[0].Op != api.SourceChangeOpCreate {
+		t.Fatalf("effects after create = %+v, want 1 create for %s", effs, target)
 	}
 
 	// 2. Untouched exact file -> records nothing new.
 	window2, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
 		ProjectID: "p1", Roots: onDiskRoots(root),
-		Outside: []OutsideRootSpec{{Path: target, ExactFile: true}},
+		Outside:   []OutsideRootSpec{{Path: target, ExactFile: true, Explicit: true}},
 		SessionID: "s1", Turn: 2, ToolCallID: "call-noop", ToolName: "command", CommandLine: "noop",
 	})
 	testutil.FailErr(t, "open noop window", err)
 	closeAndSettle(t, ctx, window2)
-	if walk2 := sessionWalk(t, store, ctx); len(walk2.Effects) != 1 {
-		t.Fatalf("untouched exact file created extra event: %+v", walk2.Effects)
+	if effs2 := walkAllEffects(sessionWalk(t, store, ctx)); len(effs2) != 1 {
+		t.Fatalf("untouched exact file created extra event: %+v", effs2)
 	}
 
 	// 3. Symlink swap during command -> fails closed with coverage gap, no bogus event.
@@ -152,7 +186,7 @@ func TestExactFileOutsideObservationNeverSnapshotsParent(t *testing.T) {
 	testutil.FailErr(t, "write secret", os.WriteFile(outsideSecret, []byte("secret\n"), 0o600))
 	window3, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
 		ProjectID: "p1", Roots: onDiskRoots(root),
-		Outside: []OutsideRootSpec{{Path: target, ExactFile: true}},
+		Outside:   []OutsideRootSpec{{Path: target, ExactFile: true, Explicit: true}},
 		SessionID: "s1", Turn: 3, ToolCallID: "call-symlink", ToolName: "command", CommandLine: "swap",
 	})
 	testutil.FailErr(t, "open symlink window", err)
@@ -160,8 +194,8 @@ func TestExactFileOutsideObservationNeverSnapshotsParent(t *testing.T) {
 	testutil.FailErr(t, "symlink target", os.Symlink(outsideSecret, target))
 	closeAndSettle(t, ctx, window3)
 
-	if walk3 := sessionWalk(t, store, ctx); len(walk3.Effects) != 1 {
-		t.Fatalf("symlink swap recorded unexpected event: %+v", walk3.Effects)
+	if effs3 := walkAllEffects(sessionWalk(t, store, ctx)); len(effs3) != 1 {
+		t.Fatalf("symlink swap recorded unexpected event: %+v", effs3)
 	}
 }
 
@@ -172,22 +206,22 @@ func TestAbsentDirectoryTargetCreatedDuringCommand(t *testing.T) {
 	newDir := filepath.Join(base, "created-dir")
 
 	// Still absent at close -> no gap, no events.
-	window1 := openOutsideWindow(t, store, ctx, root, newDir)
+	window1 := openExplicitOutsideWindow(t, store, ctx, root, newDir)
 	closeAndSettle(t, ctx, window1)
-	if walk := sessionWalk(t, store, ctx); len(walk.Effects) != 0 {
-		t.Fatalf("still-absent dir recorded events: %+v", walk.Effects)
+	if effs := walkAllEffects(sessionWalk(t, store, ctx)); len(effs) != 0 {
+		t.Fatalf("still-absent dir recorded events: %+v", effs)
 	}
 
 	// Created with a file during command -> file recorded once.
-	window2 := openOutsideWindow(t, store, ctx, root, newDir)
+	window2 := openExplicitOutsideWindow(t, store, ctx, root, newDir)
 	testutil.FailErr(t, "mkdir newDir", os.MkdirAll(newDir, 0o700))
 	createdFile := filepath.Join(newDir, "report.txt")
 	testutil.FailErr(t, "write report", os.WriteFile(createdFile, []byte("hello\n"), 0o600))
 	closeAndSettle(t, ctx, window2)
 
-	walk := sessionWalk(t, store, ctx)
-	if len(walk.Effects) != 1 || walk.Effects[0].Path != outsideRel(t, createdFile) || walk.Effects[0].Op != api.SourceChangeOpCreate {
-		t.Fatalf("effects after absent dir creation = %+v, want 1 create for %s", walk.Effects, createdFile)
+	effs := walkAllEffects(sessionWalk(t, store, ctx))
+	if len(effs) != 1 || effs[0].Path != outsideRel(t, createdFile) || effs[0].Op != api.SourceChangeOpCreate {
+		t.Fatalf("effects after absent dir creation = %+v, want 1 create for %s", effs, createdFile)
 	}
 }
 
@@ -217,7 +251,7 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	realPKI := filepath.Join(share, "pki")
 	testutil.FailErr(t, "mkdir real pki", os.MkdirAll(realPKI, 0o700))
 
-	window := openOutsideWindow(t, store, ctx, root, pnpmDir, myProj, realPKI)
+	window := openExplicitOutsideWindow(t, store, ctx, root, pnpmDir, myProj, realPKI)
 	storeSecret := filepath.Join(pnpmStore, "pkg-cache.bin")
 	pnpmNote := filepath.Join(pnpmDir, "state.txt")
 	userPKINote := filepath.Join(myProj, "pki", "note.txt")
@@ -231,11 +265,7 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	testutil.FailErr(t, "write real pki secret", os.WriteFile(realPKISecret, []byte("real-cert"), 0o600))
 	closeAndSettle(t, ctx, window)
 
-	walk := sessionWalk(t, store, ctx)
-	got := map[string]int{}
-	for _, ev := range walk.Effects {
-		got[ev.Path]++
-	}
+	got := walkEffectCounts(sessionWalk(t, store, ctx))
 	if got[outsideRel(t, storeSecret)] != 0 {
 		t.Fatalf("protected package store file entered history: %v", got)
 	}
@@ -277,24 +307,21 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 
 	// Phase 1: vault-a is protected via overlay; vault-b and user-app/vault-b are eligible.
 	writeOverlay(protectedA)
-	if confine.IsStrictUserDataDescendant(protectedA) {
+	p1 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	if p1.Decide(protectedA, true).Allowed {
 		t.Fatal("vault-a must be excluded while protected by overlay")
 	}
-	if !confine.IsStrictUserDataDescendant(protectedB) || !confine.IsStrictUserDataDescendant(siblingWithSameName) {
+	if !p1.Decide(protectedB, true).Allowed || !p1.Decide(siblingWithSameName, true).Allowed {
 		t.Fatal("unprotected vault-b and same-named sibling must be eligible")
 	}
-	w1 := openOutsideWindow(t, store, ctx, root, protectedA, protectedB)
+	w1 := openExplicitOutsideWindow(t, store, ctx, root, protectedA, protectedB)
 	fileA1 := filepath.Join(protectedA, "secret1.txt")
 	fileB1 := filepath.Join(protectedB, "ok1.txt")
 	testutil.FailErr(t, "write A1", os.WriteFile(fileA1, []byte("s1"), 0o600))
 	testutil.FailErr(t, "write B1", os.WriteFile(fileB1, []byte("b1"), 0o600))
 	closeAndSettle(t, ctx, w1)
 
-	walk1 := sessionWalk(t, store, ctx)
-	got1 := map[string]int{}
-	for _, ev := range walk1.Effects {
-		got1[ev.Path]++
-	}
+	got1 := walkEffectCounts(sessionWalk(t, store, ctx))
 	if got1[outsideRel(t, fileA1)] != 0 || got1[outsideRel(t, fileB1)] != 1 {
 		t.Fatalf("phase 1 effects = %v, want A1=0 and B1=1", got1)
 	}
@@ -303,16 +330,17 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	// Formerly protected vault-a now follows remaining rules; vault-b is excluded;
 	// user-app/vault-b (same basename under a different parent) stays unaffected.
 	writeOverlay(protectedB)
-	if !confine.IsStrictUserDataDescendant(protectedA) {
+	p2 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	if !p2.Decide(protectedA, true).Allowed {
 		t.Fatal("formerly protected vault-a must become eligible after overlay update")
 	}
-	if confine.IsStrictUserDataDescendant(protectedB) {
+	if p2.Decide(protectedB, true).Allowed {
 		t.Fatal("newly protected vault-b must be excluded after overlay update")
 	}
-	if !confine.IsStrictUserDataDescendant(siblingWithSameName) {
+	if !p2.Decide(siblingWithSameName, true).Allowed {
 		t.Fatal("same-named sibling under user-app must stay unaffected")
 	}
-	w2 := openOutsideWindow(t, store, ctx, root, protectedA, protectedB, siblingWithSameName)
+	w2 := openExplicitOutsideWindow(t, store, ctx, root, protectedA, protectedB, siblingWithSameName)
 	fileA2 := filepath.Join(protectedA, "now-allowed.txt")
 	fileB2 := filepath.Join(protectedB, "now-blocked.txt")
 	fileSib := filepath.Join(siblingWithSameName, "note.txt")
@@ -321,18 +349,32 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	testutil.FailErr(t, "write sibling", os.WriteFile(fileSib, []byte("sib"), 0o600))
 	closeAndSettle(t, ctx, w2)
 
-	walk2 := sessionWalk(t, store, ctx)
-	got2 := map[string]int{}
-	for _, ev := range walk2.Effects {
-		got2[ev.Path]++
-	}
+	got2 := walkEffectCounts(sessionWalk(t, store, ctx))
 	if got2[outsideRel(t, fileA2)] != 1 || got2[outsideRel(t, fileB2)] != 0 || got2[outsideRel(t, fileSib)] != 1 {
 		t.Fatalf("phase 2 effects = %v, want A2=1 B2=0 sibling=1", got2)
 	}
 
-	// Phase 3: varying XDG_CACHE_HOME to overlap a folder excludes it at runtime.
+	// Phase 3: varying XDG_CACHE_HOME to overlap a folder excludes it at runtime;
+	// implicit (non-explicit) data-subfolder spec and missing policy both fail closed.
 	t.Setenv("XDG_CACHE_HOME", protectedA)
-	if confine.IsStrictUserDataDescendant(protectedA) {
+	p3 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	if p3.Decide(protectedA, true).Allowed {
 		t.Fatal("folder overlapping runtime XDG_CACHE_HOME must be excluded")
+	}
+	wImplicit := openOutsideWindow(t, store, ctx, root, siblingWithSameName)
+	fileImplicit := filepath.Join(siblingWithSameName, "implicit-denied.txt")
+	testutil.FailErr(t, "write implicit", os.WriteFile(fileImplicit, []byte("implicit"), 0o600))
+	closeAndSettle(t, ctx, wImplicit)
+	if gotImp := walkEffectCounts(sessionWalk(t, store, ctx)); gotImp[outsideRel(t, fileImplicit)] != 0 {
+		t.Fatalf("implicit data-subfolder spec unexpectedly recorded: %v", gotImp)
+	}
+
+	confine.SetProtectedObservationPathsSource(nil)
+	w3 := openExplicitOutsideWindow(t, store, ctx, root, siblingWithSameName)
+	fileBlocked := filepath.Join(siblingWithSameName, "missing-policy.txt")
+	testutil.FailErr(t, "write blocked", os.WriteFile(fileBlocked, []byte("blocked"), 0o600))
+	closeAndSettle(t, ctx, w3)
+	if got3 := walkEffectCounts(sessionWalk(t, store, ctx)); got3[outsideRel(t, fileBlocked)] != 0 {
+		t.Fatalf("command window did not fail closed without policy: %v", got3)
 	}
 }

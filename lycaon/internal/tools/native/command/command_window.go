@@ -55,7 +55,8 @@ func openCommandWindow(ctx context.Context, tctx tools.ToolContext, toolName, co
 	}
 	open, err := opener.OpenCommandWindow(ctx, sourceledger.CommandWindowInput{
 		ProjectID: tctx.Identity.ProjectID, Roots: roots, Outside: outside,
-		SessionID: tctx.Identity.SessionID, Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID,
+		SessionID: tctx.Identity.SessionID, SessionScratch: tctx.Host.SessionScratchDir,
+		Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID,
 		ToolName: toolName, CommandLine: commandLine,
 	})
 	if err != nil {
@@ -73,7 +74,7 @@ func outsideRootSpecs(tctx tools.ToolContext) []sourceledger.OutsideRootSpec {
 	roots, unobserved := tctx.OutsideWriteRoots()
 	out := make([]sourceledger.OutsideRootSpec, 0, len(roots)+len(unobserved))
 	for _, root := range roots {
-		out = append(out, sourceledger.OutsideRootSpec{Path: root.Path, Omit: root.Omit, ExactFile: root.ExactFile})
+		out = append(out, sourceledger.OutsideRootSpec{Path: root.Path, Omit: root.Omit, ExactFile: root.ExactFile, Explicit: root.Explicit})
 	}
 	for _, path := range unobserved {
 		out = append(out, sourceledger.OutsideRootSpec{Path: path, Gap: api.SourceWindowGapSharedTemp})
