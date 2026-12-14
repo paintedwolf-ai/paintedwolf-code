@@ -16,6 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/internal/workflow/catalog"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -125,6 +128,32 @@ func TestWatchCoordinatorRecoveryProjectsDurableFactsBySession(t *testing.T) {
 		testutil.FailErr(t, "refresh projection", err)
 		if len(after.OpenDecisions) != 0 || len(after.CompletedScans) != 1 {
 			t.Fatalf("stale decision or missing scan: %+v", after)
+		}
+	}
+}
+
+func TestStandingWatchResolvesOnlyStartableWorkflowSelections(t *testing.T) {
+	const id = "watch-review"
+	manifests := map[string]workflowdef.Manifest{}
+	for _, version := range []string{"1.0.0", "2.0.0", "3.0.0"} {
+		manifests[workflowdef.ManifestKey(id, version)] = workflowdef.Manifest{ID: id, Version: version, Retired: version == "3.0.0"}
+	}
+	ambient := &workflow.Ambient{Resolver: &catalog.Resolver{Overlay: workflowdef.NewRegistry(manifests)}}
+	for _, tc := range []struct{ selection, want string }{
+		{id, "2.0.0"},
+		{id + "@1.0.0", "1.0.0"},
+		{id + "@3.0.0", ""},
+		{id + "@4.0.0", ""},
+		{id + "@", ""},
+	} {
+		gotID, version, err := watchWorkflow(t.Context(), ambient, "", "", tc.selection)
+		if tc.want == "" {
+			var invalid *watch.ValidationError
+			if !errors.As(err, &invalid) || invalid.Field != "workflow_id" || gotID != "" || version != "" {
+				t.Fatalf("unavailable %q fell through to %s@%s, err=%v", tc.selection, gotID, version, err)
+			}
+		} else if err != nil || gotID != id || version != tc.want {
+			t.Fatalf("workflow %q resolved to %s@%s, err=%v", tc.selection, gotID, version, err)
 		}
 	}
 }

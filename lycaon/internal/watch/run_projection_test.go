@@ -187,3 +187,39 @@ func TestWH08OwnerRetirementAndExpiryPublishOnce(t *testing.T) {
 		t.Fatal("unreadable receipt omitted from successful response")
 	}
 }
+
+func TestWatchRunEvidenceFollowsProjectLifetime(t *testing.T) {
+	ctx := t.Context()
+	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	h.store.SetEventOutbox(eventoutbox.New(h.db, nil))
+	sw := claimWatch(t, h, "history")
+	run := manualClaim(t, h, sw)
+	for _, query := range []string{
+		"INSERT INTO watch_run_workers(job_id,run_id) VALUES('worker',?)",
+		"INSERT INTO watch_run_charges(call_id,run_id,estimated_nano_usd,missing) VALUES('call',?,12,0)",
+		"INSERT INTO watch_run_invocations(session_id,tool_call_id,run_id) VALUES('chat-1','invocation',?)",
+	} {
+		_, err := h.db.ExecContext(ctx, query, run.RunID)
+		testutil.FailErr(t, "bind accounting evidence", err)
+	}
+	testutil.FailErr(t, "settle", h.engine.SettleRunByID(ctx, run.RunID, run.SessionID, RunCompleted))
+	testutil.FailErr(t, "delete watch", h.engine.Delete(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision))
+	check := func(want int) {
+		t.Helper()
+		var sequences, runs, workers, charges, invocations int
+		err := h.db.QueryRowContext(ctx, `SELECT
+			(SELECT COUNT(*) FROM watch_project_sequences WHERE project_id=?1),
+			(SELECT COUNT(*) FROM watch_runs WHERE run_id=?2),
+			(SELECT COUNT(*) FROM watch_run_workers WHERE run_id=?2),
+			(SELECT COUNT(*) FROM watch_run_charges WHERE run_id=?2),
+			(SELECT COUNT(*) FROM watch_run_invocations WHERE run_id=?2)`, h.projectID, run.RunID).Scan(&sequences, &runs, &workers, &charges, &invocations)
+		testutil.FailErr(t, "read evidence", err)
+		if sequences != want || runs != want || workers != want || charges != want || invocations != want {
+			t.Fatalf("want %d per table, got sequences=%d runs=%d workers=%d charges=%d invocations=%d", want, sequences, runs, workers, charges, invocations)
+		}
+	}
+	check(1)
+	_, err := h.db.ExecContext(ctx, "DELETE FROM projects WHERE id=?", h.projectID)
+	testutil.FailErr(t, "delete project", err)
+	check(0)
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -60,7 +61,7 @@ func (r reservedRequest) reconcile(ctx context.Context, s *Store) error {
 	if r.worker != "" && !release {
 		var retired bool
 		err := s.db.QueryRowContext(ctx, `SELECT status IN ('complete','failed','canceled') FROM worker_jobs WHERE child_session_id=? AND id=?`, r.session, r.worker).Scan(&retired)
-		if err != nil && err != sql.ErrNoRows {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		release = retired
