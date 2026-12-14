@@ -159,27 +159,13 @@ func (r *RuleBranchRecorder) record(ruleID, branchID string, stepIndex int, take
 }
 
 // observeRuleCondition records the atoms of a guarded branch's condition, each
-// evaluated on its own against the facts the occurrence published. compiled is
-// the rule's own checked condition, or nil for a step guard compiled here.
-func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source string, compiled *oarcore.Rule, holder *evalHolder, gc *GuardContext, decision bool) {
-	if rec == nil || !rec.ObserveConditions || ruleID == "" || (gc != nil && gc.FromScenario) {
+// evaluated on its own against the exact activation and functions that decided
+// the branch.
+func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source string, inputs conditionInputs, gc *GuardContext, decision bool) {
+	if rec == nil || !rec.ObserveConditions || ruleID == "" || inputs.rule == nil || (gc != nil && gc.FromScenario) {
 		return
 	}
-	if compiled == nil {
-		env, err := capabilityEnvironment(InstalledEngineDeclaration())
-		if err != nil {
-			return
-		}
-		if compiled, err = oarcore.CompileCondition(source, env); err != nil {
-			return
-		}
-	}
-	holder.set(gc)
-	act, actErr := ProjectActivation(gc)
-	if actErr != nil {
-		return
-	}
-	values, err := compiled.EvaluateAtoms(act, specObservationFuncs(holder))
+	values, err := inputs.rule.EvaluateAtoms(inputs.activation, inputs.functions)
 	if err != nil {
 		return
 	}
@@ -194,12 +180,12 @@ func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source stri
 		}
 		known[v.Atom] = v.Value == oarcore.True
 	}
-	recomposes = recomposes && compiled.DecideFromAtoms(known) == decision
+	recomposes = recomposes && inputs.rule.DecideFromAtoms(known) == decision
 	partition := ""
 	if rec.Partition != nil {
 		partition = rec.Partition(gc)
 	}
-	rec.recordCondition(ruleID, branchID, source, compiled, atoms, truths, decision, recomposes, partition)
+	rec.recordCondition(ruleID, branchID, source, inputs.rule, atoms, truths, decision, recomposes, partition)
 }
 
 func (r *RuleBranchRecorder) recordCondition(ruleID, branchID, source string, compiled *oarcore.Rule, atoms []string, truths []oarcore.Truth, decision, recomposes bool, partition string) {

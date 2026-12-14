@@ -219,6 +219,8 @@ func (p *skillCaseProducer) Knobs(site, recipient string) []casegen.Knob {
 var runnerSchemaFields = []struct{ fact, field string }{
 	{"runner_local_listen_tools", "capability_request.local_listen"},
 	{"runner_loopback_connect_tools", "capability_request.loopback_connect"},
+	{"program_local_listen", "capability_request.local_listen"},
+	{"program_loopback_connect", "capability_request.loopback_connect"},
 	{"runner_write_root_tools", "capability_request.write_root"},
 }
 

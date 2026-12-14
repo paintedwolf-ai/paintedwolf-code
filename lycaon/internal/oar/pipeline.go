@@ -154,7 +154,10 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder, gc *GuardContext, matched []*Rule, selectionErrors map[*Rule]error, stage Stage, res *PipelineResult) error {
 	var blocks, nudges, warns []Decision
 	for _, r := range matched {
-		detectorState := captureDetectorFacts(gc)
+		var detectorState detectorFactState
+		if r.Kind == KindDetector {
+			detectorState = captureDetectorFacts(gc)
+		}
 		restoreRuleDetector := func() {
 			if r.Kind == KindDetector {
 				restoreDetectorFacts(gc, detectorState)
@@ -333,11 +336,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		return notFiredOutcome(r), nil
 	}
 	if r.document != nil {
-		decl := holder.decl
-		if decl == nil {
-			decl = gc.effectiveDeclaration()
-		}
-		act, actErr := activationWithDeclaration(gc, decl)
+		act, actErr := holder.activationFor(gc, r.Kind == KindDetector)
 		if actErr != nil {
 			return TraceErrored, actErr
 		}
