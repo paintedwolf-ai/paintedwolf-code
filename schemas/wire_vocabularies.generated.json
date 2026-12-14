@@ -1270,7 +1270,18 @@
         "style",
         "license",
         "custom"
-      ]
+      ],
+      "groups": {
+        "request_default": [
+          "security",
+          "secret"
+        ],
+        "slot": [
+          "sast",
+          "sca",
+          "secret"
+        ]
+      }
     },
     "ScanGuidanceSeverity": {
       "values": [
