@@ -1,5 +1,5 @@
 .den-tool-part[data-status="running"]:not([data-accordion-row]),
-.den-activity-span[data-status="running"] {
+.den-activity-span[data-running-cue] {
   outline: none;
   position: relative;
   box-shadow: inset 0 0 0 1px var(--den-line);
@@ -7,7 +7,7 @@
 
 /* Opacity pulses the static ring without repainting its shadow. */
 .den-tool-part[data-status="running"]:not([data-accordion-row])::after,
-.den-activity-span[data-status="running"]::after {
+.den-activity-span[data-running-cue]::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -18,9 +18,20 @@
   animation: den-tool-running-pulse 2.6s ease-in-out infinite;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .den-activity-span-running {
+    transition: opacity 120ms var(--den-ease);
+    @starting-style { opacity: 0; }
+  }
+
+  .den-activity-span[data-running-cue="leaving"] .den-activity-span-running {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .den-tool-part[data-status="running"]:not([data-accordion-row])::after,
-  .den-activity-span[data-status="running"]::after {
+  .den-activity-span[data-running-cue]::after {
     animation: none;
   }
 }
