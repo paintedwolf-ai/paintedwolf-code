@@ -667,6 +667,13 @@ func runBoundedWorkerRejectionMatrix(
 	}
 
 	// Sample each reachable preview state only where promotion is offered.
+	reachablePreview := map[bool]bool{}
+	for _, c := range cells {
+		if c.Role != "coordinator" || c.IsBoundary || !slices.Contains(c.Auth.Offered, "promote_overlay") {
+			continue
+		}
+		reachablePreview[slices.Contains(c.Auth.Offered, "preview_overlay")] = true
+	}
 	var overlayCells []oarproducers.AuthCell
 	seenPreview := map[bool]bool{}
 	for _, c := range repCells {
@@ -680,7 +687,12 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 	if len(overlayCells) == 0 {
-		return fmt.Errorf("worker rejection matrix has no cell offering promote_overlay")
+		return fmt.Errorf("bounded worker rejection matrix selected no promote_overlay coordinator cells")
+	}
+	for hasPreview := range reachablePreview {
+		if !seenPreview[hasPreview] {
+			return fmt.Errorf("bounded worker rejection matrix omitted reachable promote_overlay cell with preview_overlay=%t", hasPreview)
+		}
 	}
 
 	// 2. OVERLAY_PROMOTE_SYNTAX_UNHEALTHY with unhealthy_count and unhealthy_in_scope_count.
