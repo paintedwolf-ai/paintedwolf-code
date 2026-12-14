@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
-	"golang.org/x/sync/singleflight"
 )
 
 type Store interface {
@@ -28,10 +27,13 @@ type Roots interface {
 	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
-type policyBuildOwner struct {
+type policyIndexBuild struct {
 	seq    uint64
 	callID string
 	role   string
+	done   chan struct{}
+	state  *governance.AgentsMDSessionState
+	err    error
 }
 
 type Service struct {
@@ -39,10 +41,10 @@ type Service struct {
 	roots          Roots
 	renderer       prompts.PromptTemplateEngine
 	cache          scopedstore.LRU[*governance.AgentsMDSessionState]
-	warm           singleflight.Group
 	buildMu        sync.Mutex
 	buildSeq       atomic.Uint64
-	activeBuilds   map[string]policyBuildOwner
+	inflight       map[string]*policyIndexBuild
+	onWait         func(callID, waitMode string)
 	listIndex      func(string) ([]governance.ResolvedAgentsMD, error)
 	delivered      scopedstore.LRU[deliveredGroup]
 	observed       scopedstore.LRU[*scopeMemory]
@@ -51,6 +53,13 @@ type Service struct {
 
 func New(store Store, roots Roots) *Service {
 	return &Service{store: store, roots: roots}
+}
+
+// SetListIndex overrides the workspace policy index loader (used by tests and isolated fixtures).
+func (s *Service) SetListIndex(fn func(string) ([]governance.ResolvedAgentsMD, error)) {
+	if s != nil {
+		s.listIndex = fn
+	}
 }
 
 func (s *Service) SetRenderer(renderer prompts.PromptTemplateEngine) {
@@ -79,57 +88,82 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 	}
 	key := sessionID + "\x00" + workspacePath
 	rootHash := observability.OpaqueRootHash(workspacePath)
+
+	// Atomically create or join the single shared inflight build under buildMu so
+	// owner identity and waiter registration always refer to the same job.
 	m.buildMu.Lock()
-	existingOwner, joining := m.activeBuilds[key]
-	m.buildMu.Unlock()
-	var waitSpan *observability.PhaseSpan
-	if joining {
-		_, waitSpan = observability.BeginBlockingPhase(ctx, "policy_index_wait", nil,
-			"wait_mode", "waiter",
-			"root_hash", rootHash,
-			"owner_job_seq", existingOwner.seq,
-			"owner_call_id", existingOwner.callID,
-			"owner_role", existingOwner.role,
-		)
-	}
-	// Callers share one build, including retries of an unfinished index, so no
-	// single caller's cancellation stops it.
-	shared := context.WithoutCancel(ctx)
-	value, _, _ := m.warm.Do(key, func() (any, error) {
-		seq := m.buildSeq.Add(1)
-		caller := observability.CallIdentityFromContext(ctx)
-		m.buildMu.Lock()
-		if m.activeBuilds == nil {
-			m.activeBuilds = map[string]policyBuildOwner{}
-		}
-		m.activeBuilds[key] = policyBuildOwner{seq: seq, callID: caller.CallID, role: string(caller.Role)}
+	if state, ok := m.cache.Load(sessionID); ok && state != nil && state.RootPath == workspacePath && (state.Indexed() || workspacePath == "") {
 		m.buildMu.Unlock()
-		defer func() {
-			m.buildMu.Lock()
-			delete(m.activeBuilds, key)
-			m.buildMu.Unlock()
-		}()
-		buildCtx, buildSpan := observability.BeginBlockingPhase(shared, "policy_index_build", nil,
-			"wait_mode", "owner",
-			"root_hash", rootHash,
-			"job_seq", seq,
-		)
-		state, _ := m.cache.Load(sessionID)
-		if state == nil || state.RootPath != workspacePath {
-			state = &governance.AgentsMDSessionState{RootPath: workspacePath}
-		}
-		var buildErr error
-		if !state.Indexed() && workspacePath != "" {
-			buildErr = m.buildIndex(buildCtx, state, workspacePath)
-		}
-		m.cache.Store(sessionID, state)
-		buildSpan.End(buildErr)
-		return state, nil
-	})
-	if waitSpan != nil {
-		waitSpan.End(ctx.Err())
+		return state
 	}
-	return value.(*governance.AgentsMDSessionState)
+	b, joining := m.inflight[key]
+	if !joining {
+		caller := observability.CallIdentityFromContext(ctx)
+		b = &policyIndexBuild{
+			seq:    m.buildSeq.Add(1),
+			callID: caller.CallID,
+			role:   string(caller.Role),
+			done:   make(chan struct{}),
+		}
+		if m.inflight == nil {
+			m.inflight = map[string]*policyIndexBuild{}
+		}
+		m.inflight[key] = b
+		m.buildMu.Unlock()
+
+		// Shared build outlives any single caller's cancellation; retries still happen on error.
+		shared := context.WithoutCancel(ctx)
+		go func() {
+			buildCtx, buildSpan := observability.BeginBlockingPhase(shared, "policy_index_build", nil,
+				"wait_mode", "owner",
+				"root_hash", rootHash,
+				"job_seq", b.seq,
+			)
+			state, _ := m.cache.Load(sessionID)
+			if state == nil || state.RootPath != workspacePath {
+				state = &governance.AgentsMDSessionState{RootPath: workspacePath}
+			}
+			var buildErr error
+			if !state.Indexed() && workspacePath != "" {
+				buildErr = m.buildIndex(buildCtx, state, workspacePath)
+			}
+			m.cache.Store(sessionID, state)
+			b.state = state
+			b.err = buildErr
+			m.buildMu.Lock()
+			if m.inflight[key] == b {
+				delete(m.inflight, key)
+			}
+			m.buildMu.Unlock()
+			close(b.done)
+			buildSpan.End(buildErr)
+		}()
+	} else {
+		m.buildMu.Unlock()
+	}
+
+	waitMode := "owner"
+	if joining {
+		waitMode = "waiter"
+	}
+	_, waitSpan := observability.BeginBlockingPhase(ctx, "policy_index_wait", nil,
+		"wait_mode", waitMode,
+		"root_hash", rootHash,
+		"owner_job_seq", b.seq,
+		"owner_call_id", b.callID,
+		"owner_role", b.role,
+	)
+	if m.onWait != nil {
+		m.onWait(observability.CallIdentityFromContext(ctx).CallID, waitMode)
+	}
+	select {
+	case <-b.done:
+		waitSpan.End(b.err)
+		return b.state
+	case <-ctx.Done():
+		waitSpan.End(ctx.Err())
+		return &governance.AgentsMDSessionState{RootPath: workspacePath}
+	}
 }
 
 func (m *Service) buildIndex(ctx context.Context, state *governance.AgentsMDSessionState, workspacePath string) error {

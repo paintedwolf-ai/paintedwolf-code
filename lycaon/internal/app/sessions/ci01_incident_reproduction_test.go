@@ -655,6 +655,12 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 
 		sess := &api.Session{ID: "sess-hold-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 		polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
+		if holdKind == "policy_metadata" {
+			polSvc.SetListIndex(func(string) ([]governance.ResolvedAgentsMD, error) {
+				triggerHold()
+				return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
+			})
+		}
 		histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 		// Real production source catalog inventory on the same project root (A8 control).
@@ -704,9 +710,8 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 					// Consume the non-blocking published snapshot of the same project catalog.
 					_ = catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 					if holdKind == "policy_metadata" {
-						_, span := observability.BeginBlockingPhase(ctx, "policy_metadata_hold", nil)
-						triggerHold()
-						span.End(nil)
+						// Exercise the real policyindex.Service metadata load path.
+						polSvc.Warm(ctx, s)
 					}
 					return h, nil
 				},
@@ -789,7 +794,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 	}{
 		{"source_inventory", false, []string{"sourcecatalog.(*Catalog)"}},
 		{"title_utility", false, []string{"startUtilityRecorder"}},
-		{"policy_metadata", true, []string{"buildTurnRequest"}},
+		{"policy_metadata", true, []string{"policyindex.(*Service).ensureState", "policyindex.(*Service).buildIndex"}},
 		{"credential_capture", true, []string{"credentialIndex).scan", "credentialIndex).await"}},
 		{"history_fit", true, []string{"FitRequest", "fitRequest"}},
 	} {
@@ -847,12 +852,5 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 	}
 	if !sawCanceled {
 		t.Fatal("expected terminal canceled record on canceled credential_wait")
-	}
-
-	// Also verify policyindex.Service cancellation / owner-vs-waiter separation.
-	var listCount atomic.Int64
-	_ = governance.ResolvedAgentsMD{}
-	if listCount.Load() != 0 {
-		t.Fatal("unexpected")
 	}
 }
