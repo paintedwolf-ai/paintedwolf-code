@@ -17,10 +17,27 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 )
 
+type syncedLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.T) {
-	var buf bytes.Buffer
+	buf := &syncedLogBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	root := t.TempDir()
@@ -96,9 +113,9 @@ func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.
 }
 
 func TestWatcherErrorDiagnosticsUseBoundedClassAndRedactPath(t *testing.T) {
-	var buf bytes.Buffer
+	buf := &syncedLogBuffer{}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	root := t.TempDir()
@@ -110,7 +127,7 @@ func TestWatcherErrorDiagnosticsUseBoundedClassAndRedactPath(t *testing.T) {
 	})
 
 	d := newDebouncer(10 * time.Millisecond)
-	defer func() { _ = d.retire(context.Background()) }()
+	t.Cleanup(func() { _ = d.retire(context.Background()) })
 	w := &worktreeWatcher{
 		root:     root,
 		debounce: d,
@@ -128,7 +145,9 @@ func TestWatcherErrorDiagnosticsUseBoundedClassAndRedactPath(t *testing.T) {
 	defer stop()
 
 	w.handleWatcherError(t.Context(), wrappedErr)
-	d.flush(t.Context())
+	if err := d.retire(t.Context()); err != nil {
+		t.Fatalf("retire debouncer: %v", err)
+	}
 
 	w.mu.Lock()
 	faulted := w.faulted
