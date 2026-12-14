@@ -39,8 +39,12 @@ func generatedRecordDomains(r *invariants.Run, modules tsModules) map[string][]s
 			}
 		}
 	}
-	const facts = "lycaon-den/src/contributions/contribution-facts.generated.ts"
-	load(facts, r.Bytes(facts))
+	for _, rel := range []string{
+		"lycaon-den/src/contributions/contribution-facts.generated.ts",
+		"lycaon-den/src/shortcuts/reserved-chords.generated.ts",
+	} {
+		load(rel, r.Bytes(rel))
+	}
 	for _, f := range r.Tree("lycaon-den/shared", ".ts") {
 		if f.Rel == "shell-vocabulary.generated.ts" {
 			load("lycaon-den/shared/"+f.Rel, f.Bytes())
