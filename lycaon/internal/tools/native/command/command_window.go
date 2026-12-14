@@ -31,37 +31,46 @@ type commandWindow struct {
 	fallbackOutside  []string
 }
 
-// openCommandWindow opens the window for a primary-tree command. Worker
-// branch commands write an overlay the promote records, so they open none.
-// A failure never blocks the command; it runs unobserved.
+// openCommandWindow opens the window for a primary-tree command, or an
+// outside-only window for an isolated worker command that carries outside
+// write roots (leaving worker overlay writes to promotion). A failure never
+// blocks the command; it runs unobserved.
 func openCommandWindow(ctx context.Context, tctx tools.ToolContext, toolName, commandLine string) commandWindow {
-	outside := outsideRootSpecs(tctx)
+	return openCommandWindowWithOutside(ctx, tctx, toolName, commandLine, outsideRootSpecs(tctx))
+}
+
+func openCommandWindowWithOutside(ctx context.Context, tctx tools.ToolContext, toolName, commandLine string, outside []sourceledger.OutsideRootSpec) commandWindow {
 	fallback := commandWindow{
 		fallbackGitRoots: attachedGitRoots(tctx),
 		fallbackOutside:  outsidePaths(outside),
 	}
-	if !commandWindowDue(tctx) {
+	due, outsideOnly := commandWindowDue(tctx, outside)
+	if !due {
 		return fallback
 	}
 	opener := tctx.Source.Commands
-	roots := make([]sourceledger.RootSpec, 0, len(tctx.Source.Roots))
-	for _, root := range tctx.Source.Roots {
-		branch, err := tctx.SourceBranch(root.ID)
-		if err != nil {
-			fallback.unobserved = unobservedFolders(tctx, outside)
-			return fallback
+	var roots []sourceledger.RootSpec
+	if !outsideOnly {
+		roots = make([]sourceledger.RootSpec, 0, len(tctx.Source.Roots))
+		for _, root := range tctx.Source.Roots {
+			branch, err := tctx.SourceBranch(root.ID)
+			if err != nil {
+				fallback.unobserved = unobservedFolders(tctx, outside, false)
+				return fallback
+			}
+			roots = append(roots, sourceledger.RootSpec{ID: root.ID, BranchID: branch, Path: root.Path})
 		}
-		roots = append(roots, sourceledger.RootSpec{ID: root.ID, BranchID: branch, Path: root.Path})
 	}
 	open, err := opener.OpenCommandWindow(ctx, sourceledger.CommandWindowInput{
-		ProjectID: tctx.Identity.ProjectID, Roots: roots, Outside: outside,
-		SessionID: tctx.Identity.SessionID, SessionScratch: tctx.Host.SessionScratchDir,
-		Turn: tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID,
+		ProjectID: tctx.Identity.ProjectID, Roots: roots, OutsideOnly: outsideOnly, Outside: outside,
+		SessionID: tctx.Identity.SessionID, JobID: tctx.Identity.WorkerJobID,
+		SessionScratch: tctx.Host.SessionScratchDir,
+		Turn:           tctx.Identity.UserTurn, ToolCallID: tctx.Identity.ToolCallID,
 		ToolName: toolName, CommandLine: commandLine,
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "command window open", "tool", toolName, "session_id", tctx.Identity.SessionID, "err", err)
-		fallback.unobserved = unobservedFolders(tctx, outside)
+		fallback.unobserved = unobservedFolders(tctx, outside, outsideOnly)
 		return fallback
 	}
 	fallback.open = open
@@ -84,10 +93,12 @@ func outsideRootSpecs(tctx tools.ToolContext) []sourceledger.OutsideRootSpec {
 
 // unobservedFolders states every folder a window was due to cover as not
 // observed: none had its starting state recorded before the command started.
-func unobservedFolders(tctx tools.ToolContext, outside []sourceledger.OutsideRootSpec) []api.CommandFolderCoverage {
+func unobservedFolders(tctx tools.ToolContext, outside []sourceledger.OutsideRootSpec, outsideOnly bool) []api.CommandFolderCoverage {
 	out := make([]api.CommandFolderCoverage, 0, len(tctx.Source.Roots)+len(outside))
-	for _, root := range tctx.Source.Roots {
-		out = append(out, api.CommandFolderCoverage{Folder: root.Path, Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapBaselineIncomplete})
+	if !outsideOnly {
+		for _, root := range tctx.Source.Roots {
+			out = append(out, api.CommandFolderCoverage{Folder: root.Path, Coverage: api.SourceWindowCoverageNotObserved, Reason: api.SourceWindowGapBaselineIncomplete})
+		}
 	}
 	for _, root := range outside {
 		reason := root.Gap
@@ -115,12 +126,22 @@ func (w commandWindow) noteBoundary(boundary confine.Boundary) {
 	}
 }
 
-// commandWindowDue reports whether commands in this context are observed at all.
-func commandWindowDue(tctx tools.ToolContext) bool {
-	if tctx.Source.Commands == nil || tctx.Identity.ProjectID == "" || len(tctx.Source.Roots) == 0 {
-		return false
+// commandWindowDue reports whether commands in this context are observed and
+// whether observation is limited to outside write roots (isolated workers).
+func commandWindowDue(tctx tools.ToolContext, outside []sourceledger.OutsideRootSpec) (due bool, outsideOnly bool) {
+	if tctx.Source.Commands == nil || tctx.Identity.ProjectID == "" {
+		return false, false
 	}
-	return tctx.Source.SourceWorkspaceKind == "" || tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindProject
+	if tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker {
+		return len(outside) > 0, true
+	}
+	if len(tctx.Source.Roots) == 0 {
+		return false, false
+	}
+	if tctx.Source.SourceWorkspaceKind == "" || tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindProject {
+		return true, false
+	}
+	return false, false
 }
 
 // closeNow ends the window once the process has exited, detached from the

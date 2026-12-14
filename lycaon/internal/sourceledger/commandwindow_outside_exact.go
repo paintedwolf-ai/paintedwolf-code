@@ -35,6 +35,8 @@ var errExactFileTooLarge = errors.New("exact file exceeds observation size bound
 type outsideExactState struct {
 	exists     bool
 	parentInfo os.FileInfo
+	anchorPath string
+	anchorInfo os.FileInfo
 	sha256     string
 	size       int64
 	raw        []byte
@@ -64,8 +66,8 @@ func (w *boundedContentWriter) Write(p []byte) (int, error) {
 // captureExactFileState inspects one explicit file target without snapshotting
 // its parent directory. It respects ctx cancellation, bounds reads and retained
 // content, and refuses protected paths, symlinks, non-regular files, symlinked
-// ancestors, and parent directory replacements.
-func captureExactFileState(ctx context.Context, path string, explicit bool, wantParent os.FileInfo, policy confine.OutsideRecordingPolicy) (outsideExactState, error) {
+// ancestors, and parent/ancestor directory replacements.
+func captureExactFileState(ctx context.Context, path string, explicit bool, want *outsideExactState, policy confine.OutsideRecordingPolicy) (outsideExactState, error) {
 	if err := ctx.Err(); err != nil {
 		return outsideExactState{}, err
 	}
@@ -75,17 +77,35 @@ func captureExactFileState(ctx context.Context, path string, explicit bool, want
 	if fspath.CanonicalPath(path) != path {
 		return outsideExactState{}, &os.PathError{Op: "observe", Path: path, Err: os.ErrInvalid}
 	}
+	if want != nil && want.anchorPath != "" {
+		if _, err := outsideFolderIdentity(want.anchorPath, want.anchorInfo); err != nil {
+			return outsideExactState{}, err
+		}
+	}
 	parentDir := filepath.Dir(path)
+	var wantParent os.FileInfo
+	if want != nil {
+		wantParent = want.parentInfo
+	}
 	var parentInfo os.FileInfo
+	var anchorPath string
+	var anchorInfo os.FileInfo
 	if info, err := outsideFolderIdentity(parentDir, wantParent); err == nil {
 		parentInfo = info
-	} else if !errors.Is(err, os.ErrNotExist) || wantParent != nil {
+		anchorPath, anchorInfo = parentDir, info
+	} else if errors.Is(err, os.ErrNotExist) && wantParent == nil {
+		var anchorErr error
+		anchorPath, anchorInfo, anchorErr = nearestExistingAncestor(path)
+		if anchorErr != nil {
+			return outsideExactState{}, anchorErr
+		}
+	} else {
 		return outsideExactState{}, err
 	}
 
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return outsideExactState{exists: false, parentInfo: parentInfo}, nil
+		return outsideExactState{exists: false, parentInfo: parentInfo, anchorPath: anchorPath, anchorInfo: anchorInfo}, nil
 	}
 	if err != nil {
 		return outsideExactState{}, err
@@ -123,6 +143,11 @@ func captureExactFileState(ctx context.Context, path string, explicit bool, want
 			return outsideExactState{}, err
 		}
 	}
+	if want != nil && want.anchorPath != "" {
+		if _, err := outsideFolderIdentity(want.anchorPath, want.anchorInfo); err != nil {
+			return outsideExactState{}, err
+		}
+	}
 	var raw []byte
 	if !retained.overflow {
 		raw = retained.buf.Bytes()
@@ -130,6 +155,8 @@ func captureExactFileState(ctx context.Context, path string, explicit bool, want
 	return outsideExactState{
 		exists:     true,
 		parentInfo: parentInfo,
+		anchorPath: anchorPath,
+		anchorInfo: anchorInfo,
 		sha256:     hex.EncodeToString(h.Sum(nil)),
 		size:       n,
 		raw:        raw,
@@ -146,7 +173,7 @@ func (s *Commands) compareExactOutside(ctx context.Context, w *openCommandWindow
 		return gap(err, api.SourceWindowGapCanceled)
 	}
 	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
-	after, err := captureExactFileState(ctx, folder.spec.Path, folder.spec.Explicit, folder.exactStart.parentInfo, policy)
+	after, err := captureExactFileState(ctx, folder.spec.Path, folder.spec.Explicit, &folder.exactStart, policy)
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
@@ -229,26 +256,35 @@ func (s *Commands) compareAbsentOutside(ctx context.Context, w *openCommandWindo
 	if err := ctx.Err(); err != nil {
 		return gap(err, api.SourceWindowGapCanceled)
 	}
-	if _, err := os.Lstat(folder.spec.Path); errors.Is(err, os.ErrNotExist) {
-		return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, nil)
+	liveSpec, allowed := liveOutsideSpec(folder.spec, w.sessionScratch)
+	if !allowed {
+		return gap(os.ErrPermission, api.SourceWindowGapIoError)
+	}
+	if folder.anchorPath != "" {
+		if _, err := outsideFolderIdentity(folder.anchorPath, folder.anchorInfo); err != nil {
+			return gap(err, api.SourceWindowGapIoError)
+		}
+	}
+	if _, err := os.Lstat(liveSpec.Path); errors.Is(err, os.ErrNotExist) {
+		return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, nil)
 	} else if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
-	identity, err := outsideFolderIdentity(folder.spec.Path, nil)
+	identity, err := outsideFolderIdentity(liveSpec.Path, nil)
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
-	end, err := s.snapshotOutside(ctx, folder.spec, identity)
+	end, err := s.snapshotOutside(ctx, liveSpec, identity)
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
-	changedAbs, err := s.inventory.recordOutsideCreatedTree(ctx, w, w.outside.rootID, folder.spec, end)
+	changedAbs, err := s.inventory.recordOutsideCreatedTree(ctx, w, w.outside.rootID, liveSpec, end)
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
 	comparison := outsideComparison{end: end, afterGaps: boundaryPaths(end.Boundaries)}
-	invalidateLinkedChanges(resolver, folder.spec.Path, changedAbs, comparison.boundaries())
-	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, comparison.boundaries())
+	invalidateLinkedChanges(resolver, liveSpec.Path, changedAbs, comparison.boundaries())
+	return observedCoverage(w.outside.rootID, folder.rel, liveSpec.Path, comparison.boundaries())
 }
 
 func (s *Inventory) recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error) {

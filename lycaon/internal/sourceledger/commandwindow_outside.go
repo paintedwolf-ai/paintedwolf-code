@@ -48,6 +48,8 @@ type outsideFolder struct {
 	rel         string
 	start       sourcesnapshot.Snapshot
 	identity    os.FileInfo
+	anchorPath  string
+	anchorInfo  os.FileInfo
 	absentStart bool
 	exactReady  bool
 	exactStart  outsideExactState
@@ -224,6 +226,49 @@ func outsideFolderIdentity(folder string, want os.FileInfo) (os.FileInfo, error)
 	return info, nil
 }
 
+// nearestExistingAncestor walks upward from path's parent to anchor an absent
+// target against ancestor directory replacement or symlink swapping before
+// settlement.
+func nearestExistingAncestor(path string) (string, os.FileInfo, error) {
+	cur := filepath.Dir(path)
+	for {
+		info, err := outsideFolderIdentity(cur, nil)
+		if err == nil {
+			return cur, info, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", nil, err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", nil, os.ErrNotExist
+		}
+		cur = parent
+	}
+}
+
+// liveOutsideSpec re-evaluates the active recording policy and merges live
+// omissions into spec.Omit so newly protected roots or descendants are never
+// snapshotted.
+func liveOutsideSpec(spec OutsideRootSpec, sessionScratch string) (OutsideRootSpec, bool) {
+	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: sessionScratch})
+	if !policy.Decide(spec.Path, spec.Explicit).Allowed {
+		return OutsideRootSpec{}, false
+	}
+	live := spec
+	if omissions := policy.OmissionsFor(spec.Path); len(omissions) > 0 {
+		merged := make([]string, 0, len(spec.Omit)+len(omissions))
+		merged = append(merged, spec.Omit...)
+		for _, omit := range omissions {
+			if !isOmittedPath(omit, merged) {
+				merged = append(merged, omit)
+			}
+		}
+		live.Omit = merged
+	}
+	return live, true
+}
+
 // A failed baseline leaves a coverage gap and lets the command proceed.
 func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, specs []OutsideRootSpec) []string {
 	added := w.outside.join(specs)
@@ -235,7 +280,8 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var starts []string
 	for _, folder := range added {
-		if !policy.Decide(folder.spec.Path, folder.spec.Explicit).Allowed {
+		liveSpec, allowed := liveOutsideSpec(folder.spec, w.sessionScratch)
+		if !allowed {
 			w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path, api.SourceWindowGapBaselineIncomplete))
 			continue
 		}
@@ -258,14 +304,19 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 				w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path, api.SourceWindowGapIoError))
 				continue
 			}
+			anchorPath, anchorInfo, anchorErr := nearestExistingAncestor(folder.spec.Path)
+			if anchorErr != nil {
+				w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path, api.SourceWindowGapIoError))
+				continue
+			}
 			w.outside.mu.Lock()
-			folder.absentStart = true
+			folder.absentStart, folder.anchorPath, folder.anchorInfo = true, anchorPath, anchorInfo
 			w.outside.mu.Unlock()
 			continue
 		}
 		var snapshot sourcesnapshot.Snapshot
 		if err == nil {
-			snapshot, err = s.snapshotOutside(ctx, folder.spec, identity)
+			snapshot, err = s.snapshotOutside(ctx, liveSpec, identity)
 		}
 		if err != nil {
 			slog.InfoContext(ctx, "command window outside baseline", "window_id", w.id, "folder", folder.spec.Path, "err", err)
@@ -355,7 +406,11 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 	if err := ctx.Err(); err != nil {
 		return gap(err, api.SourceWindowGapCanceled)
 	}
-	end, err := s.snapshotOutside(ctx, folder.spec, folder.identity)
+	liveSpec, allowed := liveOutsideSpec(folder.spec, w.sessionScratch)
+	if !allowed {
+		return gap(os.ErrPermission, api.SourceWindowGapIoError)
+	}
+	end, err := s.snapshotOutside(ctx, liveSpec, folder.identity)
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
 	}
@@ -363,7 +418,7 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 		start: folder.start, end: end,
 		beforeGaps: boundaryPaths(folder.start.Boundaries), afterGaps: boundaryPaths(end.Boundaries),
 	}
-	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, folder.spec, comparison)
+	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, liveSpec, comparison)
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,12 +20,16 @@ import (
 // while one of those launches holds it, and closes when evaluation ends; a job
 // launching after that runs unobserved.
 type programWindow struct {
-	// due is false where commands are not observed, so launches never wait.
-	due  bool
-	open func(context.Context) commandWindow
+	// due is false where commands are not observed at program start, so launches
+	// without outside write roots never wait.
+	due bool
+	// workerOutsideEligible allows an isolated worker program to open an
+	// outside-only window on demand when a launch carries outside write roots.
+	workerOutsideEligible bool
+	open                  func(context.Context, []sourceledger.OutsideRootSpec) commandWindow
 	// unobservedFolders lists what the window was due to cover, for a launch
 	// that ran with no window open.
-	unobservedFolders func() []api.CommandFolderCoverage
+	unobservedFolders func([]sourceledger.OutsideRootSpec) []api.CommandFolderCoverage
 	clock             commandprogram.Clock
 	once              sync.Once
 	cancel            context.CancelFunc
@@ -32,19 +37,33 @@ type programWindow struct {
 	ready  chan struct{}
 	window commandWindow
 
-	mu              sync.Mutex
-	missed          bool
-	gitRoots        []gitrepo.AttachedRoot
-	launchedOutside []string
+	mu                  sync.Mutex
+	missed              bool
+	gitRoots            []gitrepo.AttachedRoot
+	launchedOutside     []string
+	launchedOutsideSpec []sourceledger.OutsideRootSpec
 }
 
 func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandprogram.Clock) *programWindow {
+	initialOutside := outsideRootSpecs(tc)
+	due, outsideOnly := commandWindowDue(tc, initialOutside)
+	workerEligible := tc.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker &&
+		tc.Source.Commands != nil && tc.Identity.ProjectID != ""
 	return &programWindow{
-		due:      commandWindowDue(tc),
-		gitRoots: attachedGitRoots(tc),
-		open:     func(ctx context.Context) commandWindow { return openCommandWindow(ctx, tc, "command", commandLine) },
-		unobservedFolders: func() []api.CommandFolderCoverage {
-			return unobservedFolders(tc, outsideRootSpecs(tc))
+		due:                   due,
+		workerOutsideEligible: workerEligible,
+		gitRoots:              attachedGitRoots(tc),
+		open: func(ctx context.Context, launchOutside []sourceledger.OutsideRootSpec) commandWindow {
+			if len(launchOutside) == 0 {
+				launchOutside = outsideRootSpecs(tc)
+			}
+			return openCommandWindowWithOutside(ctx, tc, "command", commandLine, launchOutside)
+		},
+		unobservedFolders: func(launchOutside []sourceledger.OutsideRootSpec) []api.CommandFolderCoverage {
+			if len(launchOutside) == 0 {
+				launchOutside = outsideRootSpecs(tc)
+			}
+			return unobservedFolders(tc, launchOutside, outsideOnly || workerEligible)
 		},
 		clock: clock,
 		ready: make(chan struct{}),
@@ -65,8 +84,9 @@ func (w *programWindow) enter(ctx context.Context, launch tools.ToolContext, bou
 	launchOutside := outsideRootSpecs(launch)
 	w.mu.Lock()
 	w.launchedOutside = append(w.launchedOutside, outsidePaths(launchOutside)...)
+	w.launchedOutsideSpec = append(w.launchedOutsideSpec, launchOutside...)
 	w.mu.Unlock()
-	if !w.due {
+	if !w.due && !(w.workerOutsideEligible && len(launchOutside) > 0) {
 		return func() {}, nil
 	}
 	w.once.Do(func() {
@@ -74,7 +94,7 @@ func (w *programWindow) enter(ctx context.Context, launch tools.ToolContext, bou
 		w.cancel = cancel
 		go func() {
 			defer close(w.ready)
-			w.window = w.open(openCtx)
+			w.window = w.open(openCtx, launchOutside)
 			// Launches take their holds during the grace this starts.
 			w.window.open.ReleaseOpener(ctx)
 		}()
@@ -137,7 +157,7 @@ func (w *programWindow) settle(ctx context.Context) {
 	missed := w.missed
 	outside := append([]string(nil), w.launchedOutside...)
 	w.mu.Unlock()
-	if !w.due || w.window.open == nil {
+	if w.window.open == nil {
 		if len(outside) > 0 {
 			invalidateUnobservedLinkedWriteRoots(w.gitRoots, outside)
 		}
@@ -168,7 +188,7 @@ func (w *programWindow) fact() *hostcmd.SourceWindow {
 		return fact
 	}
 	if fact == nil {
-		return &hostcmd.SourceWindow{Coverage: w.unobservedFolders()}
+		return &hostcmd.SourceWindow{Coverage: w.unobservedFolders(w.launchedOutsideSpec)}
 	}
 	w.window.open.NoteMissedLaunch()
 	return w.window.fact()

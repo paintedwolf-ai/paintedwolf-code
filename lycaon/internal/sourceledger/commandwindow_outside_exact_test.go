@@ -2,6 +2,8 @@ package sourceledger
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -376,5 +378,314 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	closeAndSettle(t, ctx, w3)
 	if got3 := walkEffectCounts(sessionWalk(t, store, ctx)); got3[outsideRel(t, fileBlocked)] != 0 {
 		t.Fatalf("command window did not fail closed without policy: %v", got3)
+	}
+}
+
+func TestAbsentFolderAndExactFileRejectAncestorReplacement(t *testing.T) {
+	t.Run("absent_folder_ancestor_replaced", func(t *testing.T) {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		outside := outsideRoot(t, store, ctx)
+		fault := installSnapshots(store, &faultySnapshots{})
+		base := outsideDir(t)
+		anchor := filepath.Join(base, "anchor")
+		testutil.FailErr(t, "mkdir anchor", os.MkdirAll(anchor, 0o700))
+		target := filepath.Join(anchor, "nested", "target")
+
+		window := openExplicitOutsideWindow(t, store, ctx, root, target)
+		testutil.FailErr(t, "rename anchor", os.Rename(anchor, filepath.Join(base, "anchor-old")))
+		testutil.FailErr(t, "recreate anchor and target", os.MkdirAll(target, 0o700))
+		injected := filepath.Join(target, "injected.txt")
+		testutil.FailErr(t, "write injected", os.WriteFile(injected, []byte("injected\n"), 0o600))
+		closeAndSettle(t, ctx, window)
+
+		if fault.captures() != 0 {
+			t.Fatalf("replaced-ancestor absent folder triggered %d snapshots, want 0", fault.captures())
+		}
+		if effs := walkAllEffects(sessionWalk(t, store, ctx)); len(effs) != 0 {
+			t.Fatalf("replaced-ancestor absent folder recorded events: %+v", effs)
+		}
+		coverage := storedCoverage(t, store, ctx, window.ID)
+		if got := coverage[outsideKey(outside, outsideRel(t, target))]; got.State != api.SourceWindowCoverageNotObserved || got.Reason != api.SourceWindowGapIoError {
+			t.Fatalf("coverage = %+v, want not_observed/io_error", coverage)
+		}
+	})
+
+	t.Run("absent_parent_exact_file_ancestor_replaced", func(t *testing.T) {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		outside := outsideRoot(t, store, ctx)
+		base := outsideDir(t)
+		anchor := filepath.Join(base, "anchor")
+		testutil.FailErr(t, "mkdir anchor", os.MkdirAll(anchor, 0o700))
+		exactFile := filepath.Join(anchor, "missing-parent", "out.log")
+
+		window, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+			ProjectID: "p1", Roots: onDiskRoots(root),
+			Outside:   []OutsideRootSpec{{Path: exactFile, ExactFile: true, Explicit: true}},
+			SessionID: "s1", Turn: 1, ToolCallID: "call-exact-replace", ToolName: "command", CommandLine: "swap",
+		})
+		testutil.FailErr(t, "open exact window", err)
+		testutil.FailErr(t, "rename anchor", os.Rename(anchor, filepath.Join(base, "anchor-old")))
+		testutil.FailErr(t, "recreate anchor and parent", os.MkdirAll(filepath.Dir(exactFile), 0o700))
+		testutil.FailErr(t, "write exact file", os.WriteFile(exactFile, []byte("injected\n"), 0o600))
+		closeAndSettle(t, ctx, window)
+
+		if effs := walkAllEffects(sessionWalk(t, store, ctx)); len(effs) != 0 {
+			t.Fatalf("replaced-ancestor exact file recorded events: %+v", effs)
+		}
+		coverage := storedCoverage(t, store, ctx, window.ID)
+		if got := coverage[outsideKey(outside, outsideRel(t, exactFile))]; got.State != api.SourceWindowCoverageNotObserved || got.Reason != api.SourceWindowGapIoError {
+			t.Fatalf("coverage = %+v, want not_observed/io_error", coverage)
+		}
+	})
+}
+
+func sha256Hex(payload string) string {
+	sum := sha256.Sum256([]byte(payload))
+	return hex.EncodeToString(sum[:])
+}
+
+func assertBlobAbsent(t *testing.T, store *Store, ctx context.Context, payload string) {
+	t.Helper()
+	digest := sha256Hex(payload)
+	var count int
+	testutil.FailErr(t, "query source_versions for protected digest", store.sqlDB.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM source_versions WHERE content_sha256 = ?`, digest).Scan(&count))
+	if count != 0 {
+		t.Fatalf("protected digest %s retained in source_versions (%d rows)", digest, count)
+	}
+}
+
+func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *testing.T) {
+	setupOverlay := func(t *testing.T, overlayDir string, protectedPath string) {
+		t.Helper()
+		yaml := "version: 1\nlocations:\n  - id: dynamic-vault\n    title: Dynamic vault\n    mode: any\n    protected: true\n    paths: [" + protectedPath + "]\n"
+		testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(yaml), 0o600))
+		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+		testutil.FailErr(t, "reload sensitivepath", err)
+		confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	}
+
+	t.Run("existing_folder_protected_mid_command", func(t *testing.T) {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		outside := outsideRoot(t, store, ctx)
+		home := fspath.CanonicalPath(t.TempDir())
+		t.Setenv("HOME", home)
+		xdgData := filepath.Join(home, "xdg-data")
+		t.Setenv("XDG_DATA_HOME", xdgData)
+		overlayDir := t.TempDir()
+		prev := confine.SetProtectedObservationPathsSource(nil)
+		t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+
+		target := filepath.Join(xdgData, "my-project")
+		otherProtected := filepath.Join(xdgData, "other-vault")
+		testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
+		setupOverlay(t, overlayDir, otherProtected)
+
+		fault := installSnapshots(store, &faultySnapshots{})
+		window := openExplicitOutsideWindow(t, store, ctx, root, target)
+		if fault.captures() != 1 {
+			t.Fatalf("baseline captures = %d, want 1", fault.captures())
+		}
+		secretPayload := "MID-COMMAND-PROTECTED-ROOT-SECRET-9911\n"
+		testutil.FailErr(t, "write secret", os.WriteFile(filepath.Join(target, "secret.txt"), []byte(secretPayload), 0o600))
+		setupOverlay(t, overlayDir, target)
+		closeAndSettle(t, ctx, window)
+
+		if fault.captures() != 1 {
+			t.Fatalf("mid-command protected root triggered settlement snapshot (captures=%d, want 1)", fault.captures())
+		}
+		if effs := walkAllEffects(sessionWalk(t, store, ctx)); len(effs) != 0 {
+			t.Fatalf("mid-command protected root recorded events: %+v", effs)
+		}
+		coverage := storedCoverage(t, store, ctx, window.ID)
+		if got := coverage[outsideKey(outside, outsideRel(t, target))]; got.State != api.SourceWindowCoverageNotObserved {
+			t.Fatalf("coverage = %+v, want not_observed", coverage)
+		}
+		assertBlobAbsent(t, store, ctx, secretPayload)
+	})
+
+	t.Run("absent_folder_protected_mid_command", func(t *testing.T) {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		outside := outsideRoot(t, store, ctx)
+		home := fspath.CanonicalPath(t.TempDir())
+		t.Setenv("HOME", home)
+		xdgData := filepath.Join(home, "xdg-data")
+		t.Setenv("XDG_DATA_HOME", xdgData)
+		overlayDir := t.TempDir()
+		prev := confine.SetProtectedObservationPathsSource(nil)
+		t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+
+		testutil.FailErr(t, "mkdir xdgData", os.MkdirAll(xdgData, 0o700))
+		target := filepath.Join(xdgData, "late-vault")
+		setupOverlay(t, overlayDir, filepath.Join(xdgData, "other-vault"))
+
+		fault := installSnapshots(store, &faultySnapshots{})
+		window := openExplicitOutsideWindow(t, store, ctx, root, target)
+		testutil.FailErr(t, "mkdir target", os.MkdirAll(target, 0o700))
+		secretPayload := "MID-COMMAND-ABSENT-ROOT-SECRET-7722\n"
+		testutil.FailErr(t, "write secret", os.WriteFile(filepath.Join(target, "secret.txt"), []byte(secretPayload), 0o600))
+		setupOverlay(t, overlayDir, target)
+		closeAndSettle(t, ctx, window)
+
+		if fault.captures() != 0 {
+			t.Fatalf("mid-command protected absent root triggered %d snapshots, want 0", fault.captures())
+		}
+		if effs := walkAllEffects(sessionWalk(t, store, ctx)); len(effs) != 0 {
+			t.Fatalf("mid-command protected absent root recorded events: %+v", effs)
+		}
+		coverage := storedCoverage(t, store, ctx, window.ID)
+		if got := coverage[outsideKey(outside, outsideRel(t, target))]; got.State != api.SourceWindowCoverageNotObserved {
+			t.Fatalf("coverage = %+v, want not_observed", coverage)
+		}
+		assertBlobAbsent(t, store, ctx, secretPayload)
+	})
+
+	t.Run("descendant_protected_mid_command_omitted_before_snapshot", func(t *testing.T) {
+		store, ctx, root := openLedgerOnDisk(t)
+		insertChat(t, store, ctx, "s1", "")
+		home := fspath.CanonicalPath(t.TempDir())
+		t.Setenv("HOME", home)
+		xdgData := filepath.Join(home, "xdg-data")
+		t.Setenv("XDG_DATA_HOME", xdgData)
+		overlayDir := t.TempDir()
+		prev := confine.SetProtectedObservationPathsSource(nil)
+		t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+
+		target := filepath.Join(xdgData, "my-project")
+		vault := filepath.Join(target, "vault")
+		testutil.FailErr(t, "mkdir vault", os.MkdirAll(vault, 0o700))
+		setupOverlay(t, overlayDir, filepath.Join(xdgData, "other-vault"))
+
+		window := openExplicitOutsideWindow(t, store, ctx, root, target)
+		secretPayload := "MID-COMMAND-DESCENDANT-SECRET-5533\n"
+		okFile := filepath.Join(target, "ok.txt")
+		secretFile := filepath.Join(vault, "secret.txt")
+		testutil.FailErr(t, "write ok", os.WriteFile(okFile, []byte("ok\n"), 0o600))
+		testutil.FailErr(t, "write secret", os.WriteFile(secretFile, []byte(secretPayload), 0o600))
+		setupOverlay(t, overlayDir, vault)
+		closeAndSettle(t, ctx, window)
+
+		got := walkEffectCounts(sessionWalk(t, store, ctx))
+		if got[outsideRel(t, okFile)] != 1 {
+			t.Fatalf("expected ok.txt recorded once, got %v", got)
+		}
+		if got[outsideRel(t, secretFile)] != 0 {
+			t.Fatalf("mid-command protected descendant recorded: %v", got)
+		}
+		assertBlobAbsent(t, store, ctx, secretPayload)
+	})
+}
+
+func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
+	store, ctx, root := openLedgerOnDisk(t)
+	insertChat(t, store, ctx, "root-chat", "")
+	insertChat(t, store, ctx, "worker-chat", "root-chat")
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+
+	targetDir := filepath.Join(home, ".local", "share", "worker-proj")
+	testutil.FailErr(t, "mkdir targetDir", os.MkdirAll(targetDir, 0o700))
+	exactDir := outsideDir(t)
+	exactFile := filepath.Join(exactDir, "exact.txt")
+	absentDir := filepath.Join(home, ".local", "share", "worker-created")
+
+	// Strict validation: general windows still require roots; outside-only requires no roots and non-empty outside.
+	if _, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", ToolName: "command", Outside: []OutsideRootSpec{{Path: targetDir, Explicit: true}},
+	}); err == nil {
+		t.Fatal("general command window with empty roots must fail")
+	}
+	if _, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", Roots: onDiskRoots(root), OutsideOnly: true, ToolName: "command",
+		Outside: []OutsideRootSpec{{Path: targetDir, Explicit: true}},
+	}); err == nil {
+		t.Fatal("outside-only command window with attached roots must fail")
+	}
+	if _, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", OutsideOnly: true, ToolName: "command",
+	}); err == nil {
+		t.Fatal("outside-only command window without outside specs must fail")
+	}
+
+	workerWin, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", OutsideOnly: true,
+		Outside: []OutsideRootSpec{
+			{Path: targetDir, Explicit: true},
+			{Path: exactFile, ExactFile: true, Explicit: true},
+			{Path: absentDir, Explicit: true},
+		},
+		SessionID: "worker-chat", JobID: "job-worker-1", Turn: 2,
+		ToolCallID: "call-worker", ToolName: "command", CommandLine: "worker run",
+	})
+	testutil.FailErr(t, "open outside-only worker window", err)
+
+	// While worker outside-only window is open, it must neither claim nor suppress project attribution.
+	if attr := store.Commands.attributionWindow("p1", onDiskRoots(root)); attr != nil {
+		t.Fatalf("outside-only worker window claimed project attribution: %+v", attr)
+	}
+	if unclaimed := store.Commands.unclaimedWindows("p1", onDiskRoots(root)); len(unclaimed) != 0 {
+		t.Fatalf("outside-only worker window entered unclaimedWindows: %+v", unclaimed)
+	}
+	projWin, err := store.Commands.OpenCommandWindow(ctx, CommandWindowInput{
+		ProjectID: "p1", Roots: onDiskRoots(root), SessionID: "root-chat", Turn: 1,
+		ToolCallID: "call-proj", ToolName: "command", CommandLine: "proj run",
+	})
+	testutil.FailErr(t, "open project window", err)
+	if attr := store.Commands.attributionWindow("p1", onDiskRoots(root)); attr == nil || attr.id != projWin.ID {
+		t.Fatalf("simultaneous outside-only worker window interfered with project attribution: got %+v, want %s", attr, projWin.ID)
+	}
+
+	dirFile := filepath.Join(targetDir, "dir.txt")
+	absentFile := filepath.Join(absentDir, "created.txt")
+	testutil.FailErr(t, "write dirFile", os.WriteFile(dirFile, []byte("from-worker-dir\n"), 0o600))
+	testutil.FailErr(t, "write exactFile", os.WriteFile(exactFile, []byte("from-worker-exact\n"), 0o600))
+	testutil.FailErr(t, "mkdir absentDir", os.MkdirAll(absentDir, 0o700))
+	testutil.FailErr(t, "write absentFile", os.WriteFile(absentFile, []byte("from-worker-absent\n"), 0o600))
+	closeAndSettle(t, ctx, workerWin)
+	closeAndSettle(t, ctx, projWin)
+
+	// Verify child session, job ID, file ID, and parent root chat location across all 3 paths.
+	rows, err := store.sqlDB.QueryContext(ctx,
+		`SELECT o.session_id, o.job_id, e.file_id, f.path
+		 FROM source_effects e
+		 JOIN source_operations o ON o.id = e.operation_id
+		 JOIN source_files f ON f.id = e.file_id
+		 WHERE o.command_window_id = ?`, workerWin.ID)
+	testutil.FailErr(t, "query worker window effects", err)
+	defer func() { _ = rows.Close() }()
+	seen := map[string]string{}
+	for rows.Next() {
+		var sessID, jobID, fileID, rel string
+		testutil.FailErr(t, "scan worker effect", rows.Scan(&sessID, &jobID, &fileID, &rel))
+		if sessID != "worker-chat" || jobID != "job-worker-1" || fileID == "" {
+			t.Fatalf("worker effect (%s): session=%q job=%q file_id=%q, want worker-chat/job-worker-1/non-empty", rel, sessID, jobID, fileID)
+		}
+		seen[rel] = fileID
+	}
+	testutil.FailErr(t, "iterate worker effects", rows.Err())
+	for _, wantPath := range []string{dirFile, exactFile, absentFile} {
+		rel := outsideRel(t, wantPath)
+		if seen[rel] == "" {
+			t.Fatalf("worker outside-only window missing effect for %s (seen=%v)", rel, seen)
+		}
+	}
+
+	rootRefs, err := store.queries.ListSourceChatFiles(ctx, "root-chat")
+	testutil.FailErr(t, "list root chat files", err)
+	if len(rootRefs) != 3 {
+		t.Fatalf("root-chat references = %+v, want 3 worker outside files", rootRefs)
+	}
+	workerRefs, err := store.queries.ListSourceChatFiles(ctx, "worker-chat")
+	testutil.FailErr(t, "list worker chat files", err)
+	if len(workerRefs) != 0 {
+		t.Fatalf("worker-chat must not hold direct chat_files rows: %+v", workerRefs)
 	}
 }

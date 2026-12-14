@@ -1030,3 +1030,71 @@ func TestProgramExplicitDataSubfolderConfinedEndToEnd(t *testing.T) {
 		t.Fatalf("failed command partial write %q not recorded in history (got %v)", partialRel, walkRecordedPaths(walk3))
 	}
 }
+
+func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	f := newWindowFixture(t, sourceledger.Timing{})
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+
+	workerSess := "worker-sess-1"
+	testdbseed.InsertChildSession(t, f.Database, workerSess, f.Session)
+	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
+	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
+
+	configure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		configure(tc)
+		tc.Identity.SessionID = workerSess
+		tc.Identity.ParentSessionID = f.Session
+		tc.Identity.RootSessionID = f.Session
+		tc.Identity.WorkerJobID = "job-worker-explicit"
+		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
+		tc.Source.WorkerBranchRoot = f.Dir
+		tc.Source.BranchWorkspace = validBranchWorkspace{}
+		tc.Files.ExplicitWriteTargets = append(tc.Files.ExplicitWriteTargets, target)
+	}
+
+	outFile := filepath.Join(target, "worker-out.txt")
+	overlayFile := filepath.Join(f.Dir, "overlay-only.txt")
+	script := fmt.Sprintf(`external -- /bin/sh -c 'echo from-worker > %q; echo overlay > %q'`, outFile, overlayFile)
+	outcome := f.run(t, script)
+	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" {
+		t.Fatalf("worker outside-only outcome = %+v, want status 0 and settled window", outcome)
+	}
+	assertDiskFileContains(t, outFile, "from-worker")
+	assertDiskFileContains(t, overlayFile, "overlay")
+
+	// Coverage must only name the outside target, not the worker's attached overlay root.
+	for _, cov := range outcome.SourceWindow.Coverage {
+		if cov.Folder == f.Dir {
+			t.Fatalf("worker outside-only window unexpectedly covered overlay root %q: %+v", f.Dir, outcome.SourceWindow.Coverage)
+		}
+	}
+	var jobID, recordedPath string
+	testutil.FailErr(t, "query worker window effect", f.Database.QueryRowContext(t.Context(),
+		`SELECT o.job_id, f.path
+		 FROM source_effects e
+		 JOIN source_operations o ON o.id = e.operation_id
+		 JOIN source_files f ON f.id = e.file_id
+		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&jobID, &recordedPath))
+	wantRel, _ := projectroot.OutsideRel(outFile)
+	if jobID != "job-worker-explicit" || recordedPath != wantRel {
+		t.Fatalf("worker effect = (job=%q, path=%q), want (job-worker-explicit, %q)", jobID, recordedPath, wantRel)
+	}
+	var overlayCount int
+	testutil.FailErr(t, "count overlay effects", f.Database.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM source_effects e
+		 JOIN source_operations o ON o.id = e.operation_id
+		 JOIN source_files f ON f.id = e.file_id
+		 WHERE o.command_window_id = ? AND f.path = 'overlay-only.txt'`, outcome.SourceWindow.ID).Scan(&overlayCount))
+	if overlayCount != 0 {
+		t.Fatalf("worker outside-only window recorded %d overlay effects, want 0", overlayCount)
+	}
+}

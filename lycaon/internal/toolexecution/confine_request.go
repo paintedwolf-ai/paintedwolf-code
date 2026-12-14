@@ -133,7 +133,7 @@ func (e *Boundary) standingWriteRoots(ctx context.Context, tctx tools.ToolContex
 		roots = append(roots, e.sessionOverlay(ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID)...)
 	}
 	for _, grant := range tctx.Files.PathGrants {
-		if grant.Folder && grant.Access.Permits(pathgrant.AccessWrite) && strings.TrimSpace(grant.Path) != "" {
+		if grant.Access.Permits(pathgrant.AccessWrite) && strings.TrimSpace(grant.Path) != "" {
 			roots = append(roots, grant.Path)
 		}
 	}
