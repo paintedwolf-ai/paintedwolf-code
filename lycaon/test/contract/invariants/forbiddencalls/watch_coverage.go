@@ -324,47 +324,31 @@ func collectRepochangeEpochVars(info *types.Info, body *ast.BlockStmt, repochang
 }
 
 // isRepochangeEpochExpr reports whether expr evaluates to repochange.Epoch (or
-// a pointer to it), accesses a field of repochange.Epoch (such as .Value),
-// selects an epoch field on repochange.Event (WorktreeEpoch, FirstWorktreeEpoch,
-// OpenedEpoch), or references a local variable derived from one. Non-repochange
-// counters (such as CRDT int64 epochs or uint64 background activity counters)
-// return false.
+// a pointer to it), accesses repochange.Epoch.Value, selects an epoch field on
+// repochange.Event (WorktreeEpoch, FirstWorktreeEpoch, OpenedEpoch), or
+// references a local variable derived from one. Non-repochange counters (such
+// as CRDT int64 epochs or uint64 background activity counters) and struct
+// literals containing a map of epochs return false.
 func isRepochangeEpochExpr(info *types.Info, expr ast.Expr, repochangePkg string, epochVars map[types.Object]bool) bool {
 	expr = ast.Unparen(expr)
 	if isRepochangeType(info.TypeOf(expr), repochangePkg, "Epoch") {
 		return true
 	}
-	if id, ok := expr.(*ast.Ident); ok {
-		if obj := info.Uses[id]; obj != nil && epochVars[obj] {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		if obj := info.Uses[node]; obj != nil && epochVars[obj] {
+			return true
+		}
+	case *ast.SelectorExpr:
+		if isRepochangeType(info.TypeOf(node.X), repochangePkg, "Epoch") && node.Sel.Name == "Value" {
+			return true
+		}
+		if isRepochangeType(info.TypeOf(node.X), repochangePkg, "Event") &&
+			strings.Contains(strings.ToLower(node.Sel.Name), "epoch") {
 			return true
 		}
 	}
-	found := false
-	ast.Inspect(expr, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		switch node := n.(type) {
-		case *ast.Ident:
-			if obj := info.Uses[node]; obj != nil && epochVars[obj] {
-				found = true
-				return false
-			}
-		case *ast.SelectorExpr:
-			if isRepochangeType(info.TypeOf(node), repochangePkg, "Epoch") ||
-				isRepochangeType(info.TypeOf(node.X), repochangePkg, "Epoch") {
-				found = true
-				return false
-			}
-			if isRepochangeType(info.TypeOf(node.X), repochangePkg, "Event") &&
-				strings.Contains(strings.ToLower(node.Sel.Name), "epoch") {
-				found = true
-				return false
-			}
-		}
-		return true
-	})
-	return found
+	return false
 }
 
 func isRepochangeType(t types.Type, repochangePkg, name string) bool {
@@ -394,5 +378,4 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
 	{Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
 	{Key: "internal/sourcecatalog/store_core.go:settleEpoch", Reason: "records the epoch a completed pass observed and queues known concurrent changes; openStore owns reuse and consults coverage with a bounded validation age"},
-	{Key: "internal/sourceledger/inventory.go:InventoryState", Reason: "reports whether the completed inventory matches the requested one; the decision to refresh belongs to EnsureInventory, which consults coverage"},
 }
