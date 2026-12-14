@@ -443,9 +443,9 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 			return false, fmt.Errorf("control_plane grant must be a valid once grant")
 		}
 	}
-	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && spec.InternalOnly && spec.WireCategory == "" &&
-		grant.Scope != hitl.ApprovalGrantScopeOnce && grant.Scope != hitl.ApprovalGrantScopeChat {
-		return false, fmt.Errorf("internal-only approval category %q cannot acquire durable %s authority", grant.Predicate.Category, grant.Scope)
+	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && !spec.Reusable &&
+		grant.Scope != hitl.ApprovalGrantScopeOnce {
+		return false, fmt.Errorf("non-reusable approval category %q cannot acquire %s authority", grant.Predicate.Category, grant.Scope)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryHost && grant.Predicate.Host == nil && strings.TrimSpace(grant.Predicate.Pattern) != "" {
 		hostSubj := hitl.HostSubjectFromPattern(grant.Predicate.Pattern)

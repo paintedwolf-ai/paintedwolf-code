@@ -83,70 +83,71 @@ const (
 	UnobservedSockets         UnobservedChannelKind = "socket"
 )
 
-// UnobservedChannelSpec declares the host properties for one unobserved-channel kind.
+// UnobservedChannelSpec declares the policy properties for one unobserved-channel kind.
+// Display copy is owned by presentation layers (internal/hitl), not gate policy.
 type UnobservedChannelSpec struct {
 	Kind             UnobservedChannelKind
 	ExactActionQuiet bool
 	ElevatedEffect   api.ElevatedAccessEffect
-	QuietLabel       string
 }
 
-var unobservedChannelSpecs = map[UnobservedChannelKind]UnobservedChannelSpec{
-	UnobservedHostExecution: {
+// unobservedChannelRegistry is the single ordered source of truth for unobserved-channel kinds.
+var unobservedChannelRegistry = []UnobservedChannelSpec{
+	{
 		Kind:             UnobservedHostExecution,
 		ExactActionQuiet: true,
 		ElevatedEffect:   api.ElevatedAccessEffectHostExecution,
-		QuietLabel:       "this exact command outside the sandbox",
 	},
-	UnobservedProcessControl: {
+	{
 		Kind:             UnobservedProcessControl,
 		ExactActionQuiet: true,
 		ElevatedEffect:   api.ElevatedAccessEffectProcessControl,
-		QuietLabel:       "this exact command with process control",
 	},
-	UnobservedCredentialStore: {
+	{
 		Kind:             UnobservedCredentialStore,
 		ExactActionQuiet: true,
 		ElevatedEffect:   api.ElevatedAccessEffectCredentialStore,
-		QuietLabel:       "this exact command reading the OS credential store",
 	},
-	UnobservedNativeProcess: {
+	{
 		Kind:             UnobservedNativeProcess,
 		ExactActionQuiet: true,
 	},
-	UnobservedDirectIP: {
+	{
 		Kind:           UnobservedDirectIP,
 		ElevatedEffect: api.ElevatedAccessEffectDirectNetwork,
-		QuietLabel:     "direct network access",
 	},
-	UnobservedUnconfined: {
+	{
 		Kind:           UnobservedUnconfined,
 		ElevatedEffect: api.ElevatedAccessEffectHostExecution,
-		QuietLabel:     "commands that run unconfined",
 	},
-	UnobservedSockets: {
+	{
 		Kind:           UnobservedSockets,
 		ElevatedEffect: api.ElevatedAccessEffectLocalService,
-		QuietLabel:     "this local service",
 	},
 }
 
-// AllUnobservedChannelKinds returns every declared unobserved-channel kind.
-func AllUnobservedChannelKinds() []UnobservedChannelKind {
-	return []UnobservedChannelKind{
-		UnobservedHostExecution,
-		UnobservedProcessControl,
-		UnobservedCredentialStore,
-		UnobservedNativeProcess,
-		UnobservedDirectIP,
-		UnobservedUnconfined,
-		UnobservedSockets,
+var unobservedChannelIndex = buildUnobservedChannelIndex()
+
+func buildUnobservedChannelIndex() map[UnobservedChannelKind]UnobservedChannelSpec {
+	idx := make(map[UnobservedChannelKind]UnobservedChannelSpec, len(unobservedChannelRegistry))
+	for _, spec := range unobservedChannelRegistry {
+		idx[spec.Kind] = spec
 	}
+	return idx
+}
+
+// AllUnobservedChannelKinds returns every declared unobserved-channel kind in registry order.
+func AllUnobservedChannelKinds() []UnobservedChannelKind {
+	out := make([]UnobservedChannelKind, len(unobservedChannelRegistry))
+	for i, spec := range unobservedChannelRegistry {
+		out[i] = spec.Kind
+	}
+	return out
 }
 
 // UnobservedChannelSpecFor looks up the declared properties of kind.
 func UnobservedChannelSpecFor(kind UnobservedChannelKind) (UnobservedChannelSpec, bool) {
-	spec, ok := unobservedChannelSpecs[kind]
+	spec, ok := unobservedChannelIndex[kind]
 	return spec, ok
 }
 

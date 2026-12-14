@@ -404,7 +404,11 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 		}) {
 			return nil
 		}
-		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(ApprovalTargetKindControlPlane(pred.ControlPlane.Binding.Access)) {
+		kind, ok := ApprovalTargetKindControlPlane(pred.ControlPlane.Binding.Access)
+		if !ok {
+			return fmt.Errorf("control_plane grant has unsupported access %q", pred.ControlPlane.Binding.Access)
+		}
+		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(kind) {
 			return nil
 		}
 		return fmt.Errorf("control_plane grant does not match %s subject", p.Subject.Kind)

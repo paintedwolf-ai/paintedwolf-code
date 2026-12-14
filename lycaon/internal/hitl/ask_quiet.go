@@ -116,8 +116,8 @@ func quietLabel(reason gate.Reason, secret *SecretScreen) string {
 	case api.GateSensitiveLocation:
 		return strings.ReplaceAll(reason.Subject, "-", " ")
 	case api.GateUnobservedChannel:
-		if spec, ok := gate.UnobservedChannelSpecFor(reason.UnobservedKind); ok && spec.QuietLabel != "" {
-			return spec.QuietLabel
+		if label := unobservedChannelQuietLabel(reason.UnobservedKind); label != "" {
+			return label
 		}
 		return reason.Subject
 	case api.GateUserRule:
@@ -145,6 +145,27 @@ func quietLabel(reason gate.Reason, secret *SecretScreen) string {
 			return secretQuietLabel(secret)
 		}
 		return reason.Subject
+	}
+}
+
+func unobservedChannelQuietLabel(kind gate.UnobservedChannelKind) string {
+	switch kind {
+	case gate.UnobservedHostExecution:
+		return "this exact command outside the sandbox"
+	case gate.UnobservedProcessControl:
+		return "this exact command with process control"
+	case gate.UnobservedCredentialStore:
+		return "this exact command reading the OS credential store"
+	case gate.UnobservedDirectIP:
+		return "direct network access"
+	case gate.UnobservedUnconfined:
+		return "commands that run unconfined"
+	case gate.UnobservedSockets:
+		return "this local service"
+	case gate.UnobservedNativeProcess:
+		return ""
+	default:
+		return ""
 	}
 }
 

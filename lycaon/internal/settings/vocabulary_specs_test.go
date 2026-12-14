@@ -211,19 +211,24 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 		t.Fatalf("FindGrantByID(host device) = (%+v, %v), want device grant", found, ok)
 	}
 
-	// 3. Internal-only categories without a wire enum cannot acquire durable project or device authority.
+	// 3. Non-reusable internal categories cannot acquire chat, project, or device authority.
 	for _, cat := range []string{
 		hitl.ApprovalGrantCategoryCommand,
 		hitl.ApprovalGrantCategoryControlPlane,
 		hitl.ApprovalGrantCategoryTrustDestination,
 	} {
-		for _, scope := range []hitl.ApprovalGrantScope{hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantScopeDevice} {
+		for _, scope := range []hitl.ApprovalGrantScope{
+			hitl.ApprovalGrantScopeChat,
+			hitl.ApprovalGrantScopeProject,
+			hitl.ApprovalGrantScopeDevice,
+		} {
 			applied, err := gateImpl.ApplyGrant(hitl.ApprovalGrant{
-				ID:        "grant-internal-" + cat + "-" + string(scope),
-				Scope:     scope,
-				ProjectID: "proj-1",
-				Predicate: hitl.ApprovalGrantPredicate{Category: cat, Pattern: "sample"},
-				GrantedAt: now,
+				ID:            "grant-internal-" + cat + "-" + string(scope),
+				Scope:         scope,
+				ChatSessionID: "chat-1",
+				ProjectID:     "proj-1",
+				Predicate:     hitl.ApprovalGrantPredicate{Category: cat, Pattern: "sample"},
+				GrantedAt:     now,
 			})
 			if applied || err == nil {
 				t.Errorf("ApplyGrant(%q, %q) = (%v, %v), want (false, non-nil error)", cat, scope, applied, err)

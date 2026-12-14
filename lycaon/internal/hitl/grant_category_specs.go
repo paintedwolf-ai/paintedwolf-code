@@ -20,6 +20,10 @@ type ApprovalGrantCategorySpec struct {
 	WireCategory api.ApprovalGrantCategory
 	// InternalOnly marks categories outside the public api.ApprovalGrantCategory enum.
 	InternalOnly bool
+	// Reusable marks categories that may carry multi-call lease authority (chat,
+	// project, or device). Non-reusable categories are limited to single-use permits
+	// or external provider-trust deltas and never persist as reusable grants.
+	Reusable bool
 	// TypedOverlayMatcher is true when grant matching is handled by a dedicated
 	// typed cover function instead of generic rule/predicate matching.
 	TypedOverlayMatcher bool
@@ -41,6 +45,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 	{
 		Category:     ApprovalGrantCategoryTool,
 		WireCategory: api.ApprovalGrantCategoryTool,
+		Reusable:     true,
 	},
 	{
 		Category:     ApprovalGrantCategoryCommand,
@@ -49,37 +54,44 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 	{
 		Category:          ApprovalGrantCategoryMCP,
 		WireCategory:      api.ApprovalGrantCategoryMCP,
+		Reusable:          true,
 		DeviceRungAllowed: true,
 	},
 	{
 		Category:          ApprovalGrantCategoryPath,
 		WireCategory:      api.ApprovalGrantCategoryPath,
+		Reusable:          true,
 		DeviceRungAllowed: true,
 	},
 	{
 		Category:            ApprovalGrantCategoryHostResource,
 		WireCategory:        api.ApprovalGrantCategoryHostResource,
+		Reusable:            true,
 		TypedOverlayMatcher: true,
 		DeviceRungAllowed:   true,
 	},
 	{
 		Category:          ApprovalGrantCategoryHost,
 		WireCategory:      api.ApprovalGrantCategoryHost,
+		Reusable:          true,
 		DeviceRungAllowed: true,
 	},
 	{
 		Category:            ApprovalGrantCategoryAgentPolicy,
 		WireCategory:        api.ApprovalGrantCategoryAgentPolicy,
+		Reusable:            true,
 		TypedOverlayMatcher: true,
 	},
 	{
 		Category:            ApprovalGrantCategoryExecutionCapability,
 		WireCategory:        api.ApprovalGrantCategoryExecutionCapability,
+		Reusable:            true,
 		TypedOverlayMatcher: true,
 	},
 	{
 		Category:            ApprovalGrantCategorySocketPath,
 		WireCategory:        api.ApprovalGrantCategorySocketPath,
+		Reusable:            true,
 		TypedOverlayMatcher: true,
 		RuntimeChatBound:    true,
 		ElevatedEffect:      api.ElevatedAccessEffectLocalService,
@@ -88,6 +100,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 		Category:                ApprovalGrantCategorySocketCapability,
 		WireCategory:            api.ApprovalGrantCategorySocketPath,
 		InternalOnly:            true,
+		Reusable:                true,
 		TypedOverlayMatcher:     true,
 		RuntimeChatBound:        true,
 		StoredInExternalRuntime: true,
@@ -96,6 +109,7 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 	{
 		Category:                ApprovalGrantCategoryDirectIP,
 		WireCategory:            api.ApprovalGrantCategoryDirectIP,
+		Reusable:                true,
 		TypedOverlayMatcher:     true,
 		RuntimeChatBound:        true,
 		StoredInExternalRuntime: true,
@@ -104,27 +118,33 @@ var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
 	{
 		Category:            ApprovalGrantCategoryLocalPort,
 		WireCategory:        api.ApprovalGrantCategoryLocalPort,
+		Reusable:            true,
 		TypedOverlayMatcher: true,
 	},
 	{
 		Category:     ApprovalGrantCategorySecret,
 		WireCategory: api.ApprovalGrantCategorySecret,
+		Reusable:     true,
 	},
 	{
 		Category:     ApprovalGrantCategorySecretRedact,
 		WireCategory: api.ApprovalGrantCategorySecretRedact,
+		Reusable:     true,
 	},
 	{
 		Category:     ApprovalGrantCategoryActionSet,
 		WireCategory: api.ApprovalGrantCategoryActionSet,
+		Reusable:     true,
 	},
 	{
 		Category:     ApprovalGrantCategoryPackageCoordinate,
 		WireCategory: api.ApprovalGrantCategoryPackageCoordinate,
+		Reusable:     true,
 	},
 	{
 		Category:     ApprovalGrantCategoryEgressCommand,
 		WireCategory: api.ApprovalGrantCategoryEgressCommand,
+		Reusable:     true,
 	},
 	{
 		Category:     ApprovalGrantCategoryControlPlane,

@@ -287,7 +287,11 @@ func pathAccessOptionContinues(subjects []ApprovalPathSubject, authority []Appro
 func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuthorityDelta) bool {
 	required := map[coverageAxis]bool{}
 	for _, target := range targets {
-		required[requiredCoverageAxis(target)] = true
+		axis, ok := requiredCoverageAxis(target)
+		if !ok {
+			return false
+		}
+		required[axis] = true
 	}
 	covered := map[coverageAxis]bool{}
 	for _, delta := range authority {
@@ -321,7 +325,9 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 				covered[axisDirectIP] = true
 			}
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Valid() {
-				covered[controlPlaneCoverageAxis(delta.Grant.Predicate.ControlPlane.Binding.Access)] = true
+				if axis, ok := controlPlaneCoverageAxis(delta.Grant.Predicate.ControlPlane.Binding.Access); ok {
+					covered[axis] = true
+				}
 			}
 			if delta.Kind == AuthorityCurrentAction {
 				covered[axisSecret] = true

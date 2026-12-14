@@ -33,14 +33,15 @@ const (
 )
 
 // ApprovalTargetKindControlPlane returns the typed target kind for a control-plane access mode.
-func ApprovalTargetKindControlPlane(access confine.FilesystemAccess) ApprovalTargetKind {
+// Unknown access modes are rejected rather than synthesized.
+func ApprovalTargetKindControlPlane(access confine.FilesystemAccess) (ApprovalTargetKind, bool) {
 	switch access {
 	case confine.AccessRead:
-		return ApprovalTargetControlPlaneRead
+		return ApprovalTargetControlPlaneRead, true
 	case confine.AccessWrite:
-		return ApprovalTargetControlPlaneWrite
+		return ApprovalTargetControlPlaneWrite, true
 	default:
-		return ApprovalTargetKind("control_plane_" + string(access))
+		return "", false
 	}
 }
 
@@ -110,26 +111,24 @@ func AllApprovalTargetKinds() []ApprovalTargetKind {
 	return out
 }
 
-func requiredCoverageAxis(target ApprovalTarget) coverageAxis {
+func requiredCoverageAxis(target ApprovalTarget) (coverageAxis, bool) {
 	if target.Kind == ApprovalTargetPath {
 		if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
-			return axisReadPath
+			return axisReadPath, true
 		}
-		return axisWritePath
+		return axisWritePath, true
 	}
-	if axis, ok := approvalTargetIndex[target.Kind]; ok {
-		return axis
-	}
-	return axisAction
+	axis, ok := approvalTargetIndex[target.Kind]
+	return axis, ok
 }
 
-func controlPlaneCoverageAxis(access confine.FilesystemAccess) coverageAxis {
+func controlPlaneCoverageAxis(access confine.FilesystemAccess) (coverageAxis, bool) {
 	switch access {
 	case confine.AccessRead:
-		return axisControlPlaneRead
+		return axisControlPlaneRead, true
 	case confine.AccessWrite:
-		return axisControlPlaneWrite
+		return axisControlPlaneWrite, true
 	default:
-		return coverageAxis("control_plane_" + string(access))
+		return "", false
 	}
 }

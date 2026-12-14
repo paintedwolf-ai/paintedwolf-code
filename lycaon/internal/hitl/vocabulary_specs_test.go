@@ -86,41 +86,47 @@ func TestApprovalTargetKindsCoverageAxes(t *testing.T) {
 	}
 	for _, kind := range kinds {
 		target := ApprovalTarget{Kind: kind, Label: "subject"}
-		axis := requiredCoverageAxis(target)
-		if axis == "" {
-			t.Errorf("target kind %q produced empty coverage axis", kind)
+		axis, ok := requiredCoverageAxis(target)
+		if !ok || axis == "" {
+			t.Errorf("target kind %q produced (%q, %v), want registered axis", kind, axis, ok)
 		}
 		if kind == ApprovalTargetPath {
 			readTarget := ApprovalTarget{Kind: kind, Label: "subject", Details: map[string]any{"access": string(pathgrant.AccessRead)}}
-			if got := requiredCoverageAxis(readTarget); got != axisReadPath {
-				t.Errorf("path(read) axis = %q, want %q", got, axisReadPath)
+			if got, ok := requiredCoverageAxis(readTarget); !ok || got != axisReadPath {
+				t.Errorf("path(read) axis = (%q, %v), want (%q, true)", got, ok, axisReadPath)
 			}
 			writeTarget := ApprovalTarget{Kind: kind, Label: "subject", Details: map[string]any{"access": string(pathgrant.AccessWrite)}}
-			if got := requiredCoverageAxis(writeTarget); got != axisWritePath {
-				t.Errorf("path(write) axis = %q, want %q", got, axisWritePath)
+			if got, ok := requiredCoverageAxis(writeTarget); !ok || got != axisWritePath {
+				t.Errorf("path(write) axis = (%q, %v), want (%q, true)", got, ok, axisWritePath)
 			}
 		}
 	}
-	if got := requiredCoverageAxis(ApprovalTarget{Kind: ApprovalTargetKind("unlisted")}); got != axisAction {
-		t.Errorf("unlisted target kind axis = %q, want %q", got, axisAction)
+	if got, ok := requiredCoverageAxis(ApprovalTarget{Kind: ApprovalTargetKind("unlisted")}); ok || got != "" {
+		t.Errorf("unlisted target kind axis = (%q, %v), want (\"\", false)", got, ok)
 	}
-	if got := ApprovalTargetKindControlPlane(confine.AccessRead); got != ApprovalTargetControlPlaneRead {
-		t.Errorf("control plane read kind = %q", got)
+	if actionSetOptionContinues(
+		[]ApprovalTarget{{Kind: ApprovalTargetKind("unlisted"), Label: "unknown"}},
+		[]ApprovalAuthorityDelta{{Kind: AuthorityCurrentAction}},
+	) {
+		t.Error("actionSetOptionContinues accepted unlisted target kind; must refuse before any grant")
 	}
-	if got := ApprovalTargetKindControlPlane(confine.AccessWrite); got != ApprovalTargetControlPlaneWrite {
-		t.Errorf("control plane write kind = %q", got)
+	if got, ok := ApprovalTargetKindControlPlane(confine.AccessRead); !ok || got != ApprovalTargetControlPlaneRead {
+		t.Errorf("control plane read kind = (%q, %v)", got, ok)
 	}
-	if got := ApprovalTargetKindControlPlane(confine.FilesystemAccess("other")); got != ApprovalTargetKind("control_plane_other") {
-		t.Errorf("control plane other kind = %q", got)
+	if got, ok := ApprovalTargetKindControlPlane(confine.AccessWrite); !ok || got != ApprovalTargetControlPlaneWrite {
+		t.Errorf("control plane write kind = (%q, %v)", got, ok)
 	}
-	if got := controlPlaneCoverageAxis(confine.AccessRead); got != axisControlPlaneRead {
-		t.Errorf("control plane read axis = %q", got)
+	if got, ok := ApprovalTargetKindControlPlane(confine.FilesystemAccess("other")); ok || got != "" {
+		t.Errorf("control plane other kind = (%q, %v), want (\"\", false)", got, ok)
 	}
-	if got := controlPlaneCoverageAxis(confine.AccessWrite); got != axisControlPlaneWrite {
-		t.Errorf("control plane write axis = %q", got)
+	if got, ok := controlPlaneCoverageAxis(confine.AccessRead); !ok || got != axisControlPlaneRead {
+		t.Errorf("control plane read axis = (%q, %v)", got, ok)
 	}
-	if got := controlPlaneCoverageAxis(confine.FilesystemAccess("other")); got != coverageAxis("control_plane_other") {
-		t.Errorf("control plane other axis = %q", got)
+	if got, ok := controlPlaneCoverageAxis(confine.AccessWrite); !ok || got != axisControlPlaneWrite {
+		t.Errorf("control plane write axis = (%q, %v)", got, ok)
+	}
+	if got, ok := controlPlaneCoverageAxis(confine.FilesystemAccess("other")); ok || got != "" {
+		t.Errorf("control plane other axis = (%q, %v), want (\"\", false)", got, ok)
 	}
 }
 
