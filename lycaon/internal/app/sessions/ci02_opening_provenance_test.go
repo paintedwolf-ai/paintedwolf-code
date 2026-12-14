@@ -17,23 +17,39 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func rootPasses(files *credentialFiles, projectID, rootID string) int {
+func rootPasses(t *testing.T, files *credentialFiles, projectID, rootID string) int {
+	t.Helper()
 	files.index.mu.Lock()
 	defer files.index.mu.Unlock()
-	if root := files.index.roots[credentialRootKey(projectID, rootID)]; root != nil {
-		return root.passes
+	root := files.index.roots[credentialRootKey(projectID, rootID)]
+	if root == nil {
+		t.Fatalf("credential root (%q, %q) unexpectedly absent", projectID, rootID)
 	}
-	return 0
+	return root.passes
+}
+
+func startCI02Fixture(t *testing.T) (*credentialFiles, string, func()) {
+	t.Helper()
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	files.startCredentialIndex()
+	var closeOnce sync.Once
+	closeIndex := func() {
+		closeOnce.Do(func() {
+			testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+		})
+	}
+	t.Cleanup(closeIndex)
+	t.Cleanup(func() { repochange.CloseRoot(root) })
+	return files, root, closeIndex
 }
 
 // A2: A proven pure opening resync on the same continuously covered watcher
 // incarnation advances the delivery epoch with zero enumerations, whereas a
 // bare numeric OpenedEpoch without typed OpeningProvenance reconciles.
 func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	t.Cleanup(func() { repochange.CloseRoot(root) })
+	files, root, _ := startCI02Fixture(t)
 
 	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-opening-init-1111\n"), 0o600))
 
@@ -47,7 +63,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 
 	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
 	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
-	if got := rootPasses(files, "p", "r"); got != 1 {
+	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
 		t.Fatalf("after cold await passes = %d, want 1", got)
 	}
 
@@ -57,7 +73,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	t.Cleanup(dupUnreg)
 	repochange.NotifyCoverageResync(t.Context(), root)
 	testutil.FailErr(t, "await after proven coverage resync", awaitCredentials(t.Context(), files))
-	if got := rootPasses(files, "p", "r"); got != 1 {
+	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
 		t.Fatalf("after proven pure opening resync passes = %d, want 1 (no extra full walk)", got)
 	}
 
@@ -89,7 +105,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		EpochBootID:        nextEp.BootID,
 	})
 	testutil.FailErr(t, "await after bare OpenedEpoch", awaitCredentials(t.Context(), files))
-	if got := rootPasses(files, "p", "r"); got < 2 {
+	if got := rootPasses(t, files, "proj-1", "r1"); got < 2 {
 		t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance was suppressed (passes=%d, want >=2)", got)
 	}
 }
@@ -99,47 +115,45 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 // force conservative reconciliation (or fail closed).
 func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(t *testing.T) {
 	t.Run("overflow alongside opening", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		files := credentialFilesFixture(t)
-		root := attachCredentialRoot(t, files)
-		t.Cleanup(func() { repochange.CloseRoot(root) })
+		files, root, _ := startCI02Fixture(t)
 
 		envPath := filepath.Join(root, ".env")
 		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-ovf-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
-		beforePasses := rootPasses(files, "p", "r")
+		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		// Rotate secret, then merge an opening bind with a watcher overflow in one burst.
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-ovf-rot-2222\n"), 0o600))
 		restore := repochange.UseDebounce(t.Context(), 10*time.Second)
+		var restoreOnce sync.Once
+		releaseDebounce := func() { restoreOnce.Do(restore) }
+		t.Cleanup(releaseDebounce)
+
 		repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root,
 			[]repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			repochange.SourceWatcher, repochange.CauseOpeningBind)
 		done := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root,
 			[]repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			repochange.SourceWatcher, repochange.CauseWatcherOverflow)
-		restore()
+		releaseDebounce()
 		testutil.AwaitClosed(t, "merged opening+overflow delivered", done)
 
 		testutil.FailErr(t, "await after overflow+opening", awaitCredentials(t.Context(), files))
-		if got := rootPasses(files, "p", "r"); got <= beforePasses {
+		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("passes = %d, want > %d after overflow alongside opening", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "p")["ci02-ovf-rot-2222"] {
-			t.Fatalf("rotated secret not observed after overflow+opening: %v", activeCredentialSecrets(files, "p"))
+		if !activeCredentialSecrets(files, "proj-1")["ci02-ovf-rot-2222"] {
+			t.Fatalf("rotated secret not observed after overflow+opening: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("watch replacement at same path", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		files := credentialFilesFixture(t)
-		root := attachCredentialRoot(t, files)
-		t.Cleanup(func() { repochange.CloseRoot(root) })
+		files, root, _ := startCI02Fixture(t)
 
 		envPath := filepath.Join(root, ".env")
 		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-rep-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
-		beforePasses := rootPasses(files, "p", "r")
+		beforePasses := rootPasses(t, files, "proj-1", "r1")
 		beforeInc := repochange.CredentialCoverage(root).Incarnation
 
 		// Close and rebind the watcher at the same path while rotating .env.
@@ -152,19 +166,16 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		})
 
 		testutil.FailErr(t, "await after watch replacement", awaitCredentials(t.Context(), files))
-		if got := rootPasses(files, "p", "r"); got <= beforePasses {
+		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("passes = %d, want > %d after watch replacement", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "p")["ci02-rep-rot-2222"] {
-			t.Fatalf("rotated secret not observed after watch replacement: %v", activeCredentialSecrets(files, "p"))
+		if !activeCredentialSecrets(files, "proj-1")["ci02-rep-rot-2222"] {
+			t.Fatalf("rotated secret not observed after watch replacement: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("symlink alias", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		files := credentialFilesFixture(t)
-		root := attachCredentialRoot(t, files)
-		t.Cleanup(func() { repochange.CloseRoot(root) })
+		files, root, _ := startCI02Fixture(t)
 
 		aliasParent := t.TempDir()
 		alias := filepath.Join(aliasParent, "root-alias")
@@ -173,7 +184,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		envPath := filepath.Join(root, ".env")
 		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-alias-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
-		beforePasses := rootPasses(files, "p", "r")
+		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		cov := repochange.CredentialCoverage(root)
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-alias-rot-2222\n"), 0o600))
@@ -192,24 +203,21 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		})
 
 		testutil.FailErr(t, "await after alias opening", awaitCredentials(t.Context(), files))
-		if got := rootPasses(files, "p", "r"); got <= beforePasses {
+		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("alias opening was suppressed (passes=%d, want > %d)", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "p")["ci02-alias-rot-2222"] {
-			t.Fatalf("rotated secret not observed after alias event: %v", activeCredentialSecrets(files, "p"))
+		if !activeCredentialSecrets(files, "proj-1")["ci02-alias-rot-2222"] {
+			t.Fatalf("rotated secret not observed after alias event: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("missing generation", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		files := credentialFilesFixture(t)
-		root := attachCredentialRoot(t, files)
-		t.Cleanup(func() { repochange.CloseRoot(root) })
+		files, root, _ := startCI02Fixture(t)
 
 		envPath := filepath.Join(root, ".env")
 		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=ci02-gap-init-1111\n"), 0o600))
 		testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
-		beforePasses := rootPasses(files, "p", "r")
+		beforePasses := rootPasses(t, files, "proj-1", "r1")
 
 		cov := repochange.CredentialCoverage(root)
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=ci02-gap-rot-2222\n"), 0o600))
@@ -230,19 +238,16 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		})
 
 		testutil.FailErr(t, "await after missing generation", awaitCredentials(t.Context(), files))
-		if got := rootPasses(files, "p", "r"); got <= beforePasses {
+		if got := rootPasses(t, files, "proj-1", "r1"); got <= beforePasses {
 			t.Fatalf("missing generation was suppressed (passes=%d, want > %d)", got, beforePasses)
 		}
-		if !activeCredentialSecrets(files, "p")["ci02-gap-rot-2222"] {
-			t.Fatalf("rotated secret not observed after missing generation: %v", activeCredentialSecrets(files, "p"))
+		if !activeCredentialSecrets(files, "proj-1")["ci02-gap-rot-2222"] {
+			t.Fatalf("rotated secret not observed after missing generation: %v", activeCredentialSecrets(files, "proj-1"))
 		}
 	})
 
 	t.Run("consumer unable to register fails closed", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		files := credentialFilesFixture(t)
-		root := attachCredentialRoot(t, files)
-		t.Cleanup(func() { repochange.CloseRoot(root) })
+		files, root, _ := startCI02Fixture(t)
 
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{
@@ -259,7 +264,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 		if !errors.Is(err, errCredentialCoverageUnavailable) {
 			t.Fatalf("await with consumer unable to register = %v, want errCredentialCoverageUnavailable", err)
 		}
-		current, curErr := files.Current(t.Context(), "p")
+		current, curErr := files.Current(t.Context(), "proj-1")
 		testutil.FailErr(t, "Current with unavailable coverage", curErr)
 		if current {
 			t.Fatal("Current reported true when consumer was unable to register")
@@ -268,24 +273,41 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 }
 
 // A2/A7: Startup wait in credentialIndex.run cannot deadlock the observer that
-// closes the initial opening publication.
+// closes the initial opening publication, even when that observer queries index
+// readiness and watch coverage before returning.
 func TestCI02StartupWaitDoesNotDeadlockInitialPublicationObserver(t *testing.T) {
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	t.Cleanup(func() { repochange.CloseRoot(root) })
-
+	files, root, _ := startCI02Fixture(t)
 	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(root, ".env"), []byte("KEY=ci02-startup-1111\n"), 0o600))
 
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
+	// Hold the initial opening publication in the debouncer until credentialIndex.run
+	// has proven it reached the endCov.Ready startup wait.
+	restore := repochange.UseDebounce(t.Context(), 10*time.Second)
+	var restoreOnce sync.Once
+	releaseDebounce := func() { restoreOnce.Do(restore) }
+	t.Cleanup(releaseDebounce)
+
+	startupWaitEntered := make(chan struct{})
+	var startupWaitOnce sync.Once
+	files.index.after = func(d time.Duration) <-chan time.Time {
+		startupWaitOnce.Do(func() { close(startupWaitEntered) })
+		return time.After(d)
+	}
+
+	observerDone := make(chan error, 1)
+	var observerOnce sync.Once
 	wantDir := filepath.Clean(root)
-	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+	t.Cleanup(repochange.RegisterObserver(func(ctx context.Context, ev repochange.Event) {
 		if filepath.Clean(ev.ProjectDir) == wantDir && ev.ProducerCause == repochange.CauseOpeningBind {
-			once.Do(func() {
-				close(entered)
-				<-release
+			observerOnce.Do(func() {
+				// Query readiness and coverage from inside the observer that must
+				// return before the watcher can close endCov.Ready.
+				_ = repochange.Coverage(root)
+				_ = repochange.CredentialCoverage(root)
+				current, err := files.Current(ctx, "proj-1")
+				if err == nil && current {
+					err = errors.New("Current reported true while initial startup wait was still pending")
+				}
+				observerDone <- err
 			})
 		}
 	}))
@@ -295,24 +317,28 @@ func TestCI02StartupWaitDoesNotDeadlockInitialPublicationObserver(t *testing.T) 
 		awaitDone <- awaitCredentials(t.Context(), files)
 	}()
 
-	testutil.AwaitClosed(t, "initial opening observer entered", entered)
-	// Allow credentialIndex.run to reach its startup wait on endCov.Ready.
-	time.Sleep(30 * time.Millisecond)
-	close(release)
+	// Causal barrier: prove credentialIndex.run actually entered the startup wait.
+	testutil.AwaitClosed(t, "credentialIndex.run entered startup wait", startupWaitEntered)
 
+	// Flush the initial opening publication while credentialIndex.run is parked.
+	releaseDebounce()
+
+	// Bounded proof that the observer checking readiness completes without deadlocking,
+	// allowing endCov.Ready to close and awaitCredentials to finish cleanly.
+	testutil.FailErr(t, "initial opening observer completed without deadlock", testutil.Receive(t, "observer completion", observerDone))
 	testutil.FailErr(t, "await completed without deadlock", testutil.Receive(t, "await result", awaitDone))
-	if got := rootPasses(files, "p", "r"); got != 1 {
+	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
 		t.Fatalf("passes after startup = %d, want 1", got)
+	}
+	if !activeCredentialSecrets(files, "proj-1")["ci02-startup-1111"] {
+		t.Fatalf("startup secret not harvested: %v", activeCredentialSecrets(files, "proj-1"))
 	}
 }
 
 // A7: Watch subscriptions are released cleanly on root replacement, removal,
 // and index shutdown.
 func TestCI02SubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing.T) {
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	root1 := attachCredentialRoot(t, files)
-	t.Cleanup(func() { repochange.CloseRoot(root1) })
+	files, root1, closeIndex := startCI02Fixture(t)
 
 	testutil.FailErr(t, "await root1", awaitCredentials(t.Context(), files))
 	if !repochange.CredentialCoverage(root1).Registered {
@@ -322,9 +348,9 @@ func TestCI02SubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing.T) {
 	// Replace root1 with root2 under the same root ID.
 	root2 := t.TempDir()
 	t.Cleanup(func() { repochange.CloseRoot(root2) })
-	testutil.FailErr(t, "delete root1 row", files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "p", ID: "r"}))
-	testutil.FailErr(t, "insert root2 row", files.queries.InsertProjectRoot(t.Context(), db.InsertProjectRootParams{
-		ID: "r", ProjectID: "p", Path: root2, Label: "replaced", SortOrder: 0,
+	testutil.FailErr(t, "delete root1 row", files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "proj-1", ID: "r1"}))
+	testutil.FailErr(t, "create root2 row", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+		ID: "r1", ProjectID: "proj-1", Path: root2, Label: "replaced", IsPrimary: 1, AddedAt: "2026-01-01T00:00:01Z", Kind: "attached",
 	}))
 	testutil.FailErr(t, "await root2", awaitCredentials(t.Context(), files))
 
@@ -336,7 +362,7 @@ func TestCI02SubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing.T) {
 	}
 
 	// Remove root2 completely and verify withdrawal releases its subscription.
-	testutil.FailErr(t, "delete root2 row", files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "p", ID: "r"}))
+	testutil.FailErr(t, "delete root2 row", files.queries.DeleteProjectRoot(t.Context(), db.DeleteProjectRootParams{ProjectID: "proj-1", ID: "r1"}))
 	testutil.FailErr(t, "await after removal", awaitCredentials(t.Context(), files))
 	testutil.WaitFor(t, "root2 unregistered after withdrawal", func() bool {
 		return !repochange.CredentialCoverage(root2).Registered
@@ -345,14 +371,14 @@ func TestCI02SubscriptionReleaseOnReplacementRemovalAndShutdown(t *testing.T) {
 	// Attach root3 and shut down the index; verify shutdown releases subscription.
 	root3 := t.TempDir()
 	t.Cleanup(func() { repochange.CloseRoot(root3) })
-	testutil.FailErr(t, "insert root3 row", files.queries.InsertProjectRoot(t.Context(), db.InsertProjectRootParams{
-		ID: "r3", ProjectID: "p", Path: root3, Label: "shutdown", SortOrder: 0,
+	testutil.FailErr(t, "create root3 row", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+		ID: "r3", ProjectID: "proj-1", Path: root3, Label: "shutdown", IsPrimary: 1, AddedAt: "2026-01-01T00:00:02Z", Kind: "attached",
 	}))
 	testutil.FailErr(t, "await root3", awaitCredentials(t.Context(), files))
 	if !repochange.CredentialCoverage(root3).Registered {
 		t.Fatal("root3 was not registered before shutdown")
 	}
-	testutil.FailErr(t, "close credential index", files.closeCredentialIndex(t.Context()))
+	closeIndex()
 	if repochange.CredentialCoverage(root3).Registered {
 		t.Fatal("root3 remained registered after index shutdown")
 	}
@@ -365,10 +391,7 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skipf("native watcher parity test targets darwin FSEvents and linux inotify; host=%s", runtime.GOOS)
 	}
-	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
-	root := attachCredentialRoot(t, files)
-	t.Cleanup(func() { repochange.CloseRoot(root) })
+	files, root, _ := startCI02Fixture(t)
 
 	cfg, err := sourcescope.DefaultConfig()
 	testutil.FailErr(t, "load default sourcescope config", err)
@@ -451,8 +474,8 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 				return !repochange.CredentialEpochCurrent(root, credBefore)
 			})
 			testutil.FailErr(t, "await after "+tc.rel+" write", awaitCredentials(t.Context(), files))
-			if !activeCredentialSecrets(files, "p")[tc.rotated] {
-				t.Fatalf("rotated secret %q for %s not harvested: %v", tc.rotated, tc.rel, activeCredentialSecrets(files, "p"))
+			if !activeCredentialSecrets(files, "proj-1")[tc.rotated] {
+				t.Fatalf("rotated secret %q for %s not harvested: %v", tc.rotated, tc.rel, activeCredentialSecrets(files, "proj-1"))
 			}
 			// Catalog boundary geometry is preserved: shared source epoch did not move.
 			if !repochange.EpochCurrent(root, sharedBefore) {

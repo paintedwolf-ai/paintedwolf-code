@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,29 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 	testutil.FailErr(t, "mkdir build", os.MkdirAll(buildDir, 0o755))
 	envPath := filepath.Join(buildDir, ".env")
 	testutil.FailErr(t, "write initial build env", os.WriteFile(envPath, []byte("TOKEN=det-seam-1111\n"), 0o600))
+
+	// Register a gated credential observer before startCredentialIndex so when
+	// step 3 arms it, NotifyCredential blocks before credentialIndex receives
+	// the event while CredentialPublicationAfter remains open.
+	var (
+		armPubHold  atomic.Bool
+		pubEntered  = make(chan struct{})
+		releasePub  = make(chan struct{})
+		releaseOnce sync.Once
+		holdOnce    sync.Once
+	)
+	releasePublication := func() { releaseOnce.Do(func() { close(releasePub) }) }
+	t.Cleanup(releasePublication)
+	unregBlocker := repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
+		if !armPubHold.Load() {
+			return
+		}
+		holdOnce.Do(func() {
+			close(pubEntered)
+			<-releasePub
+		})
+	})
+	t.Cleanup(unregBlocker)
 
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
@@ -130,24 +154,11 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-diverge-cred", Role: string(observability.CallRoleCoordinator),
 	}))
 
-	// 3. Hold an in-flight credential publication via a blocking credential
+	// 3. Hold an in-flight credential publication via the gated credential
 	// observer so beginCredentialPublication advances the credential epoch and
 	// holds CredentialPublicationAfter until released, proving publication_wait
 	// attribution on the separate credential stream.
-	pubEntered := make(chan struct{})
-	releasePub := make(chan struct{})
-	var releaseOnce sync.Once
-	releasePublication := func() { releaseOnce.Do(func() { close(releasePub) }) }
-	t.Cleanup(releasePublication)
-	var holdOnce sync.Once
-	unregBlocker := repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
-		holdOnce.Do(func() {
-			close(pubEntered)
-			<-releasePub
-		})
-	})
-	t.Cleanup(unregBlocker)
-
+	armPubHold.Store(true)
 	pubDone := make(chan struct{})
 	go func() {
 		defer close(pubDone)
