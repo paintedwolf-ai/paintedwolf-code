@@ -65,7 +65,10 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 	if denied, _ := p.runtimeDenied("recall"); denied {
 		return nil, denies, false, true
 	}
-	for op, view := range sandbox.LegacyRecallReaderViews {
+	for view, op := range sandbox.KnownRecallViewOperations() {
+		if op == "" {
+			continue
+		}
 		if denied, _ := p.runtimeDenied(op); denied {
 			if denies == nil {
 				denies = make(map[string]bool)
@@ -75,7 +78,7 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 		}
 	}
 	if recordOnly && len(grants) == 0 {
-		recordOnly = false
+		return nil, denies, true, true
 	}
 	return grants, denies, recordOnly, recallDenied
 }

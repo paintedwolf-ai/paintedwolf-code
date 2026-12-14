@@ -472,6 +472,30 @@ func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
 		}
 	})
 
+	t.Run("runtime_deny_of_last_record_only_grant_never_widens_to_generic_recall", func(t *testing.T) {
+		prof, err := sandbox.ParseToolProfile([]byte(
+			"id: scan_summary_only\ndescription: legacy scan_summary record-only profile\ntools:\n  scan_summary: sticky\n",
+		), sandbox.PathScopeRegistry{})
+		testutil.FailErr(t, "ParseToolProfile", err)
+		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, func(tool string) bool {
+			return tool == "scan_summary"
+		}, nil)
+		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
+		testutil.FailErr(t, "List", err)
+		if len(listed) != 0 {
+			t.Fatalf("runtime deny of last record-only grant must omit recall rather than widening to generic recall, got %+v", listed)
+		}
+		tctx := buildTurnContextFromListing("sess-runtime-deny", prof.ID, listed)
+		if _, err := exec.Invoke(ctx, recall.ToolName, map[string]any{"query": "anything"}, tctx); err == nil {
+			t.Fatal("expected generic recall query to be rejected when last record-only grant is runtime-denied")
+		}
+		if _, err := exec.Invoke(ctx, recall.ToolName, map[string]any{
+			"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
+		}, tctx); err == nil {
+			t.Fatal("expected runtime-denied scan.summary to be rejected")
+		}
+	})
+
 	t.Run("deferred_live_op_omitted_while_generic_recall_preserved", func(t *testing.T) {
 		prof, err := sandbox.ParseToolProfile([]byte(
 			"id: worker_deferred\ndescription: generic recall with deferred command_output\ntools:\n  recall: sticky\n  command_output: true\nrecall_views: [scan.summary]\n",
