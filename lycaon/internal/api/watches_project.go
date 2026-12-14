@@ -91,7 +91,11 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		for _, reg := range agentRegs {
-			aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+			aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+			if readErr != nil {
+				h.responses.InternalError(w, r, readErr)
+				return
+			}
 			items = append(items, wire.ProjectWatch{
 				WatchID:    reg.WatchID,
 				OwnerKind:  string(reg.Owner.Kind),
@@ -181,7 +185,11 @@ func (h *Watches) handleGetProjectWatch(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
-	aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+	aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatch{
 		WatchID:    reg.WatchID,
 		OwnerKind:  string(reg.Owner.Kind),
@@ -429,6 +437,7 @@ func (h *Watches) failActionWatchError(w http.ResponseWriter, r *http.Request, e
 		revConflict *watch.RevisionConflictError
 		runActive   *watch.RunActiveError
 		capReached  *watch.DailyCapReachedError
+		sampler     *watch.CapacityError
 		nameTaken   *watch.NameTakenError
 		notOwner    *watch.NotOwnerError
 		notPerson   *watch.NotPersonOwnedError
@@ -443,6 +452,8 @@ func (h *Watches) failActionWatchError(w http.ResponseWriter, r *http.Request, e
 		h.responses.Fail(w, wire.ApiErrorCodeWatchRevisionConflict, revConflict.Error())
 	case errors.As(err, &runActive):
 		h.responses.Fail(w, wire.ApiErrorCodeWatchRunActive, runActive.Error())
+	case errors.As(err, &sampler):
+		h.responses.Fail(w, wire.ApiErrorCodeWatchCapacityReached, sampler.Error())
 	case errors.As(err, &capReached):
 		h.responses.Fail(w, wire.ApiErrorCodeWatchDailyCapReached, capReached.Error())
 	case errors.As(err, &nameTaken):

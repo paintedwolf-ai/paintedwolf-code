@@ -119,10 +119,8 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 			s.OfferAmbientWake(reg.Owner.SessionID)
 		}
 	}
-	if !replayed && !sourceLostOnInit && reg.Lifecycle.State == StateLive && hasReplaySource(reg.Conditions) {
-		if err := replayProducerFacts(ctx, s, reg); err != nil {
-			return RegisterReceipt{}, err
-		}
+	if !replayed && !sourceLostOnInit && (reg.Lifecycle.State == StateLive || len(extractDecisionStatusMap(reg.Cursors)) > 0) && hasReplaySource(reg.Conditions) {
+		replayAfterSubscription(ctx, s, reg)
 		receipt, err = readRegistrationReceipt(ctx, s, reg.WatchID)
 		if err != nil {
 			return RegisterReceipt{}, err

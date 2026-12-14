@@ -92,7 +92,7 @@ export function ActivityLiveSection(props: Props) {
     const w = untrack(current);
     const key = `${w.session_id}:${w.handle}`;
     const draft = w.standing_draft;
-    const proposal = draft && createWatchProposal(w, props.client, () => props.standingById);
+    const proposal = draft && createWatchProposal(current, props.client, () => props.standingById);
     const busy = () => props.actions.busy(key) || props.isDisconnected || Boolean(proposal?.busy());
     const errText = () => proposal?.error() ?? props.actions.error(key);
     return (

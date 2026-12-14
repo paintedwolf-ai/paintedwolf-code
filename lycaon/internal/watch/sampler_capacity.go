@@ -3,7 +3,6 @@ package watch
 import (
 	"context"
 	"database/sql"
-	"fmt"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
@@ -23,7 +22,7 @@ func reserveSampledAlternatives(ctx context.Context, tx *sql.Tx, conditions []aw
 				return err
 			}
 			if count > MaxSamplerSubscribers {
-				return &ValidationError{Code: "WATCH_CAPACITY_REACHED", Field: "conditions", Message: fmt.Sprintf("At most %d probes can run. Pause or cancel another sampled watch, or remove a sampled condition.", MaxSamplerSubscribers)}
+				return &CapacityError{SamplerLimit: MaxSamplerSubscribers}
 			}
 			return nil
 		}

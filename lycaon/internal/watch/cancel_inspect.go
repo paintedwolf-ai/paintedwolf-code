@@ -319,7 +319,7 @@ func recoverStoppedSessions(ctx context.Context, s *Store) error {
 
 func recoverLiveWatches(ctx context.Context, s *Store) error {
 	now := s.clock.Now()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state = 'live' ORDER BY seq ASC`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE state='live' OR (state='terminal' AND slot_released=0 AND cursors_json LIKE '%decision_status:%') ORDER BY seq ASC`)
 	if err != nil {
 		return err
 	}
@@ -337,6 +337,10 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 	}
 	_ = rows.Close()
 	for _, reg := range liveRegs {
+		if reg.Lifecycle.State == StateTerminal {
+			replayAfterSubscription(ctx, s, reg)
+			continue
+		}
 		for altIdx, cond := range reg.Conditions {
 			if cond.Kind == "file_change" {
 				if snap, _ := decodePersistedManifest(reg.Cursors[fileManifestCursorKey(altIdx)]); snap != nil {
@@ -347,9 +351,7 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 		s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)
 		scheduleWatchTimer(s, reg)
 		subscribeWatchSampler(s, reg, now)
-		if err := replayProducerFacts(ctx, s, reg); err != nil {
-			return err
-		}
+		replayAfterSubscription(ctx, s, reg)
 	}
 	return nil
 }

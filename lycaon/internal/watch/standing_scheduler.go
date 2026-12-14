@@ -288,7 +288,7 @@ func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string
 		if err != nil {
 			return persistedGateBaseline{}, err
 		}
-		snap, exceeded, reason, err := scanBoundedManifest(grant.Path, gate.Path, gate.Glob)
+		snap, exceeded, reason, err := scanBoundedManifest(ctx, grant.Path, gate.Path, gate.Glob)
 		if err != nil {
 			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: err.Error()}
 		}
@@ -349,6 +349,9 @@ func evaluateStandingGate(ctx context.Context, e *StandingEngine, sw StandingWat
 	effects, err := queryNewLedgerEffects(e.store, ctx, sw.WatchID, owner, grant, *sw.Gate, prev.LedgerOrd, cur.LedgerOrd)
 	if err != nil {
 		return false, "", err
+	}
+	if prev.Manifest == nil {
+		prev.Manifest = map[string]string{}
 	}
 	for _, effect := range effects {
 		if !effect.IsOwn {

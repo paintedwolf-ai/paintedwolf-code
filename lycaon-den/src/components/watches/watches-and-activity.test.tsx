@@ -163,8 +163,12 @@ describe("standing watch run history", () => {
     expect(listWatchRuns).toHaveBeenCalledTimes(5);
     expect(listWatchRuns).toHaveBeenLastCalledWith(PROJ_ID, second.watch_id, { cursor: "second-cursor", limit: 20 });
     const older = run(second, "older", "2026-11-07T13:00:00Z");
-    resolveFinalPage({ runs: [older, older] });
+    resolveFinalPage({ runs: [
+      { ...older, missed_count: 3, sequence: 4 }, older,
+      run(first, "foreign", "2026-11-06T13:00:00Z"),
+    ] });
     await screen.findByTestId("standing-watch-history-row-older");
+    expect(screen.getByTestId("standing-watch-history-missed-older").textContent).toContain("3");
     const rows = screen.getByTestId("standing-watch-history-list").querySelectorAll("li");
     expect([...rows].map(row => row.dataset.testid)).toEqual([
       "standing-watch-history-row-latest", "standing-watch-history-row-older",
@@ -1153,6 +1157,9 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       allow_unpriced: false,
       created_at: "2026-04-20T12:00:00Z",
     };
+    const [unlinked, setUnlinked] = createSignal<WatchRun>({
+      ...activeRun, run_id: "unlinked", status: "pending", session_id: undefined,
+    });
     const derivedWatch = makeAgentWatch({
       handle: "watch-derived",
       derived: true,
@@ -1242,7 +1249,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
           proposalReplace,
           proposalDismiss,
         ]}
-        outstandingRuns={[activeRun]}
+        outstandingRuns={[activeRun, unlinked()]}
         standingById={new Map([[liveStanding.watch_id, liveStanding]])}
         highlightedSessionId={SESS_ID}
         isDisconnected={false}
@@ -1269,6 +1276,20 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     fireEvent.click(screen.getByTestId("project-running-stop-proc-bg-1"));
     flush();
     expect(onStopProc).toHaveBeenCalledTimes(1);
+
+    const independent = screen.getByTestId("activity-queued-run-unlinked");
+    const open = independent.querySelector("button")!;
+    open.focus();
+    expect(independent.textContent).toContain("Pending");
+    flush(() => setUnlinked(run => ({ ...run, status: "queued", reserved_at: run.created_at })));
+    expect(independent.textContent).toContain("Starting");
+    expect(document.activeElement).toBe(open);
+    flush(() => setUnlinked(run => ({ ...run, status: "running" })));
+    expect(independent.querySelectorAll("button")).toHaveLength(1);
+    expect(independent.textContent).toContain("Running");
+    fireEvent.click(open);
+    expect(onOpenChat).toHaveBeenCalledTimes(1);
+    expect(onSelectSW).toHaveBeenCalledWith(liveStanding.watch_id);
 
     fireEvent.click(screen.getByTestId("activity-live-run-watch-sess-run"));
     flush();

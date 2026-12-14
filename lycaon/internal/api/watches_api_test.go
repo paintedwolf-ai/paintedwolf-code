@@ -370,6 +370,8 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("listWatchRuns page 2 status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	rec = env.doJSON(t, http.MethodGet, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/runs?limit=1&cursor="+created.WatchID, nil)
+	assertErrorResponse(t, rec, http.StatusBadRequest, "invalid_page_cursor")
 	rec = env.doJSON(t, http.MethodGet, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/runs?limit=1&cursor=bad-cursor", nil)
 	assertErrorResponse(t, rec, http.StatusBadRequest, "invalid_page_cursor")
 
@@ -393,6 +395,23 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 	testutil.FailErr(t, "decode run session after delete", json.Unmarshal(rec.Body.Bytes(), &deletedRunSess))
 	if deletedRunSess.UI == nil || deletedRunSess.UI.StandingWatch == nil || !deletedRunSess.UI.StandingWatch.Deleted || deletedRunSess.UI.StandingWatch.WatchName != "Weekday commit review" {
 		t.Fatalf("expected deleted standing watch provenance on surviving chat, got %+v", deletedRunSess.UI)
+	}
+	for _, owner := range []string{"all", "person", "agent"} {
+		rec = env.doJSON(t, http.MethodGet, "/v1/projects/"+proj.ID+"/watches?owner="+owner, nil)
+		var result wire.ProjectWatchListResponse
+		testutil.FailErr(t, "project outcomes after delete", json.Unmarshal(rec.Body.Bytes(), &result))
+		want := 2
+		if owner == "agent" {
+			want = 0
+		}
+		if result.Runs == nil || len(result.Runs) != want || result.Sequence <= run2.Sequence || len(result.Watches) != 0 {
+			t.Fatalf("owner %s readback=%+v", owner, result)
+		}
+		for _, saved := range result.Runs {
+			if saved.WatchState != "deleted" || saved.WatchName != updated.Name || saved.Status != "completed" || saved.SessionID == "" {
+				t.Fatal(saved)
+			}
+		}
 	}
 }
 

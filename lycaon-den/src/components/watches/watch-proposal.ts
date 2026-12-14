@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup } from "solid-js";
+import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { AgentWatch, StandingWatch } from "../../api/types.ts";
@@ -20,10 +20,11 @@ function summary(seed: StandingWatchEditorSeed, repeat: boolean) {
 
 /** One immutable displayed basis owns both the proposal summary and the write revision. */
 export function createWatchProposal(
-  watch: AgentWatch,
+  source: () => AgentWatch,
   backend: () => LycaonClient | null,
   listed: () => ReadonlyMap<string, StandingWatch>,
 ) {
+  const watch = untrack(source);
   const id = watch.standing_draft?.replaces;
   const projectId = watch.project_id;
   const project = () => projectWatchesFor(projectId);
@@ -53,7 +54,7 @@ export function createWatchProposal(
     return buildEditorSeedFromAgentWatch(watch, base, Date.now());
   });
   const stale = () => conflict() || Boolean(current() && current()?.revision !== basis()?.revision);
-  const expired = () => !watch.keepable || watch.state !== "live" || Date.parse(watch.expires_at) <= now();
+  const expired = () => !source().keepable || source().state !== "live" || Date.parse(source().expires_at) <= now();
   const pending = () => Boolean(id && !current() && (!project().hydrated || project().loading ||
     lookup.loading() || lookup.value() === undefined));
   const unavailable = () => expired() || Boolean(!pending() && (!intent() || (id && !current() && !lookup.value())));

@@ -442,7 +442,7 @@ func mapToolReject(err error) error {
 		}
 		return &toolrejection.ToolReject{
 			Code: "WATCH_CAPACITY_REACHED",
-			Data: map[string]any{"watch_reclaimable_handles": handles},
+			Data: map[string]any{"watch_reclaimable_handles": handles, "reason": capErr.Error()},
 		}
 	}
 	var unknown *UnknownHandleError

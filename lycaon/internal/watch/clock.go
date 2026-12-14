@@ -23,6 +23,7 @@ const (
 	KindTimerTick
 	KindScheduleRun
 	KindSamplerProbe
+	KindProducerReplay
 	KindWaitDeadline
 )
 
