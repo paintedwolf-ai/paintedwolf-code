@@ -2,6 +2,7 @@ package capabilityrequest_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestMalformedCapabilityRequestsRefuseWithTheirFieldCode(t *testing.T) {
@@ -39,22 +41,32 @@ func TestMalformedCapabilityRequestsRefuseWithTheirFieldCode(t *testing.T) {
 }
 
 func TestSocketResolutionFailuresRefuseWithTheirCode(t *testing.T) {
-	cases := []struct {
-		err  error
-		want policycode.Code
-	}{
-		{&confine.SocketResolveError{Code: confine.SocketResolveInvalid}, policycode.SandboxSocketPathInvalid},
-		{&confine.SocketResolveError{Code: confine.SocketResolveNotFound}, policycode.SandboxSocketPathNotFound},
-		{&confine.SocketResolveError{Code: confine.SocketResolveNotSocket}, policycode.SandboxSocketPathNotSocket},
-		{&confine.SocketResolveError{Code: confine.SocketResolveRefused}, policycode.SandboxSocketPathRefused},
-		{&confine.SocketResolveError{Code: confine.SocketResolveLimit}, policycode.SandboxSocketPathLimit},
-		{&confine.SocketResolveError{Code: confine.SocketResolveChanged}, policycode.SandboxSocketPathChanged},
-		{errors.New("stat failed"), policycode.SandboxSocketPathRefused},
+	want := map[api.ApiErrorCode]policycode.Code{
+		confine.SocketResolveInvalid:   policycode.SandboxSocketPathInvalid,
+		confine.SocketResolveNotFound:  policycode.SandboxSocketPathNotFound,
+		confine.SocketResolveNotSocket: policycode.SandboxSocketPathNotSocket,
+		confine.SocketResolveRefused:   policycode.SandboxSocketPathRefused,
+		confine.SocketResolveLimit:     policycode.SandboxSocketPathLimit,
+		confine.SocketResolveChanged:   policycode.SandboxSocketPathChanged,
 	}
-	for _, tc := range cases {
-		reject := capabilityrequest.SocketPathReject("/run/service.sock", tc.err)
-		if reject == nil || reject.Code != tc.want {
-			t.Fatalf("socket failure %v = %+v, want %s", tc.err, reject, tc.want)
+	for _, code := range append(api.AllApiErrorCodeValues(), "", "unrecognized") {
+		expected, mapped := want[code]
+		if mapped != code.IsSocketResolution() {
+			t.Fatalf("socket resolution declaration disagrees with policy for %q", code)
+		}
+		if !mapped {
+			expected = policycode.SandboxSocketPathRefused
+		}
+		err := fmt.Errorf("inspect socket: %w", &confine.SocketResolveError{Code: code, Path: "/run/service.sock"})
+		reject := capabilityrequest.SocketPathReject("/run/service.sock", err)
+		if reject == nil || reject.Code != expected || !reject.ArgumentValidation {
+			t.Fatalf("socket failure %v = %+v, want %s", err, reject, expected)
+		}
+	}
+	for _, err := range []error{nil, (*confine.SocketResolveError)(nil), errors.New("stat failed")} {
+		reject := capabilityrequest.SocketResolveReject(err)
+		if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.ArgumentValidation {
+			t.Fatalf("unclassified socket failure %v = %+v", err, reject)
 		}
 	}
 }

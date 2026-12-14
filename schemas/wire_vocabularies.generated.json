@@ -531,6 +531,14 @@
           "search_query_invalid",
           "search_pattern_invalid"
         ],
+        "socket_resolution": [
+          "sandbox_socket_path_invalid",
+          "sandbox_socket_path_not_found",
+          "sandbox_socket_path_not_socket",
+          "sandbox_socket_path_refused",
+          "sandbox_socket_path_limit",
+          "sandbox_socket_path_changed"
+        ],
         "source_analysis_degraded": [
           "source_analysis_incomplete",
           "source_analysis_unavailable"

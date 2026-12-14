@@ -43,7 +43,7 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "search_query_lint" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
@@ -375,12 +375,12 @@ export const API_ERROR_CODE_GROUPS = {
   pricing_source_unreachable: [],
   pricing_source_not_found: [],
   pricing_source_disabled: [],
-  sandbox_socket_path_invalid: [],
-  sandbox_socket_path_not_found: [],
-  sandbox_socket_path_not_socket: [],
-  sandbox_socket_path_refused: [],
-  sandbox_socket_path_limit: [],
-  sandbox_socket_path_changed: [],
+  sandbox_socket_path_invalid: ["socket_resolution"],
+  sandbox_socket_path_not_found: ["socket_resolution"],
+  sandbox_socket_path_not_socket: ["socket_resolution"],
+  sandbox_socket_path_refused: ["socket_resolution"],
+  sandbox_socket_path_limit: ["socket_resolution"],
+  sandbox_socket_path_changed: ["socket_resolution"],
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
@@ -529,6 +529,14 @@ export function isApiErrorCodeProviderTransient(value: string | undefined): bool
  */
 export function isApiErrorCodeSearchQueryLint(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("search_query_lint");
+}
+
+/**
+ * socket_resolution: Socket resolution failures translated to typed sandbox
+ * policy refusals.
+ */
+export function isApiErrorCodeSocketResolution(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("socket_resolution");
 }
 
 /**

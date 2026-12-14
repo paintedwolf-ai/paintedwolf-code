@@ -16,6 +16,7 @@ groups:
   notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
   project_removal_unconfirmed: The host may have removed the project despite the failed response.
   search_query_lint: The search query or pattern syntax was rejected by the host.
+  socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
   source_analysis_degraded: Source symbol analysis is incomplete or unavailable.
   source_history_conflict: The source history or mutation diverged under the caller.
   source_interest_backoff: Back off and retry viewport interest when the source view is at capacity.
@@ -1435,26 +1436,32 @@ values:
     comment: >-
       pricing source or cost tracking is disabled
   - id: sandbox_socket_path_invalid
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not an absolute, clean path
   - id: sandbox_socket_path_not_found
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path does not exist
   - id: sandbox_socket_path_not_socket
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not a Unix socket
   - id: sandbox_socket_path_refused
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path could not be inspected
   - id: sandbox_socket_path_limit
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant exceeded the socket path limit
   - id: sandbox_socket_path_changed
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path changed identity while it was resolved
