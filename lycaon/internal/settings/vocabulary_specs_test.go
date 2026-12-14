@@ -202,6 +202,7 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 		ID:                "grant-host-device",
 		Scope:             hitl.ApprovalGrantScopeDevice,
 		ProjectID:         "proj-1",
+		Title:             hitl.TitleAllowOnThisDevice,
 		Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
 		Witness:           hitl.BoundaryWitness(hitl.Contained{}),
 		GrantedByPersonID: "person-1",
