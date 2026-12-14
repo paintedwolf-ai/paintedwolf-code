@@ -606,7 +606,10 @@ func pc11ProjectToolMetas(
 			unresolved = append(unresolved, name)
 			continue
 		}
-		if askMode && (!tools.AllowedInAsk(tools.ToolMeta{Name: meta.Name}) || meta.Name == "ask_user") {
+		// worker_tool_plan.go:178-182 & surface/profile.go:370-373: Ask mode clamps
+		// to AllowedInAsk and, when no workflow is active, removes both ask_user
+		// and update_progress (progress.AuthoringToolID).
+		if askMode && (!tools.AllowedInAsk(tools.ToolMeta{Name: meta.Name}) || meta.Name == "ask_user" || meta.Name == progress.AuthoringToolID) {
 			continue
 		}
 		desc := meta.Description
@@ -2550,10 +2553,23 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 
 // pc11ProjectAmbientHostResources projects the bundled host-resources catalog
 // through hostresources.ProjectAmbient using deterministic Linux capture
-// environment provenance (zero probing of the evaluating machine's PATH or OS,
-// matching BoardHostSlice). On read-only Ask surfaces (mutationCapable=false)
-// ProjectAmbient omits write-only ambient toolchains (ambient.go:149-164).
+// provenance (matching BoardHostSlice's linux/amd64 capture-host provisioning;
+// zero probing of the evaluating machine's PATH or OS). On read-only Ask
+// surfaces (mutationCapable=false) ProjectAmbient omits write-only ambient
+// toolchains regardless of inventory (ambient.go:149-164).
 func pc11ProjectAmbientHostResources(reader prompts.Reader, mutationCapable bool) (prompts.AgentPromptSurface, error) {
+	return pc11ProjectAmbientHostResourcesForInventory(reader, mutationCapable, pc11LinuxCaptureHostResourceInventory)
+}
+
+// pc11LinuxCaptureHostResourceInventory lists the bundled host-resource IDs
+// provisioned on the Linux amd64 capture runners that generated the archived
+// matrix (paired with BoardHostSlice's linux/amd64 / go 1.27.5 provenance).
+var pc11LinuxCaptureHostResourceInventory = []string{
+	"bun", "clang", "cmake", "docker", "gcc", "gh-cli", "go", "make",
+	"ninja", "node", "npm", "perl", "python", "ruby", "rust", "sqlite",
+}
+
+func pc11ProjectAmbientHostResourcesForInventory(reader prompts.Reader, mutationCapable bool, inventory []string) (prompts.AgentPromptSurface, error) {
 	raw, err := config.Read(config.HostResources)
 	if err != nil {
 		return prompts.AgentPromptSurface{}, fmt.Errorf("read bundled host-resources catalog: %w", err)
@@ -2562,15 +2578,13 @@ func pc11ProjectAmbientHostResources(reader prompts.Reader, mutationCapable bool
 	if err != nil {
 		return prompts.AgentPromptSurface{}, fmt.Errorf("parse bundled host-resources catalog: %w", err)
 	}
-	availableLinux := map[string]bool{
-		"bun": true, "clang": true, "cmake": true, "docker": true,
-		"gcc": true, "gh-cli": true, "go": true, "make": true,
-		"ninja": true, "node": true, "npm": true, "perl": true,
-		"python": true, "ruby": true, "rust": true, "sqlite": true,
+	available := make(map[string]bool, len(inventory))
+	for _, id := range inventory {
+		available[id] = true
 	}
 	states := make([]hostresources.State, 0, len(cat.Resources))
 	for _, def := range cat.Resources {
-		if !availableLinux[def.ID] {
+		if !available[def.ID] {
 			continue
 		}
 		var uses []hostresources.Use
@@ -2727,14 +2741,21 @@ func pc11RenderCoordinatorStandingPrompt(
 			parts = append(parts, trimmed)
 		}
 	}
-	// transcript.ApplyContentProvenance(AudiencePrivate, ...) prepends
-	// ContentAuthorityNotice(AudiencePrivate) + "\n\n" to the first system
-	// message (content_provenance.go:182,221).
+	// Apply host content-authority provenance directly through production
+	// transcript.ApplyContentProvenance(AudiencePrivate, ...) so separator and
+	// audience match ProjectContentParts verbatim (content_provenance.go:182,221).
 	standingBody := strings.Join(parts, "\n\n")
-	if notice := strings.TrimSpace(transcript.ContentAuthorityNotice(transcript.AudiencePrivate)); notice != "" {
-		standingBody = notice + "\n\n" + standingBody
+	projectedSys := transcript.ApplyContentProvenance(transcript.AudiencePrivate, []api.Message{{
+		Role:      api.MessageRoleSystem,
+		Content:   standingBody,
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem,
+		TrustTier: api.ContentTrustTierTrusted,
+	}})
+	if len(projectedSys) != 1 {
+		return 0, fmt.Errorf("apply content provenance (%s): expected 1 system message, got %d", surfaceID, len(projectedSys))
 	}
-	total, cErr := counter.Count(standingBody)
+	total, cErr := counter.Count(projectedSys[0].Content)
 	if cErr != nil {
 		return 0, fmt.Errorf("count standing prompt (%s): %w", surfaceID, cErr)
 	}
@@ -7848,8 +7869,17 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	// restricts delivery to ["collect"] and removes standing).
 	toolProfiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	_, askProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, prompts.CoordinatorProfileID, askList, true)
+	askMetas, askProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, prompts.CoordinatorProfileID, askList, true)
 	testutil.FailErr(t, "pc11ProjectToolMetas ask", err)
+	if _, hasProg := askProjected[progress.AuthoringToolID]; hasProg {
+		t.Fatalf("Ask-projected schemas without active workflow must omit %q", progress.AuthoringToolID)
+	}
+	if _, hasAskUser := askProjected["ask_user"]; hasAskUser {
+		t.Fatalf("Ask-projected schemas without active workflow must omit ask_user")
+	}
+	if len(askMetas) != 11 {
+		t.Fatalf("Ask-projected observe_investigate tool count = %d, want 11", len(askMetas))
+	}
 	cmdSchema, hasCmd := askProjected["command"]
 	if !hasCmd {
 		t.Fatalf("Ask-projected schemas missing command")
@@ -8027,15 +8057,22 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if implWithOverlay <= implNoOverlay {
 		t.Fatalf("expected RunStateRunning overlay to add standing prompt tokens: with=%d without=%d", implWithOverlay, implNoOverlay)
 	}
-	// Ambient host-resources + PATH-invariance control (machine.go:117-123, ambient.go:149-164):
-	// Build (mutationCapable=true) projects ambient host resources while Ask
-	// (mutationCapable=false) omits them, and PATH changes never alter the result.
+	// Ambient host-resources + inventory-sensitivity + PATH-invariance control
+	// (machine.go:117-123, ambient.go:149-164): Build (mutationCapable=true)
+	// projects ambient host resources and changes when inventory changes, while
+	// Ask (mutationCapable=false) omits them regardless of inventory.
 	buildHostRes, err := pc11ProjectAmbientHostResources(buildRdr, true)
 	testutil.FailErr(t, "pc11ProjectAmbientHostResources build", err)
+	buildHostResSmall, err := pc11ProjectAmbientHostResourcesForInventory(buildRdr, true, []string{"go"})
+	testutil.FailErr(t, "pc11ProjectAmbientHostResourcesForInventory go-only", err)
 	askHostRes, err := pc11ProjectAmbientHostResources(askRdr, false)
 	testutil.FailErr(t, "pc11ProjectAmbientHostResources ask", err)
 	if len(buildHostRes.HostResources) == 0 {
 		t.Fatalf("expected non-empty ambient host resources for Build (mutationCapable=true)")
+	}
+	if len(buildHostResSmall.HostResources) >= len(buildHostRes.HostResources) {
+		t.Fatalf("expected smaller host-resource inventory to project fewer ambient rows: small=%d full=%d",
+			len(buildHostResSmall.HostResources), len(buildHostRes.HostResources))
 	}
 	if len(askHostRes.HostResources) != 0 {
 		t.Fatalf("expected empty ambient host resources for Ask (mutationCapable=false), got %d", len(askHostRes.HostResources))
