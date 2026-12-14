@@ -18,6 +18,8 @@ var occurrenceIdentityFacts = map[string]bool{
 	"paintedwolf.rejection_code": true, "paintedwolf.principal": true, "paintedwolf.principal_roles": true,
 	"paintedwolf.session_role": true, "paintedwolf.tool_profile": true, "paintedwolf.session_posture": true,
 	"paintedwolf.anchor": true, "paintedwolf.credential_decisions": true,
+	"paintedwolf.active_worker_count": true, "paintedwolf.active_read_count": true, "paintedwolf.active_write_count": true,
+	"paintedwolf.worker_spawn_blocked": true,
 }
 
 func activation(gc *GuardContext) map[string]any {
