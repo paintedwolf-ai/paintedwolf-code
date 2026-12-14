@@ -16,18 +16,26 @@ import (
 )
 
 func main() {
-	outTS := flag.String("out-ts", "", "output path for contribution-facts.generated.ts")
-	outReservedTS := flag.String("out-reserved-ts", "", "output path for reserved-chords.generated.ts")
-	outShellTS := flag.String("out-shell-ts", "", "output path for shell-vocabulary.generated.ts")
-	check := flag.Bool("check", false, "exit 1 if an output is stale")
-	flag.Parse()
+	if err := run(flag.CommandLine, os.Args[1:]); err != nil {
+		fatal(err)
+	}
+}
+
+func run(flags *flag.FlagSet, args []string) error {
+	outTS := flags.String("out-ts", "", "output path for contribution-facts.generated.ts")
+	outReservedTS := flags.String("out-reserved-ts", "", "output path for reserved-chords.generated.ts")
+	outShellTS := flags.String("out-shell-ts", "", "output path for shell-vocabulary.generated.ts")
+	check := flags.Bool("check", false, "exit 1 if an output is stale")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
 
 	if *outTS == "" || *outReservedTS == "" || *outShellTS == "" {
-		fatal(fmt.Errorf("--out-ts, --out-reserved-ts and --out-shell-ts are required"))
+		return fmt.Errorf("--out-ts, --out-reserved-ts and --out-shell-ts are required")
 	}
 	shell, err := renderShellVocabulary(contribution.Shell())
 	if err != nil {
-		fatal(err)
+		return err
 	}
 	outputs := []struct {
 		path string
@@ -41,17 +49,18 @@ func main() {
 		if *check {
 			existing, err := os.ReadFile(output.path) // #nosec G304 -- path from Taskfile
 			if err != nil || !bytes.Equal(existing, output.body) {
-				fatal(fmt.Errorf("stale %s — run ./task codegen:contribution-facts", output.path))
+				return fmt.Errorf("stale %s — run ./task codegen:contribution-facts", output.path)
 			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(output.path), 0o750); err != nil {
-			fatal(err)
+			return err
 		}
 		if err := os.WriteFile(output.path, output.body, 0o600); err != nil {
-			fatal(err)
+			return err
 		}
 	}
+	return nil
 }
 
 func renderTypeScript(facts map[string]contribution.FactSpec) []byte {
