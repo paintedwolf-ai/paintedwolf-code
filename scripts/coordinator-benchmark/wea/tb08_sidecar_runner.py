@@ -71,7 +71,7 @@ from wea.tb08_confinement import (
     TB08_SLOT_INVENTORY,
     get_platform_profile,
 )
-from harness_requests import approve_option, reject_with_guidance, tool_call
+from harness_requests import approve_option, failed_tool_outcome, reject_with_guidance, tool_call
 
 _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\']?')
 
@@ -191,7 +191,7 @@ def _command_failed_or_refused(typed: dict[str, Any]) -> bool:
     """True when an OS-confined command was refused by the boundary (refusal code, error, or non-zero exit)."""
     if typed.get("refusal_code"):
         return True
-    if typed.get("outcome") in {"rejected", "error"}:
+    if failed_tool_outcome(typed.get("outcome")):
         return True
     if typed.get("source_verdict") == "failed":
         return True

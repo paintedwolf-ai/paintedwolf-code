@@ -9,8 +9,10 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
+from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outcome
 
 __all__ = (
+    "TOOL_RESULT_OUTCOMES", "failed_tool_outcome",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
     "secret_create_request", "tool_call", "worker_task", "workflow_request",
 )

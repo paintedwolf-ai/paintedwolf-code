@@ -8,6 +8,7 @@ from vocab_catalog import load_tool_schema_properties, platform_catalog_director
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 DIRECTORY = ROOT / 'lycaon/test/fixtures/eval/portable-command'
+RESOURCE_METRICS = ('wall_ms', 'peak_rss_bytes', 'spool_bytes', 'cancel_ms')
 SUITE = DIRECTORY / 'suite.json'
 PROFILES = {'implement', 'worker_readonly', 'explore_readonly', 'plan_review_readonly'}
 COMMAND_SCHEMA = platform_catalog_directory() / 'tools/schemas/command.yaml'
@@ -143,7 +144,7 @@ def validate_resources(profiles):
     for profile in profiles:
         if not profile.get('dataset') or not profile.get('hardware_class'):
             raise ValueError('resource profile lacks dataset/hardware')
-        for name in ('wall_ms', 'peak_rss_bytes', 'spool_bytes', 'cancel_ms'):
+        for name in RESOURCE_METRICS:
             if type(profile[name]) is not int or profile[name] <= 0:
                 raise ValueError('resource ceiling must be a positive integer')
 
