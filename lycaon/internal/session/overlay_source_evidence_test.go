@@ -599,6 +599,27 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		t.Fatalf("expected watcher resync event on otherPrimary to mark otherTask stale with watcher_overflow_uncertain, got %+v (ok=%v)", otherAssess, ok)
 	}
 
+	// A genuine private overwrite pins the new dependency in the worker view.
+	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
+	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
+	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "pkg/dep.py")
+	rev, rootDigest = invocation.SourceRevisionForRoot(overlay)
+	if rev == "" || rev == curRev.Revision {
+		t.Fatal("private overwrite did not advance worker revision")
+	}
+	recordCheck("fresh-private")
+	runs, err = mgr.Verification.WorkerSourceRuns(workerCtx, task.ChildSessionID)
+	testutil.FailErr(t, "reload worker evidence", err)
+	current := workercompletion.SourceRevision{Revision: rev, RootDigest: rootDigest}
+	proof, err := session.OverlaySourceProofWithWorkspaces(workerCtx, mgr.Workers.Workspaces, task, childHistory, runs, "selected-check", current)
+	testutil.FailErr(t, "inspect private dependency", err)
+	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
+		t.Fatalf("fresh private verification: %s", status)
+	}
+	if passed, _, _ := mgr.Verification.GateState(workerCtx, child, childHistory); !passed {
+		t.Fatal("fresh private verification did not restore the gate")
+	}
+
 	// 5. ReleaseReservations cleans up the scoped workspace tracker.
 	testutil.FailErr(t, "ReleaseReservations", mgr.Workers.Workspaces.ReleaseReservations(ctx, parent.ID, jobID))
 	if mgr.Workers.Workspaces.TrackerFor(jobID) != nil {
