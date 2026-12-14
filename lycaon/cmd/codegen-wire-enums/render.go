@@ -657,7 +657,7 @@ func renderTSGroups(e EnumDef) ([]byte, error) {
 func renderGroupsTS(enums []EnumDef) ([]byte, bool) {
 	var grouped []EnumDef
 	for _, e := range enums {
-		if (e.GoPackage == "" || e.OpenAPI) && len(e.Groups) > 0 {
+		if e.projectsToOpenAPI() && len(e.Groups) > 0 {
 			grouped = append(grouped, e)
 		}
 	}

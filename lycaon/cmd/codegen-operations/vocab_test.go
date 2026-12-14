@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/lycaon/lycaon/cmd/internal/denvocabtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -98,7 +97,7 @@ func TestRenderDenVocabRejectsInvalidEnums(t *testing.T) {
 	}
 }
 
-func TestDenVocabCoversAllRepositoryDeclarations(t *testing.T) {
+func TestDenVocabCoversAllBundledStringEnums(t *testing.T) {
 	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	testutil.FailErr(t, "resolve repo root", err)
@@ -121,31 +120,15 @@ func TestDenVocabCoversAllRepositoryDeclarations(t *testing.T) {
 		bySchema[v.SchemaName] = vals
 	}
 
-	vocabFiles, err := filepath.Glob(filepath.Join(repoRoot, "docs", "openapi", "vocab", "*.yaml"))
-	testutil.FailErr(t, "glob vocab declarations", err)
-	if len(vocabFiles) == 0 {
-		t.Fatal("expected docs/openapi/vocab/*.yaml declarations")
+	want := denvocabtest.StringEnums(t, openapiRaw)
+	for name, values := range want {
+		if !reflect.DeepEqual(bySchema[name], values) {
+			t.Errorf("Den schema %s members = %v, want %v", name, bySchema[name], values)
+		}
 	}
-	for _, path := range vocabFiles {
-		raw, err := os.ReadFile(path)
-		testutil.FailErr(t, "read "+filepath.Base(path), err)
-		var decl struct {
-			Name   string `yaml:"name"`
-			Values []struct {
-				ID string `yaml:"id"`
-			} `yaml:"values"`
-		}
-		testutil.FailErr(t, "parse "+filepath.Base(path), yaml.Unmarshal(raw, &decl))
-		want := make([]string, len(decl.Values))
-		for i, v := range decl.Values {
-			want[i] = v.ID
-		}
-		got, ok := bySchema[decl.Name]
-		if !ok {
-			t.Fatalf("vocab declaration %s missing from Den vocab schemas", decl.Name)
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("vocab declaration %s members = %v, want %v", decl.Name, got, want)
+	for name := range bySchema {
+		if _, ok := want[name]; !ok {
+			t.Errorf("unexpected Den schema %s", name)
 		}
 	}
 }
