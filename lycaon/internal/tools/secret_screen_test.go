@@ -174,17 +174,25 @@ func TestAskSecretScreenPreCardExitsFaultRatherThanBlockSilently(t *testing.T) {
 	}
 }
 
-func TestAskSecretScreenPublicInboundIsSilentWithoutCheckpoint(t *testing.T) {
+func TestAskSecretScreenPublicInboundRequiresARecipientWithoutPrompting(t *testing.T) {
 	exec := toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
-	got, askErr := exec.Secrets.AskSecretScreen(context.Background(), secretmatch.Alert{
-		Surface: secretmatch.SurfaceModel,
-		RuleID:  "gitleaks:github-pat", RuleTitle: "GitHub Personal Access Token",
+	alert := secretmatch.Alert{
+		Surface: secretmatch.SurfaceModel, DestinationID: "provider", DestinationLabel: "Provider",
+		RuleID: "gitleaks:github-pat", RuleTitle: "GitHub Personal Access Token",
 		SourceKind: secretmatch.SourceToolResult, SourceTool: "fetch_url",
 		Source: gate.SecretSourcePublicInbound,
-	})
+	}
+	got, askErr := exec.Secrets.AskSecretScreen(t.Context(), alert)
 	testutil.FailErr(t, "ask secret screen", askErr)
 	if got.Decision != secretmatch.SendUnchanged {
 		t.Fatalf("decision = %q want %q", got.Decision, secretmatch.SendUnchanged)
+	}
+	alert.DestinationID = ""
+	for _, resolve := range []secretmatch.AskFunc{exec.Secrets.AskSecretScreen, exec.Secrets.ResolveSecretScreenUnasked} {
+		got, err := resolve(t.Context(), alert)
+		if fault, ok := secretmatch.Faulted(err); !ok || fault.Stage != secretmatch.FaultStageScreenUnwired || got.Decision != "" {
+			t.Fatalf("display label alone resolved a handoff: %+v, %v", got, err)
+		}
 	}
 }
 
