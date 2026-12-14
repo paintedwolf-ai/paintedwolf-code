@@ -63,6 +63,7 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 	desc.SchemaVersion = pythonruntime.EngineReleaseDescriptorSchemaVersion
 	desc.EngineTag = "pw-cpython-wasi-engine-v0.1.0"
 	desc.SourceCommit = commit
+	desc.License = "PSF-2.0 AND Apache-2.0"
 	desc.ABIVersion = pythonruntime.ExpectedNativeEngineABIVersion
 	desc.ABIHeaderSHA256 = pythonruntime.ExpectedNativeEngineABIHeaderSHA256
 	desc.CPython.Version = "3.12.0"
