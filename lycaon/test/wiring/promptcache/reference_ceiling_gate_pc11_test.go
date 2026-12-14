@@ -14,10 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
 	"gopkg.in/yaml.v3"
 )
@@ -446,7 +448,9 @@ type pc11ScriptedOccurrenceSizes struct {
 	requestToolsTask   int
 	fanoutDispatch3    int
 	updateProgress     int
-	catModTurnMin      int
+	catModFirstMin     int // step 2: mod001.go WITH hidden sentinel
+	catModFirstCap     int
+	catModTurnMin      int // step >= 3: mod002.go+ WITHOUT hidden sentinel
 	catModTurnCap      int
 	writeImplTurn      int
 	restartBoot2Turn   int
@@ -489,14 +493,120 @@ func pc11CountAnthropicTurn(counter promptcachesim.UnitCounter, toolUseText stri
 	return total, nil
 }
 
-func pc11RenderCommandResultBlocks(command, stdout, sourceRef string, at time.Time) (metaBlock, stdoutBlock string) {
-	metaJSON := fmt.Sprintf(`{"command":%q,"cwd":"/workspace","exit_code":0,"duration_ms":2,"truncated":false}`, command)
-	metaBlock = fmt.Sprintf("Data from tool (command_metadata):\nCommand result metadata:\n[source_ref: %s]\n%s", sourceRef, metaJSON)
-	if stdout != "" {
-		framed := datamark.Frame("tool:command", stdout, at)
-		stdoutBlock = "Data from tool (command_stdout):\nCommand stdout:\n```\n" + framed + "\n```"
+// pc11ProjectCommandResultBlocks constructs a deterministic bound command
+// receipt matching host_48cell_matrix_test.go and projects it through the real
+// transcript.ProjectFor (projectCommandResult) path, returning every projected
+// tool content block and the underlying raw command JSON.
+func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, error) {
+	const (
+		invID  = "inv-h48-000000000001"
+		progID = "prog-h48-000000000001"
+	)
+	status := 0
+	rawObj := map[string]any{
+		"program_id": progID,
+		"state":      "completed",
+		"status":     status,
+		"stdout":     stdout,
+		"stderr":     "",
+		"outputs": []map[string]any{{
+			"stream":      "stdout",
+			"total_bytes": len(stdout),
+			"total_lines": strings.Count(stdout, "\n"),
+			"complete":    true,
+			"truncated":   false,
+			"output_path": "/tmp/pw-h48-cmd/out-00000001.log",
+		}},
 	}
-	return metaBlock, stdoutBlock
+	rawJSON, err := json.Marshal(rawObj)
+	if err != nil {
+		return nil, "", fmt.Errorf("marshal bound command result: %w", err)
+	}
+	msg := api.Message{
+		ID:      "msg-h48-000000000001",
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: string(rawJSON),
+		ContentParts: []api.MessageContentPart{{
+			Content:   string(rawJSON),
+			Origin:    api.MessageOriginTool,
+			Authority: api.ContentAuthorityNone,
+		}},
+		ToolResult: &api.ToolResult{
+			ToolCallID: callID,
+			Tool:       "command",
+			Invocation: &api.InvocationReceipt{
+				ID:         invID,
+				Tool:       "command",
+				ToolCallID: callID,
+				Invoked:    true,
+				Status:     api.InvocationStatusCompleted,
+			},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              progID,
+				ParentReceiptID: invID,
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		},
+	}
+	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
+	var blocks []string
+	sawMetadata := false
+	for _, m := range projected {
+		if m.Role != api.MessageRoleTool {
+			continue
+		}
+		for _, p := range m.ContentParts {
+			if p.Source == "command_metadata" {
+				sawMetadata = true
+			}
+			if p.Content != "" {
+				blocks = append(blocks, p.Content)
+			}
+		}
+	}
+	if !sawMetadata || len(blocks) == 0 {
+		return nil, "", fmt.Errorf("transcript.ProjectFor did not take projectCommandResult branch (blocks=%d)", len(blocks))
+	}
+	return blocks, string(rawJSON), nil
+}
+
+// pc11ProjectGenericToolBlocks projects a non-command tool result through the
+// real transcript.ProjectFor path.
+func pc11ProjectGenericToolBlocks(toolName, callID, body string) []string {
+	msg := api.Message{
+		ID:      "msg-h48-tool-00000001",
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: body,
+		ContentParts: []api.MessageContentPart{{
+			Content:   body,
+			Origin:    api.MessageOriginTool,
+			Authority: api.ContentAuthorityNone,
+		}},
+		ToolResult: &api.ToolResult{
+			ToolCallID: callID,
+			Tool:       toolName,
+		},
+	}
+	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
+	var blocks []string
+	for _, m := range projected {
+		if m.Role != api.MessageRoleTool {
+			continue
+		}
+		if len(m.ContentParts) > 0 {
+			for _, p := range m.ContentParts {
+				if p.Content != "" {
+					blocks = append(blocks, p.Content)
+				}
+			}
+		} else if m.Content != "" {
+			blocks = append(blocks, m.Content)
+		}
+	}
+	return blocks
 }
 
 func measurePC11ScriptedOccurrences(
@@ -529,30 +639,27 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	reqTaskBody := `{"loaded":["task"],"status":"ok","tools":[{"name":"task","description":"Dispatch bounded parallel worker legs for focused research or implementation."}]}`
-	reqTaskTok, err := pc11CountAnthropicTurn(counter,
-		`request_tools:{"need":"task"}`,
-		"Data from tool (request_tools):\n"+datamark.Frame("tool:request_tools", reqTaskBody, fixedTime),
-	)
+	reqTaskBody := `{"status":"loaded","need":"task","loaded":["task"],"already_available":[],"tools":[{"name":"task","description":"Dispatch bounded parallel worker legs for focused research or implementation."}]}`
+	reqTaskBlocks := pc11ProjectGenericToolBlocks("request_tools", "call_wf_load_task", datamark.Frame("tool:request_tools", reqTaskBody, fixedTime))
+	reqTaskTok, err := pc11CountAnthropicTurn(counter, `request_tools:{"need":"task"}`, reqTaskBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	fanoutBody := `{"dispatched":[{"job_id":"job_a","name":"worker-a","profile":"repo-researcher","status":"running"},{"job_id":"job_b","name":"worker-b","profile":"repo-researcher","status":"running"},{"job_id":"job_c","name":"worker-c","profile":"repo-researcher","status":"running"}]}`
+	fanoutBlocks := pc11ProjectGenericToolBlocks("task", "call_wf_a", datamark.Frame("tool:task", fanoutBody, fixedTime))
 	fanoutTok, err := pc11CountAnthropicTurn(counter,
 		`task:{"name":"worker-a","profile":"repo-researcher","prompt":"Inspect worker_a.go and report WorkerAnchorA."}`+
 			`task:{"name":"worker-b","profile":"repo-researcher","prompt":"Inspect worker_b.go and report WorkerAnchorB."}`+
 			`task:{"name":"worker-c","profile":"repo-researcher","prompt":"Inspect worker_c.go and report WorkerAnchorC."}`,
-		"Data from tool (task):\n"+datamark.Frame("tool:task", fanoutBody, fixedTime),
+		fanoutBlocks...,
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	updProgTok, err := pc11CountAnthropicTurn(counter,
-		`update_progress:{"update":[{"id":"p1","state":"done"}]}`,
-		"Data from tool (update_progress):\n"+datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime),
-	)
+	updProgBlocks := pc11ProjectGenericToolBlocks("update_progress", "call_wf_progress_done", datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime))
+	updProgTok, err := pc11CountAnthropicTurn(counter, `update_progress:{"update":[{"id":"p1","state":"done"}]}`, updProgBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -566,57 +673,114 @@ func measurePC11ScriptedOccurrences(
 		}
 	}
 	hiddenSentinel := fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(windowMode))
-	modFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\nconst hiddenH48 = %q\n%s", hiddenSentinel, filler)
-	modUse := `command:{"command":"cat pkg/mod001.go"}`
-	modMeta, modStdout := pc11RenderCommandResultBlocks("cat pkg/mod001.go", modFile, "transcript:1:1", fixedTime)
-	modFileTok, err := counter.Count(modFile)
+	if workload == "restart_mid_session" {
+		hiddenSentinel = fmt.Sprintf("HIDDEN_H48_RESTART_%s", strings.ToUpper(windowMode))
+	}
+
+	// Step 2 (mod001.go) carries the hidden sentinel; steps >= 3 (mod002.go+) do NOT.
+	mod001File := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\nconst hiddenH48 = %q\n%s", hiddenSentinel, filler)
+	mod002File := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod002.go\nfunc H48Anchor002() string { return \"v-002\" }\n%s", filler)
+	mod001Use := `command:{"command":"cat pkg/mod001.go"}`
+	mod002Use := `command:{"command":"cat pkg/mod002.go"}`
+
+	mod001Blocks, mod001RawJSON, err := pc11ProjectCommandResultBlocks("call_h48_001", mod001File)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modUseTok, err := counter.Count(modUse)
+	mod002Blocks, _, err := pc11ProjectCommandResultBlocks("call_h48_002", mod002File)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modTurnCap, err := pc11CountAnthropicTurn(counter, modUse, modMeta, modStdout)
+	mod001FileTok, err := counter.Count(mod001File)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	mod002FileTok, err := counter.Count(mod002File)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	mod001UseTok, err := counter.Count(mod001Use)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	mod002UseTok, err := counter.Count(mod002Use)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	mod001TurnCap, err := pc11CountAnthropicTurn(counter, mod001Use, mod001Blocks...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	mod002TurnCap, err := pc11CountAnthropicTurn(counter, mod002Use, mod002Blocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
-	writeMeta, writeStdout := pc11RenderCommandResultBlocks(writeCmd, "", "transcript:296:1", fixedTime)
-	writeImplTok, err := pc11CountAnthropicTurn(counter, fmt.Sprintf(`command:{"command":%q}`, writeCmd), writeMeta, writeStdout)
+	writeBlocks, _, err := pc11ProjectCommandResultBlocks("call_h48_write_296", "")
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	writeImplTok, err := pc11CountAnthropicTurn(counter, fmt.Sprintf(`command:{"command":%q}`, writeCmd), writeBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	recIdxBody := `{"through_ord":900,"search":"H48Anchor001","matches":[{"message_id":"msg-h48-001","ord":2,"source_seq":1,"role":"tool","tool_name":"command","snippet":"func H48Anchor001() string { return \"v-001\" }"}]}`
-	recIdxTok, err := pc11CountAnthropicTurn(counter,
-		`recall:{"history":{"search":"H48Anchor001","through_ord":900}}`,
-		"Data from tool (recall):\n"+datamark.Frame("tool:recall", recIdxBody, fixedTime),
-	)
+	recIdxBody := `{"through_ord":900,"search":"H48Anchor001","total_matches":1,"matches":[{"message_id":"msg-h48-000000000001","ord":2,"source_seq":1,"role":"tool","tool_name":"command","snippet":"func H48Anchor001() string { return \"v-001\" }"}]}`
+	recIdxBlocks := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_idx", datamark.Frame("tool:recall", recIdxBody, fixedTime))
+	recIdxTok, err := pc11CountAnthropicTurn(counter, `recall:{"history":{"search":"H48Anchor001","through_ord":900}}`, recIdxBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	recRecordBody := fmt.Sprintf("{\"through_ord\":900,\"message_id\":\"msg-h48-001\",\"source_seq\":1,\"format\":\"record\",\"body_runes\":4096,\"record\":{\"role\":\"tool\",\"tool_name\":\"command\",\"content\":%q}}", modMeta+"\n"+modStdout)
+	// Recall step 2 returns the stored mod001.go command record (including its raw
+	// command JSON, metadata, and projected content) wrapped in recall + datamark.
+	recRecordObj := map[string]any{
+		"through_ord": 900,
+		"message_id":  "msg-h48-000000000001",
+		"source_seq":  1,
+		"format":      "record",
+		"body_runes":  4096,
+		"truncated":   false,
+		"record": map[string]any{
+			"message_id":   "msg-h48-000000000001",
+			"ord":          2,
+			"source_seq":   1,
+			"role":         "tool",
+			"tool_name":    "command",
+			"tool_call_id": "call_h48_001",
+			"created_at":   fixedTime.Format(time.RFC3339),
+			"raw_content":  mod001RawJSON,
+			"content":      strings.Join(mod001Blocks, "\n"),
+		},
+	}
+	recRecordJSON, err := json.Marshal(recRecordObj)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	recRecordBlocks := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_body", datamark.Frame("tool:recall", string(recRecordJSON), fixedTime))
 	recBodyTok, err := pc11CountAnthropicTurn(counter,
-		`recall:{"history":{"body_runes":4096,"format":"record","message_id":"msg-h48-001","source_seq":1,"through_ord":900}}`,
-		"Data from tool (recall):\n"+datamark.Frame("tool:recall", recRecordBody, fixedTime),
+		`recall:{"history":{"body_runes":4096,"format":"record","message_id":"msg-h48-000000000001","source_seq":1,"through_ord":900}}`,
+		recRecordBlocks...,
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	workerFile := "package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n"
-	wMeta, wStdout := pc11RenderCommandResultBlocks("cat worker_a.go", workerFile, "transcript:1:1", fixedTime)
-	workerReadTok, err := pc11CountAnthropicTurn(counter, `command:{"command":"cat worker_a.go"}`, wMeta, wStdout)
+	wBlocks, _, err := pc11ProjectCommandResultBlocks("call_w_a_1", workerFile)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	workerReadTok, err := pc11CountAnthropicTurn(counter, `command:{"command":"cat worker_a.go"}`, wBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	wCompBlocks := pc11ProjectGenericToolBlocks("complete_leg", "call_w_a_2", datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime))
 	workerCompTok, err := pc11CountAnthropicTurn(counter,
 		`complete_leg:{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}`,
-		"Data from tool (complete_leg):\n"+datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime),
+		wCompBlocks...,
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -627,8 +791,10 @@ func measurePC11ScriptedOccurrences(
 		requestToolsTask:   min(chunkThreshold, reqTaskTok),
 		fanoutDispatch3:    min(chunkThreshold, fanoutTok),
 		updateProgress:     min(chunkThreshold, updProgTok),
-		catModTurnMin:      modFileTok + modUseTok,
-		catModTurnCap:      min(chunkThreshold, modTurnCap),
+		catModFirstMin:     mod001FileTok + mod001UseTok,
+		catModFirstCap:     min(chunkThreshold, mod001TurnCap),
+		catModTurnMin:      mod002FileTok + mod002UseTok,
+		catModTurnCap:      min(chunkThreshold, mod002TurnCap),
 		writeImplTurn:      min(chunkThreshold, writeImplTok),
 		restartBoot2Turn:   min(chunkThreshold, restartBoot2Tok),
 		recallIndexTurn:    min(chunkThreshold, recIdxTok),
@@ -825,6 +991,8 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 		}
 	case "implementation_long":
 		switch step {
+		case 2:
+			return occ.catModFirstCap, occ.catModFirstMin
 		case totalCoord - 3:
 			return occ.writeImplTurn, occ.writeImplTurn
 		case totalCoord - 2:
@@ -838,6 +1006,8 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 		}
 	case "restart_mid_session":
 		switch step {
+		case 2:
+			return occ.catModFirstCap, occ.catModFirstMin
 		case 151:
 			return occ.restartBoot2Turn, occ.restartBoot2Turn
 		case totalCoord - 1:
@@ -849,6 +1019,8 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 		}
 	default: // review_short
 		switch step {
+		case 2:
+			return occ.catModFirstCap, occ.catModFirstMin
 		case totalCoord - 1:
 			return occ.recallIndexTurn, occ.recallIndexTurn
 		case totalCoord:
