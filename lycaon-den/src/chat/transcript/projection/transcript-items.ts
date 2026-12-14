@@ -12,7 +12,11 @@ import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
 import { catalogOwn, presentedToolName } from "../../tool/presented-tool-name.ts";
-import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS } from "../../tool/tool-presentation.generated.ts";
+import {
+  TOOL_CHAT_ITEMS,
+  TOOL_CHICKLET_TITLE_KEYS,
+  TOOL_CHAT_ITEM,
+} from "../../tool/tool-presentation.generated.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { isDenTranscriptMessage, isInternalTranscriptUserMessage } from "./message-transcript.ts";
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
@@ -27,7 +31,6 @@ import {
   MESSAGE_VISIBILITY,
   TOOL_RESULT_OUTCOME,
 } from "../../../api/vocab.generated.ts";
-import { TOOL_CHAT_ITEM } from "../../tool/tool-presentation-vocab.ts";
 
 const MESSAGE_KIND_PRESENTATION = {
   ASSISTANT: "assistant",

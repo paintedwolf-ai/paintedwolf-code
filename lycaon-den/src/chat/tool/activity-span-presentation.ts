@@ -3,7 +3,7 @@ import { isWaitTool } from "../session/wait-target-activity.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import { classifyToolKind, type ToolPartView } from "./tool-part-model.ts";
 import { isFormProgramTool } from "./tool-transcript-visibility.ts";
-import { TOOL_CARD_KIND } from "./tool-presentation-vocab.ts";
+import { TOOL_CARD_KIND } from "./tool-presentation.generated.ts";
 
 export function findMemberByCallId(part: ToolPartView, id: string | undefined): ToolPartView | undefined {
   if (!id) return undefined;

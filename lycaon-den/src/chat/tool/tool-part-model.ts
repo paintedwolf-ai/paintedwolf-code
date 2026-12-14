@@ -33,8 +33,8 @@ import {
   STATUS_FROM_ACTION_TOOLS,
   TOOL_CARD_KINDS,
   type ToolCardKind,
+  TOOL_CARD_KIND,
 } from "./tool-presentation.generated.ts";
-import { TOOL_CARD_KIND } from "./tool-presentation-vocab.ts";
 import { MESSAGE_ORIGIN_EXTERNALLY_AUTHORED } from "../../api/message-origin.generated.ts";
 import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {

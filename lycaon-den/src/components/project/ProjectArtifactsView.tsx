@@ -125,8 +125,7 @@ export function ProjectArtifactsView(props: Props) {
         session_id?: string;
       } = { limit: ARTIFACTS_PAGE_SIZE };
       if (args.cursor) query.cursor = args.cursor;
-      const ALL_SOURCES = "all" as const;
-  if (args.source !== ALL_SOURCES) query.source = args.source;
+      if (args.source !== ALL_FILTER) query.source = args.source;
       if (args.chat !== "all") query.session_id = args.chat;
       return c.listProjectArtifacts(args.projectId, query);
     },

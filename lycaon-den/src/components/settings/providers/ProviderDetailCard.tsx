@@ -26,6 +26,7 @@ import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { CloudflareAccountField } from "./CloudflareAccountField.tsx";
 import {
+  ENDPOINT_STYLE_UNKNOWN,
   PROVIDER_LABEL_MAX,
   contextWindowStateCopy,
   endpointLabel,
@@ -63,8 +64,6 @@ export type ProviderDetailCardProps = {
     failure: NonNullable<ProviderCardDraft["refreshFailure"]>,
   ) => JSX.Element;
 };
-
-const PROVIDER_ENDPOINT_UNKNOWN = "unknown" as const;
 
 export function ProviderDetailCard(props: ProviderDetailCardProps) {
   const provider = () => props.provider();
@@ -188,11 +187,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         <button type="submit" disabled={props.card(provider().id).savingConcurrency}>Save</button>
       </form>
 
-      <Show when={providerContextWindowState(provider()) === PROVIDER_ENDPOINT_UNKNOWN}>
+      <Show when={providerContextWindowState(provider()) === "unknown"}>
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>
       </Show>
 
-      <Show when={endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_UNKNOWN}>
+      <Show when={endpointStyle(provider().endpoint_style) === ENDPOINT_STYLE_UNKNOWN}>
         <p class="den-settings-hint">{MODELS_SETTINGS_COPY.providerEndpointUnknownHint}</p>
       </Show>
       <Show when={editableEndpointStyle(provider().endpoint_style)} keyed>

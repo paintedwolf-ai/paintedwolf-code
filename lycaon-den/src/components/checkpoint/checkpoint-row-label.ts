@@ -9,7 +9,7 @@ import {
 } from "../../chat/checkpoint/approval-display.ts";
 import { checkpointKindKnown, type PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { APPROVAL_SUBJECT_KIND, CHECKPOINT_KIND } from "../../api/vocab.generated.ts";
-import { TOOL_CARD_KIND } from "../../chat/tool/tool-presentation-vocab.ts";
+import { TOOL_CARD_KIND } from "../../chat/tool/tool-presentation.generated.ts";
 
 /** Labels both queue rows and minimized cards. */
 export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {

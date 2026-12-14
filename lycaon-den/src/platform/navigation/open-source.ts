@@ -17,6 +17,8 @@ export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
 /** A navigation entry kind, or unknown until the host listing is asked. */
 export type SourceEntryKind = NavigationEntryKind | "unknown";
+export const SOURCE_ENTRY_KIND_UNKNOWN = "unknown" as const;
+export const SOURCE_ENTRY_KIND_MISSING = "missing" as const;
 
 export type OpenSourceLocationArgs = {
   projectId: string;

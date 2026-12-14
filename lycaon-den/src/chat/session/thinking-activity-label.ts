@@ -18,6 +18,8 @@ import { resolveChickletTitle } from "../tool/tool-chicklet-titles.ts";
 import {
   TOOL_ACTIVITY_PRESENTATION,
   TOOL_CHICKLET_RUNNING_LABELS,
+  TOOL_ACTIVITY_ROLE,
+  TOOL_CARD_KIND,
 } from "../tool/tool-presentation.generated.ts";
 import {
   classifyToolKind,
@@ -54,7 +56,6 @@ import {
   LLM_RETRY_REASON,
   MESSAGE_ROLE,
 } from "../../api/vocab.generated.ts";
-import { TOOL_ACTIVITY_ROLE, TOOL_CARD_KIND } from "../tool/tool-presentation-vocab.ts";
 
 /** Signal source breaks equal-weight ties. */
 export type ActivityLabelSource =

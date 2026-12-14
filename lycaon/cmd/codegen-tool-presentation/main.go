@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -103,6 +104,8 @@ func renderTS(cfg Config, retirements map[string]toolRetirement) []byte {
 
 	b.WriteString("/** Card rendering family values declared by the presentation catalog. */\n")
 	writeUnionType(&b, "ToolCardKind", KindValues())
+	b.WriteString("\n")
+	writeUnionConstants(&b, "TOOL_CARD_KIND", "ToolCardKind", KindValues())
 	b.WriteString("\n/** Card rendering family — omitted tools render as \"generic\". */\n")
 	writeTypedStringMap(&b, "TOOL_CARD_KINDS", "ToolCardKind", cfg.Kinds())
 	b.WriteString("\n")
@@ -122,16 +125,10 @@ func renderTS(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("};\n\n")
 
 	b.WriteString("/** How a coordination tool's call reads in the chat: a note or a question. */\n")
-	b.WriteString("export type ToolChatItem =")
-	for i, item := range ChatItemValues() {
-		if i > 0 {
-			b.WriteString(" |")
-		}
-		b.WriteString(" ")
-		b.WriteString(strconv.Quote(string(item)))
-	}
-	b.WriteString(";\n\n")
-	b.WriteString("/** Chat item each coordination tool declares; other tools declare none. */\n")
+	writeUnionType(&b, "ToolChatItem", ChatItemValues())
+	b.WriteString("\n")
+	writeUnionConstants(&b, "TOOL_CHAT_ITEM", "ToolChatItem", ChatItemValues())
+	b.WriteString("\n/** Chat item each coordination tool declares; other tools declare none. */\n")
 	b.WriteString("export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {\n")
 	chatItems := cfg.ChatItems()
 	for _, name := range sortedKeys(chatItems) {
@@ -186,6 +183,8 @@ func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[stri
 	b.WriteString("/** Program activity class for tools that project command-program rows. */\n")
 	writeUnionType(b, "ToolProgramActivity", ProgramActivityValues())
 	b.WriteString("\n")
+	writeUnionConstants(b, "TOOL_PROGRAM_ACTIVITY_KIND", "ToolProgramActivity", ProgramActivityValues())
+	b.WriteString("\n")
 	writeTypedStringMap(b, "TOOL_PROGRAM_ACTIVITY", "ToolProgramActivity", cfg.ProgramActivities())
 	b.WriteString("\n")
 
@@ -212,11 +211,15 @@ func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[stri
 	b.WriteString("/** Watch-control role declared by watch-related tools. */\n")
 	writeUnionType(b, "ToolWatchRole", WatchRoleValues())
 	b.WriteString("\n")
+	writeUnionConstants(b, "TOOL_WATCH_ROLE", "ToolWatchRole", WatchRoleValues())
+	b.WriteString("\n")
 	writeTypedStringMap(b, "TOOL_WATCH_ROLES", "ToolWatchRole", cfg.WatchRoles())
 	b.WriteString("\n")
 
 	b.WriteString("/** Specialized argument-title formatter declared by a tool. */\n")
 	writeUnionType(b, "ToolTitleFormat", TitleFormatValues())
+	b.WriteString("\n")
+	writeUnionConstants(b, "TOOL_TITLE_FORMAT", "ToolTitleFormat", TitleFormatValues())
 	b.WriteString("\n")
 	writeTypedStringMap(b, "TOOL_TITLE_FORMATS", "ToolTitleFormat", cfg.TitleFormats())
 	b.WriteString("\n")
@@ -241,6 +244,8 @@ func writeActivityPresentation(b *bytes.Buffer, cfg Config) {
 		}
 		b.WriteString("\n")
 	}
+	b.WriteString("\n")
+	writeUnionConstants(b, "TOOL_ACTIVITY_ROLE", "ToolActivityRole", roles)
 	b.WriteString("\n/** Role headline rank by intent specificity; a span keeps its highest tier. */\n")
 	b.WriteString("export const ACTIVITY_ROLE_TIERS: Readonly<Record<ToolActivityRole, number>> = {\n")
 	for _, role := range roles {
@@ -319,6 +324,22 @@ func writeUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
 		b.WriteString(strconv.Quote(string(value)))
 	}
 	b.WriteString(";\n")
+}
+
+func writeUnionConstants[T ~string](b *bytes.Buffer, constName, typeName string, values []T) {
+	b.WriteString("export const ")
+	b.WriteString(constName)
+	b.WriteString(" = {\n")
+	for _, value := range values {
+		b.WriteString("  ")
+		b.WriteString(strings.ToUpper(string(value)))
+		b.WriteString(": ")
+		b.WriteString(strconv.Quote(string(value)))
+		b.WriteString(",\n")
+	}
+	b.WriteString("} as const satisfies Record<string, ")
+	b.WriteString(typeName)
+	b.WriteString(">;\n")
 }
 
 func writeTypedStringMap[T ~string](b *bytes.Buffer, name, valueType string, values map[string]T) {

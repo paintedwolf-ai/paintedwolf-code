@@ -1,11 +1,15 @@
 import { classifyToolKind, isLoopbackTarget } from "./tool-part-model.ts";
 import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
-import { ACTIVITY_ROLE_TIERS, TOOL_ACTIVITY_PRESENTATION } from "./tool-presentation.generated.ts";
-import type { ToolActivityRole } from "./tool-presentation.generated.ts";
+import {
+  ACTIVITY_ROLE_TIERS,
+  TOOL_ACTIVITY_PRESENTATION,
+  type ToolActivityRole,
+  TOOL_ACTIVITY_ROLE,
+  TOOL_CARD_KIND,
+} from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 import type { ActivitySpanEntry, RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { LOCAL_AI_LABEL } from "../turnload/turn-load-rows.ts";
-import { TOOL_ACTIVITY_ROLE, TOOL_CARD_KIND } from "./tool-presentation-vocab.ts";
 
 const INDEX_WARMING_ACTIVITY = { headline: "researching", weight: 1, role: "research" as const } as const;
 /** A decision row joins its span the way request_tools does: it never names the work. */

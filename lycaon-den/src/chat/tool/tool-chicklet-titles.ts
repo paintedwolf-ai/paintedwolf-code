@@ -8,8 +8,8 @@ import {
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
   TOOL_TITLE_FORMATS,
+  TOOL_TITLE_FORMAT,
 } from "./tool-presentation.generated.ts";
-import { TOOL_TITLE_FORMAT } from "./tool-presentation-vocab.ts";
 
 /** Returns declared keys or the catalog fallback for runtime tools. */
 function chickletKeysForTool(tool: string): {

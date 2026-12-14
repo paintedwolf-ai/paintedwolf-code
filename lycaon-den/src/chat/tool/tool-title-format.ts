@@ -2,8 +2,8 @@ import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FORMATS,
+  TOOL_TITLE_FORMAT,
 } from "./tool-presentation.generated.ts";
-import { TOOL_TITLE_FORMAT } from "./tool-presentation-vocab.ts";
 
 function displayLine(value: string): string | undefined {
   for (const line of value.split("\n")) {

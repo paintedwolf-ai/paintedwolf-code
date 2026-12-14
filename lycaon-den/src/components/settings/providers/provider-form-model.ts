@@ -98,6 +98,8 @@ const ENDPOINT_STYLES = {
   derived: true,
 } as const satisfies Record<ProviderEndpointStyle, true>;
 
+export const ENDPOINT_STYLE_UNKNOWN = "unknown" as const;
+
 /** The host omits the catalog default `url`; a style this version does not know stays unknown. */
 export function endpointStyle(value: string | undefined): ProviderEndpointStyle | "unknown" {
   if (!value) return "url";

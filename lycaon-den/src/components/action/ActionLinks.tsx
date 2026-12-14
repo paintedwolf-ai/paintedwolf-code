@@ -4,6 +4,7 @@ import type { CardAction } from "../../chat/action/action-merge.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import type { ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
+import { SOURCE_ENTRY_KIND_UNKNOWN } from "../../platform/navigation/open-source.ts";
 import { openInSearch } from "../../search/search-nav.ts";
 import { turnLoadRowSummary } from "../../chat/turnload/turn-load-rows.ts";
 import { useToolContent } from "../../chat/tool/tool-content.tsx";
@@ -167,8 +168,7 @@ function Opener(props: { opener: ActionOpener; part: ToolPartView; projectId?: s
             if (!target || target.kind !== "live" || !target.rootId) return undefined;
             // Only a host-recorded kind makes a navigation target; otherwise the link asks the host.
             const entryKind = target.entryKind;
-            const UNKNOWN_ENTRY_KIND = "unknown" as const;
-  if (!entryKind || entryKind === UNKNOWN_ENTRY_KIND) return undefined;
+            if (!entryKind || entryKind === SOURCE_ENTRY_KIND_UNKNOWN) return undefined;
             return {
               project_id: target.projectId,
               root_id: target.rootId,

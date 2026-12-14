@@ -3,7 +3,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
-import { TOOL_WATCH_ROLES } from "../../chat/tool/tool-presentation.generated.ts";
+import { TOOL_WATCH_ROLES, TOOL_WATCH_ROLE } from "../../chat/tool/tool-presentation.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { formatHostWatchError } from "../../watches/watch-format.ts";
@@ -17,7 +17,6 @@ import {
   sessionWatchesFor,
 } from "../../watches/watches-store.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
-import { TOOL_WATCH_ROLE } from "../../chat/tool/tool-presentation-vocab.ts";
 
 type Props = {
   part: ToolPartView;
