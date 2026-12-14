@@ -136,6 +136,26 @@ type credentialStepStats struct {
 	pubWaitNS    atomic.Int64
 }
 
+// credentialStepCounts holds work counts for one credential root step.
+type credentialStepCounts struct {
+	Enumerations int64
+	Directories  int64
+	Candidates   int64
+	Bytes        int64
+}
+
+// credentialStepTimings holds duration breakdowns in milliseconds for one step.
+type credentialStepTimings struct {
+	SeedMS            int64
+	HarvestMS         int64
+	ReadMS            int64
+	AuthoredMS        int64
+	CommitMS          int64
+	LockWaitMS        int64
+	PublicationWaitMS int64
+	DurationMS        int64
+}
+
 // credentialStepRecord is the immutable diagnostic record for one root step.
 type credentialStepRecord struct {
 	ProjectID                string
@@ -166,19 +186,9 @@ type credentialStepRecord struct {
 	ScopeCount               int
 	ScopeMaxDepth            int
 	RootIncluded             bool
-	Enumerations             int64
-	Directories              int64
-	Candidates               int64
-	Bytes                    int64
-	SeedMS                   int64
-	HarvestMS                int64
-	ReadMS                   int64
-	AuthoredMS               int64
-	CommitMS                 int64
-	LockWaitMS               int64
-	PublicationWaitMS        int64
+	Counts                   credentialStepCounts
+	Timings                  credentialStepTimings
 	Result                   observability.PhaseResult
-	DurationMS               int64
 }
 
 func (r credentialStepRecord) slogAttrs() []any {
@@ -211,13 +221,13 @@ func (r credentialStepRecord) slogAttrs() []any {
 		"scope_count", r.ScopeCount,
 		"scope_max_depth", r.ScopeMaxDepth,
 		"root_included", r.RootIncluded,
-		"enumerations", r.Enumerations,
-		"directories", r.Directories,
-		"credential_candidates", r.Candidates,
-		"credential_bytes", r.Bytes,
-		"seed_ms", r.SeedMS,
-		"harvest_ms", r.HarvestMS,
-		"publication_wait_ms", r.PublicationWaitMS,
+		"enumerations", r.Counts.Enumerations,
+		"directories", r.Counts.Directories,
+		"credential_candidates", r.Counts.Candidates,
+		"credential_bytes", r.Counts.Bytes,
+		"seed_ms", r.Timings.SeedMS,
+		"harvest_ms", r.Timings.HarvestMS,
+		"publication_wait_ms", r.Timings.PublicationWaitMS,
 	}
 }
 
@@ -481,22 +491,25 @@ func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepS
 		OpeningEpoch: step.openingEpoch, QueueSize: step.queueSize,
 		OldestAgeMS: step.oldestAgeMS, DiscardedPreCut: step.discardedPreCut, ScopeCount: step.scopeCount,
 		ScopeMaxDepth: step.scopeMaxDepth, RootIncluded: step.rootIncluded,
-		PublicationWaitMS: pubMS, Result: stepResult(err), DurationMS: durMS,
+		Timings: credentialStepTimings{PublicationWaitMS: pubMS, DurationMS: durMS},
+		Result:  stepResult(err),
 	}
 	if rec.EpochBootID == "" {
 		rec.EpochBootID = step.inputEpoch.BootID
 	}
 	if stats != nil {
-		rec.Enumerations = stats.enumerations.Load()
-		rec.Directories = stats.directories.Load()
-		rec.Candidates = stats.candidates.Load()
-		rec.Bytes = stats.bytes.Load()
-		rec.SeedMS = stats.seedNS.Load() / int64(time.Millisecond)
-		rec.HarvestMS = stats.harvestNS.Load() / int64(time.Millisecond)
-		rec.ReadMS = stats.readNS.Load() / int64(time.Millisecond)
-		rec.AuthoredMS = stats.authoredNS.Load() / int64(time.Millisecond)
-		rec.CommitMS = stats.commitNS.Load() / int64(time.Millisecond)
-		rec.LockWaitMS = stats.lockWaitNS.Load() / int64(time.Millisecond)
+		rec.Counts = credentialStepCounts{
+			Enumerations: stats.enumerations.Load(),
+			Directories:  stats.directories.Load(),
+			Candidates:   stats.candidates.Load(),
+			Bytes:        stats.bytes.Load(),
+		}
+		rec.Timings.SeedMS = stats.seedNS.Load() / int64(time.Millisecond)
+		rec.Timings.HarvestMS = stats.harvestNS.Load() / int64(time.Millisecond)
+		rec.Timings.ReadMS = stats.readNS.Load() / int64(time.Millisecond)
+		rec.Timings.AuthoredMS = stats.authoredNS.Load() / int64(time.Millisecond)
+		rec.Timings.CommitMS = stats.commitNS.Load() / int64(time.Millisecond)
+		rec.Timings.LockWaitMS = stats.lockWaitNS.Load() / int64(time.Millisecond)
 	}
 	return rec
 }
