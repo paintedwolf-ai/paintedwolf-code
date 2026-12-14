@@ -677,8 +677,18 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		badTuple *reloadObservedTuple
 		started  sync.WaitGroup
 		wg       sync.WaitGroup
+		stopOnce sync.Once
 	)
 	done := make(chan struct{})
+	stopReaders := func() {
+		stopOnce.Do(func() {
+			close(done)
+			wg.Wait()
+		})
+	}
+	// Registered after newWireEchoServer's t.Cleanup(srv.Close), so LIFO
+	// cleanup always stops and joins readers before srv.Close() even on t.Fatal.
+	t.Cleanup(stopReaders)
 	const readers = 4
 	started.Add(readers)
 	for range readers {
@@ -714,15 +724,16 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		name    string
 		yaml    string
 		wantErr bool
+		wantRev string
 	}{
-		{"rejected-after-A", reloadRaceRejected, true},
-		{"revB", reloadRaceRevB, false},
-		{"rejected-after-B", reloadRaceRejected, true},
-		{"revC-overrides-removed", reloadRaceRevC, false},
-		{"rejected-after-C", reloadRaceRejected, true},
-		{"revA-again", reloadRaceRevA, false},
-		{"revB-again", reloadRaceRevB, false},
-		{"revC-final", reloadRaceRevC, false},
+		{"rejected-after-A", reloadRaceRejected, true, "revA"},
+		{"revB", reloadRaceRevB, false, "revB"},
+		{"rejected-after-B", reloadRaceRejected, true, "revB"},
+		{"revC-overrides-removed", reloadRaceRevC, false, "revC"},
+		{"rejected-after-C", reloadRaceRejected, true, "revC"},
+		{"revA-again", reloadRaceRevA, false, "revA"},
+		{"revB-again", reloadRaceRevB, false, "revB"},
+		{"revC-final", reloadRaceRevC, false, "revC"},
 	}
 	for _, step := range steps {
 		testutil.FailErr(t, "write "+step.name, os.WriteFile(localPath, []byte(step.yaml), 0o600))
@@ -731,20 +742,19 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s: expected reload error, got nil", step.name)
 			}
-			continue
+		} else {
+			testutil.FailErr(t, "reload "+step.name, err)
 		}
-		testutil.FailErr(t, "reload "+step.name, err)
 		got := readTuple()
 		name, ok := validTuples[got]
-		if !ok {
-			t.Fatalf("post-%s tuple invalid: %+v", step.name, got)
+		if !ok || name != step.wantRev {
+			t.Fatalf("post-%s revision = %q (ok=%v, tuple=%+v), want %s", step.name, name, ok, got, step.wantRev)
 		}
 		mu.Lock()
 		seenRevs[name]++
 		mu.Unlock()
 	}
-	close(done)
-	wg.Wait()
+	stopReaders()
 
 	if badTuple != nil {
 		t.Fatalf("concurrent reader observed mixed or rejected revision tuple: %+v", *badTuple)
