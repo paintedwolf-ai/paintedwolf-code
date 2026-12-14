@@ -178,9 +178,8 @@ func TestWH07UnknownOutcomeThenSettlementWithoutDoubleCounting(t *testing.T) {
 
 	testutil.FailErr(t, "begin call", tracker.BeginCall(ctx, evt))
 	testutil.FailErr(t, "mark unknown", tracker.MarkCallUnknown(ctx, evt.ID))
-	got, err := h.engine.ActiveRunSpend(ctx, root.ID)
-	if err != nil || !got.Missing || got.NanoUSD != 0 {
-		t.Fatalf("after unknown outcome: spend=%+v err=%v", got, err)
+	if got, err := h.engine.ActiveRunSpend(ctx, root.ID); !errors.Is(err, cost.ErrWatchAccounting) {
+		t.Fatalf("after unknown outcome: spend=%+v err=%v want ErrWatchAccounting", got, err)
 	}
 	if err := guard.Check(ctx, root.ID, root); !errors.Is(err, cost.ErrWatchAccounting) {
 		t.Fatalf("unknown outcome must block spend guard: %v", err)
@@ -189,9 +188,9 @@ func TestWH07UnknownOutcomeThenSettlementWithoutDoubleCounting(t *testing.T) {
 	// Late settlement of the same provider call clears missing and records the charge once.
 	testutil.FailErr(t, "settle usage", tracker.RecordUsage(ctx, evt))
 	testutil.FailErr(t, "duplicate settlement", tracker.RecordUsage(ctx, evt))
-	got, err = h.engine.ActiveRunSpend(ctx, root.ID)
-	if err != nil || got.Missing || got.NanoUSD != nanos {
-		t.Fatalf("after settlement: spend=%+v err=%v want NanoUSD=%d Missing=false", got, err, nanos)
+	got, err := h.engine.ActiveRunSpend(ctx, root.ID)
+	if err != nil || got.NanoUSD != nanos {
+		t.Fatalf("after settlement: spend=%+v err=%v want NanoUSD=%d", got, err, nanos)
 	}
 	testutil.FailErr(t, "guard allows under-cap settled run", guard.Check(ctx, root.ID, root))
 	testutil.FailErr(t, "settle run", h.engine.SettleRunByID(ctx, run.RunID, root.ID, RunCompleted))
