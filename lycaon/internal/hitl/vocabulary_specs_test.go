@@ -48,10 +48,24 @@ func TestApprovalGrantCategorySpecsComplete(t *testing.T) {
 	if len(categories) == 0 {
 		t.Fatal("AllApprovalGrantCategories returned empty slice")
 	}
-	for _, cat := range categories {
+	// Returned slice must be a defensive copy.
+	first := categories[0]
+	categories[0] = "mutated"
+	if got := AllApprovalGrantCategories()[0]; got != first {
+		t.Fatalf("AllApprovalGrantCategories returned aliased slice: got %q, want %q", got, first)
+	}
+
+	for _, cat := range AllApprovalGrantCategories() {
 		spec, ok := ApprovalGrantCategorySpecFor(cat)
 		if !ok || spec.Category != cat {
 			t.Fatalf("ApprovalGrantCategorySpecFor(%q) = (%+v, %v)", cat, spec, ok)
+		}
+		if spec.InternalOnly {
+			if spec.DeviceRungAllowed {
+				t.Errorf("internal-only category %q must not allow device rung", cat)
+			}
+		} else if spec.WireCategory != api.ApprovalGrantCategory(cat) {
+			t.Errorf("public category %q WireCategory = %q, want %q", cat, spec.WireCategory, cat)
 		}
 		grant := ApprovalGrant{Predicate: ApprovalGrantPredicate{Category: cat}}
 		gotEffects := ElevatedGrantEffects(grant)

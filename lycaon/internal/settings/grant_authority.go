@@ -384,12 +384,14 @@ func coverageForRule(rule ApprovalRule) string {
 		return agentPolicyCoverage(rule.Pattern)
 	case ApprovalCategoryHostResource:
 		return "use of host resources `" + strings.ReplaceAll(rule.Pattern, ",", "`, `") + "`"
-	case ApprovalCategoryTool, ApprovalCategoryCommand, ApprovalCategorySocketPath,
+	case ApprovalCategoryTool:
+		return "the `" + rule.Pattern + "` tool"
+	case ApprovalCategoryCommand, ApprovalCategorySocketPath,
 		ApprovalCategorySecret, ApprovalCategorySecretRedact, ApprovalCategoryActionSet,
 		ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort:
-		return "the `" + rule.Pattern + "` tool"
+		return ""
 	default:
-		return "the `" + rule.Pattern + "` tool"
+		return ""
 	}
 }
 
@@ -440,6 +442,10 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		if grant.Scope != hitl.ApprovalGrantScopeOnce || grant.Predicate.ControlPlane == nil || !grant.Predicate.ControlPlane.Valid() {
 			return false, fmt.Errorf("control_plane grant must be a valid once grant")
 		}
+	}
+	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && spec.InternalOnly && spec.WireCategory == "" &&
+		grant.Scope != hitl.ApprovalGrantScopeOnce && grant.Scope != hitl.ApprovalGrantScopeChat {
+		return false, fmt.Errorf("internal-only approval category %q cannot acquire durable %s authority", grant.Predicate.Category, grant.Scope)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryHost && grant.Predicate.Host == nil && strings.TrimSpace(grant.Predicate.Pattern) != "" {
 		hostSubj := hitl.HostSubjectFromPattern(grant.Predicate.Pattern)

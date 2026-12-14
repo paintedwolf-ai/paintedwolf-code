@@ -32,33 +32,6 @@ const (
 	ApprovalTargetProcessInventory  ApprovalTargetKind = "process_inventory"
 )
 
-// AllApprovalTargetKinds returns every declared approval target kind.
-func AllApprovalTargetKinds() []ApprovalTargetKind {
-	return []ApprovalTargetKind{
-		ApprovalTargetAction,
-		ApprovalTargetDestination,
-		ApprovalTargetPackage,
-		ApprovalTargetSocket,
-		ApprovalTargetDirectIP,
-		ApprovalTargetLocalPort,
-		ApprovalTargetLocalListen,
-		ApprovalTargetLoopbackConnect,
-		ApprovalTargetSecret,
-		ApprovalTargetWriteRoot,
-		ApprovalTargetCredentialFile,
-		ApprovalTargetKeyMaterial,
-		ApprovalTargetReadPath,
-		ApprovalTargetPath,
-		ApprovalTargetControlPlaneRead,
-		ApprovalTargetControlPlaneWrite,
-		ApprovalTargetHostExecution,
-		ApprovalTargetProcessControl,
-		ApprovalTargetCredentialStore,
-		ApprovalTargetProcess,
-		ApprovalTargetProcessInventory,
-	}
-}
-
 // ApprovalTargetKindControlPlane returns the typed target kind for a control-plane access mode.
 func ApprovalTargetKindControlPlane(access confine.FilesystemAccess) ApprovalTargetKind {
 	switch access {
@@ -88,27 +61,53 @@ const (
 	axisControlPlaneWrite coverageAxis = "control_plane_write"
 )
 
-var approvalTargetAxes = map[ApprovalTargetKind]coverageAxis{
-	ApprovalTargetAction:            axisAction,
-	ApprovalTargetDestination:       axisAction,
-	ApprovalTargetPackage:           axisAction,
-	ApprovalTargetHostExecution:     axisAction,
-	ApprovalTargetProcessControl:    axisAction,
-	ApprovalTargetCredentialStore:   axisAction,
-	ApprovalTargetProcess:           axisAction,
-	ApprovalTargetProcessInventory:  axisAction,
-	ApprovalTargetSocket:            axisSocket,
-	ApprovalTargetDirectIP:          axisDirectIP,
-	ApprovalTargetLocalPort:         axisLocalPort,
-	ApprovalTargetLocalListen:       axisLocalListen,
-	ApprovalTargetLoopbackConnect:   axisLoopbackConnect,
-	ApprovalTargetSecret:            axisSecret,
-	ApprovalTargetWriteRoot:         axisWritePath,
-	ApprovalTargetCredentialFile:    axisWritePath,
-	ApprovalTargetKeyMaterial:       axisWritePath,
-	ApprovalTargetReadPath:          axisReadPath,
-	ApprovalTargetControlPlaneRead:  axisControlPlaneRead,
-	ApprovalTargetControlPlaneWrite: axisControlPlaneWrite,
+type approvalTargetSpec struct {
+	Kind ApprovalTargetKind
+	Axis coverageAxis
+}
+
+// approvalTargetRegistry is the single ordered source of truth for approval target kinds.
+var approvalTargetRegistry = []approvalTargetSpec{
+	{Kind: ApprovalTargetAction, Axis: axisAction},
+	{Kind: ApprovalTargetDestination, Axis: axisAction},
+	{Kind: ApprovalTargetPackage, Axis: axisAction},
+	{Kind: ApprovalTargetSocket, Axis: axisSocket},
+	{Kind: ApprovalTargetDirectIP, Axis: axisDirectIP},
+	{Kind: ApprovalTargetLocalPort, Axis: axisLocalPort},
+	{Kind: ApprovalTargetLocalListen, Axis: axisLocalListen},
+	{Kind: ApprovalTargetLoopbackConnect, Axis: axisLoopbackConnect},
+	{Kind: ApprovalTargetSecret, Axis: axisSecret},
+	{Kind: ApprovalTargetWriteRoot, Axis: axisWritePath},
+	{Kind: ApprovalTargetCredentialFile, Axis: axisWritePath},
+	{Kind: ApprovalTargetKeyMaterial, Axis: axisWritePath},
+	{Kind: ApprovalTargetReadPath, Axis: axisReadPath},
+	{Kind: ApprovalTargetPath, Axis: axisWritePath},
+	{Kind: ApprovalTargetControlPlaneRead, Axis: axisControlPlaneRead},
+	{Kind: ApprovalTargetControlPlaneWrite, Axis: axisControlPlaneWrite},
+	{Kind: ApprovalTargetHostExecution, Axis: axisAction},
+	{Kind: ApprovalTargetProcessControl, Axis: axisAction},
+	{Kind: ApprovalTargetCredentialStore, Axis: axisAction},
+	{Kind: ApprovalTargetProcess, Axis: axisAction},
+	{Kind: ApprovalTargetProcessInventory, Axis: axisAction},
+}
+
+var approvalTargetIndex = buildApprovalTargetIndex()
+
+func buildApprovalTargetIndex() map[ApprovalTargetKind]coverageAxis {
+	idx := make(map[ApprovalTargetKind]coverageAxis, len(approvalTargetRegistry))
+	for _, spec := range approvalTargetRegistry {
+		idx[spec.Kind] = spec.Axis
+	}
+	return idx
+}
+
+// AllApprovalTargetKinds returns every declared approval target kind in registry order.
+func AllApprovalTargetKinds() []ApprovalTargetKind {
+	out := make([]ApprovalTargetKind, len(approvalTargetRegistry))
+	for i, spec := range approvalTargetRegistry {
+		out[i] = spec.Kind
+	}
+	return out
 }
 
 func requiredCoverageAxis(target ApprovalTarget) coverageAxis {
@@ -118,7 +117,7 @@ func requiredCoverageAxis(target ApprovalTarget) coverageAxis {
 		}
 		return axisWritePath
 	}
-	if axis, ok := approvalTargetAxes[target.Kind]; ok {
+	if axis, ok := approvalTargetIndex[target.Kind]; ok {
 		return axis
 	}
 	return axisAction

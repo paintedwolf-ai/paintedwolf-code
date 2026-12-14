@@ -3,16 +3,23 @@ package hitl
 import "github.com/lycaon/lycaon/pkg/api"
 
 // Additional grant category identifiers shared across settings and capability admin.
+// Overlapping categories reuse the authoritative wire constants from pkg/api.
 const (
-	ApprovalGrantCategoryTool         = "tool"
-	ApprovalGrantCategoryCommand      = "command"
-	ApprovalGrantCategoryHostResource = "host_resource"
-	ApprovalGrantCategoryAgentPolicy  = "agent_policy"
+	ApprovalGrantCategoryTool         = string(api.ApprovalGrantCategoryTool)
+	ApprovalGrantCategoryCommand      = string(api.ApprovalCategoryCommand)
+	ApprovalGrantCategoryHostResource = string(api.ApprovalGrantCategoryHostResource)
+	ApprovalGrantCategoryAgentPolicy  = string(api.ApprovalGrantCategoryAgentPolicy)
 )
 
 // ApprovalGrantCategorySpec declares the shared host behavior of one grant category.
 type ApprovalGrantCategorySpec struct {
 	Category string
+	// WireCategory is the wire enum value emitted when projecting this grant to
+	// Settings/API. Empty means the category is strictly host-internal and must
+	// never leak onto the wire.
+	WireCategory api.ApprovalGrantCategory
+	// InternalOnly marks categories outside the public api.ApprovalGrantCategory enum.
+	InternalOnly bool
 	// TypedOverlayMatcher is true when grant matching is handled by a dedicated
 	// typed cover function instead of generic rule/predicate matching.
 	TypedOverlayMatcher bool
@@ -28,112 +35,128 @@ type ApprovalGrantCategorySpec struct {
 	ElevatedEffect api.ElevatedAccessEffect
 }
 
-var approvalGrantCategorySpecs = map[string]ApprovalGrantCategorySpec{
-	ApprovalGrantCategoryTool: {
-		Category: ApprovalGrantCategoryTool,
+// approvalGrantCategoryRegistry is the single ordered source of truth for all
+// host approval grant categories.
+var approvalGrantCategoryRegistry = []ApprovalGrantCategorySpec{
+	{
+		Category:     ApprovalGrantCategoryTool,
+		WireCategory: api.ApprovalGrantCategoryTool,
 	},
-	ApprovalGrantCategoryCommand: {
-		Category: ApprovalGrantCategoryCommand,
+	{
+		Category:     ApprovalGrantCategoryCommand,
+		InternalOnly: true,
 	},
-	ApprovalGrantCategoryMCP: {
+	{
 		Category:          ApprovalGrantCategoryMCP,
+		WireCategory:      api.ApprovalGrantCategoryMCP,
 		DeviceRungAllowed: true,
 	},
-	ApprovalGrantCategoryPath: {
+	{
 		Category:          ApprovalGrantCategoryPath,
+		WireCategory:      api.ApprovalGrantCategoryPath,
 		DeviceRungAllowed: true,
 	},
-	ApprovalGrantCategoryHostResource: {
+	{
 		Category:            ApprovalGrantCategoryHostResource,
+		WireCategory:        api.ApprovalGrantCategoryHostResource,
 		TypedOverlayMatcher: true,
 		DeviceRungAllowed:   true,
 	},
-	ApprovalGrantCategoryHost: {
+	{
 		Category:          ApprovalGrantCategoryHost,
+		WireCategory:      api.ApprovalGrantCategoryHost,
 		DeviceRungAllowed: true,
 	},
-	ApprovalGrantCategoryAgentPolicy: {
+	{
 		Category:            ApprovalGrantCategoryAgentPolicy,
+		WireCategory:        api.ApprovalGrantCategoryAgentPolicy,
 		TypedOverlayMatcher: true,
 	},
-	ApprovalGrantCategoryExecutionCapability: {
+	{
 		Category:            ApprovalGrantCategoryExecutionCapability,
+		WireCategory:        api.ApprovalGrantCategoryExecutionCapability,
 		TypedOverlayMatcher: true,
 	},
-	ApprovalGrantCategorySocketPath: {
+	{
 		Category:            ApprovalGrantCategorySocketPath,
+		WireCategory:        api.ApprovalGrantCategorySocketPath,
 		TypedOverlayMatcher: true,
 		RuntimeChatBound:    true,
 		ElevatedEffect:      api.ElevatedAccessEffectLocalService,
 	},
-	ApprovalGrantCategorySocketCapability: {
+	{
 		Category:                ApprovalGrantCategorySocketCapability,
+		WireCategory:            api.ApprovalGrantCategorySocketPath,
+		InternalOnly:            true,
 		TypedOverlayMatcher:     true,
 		RuntimeChatBound:        true,
 		StoredInExternalRuntime: true,
 		ElevatedEffect:          api.ElevatedAccessEffectLocalService,
 	},
-	ApprovalGrantCategoryDirectIP: {
+	{
 		Category:                ApprovalGrantCategoryDirectIP,
+		WireCategory:            api.ApprovalGrantCategoryDirectIP,
 		TypedOverlayMatcher:     true,
 		RuntimeChatBound:        true,
 		StoredInExternalRuntime: true,
 		ElevatedEffect:          api.ElevatedAccessEffectDirectNetwork,
 	},
-	ApprovalGrantCategoryLocalPort: {
+	{
 		Category:            ApprovalGrantCategoryLocalPort,
+		WireCategory:        api.ApprovalGrantCategoryLocalPort,
 		TypedOverlayMatcher: true,
 	},
-	ApprovalGrantCategorySecret: {
-		Category: ApprovalGrantCategorySecret,
+	{
+		Category:     ApprovalGrantCategorySecret,
+		WireCategory: api.ApprovalGrantCategorySecret,
 	},
-	ApprovalGrantCategorySecretRedact: {
-		Category: ApprovalGrantCategorySecretRedact,
+	{
+		Category:     ApprovalGrantCategorySecretRedact,
+		WireCategory: api.ApprovalGrantCategorySecretRedact,
 	},
-	ApprovalGrantCategoryActionSet: {
-		Category: ApprovalGrantCategoryActionSet,
+	{
+		Category:     ApprovalGrantCategoryActionSet,
+		WireCategory: api.ApprovalGrantCategoryActionSet,
 	},
-	ApprovalGrantCategoryPackageCoordinate: {
-		Category: ApprovalGrantCategoryPackageCoordinate,
+	{
+		Category:     ApprovalGrantCategoryPackageCoordinate,
+		WireCategory: api.ApprovalGrantCategoryPackageCoordinate,
 	},
-	ApprovalGrantCategoryEgressCommand: {
-		Category: ApprovalGrantCategoryEgressCommand,
+	{
+		Category:     ApprovalGrantCategoryEgressCommand,
+		WireCategory: api.ApprovalGrantCategoryEgressCommand,
 	},
-	ApprovalGrantCategoryControlPlane: {
-		Category: ApprovalGrantCategoryControlPlane,
+	{
+		Category:     ApprovalGrantCategoryControlPlane,
+		InternalOnly: true,
 	},
-	ApprovalGrantCategoryTrustDestination: {
-		Category: ApprovalGrantCategoryTrustDestination,
+	{
+		Category:     ApprovalGrantCategoryTrustDestination,
+		InternalOnly: true,
 	},
 }
 
-// AllApprovalGrantCategories returns every declared approval grant category.
-func AllApprovalGrantCategories() []string {
-	return []string{
-		ApprovalGrantCategoryTool,
-		ApprovalGrantCategoryCommand,
-		ApprovalGrantCategoryMCP,
-		ApprovalGrantCategoryPath,
-		ApprovalGrantCategoryHostResource,
-		ApprovalGrantCategoryHost,
-		ApprovalGrantCategoryAgentPolicy,
-		ApprovalGrantCategoryExecutionCapability,
-		ApprovalGrantCategorySocketPath,
-		ApprovalGrantCategorySocketCapability,
-		ApprovalGrantCategoryDirectIP,
-		ApprovalGrantCategoryLocalPort,
-		ApprovalGrantCategorySecret,
-		ApprovalGrantCategorySecretRedact,
-		ApprovalGrantCategoryActionSet,
-		ApprovalGrantCategoryPackageCoordinate,
-		ApprovalGrantCategoryEgressCommand,
-		ApprovalGrantCategoryControlPlane,
-		ApprovalGrantCategoryTrustDestination,
+var approvalGrantCategoryIndex = buildApprovalGrantCategoryIndex()
+
+func buildApprovalGrantCategoryIndex() map[string]ApprovalGrantCategorySpec {
+	idx := make(map[string]ApprovalGrantCategorySpec, len(approvalGrantCategoryRegistry))
+	for _, spec := range approvalGrantCategoryRegistry {
+		idx[spec.Category] = spec
 	}
+	return idx
+}
+
+// AllApprovalGrantCategories returns every declared approval grant category in registry order.
+func AllApprovalGrantCategories() []string {
+	out := make([]string, len(approvalGrantCategoryRegistry))
+	for i, spec := range approvalGrantCategoryRegistry {
+		out[i] = spec.Category
+	}
+	return out
 }
 
 // ApprovalGrantCategorySpecFor returns the declared specification for category.
 func ApprovalGrantCategorySpecFor(category string) (ApprovalGrantCategorySpec, bool) {
-	spec, ok := approvalGrantCategorySpecs[category]
+	spec, ok := approvalGrantCategoryIndex[category]
 	return spec, ok
 }

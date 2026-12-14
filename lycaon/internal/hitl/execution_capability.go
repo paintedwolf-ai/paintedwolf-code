@@ -5,7 +5,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const ApprovalGrantCategoryExecutionCapability = "execution_capability"
+const ApprovalGrantCategoryExecutionCapability = string(api.ApprovalGrantCategoryExecutionCapability)
 
 // ExecutionCapability names a declared execution-boundary capability lease.
 type ExecutionCapability string
@@ -25,47 +25,56 @@ type ExecutionCapabilitySpec struct {
 	ElevatedEffect api.ElevatedAccessEffect
 }
 
-var executionCapabilitySpecs = map[ExecutionCapability]ExecutionCapabilitySpec{
-	ExecutionCapabilityHostExecution: {
+// executionCapabilityRegistry is the single ordered source of truth for execution capabilities.
+var executionCapabilityRegistry = []ExecutionCapabilitySpec{
+	{
 		Capability:     ExecutionCapabilityHostExecution,
 		Coverage:       "commands outside the sandbox in this chat, including sudo and setuid programs; filesystem, network, and process effects are unobserved",
 		ElevatedEffect: api.ElevatedAccessEffectHostExecution,
 	},
-	ExecutionCapabilityProcessControl: {
+	{
 		Capability:     ExecutionCapabilityProcessControl,
 		Coverage:       "commands signaling outside their sandbox in this chat; filesystem and network restrictions remain applied",
 		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
 	},
-	ExecutionCapabilityCredentialStore: {
+	{
 		Capability:     ExecutionCapabilityCredentialStore,
 		Coverage:       "commands reading the OS credential store in this chat; filesystem, write, and network restrictions remain applied",
 		ElevatedEffect: api.ElevatedAccessEffectCredentialStore,
 	},
-	ExecutionCapabilityProcessList: {
+	{
 		Capability: ExecutionCapabilityProcessList,
 		Coverage:   "host process inspection in this chat, without process arguments or environment",
 	},
-	ExecutionCapabilityProcessSignal: {
+	{
 		Capability:     ExecutionCapabilityProcessSignal,
 		Coverage:       "signaling host processes in this chat; every call still resolves exact process instances",
 		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
 	},
 }
 
-// AllExecutionCapabilities returns every declared execution capability.
-func AllExecutionCapabilities() []ExecutionCapability {
-	return []ExecutionCapability{
-		ExecutionCapabilityHostExecution,
-		ExecutionCapabilityProcessControl,
-		ExecutionCapabilityCredentialStore,
-		ExecutionCapabilityProcessList,
-		ExecutionCapabilityProcessSignal,
+var executionCapabilityIndex = buildExecutionCapabilityIndex()
+
+func buildExecutionCapabilityIndex() map[ExecutionCapability]ExecutionCapabilitySpec {
+	idx := make(map[ExecutionCapability]ExecutionCapabilitySpec, len(executionCapabilityRegistry))
+	for _, spec := range executionCapabilityRegistry {
+		idx[spec.Capability] = spec
 	}
+	return idx
+}
+
+// AllExecutionCapabilities returns every declared execution capability in registry order.
+func AllExecutionCapabilities() []ExecutionCapability {
+	out := make([]ExecutionCapability, len(executionCapabilityRegistry))
+	for i, spec := range executionCapabilityRegistry {
+		out[i] = spec.Capability
+	}
+	return out
 }
 
 // ExecutionCapabilitySpecFor returns the declared specification for capability.
 func ExecutionCapabilitySpecFor(capability string) (ExecutionCapabilitySpec, bool) {
-	spec, ok := executionCapabilitySpecs[ExecutionCapability(capability)]
+	spec, ok := executionCapabilityIndex[ExecutionCapability(capability)]
 	return spec, ok
 }
 

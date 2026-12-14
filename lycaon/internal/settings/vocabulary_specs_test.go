@@ -1,8 +1,11 @@
 package settings
 
 import (
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -64,6 +67,11 @@ func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
 		if got := deviceRungCategory(ApprovalCategory(cat)); got != spec.DeviceRungAllowed {
 			t.Errorf("category %q deviceRungCategory = %v, want %v", cat, got, spec.DeviceRungAllowed)
 		}
+		if spec.InternalOnly {
+			if got := durableSlotScope(ApprovalCategory(cat), gate.Reuse{Scope: gate.ScopeDevice}); got == hitl.ApprovalGrantScopeDevice {
+				t.Errorf("internal-only category %q acquired device scope from durableSlotScope", cat)
+			}
+		}
 		if spec.TypedOverlayMatcher {
 			grant := hitl.ApprovalGrant{
 				ProjectID: "proj-1",
@@ -85,8 +93,150 @@ func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
 				t.Errorf("external-runtime category %q durable ApplyGrant = (%v, %v), want (false, nil)", cat, applied, err)
 			}
 		}
-		if got := coverageForRule(ApprovalRule{Category: ApprovalCategory(cat), Pattern: "sample"}); got == "" && cat != hitl.ApprovalGrantCategoryExecutionCapability {
-			t.Errorf("category %q coverageForRule returned empty", cat)
+	}
+}
+
+func TestCoverageForRuleUsesCategorySpecificCopyOnly(t *testing.T) {
+	typed := []struct {
+		cat     ApprovalCategory
+		pattern string
+		want    string
+	}{
+		{ApprovalCategoryTool, "web_search", "the `web_search` tool"},
+		{ApprovalCategoryPath, "/tmp/demo", "operations on the exact path `/tmp/demo`"},
+		{ApprovalCategoryMCP, "github/issues", "the `github/issues` MCP action"},
+		{ApprovalCategoryHostResource, "audio.input,screen.capture", "use of host resources `audio.input`, `screen.capture`"},
+		{ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability), string(hitl.CapabilityHostExecution), hitl.ExecutionCapabilityCoverage(string(hitl.CapabilityHostExecution))},
+	}
+	for _, tc := range typed {
+		got := coverageForRule(ApprovalRule{Category: tc.cat, Pattern: tc.pattern})
+		if got != tc.want {
+			t.Errorf("coverageForRule(%q, %q) = %q, want %q", tc.cat, tc.pattern, got, tc.want)
 		}
+	}
+	if got := coverageForRule(ApprovalRule{Category: ApprovalCategoryHost, Pattern: "api.example.com"}); got == "" || strings.Contains(got, "tool") {
+		t.Errorf("coverageForRule(host) = %q, want host-specific non-tool copy", got)
+	}
+	if got := coverageForRule(ApprovalRule{Category: ApprovalCategoryAgentPolicy, Pattern: "AGENTS.md"}); got == "" || strings.Contains(got, "tool") {
+		t.Errorf("coverageForRule(agent_policy) = %q, want agent-policy-specific non-tool copy", got)
+	}
+
+	nonRuleCategories := []ApprovalCategory{
+		ApprovalCategoryCommand,
+		ApprovalCategorySocketPath,
+		ApprovalCategorySecret,
+		ApprovalCategorySecretRedact,
+		ApprovalCategoryActionSet,
+		ApprovalCategoryPackageCoordinate,
+		ApprovalCategoryLocalPort,
+		ApprovalCategory(hitl.ApprovalGrantCategoryControlPlane),
+		ApprovalCategory(hitl.ApprovalGrantCategoryTrustDestination),
+		ApprovalCategory("undeclared_category"),
+	}
+	for _, cat := range nonRuleCategories {
+		if got := coverageForRule(ApprovalRule{Category: cat, Pattern: "sample"}); got != "" {
+			t.Errorf("coverageForRule(%q) = %q, want empty (must not fall back to generic tool copy)", cat, got)
+		}
+	}
+}
+
+func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
+	store, err := NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	if err != nil {
+		t.Fatalf("NewApprovalStoreAt: %v", err)
+	}
+	gateImpl := NewRuleApprovalGate(store, Sources{}).(*RuleApprovalGate)
+	now := time.Now().UTC()
+
+	// 1. Durable slot scope respects DeviceRungAllowed and never upgrades tool or internal-only categories to device.
+	deviceReuse := gate.Reuse{Shape: gate.ReusePredicate, Scope: gate.ScopeDevice}
+	scopeCases := []struct {
+		cat  ApprovalCategory
+		want hitl.ApprovalGrantScope
+	}{
+		{ApprovalCategoryHost, hitl.ApprovalGrantScopeDevice},
+		{ApprovalCategoryPath, hitl.ApprovalGrantScopeDevice},
+		{ApprovalCategoryMCP, hitl.ApprovalGrantScopeDevice},
+		{ApprovalCategoryHostResource, hitl.ApprovalGrantScopeDevice},
+		{ApprovalCategoryTool, hitl.ApprovalGrantScopeProject},
+		{ApprovalCategoryCommand, hitl.ApprovalGrantScopeProject},
+		{ApprovalCategory(hitl.ApprovalGrantCategoryControlPlane), hitl.ApprovalGrantScopeProject},
+		{ApprovalCategory(hitl.ApprovalGrantCategoryTrustDestination), hitl.ApprovalGrantScopeProject},
+		{ApprovalCategory(hitl.ApprovalGrantCategorySocketCapability), hitl.ApprovalGrantScopeProject},
+	}
+	for _, tc := range scopeCases {
+		if got := durableSlotScope(tc.cat, deviceReuse); got != tc.want {
+			t.Errorf("durableSlotScope(%q, device) = %q, want %q", tc.cat, got, tc.want)
+		}
+	}
+
+	// 2. Real ApplyGrant + GrantCovers for chat vs project vs device on ordinary categories.
+	toolChatGrant := hitl.ApprovalGrant{
+		ID:            "grant-tool-chat",
+		Scope:         hitl.ApprovalGrantScopeChat,
+		ChatSessionID: "chat-1",
+		ProjectID:     "proj-1",
+		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryTool, Pattern: "web_search"},
+		GrantedAt:     now,
+	}
+	if applied, err := gateImpl.ApplyGrant(toolChatGrant); err != nil || !applied {
+		t.Fatalf("ApplyGrant(tool chat) = (%v, %v), want (true, nil)", applied, err)
+	}
+	matchingToolAction := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "web_search"},
+		Scope:      hitl.ActionScope{ProjectID: "proj-1", SessionID: "chat-1"},
+	}
+	if !gateImpl.GrantCovers(matchingToolAction) {
+		t.Fatal("expected chat tool grant to cover matching action in same chat")
+	}
+	otherChatAction := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "web_search"},
+		Scope:      hitl.ActionScope{ProjectID: "proj-1", SessionID: "chat-2"},
+	}
+	if gateImpl.GrantCovers(otherChatAction) {
+		t.Fatal("chat tool grant must not cover a different chat session")
+	}
+
+	hostDeviceGrant := hitl.ApprovalGrant{
+		ID:        "grant-host-device",
+		Scope:     hitl.ApprovalGrantScopeDevice,
+		ProjectID: "proj-1",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
+		GrantedAt: now,
+	}
+	if applied, err := gateImpl.ApplyGrant(hostDeviceGrant); err != nil || !applied {
+		t.Fatalf("ApplyGrant(host device) = (%v, %v), want (true, nil)", applied, err)
+	}
+	if found, ok := gateImpl.FindGrantByID("grant-host-device"); !ok || found.Scope != hitl.ApprovalGrantScopeDevice {
+		t.Fatalf("FindGrantByID(host device) = (%+v, %v), want device grant", found, ok)
+	}
+
+	// 3. Internal-only categories without a wire enum cannot acquire durable project or device authority.
+	for _, cat := range []string{
+		hitl.ApprovalGrantCategoryCommand,
+		hitl.ApprovalGrantCategoryControlPlane,
+		hitl.ApprovalGrantCategoryTrustDestination,
+	} {
+		for _, scope := range []hitl.ApprovalGrantScope{hitl.ApprovalGrantScopeProject, hitl.ApprovalGrantScopeDevice} {
+			applied, err := gateImpl.ApplyGrant(hitl.ApprovalGrant{
+				ID:        "grant-internal-" + cat + "-" + string(scope),
+				Scope:     scope,
+				ProjectID: "proj-1",
+				Predicate: hitl.ApprovalGrantPredicate{Category: cat, Pattern: "sample"},
+				GrantedAt: now,
+			})
+			if applied || err == nil {
+				t.Errorf("ApplyGrant(%q, %q) = (%v, %v), want (false, non-nil error)", cat, scope, applied, err)
+			}
+		}
+	}
+
+	// 4. Verify durable approvals.yaml contains only the persisted device host grant (no chat or internal-only grants).
+	cfg, err := store.LoadGlobal()
+	if err != nil {
+		t.Fatalf("LoadGlobal: %v", err)
+	}
+	if len(cfg.Grants) != 1 || cfg.Grants[0].ID != "grant-host-device" {
+		t.Fatalf("persisted durable grants = %+v, want only grant-host-device", cfg.Grants)
 	}
 }
