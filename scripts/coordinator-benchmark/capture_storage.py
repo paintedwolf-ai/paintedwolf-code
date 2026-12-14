@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from progress import cleanup_confirmed
 from snapshot import RUNTIME_METADATA
 
 RUNTIME_EXECUTABLES = ('pw-logs', 'pw-document-core', 'bialy')
@@ -104,7 +105,7 @@ def verify_retained_config(config):
 
 
 def cleanup_private_config(config, exit_record):
-    if exit_record.get('kind') in {'exited', 'interrupted', 'worker_failed'}:
+    if cleanup_confirmed(exit_record):
         scrub_config(config)
 
 

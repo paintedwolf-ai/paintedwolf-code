@@ -6,7 +6,14 @@ import re
 import shlex
 import sqlite3
 import uuid
+import vocab_catalog
 from orchestration_evidence import waves
+
+
+# A held job still owns its roots, but the scripted coordinator must answer it.
+WORKER_WAITING_FOR_RESULT = (vocab_catalog.load_wire_enum_group('WorkerStatus', 'unsettled')
+                             - vocab_catalog.require_declared_members('WorkerStatus', ('held',)))
+WORKER_EXECUTING = vocab_catalog.load_wire_enum_group('WorkerStatus', 'executing')
 
 
 def pending(application, session):
@@ -264,7 +271,7 @@ def outcome(application, job_id):
 def settled(application, session, job_id, statuses):
     def observe():
         row = job_row(application, job_id)
-        if not row or row['status'] in {'pending', 'running', 'waiting'}:
+        if not row or row['status'] in WORKER_WAITING_FOR_RESULT:
             return None
         if row['status'] not in statuses:
             raise RuntimeError('scripted worker settled unexpectedly: ' + json.dumps(row))
@@ -337,7 +344,7 @@ def continue_worker(application, session, project, seed, script):
             rows = db.execute('SELECT id,status,merge_status FROM worker_jobs WHERE child_session_id=? AND id<>?', (seed['child_session_id'], seed['job_id'])).fetchall()
         if len(rows) > 1:
             raise RuntimeError('continuation created multiple jobs')
-        if not rows or rows[0][1] in {'pending', 'running'}:
+        if not rows or rows[0][1] in WORKER_EXECUTING:
             return None
         if rows[0][1:] != ('complete', 'pending'):
             raise RuntimeError('worker continuation did not return a complete overlay: ' + str(rows))

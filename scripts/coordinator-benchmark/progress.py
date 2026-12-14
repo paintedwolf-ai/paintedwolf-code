@@ -8,6 +8,14 @@ import tempfile
 import time
 
 
+EXIT_BY_INTERRUPTION = {True: 'interrupted', False: 'exited'}
+
+
+def cleanup_confirmed(exit_record):
+    kind = exit_record.get('kind')
+    return kind in EXIT_BY_INTERRUPTION.values() or kind == 'worker_failed'
+
+
 def observations(root):
     buckets = []
     for path in sorted((root / 'provider-rate-state').glob('*.json')):

@@ -10,6 +10,7 @@ import pathlib
 import sqlite3
 import report
 import sampling as structure
+from grading_identity import GRADE_BY_PASS
 from progress import save
 from snapshot import file_hash
 from capture_storage import closed_ledger
@@ -95,7 +96,7 @@ def visual(data):
         cells=[]
         for model in models:
             trials=[t for t in data['trials'] if t['case']==scenario['id'] and t['model']==model]
-            measured=[t for t in trials if t['measurement']['outcome'] in ['passed','failed']]
+            measured=[t for t in trials if t['measurement']['outcome'] in GRADE_BY_PASS.values()]
             passed=sum(t['measurement']['outcome']=='passed' for t in measured)
             label=f'{passed}/{len(measured)}' if measured else 'Pending'
             shade=round(10+65*passed/len(measured)) if measured else 0

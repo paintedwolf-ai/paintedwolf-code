@@ -14,7 +14,7 @@ from focused_evidence import prepared_case, preparation_checks, returned_worker_
 from candidate_tests import changed_test_paths
 from verification_evidence import verification_checks, capability_checks, workflow_checks
 from artifacts import retain_project, retain_outside, InvalidCandidate
-from grading_identity import grading_hash, report_id, verify_grader, retain_grader, report_lease, measure
+from grading_identity import GRADE_BY_PASS, grading_hash, report_id, verify_grader, retain_grader, report_lease, measure
 from grade import grade, IMAGE, GradingUnavailable
 from progress import save
 from built_runtime import verify_application
@@ -168,7 +168,7 @@ def evaluate_case(case, config, rows, capture, spec, source):
     if not any(c['role'] == 'coordinator' for c in controls):
         return unmeasured(case['id'], 'Application request controls could not be verified.')
     checks = outcome_checks(capture, case, spec, source, workers)
-    result = {'id': case['id'], 'request_controls': controls, 'outcome': 'passed' if all(c['passed'] for c in checks) else 'failed',
+    result = {'id': case['id'], 'request_controls': controls, 'outcome': GRADE_BY_PASS[all(c['passed'] for c in checks)],
               'checks_passed': sum(c['passed'] for c in checks), 'checks_total': len(checks),
               'failed_checks': [c['id'] for c in checks if not c['passed']]}
     if OPERATIONS[case['id']].get('tier', 'gate') == 'orchestration':
@@ -352,7 +352,7 @@ def build(run, regrade=False, status_path=None):
                     trial = unmeasured(case_id, 'Capture integrity or independent grading could not be verified.')
                 unmeasured_count += trial['outcome'] == 'unmeasured'
                 trials.append(trial)
-            measured = sum(t['outcome'] in {'passed', 'failed'} for t in trials)
+            measured = sum(t['outcome'] in GRADE_BY_PASS.values() for t in trials)
             passed = sum(t['outcome'] == 'passed' for t in trials)
             cases.append({'id': case_id, 'title': title, 'scenario': OPERATIONS[case_id]['scenario'], 'family': OPERATIONS[case_id]['family'], 'role': OPERATIONS[case_id]['role'], 'tier': OPERATIONS[case_id].get('tier', 'gate'), 'passed': passed, 'measured': measured,
                           'cost': cost_evidence.case_cost(run, [item for item in plan['episodes'] if item['model'] == model['id'] and item['case'] == case_id]),
