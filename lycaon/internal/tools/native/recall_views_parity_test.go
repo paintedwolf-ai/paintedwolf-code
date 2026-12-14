@@ -25,17 +25,8 @@ func allowAllRecallGate(context.Context, recall.Caller, string, string, map[stri
 	return nil
 }
 
-func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T) {
-	dir := t.TempDir()
-	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
-	sessionID := "coord-parity-1"
-	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
-
-	reg := tools.NewDefaultRegistry()
-
-	// Deterministic domain handlers representing the 5 retired standalone readers
-	// to verify exact payload parity and canonical next_request construction through recall.
-	handlers := map[string]DomainReaderFunc{
+func parityStubDomainHandlers() map[string]DomainReaderFunc {
+	return map[string]DomainReaderFunc{
 		"held_result": func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 			if args["handle"] == "missing-handle" {
 				return "", &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Retryable: false, Data: map[string]any{"handle": "missing-handle"}}
@@ -64,6 +55,16 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 			return `{"assignments":[{"assignment_id":"asg-1"}],"next_cursor":"cur-2"}`, nil
 		},
 	}
+}
+
+func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sessionID := "coord-parity-1"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
+
+	reg := tools.NewDefaultRegistry()
+	handlers := parityStubDomainHandlers()
 
 	svc := recall.NewService(sqlDB, dir)
 	testutil.FailErr(t, "bind views", BindRecallDomainViews(svc, DomainViewBindings{
@@ -524,6 +525,19 @@ func TestDecodeDomainPayloadPreservesTrailingTextFallback(t *testing.T) {
 	}
 }
 
+func newWorkerHistoryRecallCtx(sessionID, callID string) tools.ToolContext {
+	return tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
+	}
+}
+
 func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
@@ -564,17 +578,7 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 		t.Fatalf("exact 16KiB record wrapper = %T (%+v), want RawBytes=%d",
 			exactCalls[0].Args["record"], exactCalls[0].Args["record"], recall.MaxRecordPayloadBytes)
 	}
-	exactCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: exactCalls[0].ID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"recall"},
-			RecallViewGrants:     map[string]bool{"worker.history": true},
-			TurnRootCount:        1,
-			TurnRootCountKnown:   true,
-		},
-	}
-	if _, err := reg.Run(t.Context(), recall.ToolName, exactCalls[0].Args, exactCtx); err != nil {
+	if _, err := reg.Run(t.Context(), recall.ToolName, exactCalls[0].Args, newWorkerHistoryRecallCtx(sessionID, exactCalls[0].ID)); err != nil {
 		t.Fatalf("exact 16 KiB record should be accepted, got %v", err)
 	}
 	if dispatched != 1 {
@@ -594,16 +598,7 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	if !ok || outerSized.RawBytes > recall.MaxRecordPayloadBytes {
 		t.Fatalf("outer-padded RawBytes = %d, want <= %d", outerSized.RawBytes, recall.MaxRecordPayloadBytes)
 	}
-	outerCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: outerCalls[0].ID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"recall"},
-			RecallViewGrants:     map[string]bool{"worker.history": true},
-			TurnRootCount:        1,
-			TurnRootCountKnown:   true,
-		},
-	}
+	outerCtx := newWorkerHistoryRecallCtx(sessionID, outerCalls[0].ID)
 	if _, err := reg.Run(t.Context(), recall.ToolName, outerCalls[0].Args, outerCtx); err != nil {
 		t.Fatalf("outer-padded valid record should be accepted, got %v", err)
 	}
