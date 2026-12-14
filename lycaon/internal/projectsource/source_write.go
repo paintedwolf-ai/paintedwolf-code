@@ -2,6 +2,7 @@ package projectsource
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -61,12 +62,17 @@ type sourceWritePlan struct {
 }
 
 // ApplySourceWriteCAS atomically replaces a guarded file.
-func ApplySourceWriteCAS(p ProjectSource, req SourceWriteRequest) (*SourceWriteResult, error) {
+func ApplySourceWriteCAS(ctx context.Context, p ProjectSource, req SourceWriteRequest) (*SourceWriteResult, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	plan, err := planProjectSourceWrite(p, req)
 	if err != nil {
 		return nil, err
 	}
-	if err := applyProjectSourceWrite(plan); err != nil {
+	if err := applyProjectSourceWrite(ctx, plan); err != nil {
 		return nil, err
 	}
 	result := plan.Result
@@ -178,9 +184,14 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 }
 
 // applyProjectSourceWrite converges on a prepared after-image.
-func applyProjectSourceWrite(plan *sourceWritePlan) error {
+func applyProjectSourceWrite(ctx context.Context, plan *sourceWritePlan) error {
 	if plan == nil {
 		return ErrSourcePathInvalid
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 	}
 	if !plan.Result.Changed {
 		return nil
@@ -208,13 +219,19 @@ func applyProjectSourceWrite(plan *sourceWritePlan) error {
 				return ErrSourceWriteConflict
 			}
 			defer func() { _ = f.Close() }()
-			held, err := io.ReadAll(f)
-			if err != nil || textfile.SHA256(held) != plan.BaseSHA256 {
+			got, _, exceeded, err := streamBoundedSHA256(ctx, f, SourceWriteMaxBytes)
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			if err != nil || exceeded || got != plan.BaseSHA256 {
 				return ErrSourceWriteConflict
 			}
 			return nil
 		},
 	}); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		if errors.Is(err, ErrSourceWriteConflict) || errors.Is(err, fseffect.ErrPredicateChanged) {
 			return ErrSourceWriteConflict
 		}

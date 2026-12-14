@@ -2378,6 +2378,7 @@
           "internal/exec/priority_windows_test.go:TestPriorityNormalOmitsBelowNormal",
           "internal/exec/pty_test.go:TestStartPTYUnsupportedOnWindows",
           "internal/fseffect/ownership_windows_test.go:TestWindowsOwnershipIsAnExplicitUnavailableCapability",
+          "internal/fseffect/remove_link_windows_test.go:TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement",
           "internal/pagedview/storage_windows_test.go:TestStorageFullWindowsErrors",
           "internal/confine/package_cache_roots_windows_test.go:TestStandardCacheDataRootsWindows"
         ],
