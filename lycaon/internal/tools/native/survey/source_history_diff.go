@@ -209,7 +209,7 @@ func ledgerSessionDiff(
 	}
 	resp.Recorded = true
 	resp.Since = &sourceHistorySince{Ordinal: floor}
-	resp.VersionID, resp.State = current.versionID, current.state
+	resp.VersionID, resp.State = current.versionID, string(current.state)
 	earliest, found, err := ledger.Files.OldestFileEffectAfterOnBranch(ctx, tctx.Identity.ProjectID, branch, current.fileID, floor)
 	if err != nil {
 		return out, fmt.Errorf("source history session baseline: %w", err)
@@ -217,7 +217,7 @@ func ledgerSessionDiff(
 	if !found {
 		resp.BaseVersionID = current.versionID
 		resp.Note = sourceHistoryNoSessionEffectNote
-		if current.state == "absent" {
+		if current.state == api.SourceVersionStateAbsent {
 			resp.Note = sourceHistoryDeletedBeforeSessionNote
 		}
 		return out, nil
@@ -258,7 +258,8 @@ func ledgerSessionDiff(
 // diffEnd is what a session diff compares against. A deleted file has no version
 // on this side: its state is absence.
 type diffEnd struct {
-	fileID, versionID, state string
+	fileID, versionID string
+	state             api.SourceVersionState
 }
 
 // resolveDiffEnd finds the file at this path now, or the file deleted from it.
@@ -281,7 +282,7 @@ func resolveDiffEnd(
 	if err != nil {
 		return diffEnd{}, err
 	}
-	return diffEnd{fileID: deleted.FileID, state: "absent"}, nil
+	return diffEnd{fileID: deleted.FileID, state: api.SourceVersionStateAbsent}, nil
 }
 
 func comparisonError(err error, versionID string) error {
@@ -332,7 +333,7 @@ func rejectUndiffableSides(comp sourceledger.Comparison) error {
 
 func rejectUndiffableSide(name string, side sourceledger.ComparisonSide) error {
 	switch side.Availability {
-	case sourceledger.ContentUnavailable, sourceledger.ContentNotCaptured, sourceledger.ContentBinary, sourceledger.ContentUnresolved:
+	case api.SourceContentAvailabilityUnavailable, api.SourceContentAvailabilityNotCaptured, api.SourceContentAvailabilityBinary, api.SourceContentAvailabilityUnresolved:
 		return &toolrejection.ToolReject{
 			Code: "SOURCE_VERSION_UNAVAILABLE",
 			Data: map[string]any{
@@ -342,7 +343,7 @@ func rejectUndiffableSide(name string, side sourceledger.ComparisonSide) error {
 				"detail":     fmt.Sprintf("version %s has no text to diff", side.VersionID),
 			},
 		}
-	case sourceledger.ContentAvailable, sourceledger.ContentAbsent, sourceledger.ContentDirectory:
+	case api.SourceContentAvailabilityAvailable, api.SourceContentAvailabilityAbsent, api.SourceContentAvailabilityDirectory:
 	}
 	return nil
 }
