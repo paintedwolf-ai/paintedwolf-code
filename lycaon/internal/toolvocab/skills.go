@@ -3,7 +3,6 @@ package toolvocab
 import (
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"sort"
