@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch, Mock
 from provider_preflight import validate_receipt, probe, Admission, STAGES
 from progress import Progress, save
+from vocab_catalog import model_eligibility_roles
 from snapshot import identity
 from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, config_directory, ledger_path, verify_retained_config
 
@@ -33,6 +34,23 @@ class ProviderPreflightTests(unittest.TestCase):
         self.receipt['stages'].pop()
         with self.assertRaisesRegex(ValueError,'every conversation'):
             validate_receipt(self.receipt,self.model)
+
+    def test_receipt_must_prove_the_selected_role_and_its_conversation_shape(self):
+        shapes = {'coordinator': STAGES, 'agent_pool': STAGES, 'lite': ['utility_text']}
+        self.assertEqual(set(model_eligibility_roles()), set(shapes))
+        for role, expected in shapes.items():
+            model = dict(self.model, role=role)
+            for stages in (['utility_text'], STAGES):
+                receipt = dict(self.receipt, role=role, stages=[{'stage': s, 'accepted': True} for s in stages])
+                with self.subTest(role=role, stages=stages):
+                    if stages == expected:
+                        self.assertEqual(validate_receipt(receipt, model), receipt)
+                    else:
+                        with self.assertRaises(ValueError):
+                            validate_receipt(receipt, model)
+        for requested, returned in [('lite', 'coordinator'), ('unknown', 'unknown')]:
+            with self.subTest(requested=requested, returned=returned), self.assertRaises(ValueError):
+                validate_receipt(dict(self.receipt, role=returned), dict(self.model, role=requested))
 
     def test_probe_configuration_cleanup_requires_confirmed_shutdown(self):
         for state in ['exited', 'worker_failed', 'execution_unknown']:

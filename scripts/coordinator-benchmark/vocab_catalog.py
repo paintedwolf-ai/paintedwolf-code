@@ -407,6 +407,21 @@ def watch_capacity_code(codes: Iterable[object]) -> str:
     return next((c for c in codes if isinstance(c, str) and c in declared), "")
 
 
+@lru_cache(maxsize=1)
+def model_eligibility_roles() -> tuple[str, ...]:
+    """Every eligible routing slot has a required property in the public model contract."""
+    import yaml
+
+    path = repo_root() / "docs/openapi/components/schemas/settings/models.yaml"
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))["components"]["schemas"]["ModelRoleEligibilitySet"]
+    roles = schema["required"]
+    if (not isinstance(roles, list) or not roles or schema.get("additionalProperties") is not False
+            or any(not isinstance(role, str) or not role.strip() for role in roles)
+            or len(set(roles)) != len(roles) or set(roles) != set(schema["properties"])):
+        raise ValueError("invalid ModelRoleEligibilitySet")
+    return tuple(roles)
+
+
 def approval_grant_scopes() -> frozenset[str]:
     """Read the inline approval inventory contract, outside generated wire groups."""
     import yaml

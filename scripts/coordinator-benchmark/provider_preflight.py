@@ -11,6 +11,7 @@ from capture_storage import cleanup_private_config
 from application_environment import isolated_command
 from progress import save, timestamp
 from snapshot import identity
+from vocab_catalog import model_eligibility_roles
 from smoke import Application
 from recovery import infrastructure_recovery, recovery_delay
 
@@ -23,7 +24,7 @@ def validate_receipt(receipt, model):
     if type(receipt['accepted']) is not bool:
         raise ValueError('provider preflight acceptance must be boolean')
     role = model.get('role', 'coordinator')
-    if receipt.get('role', 'coordinator') != role:
+    if role not in model_eligibility_roles() or receipt.get('role', 'coordinator') != role:
         raise ValueError('provider preflight returned another application role')
     expected = ['utility_text'] if role == 'lite' else STAGES
     if receipt['accepted'] is True:
@@ -148,7 +149,7 @@ def main():
     parser.add_argument('--rate-state', type=pathlib.Path, required=True)
     parser.add_argument('--provider', required=True)
     parser.add_argument('--model', required=True)
-    parser.add_argument('--role', choices=['coordinator','agent_pool','lite'], default='coordinator')
+    parser.add_argument('--role', choices=model_eligibility_roles(), default='coordinator')
     args = parser.parse_args()
     if not args.allow_live:
         raise ValueError('provider preflight spends tokens and requires --allow-live')
