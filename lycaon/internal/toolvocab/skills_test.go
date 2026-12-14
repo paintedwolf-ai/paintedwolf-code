@@ -694,6 +694,38 @@ func TestSkillToolsOfferedForReaderBundledPythonAdmission(t *testing.T) {
 			if !toolvocab.SkillToolsOfferedForReader(pdfSkill, stockPositive) {
 				t.Fatalf("%s: wide after narrow leaked cached false", role)
 			}
+
+			// Same reader with varied metadata must not borrow cached decisions.
+			plainSkill := skills.Skill{
+				Name:        pdfSkill.Name,
+				Description: pdfSkill.Description,
+				Metadata:    map[string]string{"paintedwolf.any_of_tools": "command"},
+				Body:        `Use command to inspect files.`,
+			}
+			bundledSameBody := skills.Skill{
+				Name:        pdfSkill.Name,
+				Description: pdfSkill.Description,
+				Metadata: map[string]string{
+					"paintedwolf.any_of_tools":            "command",
+					"paintedwolf.requires_bundled_python": "true",
+				},
+				Body: plainSkill.Body,
+			}
+			if !toolvocab.SkillToolsOfferedForReader(plainSkill, missingSelector) {
+				t.Fatalf("%s: plain skill without bundled requirement should be admitted", role)
+			}
+			if toolvocab.SkillToolsOfferedForReader(bundledSameBody, missingSelector) {
+				t.Fatalf("%s: bundled-python skill borrowed cached admission from plain skill on same reader", role)
+			}
+			otherToolSkill := skills.Skill{
+				Name:        pdfSkill.Name,
+				Description: pdfSkill.Description,
+				Metadata:    map[string]string{"paintedwolf.any_of_tools": "read"},
+				Body:        plainSkill.Body,
+			}
+			if toolvocab.SkillToolsOfferedForReader(otherToolSkill, missingSelector) {
+				t.Fatalf("%s: skill with paintedwolf.any_of_tools=read borrowed cached admission from command skill", role)
+			}
 		})
 	}
 }
