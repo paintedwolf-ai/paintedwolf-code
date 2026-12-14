@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
+
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 // ThinkingCapabilities declares native controls independently of host policy.
@@ -130,14 +131,18 @@ const (
 	ContinuationPolicyToolLoopOnly ContinuationPolicy = "tool_loop_only"
 )
 
-// ThinkingRule maps model-id substrings to a thinking wire style. First
-// matching rule wins, so specific rules (a model that can't disable thinking)
-// precede their family catch-all.
+// ThinkingRule maps exact model IDs or declared prefixes to a thinking wire
+// style. Exact IDs win; otherwise the longest matching prefix wins.
 type ThinkingRule struct {
 	Controls *ThinkingCapabilities `yaml:"controls,omitempty"`
-	// Match is a list of case-insensitive substrings tested against the model
-	// id; any hit selects the rule.
-	Match []string `yaml:"match"`
+	// Models is a list of case-insensitive exact model IDs.
+	Models []string `yaml:"models,omitempty"`
+	// Prefixes is a list of case-insensitive model ID prefixes.
+	Prefixes []string `yaml:"prefixes,omitempty"`
+	// LegacyMatch captures the retired `match:` key when decoding local config
+	// so local rules can be skipped with a settings diagnostic while shipped
+	// catalogs refuse it at load.
+	LegacyMatch []string `yaml:"match,omitempty"`
 	// Style names a ThinkStyle constant value.
 	Style string `yaml:"style"`
 	// ContinuationPolicy names a ContinuationPolicy constant value.
@@ -168,10 +173,11 @@ type ReasoningMarkers struct {
 // reaches the transcript.
 var DefaultReasoningMarkers = ReasoningMarkers{Open: "<think>", Close: "</think>"}
 
-// ReasoningMarkersFor returns the tags to read from model's content channel:
-// the matching rule's own when it declares some, otherwise the default.
-func ReasoningMarkersFor(model string) ReasoningMarkers {
-	if rule, ok := MatchThinkingRule(model); ok && rule.ReasoningMarkers != nil {
+// ReasoningMarkersFor returns the tags to read from model's content channel
+// under a known provider namespace: the matching rule's own when it declares
+// some, otherwise the default.
+func ReasoningMarkersFor(ns providerkind.ModelIDNamespace, model string) ReasoningMarkers {
+	if rule, ok := MatchThinkingRuleFor(ns, model); ok && rule.ReasoningMarkers != nil {
 		return *rule.ReasoningMarkers
 	}
 	return DefaultReasoningMarkers
@@ -195,41 +201,30 @@ func (m *ReasoningMarkers) Validate() error {
 	return nil
 }
 
-var modelThinkingRules atomic.Pointer[[]ThinkingRule]
-
-// SetThinkingRules installs the active rule set (user rules first, then
-// bundled — first match wins). ProviderCatalog.Reload is the production caller.
-func SetThinkingRules(rules []ThinkingRule) {
-	own := append([]ThinkingRule(nil), rules...)
-	for i := range own {
-		own[i].Match = append([]string(nil), own[i].Match...)
-		own[i].Controls = own[i].Controls.Clone()
-	}
-	modelThinkingRules.Store(&own)
-}
-
 func ActiveThinkingRules() []ThinkingRule {
-	if p := modelThinkingRules.Load(); p != nil {
-		return *p
+	if snap := activeCatalog.Load(); snap != nil {
+		return snap.thinking
 	}
 	return nil
 }
 
-// ValidateThinkingRules rejects rules whose style is not a known ThinkStyle or
-// whose match list is empty — a bad rule set fails the catalog load rather
-// than silently misdressing requests.
+// ValidateThinkingRules rejects rules with retired match: keys, empty or
+// duplicate IDs/prefixes, or invalid style/control fields.
 func ValidateThinkingRules(rules []ThinkingRule) error {
+	specs := make([]ModelIDRuleSpec, len(rules))
+	for i, rule := range rules {
+		specs[i] = ModelIDRuleSpec{
+			Models:      rule.Models,
+			Prefixes:    rule.Prefixes,
+			LegacyMatch: rule.LegacyMatch,
+		}
+	}
+	if err := ValidateModelRuleSet("model_thinking", specs); err != nil {
+		return err
+	}
 	for i, rule := range rules {
 		if err := rule.Controls.Validate(); err != nil {
 			return fmt.Errorf("model_thinking[%d]: %w", i, err)
-		}
-		if len(rule.Match) == 0 {
-			return fmt.Errorf("model_thinking[%d]: empty match list", i)
-		}
-		for _, m := range rule.Match {
-			if strings.TrimSpace(m) == "" {
-				return fmt.Errorf("model_thinking[%d]: blank match pattern", i)
-			}
 		}
 		style, ok := ParseThinkStyle(rule.Style)
 		if !ok {
@@ -268,15 +263,6 @@ func ParseContinuationPolicy(s string) (ContinuationPolicy, bool) {
 	}
 }
 
-func ResolveContinuationPolicy(model string) ContinuationPolicy {
-	if rule, ok := MatchThinkingRule(model); ok {
-		if policy, ok := ParseContinuationPolicy(rule.ContinuationPolicy); ok {
-			return policy
-		}
-	}
-	return ContinuationPolicyDefault
-}
-
 func ParseThinkStyle(s string) (ThinkStyle, bool) {
 	switch ThinkStyle(strings.ToLower(strings.TrimSpace(s))) {
 	case ThinkStyleNone:
@@ -300,27 +286,16 @@ func ParseThinkStyle(s string) (ThinkStyle, bool) {
 	}
 }
 
-func MatchThinkingRule(model string) (ThinkingRule, bool) {
-	for _, rule := range ActiveThinkingRules() {
-		if MatchFirstSubstring(model, rule.Match) {
-			return rule, true
-		}
-	}
-	return ThinkingRule{}, false
+// MatchThinkingRuleFor resolves model against active thinking rules under a
+// known provider namespace.
+func MatchThinkingRuleFor(ns providerkind.ModelIDNamespace, model string) (ThinkingRule, bool) {
+	return MatchThinkingRuleInFor(ns, model, ActiveThinkingRules())
 }
 
-// MatchFirstSubstring reports whether model contains any of the patterns
-// (case-insensitive). Blank patterns are ignored.
-func MatchFirstSubstring(model string, patterns []string) bool {
-	lower := strings.ToLower(model)
-	for _, p := range patterns {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		if strings.Contains(lower, strings.ToLower(p)) {
-			return true
-		}
-	}
-	return false
+// MatchThinkingRuleInFor resolves model against rules under a known provider
+// namespace using exact-ID then longest-prefix matching.
+func MatchThinkingRuleInFor(ns providerkind.ModelIDNamespace, model string, rules []ThinkingRule) (ThinkingRule, bool) {
+	return MatchModelRuleFor(ns, model, rules, func(r ThinkingRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
 }

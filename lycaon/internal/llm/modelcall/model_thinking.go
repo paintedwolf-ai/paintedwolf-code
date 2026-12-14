@@ -2,6 +2,7 @@ package modelcall
 
 import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
@@ -15,16 +16,27 @@ type ModelThinking struct {
 	EffortLevels       modelinfo.ReasoningEffortLevels
 }
 
-// ResolveModelThinking intersects model evidence with transport controls.
+// ResolveModelThinking intersects model evidence with transport controls using
+// the currently active catalog-rules generation.
 func ResolveModelThinking(profile providerprofile.Profile, entry modelinfo.Entry, model string) ModelThinking {
-	declared, _ := thinkingDeclaration(entry, model)
+	return ResolveModelThinkingWith(providerprofile.ActiveCatalogRules(), profile, entry, model)
+}
+
+// ResolveModelThinkingWith intersects model evidence with transport controls
+// against one pinned catalog-rules generation so correlated request lookups
+// stay on a single catalog revision.
+func ResolveModelThinkingWith(rules *providerprofile.CatalogRules, profile providerprofile.Profile, entry modelinfo.Entry, model string) ModelThinking {
+	if rules == nil {
+		rules = providerprofile.ActiveCatalogRules()
+	}
+	declared, _ := thinkingDeclarationWith(rules, profile.ModelIDNamespace, entry, model)
 	if declared != nil && declared.State != "supported" {
 		return ModelThinking{Style: modelinfo.ThinkStyleNone}
 	}
-	rule, ruleOK := modelinfo.MatchThinkingRule(model)
+	rule, ruleOK := rules.MatchThinkingRuleFor(profile.ModelIDNamespace, model)
 	out := ModelThinking{
 		Style:              profile.Thinking,
-		ContinuationPolicy: modelinfo.ResolveContinuationPolicy(model),
+		ContinuationPolicy: rules.ResolveContinuationPolicyFor(profile.ModelIDNamespace, model),
 		EffortOff:          profile.ReasoningEffortOff,
 		AlwaysOn:           entry.ThinkingAlwaysOn || (ruleOK && rule.AlwaysOn),
 		DefaultOn:          ruleOK && rule.DefaultOn,
@@ -75,15 +87,25 @@ func (thinking ModelThinking) EffortString(level ThinkLevel) (string, bool) {
 	}
 }
 
-// ResolveThinkingCapabilities intersects declared controls with the transport.
+// ResolveThinkingCapabilities intersects declared controls with the transport
+// using the currently active catalog-rules generation.
 func ResolveThinkingCapabilities(profile providerprofile.Profile, entry modelinfo.Entry, model string) modelinfo.ThinkingCapabilities {
-	declared, source := thinkingDeclaration(entry, model)
+	return ResolveThinkingCapabilitiesWith(providerprofile.ActiveCatalogRules(), profile, entry, model)
+}
+
+// ResolveThinkingCapabilitiesWith intersects declared controls with the
+// transport against one pinned catalog-rules generation.
+func ResolveThinkingCapabilitiesWith(rules *providerprofile.CatalogRules, profile providerprofile.Profile, entry modelinfo.Entry, model string) modelinfo.ThinkingCapabilities {
+	if rules == nil {
+		rules = providerprofile.ActiveCatalogRules()
+	}
+	declared, source := thinkingDeclarationWith(rules, profile.ModelIDNamespace, entry, model)
 	if declared != nil && declared.State != "supported" {
 		out := *declared.Clone()
 		out.Source = source
 		return out
 	}
-	mt := ResolveModelThinking(profile, entry, model)
+	mt := ResolveModelThinkingWith(rules, profile, entry, model)
 	if mt.Style == modelinfo.ThinkStyleNone {
 		return modelinfo.ThinkingCapabilities{State: "unsupported", Source: "transport"}
 	}
@@ -123,7 +145,7 @@ func ResolveThinkingCapabilities(profile providerprofile.Profile, entry modelinf
 }
 
 // Explicit declarations outrank capability evidence and family defaults.
-func thinkingDeclaration(entry modelinfo.Entry, model string) (*modelinfo.ThinkingCapabilities, string) {
+func thinkingDeclarationWith(rules *providerprofile.CatalogRules, ns providerkind.ModelIDNamespace, entry modelinfo.Entry, model string) (*modelinfo.ThinkingCapabilities, string) {
 	if entry.Thinking != nil {
 		return entry.Thinking, "provider-config"
 	}
@@ -133,7 +155,7 @@ func thinkingDeclaration(entry modelinfo.Entry, model string) (*modelinfo.Thinki
 	if modelinfo.Refused(entry.EffectiveCapabilities().Reasoning) {
 		return &modelinfo.ThinkingCapabilities{State: "unsupported"}, "model-capabilities"
 	}
-	if rule, ok := modelinfo.MatchThinkingRule(model); ok && rule.Controls != nil {
+	if rule, ok := rules.MatchThinkingRuleFor(ns, model); ok && rule.Controls != nil {
 		return rule.Controls, "model-rule"
 	}
 	return nil, ""

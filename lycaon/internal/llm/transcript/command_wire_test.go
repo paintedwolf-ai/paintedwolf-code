@@ -52,7 +52,7 @@ func TestCommandRecoveryHasReadableProviderWire(t *testing.T) {
 	}{
 		{"openai", func(m []api.Message) any { return openaicompat.ProjectMessages(m, openaicompat.MessageProjection{}) }},
 		{"ollama", func(m []api.Message) any { return ollama.ProjectMessages(m, ollama.MessageProjection{}) }},
-		{"anthropic", func(m []api.Message) any { _, out := anthropic.ProjectMessages(m, nil, false, "", "", ""); return out }},
+		{"anthropic", func(m []api.Message) any { _, out := anthropic.ProjectMessagesWith(nil, m, nil, false, "", "", ""); return out }},
 		{"bedrock", func(m []api.Message) any { _, out := bedrock.ProjectMessages(m, nil, false, ""); return out }},
 		{"vertex", func(m []api.Message) any { _, out := vertex.ProjectMessages(m, false, ""); return out }},
 	} {

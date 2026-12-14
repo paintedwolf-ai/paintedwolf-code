@@ -15,6 +15,7 @@ import (
 type thinkingPolicyProvider struct {
 	modelcall.Provider
 	registry *Registry
+	rules    *providerprofile.CatalogRules
 }
 
 func (p *thinkingPolicyProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -42,8 +43,14 @@ func (p *thinkingPolicyProvider) streamAdmitted(ctx context.Context, req modelca
 }
 
 func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.CompletionRequest, declared *modelinfo.Entry) (modelcall.CompletionRequest, error) {
+	if req.CatalogRules == nil && p.rules != nil {
+		req.CatalogRules = p.rules
+	}
 	req.ThinkingOverride = nil
 	req.ThinkingOverrideStyle = ""
+	if p.registry == nil {
+		return req, nil
+	}
 	overrides, ok := thinkingPolicyFromContext(ctx)
 	if !ok {
 		store := p.registry.thinkingPolicy.Load()
@@ -84,7 +91,7 @@ func (p *thinkingPolicyProvider) prepare(ctx context.Context, req modelcall.Comp
 			return req, err
 		}
 		req.ThinkingOverride = &override
-		req.ThinkingOverrideStyle = modelcall.ResolveModelThinking(p.Profile(), entry, model).Style
+		req.ThinkingOverrideStyle = modelcall.ResolveModelThinkingWith(req.EffectiveCatalogRules(), p.Profile(), entry, model).Style
 		return req, nil
 	}
 	return req, nil

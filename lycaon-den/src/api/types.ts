@@ -10413,7 +10413,7 @@ export interface components {
              * @enum {string}
              */
             catalog_status?: "ok" | "stale" | "unavailable";
-            /** @description True when this provider uses the host's bundled local runtime, independent of live runtime status metadata. Omitted means false. */
+            /** @description True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability. */
             bundled_runtime?: boolean;
             local_runtime?: components["schemas"]["LocalGenerationStatus"];
             picker_group?: components["schemas"]["ProviderPickerGroup"];

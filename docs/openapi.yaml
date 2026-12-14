@@ -27219,7 +27219,7 @@ components:
         bundled_runtime:
           type: boolean
           description: |
-            True when this provider uses the host's bundled local runtime, independent of live runtime status metadata. Omitted means false.
+            True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability.
         local_runtime:
           x-go-pointer: true
           $ref: '#/components/schemas/LocalGenerationStatus'

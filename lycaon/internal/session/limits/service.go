@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,6 +44,21 @@ func (m *Service) Defaults() settings.SessionLimits {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.defaults
+}
+
+// ProviderNamespace returns the declared model_id_namespace for providerID when
+// the configured window lookup knows the provider instance.
+func (m *Service) ProviderNamespace(providerID string) (providerkind.ModelIDNamespace, bool) {
+	if m == nil {
+		return providerkind.ModelIDNamespaceNone, false
+	}
+	m.mu.RLock()
+	lookup := m.windows
+	m.mu.RUnlock()
+	if nl, ok := lookup.(llm.ProviderNamespaceLookup); ok {
+		return nl.ProviderNamespace(providerID)
+	}
+	return providerkind.ModelIDNamespaceNone, false
 }
 func (m *Service) SetDefaults(defaults settings.SessionLimits) {
 	m.mu.Lock()
