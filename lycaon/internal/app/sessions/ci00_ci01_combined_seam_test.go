@@ -45,7 +45,8 @@ func TestCI00CI01CombinedCredentialStreamTracingAndGap(t *testing.T) {
 		ProjectID: "proj-1", SessionID: "sess-seam", CallID: "call-seam-1", Role: string(observability.CallRoleCoordinator),
 	}))
 
-	// 1. Real boundary rotation on the credential stream.
+	// 1. Real boundary rotation on the credential stream when shared and credential
+	// epoch numeric values coincide, then diverge via extra shared events.
 	testutil.FailErr(t, "rotate build env", os.WriteFile(envPath, []byte("TOKEN=rotated-seam-2222\n"), 0o600))
 	repochange.NotifyCredential(ctx, repochange.Event{
 		ProjectDir:    root,
@@ -54,15 +55,45 @@ func TestCI00CI01CombinedCredentialStreamTracingAndGap(t *testing.T) {
 		Source:        repochange.SourceWatcher,
 		ProducerCause: repochange.CauseWatcherEvent,
 	})
-	testutil.FailErr(t, "await boundary rotation", files.Await(ctx, tools.CredentialWait{
+	testutil.FailErr(t, "await boundary rotation (coinciding)", files.Await(ctx, tools.CredentialWait{
 		ProjectID: "proj-1", SessionID: "sess-seam", CallID: "call-seam-2", Role: string(observability.CallRoleCoordinator),
 	}))
 
+	// Advance shared stream multiple times so shared epoch >> credential epoch (diverged).
+	for n := 0; n < 3; n++ {
+		repochange.Notify(ctx, repochange.Event{
+			ProjectDir:    root,
+			Kind:          repochange.WorktreeChanged,
+			Paths:         []string{"README.md"},
+			Source:        repochange.SourceWatcher,
+			ProducerCause: repochange.CauseWatcherEvent,
+		})
+	}
+	testutil.FailErr(t, "await shared divergence", files.Await(ctx, tools.CredentialWait{
+		ProjectID: "proj-1", SessionID: "sess-seam", CallID: "call-seam-2b", Role: string(observability.CallRoleCoordinator),
+	}))
+	sharedEpochBefore := repochange.CurrentEpoch(root).Value
+	credEpochBefore := repochange.CurrentCredentialEpoch(root).Value
+	if sharedEpochBefore == credEpochBefore {
+		t.Fatalf("expected diverged epoch sequences, both=%d", sharedEpochBefore)
+	}
+
+	testutil.FailErr(t, "rotate build env diverged", os.WriteFile(envPath, []byte("TOKEN=rotated-seam-3333\n"), 0o600))
+	repochange.NotifyCredential(ctx, repochange.Event{
+		ProjectDir:    root,
+		Kind:          repochange.WorktreeChanged,
+		Paths:         []string{"build/.env"},
+		Source:        repochange.SourceWatcher,
+		ProducerCause: repochange.CauseWatcherEvent,
+	})
+	testutil.FailErr(t, "await boundary rotation (diverged)", files.Await(ctx, tools.CredentialWait{
+		ProjectID: "proj-1", SessionID: "sess-seam", CallID: "call-seam-2c", Role: string(observability.CallRoleCoordinator),
+	}))
+
 	mu.Lock()
-	var sawCredDelta bool
+	var credDeltas []credentialStepRecord
 	for _, rec := range records {
 		if rec.Stream == "credential" && rec.SelectedScope == scopeDelta {
-			sawCredDelta = true
 			if rec.JobSeq == 0 || rec.StepNumber == 0 {
 				mu.Unlock()
 				t.Fatalf("credential delta missing job/step sequence: %+v", rec)
@@ -71,11 +102,17 @@ func TestCI00CI01CombinedCredentialStreamTracingAndGap(t *testing.T) {
 				mu.Unlock()
 				t.Fatalf("credential delta missing epoch or producer reason: %+v", rec)
 			}
+			credDeltas = append(credDeltas, rec)
 		}
 	}
 	mu.Unlock()
-	if !sawCredDelta {
-		t.Fatal("expected traced credential-stream delta step record")
+	if len(credDeltas) < 2 {
+		t.Fatalf("expected at least 2 traced credential-stream delta records (coinciding + diverged), got %d", len(credDeltas))
+	}
+	lastCred := credDeltas[len(credDeltas)-1]
+	if lastCred.InputEpoch != credEpochBefore || lastCred.EndEpoch != credEpochBefore+1 {
+		t.Fatalf("diverged credential delta used wrong epoch sequence: got %d->%d, want %d->%d (shared=%d)",
+			lastCred.InputEpoch, lastCred.EndEpoch, credEpochBefore, credEpochBefore+1, sharedEpochBefore)
 	}
 
 	// 2. Actual credential gap alongside shared event sets fullReason=epoch_gap.
