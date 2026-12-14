@@ -778,7 +778,14 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		t.Fatalf("expected resolved catalog views, got A=%+v B=%+v", viewA, viewB)
 	}
 	if viewA.Catalog.Revision == viewB.Catalog.Revision {
-		t.Fatalf("expected distinct catalog revisions for different project overlays, got %q", viewA.Catalog.Revision)
+		t.Fatalf("expected distinct catalog revisions for different project overlays, got %q (A_loaded=%v B_loaded=%v A_dis=%v B_dis=%v A_unavail=%v B_unavail=%v)",
+			viewA.Catalog.Revision,
+			viewA.Catalog.HasLoaded(customProfileUnit),
+			viewB.Catalog.HasLoaded(customProfileUnit),
+			viewA.Catalog.Desired.Disabled,
+			viewB.Catalog.Desired.Disabled,
+			viewA.Unavailable,
+			viewB.Unavailable)
 	}
 	if !viewA.Catalog.HasLoaded(customProfileUnit) || viewB.Catalog.HasLoaded(customProfileUnit) {
 		t.Fatalf("unexpected profile unit load state: A=%v B=%v",
