@@ -66,6 +66,25 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 	})
 	testutil.FailErr(t, "projA snapshot ensure", err)
 
+	// Measure an unchanged same-project Ensure control before binding Project B.
+	// On ordered watcher barriers this must run 0 physical surveys; on platforms
+	// without an ordered barrier (e.g. Darwin FSEvents), Ensure performs a
+	// direct verification survey per platform policy rather than trusting a
+	// delta baseline, and Project B must add no extra survey work beyond that
+	// same-project baseline.
+	controlBefore := snapStore.Metrics()
+	controlSnap, err := snapStore.Ensure(t.Context(), sourcesnapshot.Request{
+		Roots: []sourcesnapshot.Root{{Path: sharedDir}},
+	})
+	testutil.FailErr(t, "unchanged same-project snapshot control", err)
+	controlSurveys := snapStore.Metrics().Surveys - controlBefore.Surveys
+	if repochange.PlatformBarrierOrdered && controlSurveys != 0 {
+		t.Fatalf("unchanged same-project ensure on ordered barrier ran %d physical surveys, want 0", controlSurveys)
+	}
+	if controlSnap.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("unchanged same-project control quality = %q, want %q", controlSnap.Quality, sourcesnapshot.CaptureExact)
+	}
+
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", cat.Drain(context.Background())) })
 	rootA := sourcecatalog.Root{ID: projA.Roots[0].ID, Path: sharedDir}
@@ -115,12 +134,20 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 		t.Fatal("covered physical epoch advanced on second project bind or subscriber resync")
 	}
 
-	_, err = snapStore.Ensure(t.Context(), sourcesnapshot.Request{
+	projBSnap, err := snapStore.Ensure(t.Context(), sourcesnapshot.Request{
 		Roots: []sourcesnapshot.Root{{Path: sharedDir}},
 	})
 	testutil.FailErr(t, "projB snapshot ensure", err)
-	if afterSnap := snapStore.Metrics(); afterSnap.Surveys != snapBeforeB.Surveys {
-		t.Fatalf("second project ensure ran %d physical surveys, want 0", afterSnap.Surveys-snapBeforeB.Surveys)
+	gotSurveys := snapStore.Metrics().Surveys - snapBeforeB.Surveys
+	if repochange.PlatformBarrierOrdered {
+		if gotSurveys != 0 {
+			t.Fatalf("second project ensure ran %d physical surveys, want 0", gotSurveys)
+		}
+	} else if gotSurveys != controlSurveys {
+		t.Fatalf("second project ensure ran %d physical surveys, want %d (matching unchanged same-project control)", gotSurveys, controlSurveys)
+	}
+	if projBSnap.Quality != sourcesnapshot.CaptureExact || projBSnap.MerkleSHA256 != controlSnap.MerkleSHA256 {
+		t.Fatalf("projB snapshot = (quality=%q merkle=%s), want exact matching %s", projBSnap.Quality, projBSnap.MerkleSHA256, controlSnap.MerkleSHA256)
 	}
 
 	testutil.FailErr(t, "projB await navigation", cat.Directories.AwaitNavigation(t.Context(), projB.ID, rootB))
