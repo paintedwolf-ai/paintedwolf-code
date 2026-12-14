@@ -70,20 +70,12 @@ func (g *roundTripPhaseGate) closeWithoutHeaders() {
 
 // WithResponseHeaderTimeout attaches a caller-resolved response-header wait
 // bound to ctx for streaming LLM transports. Existing positive overrides are
-// preserved unless replaced explicitly via SetResponseHeaderTimeout.
+// preserved.
 func WithResponseHeaderTimeout(ctx context.Context, d time.Duration) context.Context {
 	if d <= 0 {
 		return ctx
 	}
 	if _, ok := ResponseHeaderTimeoutFromContext(ctx); ok {
-		return ctx
-	}
-	return context.WithValue(ctx, responseHeaderTimeoutKey{}, d)
-}
-
-// SetResponseHeaderTimeout unconditionally sets a per-request header timeout on ctx.
-func SetResponseHeaderTimeout(ctx context.Context, d time.Duration) context.Context {
-	if d <= 0 {
 		return ctx
 	}
 	return context.WithValue(ctx, responseHeaderTimeoutKey{}, d)
