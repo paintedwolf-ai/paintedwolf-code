@@ -88,7 +88,7 @@ func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg
 		case *ast.BinaryExpr:
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
 				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
-				(namesEpoch(node.X) || namesEpoch(node.Y)) {
+				(isRepochangeEpochExpr(info, node.X, repochangePkg) || isRepochangeEpochExpr(info, node.Y, repochangePkg)) {
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
@@ -273,22 +273,59 @@ func namesEpoch(expr ast.Expr) bool {
 	return found
 }
 
-// epochTrustExemptions compare epochs that are not watch-observation freshness.
+// isRepochangeEpochExpr reports whether expr evaluates to repochange.Epoch (or
+// a pointer to it), accesses a field of repochange.Epoch (such as .Value), or
+// selects an epoch field on repochange.Event (WorktreeEpoch, FirstWorktreeEpoch,
+// OpenedEpoch). Non-repochange counters (such as CRDT int64 epochs or uint64
+// background activity counters) return false.
+func isRepochangeEpochExpr(info *types.Info, expr ast.Expr, repochangePkg string) bool {
+	if isRepochangeType(info.TypeOf(expr), repochangePkg, "Epoch") {
+		return true
+	}
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if isRepochangeType(info.TypeOf(sel), repochangePkg, "Epoch") ||
+			isRepochangeType(info.TypeOf(sel.X), repochangePkg, "Epoch") {
+			found = true
+			return false
+		}
+		if isRepochangeType(info.TypeOf(sel.X), repochangePkg, "Event") &&
+			strings.Contains(strings.ToLower(sel.Sel.Name), "epoch") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func isRepochangeType(t types.Type, repochangePkg, name string) bool {
+	if t == nil {
+		return false
+	}
+	t = types.Unalias(t)
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(ptr.Elem())
+	}
+	named, ok := t.(*types.Named)
+	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil {
+		return false
+	}
+	return named.Obj().Pkg().Path() == repochangePkg && named.Obj().Name() == name
+}
+
+// epochTrustExemptions compare repochange watch epochs where coverage is checked
+// by an injected callback, by callers, or alongside a fresh directory stat stamp.
 var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/app/sessions/credential_index.go:current", Reason: "consults repochange.Coverage through the index's injected coverage func"},
 	{Key: "internal/app/sessions/credential_index.go:next", Reason: "consults repochange.Coverage through the index's injected coverage func"},
-	{Key: "internal/briefingstore/store.go:checkEpoch", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
-	{Key: "internal/briefingstore/targets.go:Resolve", Reason: "compares SQLite briefing cache_epoch invalidation counter, not filesystem watch state"},
-	{Key: "internal/browser/timeline_record.go:sampleRegions", Reason: "compares in-page DOM geometry counter, not filesystem watch state"},
-	{Key: "internal/editordoc/agent_presence.go:anchorSpans", Reason: "compares CRDT document replica identity epoch, not filesystem watch state"},
-	{Key: "internal/editordoc/replica_commit.go:SubmitReplica", Reason: "compares CRDT replica identity epoch, not filesystem watch state"},
-	{Key: "internal/editordoc/replica_commit.go:acceptReplica", Reason: "compares CRDT replica identity epoch, not filesystem watch state"},
-	{Key: "internal/editordoc/service.go:projectionVector", Reason: "compares retained CRDT replica identity to select a differential update; source freshness is established by the observed document open"},
-	{Key: "internal/editordoc/rewind_semantic.go:semanticRewindUndos", Reason: "compares retained CRDT identity epochs"},
-	{Key: "internal/sourceledger/comparison_authorship.go:attachComparisonAttribution", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
-	{Key: "internal/sourceledger/publication_authorship.go:recordPublicationAuthorship", Reason: "compares CRDT identity epochs on retained document versions, not filesystem observation freshness"},
-	{Key: "internal/sourceledger/recorded_text_authors.go:recordedTextAuthors", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
-	{Key: "internal/sourceledger/recorded_text_edits.go:recordedTextEdits", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
 	{Key: "internal/repochange/debounce.go:NotifyWorktreeChanges", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
 	{Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},

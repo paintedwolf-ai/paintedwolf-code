@@ -307,7 +307,7 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		repochangetest.DisableSentinel(t)
 		e.drafts = func(context.Context, string, string, int, int64, int64) (CodeDraftOverlay, error) {
 			return CodeDraftOverlay{
-				Drafts: []CodeDraft{{Path: "000.go", Text: "package p\nfunc Target() { /* unsaved draft */ }\n"}},
+				Drafts: []CodeDraft{{Path: "000.go", Content: "package p\nfunc Target() { /* unsaved draft */ }\n"}},
 			}, nil
 		}
 		seen := map[string]bool{}

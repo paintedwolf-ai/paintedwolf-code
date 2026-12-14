@@ -228,11 +228,13 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 
 func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T) {
 	e, p, leg := symbolProgressFixture(t, 2)
-	entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+	entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 	testutil.FailErr(t, "acquire progress", err)
+	called := 0
 	// Simulate a resumed discovery slice detecting an earlier-page change under
 	// incomplete watch coverage without advancing the root epoch.
 	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		called++
 		return nil, projectsource.DeclarationCoverage{
 			Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}},
 		}, nil
@@ -241,6 +243,9 @@ func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T)
 
 	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "refreshing slice", err)
+	if called != 1 {
+		t.Fatalf("injected discovery callback called %d times, want 1", called)
+	}
 	if len(first.Hits) != 0 || len(first.Issues) != 1 || first.Issues[0].Reason != search.IssueCatalogRefreshing {
 		t.Fatalf("expected catalog_refreshing without stale splice: %+v", first)
 	}
@@ -254,9 +259,11 @@ func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T)
 func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 	t.Run("watch_unproven alone prevents exhaustiveness", func(t *testing.T) {
 		e, p, leg := symbolProgressFixture(t, 2)
-		entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "acquire progress", err)
+		called := 0
 		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			called++
 			return []projectsource.DeclarationSearchHit{
 				{RootID: p.Roots[0].ID, Path: "f000.go"},
 				{RootID: p.Roots[0].ID, Path: "f001.go"},
@@ -268,6 +275,9 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 
 		result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
 		testutil.FailErr(t, "execute watch_unproven symbol search", err)
+		if called != 1 {
+			t.Fatalf("injected discovery callback called %d times, want 1", called)
+		}
 		if result.Exhaustive || result.Status != search.ResultStatusPartial || len(result.Issues) != 1 || result.Issues[0].Reason != search.IssueWatchUnproven {
 			t.Fatalf("expected non-exhaustive partial result with only watch_unproven: exhaustive=%v status=%s issues=%+v", result.Exhaustive, result.Status, result.Issues)
 		}
@@ -275,9 +285,11 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 
 	t.Run("mixed gaps preserve catalog_bounded and symbol_budget alongside watch_unproven", func(t *testing.T) {
 		e, p, leg := symbolProgressFixture(t, 2)
-		entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "acquire progress", err)
+		called := 0
 		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			called++
 			return []projectsource.DeclarationSearchHit{
 				{RootID: p.Roots[0].ID, Path: "f000.go"},
 				{RootID: p.Roots[0].ID, Path: "f001.go"},
@@ -293,6 +305,9 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 
 		result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
 		testutil.FailErr(t, "execute mixed-gap symbol search", err)
+		if called != 1 {
+			t.Fatalf("injected discovery callback called %d times, want 1", called)
+		}
 		if result.Exhaustive || result.Status != search.ResultStatusPartial {
 			t.Fatalf("expected partial non-exhaustive result, got exhaustive=%v status=%s", result.Exhaustive, result.Status)
 		}
@@ -314,9 +329,11 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 
 	t.Run("expired cached entry clears retained watch_unproven gap", func(t *testing.T) {
 		e, p, leg := symbolProgressFixture(t, 2)
-		expiredEntry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		expiredEntry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "acquire progress", err)
+		called := 0
 		expiredEntry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			called++
 			return []projectsource.DeclarationSearchHit{
 				{RootID: p.Roots[0].ID, Path: "f000.go"},
 			}, projectsource.DeclarationCoverage{
@@ -328,6 +345,9 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 
 		partial, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
 		testutil.FailErr(t, "execute partial watch_unproven slice", err)
+		if called != 1 {
+			t.Fatalf("injected discovery callback called %d times, want 1", called)
+		}
 		if partial.Exhaustive || partial.Status != search.ResultStatusPartial {
 			t.Fatalf("expected partial slice with watch_unproven: exhaustive=%v status=%s issues=%+v", partial.Exhaustive, partial.Status, partial.Issues)
 		}
@@ -338,7 +358,7 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 		expiredEntry.used = time.Now().Add(-symbolProgressTTL - time.Second)
 		e.progress.mu.Unlock()
 
-		reacquired, releaseNew, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		reacquired, releaseNew, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "reacquire after expiry", err)
 		releaseNew()
 		if reacquired == expiredEntry {

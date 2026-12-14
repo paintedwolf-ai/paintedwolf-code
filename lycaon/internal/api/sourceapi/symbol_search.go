@@ -199,9 +199,13 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		})
 		result.Incomplete = true
 	}
-	if !symbolEpochsCurrent(entry.stamp) || hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
+	if !symbolEpochsCurrent(entry.stamp) {
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
+	}
+	if hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
+		entry.reset("", nil)
+		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: result.Coverage.Gaps}}
 	}
 	if e.beforeRetain != nil {
 		e.beforeRetain()

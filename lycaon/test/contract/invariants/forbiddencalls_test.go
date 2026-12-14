@@ -125,24 +125,31 @@ func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 }
 
 // Comparing an epoch with nil asks whether one exists; comparing two
-// epochs trusts freshness and needs watch coverage.
+// repochange epochs (directly, stored in structs, or via .Value) trusts
+// freshness and needs watch coverage, while unrelated int64 counters do not.
 func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	t.Parallel()
 	for expression, freshness := range map[string]bool{
-		"epoch != nil":                         false,
-		"nil == state.epoch":                   false,
-		"(epoch) != (nil)":                     false,
+		"epochPtr != nil":                      false,
+		"nil == state.epochPtr":                false,
+		"(epochPtr) != (nil)":                  false,
+		"replicaEpoch != otherReplicaEpoch":    false,
 		"epoch == observed":                    true,
 		"state.epoch != captured.epoch":        true,
+		"epoch.Value == observed.Value":        true,
+		"ev.WorktreeEpoch == observed.Value":   true,
 		"repochange.EpochCurrent(root, epoch)": true,
 	} {
 		t.Run(expression, func(t *testing.T) {
 			t.Parallel()
 			files := map[string]string{
-				"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\n",
+				"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{ Value uint64 }\ntype Event struct{ WorktreeEpoch uint64 }\nfunc EpochCurrent(root string, epoch Epoch) bool { return false }\n",
 				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
-					"type epochState struct{ epoch any }\n\n" +
-					"func probe(root string, epoch, observed any, state, captured epochState) {\n\t_ = repochange.EpochCurrent\n\tif " + expression + " {\n\t}\n}\n",
+					"type epochState struct {\n\tepoch    repochange.Epoch\n\tepochPtr *repochange.Epoch\n}\n\n" +
+					"func probe(root string, epoch, observed repochange.Epoch, epochPtr *repochange.Epoch, state, captured epochState, ev repochange.Event, replicaEpoch, otherReplicaEpoch int64) {\n" +
+					"\t_, _, _, _, _, _, _, _ = repochange.EpochCurrent, epoch, observed, epochPtr, state, captured, ev, replicaEpoch\n" +
+					"\t_ = otherReplicaEpoch\n" +
+					"\tif " + expression + " {\n\t}\n}\n",
 			}
 			want := invariantstest.Passes
 			if freshness {
