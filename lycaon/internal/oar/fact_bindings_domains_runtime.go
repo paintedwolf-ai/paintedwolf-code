@@ -493,7 +493,7 @@ func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Env
 			nonCredAnchors = append(nonCredAnchors, a)
 		}
 	}
-	if len(nonCredAnchors) > 0 {
+	if _, declared := env.Facts["paintedwolf.assignment"]; declared && len(nonCredAnchors) > 0 {
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
 			Name:          "paintedwolf.assignment",
