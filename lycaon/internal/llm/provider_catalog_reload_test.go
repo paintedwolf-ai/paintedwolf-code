@@ -32,7 +32,7 @@ model_prompt_cache:
 provider_capacity:
   hold:
     max_holds: 2
-    wait_ms: [100]
+    wait_ms: [100, 200]
     max_wait_ms: 500
   cooldown:
     overloaded_ms: 1000
@@ -123,7 +123,7 @@ model_cutoff:
 provider_capacity:
   hold:
     max_holds: 3
-    wait_ms: [100]
+    wait_ms: [100, 200, 300]
     max_wait_ms: 500
   cooldown:
     overloaded_ms: 1000
@@ -203,7 +203,7 @@ model_prompt_cache:
 provider_capacity:
   hold:
     max_holds: 2
-    wait_ms: [100]
+    wait_ms: [100, 200]
     max_wait_ms: 500
   cooldown:
     overloaded_ms: 1000
@@ -225,7 +225,7 @@ model_prompt_cache:
 provider_capacity:
   hold:
     max_holds: 3
-    wait_ms: [100]
+    wait_ms: [100, 200, 300]
     max_wait_ms: 500
   cooldown:
     overloaded_ms: 1000
