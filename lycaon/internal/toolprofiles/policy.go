@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // DefaultToolProfileID applies when no profile or agent is selected.
