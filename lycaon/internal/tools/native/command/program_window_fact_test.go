@@ -82,7 +82,7 @@ func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testi
 		Host:   tools.InvocationHost{SessionScratchDir: scratchDir},
 		Files: tools.InvocationFiles{
 			GrantedWriteRoots:    []string{explicitDir, "/tmp"},
-			ExplicitWriteTargets: []tools.ExplicitWriteTarget{{Path: explicitDir, Kind: tools.ExplicitWriteTargetDirectory}},
+			ExplicitWriteTargets: []tools.ExplicitWriteTarget{{Path: explicitDir}},
 		},
 	}
 	release2, err := window.enter(t.Context(), targeted, confine.Boundary{Applied: true})

@@ -386,8 +386,10 @@ func (s *Commands) settleOutside(ctx context.Context, w *openCommandWindow) {
 		slog.WarnContext(ctx, "command window outside coverage", "window_id", w.id, "err", err)
 		return
 	}
-	if err := sourcefeed.EmitProjectSignal(publish, w.projectID, rootRefsOf(w.roots)); err != nil {
-		slog.WarnContext(ctx, "command window outside publication", "window_id", w.id, "err", err)
+	if signalRoots := projectSignalRoots(publish, s.queries, w); len(signalRoots) > 0 {
+		if err := sourcefeed.EmitProjectSignal(publish, w.projectID, signalRoots); err != nil {
+			slog.WarnContext(ctx, "command window outside publication", "window_id", w.id, "err", err)
+		}
 	}
 }
 
