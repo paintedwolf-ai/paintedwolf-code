@@ -259,7 +259,6 @@ func TestCommandStopApprovalResolvesLivePythonPreviewViaPortablePythonService(t 
 	t.Cleanup(func() { _ = svc.StopPreviewJobForSession(context.Background(), "sess-owner", rec.JobID) })
 	wantPreviewCmd := fmt.Sprintf("python3 -m http.server --bind 127.0.0.1 %d (%s)", rec.Port, rec.Directory)
 
-	// 1. Before SetBackgroundRegistry is called, runtime init wiring resolves the live preview and isolates sessions.
 	if got := invokeCommandStopExpectingFreshApproval(t, rt, mgr, "sess-owner", rec.JobID); got != wantPreviewCmd {
 		t.Fatalf("pre-bgRegistry owner approval command = %q, want %q", got, wantPreviewCmd)
 	}
@@ -267,7 +266,6 @@ func TestCommandStopApprovalResolvesLivePythonPreviewViaPortablePythonService(t 
 		t.Fatalf("pre-bgRegistry unrelated session leaked preview command = %q, want empty", got)
 	}
 
-	// 2. After attaching real bgprocess.Registry, both preview and ordinary background handles resolve accurately without cross-session leakage.
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	rt.Commands.SetBackgroundRegistry(bg)
 	bgHandle, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
