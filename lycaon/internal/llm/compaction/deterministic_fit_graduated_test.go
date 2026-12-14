@@ -508,4 +508,45 @@ func TestDeterministicFitWithReserveFeasibleBounds(t *testing.T) {
 				len(out), countTrimNotices(out), len(msgs))
 		}
 	})
+
+	t.Run("reserve does not round down to lower grid anchor or over-drop to next anchor", func(t *testing.T) {
+		// Equal-cost standalone rows Ord 1..80, KeepRecentMessages=16, no intent boundary.
+		// Budget after notice fits 78 rows, reserve is 37 row costs -> minimum drop 2,
+		// target 39 (Ord 40, leaving 41 rows), blockCap 64. Nearest anchor Ord 32 (drop 31)
+		// would leave 49 rows (short of reserve), while jumping to Ord 64 (drop 63) would
+		// leave just 17 rows (gratuitous loss). Must retain exact 41 rows starting at Ord 40.
+		cfg := CompactionConfig{ModelContextWindow: 32768, KeepRecentMessages: 16}
+		rows := make([]ContextMessage, 0, 80)
+		for i := range 80 {
+			rows = append(rows, ContextMessage{
+				Ord:     int64(i + 1),
+				ID:      strconv.Itoa(i + 1),
+				Role:    string(api.MessageRoleAssistant),
+				Content: fitDistinctBody(i),
+			})
+		}
+		perRow := EstimateMessagesTokens(rows[:1])
+		bodyBudget := 78 * perRow
+		reserve := 37 * perRow
+		maxTokens := bodyBudget + noticeCost
+
+		out := DeterministicFitWithReserve(cfg, rows, maxTokens, reserve)
+		if got := EstimateMessagesTokens(out); got > maxTokens-reserve {
+			t.Fatalf("fit kept %d tokens, want <= %d (lower grid anchor Ord 32 defeated reserve)", got, maxTokens-reserve)
+		}
+		retained := len(out) - countTrimNotices(out)
+		if retained != 41 {
+			t.Fatalf("retained %d rows, want exact 41 (neither 49 from Ord 32 nor 17 from Ord 64)", retained)
+		}
+		firstOrd := int64(0)
+		for _, msg := range out {
+			if msg.ID != contextTrimNoticeID {
+				firstOrd = msg.Ord
+				break
+			}
+		}
+		if firstOrd != 40 {
+			t.Fatalf("first retained Ord = %d, want 40", firstOrd)
+		}
+	})
 }

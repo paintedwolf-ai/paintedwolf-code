@@ -203,9 +203,15 @@ func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, r
 		// active turn when shedding earlier turns satisfies the budget.
 		if intentIdx >= 0 && drop <= intentIdx {
 			blocked := min(intentIdx, fitAnchorDrop(body, drop, min(target, intentIdx)))
+			if reserve > 0 && blocked < target {
+				return target
+			}
 			return min(blockCap, max(drop, blocked))
 		}
 		blocked := fitAnchorDrop(body, drop, target)
+		if reserve > 0 && blocked < target {
+			return target
+		}
 		if blocked > blockCap {
 			return blockCap
 		}
