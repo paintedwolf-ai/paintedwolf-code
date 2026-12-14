@@ -395,21 +395,21 @@ func pythonIncompleteStreamResult(
 	code := string(pythonruntime.StopOutputLimitExceeded)
 	reject := &toolrejection.ToolReject{Code: code, Data: facts}
 	return toolcontract.ProducerResult{
-			Status:              status,
-			Terminal:            toolcontract.ProducerFailed,
-			Complete:            false,
-			PublicationEligible: false,
-			StopCode:            code,
-			EffectCertainty:     effectCertainty,
-			Evidence:            evidence,
-		}, &PythonIncompleteStreamError{
-			Command:         cmdName,
-			StdoutTruncated: stdoutIncomplete,
-			StderrTruncated: stderrIncomplete,
-			ExecutionID:     resp.ExecutionID,
-			ReceiptID:       resp.ReceiptID,
-			Reject:          reject,
-		}
+		Status:              status,
+		Terminal:            toolcontract.ProducerFailed,
+		Complete:            false,
+		PublicationEligible: false,
+		StopCode:            code,
+		EffectCertainty:     effectCertainty,
+		Evidence:            evidence,
+	}, &PythonIncompleteStreamError{
+		Command:         cmdName,
+		StdoutTruncated: stdoutIncomplete,
+		StderrTruncated: stderrIncomplete,
+		ExecutionID:     resp.ExecutionID,
+		ReceiptID:       resp.ReceiptID,
+		Reject:          reject,
+	}
 }
 
 func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCertainty, evidence toolcontract.OperationEvidence) toolcontract.ProducerResult {
