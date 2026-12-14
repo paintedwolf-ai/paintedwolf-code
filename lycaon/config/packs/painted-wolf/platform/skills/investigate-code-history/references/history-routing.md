@@ -18,9 +18,9 @@
 {% endif %}{% if profile_has_recall_source_history %}| What changed on this branch this session, by anyone? | `recall(record={view:"source.history"})` |
 | What has this file changed since the session began? | `recall(record={view:"source.history",params:{path,mode:"diff"}})` |
 | Who changed this file during live work? | `recall(record={view:"source.history",params:{path}})` |
-| What did an uncommitted version contain or change? | `recall (source.history)(path, mode=version, version_id=…)` or `mode=diff` with `version_id` |
-| Who wrote these uncommitted lines? | `recall (source.history)(path, mode=lines, start_line, end_line)` |
-| What has this session changed? | `recall (source.history)(mode=mine)` |
+| What did an uncommitted version contain or change? | `recall(record={view:"source.history",params:{path,mode:"version",version_id:"…"}})` or `mode:"diff"` with `version_id` |
+| Who wrote these uncommitted lines? | `recall(record={view:"source.history",params:{path,mode:"lines",start_line,end_line}})` |
+| What has this session changed? | `recall(record={view:"source.history",params:{mode:"mine"}})` |
 {% endif %}{% if profile_has_restore_version %}| How do I undo a retained file change? | `restore_version(path)` or with `version_id`, only when requested |{% else %}| How do I undo a retained file change? | Not available on this reader — record the file and version in your report |{% endif %}
 {% if can_git_read %}
 Discover local branches with `git branch --list` in `command`. Local refs do not establish remote state, PR status or CI results.

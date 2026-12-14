@@ -1,4 +1,4 @@
-# Inform Binding — Emit-only worker board inject (roster-only board, findings via recall (shared.findings)).
+# Inform Binding — Emit-only worker board inject (roster-only board, findings via recall record view shared.findings).
 'on': inject.worker_board
 selector:
   surface: worker

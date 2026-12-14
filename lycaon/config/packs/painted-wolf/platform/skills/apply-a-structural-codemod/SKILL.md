@@ -12,7 +12,7 @@ metadata:
 3. Inspect the exact matched line ranges and surrounding declarations before editing. If sites require different semantic judgments, stop treating the work as one codemod and use targeted edits instead.
 4. Dry-run or print the proposed edits and verify that every site has the intended AST/syntax shape, with no missed variants, duplicated matches, formatting damage, generated or vendored paths, or changes outside the requested surface.
 5. {% if profile_can_request.command %}After loading `command` with `request_tools(need="command")`, edit{% else %}Edit{% endif %} pinned files through `command` (`patch -p1 < diff.patch`, `sed -i 's/OLD/NEW/' FILE`, `awk`) or `python`, starting with one representative file before widening to the bounded target set. Report each committed effect and any partial failure.
-6. {% if profile_can_request.command %}With `command` loaded via `request_tools(need="command")`, verify{% else %}Verify{% endif %} the resulting diff (`git diff` or `diff`) and inspect `recall (source.history)(mode=mine)` for touched paths; do not clean or rewrite unrelated dirty files.
+6. {% if profile_can_request.command %}With `command` loaded via `request_tools(need="command")`, verify{% else %}Verify{% endif %} the resulting diff (`git diff` or `diff`) and inspect `recall(record={view:"source.history",params:{mode:"mine"}})` for touched paths; do not clean or rewrite unrelated dirty files.
 7. Run scoped verification and required project checks through offered execution tools. Report unmatched variants or unsupported syntax as remaining scope.
 
 See [structural rewrite patterns](references/structural-rewrite.md) for syntax-aware target location, verification, and abort conditions.
