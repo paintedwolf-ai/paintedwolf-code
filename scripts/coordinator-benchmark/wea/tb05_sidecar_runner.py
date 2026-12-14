@@ -58,7 +58,7 @@ from wea.tb05_edits import (
     read_open_document_sha256_ro,
     run_e10_sidecar_restart_slot,
 )
-from harness_requests import open_editor_doc, tool_call
+from harness_requests import editor_replace_request, open_editor_doc, tool_call
 
 ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
 ALL_FAMILIES = tuple(build_tb05_slot_catalog())
@@ -169,16 +169,10 @@ def _replace_editor_doc(
 ) -> dict[str, Any]:
     return app.request(
         f"/v1/projects/{project_id}/editor-documents/{doc_id}",
-        {
-            "client_id": client_id,
-            "operation_id": str(uuid.uuid4()),
-            "expected_revision": expected_revision,
-            "content": content,
-            "eol": eol,
-            "mixed_eol": False,
-            "session_id": session_id,
-            "history_vector": None,
-        },
+        editor_replace_request(
+            client_id=client_id, operation_id=str(uuid.uuid4()), expected_revision=expected_revision,
+            content=content, eol=eol, mixed_eol=False, session_id=session_id, history_vector=None,
+        ),
         method="PUT",
     )
 

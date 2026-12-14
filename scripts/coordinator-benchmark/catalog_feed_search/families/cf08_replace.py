@@ -32,7 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
-from harness_requests import editor_open_request
+from harness_requests import source_write_request, editor_open_request
 
 
 class CF08SidecarRunner:
@@ -89,14 +89,10 @@ class CF08SidecarRunner:
             return False
         self._transport.request(
             f"/v1/projects/{project_id}/source",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "path": rel_path,
-                "root_id": root_id,
-                "content": new_text,
-                "encoding": enc,
-                "base_sha256": base_sha,
-            },
+            source_write_request(
+                operation_id=str(uuid.uuid4()), path=rel_path, root_id=root_id, content=new_text, encoding=enc,
+                base_sha256=base_sha,
+            ),
             method="PUT",
         )
         return True

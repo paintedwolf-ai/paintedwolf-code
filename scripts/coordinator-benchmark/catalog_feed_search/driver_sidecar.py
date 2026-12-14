@@ -19,7 +19,7 @@ from .driver_adapters import (
 )
 from .driver_http import HTTPTransport, SidecarTransport
 from .driver_provenance import file_sha256
-from harness_requests import editor_open_request
+from harness_requests import editor_replace_request, editor_open_request
 
 
 class SidecarDriver:
@@ -325,16 +325,11 @@ class SidecarDriver:
         )
         return self._transport.request(
             f"/v1/projects/{project_id}/editor-documents/{opened['id']}",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "client_id": client_id,
-                "expected_revision": opened["revision"],
-                "content": content,
-                "eol": eol,
-                "mixed_eol": mixed_eol,
-                "history_vector": history_vector,
-                "session_id": session_id,
-            },
+            editor_replace_request(
+                operation_id=str(uuid.uuid4()), client_id=client_id, expected_revision=opened["revision"],
+                content=content, eol=eol, mixed_eol=mixed_eol, history_vector=history_vector,
+                session_id=session_id,
+            ),
             method="PUT",
         )
 

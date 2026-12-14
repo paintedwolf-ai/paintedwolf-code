@@ -66,7 +66,7 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
-from harness_requests import editor_open_request, tool_call
+from harness_requests import source_write_request, editor_open_request, tool_call
 from application_environment import sidecar_overrides
 
 
@@ -621,14 +621,10 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             status, resp = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "root_id": active_root_id,
-                    "path": "target.txt",
-                    "content": new_text,
-                    "encoding": "utf-8",
-                    "base_sha256": pre_sha,
-                },
+                source_write_request(
+                    operation_id=str(uuid.uuid4()), root_id=active_root_id, path="target.txt", content=new_text,
+                    encoding="utf-8", base_sha256=pre_sha,
+                ),
                 method="PUT",
             )
             typed_result.update({"http_status": status, "response": resp, "expected_origin": "user"})
@@ -1059,10 +1055,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if var == "git_produced_version_restore":
             intermediate = b"record an explicit history version before checkout\n"
             for before, after in ((v2_text, intermediate), (intermediate, v2_text)):
-                status, _ = _http_call(app, f"/v1/projects/{project_id}/source", {
-                    "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "notes.txt",
-                    "content": after.decode(), "encoding": "utf-8", "base_sha256": sha256_bytes(before),
-                }, method="PUT")
+                status, _ = _http_call(app, f"/v1/projects/{project_id}/source", source_write_request(
+                    operation_id=str(uuid.uuid4()), root_id=root_id, path="notes.txt", content=after.decode(),
+                    encoding="utf-8", base_sha256=sha256_bytes(before),
+                ), method="PUT")
                 if status != 200 or (proj / "notes.txt").read_bytes() != after:
                     return typed_result, {}, ["e05_git_restore_fixture_not_observed"]
             app.request(f"/v1/sessions/{session_id}/prompts", {
@@ -1097,10 +1093,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             typed_result["retained_git_version"] = v1_row
             if not v1_row:
                 return typed_result, {}, ["e05_git_version_not_observed"]
-            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source", {
-                "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "notes.txt",
-                "content": v2_text.decode(), "encoding": "utf-8", "base_sha256": v1_sha,
-            }, method="PUT")
+            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source", source_write_request(
+                operation_id=str(uuid.uuid4()), root_id=root_id, path="notes.txt", content=v2_text.decode(),
+                encoding="utf-8", base_sha256=v1_sha,
+            ), method="PUT")
             if edited != 200 or (proj / "notes.txt").read_bytes() != v2_text:
                 return typed_result, {}, ["e05_git_restore_fixture_not_observed"]
         else:
@@ -1255,10 +1251,10 @@ def _restore_e05_fixture(
         }, method="POST")
 
     def write_text(path: str, text: str, encoding: str, base_sha: str) -> int:
-        status, _ = _http_call(app, source_url, {
-            "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": path,
-            "content": text, "encoding": encoding, "base_sha256": base_sha,
-        }, method="PUT")
+        status, _ = _http_call(app, source_url, source_write_request(
+            operation_id=str(uuid.uuid4()), root_id=root_id, path=path, content=text, encoding=encoding,
+            base_sha256=base_sha,
+        ), method="PUT")
         return status
 
     marker = b"intermediate history fixture\n"
@@ -1474,11 +1470,10 @@ def _drive_e06_slot(
         typed_result["anchor_id"] = anchor_id
         if var == "blocker_later_contribution":
             person_bytes = b"line1\nlater-human\n"
-            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source", {
-                "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "work.txt",
-                "content": person_bytes.decode(), "encoding": "utf-8",
-                "base_sha256": sha256_bytes(b"line1\nagent-v1\n"),
-            }, method="PUT")
+            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source", source_write_request(
+                operation_id=str(uuid.uuid4()), root_id=root_id, path="work.txt", content=person_bytes.decode(),
+                encoding="utf-8", base_sha256=sha256_bytes(b"line1\nagent-v1\n"),
+            ), method="PUT")
             typed_result["fixture_person_status"] = person_status
             if person_status != 200 or (proj / "work.txt").read_bytes() != person_bytes:
                 return typed_result, {}, ["e06_later_contribution_fixture_not_observed"]
@@ -1841,14 +1836,10 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         st_put, put_resp = _http_call(
             app,
             f"/v1/projects/{project_id}/source",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "root_id": wt_root_id,
-                "path": "shared.txt",
-                "content": "worktree-edited\n",
-                "encoding": "utf-8",
-                "base_sha256": wt_pre_sha,
-            },
+            source_write_request(
+                operation_id=str(uuid.uuid4()), root_id=wt_root_id, path="shared.txt",
+                content="worktree-edited\n", encoding="utf-8", base_sha256=wt_pre_sha,
+            ),
             method="PUT",
         )
         typed_result.update({"put_status": st_put, "put_resp": put_resp})

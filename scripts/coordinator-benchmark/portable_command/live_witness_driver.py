@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 from bootstrap_policy import open_request
-from harness_requests import approve_option, editor_open_request, reject_with_guidance
+from harness_requests import editor_replace_request, approve_option, editor_open_request, reject_with_guidance
 
 WITNESS_CASE_IDS = {'stale-approval', 'publication-barrier', 'partial-write-unknown-http', 'listener-rebind'}
 
@@ -46,10 +46,10 @@ def _open_doc(app, pid, root_id, rel_path, client_id='witness-client'):
 
 
 def _replace_doc(app, pid, doc_id, expected_rev, content, client_id='witness-client'):
-    return _http_json(app, 'PUT', f'/v1/projects/{pid}/editor-documents/{doc_id}', {
-        'history_vector': None, 'session_id': None, 'operation_id': str(uuid.uuid4()),
-        'client_id': client_id, 'expected_revision': expected_rev, 'content': content, 'eol': 'lf', 'mixed_eol': False,
-    })
+    return _http_json(app, 'PUT', f'/v1/projects/{pid}/editor-documents/{doc_id}', editor_replace_request(
+        history_vector=None, session_id=None, operation_id=str(uuid.uuid4()), client_id=client_id,
+        expected_revision=expected_rev, content=content, eol='lf', mixed_eol=False,
+    ))
 
 
 def _pick_approve_option(cp):
