@@ -166,6 +166,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	}
 	code := tr.Code
 	gc.ObservedRejectCode = code
+	if code == policycode.FindingUngrounded && tr.FindingBreakerBlocked {
+		gc.Grounding.GroundingEscalated = true
+	}
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
 		gc.Invocation.CapabilityContract = &snapshot
