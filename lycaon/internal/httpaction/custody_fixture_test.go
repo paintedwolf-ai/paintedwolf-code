@@ -70,7 +70,12 @@ func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
 			testutil.FailErr(t, "register HTTP", registerPerform(registry, Deps{Boundary: testBoundary(), SecretMatcher: testSecretMatcher(t),
 				SecretAsk: func(ctx context.Context, alert secretmatch.Alert) (secretmatch.Resolution, error) {
 					if tc.reviewed {
-						secretcap.ResolutionFrom(ctx).ApproveRelease(secretcap.Release{Fingerprints: alert.Fingerprints})
+						secretcap.ResolutionFrom(ctx).ApproveRelease(secretcap.Release{
+							Fingerprints: alert.Fingerprints,
+							Recipients: []secretmatch.Recipient{{
+								ID: alert.DestinationID, Label: alert.DestinationLabel, Surface: alert.Surface, Kind: alert.Surface.DestinationKind(),
+							}},
+						})
 					}
 					return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 				},

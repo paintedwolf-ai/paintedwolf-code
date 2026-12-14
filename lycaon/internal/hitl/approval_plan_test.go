@@ -380,11 +380,26 @@ func TestSecretApprovalRequiresKnownDestination(t *testing.T) {
 		req := hitl.CheckpointRequest{ProposedAction: &action, Decision: decision, SecretScreen: screen}
 		_, err := hitl.CompileCheckpointApprovalPlan(req)
 		testutil.FailErr(t, "compile with known destination", err)
-		for _, kind := range []secretmatch.DestinationKind{"", "unrecognized"} {
+		known := screen.DestinationKind
+		for _, kind := range []secretmatch.DestinationKind{"", "unrecognized", secretmatch.DestinationProcess} {
 			screen.DestinationKind = kind
 			if plan, err := hitl.CompileCheckpointApprovalPlan(req); err == nil || plan != nil {
 				t.Errorf("%s accepted destination %q", screen.Surface, kind)
 			}
+		}
+		screen.DestinationKind = known
+		screen.Recipients = []secretmatch.Recipient{secretmatch.LocalRecipient, {
+			ID: "other", Label: "Other", Surface: secretmatch.SurfaceHTTPRequest, Kind: secretmatch.DestinationModelProvider,
+		}}
+		if plan, err := hitl.CompileCheckpointApprovalPlan(req); err == nil || plan != nil {
+			t.Errorf("%s accepted a mislabeled secondary recipient", screen.Surface)
+		}
+		screen.Recipients = nil
+		screen.Surface = "undeclared"
+		screen.SourcePath = ""
+		screen.OriginKind = ""
+		if plan, err := hitl.CompileCheckpointApprovalPlan(req); err == nil || plan != nil {
+			t.Error("invalid handoff accepted when no location could be presented")
 		}
 	}
 }

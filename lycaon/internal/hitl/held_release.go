@@ -125,6 +125,9 @@ func (p *ApprovalPlan) WithHeld(held *HeldRelease) (*ApprovalPlan, error) {
 // recipients are already approved. Unlocking needs presence; the redacted
 // send the screen allows stays available and leaves the chat locked.
 func NewUnlockPlan(action ProposedAction, held HeldRelease, screen *SecretScreen) (*ApprovalPlan, error) {
+	if err := screen.validateDestinations(); err != nil {
+		return nil, err
+	}
 	held.UnlockOnly = true
 	subject := ApprovalSubject{
 		Kind: ApprovalSubjectSecret, Title: unlockSubjectTitle,
@@ -166,6 +169,9 @@ func (p ApprovalPlan) releasesHeld(option ApprovalOption) bool {
 func (p ApprovalPlan) validateHeld() error {
 	if p.Held.empty() {
 		return nil
+	}
+	if _, err := secretmatch.CanonicalRecipients(p.Held.Recipients); err != nil {
+		return err
 	}
 	if strings.TrimSpace(p.Held.ChatSessionID) == "" || strings.TrimSpace(p.Held.ProjectID) == "" {
 		return fmt.Errorf("approval plan sending held values names no chat")
