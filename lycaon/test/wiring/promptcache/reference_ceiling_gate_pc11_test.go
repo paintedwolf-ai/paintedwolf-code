@@ -1527,12 +1527,15 @@ type pc11ExecutableSourceCounts struct {
 }
 
 // pc11RenderCoordinatorStandingPrompt renders the actual coordinator standing
-// prompt templates (expanding all {% include "partials/..." %} directives) using
-// prompts.NewFileTemplateEngineLayers and the declared surface plan.
+// prompt templates (expanding all {% include "partials/..." %} directives,
+// prompt-unit slots, and offered tool procedures) using
+// prompts.NewFileTemplateEngineLayers, prompts.RenderUnitSlots, and
+// inject.RenderToolProceduresBlock.
 func pc11RenderCoordinatorStandingPrompt(
 	counter promptcachesim.UnitCounter,
 	surfaceID, surfaceTpl, modeTpl string,
 ) (int, error) {
+	const synthSessionID = "00000000-0000-4000-8000-000000000040"
 	root := configlayout.FindModuleRoot()
 	if root == "" {
 		return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
@@ -1562,6 +1565,12 @@ func pc11RenderCoordinatorStandingPrompt(
 		return 0, fmt.Errorf("build prompt vars %s: %w", surfaceID, err)
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	if catalog, uErr := renderer.UnitCatalog(); uErr == nil {
+		if blocks, bErr := prompts.RenderUnitSlots(context.Background(), renderer, catalog, reader.Selection(), vars); bErr == nil {
+			prompts.MergeUnitVars(vars, blocks)
+		}
+	}
 	total := 0
 	for _, tpl := range []string{"agents/coordinator-core.md", surfaceTpl, modeTpl} {
 		rendered, rErr := engine.Render(context.Background(), tpl, vars)
@@ -1571,6 +1580,15 @@ func pc11RenderCoordinatorStandingPrompt(
 		n, cErr := counter.Count(rendered)
 		if cErr != nil {
 			return 0, fmt.Errorf("count %s (%s): %w", tpl, surfaceID, cErr)
+		}
+		total += n
+	}
+	if procBlock, pErr := inject.RenderToolProceduresBlock(context.Background(), renderer, synthSessionID, reader); pErr != nil {
+		return 0, fmt.Errorf("render tool procedures (%s): %w", surfaceID, pErr)
+	} else if procBlock != "" {
+		n, cErr := counter.Count(procBlock)
+		if cErr != nil {
+			return 0, fmt.Errorf("count tool procedures (%s): %w", surfaceID, cErr)
 		}
 		total += n
 	}
@@ -1952,6 +1970,11 @@ func pc11EvaluateBackgroundAdoption(
 	return pc11EvaluateBackgroundAdoptionBounded(histTurns, len(histTurns), curHistDriver, curRows, targetRoom, rowTriggered, policy)
 }
 
+// compactionReplacementRows is the canonical row count emitted by
+// compactionReplacement (compactor.go:142-175): 1 user checkpoint bridge +
+// 1 assistant continuation summary.
+const pc11CompactionReplacementRows = 2
+
 func pc11EvaluateBackgroundAdoptionBounded(
 	histTurns []pc11HistTurn,
 	eligibleCount, curHistDriver, curRows, targetRoom int,
@@ -1974,11 +1997,11 @@ func pc11EvaluateBackgroundAdoptionBounded(
 			return 0, false
 		}
 		useful := pc11MeetsCompactionSavingsFloor(droppedNewTokens, policy)
-		if useful && (!rowTriggered || simRows+1 < curRows) {
+		if useful && (!rowTriggered || simRows+pc11CompactionReplacementRows < curRows) {
 			return drops, true
 		}
 		if exhausted || pageLimit >= maxPageRows {
-			if rowTriggered && simRows+1 < curRows {
+			if rowTriggered && simRows+pc11CompactionReplacementRows < curRows {
 				return drops, true
 			}
 			return 0, false
@@ -2103,14 +2126,20 @@ func pc11SliceBackgroundPage(
 }
 
 // pc11ScriptedStepInputRows returns the number of canonical transcript rows
-// arriving at the input boundary of coordinator call `step`:
+// arriving at the input boundary of coordinator call `step` (verified against
+// canonical transcript storage rather than provider message envelopes):
 //   - Call 1 receives only the opening user prompt (1 row).
-//   - Every subsequent call receives 2 rows: either (assistant tool_use + tool
+//   - On worker_fanout call 3, call 2's parallel 3-task dispatch yields 1
+//     canonical assistant message + 3 distinct tool-result rows (4 rows).
+//   - Every other call receives 2 rows: either (assistant tool_use + tool
 //     result) from the prior call, or on restart_mid_session call 151, (call
 //     150's checkpoint assistant reply + Boot 2's new user prompt).
-func pc11ScriptedStepInputRows(step int) int {
+func pc11ScriptedStepInputRows(workload string, step int) int {
 	if step == 1 {
 		return 1
+	}
+	if workload == "worker_fanout" && step == 3 {
+		return 4
 	}
 	return 2
 }
@@ -2212,7 +2241,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 
 	for step := 1; step <= wSpec.coordCalls; step++ {
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
-		stepRows := pc11ScriptedStepInputRows(step)
+		stepRows := pc11ScriptedStepInputRows(workload, step)
 		if workload == "restart_mid_session" && step == 151 {
 			// Boot 2 starts a new human submission, closing Boot 1's active working set.
 			wsStart = len(histTurns)
@@ -2302,12 +2331,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					curRows -= dropped.rows
 				}
 				histTurns = histTurns[dropCount:]
-				// Account for the bounded compaction summary row replacing dropped prefix.
-				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: 1, isSummary: true}}, histTurns...)
+				// Account for the 2-row compaction replacement (compactor.go:142-175):
+				// 1 user checkpoint bridge + 1 assistant continuation summary.
+				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: pc11CompactionReplacementRows, isSummary: true}}, histTurns...)
 				wsStart = max(1, wsStart-dropCount+1)
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
-				curRows++
+				curRows += pc11CompactionReplacementRows
 				retCap = curHistCap
 				retMin = curHistMin
 			}
@@ -4007,10 +4037,11 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	if _, adopt := pc11EvaluateBackgroundAdoption(priorSummaryChurn, 1912, 19, 0, false, policy); adopt {
 		t.Fatal("expected background adoption refused when replacing prior summary with < summary+min_savings new tokens")
 	}
-	// 3. Row-triggered adoption must strictly reduce rows after adding the +1 summary row.
-	noRowRelief := []pc11HistTurn{{capTokens: 200, rows: 1}, {capTokens: 1000, rows: 16}}
-	if _, adopt := pc11EvaluateBackgroundAdoption(noRowRelief, 1200, 17, 10000, true, policy); adopt {
-		t.Fatal("expected row-triggered adoption refused when simRows+1 == curRows")
+	// 3. Row-triggered adoption must strictly reduce rows after adding the 2-row
+	//    compaction replacement (user checkpoint bridge + assistant summary).
+	noRowRelief := []pc11HistTurn{{capTokens: 200, rows: 2}, {capTokens: 1000, rows: 16}}
+	if _, adopt := pc11EvaluateBackgroundAdoption(noRowRelief, 1200, 18, 10000, true, policy); adopt {
+		t.Fatal("expected row-triggered adoption refused when simRows+2 == curRows")
 	}
 	// 4. When newly eligible non-summary tokens meet summary + min_savings above keepRecentMessages,
 	//    adoption is justified.
@@ -4030,15 +4061,15 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	if drops, adopt := pc11EvaluateBackgroundAdoption(longTurns, 26000, 260, 50000, true, policy); !adopt || drops != 40 {
 		t.Fatalf("expected initial message_slice=80 page to drop 40 two-row turns, got drops=%d adopt=%v", drops, adopt)
 	}
-	// 6. Prior summary (1 row) + whole 2-row exchanges off-by-one boundary:
-	//    1 + 39*2 = 79 <= 80, while 1 + 40*2 = 81 > 80 -> drops 40 turns (79 rows).
+	// 6. Prior summary (2 replacement rows) + whole 2-row exchanges boundary:
+	//    2 + 39*2 = 80 <= 80, while 2 + 40*2 = 82 > 80 -> drops 40 turns (80 rows).
 	summaryPlusExchanges := make([]pc11HistTurn, 0, 130)
-	summaryPlusExchanges = append(summaryPlusExchanges, pc11HistTurn{capTokens: 512, rows: 1, isSummary: true})
+	summaryPlusExchanges = append(summaryPlusExchanges, pc11HistTurn{capTokens: 512, rows: pc11CompactionReplacementRows, isSummary: true})
 	for i := 0; i < 129; i++ {
 		summaryPlusExchanges = append(summaryPlusExchanges, pc11HistTurn{capTokens: 200, rows: 2})
 	}
-	if drops, adopt := pc11EvaluateBackgroundAdoption(summaryPlusExchanges, 512+129*200, 1+129*2, 50000, true, policy); !adopt || drops != 40 {
-		t.Fatalf("expected prior summary + whole exchanges off-by-one boundary to drop 40 turns (79 rows), got drops=%d adopt=%v", drops, adopt)
+	if drops, adopt := pc11EvaluateBackgroundAdoption(summaryPlusExchanges, 512+129*200, pc11CompactionReplacementRows+129*2, 50000, true, policy); !adopt || drops != 40 {
+		t.Fatalf("expected prior summary + whole exchanges boundary to drop 40 turns (80 rows), got drops=%d adopt=%v", drops, adopt)
 	}
 	// 7. Initial page growth when first 80-row prefix is below absolute+25% savings:
 	//    40 two-row turns * 15 tok = 600 < 768 -> page doubles to 160 rows (80 turns = 1200;
@@ -4171,16 +4202,24 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		t.Fatal("expected uncalibrated first call (Boot 1 / Boot 2) with raw <= ceiling not to trigger foreground fit")
 	}
 
-	// 3. Restart-mid-session input-boundary row accounting across calls 149-152:
-	//    call 1 receives 1 row; calls 149, 150 (tool_use+tool_result from 149),
-	//    151 (checkpoint reply from 150 + Boot 2 user prompt), and 152 each receive 2 rows.
-	if got := pc11ScriptedStepInputRows(1); got != 1 {
+	// 3. Canonical input-boundary row accounting:
+	//    - call 1 receives 1 row (opening user prompt).
+	//    - restart_mid_session calls 149, 150 (tool_use+tool_result from 149),
+	//      151 (checkpoint reply from 150 + Boot 2 user prompt), and 152 each receive 2 rows.
+	//    - worker_fanout call 3 receives 1 assistant + 3 distinct tool results = 4 canonical rows.
+	if got := pc11ScriptedStepInputRows("restart_mid_session", 1); got != 1 {
 		t.Fatalf("call 1 input rows = %d, want 1", got)
 	}
 	for _, call := range []int{149, 150, 151, 152} {
-		if got := pc11ScriptedStepInputRows(call); got != 2 {
+		if got := pc11ScriptedStepInputRows("restart_mid_session", call); got != 2 {
 			t.Fatalf("restart_mid_session call %d input rows = %d, want 2", call, got)
 		}
+	}
+	if got := pc11ScriptedStepInputRows("worker_fanout", 3); got != 4 {
+		t.Fatalf("worker_fanout call 3 canonical input rows = %d, want 4 (1 assistant + 3 tool results)", got)
+	}
+	if got := pc11ScriptedStepInputRows("worker_fanout", 2); got != 2 {
+		t.Fatalf("worker_fanout call 2 canonical input rows = %d, want 2", got)
 	}
 
 	// 4. Explicit hard-ceiling reconciliation (live_budget.go:161 + NormalizeConfig 85%
