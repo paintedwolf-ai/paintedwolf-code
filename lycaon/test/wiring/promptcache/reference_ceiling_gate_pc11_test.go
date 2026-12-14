@@ -3428,6 +3428,67 @@ func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord i
 	}
 }
 
+// pc11ScriptedCoordinatorTurnReqEstTCDelta computes the exact
+// modelcall.EstimateRequestInput (request_budget.go:44-60) marshaled ToolCalls
+// JSON overhead over compaction.EstimateMessagesTokens for each scripted
+// coordinator turn's actual tool call(s) and wire call-ID shape.
+func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload string, step, totalCoord, modIdx int) int {
+	if step <= 1 || (workload == "restart_mid_session" && step == 151) {
+		return 0
+	}
+	const synthHostCallID = "call_00000001"
+	switch workload {
+	case "worker_fanout":
+		switch step {
+		case 2:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_req_tools", "request_tools", map[string]any{"tools": []string{"task"}})
+		case 3:
+			calls := []api.ToolCall{
+				{ID: "call_00000001", WireID: "call_wf_task_a", Name: "task", Args: map[string]any{"agent_type": orchestration.ProfileRepoResearcher, "goal": "Inspect worker_a.go and report WorkerAnchorA."}},
+				{ID: "call_00000002", WireID: "call_wf_task_b", Name: "task", Args: map[string]any{"agent_type": orchestration.ProfileRepoResearcher, "goal": "Inspect worker_b.go and report WorkerAnchorB."}},
+				{ID: "call_00000003", WireID: "call_wf_task_c", Name: "task", Args: map[string]any{"agent_type": orchestration.ProfileRepoResearcher, "goal": "Inspect worker_c.go and report WorkerAnchorC."}},
+			}
+			return pc11EstimateRequestToolCallsSliceDelta(calls)
+		default:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_prog", "update_progress", map[string]any{"id": "p1", "state": "done"})
+		}
+	case "implementation_long":
+		switch step {
+		case totalCoord - 3:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_write", "command", map[string]any{"command": "printf 'package h48pkg\\n' > pkg/impl_out.go"})
+		case totalCoord - 2:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_prog", "update_progress", map[string]any{"id": "p1", "state": "done"})
+		case totalCoord - 1:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_idx", "recall", map[string]any{"query": "H48Anchor001"})
+		case totalCoord:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_rec", "recall", map[string]any{"history_id": "00000000-0000-4000-8000-000000000001"})
+		default:
+			idx := max(1, modIdx)
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
+		}
+	case "restart_mid_session":
+		switch step {
+		case totalCoord - 1:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_rb_recall_idx", "recall", map[string]any{"query": "H48RestartAnchor001"})
+		case totalCoord:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_rb_recall_rec", "recall", map[string]any{"history_id": "00000000-0000-4000-8000-000000000001"})
+		default:
+			idx := max(1, modIdx)
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
+		}
+	default:
+		switch step {
+		case totalCoord - 1:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_idx", "recall", map[string]any{"query": "H48Anchor001"})
+		case totalCoord:
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_rec", "recall", map[string]any{"history_id": "00000000-0000-4000-8000-000000000001"})
+		default:
+			idx := max(1, modIdx)
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
+		}
+	}
+}
+
 type pc11DeclaredCompactionPolicy struct {
 	budgetTriggerPct         int
 	targetTokensPct          int
@@ -3533,6 +3594,7 @@ type pc11HistTurn struct {
 	bindingTokens     int // unprojected canonical EstimateMessagesTokens (compaction.go:76)
 	fitBindingTokens  int // publisher-projected EstimateMessagesTokens (request_fit.go:103)
 	oaiToolExtra      int // OpenAI tool_call JSON framing delta for this turn (0 if no tool calls)
+	reqEstTCDelta     int // modelcall.EstimateRequestInput marshaled []api.ToolCall delta (0 if no tool calls)
 	startOrd          int // canonical transcript start ordinal (0 for synthetic summary rows)
 	modIdx            int // 1-based scripted module file index (0 for non-read turns; differs from readIdx on restart Boot 2)
 	readIdx           int // 1-based scripted read/command handle index (0 for non-read turns)
@@ -3912,21 +3974,29 @@ func pc11ForegroundFitTriggerCalibrated(
 // (request_budget.go:44-60) tool-call JSON overhead over compaction.EstimateMessagesTokens
 // (compaction/tokens.go:148-160) for one scripted tool call.
 func pc11EstimateRequestToolCallDelta(hostCallID, wireCallID, toolName string, args map[string]any) int {
-	tc := []api.ToolCall{{
+	return pc11EstimateRequestToolCallsSliceDelta([]api.ToolCall{{
 		ID:     hostCallID,
 		WireID: wireCallID,
 		Name:   toolName,
 		Args:   args,
-	}}
-	rawTC, err := json.Marshal(tc)
+	}})
+}
+
+func pc11EstimateRequestToolCallsSliceDelta(calls []api.ToolCall) int {
+	rawTC, err := json.Marshal(calls)
 	if err != nil {
 		return 0
 	}
-	rawArgs, err := json.Marshal(args)
-	if err != nil {
-		return 0
+	compEst := 0
+	for _, tc := range calls {
+		compEst += tokenest.EstimateDefault(tc.Name)
+		if len(tc.Args) > 0 {
+			if rawArgs, mErr := json.Marshal(tc.Args); mErr == nil {
+				compEst += tokenest.EstimateDefault(string(rawArgs))
+			}
+		}
 	}
-	return max(0, tokenest.EstimateDefault(string(rawTC))-(tokenest.EstimateDefault(toolName)+tokenest.EstimateDefault(string(rawArgs))))
+	return max(0, tokenest.EstimateDefault(string(rawTC))-compEst)
 }
 
 // pc11ForegroundFitTriggerCalibratedWithWindow models request_fit.go:95-108,123-162
@@ -4647,21 +4717,22 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		}
 		// Each frame message has ToolCalls==nil -> json.Marshal(nil)=="null" (+1 token).
 		frameEstOverhead := frameMsgCount * 17
-		readTCDelta := pc11EstimateRequestToolCallDelta(
-			"call_00000002", "call_h48_002", "command",
-			map[string]any{"command": "cat pkg/mod002.go"},
-		)
+		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, wSpec.coordCalls, src.occ)
+		stepReqEstTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, step, wSpec.coordCalls, stepModIdx)
 		visMsgCount := visRows + len(omissionIntervals) + stepRows
 		visToolCallMsgs := 0
+		visReqEstTCDelta := 0
 		for _, vt := range visTurns {
-			if vt.oaiToolExtra > 0 {
+			if vt.reqEstTCDelta > 0 {
 				visToolCallMsgs++
+				visReqEstTCDelta += vt.reqEstTCDelta
 			}
 		}
-		if stepOAIToolExtra > 0 {
+		if stepReqEstTCDelta > 0 {
 			visToolCallMsgs++
+			visReqEstTCDelta += stepReqEstTCDelta
 		}
-		histEstOverhead := visMsgCount*16 + (visMsgCount - visToolCallMsgs) + visToolCallMsgs*readTCDelta
+		histEstOverhead := visMsgCount*16 + (visMsgCount - visToolCallMsgs) + visReqEstTCDelta
 		fgFit, fgBudget, fgReserve := pc11ForegroundFitTriggerCalibratedWithWindow(
 			calibratedActive, fitFrameInput, visFitDriver+omissionBindTok, stepNewFitBinding, hardCeiling, physicalResidual,
 			manifest.Window.PhysicalWindowTokens, manifest.Window.ExpectedHeadroom, manifest.Window.ExpectedOutputReserve,
@@ -4755,7 +4826,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 			retMin = visMin
 		}
-		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, wSpec.coordCalls, src.occ)
 		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
 		// On restart_mid_session step 151, store Boot 1's checkpoint assistant reply (unprotected,
 		// 1 row, 0 tool calls) separately from Boot 2's new human user prompt (isProtectedIntent=true, 1 row).
@@ -4778,6 +4848,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				bindingTokens:     stepNewBinding,
 				fitBindingTokens:  stepNewFitBinding,
 				oaiToolExtra:      stepOAIToolExtra,
+				reqEstTCDelta:     stepReqEstTCDelta,
 				startOrd:          nextOrd,
 				modIdx:            stepModIdx,
 				readIdx:           stepReadIdx,
@@ -6152,13 +6223,21 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if src32k.fitTurnStatePending > 0 {
 						frameMsgCnt++
 					}
-					readTCDelta := pc11EstimateRequestToolCallDelta(
-						"call_00000002", "call_h48_002", "command",
-						map[string]any{"command": "cat pkg/mod002.go"},
-					)
+					stepTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", ps.occurrenceIndex, plan.inputs.ExpectedCoordCalls, max(1, ps.occurrenceIndex-1))
 					totalMsgs := accRows + stepRows
-					toolCallMsgs := max(0, ps.occurrenceIndex-1)
-					histOver := totalMsgs*16 + (totalMsgs - toolCallMsgs) + toolCallMsgs*readTCDelta
+					toolCallMsgs := 0
+					histTCDelta := 0
+					for _, st := range simTurns {
+						if st.reqEstTCDelta > 0 {
+							toolCallMsgs++
+							histTCDelta += st.reqEstTCDelta
+						}
+					}
+					if stepTCDelta > 0 {
+						toolCallMsgs++
+						histTCDelta += stepTCDelta
+					}
+					histOver := totalMsgs*16 + (totalMsgs - toolCallMsgs) + histTCDelta
 					fgFit, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 						calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens,
 						man32k.Window.PhysicalWindowTokens, man32k.Window.ExpectedHeadroom, man32k.Window.ExpectedOutputReserve,
@@ -6184,9 +6263,9 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					}
 					stepOAI := pc11ScriptedCoordinatorTurnOAIToolExtra("implementation_long", ps.occurrenceIndex, plan.inputs.ExpectedCoordCalls, src32k.occ)
 					if ps.occurrenceIndex == 1 {
-						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, rows: stepRows, isProtectedIntent: true})
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, reqEstTCDelta: stepTCDelta, rows: stepRows, isProtectedIntent: true})
 					} else {
-						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, rows: stepRows})
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, reqEstTCDelta: stepTCDelta, rows: stepRows})
 					}
 					accHist += stepBind
 					accFitHist += stepFitBind
@@ -6744,21 +6823,22 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15000, 7000, 342, 24576, 24576); !trig || targetRoom <= 0 {
 		t.Fatalf("expected calibrated 24577 > ceiling to trigger foreground fit with positive targetRoom, got trig=%v targetRoom=%d", trig, targetRoom)
 	}
-	//    (a2) request_fit.go:107 max(EstimateRequestInput, observed*1.1): when
-	//         observed*1.1 stays below ceiling (17943*1.1=19738 <= 20889) while
-	//         EstimateRequestInput per-message +16 and marshaled ToolCalls overhead
-	//         pushes estInputRaw above ceiling (17943+3001=20944 > 20889), fit triggers.
+	//    (a2) request_fit.go:107 max(EstimateRequestInput, observed*1.1) exact
+	//         1-token boundary where raw EstimateRequestInput strictly wins over
+	//         observed*1.1 calibration (17943*1.1=19738 <= 20889):
+	//         - estInputRaw = 17943 + 51 + 2895 = 20889 <= 20889 -> NO fit,
+	//         - estInputRaw = 17943 + 51 + 2896 = 20890 >  20889 -> fit triggered.
 	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 		true, 7443, 10325, 175, 20889, 27648, 32768, 1024, 4096,
-		17700, 14000, 3690, 0, 0,
+		17700, 14000, 3690, 51, 2895,
 	); trig {
-		t.Fatalf("without EstimateRequestInput message overhead, 19738 <= 20889 must not trigger fit")
+		t.Fatalf("at exact raw floor boundary (estInputRaw=20889 <= 20889, observed*1.1=19738), must not trigger fit")
 	}
 	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 		true, 7443, 10325, 175, 20889, 27648, 32768, 1024, 4096,
-		17700, 14000, 3690, 51, 2950,
+		17700, 14000, 3690, 51, 2896,
 	); !trig {
-		t.Fatalf("with EstimateRequestInput message+tool_call overhead (20944 > 20889), request_fit.go:107 max must trigger fit")
+		t.Fatalf("at raw floor boundary+1 (estInputRaw=20890 > 20889, observed*1.1=19738), request_fit.go:107 max must trigger fit")
 	}
 	//    (b) Expanded inputLimit with MaxTokens <= 0 (request_fit.go:137-142):
 	//        frame=19000, history=1200, new=100, hard=20000, residual=30000 ->
