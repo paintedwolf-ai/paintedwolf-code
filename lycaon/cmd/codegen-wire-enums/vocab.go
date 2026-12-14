@@ -26,6 +26,7 @@ type EnumDef struct {
 	// same membership as the host.
 	TSGroups     *TSGroups     `yaml:"ts_groups"`
 	StateMachine *StateMachine `yaml:"state_machine"`
+	SQLCheck     *SQLCheck     `yaml:"sql_check"`
 	// GoPackage is the repository directory of the package that owns a
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.
@@ -62,6 +63,13 @@ type StateMachine struct {
 	Initial     []string            `yaml:"initial"`
 	Transitions map[string][]string `yaml:"transitions"`
 	TSFile      string              `yaml:"ts_file"`
+}
+
+// SQLCheck names the schema file and column whose IN (...) CHECK the
+// generator rewrites between the enum's codegen markers.
+type SQLCheck struct {
+	Path   string `yaml:"path"`
+	Column string `yaml:"column"`
 }
 
 // TSGroups names the Den module that exports one set per group.
@@ -224,6 +232,9 @@ func (e *EnumDef) validate(fileName string) error {
 		return err
 	}
 	if err := e.validateRestrictive(); err != nil {
+		return err
+	}
+	if err := e.validateSQLCheck(); err != nil {
 		return err
 	}
 	return e.validateStateMachine(seen)
@@ -577,6 +588,16 @@ func snakeFile(name string) string {
 	return b.String()
 }
 
+func (e *EnumDef) validateSQLCheck() error {
+	if e.SQLCheck == nil {
+		return nil
+	}
+	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
+		return fmt.Errorf("sql_check needs path and column")
+	}
+	return nil
+}
+
 func snakeToExported(id string) string {
 	parts := strings.Split(id, "_")
 	var b strings.Builder
@@ -591,4 +612,14 @@ func snakeToExported(id string) string {
 		}
 	}
 	return b.String()
+}
+
+func (e *EnumDef) validateSQLCheck() error {
+	if e.SQLCheck == nil {
+		return nil
+	}
+	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
+		return fmt.Errorf("sql_check needs path and column")
+	}
+	return nil
 }

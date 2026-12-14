@@ -450,6 +450,30 @@ func renderGoEffective(b *bytes.Buffer, e EnumDef) error {
 	return nil
 }
 
+func renderSQLCheck(e EnumDef, source []byte) ([]byte, error) {
+	startMarker := "-- codegen:" + e.Name + ":start"
+	endMarker := "-- codegen:" + e.Name + ":end"
+	start := bytes.Index(source, []byte(startMarker))
+	end := bytes.Index(source, []byte(endMarker))
+	if start < 0 || end < start {
+		return nil, fmt.Errorf("%s SQL markers missing", e.Name)
+	}
+	lineEnd := bytes.IndexByte(source[start:], '\n')
+	if lineEnd < 0 {
+		return nil, fmt.Errorf("%s SQL start marker has no newline", e.Name)
+	}
+	lineEnd += start + 1
+	values := make([]string, 0, len(e.Values))
+	for _, value := range e.Values {
+		values = append(values, fmt.Sprintf("'%s'", strings.ReplaceAll(value.ID, "'", "''")))
+	}
+	replacement := []byte("        " + e.SQLCheck.Column + " IN (" + strings.Join(values, ", ") + ")\n        ")
+	out := append([]byte(nil), source[:lineEnd]...)
+	out = append(out, replacement...)
+	out = append(out, source[end:]...)
+	return out, nil
+}
+
 // renderLabelsTS emits an exhaustive id-to-label table.
 func renderLabelsTS(e EnumDef) []byte {
 	t := e.TSLabels
