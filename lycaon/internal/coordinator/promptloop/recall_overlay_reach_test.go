@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -676,6 +677,11 @@ func writeProjectOverlayExtensions(t *testing.T, projectDir, body string) {
 	testutil.FailErr(t, "write extensions.yaml", os.WriteFile(filepath.Join(dir, "extensions.yaml"), []byte(content), 0o644))
 }
 
+func TestMain(m *testing.M) {
+	gittestsetup.Enable()
+	os.Exit(m.Run())
+}
+
 // TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation exercises
 // the production session/catalog.Service resolver across two distinct persisted
 // projects sharing one installed custom profile ID ("custom_recall_profile")
@@ -686,7 +692,6 @@ func writeProjectOverlayExtensions(t *testing.T, projectDir, body string) {
 // for the same profile ID are covered by
 // TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
 func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
-	gittestsetup.Enable()
 	const (
 		customProfileID   = "custom_recall_profile"
 		customProfileUnit = "tools/profiles/custom_recall_profile"
@@ -710,7 +715,12 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		"  - worker_history",
 	}, "\n") + "\n"
 	testutil.FailErr(t, "write profile", os.WriteFile(filepath.Join(packDir, "tools", "profiles", customProfileID+".yaml"), []byte(profYAML), 0o644))
-	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.InstallOp{Source: packDir})
+	extpackstest.GitInitCommit(t, packDir)
+	extpackstest.GitTag(t, packDir, "v1.0.0")
+	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.InstallOp{
+		Source:  "file://" + packDir,
+		Version: "^1.0.0",
+	})
 
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
 	testutil.FailErr(t, "NewTrustSurfacesStoreAt", err)
