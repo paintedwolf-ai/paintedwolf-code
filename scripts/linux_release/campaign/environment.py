@@ -201,7 +201,13 @@ def repository_files(installation: str) -> dict:
     records = {}
     if installation not in {row["id"] for row in support()["installations"]}:
         raise ValueError("unknown installation for repository observation")
-    for root in roots.get(installation, [Path("/etc/nix/nix.conf"), Path("/run/current-system")]):
+    if installation in roots:
+        selected = roots[installation]
+    elif installation in {"nixos-system", "nix-package", "nix-profile", "home-manager", "nix-run"}:
+        selected = [Path("/etc/nix/nix.conf"), Path("/run/current-system")]
+    else:
+        raise ValueError("installation lacks repository observation support")
+    for root in selected:
         if root.is_symlink():
             records[str(root)] = {"link_target": str(root.resolve(strict=True))}
             continue

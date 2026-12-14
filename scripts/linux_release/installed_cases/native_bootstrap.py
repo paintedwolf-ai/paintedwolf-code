@@ -190,8 +190,7 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
 
 def verify(root: Path, execution: dict, artifact: dict) -> dict:
     from ..campaign.execution import read
-    from ..support_matrix import native_dispatch
-from ..installed_evidence import CaseResult, retained_file
+    from ..installed_evidence import CaseResult, retained_file
     from .desktop import observed_journal
     report = object_fields(read(root / 'bootstrap.json'), {'format_version', 'execution', 'status',
         'bootstrap_only', 'gui_initialized', 'pristine_operating_system', 'installation', 'snapshot', 'inventory', 'removal',

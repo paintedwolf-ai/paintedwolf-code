@@ -188,6 +188,9 @@ class InventoryAndRepositoryTests(unittest.TestCase):
             with mapped(root):
                 with self.assertRaises(ValueError):
                     environment.repository_files('nix')
+                extra = [*environment.support()['installations'], {'id': 'new-installer'}]
+                with patch.object(environment, 'support', return_value={'installations': extra}), self.assertRaises(ValueError):
+                    environment.repository_files('new-installer')
                 records = environment.repository_files('nixos-system')
             self.assertEqual(records[str(root / 'run/current-system')], {'link_target': str(root / 'etc/nix')})
             self.assertEqual(records[str(root / 'etc/nix/nix.conf')]['bytes'], 36)
