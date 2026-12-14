@@ -259,7 +259,7 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			case 1:
 				data = map[string]any{"level": "references", "through_ord": 12, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
 			case 2:
-				data = map[string]any{"level": "", "facts": []string{"revision"}, "compacted_sources": []map[string]any{source}, "sources_omitted": 2}
+				data = map[string]any{"level": "", "facts": []string{"revision"}, "compacted_sources": []map[string]any{source}}
 			}
 			text, err := e.gr.RenderWithReach(ctx, reach, "compaction/continuation-record", data)
 			if err != nil {

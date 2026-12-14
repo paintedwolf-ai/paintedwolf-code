@@ -250,10 +250,10 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.ModelContextWindow = 1000
+	cfg.ModelContextWindow = 2000
 	cfg.BudgetTriggerPct = 50
-	cfg.HardCeilingTokens = 500
-	cfg.TargetTokens = 300
+	cfg.HardCeilingTokens = 1700
+	cfg.TargetTokens = 1000
 	cfg.ChunkTokenThreshold = 1_000_000
 	cfg.KeepRecentMessages = 2
 
@@ -273,8 +273,11 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		}
 		seed = append(seed, api.Message{ID: fmt.Sprintf("seed-%d", i), Role: role, Content: block})
 	}
+	if origTokens := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(seed)); origTokens <= cfg.HardCeilingTokens {
+		t.Fatalf("seed history tokens = %d, want > ceiling %d", origTokens, cfg.HardCeilingTokens)
+	}
 	testutil.FailErr(t, "append canonical history", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, seed...))
-	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, 1000, 1000)
+	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
 
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "first attempt")
 	testutil.FailErr(t, "first prompt", err)
@@ -284,8 +287,22 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if got.CompactionGeneration == 0 {
 		t.Fatalf("failed synthesis lost its independent baseline: generation %d", got.CompactionGeneration)
 	}
-	if _, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID); viewErr != nil || !ok {
+	failedView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+	if viewErr != nil || !ok || failedView.Continuation == nil {
 		t.Fatalf("failed synthesis did not retain a view: ok=%v err=%v", ok, viewErr)
+	}
+	if failedView.Continuation.Reason != "references_only" || failedView.CoveredThroughOrd == 0 {
+		t.Fatalf("failed synthesis view = reason:%q covered:%d, want references_only with coverage", failedView.Continuation.Reason, failedView.CoveredThroughOrd)
+	}
+	canonical, err := sessionStore.Transcript.ListMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "list canonical history after failure", err)
+	if len(canonical) < len(seed) {
+		t.Fatalf("canonical history shrank to %d messages, want at least %d", len(canonical), len(seed))
+	}
+	for i := range seed {
+		if canonical[i].ID != seed[i].ID || canonical[i].Content != seed[i].Content {
+			t.Fatalf("canonical message %d mutated after failure: got id=%q len=%d", i, canonical[i].ID, len(canonical[i].Content))
+		}
 	}
 
 	// Prompt fitting does not lower the durable retry threshold.
@@ -295,11 +312,25 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	mgr.Runner.History.Wait()
 	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get session after retry", err)
-	if got.CompactionGeneration == 0 {
-		t.Fatal("successful retry did not persist a compaction view")
+	if got.CompactionGeneration <= failedView.Generation {
+		t.Fatalf("successful retry did not advance compaction generation: got %d, failed %d", got.CompactionGeneration, failedView.Generation)
 	}
-	if _, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID); viewErr != nil || !ok {
+	retryView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+	if viewErr != nil || !ok || retryView.Continuation == nil {
 		t.Fatalf("successful retry view: ok=%v err=%v", ok, viewErr)
+	}
+	if retryView.Continuation.Reason == "references_only" || retryView.Continuation.SummaryThroughOrd == 0 {
+		t.Fatalf("successful retry did not enrich continuation: reason=%q summary_through_ord=%d", retryView.Continuation.Reason, retryView.Continuation.SummaryThroughOrd)
+	}
+	hasSummary := false
+	for _, fact := range retryView.Continuation.Summary.Facts {
+		if strings.Contains(fact.Text, "validated continuation") {
+			hasSummary = true
+			break
+		}
+	}
+	if !hasSummary {
+		t.Fatalf("successful retry continuation facts = %+v, want validated continuation", retryView.Continuation.Summary.Facts)
 	}
 }
 
