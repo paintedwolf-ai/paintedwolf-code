@@ -54,8 +54,8 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 		sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, "create session", err)
 		_, err = repos.DB().ExecContext(ctx, `
-			INSERT INTO watch_runs (run_id, watch_id, project_id, run_key, status, scheduled_for, session_id)
-			VALUES ('run-1', 'watch-1', ?, 'run-key-1', 'running', '2026-12-01T12:00:00Z', ?)
+			INSERT INTO watch_runs (run_id, watch_id, project_id, run_key, status, scheduled_for, session_id, created_at)
+			VALUES ('run-1', 'watch-1', ?, 'run-key-1', 'running', '2026-12-01T12:00:00Z', ?, '2026-12-01T12:00:00Z')
 		`, testdbseed.DefaultProjectID, sess.ID)
 		testutil.FailErr(t, "seed active watch run", err)
 
