@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import re
+import random
 import sys
 import tempfile
 import types
@@ -162,7 +163,8 @@ class FixtureAgent:
 def bialy_scripts():
     """The bialy replay_eval and train modules with a stub laya, leaving the interpreter's
     path and modules as they were (this suite imports the custom-model train)."""
-    names = ("laya", "laya.common", "corpus", "rows", "headfile", "replay_eval", "train")
+    names = ("laya", "laya.common", "corpus", "rows", "headfile", "replay_eval", "train",
+             "rank_inputs", "partition", "train_rerank")
     saved_path = list(sys.path)
     saved_modules = {name: sys.modules.get(name) for name in names}
     for name in names:
@@ -223,6 +225,37 @@ class DecideScriptsMainTest(unittest.TestCase):
         self.assertEqual(report["overall"]["turns"], 2)
         self.assertEqual(sorted(report["by_host"]), ["alpha", "beta"])
         self.assertEqual(report["by_host"]["alpha"]["turns"], 1)
+
+    def test_rank_training_paths_keep_served_score_order_and_token_alignment(self):
+        with bialy_scripts() as scripts, tempfile.TemporaryDirectory() as raw:
+            sys.path.insert(0, str(BIALY / "rerank"))
+            import train_rerank
+
+            rubric = json.loads((BIALY / "rank-rubric.json").read_text())
+            corpus = scripts.train.Corpus.load(self.write_corpus(Path(raw)))
+            row = decide_row("worker", "task")
+            row["labels"]["requests"] = [{"need": "run tests", "after": ["command"]}]
+            tok = FixtureTokenizer()
+            encoded = []
+
+            def observe(tokenizer, state, question, max_len):
+                encoded.append((state, question["crit"]))
+                return stub_build_sequence(tokenizer, state, question, max_len)
+
+            with (mock.patch.object(scripts.train, "build_sequence", observe),
+                  mock.patch.object(train_rerank, "build_sequence", observe)):
+                unit, = scripts.train.build_items(
+                    [row], corpus, random.Random(1), tok, 256, 128, ["requests"],
+                    1, 0, "all", {}, "consensus", {"requests": True},
+                )
+                code, = train_rerank.tokenize(
+                    tok, [("run tests", corpus.tool_cards()["command"], len(rubric["levels"]) - 1)], 256,
+                )
+            self.assertEqual(len(encoded), 2)
+            self.assertEqual(encoded[0], encoded[1])
+            self.assertEqual(encoded[0][1], rubric["levels"])
+            for field in ("ids", "markers", "qtype", "label"):
+                self.assertEqual(unit[field], code[field])
 
     def test_train_main_rejects_missing_corpus(self):
         argv = sys.argv

@@ -78,6 +78,27 @@ def _sample_example(kind_label: str = "answer_only") -> dict:
 
 
 class BialyVocabWiringTests(unittest.TestCase):
+    def test_replay_assigns_rank_scores_in_offered_order_after_exact_matches(self):
+        class Corpus(_FakeCorpus):
+            def tool_cards(self):
+                return {"read": "file", "command": "shell", "search": "index"}
+
+        class Engine(_FakeEngine):
+            def call(self, req):
+                if req["method"] == "rank":
+                    return {"scores": [4 if card == "index" else 0 for card in req["candidates"]]}
+                return super().call(req)
+
+        catalog = Corpus(kind_options={"answer_only": "no tools", "run": "running"})
+        for order in (["search", "command", "read"], ["read", "search", "command"]):
+            ex = _sample_example("run")
+            ex["offered"]["loadable"] = order
+            ex["labels"]["requests"] = [{"need": "locate", "exact": ["command"], "after": ["search"]}]
+            report = replay_eval.score([ex], Engine(kind_choice="run", kind_confidence=0.9),
+                                       catalog, dict.fromkeys(order, 100), None, "consensus")
+            self.assertEqual(report["requests"]["wanted"]["top1"], 1.0)
+            self.assertEqual(report["requests"]["wanted"]["served"], 1.0)
+
     def test_declared_heads_and_kinds_use_semantic_contract(self) -> None:
         expected_preload = decision_head_contract.preload_head_name()
         expected_required = decision_head_contract.required_release_head_names()

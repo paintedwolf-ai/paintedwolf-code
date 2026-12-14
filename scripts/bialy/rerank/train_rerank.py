@@ -41,14 +41,8 @@ from laya.common import QTYPES, build_sequence, collate_items
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import headfile  # noqa: E402
+from rank_inputs import candidate_text, rank_question  # noqa: E402
 import partition  # noqa: E402
-
-# The rubric the engine serves (scripts/bialy/rank-rubric.json, compiled into bialy).
-with open(Path(__file__).resolve().parents[1] / "rank-rubric.json", encoding="utf-8") as _fh:
-    _RUBRIC_FILE = json.load(_fh)
-RUBRIC = {"instructions": _RUBRIC_FILE["instructions"], "criteria": list(_RUBRIC_FILE["levels"])}
-NEIGHBOURS_PER_ROW = 2
-RANDOMS_PER_ROW = 2
 
 
 def read_jsonl(path):
@@ -57,11 +51,6 @@ def read_jsonl(path):
             line = line.strip()
             if line:
                 yield json.loads(line)
-
-
-def state_text(task, candidate):
-    """Exactly what the daemon encodes for one rank candidate."""
-    return "Task: %s\n\nCandidate:\n%s" % (task, candidate)
 
 
 def labelled_examples(rows, rng):
@@ -112,10 +101,10 @@ class Tokenized(Dataset):
 
 
 def tokenize(tok, examples, max_len):
-    q = {"t": "score", "ins": RUBRIC["instructions"], "crit": list(RUBRIC["criteria"])}
+    q = rank_question()
     items = []
     for task, text, level in examples:
-        ids, markers = build_sequence(tok, state_text(task, text), q, max_len=max_len)
+        ids, markers = build_sequence(tok, candidate_text(task, text), q, max_len=max_len)
         items.append({"ids": ids, "markers": markers, "qtype": QTYPES["score"], "label": level})
     return items
 

@@ -23,6 +23,7 @@ from laya.common import QTYPES, build_sequence, collate_items
 
 sys.path.insert(0, os.path.dirname(__file__))
 import headfile  # noqa: E402
+from rank_inputs import candidate_text, rank_question  # noqa: E402
 import rows as rowfile  # noqa: E402
 from corpus import Corpus, decide_dir  # noqa: E402
 
@@ -32,8 +33,7 @@ DEFAULT_MODEL = os.environ.get("LYCAON_DECIDE_MODEL_ID", "convaiinnovations/laya
 # loadable tools, and a missed tool costs a round trip where an extra schema costs bytes.
 POS_WEIGHT = 6.0
 
-RANK_QUESTION = {"t": "score", "ins": "How relevant is this candidate to the task?",
-                 "crit": ["irrelevant", "low", "moderate", "high", "direct match"]}
+RANK_QUESTION = rank_question()
 
 
 def state_text(state):
@@ -216,13 +216,13 @@ def build_items(examples, corpus, rng, tok, max_len, head_max_len, families, ski
             loadable = [t for t in ex["offered"]["loadable"] if t in tool_cards]
             for n, request in enumerate(ex["labels"]["requests"]):
                 for name, level in request_levels(ex, n, loadable, rng, skill_scored, skill_zeros, observed["requests"]):
-                    text = "Task: %s\n\nCandidate:\n%s" % (request["need"], tool_cards[name])
+                    text = candidate_text(request["need"], tool_cards[name])
                     ids, markers = build_sequence(tok, text, RANK_QUESTION, max_len=max_len)
                     items.append({"ids": ids, "markers": markers, "qtype": QTYPES["score"], "label": level, "family": "requests", "host": host})
         if "skills" not in families_here or ex["partial"]:
             continue
         for name, level in skill_levels(ex, skill_cards, rng, skill_scored, skill_zeros, observed["skills"]):
-            text = "Task: %s\n\nCandidate:\n%s" % (ex["state"]["user"], skill_cards[name])
+            text = candidate_text(ex["state"]["user"], skill_cards[name])
             ids, markers = build_sequence(tok, text, RANK_QUESTION, max_len=max_len)
             items.append({"ids": ids, "markers": markers, "qtype": QTYPES["score"], "label": level, "family": "skills", "host": host})
     return items

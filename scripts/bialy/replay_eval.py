@@ -70,6 +70,11 @@ def decide_request(state, questions, *, head=TURN_LOAD_HEAD):
     return {"method": "decide", "head": head, "state": state, "questions": questions}
 
 
+def rank_request(task, names, cards):
+    """The engine returns one score per candidate in request order."""
+    return {"method": "rank", "head": "unit-rank", "task": task, "candidates": [cards[name] for name in names]}
+
+
 class Engine:
     def __init__(self, binary):
         self.proc = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -234,7 +239,7 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
             requested |= exact
             if not rest:
                 continue
-            scores = engine.call({"method": "rank", "head": "unit-rank", "task": request["need"], "candidates": [tool_cards[t] for t in rest]})["scores"]
+            scores = engine.call(rank_request(request["need"], rest, tool_cards))["scores"]
             order = sorted(range(len(rest)), key=lambda i: -scores[i])
             loaded = {rest[i] for i in order[:req_max] if scores[i] >= req_load_at}
             if not loaded:
@@ -301,7 +306,7 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
         read = [name for name in ex["labels"].get("skills") or [] if name in cards]
         judged = {name for name in rowfile.relevant(rowfile.skill_pairs(ex)) if name in cards}
         if roster and (read or ex["labels"].get("skill_scores")):
-            scores = engine.call({"method": "rank", "head": "unit-rank", "task": ex["state"]["user"], "candidates": [cards[name] for name in roster]})["scores"]
+            scores = engine.call(rank_request(ex["state"]["user"], roster, cards))["scores"]
             best = max(range(len(scores)), key=lambda i: scores[i])
             order = sorted(range(len(scores)), key=lambda i: -scores[i])
             listed = [roster[i] for i in order[:roster_max] if scores[i] >= list_at]
