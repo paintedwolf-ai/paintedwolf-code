@@ -349,6 +349,11 @@ const HOST_WIRE_MIRRORS: &[Entry] = &[
     },
     Entry {
         file: "src/app_state/document_outbox.rs",
+        rust_type: "RecordKind",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/app_state/document_outbox.rs",
         rust_type: "Header",
         binding: Binding::NotHostWire { reason: SHELL_RECORD },
     },
