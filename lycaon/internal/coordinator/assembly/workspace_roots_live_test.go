@@ -17,6 +17,18 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
+type workspaceRootLayoutCase struct {
+	name               string
+	roots              []projectroot.RootRef
+	activeID           string
+	wantRows           int
+	wantOmitted        int
+	wantActiveVariable string
+	wantActiveExact    bool
+	wantSibling        string
+	wantProjectDir     bool
+}
+
 func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 	t.Parallel()
 	profiles, err := sandbox.LoadToolProfiles()
@@ -38,6 +50,22 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 		draftPath = enginepaths.DraftWorkspaceUnder(base, "live-assembly-draft")
 	}
 
+	layouts := liveAssemblyWorkspaceRootLayoutCases(restrictedPath, draftPath)
+	for _, tc := range layouts {
+		for _, withCommand := range []bool{true, false} {
+			cmdLabel := "cmd_off"
+			if withCommand {
+				cmdLabel = "cmd_on"
+			}
+			t.Run(tc.name+"/"+cmdLabel, func(t *testing.T) {
+				t.Parallel()
+				assertLiveAssemblyWorkspaceRootLayout(t, engine, profiles, restrictedPath, tc, withCommand)
+			})
+		}
+	}
+}
+
+func liveAssemblyWorkspaceRootLayoutCases(restrictedPath, draftPath string) []workspaceRootLayoutCase {
 	cappedRoots := make([]projectroot.RootRef, pongoplain.MaxCollectionItems+2)
 	for i := range cappedRoots {
 		cappedRoots[i] = projectroot.RootRef{
@@ -48,18 +76,7 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 			IsPrimary: i == 0,
 		}
 	}
-
-	layouts := []struct {
-		name               string
-		roots              []projectroot.RootRef
-		activeID           string
-		wantRows           int
-		wantOmitted        int
-		wantActiveVariable string
-		wantActiveExact    bool
-		wantSibling        string
-		wantProjectDir     bool
-	}{
+	return []workspaceRootLayoutCase{
 		{
 			name: "no_root",
 		},
@@ -129,104 +146,103 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 			wantProjectDir:     true,
 		},
 	}
+}
 
-	for _, tc := range layouts {
-		for _, withCommand := range []bool{true, false} {
-			cmdLabel := "cmd_off"
-			if withCommand {
-				cmdLabel = "cmd_on"
+func assertLiveAssemblyWorkspaceRootLayout(
+	t *testing.T,
+	engine *prompts.FileTemplateEngine,
+	profiles *sandbox.ToolProfiles,
+	restrictedPath string,
+	tc workspaceRootLayoutCase,
+	withCommand bool,
+) {
+	t.Helper()
+	rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
+	activePath := ""
+	if r, err := projectroot.ActiveRoot(tc.roots, tc.activeID); err == nil && !confine.PathObservationRestricted(r.Path) {
+		activePath = r.Path
+	}
+	vars := map[string]any{}
+	mergeWorkspaceRootTurnVars(vars, rows, activePath, omitted)
+
+	gotRows, _ := vars["workspace_roots"].([]map[string]any)
+	if len(gotRows) != tc.wantRows {
+		t.Fatalf("workspace_roots len = %d, want %d", len(gotRows), tc.wantRows)
+	}
+	if gotOmitted, _ := vars["workspace_roots_omitted_count"].(int); gotOmitted != tc.wantOmitted {
+		t.Fatalf("workspace_roots_omitted_count = %d, want %d", gotOmitted, tc.wantOmitted)
+	}
+	gotSibling, _ := vars["sibling_root_variable"].(string)
+	if gotSibling != tc.wantSibling {
+		t.Fatalf("sibling_root_variable = %q, want %q", gotSibling, tc.wantSibling)
+	}
+	_, hasProjectDir := vars["project_dir"]
+	if hasProjectDir != tc.wantProjectDir {
+		t.Fatalf("project_dir present = %t, want %t", hasProjectDir, tc.wantProjectDir)
+	}
+	activeCount := 0
+	for _, row := range gotRows {
+		if row["is_active"] == true {
+			activeCount++
+			if row["variable"] != tc.wantActiveVariable {
+				t.Errorf("active row variable = %v, want %q", row["variable"], tc.wantActiveVariable)
 			}
-			t.Run(tc.name+"/"+cmdLabel, func(t *testing.T) {
-				t.Parallel()
-				rows, omitted := prompts.WorkspaceRootRows(tc.roots, tc.activeID)
-				activePath := ""
-				if r, err := projectroot.ActiveRoot(tc.roots, tc.activeID); err == nil && !confine.PathObservationRestricted(r.Path) {
-					activePath = r.Path
-				}
-				vars := map[string]any{}
-				mergeWorkspaceRootTurnVars(vars, rows, activePath, omitted)
-
-				gotRows, _ := vars["workspace_roots"].([]map[string]any)
-				if len(gotRows) != tc.wantRows {
-					t.Fatalf("workspace_roots len = %d, want %d", len(gotRows), tc.wantRows)
-				}
-				if gotOmitted, _ := vars["workspace_roots_omitted_count"].(int); gotOmitted != tc.wantOmitted {
-					t.Fatalf("workspace_roots_omitted_count = %d, want %d", gotOmitted, tc.wantOmitted)
-				}
-				gotSibling, _ := vars["sibling_root_variable"].(string)
-				if gotSibling != tc.wantSibling {
-					t.Fatalf("sibling_root_variable = %q, want %q", gotSibling, tc.wantSibling)
-				}
-				_, hasProjectDir := vars["project_dir"]
-				if hasProjectDir != tc.wantProjectDir {
-					t.Fatalf("project_dir present = %t, want %t", hasProjectDir, tc.wantProjectDir)
-				}
-				activeCount := 0
-				for _, row := range gotRows {
-					if row["is_active"] == true {
-						activeCount++
-						if row["variable"] != tc.wantActiveVariable {
-							t.Errorf("active row variable = %v, want %q", row["variable"], tc.wantActiveVariable)
-						}
-						gotExact, _ := row["requires_exact_approval"].(bool)
-						if gotExact != tc.wantActiveExact {
-							t.Errorf("active row requires_exact_approval = %t, want %t", gotExact, tc.wantActiveExact)
-						}
-					}
-				}
-				wantActiveCount := 0
-				if tc.wantActiveVariable != "" {
-					wantActiveCount = 1
-				}
-				if activeCount != wantActiveCount {
-					t.Fatalf("active row count = %d, want %d", activeCount, wantActiveCount)
-				}
-
-				surfaceID := "implement_investigate"
-				if len(tc.roots) == 0 {
-					surfaceID = "implement_park"
-				}
-				plan, err := prompts.CompileSurfacePlan(surfaceID, len(tc.roots))
-				testutil.FailErr(t, "compile plan", err)
-				offered := plan.ImmediateNames()
-				if !withCommand {
-					filtered := make([]string, 0, len(offered))
-					for _, name := range offered {
-						if name == "command" {
-							continue
-						}
-						filtered = append(filtered, name)
-					}
-					plan = toolsurface.Compile(filtered, nil)
-					offered = filtered
-				}
-				reader, err := prompts.NewReader(prompts.HostFacts{
-					Profiles:  profiles,
-					RootCount: len(tc.roots),
-					WebSearch: true,
-				}, prompts.TurnProjection{
-					ProfileID: prompts.CoordinatorProfileID,
-					SurfaceID: surfaceID,
-					Plan:      plan,
-					Offered:   offered,
-				})
-				testutil.FailErr(t, "new reader", err)
-
-				rendered, err := renderStandingPrompt(t.Context(), engine, standingPromptInputs{
-					PromptRevision: "rev-1",
-					Profile: standingProfileInputs{
-						SurfaceID:       surfaceID,
-						SurfaceTemplate: surface.CoordinatorCoreTemplate,
-					},
-					Vars:             vars,
-					RootCount:        len(tc.roots),
-					WebSearchEnabled: true,
-				}.withReader(reader))
-				testutil.FailErr(t, "renderStandingPrompt", err)
-				if strings.Contains(rendered, restrictedPath) {
-					t.Errorf("standing prompt leaked restricted host path %q", restrictedPath)
-				}
-			})
+			gotExact, _ := row["requires_exact_approval"].(bool)
+			if gotExact != tc.wantActiveExact {
+				t.Errorf("active row requires_exact_approval = %t, want %t", gotExact, tc.wantActiveExact)
+			}
 		}
+	}
+	wantActiveCount := 0
+	if tc.wantActiveVariable != "" {
+		wantActiveCount = 1
+	}
+	if activeCount != wantActiveCount {
+		t.Fatalf("active row count = %d, want %d", activeCount, wantActiveCount)
+	}
+
+	surfaceID := "implement_investigate"
+	if len(tc.roots) == 0 {
+		surfaceID = "implement_park"
+	}
+	plan, err := prompts.CompileSurfacePlan(surfaceID, len(tc.roots))
+	testutil.FailErr(t, "compile plan", err)
+	offered := plan.ImmediateNames()
+	if !withCommand {
+		filtered := make([]string, 0, len(offered))
+		for _, name := range offered {
+			if name == "command" {
+				continue
+			}
+			filtered = append(filtered, name)
+		}
+		plan = toolsurface.Compile(filtered, nil)
+		offered = filtered
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: len(tc.roots),
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: surfaceID,
+		Plan:      plan,
+		Offered:   offered,
+	})
+	testutil.FailErr(t, "new reader", err)
+
+	rendered, err := renderStandingPrompt(t.Context(), engine, standingPromptInputs{
+		PromptRevision: "rev-1",
+		Profile: standingProfileInputs{
+			SurfaceID:       surfaceID,
+			SurfaceTemplate: surface.CoordinatorCoreTemplate,
+		},
+		Vars:             vars,
+		RootCount:        len(tc.roots),
+		WebSearchEnabled: true,
+	}.withReader(reader))
+	testutil.FailErr(t, "renderStandingPrompt", err)
+	if strings.Contains(rendered, restrictedPath) {
+		t.Errorf("standing prompt leaked restricted host path %q", restrictedPath)
 	}
 }
