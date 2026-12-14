@@ -13,6 +13,29 @@ import (
 var testDirs = []string{"internal", "cmd", "pkg", "test"}
 
 var testInfrastructure = []invariants.Invariant{{
+	Name:    "refusal-witnesses-use-source-identity",
+	Anchors: []invariants.Anchor{invariants.Decl("test/contract/internal/rejectinventory", "Witness")},
+	Check: func(r *invariants.Run) {
+		const inventory = "github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
+		for _, f := range r.GoFiles(invariants.Tests, testDirs...) {
+			if !f.Imports(inventory) {
+				continue
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				expr, ok := n.(*ast.BinaryExpr)
+				if !ok {
+					return true
+				}
+				for _, operand := range []ast.Expr{expr.X, expr.Y} {
+					if sel, ok := ast.Unparen(operand).(*ast.SelectorExpr); ok && sel.Sel.Name == "Line" {
+						r.ReportAt(sel.Pos(), "refusal fixture selects a source line; use its function and emission")
+					}
+				}
+				return true
+			})
+		}
+	},
+}, {
 	// Leak teardown and its ignore list are shared through one seam.
 	Name:    "goleak-through-testutil",
 	Anchors: []invariants.Anchor{invariants.Func("internal/testutil/resourceguard", "VerifyNoLeaks")},
