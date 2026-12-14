@@ -328,6 +328,8 @@ func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) 
 		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: []string{"recall", "request_tools"},
 			TurnToolPlan:         loadablePlan,
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
 		},
 	}
 	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{"record": map[string]any{"view": "help"}}, loadableCtx)
@@ -361,14 +363,34 @@ func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) 
 	// Negative 2: granted shared.findings but recall is deferred/unoffered (0 calls).
 	grantedCtx := loadableCtx
 	grantedCtx.Turn.RecallViewGrants = map[string]bool{"shared.findings": true}
-	grantedCtx.Turn.TurnRootCount = 1
-	grantedCtx.Turn.TurnRootCountKnown = true
 	deferredRecallCtx := toolreach.WithRequest(t.Context(), toolreach.Freeze(nil, toolsurface.Compile(nil, []string{"recall"})))
 	_, err = reg.Run(deferredRecallCtx, recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
 	}, grantedCtx)
 	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
 		t.Fatalf("deferred recall shared.findings: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
+	}
+
+	// Negative 2b: granted shared.findings with unknown root authority fails closed (0 calls).
+	unknownRootCtx := grantedCtx
+	unknownRootCtx.Turn.TurnRootCountKnown = false
+	unknownRootCtx.Turn.TurnRootCount = 0
+	_, err = reg.Run(overrideCtx, recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
+	}, unknownRootCtx)
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
+		t.Fatalf("unknown-root shared.findings: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
+	}
+
+	// Negative 2c: granted shared.findings with known zero roots fails closed (0 calls).
+	zeroRootCtx := grantedCtx
+	zeroRootCtx.Turn.TurnRootCountKnown = true
+	zeroRootCtx.Turn.TurnRootCount = 0
+	_, err = reg.Run(overrideCtx, recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
+	}, zeroRootCtx)
+	if !errors.As(err, &rej) || rej.Code != recallScopeNotPermitted || called != 0 {
+		t.Fatalf("zero-root shared.findings: expected %s with 0 calls, got err=%v called=%d", recallScopeNotPermitted, err, called)
 	}
 
 	// Negative 3: explicitly denied shared.findings even with grant + callable recall (0 calls).
