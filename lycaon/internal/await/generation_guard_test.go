@@ -73,6 +73,28 @@ func TestArmIfGenerationMatchesAndRejectsStale(t *testing.T) {
 	}
 }
 
+func TestVerifyParentGenerationMatchesAndDetectsChange(t *testing.T) {
+	database := testdbfixture.Open(t, "await_verify_gen.db")
+	testdbseed.InsertSession(t, database, "parent-v", testdbseed.DefaultProjectID)
+	store := &await.Store{DB: database}
+	ctx := t.Context()
+
+	err := store.VerifyParentGeneration(ctx, await.ParentGenerationGuard{ParentSessionID: "parent-v", Expected: 0})
+	testutil.FailErr(t, "VerifyParentGeneration initial", err)
+
+	gen := bumpParentGen(t, database, "parent-v")
+	if err := store.VerifyParentGeneration(ctx, await.ParentGenerationGuard{
+		ParentSessionID: "parent-v",
+		Expected:        0,
+	}); !errors.Is(err, await.ErrGenerationMismatch) {
+		t.Fatalf("stale VerifyParentGeneration = %v, want ErrGenerationMismatch", err)
+	}
+	testutil.FailErr(t, "VerifyParentGeneration current", store.VerifyParentGeneration(ctx, await.ParentGenerationGuard{
+		ParentSessionID: "parent-v",
+		Expected:        gen,
+	}))
+}
+
 func TestSettleLeaseIfGenerationMatchesAndRejectsStale(t *testing.T) {
 	database := testdbfixture.Open(t, "await_gen_guard.db")
 	testdbseed.InsertSession(t, database, "parent-2", testdbseed.DefaultProjectID)

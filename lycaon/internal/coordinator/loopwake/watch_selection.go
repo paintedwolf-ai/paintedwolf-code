@@ -48,7 +48,7 @@ func (l *WaitDeliveries) NotifyWatchLeaseResolved(ctx context.Context, sessionID
 	if l.Subscriptions != nil {
 		activity = l.Subscriptions.Waits.beginWaitDelivery(ctx, sessionID, "")
 	}
-	l.rememberWaitDelivery(ctx, sessionID, leaseID, winner, activity)
+	l.rememberWaitDelivery(ctx, sessionID, "", leaseID, winner, activity)
 	if l.Subscriptions != nil {
 		l.Subscriptions.Waits.breakSleep(ctx, sessionID, winner.Kind, false)
 	}
@@ -238,6 +238,9 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		watchHandles:   request.WatchHandles,
 		refusalHandles: loop.watchedCommands(ctx, sessionID, request.WatchHandles),
 		mover:          SleepMoverHost, caller: waitCaller{tool: "wait", toolCallID: tctx.Identity.ToolCallID},
+		holdKind: SleepHoldExplicitWait,
+		trigger:  "wait_tool",
+		leaseID:  lease.ID,
 	})
 	loop.Waits.MarkWaitCalled(sessionID)
 	if tctx.Effects.Out != nil {

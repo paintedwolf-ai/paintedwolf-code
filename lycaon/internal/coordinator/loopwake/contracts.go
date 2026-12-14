@@ -30,7 +30,7 @@ type LoopDeps struct {
 	DetachDispatch         func(context.Context) context.Context
 	RunPrompt              func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
-	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure)
+	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure) error
 	GetSession             func(ctx context.Context, sessionID string) (*api.Session, error)
 	Limits                 func(context.Context, *api.Session) settings.SessionLimits
 	WorkflowSource         *WorkflowDomains
@@ -47,6 +47,7 @@ type LoopDeps struct {
 
 type LoopWakeSignalDeps struct {
 	HostTurnBlocked           func(context.Context, string) bool
+	HostTurnBlockedStatus     func(context.Context, string) (bool, error)
 	IsEscalated               func(sessionID string) bool
 	CoordinatorFrame          inject.CoordinatorTurnFrameSource
 	BoardWillForceInject      func(ctx context.Context, sess *api.Session, run api.CoordinatorRunContext) bool
@@ -62,6 +63,12 @@ type LoopWakeSignalDeps struct {
 	// for retry rather than discarded. Nil defaults to owed.
 	CompletionOwed func(ctx context.Context, sessionID, jobID string) (bool, error)
 	ScanCycleOpen  func(ctx context.Context, sessionID string) bool
+	// OnReadRecoveryExhausted is called when bounded infrastructure recovery for
+	// an unknown worker-state read exhausts its retry budget.
+	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)
+	// OnSettlementBlocked is called when bounded settlement continuations
+	// exhaust without state change and no live dependency owns the next wake.
+	OnSettlementBlocked func(ctx context.Context, sessionID, reason string)
 }
 
 type LoopProcessDeps struct {

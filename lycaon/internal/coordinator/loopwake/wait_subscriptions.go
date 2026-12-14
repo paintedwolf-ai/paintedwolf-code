@@ -99,7 +99,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 ) (handled, preserveSleep bool) {
 	wake, legID, completingJobID, env := pending.wake, pending.legID, pending.completingJobID, pending.env
 	if owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
+		l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 		return true, true
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
@@ -155,7 +155,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		}
 		if !matched {
 			if readErr != nil && shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
-				l.Nudges.deferForReadRetry(ctx, sessionID, pending)
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
 				return true, true
 			}
 			if _, parksProgram := leaseProgram(lease); parksProgram && l.interruptParkedProgram(ctx, sessionID, true) {
@@ -179,7 +179,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			})
 			if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 				if attempt+1 == maxGenerationCommitAttempts {
-					l.Nudges.deferForReadRetry(ctx, sessionID, pending)
+					l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
 					return true, true
 				}
 				continue
@@ -192,7 +192,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			return true, false
 		}
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
-		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ID, condition, activity)
+		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity)
 		pending.ticket.Routed(lease.ID, &winner.handoff)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
@@ -355,6 +355,9 @@ func (l *WaitSubscriptions) waitWakeAccepted(
 	if !l.Waits.IsSleeping(sessionID) {
 		return true
 	}
+	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
+		return l.completionAdmittedNow(ctx, sessionID, wake, completingJobID)
+	}
 	triggers := l.Waits.Triggers(sessionID)
 	proj, _, _ := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
 	in := waitMatchInput{
@@ -395,23 +398,62 @@ func (l *WaitSubscriptions) completionAdmittedNow(ctx context.Context, sessionID
 	owed, err := l.checkWorkerCompletion(ctx, sessionID, wake, completingJobID)
 	return err == nil && owed
 }
+func isOwedParentWorkerWake(wake anchor.ID, completingJobID string) bool {
+	if strings.TrimSpace(completingJobID) != "" {
+		return true
+	}
+	switch wake {
+	case anchor.WorkerTaskFinished, anchor.LegFinished, anchor.WorkerRoundNotice, anchor.WorkerPrerequisiteBlocked, anchor.WorkerMessageReceived:
+		return true
+	default:
+		return false
+	}
+}
+
+func holdReasonForKind(kind SleepHoldKind) api.WakeReason {
+	switch kind {
+	case SleepHoldPendingAsk:
+		return api.WakeReasonPendingUserInput
+	case SleepHoldHumanApproval:
+		return api.WakeReasonHumanApprovalAwaiting
+	case SleepHoldHostObligation:
+		return api.WakeReasonHostObligationHeld
+	default:
+		return api.WakeReasonActiveHold
+	}
+}
+
 func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
 	wake, inform, legID, completingJobID, env := pending.wake, pending.inform, pending.legID, pending.completingJobID, pending.env
 	if l.resumePendingWait(ctx, sessionID, pending) {
 		return true
+	}
+	// A stale idle-after-host sleep must yield immediately to an owed parent
+	// worker result so the coordinator reaches an ordinary decision without
+	// user input. Genuine asks, approvals, host obligations, and active durable
+	// leases never classify as stale idle-after-host.
+	if isOwedParentWorkerWake(wake, completingJobID) && l.Waits.isStaleIdleAfterHostSleep(ctx, sessionID) {
+		if l.completionAdmittedNow(ctx, sessionID, wake, completingJobID) {
+			l.Waits.breakSleep(ctx, sessionID, "stale_idle_yield:"+string(wake), false)
+			return false
+		}
 	}
 	triggers := l.Waits.Triggers(sessionID)
 	if !l.waitWakeAccepted(ctx, sessionID, wake, inform, legID, completingJobID, env) {
 		if shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
 			proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
 			if readErr != nil || !proj.Known {
-				l.Nudges.deferForReadRetry(ctx, sessionID, pending)
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
 				return true
 			}
 			if !proj.Satisfied {
 				l.Nudges.deferNudge(ctx, sessionID, pending)
 				return true
 			}
+		}
+		if holdKind := l.Waits.activeGenuineHoldKind(ctx, sessionID); holdKind != SleepHoldNone && isOwedParentWorkerWake(wake, completingJobID) {
+			l.Nudges.holdWakeUntilRelease(ctx, sessionID, pending, holdReasonForKind(holdKind))
+			return true
 		}
 		pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", "")
 		return true

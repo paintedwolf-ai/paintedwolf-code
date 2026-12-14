@@ -21,7 +21,7 @@ func TestOnTurnCompleteHostProseOnlyDoesNotAutoPark(t *testing.T) {
 			return false, nil
 		},
 	})
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-1", true)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-1", HostTurnFacts())
 	if continuation != UserTurnContinues {
 		t.Fatalf("continuation = %v want host continuation while workers remain", continuation)
 	}
@@ -40,7 +40,7 @@ func TestOnTurnCompleteHostIdleParksWithoutTimer(t *testing.T) {
 			return true, nil
 		},
 	})
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-idle", true)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-idle", HostTurnFacts())
 	if continuation != UserTurnSettled {
 		t.Fatalf("continuation = %v want settled at an idle host boundary", continuation)
 	}
@@ -58,7 +58,7 @@ func TestOnTurnCompleteHostIdleParksWithoutTimer(t *testing.T) {
 
 func TestOnTurnCompleteUserProseOnlyDoesNotPark(t *testing.T) {
 	loop := NewLoopEngine()
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-chat", false)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-chat", UserTurnFacts())
 	if continuation != UserTurnSettled {
 		t.Fatalf("continuation = %v want prose-only user turn settled", continuation)
 	}
@@ -80,7 +80,7 @@ func TestOnTurnCompleteParksForHumanApproval(t *testing.T) {
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "decide"},
 		}),
 	})
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-hitl", false)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-hitl", UserTurnFacts())
 	if continuation != UserTurnContinues {
 		t.Fatalf("continuation = %v want checkpoint to remain in the current turn", continuation)
 	}
@@ -135,7 +135,7 @@ func TestOnTurnCompleteParksForHostObligation(t *testing.T) {
 			run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "ingest"},
 		}),
 	})
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-ob", true)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-ob", HostTurnFacts())
 	if continuation != UserTurnContinues {
 		t.Fatalf("continuation = %v want host obligation to continue the turn", continuation)
 	}
@@ -209,7 +209,7 @@ func TestOnTurnCompleteSkipsWhenWaitCalled(t *testing.T) {
 	until := time.Now().UTC().Add(5 * time.Minute)
 	loop.Waits.EnterSleep(context.Background(), "sess-3", until, "worker in flight", DefaultCoordinatorWaitTriggers(false), nil, SleepMoverHost)
 	loop.Waits.MarkWaitCalled("sess-3")
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-3", true)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-3", HostTurnFacts())
 	if continuation != UserTurnContinues {
 		t.Fatalf("continuation = %v want wait subscription to continue the turn", continuation)
 	}
@@ -252,7 +252,7 @@ func TestOnTurnCompleteObligationsOpenArmsWorkflowRetry(t *testing.T) {
 			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
 		},
 	})
-	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-oblig", true)
+	continuation := loop.Waits.OnTurnComplete(context.Background(), "sess-oblig", HostTurnFacts())
 	if continuation != UserTurnContinues {
 		t.Fatalf("continuation = %v want workflow obligation to continue the turn", continuation)
 	}
@@ -285,7 +285,7 @@ func TestOnTurnCompleteObligationsOpenAppliesToUserTurns(t *testing.T) {
 			WorkflowObligationsOpen: func(context.Context, string) bool { return true },
 		},
 	})
-	loop.Waits.OnTurnComplete(context.Background(), "sess-oblig-user", false)
+	loop.Waits.OnTurnComplete(context.Background(), "sess-oblig-user", UserTurnFacts())
 	if !loop.Waits.IsSleeping("sess-oblig-user") {
 		t.Fatal("expected workflow-obligation park after idle user turn")
 	}
@@ -307,7 +307,7 @@ func TestOnTurnCompleteObligationsSettledParksForUser(t *testing.T) {
 			WorkflowObligationsOpen: func(context.Context, string) bool { return false },
 		},
 	})
-	loop.Waits.OnTurnComplete(context.Background(), "sess-settled", true)
+	loop.Waits.OnTurnComplete(context.Background(), "sess-settled", HostTurnFacts())
 	if got := sleepReasonForTest(loop.Waits, "sess-settled"); got != "awaiting user after idle host turn" {
 		t.Fatalf("sleep reason = %q want awaiting user after idle host turn", got)
 	}

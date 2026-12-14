@@ -66,10 +66,19 @@ func (l *WaitSubscriptions) park(ctx context.Context, tctx tools.ToolContext, re
 		// The durable worker queue schedules its own deadline.
 		triggers = removeWaitTrigger(triggers, WaitTriggerTimer)
 	}
+	holdKind := SleepHoldExplicitWait
+	trigger := "wait_tool"
+	if _, isProgram := leaseProgram(lease); isProgram {
+		holdKind = SleepHoldParkedProgram
+		trigger = "program_park"
+	}
 	l.Waits.enterSleep(ctx, sessionID, sleepArm{
 		until: request.until, untilComplete: request.untilComplete, reason: request.reason, triggers: triggers,
 		processHandles: request.processHandles, workerHandles: request.workerHandles, mover: SleepMoverHost,
-		caller: waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
+		caller:   waitCaller{tool: request.operation, toolCallID: tctx.Identity.ToolCallID},
+		holdKind: holdKind,
+		trigger:  trigger,
+		leaseID:  lease.ID,
 	})
 	l.Waits.MarkWaitCalled(sessionID)
 	if tctx.Effects.Out != nil {
@@ -301,7 +310,7 @@ func (l *WaitSubscriptions) resumeResolvedLease(ctx context.Context, lease await
 	coordinator := strings.TrimSpace(lease.WorkerJobID) == ""
 	if coordinator {
 		activity := l.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
-		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
+		delivery := l.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ProjectID, lease.ID, winner, activity)
 		if winner.Kind == string(WaitTriggerProgramDone) && winner.Outcome == "refused" && delivery != nil {
 			l.Nudges.routeProgramRefusal(ctx, lease.SessionID, lease.ID, &delivery.handoff)
 		}

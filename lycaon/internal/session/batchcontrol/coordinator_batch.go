@@ -141,6 +141,9 @@ func (m *Service) DisarmTerminal(ctx context.Context, sessionID string) {
 		return
 	}
 	state := m.state.ForSession(ctx, sess)
+	if state.WorkerReadUnknown {
+		return
+	}
 	switch state.BatchPhase {
 	case batch.PhaseSynthesize, batch.PhaseClosed:
 		m.loop.DisarmTimerBackstop(ctx, sessionID)

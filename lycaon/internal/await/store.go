@@ -18,12 +18,28 @@ import (
 // generation changed before a wait lease arm or settlement could commit.
 var ErrGenerationMismatch = errors.New("parent worker generation changed before lease commit")
 
+// ErrProgressVersionMismatch reports that the session's durable progress
+// document version changed before ordinary idle settlement could commit.
+var ErrProgressVersionMismatch = errors.New("session progress document version changed before idle settlement")
+
 // ParentGenerationGuard constrains a lease arm or winner settlement inside the
 // SQLite writer transaction to the parent worker generation observed during
 // state evaluation.
 type ParentGenerationGuard struct {
 	ParentSessionID string
 	Expected        int64
+}
+
+// IdleSettlementGuard constrains ordinary idle-sleep installation inside a
+// SQLite transaction to both the observed parent worker generation and the
+// observed session progress document version.
+type IdleSettlementGuard struct {
+	ParentSessionID         string
+	ExpectedWorkerGen       int64
+	CheckWorkerGen          bool
+	ProgressSessionID       string
+	ExpectedProgressVersion int64
+	CheckProgressVersion    bool
 }
 
 // ParentGenerationFromTx reads the durable monotonic worker generation for
@@ -105,6 +121,115 @@ type Lease struct {
 }
 
 type Store struct{ DB db.Handle }
+
+// ParentSessionsWithWorkerState returns distinct parent session IDs that have
+// durable outstanding worker candidates (active jobs, undelivered outcomes,
+// unaccounted results including pre-migration sessions without generation rows,
+// pending decisions, or unresolved overlays), skipping settled history.
+func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
+	if s == nil || s.DB == nil {
+		return nil, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT parent_session_id FROM (
+			SELECT wj.parent_session_id
+			FROM worker_jobs wj
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wj.status IN ('pending', 'running', 'waiting', 'held')
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_jobs wj
+			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wj.status IN ('complete', 'failed', 'canceled', 'held')
+			  AND wod.worker_job_id IS NULL
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_results wr
+			JOIN worker_jobs wj ON wj.id = wr.worker_job_id
+			LEFT JOIN worker_result_dispositions wrd ON wrd.result_id = wr.id
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wrd.accounted_at IS NULL
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_decisions wd
+			JOIN worker_jobs wj ON wj.id = wd.job_id
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			UNION
+			SELECT wj.parent_session_id
+			FROM worker_jobs wj
+			WHERE COALESCE(wj.parent_session_id, '') != ''
+			  AND wj.status = 'complete'
+			  AND wj.merge_status = 'pending'
+		)
+		ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
+// VerifyParentGeneration checks inside a SQLite transaction that the parent
+// session's durable worker generation still matches guard.Expected, returning
+// ErrGenerationMismatch if a concurrent worker mutation committed.
+func (s *Store) VerifyParentGeneration(ctx context.Context, guard ParentGenerationGuard) error {
+	return s.VerifyIdleSettlement(ctx, IdleSettlementGuard{
+		ParentSessionID:   guard.ParentSessionID,
+		ExpectedWorkerGen: guard.Expected,
+		CheckWorkerGen:    strings.TrimSpace(guard.ParentSessionID) != "",
+	})
+}
+
+// VerifyIdleSettlement checks inside a single SQLite transaction that both the
+// parent session's durable worker generation and the session's durable progress
+// document version still match the observed values.
+func (s *Store) VerifyIdleSettlement(ctx context.Context, guard IdleSettlementGuard) error {
+	if s == nil || s.DB == nil {
+		return nil
+	}
+	if !guard.CheckWorkerGen && !guard.CheckProgressVersion {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if guard.CheckWorkerGen && strings.TrimSpace(guard.ParentSessionID) != "" {
+		if err := verifyParentGenerationTx(ctx, tx, &ParentGenerationGuard{
+			ParentSessionID: guard.ParentSessionID,
+			Expected:        guard.ExpectedWorkerGen,
+		}); err != nil {
+			return err
+		}
+	}
+	if guard.CheckProgressVersion && strings.TrimSpace(guard.ProgressSessionID) != "" {
+		var current int64
+		err := tx.QueryRowContext(ctx, `SELECT document_version FROM session_progress WHERE session_id = ?`,
+			strings.TrimSpace(guard.ProgressSessionID)).Scan(&current)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			current = 0
+		}
+		if current != guard.ExpectedProgressVersion {
+			return ErrProgressVersionMismatch
+		}
+	}
+	return nil
+}
 
 func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {
 	return s.armWithGuard(ctx, lease, nil)
@@ -366,7 +491,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, session_id, COALESCE(winner_json, '{"kind":"timer","outcome":"timed_out"}')
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, session_id, project_id, COALESCE(winner_json, '{"kind":"timer","outcome":"timed_out"}')
 		FROM wait_leases
 		WHERE worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL
 		ORDER BY resolved_at, id`)
@@ -378,7 +503,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 	for rows.Next() {
 		var lease Lease
 		var winner string
-		if err := rows.Scan(&lease.ID, &lease.SessionID, &winner); err != nil {
+		if err := rows.Scan(&lease.ID, &lease.SessionID, &lease.ProjectID, &winner); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(winner), &lease.Winner); err != nil {

@@ -11,12 +11,23 @@ import (
 )
 
 func (m *Journal) HostTurnBlocked(ctx context.Context, sessionID string) bool {
-	status, err := m.store.LatestTurnStatus(ctx, sessionID)
+	blocked, err := m.HostTurnBlockedStatus(ctx, sessionID)
 	if err != nil {
 		slog.WarnContext(ctx, "read turn status for automatic continuation", "session_id", sessionID, "error", err)
 		return true
 	}
-	return status == store.TurnStatusFailed || status == store.TurnStatusInterrupted
+	return blocked
+}
+
+// HostTurnBlockedStatus reports whether the session's latest turn durably
+// failed or was interrupted, preserving lookup errors so recovery can retry
+// instead of falsely treating a transient read failure as stopped.
+func (m *Journal) HostTurnBlockedStatus(ctx context.Context, sessionID string) (bool, error) {
+	status, err := m.store.LatestTurnStatus(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	return status == store.TurnStatusFailed || status == store.TurnStatusInterrupted, nil
 }
 
 // RetryStoppedAt returns when the session head explicitly stopped automatic provider recovery.

@@ -49,6 +49,19 @@ func (l *HostWakePolicy) coordinatorBatchState(ctx context.Context, sessionID st
 	}
 	return batch.Read(vars)
 }
+func (l *HostWakePolicy) coordinatorBatchStateStrict(ctx context.Context, sessionID string) (batch.State, error) {
+	if l == nil {
+		return batch.State{Phase: batch.PhasePreDispatch, Seq: 0}, nil
+	}
+	run, vars, err := l.Facts.activeRunAndVarsStrict(ctx, sessionID)
+	if err != nil {
+		return batch.State{}, err
+	}
+	if run == nil || vars == nil {
+		return batch.State{Phase: batch.PhasePreDispatch, Seq: 0}, nil
+	}
+	return batch.Read(vars), nil
+}
 func (l *HostWakePolicy) dropStaleBatchWake(ctx context.Context, sessionID string, live batch.State) {
 	deps := l.loopDeps()
 	if deps.DropPendingKicksBeforeBatchSeq != nil && live.Seq > 0 {
@@ -113,9 +126,13 @@ func (l *HostWakePolicy) hostWakeSkipReason(ctx context.Context, in HostWakeActi
 	if phaseAdvancedWake(in) {
 		return reason, true
 	}
-	// Post-turn drain reuses the existing terminal fact.
+	// Post-turn drain without a live completing job reuses the existing terminal fact.
+	// An owed worker completion with a live job ID must not be swallowed by a racing closeout draft.
 	if in.PostTurnDrain && in.Wake == anchor.WorkerTaskFinished {
-		return reason, true
+		if strings.TrimSpace(in.CompletingJobID) == "" || reason == api.WakeReasonLookupFailed ||
+			reason == api.WakeReasonNoRequest || live.Phase == batch.PhaseClosed || l.workflowRunFinished(ctx, in.SessionID) {
+			return reason, true
+		}
 	}
 	if in.Wake == anchor.WaitTimerFired {
 		return "", false
