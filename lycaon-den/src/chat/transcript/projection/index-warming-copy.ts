@@ -24,7 +24,7 @@ export function indexWarmingTriggerPhrase(trigger: IndexWarmingMeta["trigger"]):
       return "background prefetch";
     default:
       trigger satisfies never;
-      return "background prefetch";
+      return "unknown prefetch trigger";
   }
 }
 
@@ -44,7 +44,7 @@ export function indexWarmingTriggerDetail(trigger: IndexWarmingMeta["trigger"]):
       return "Background work cached pages into your local web index.";
     default:
       trigger satisfies never;
-      return "Background work cached pages into your local web index.";
+      return "Index warming ran with an unrecognized trigger.";
   }
 }
 
@@ -70,7 +70,8 @@ export function indexWarmingTopicNote(topic: string, trigger: IndexWarmingMeta["
 }
 
 export function indexWarmingTierDetail(tier?: IndexWarmingMeta["tier"]): string | null {
-  if (!isIndexWarmingTier(tier)) return null;
+  if (tier === undefined || tier === "") return null;
+  if (!isIndexWarmingTier(tier)) return "Unrecognized warming tier.";
   return isIndexWarmingTierSeeded(tier)
     ? "Also asked Summarizer for new publisher names to cache."
     : "Known and linked hosts only — no Summarizer seed.";
@@ -107,6 +108,6 @@ export function indexWarmingSkipNote(skipReason: string, kind: IndexWarmingMeta[
       return `Skipped — ${skipReason}.`;
     default:
       kind satisfies never;
-      return `Skipped — ${skipReason}.`;
+      return `Skipped (unrecognized reason) — ${skipReason}.`;
   }
 }

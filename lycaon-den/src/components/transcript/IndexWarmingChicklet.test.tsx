@@ -150,6 +150,42 @@ describe("indexWarmingChickletTitle", () => {
     expect(indexWarmingSkipNote("no model", "summarizer_unavailable")).toContain("no model");
     expect(indexWarmingSkipNote("active", "interactive_search_active")).toContain("live search");
   });
+
+  it("keeps unrecognized runtime trigger, tier, and skip_kind visibly unknown", () => {
+    const unknownTrigger = "future_trigger" as IndexWarmingMeta["trigger"];
+    const unknownTier = "future_tier" as IndexWarmingMeta["tier"];
+    const unknownSkipKind = "future_skip_kind" as IndexWarmingMeta["skip_kind"];
+
+    expect(indexWarmingTriggerPhrase(unknownTrigger)).toBe("unknown prefetch trigger");
+    expect(indexWarmingTriggerPhrase(unknownTrigger)).not.toBe("background prefetch");
+    expect(indexWarmingTriggerDetail(unknownTrigger)).toContain("unrecognized trigger");
+    expect(indexWarmingTriggerDetail(unknownTrigger)).not.toContain("Background work");
+    expect(indexWarmingTopicNote("  docs.example  ", unknownTrigger)).toBe("docs.example");
+    expect(indexWarmingTierDetail(unknownTier)).toContain("Unrecognized warming tier");
+    expect(indexWarmingSkipNote("custom limit", unknownSkipKind)).toBe(
+      "Skipped (unrecognized reason) — custom limit.",
+    );
+
+    const { container } = render(() => (
+      <IndexWarmingChicklet
+        meta={{
+          trigger: unknownTrigger,
+          tier: unknownTier,
+          topic: "docs.example",
+          pages: 1,
+          skip_reason: "custom limit",
+          skip_kind: unknownSkipKind,
+        }}
+      />
+    ));
+    const card = container.querySelector('[data-testid="index-warming-chicklet"]');
+    expect(rowSpokenLabel(card)).toContain("unknown prefetch trigger");
+    expect(rowSpokenLabel(card)).not.toContain("background prefetch");
+    flush(() => fireEvent.click(disclosureToggle(card)));
+    expect(container.textContent).toContain("unrecognized trigger");
+    expect(container.textContent).toContain("Unrecognized warming tier");
+    expect(container.textContent).toContain("Skipped (unrecognized reason) — custom limit.");
+  });
 });
 
 describe("IndexWarmingChicklet under the WebKitGTK AT-SPI workaround", () => {
