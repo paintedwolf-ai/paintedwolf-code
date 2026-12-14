@@ -48,6 +48,11 @@ func activation(gc *GuardContext) map[string]any {
 		for name, value := range gc.Published {
 			out[name] = value
 		}
+		// Enforce the coupled nonblank-summary invariant on the final effective
+		// source-navigation pair after ObservationData and Published overlays.
+		effPolicy, _ := out["paintedwolf.source_nav_policy"].(string)
+		effSummary, _ := out["paintedwolf.source_nav_summary"].(string)
+		out["paintedwolf.source_nav_policy"] = projectedSourceNavPolicy(effPolicy, effSummary)
 		// The operation is the reached native operation beneath command, otherwise
 		// the actual tool. Selectors name it without impersonating a tool call.
 		operation, _ := out["paintedwolf.native_operation"].(string)

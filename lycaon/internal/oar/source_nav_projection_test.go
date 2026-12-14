@@ -97,5 +97,63 @@ func TestProjectedSourceNavPolicySuppressesEmptySummaryAndRendersAllRoutes(t *te
 		if !strings.Contains(rendered, tc.summary) {
 			t.Fatalf("%s rendered advisory missing summary %q: %q", tc.policy, tc.summary, rendered)
 		}
+
+		// Overlay edge cases: ObservationData and Published must not bypass the
+		// coupled nonblank-summary invariant.
+		overlayCases := []struct {
+			name string
+			gc   *GuardContext
+		}{
+			{
+				name: "observation_blank_summary_override",
+				gc: &GuardContext{
+					Anchor: AnchorToolPost,
+					Tool:   "command",
+					Source: SourceFacts{
+						SourceNavPolicy:  tc.policy,
+						SourceNavSummary: tc.summary,
+					},
+					ObservationData: map[string]any{"source_nav_summary": "   "},
+				},
+			},
+			{
+				name: "published_blank_summary_override",
+				gc: &GuardContext{
+					Anchor: AnchorToolPost,
+					Tool:   "command",
+					Source: SourceFacts{
+						SourceNavPolicy:  tc.policy,
+						SourceNavSummary: tc.summary,
+					},
+					Published: map[string]any{"paintedwolf.source_nav_summary": ""},
+				},
+			},
+			{
+				name: "observation_policy_override_without_summary",
+				gc: &GuardContext{
+					Anchor:          AnchorToolPost,
+					Tool:            "command",
+					ObservationData: map[string]any{"source_nav_policy": tc.policy},
+				},
+			},
+			{
+				name: "published_policy_override_without_summary",
+				gc: &GuardContext{
+					Anchor:    AnchorToolPost,
+					Tool:      "command",
+					Published: map[string]any{"paintedwolf.source_nav_policy": tc.policy},
+				},
+			},
+		}
+		for _, oc := range overlayCases {
+			ovGot := activation(oc.gc)
+			if ovGot["paintedwolf.source_nav_policy"] != "" {
+				t.Fatalf("%s (%s) projected policy %q, want empty", tc.policy, oc.name, ovGot["paintedwolf.source_nav_policy"])
+			}
+			ovRes := pipeline.Evaluate(t.Context(), oc.gc)
+			if ovRes.Blocked || len(ovRes.Advisories) != 0 {
+				t.Fatalf("%s (%s) fired unexpectedly: blocked=%v advisories=%+v", tc.policy, oc.name, ovRes.Blocked, ovRes.Advisories)
+			}
+		}
 	}
 }
