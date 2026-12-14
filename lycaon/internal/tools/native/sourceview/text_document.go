@@ -4,13 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 )
@@ -45,12 +43,7 @@ func textDocument(tool string, access Access, resolved projectpaths.Resolved, ra
 		return textfile.UntrustedDocument{}, access.SizeReject(tool, resolved.DisplayPath, int64(len(raw)), maxBytes)
 	}
 	data := map[string]any{"path": resolved.DisplayPath, "bytes": len(raw), "reason": err.Error()}
-	ext := strings.ToLower(filepath.Ext(resolved.DisplayPath))
-	_, data["workspace_image_supported"] = attachmentformat.WorkspaceImageMIME(ext)
-	switch ext {
-	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".bmp", ".tiff":
-		data["is_image"] = true
-	}
+	_, data["workspace_image_supported"] = attachmentformat.WorkspaceImageMIME(filepath.Ext(resolved.DisplayPath))
 	return textfile.UntrustedDocument{}, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: data}
 }
 

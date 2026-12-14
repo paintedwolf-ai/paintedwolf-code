@@ -39,7 +39,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 			return nil, err
 		}
 		g.key = activityKey{node: receipts[0].NodeID, operation: g.input.operation, scope: g.input.scope}
-		if g.input.operation == "program &" {
+		if g.input.operation == backgroundOperation {
 			g.key = activityKey{launch: receipts[0].ID}
 		}
 		var node, operation, scope string
@@ -49,7 +49,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 		}
 		if err == nil {
 			g.parent = activityKey{node: node, operation: operation, scope: scope}
-			if operation == "program &" {
+			if operation == backgroundOperation {
 				g.parent = activityKey{launch: receipts[0].ParentExecutionID}
 			}
 		}
@@ -61,7 +61,7 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	rule := activityPresentation(g.input)
 	state := activityStepState(g.counts)
 	outcome := activityStateOutcome(state)
-	if g.input.operation == "program &" && state == api.CommandActivityStateCompleted {
+	if g.input.operation == backgroundOperation && state == api.CommandActivityStateCompleted {
 		outcome = "Started"
 	}
 	var processTarget string
@@ -295,7 +295,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		}
 	}
 	for i, g := range groups {
-		if !primary[i] || g.input.operation != "program &" {
+		if !primary[i] || g.input.operation != backgroundOperation {
 			continue
 		}
 		// A launch whose job already ran reports the job's outcome, not its start.
@@ -318,7 +318,7 @@ func activityFolds(active, g activityGroup) bool {
 	if ar.group != gr.group || ar.process || gr.process {
 		return false
 	}
-	return active.input.operation != "program &" && g.input.operation != "program &" &&
+	return active.input.operation != backgroundOperation && g.input.operation != backgroundOperation &&
 		active.input.receipt.JobHandle == "" && g.input.receipt.JobHandle == ""
 }
 

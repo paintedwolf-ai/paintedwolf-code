@@ -108,6 +108,53 @@ type VerificationObjective struct {
 	Predicate VerificationPredicate `json:"predicate"`
 }
 
+// VerificationArtifactKind names what an objective's artifact is. The
+// update_progress tool schema offers these values.
+type VerificationArtifactKind string
+
+const (
+	ArtifactFile       VerificationArtifactKind = "file"
+	ArtifactSourceTree VerificationArtifactKind = "source_tree"
+	ArtifactDeployment VerificationArtifactKind = "deployment"
+)
+
+// verificationArtifactKinds are every artifact kind an objective may name.
+var verificationArtifactKinds = []VerificationArtifactKind{ArtifactFile, ArtifactSourceTree, ArtifactDeployment}
+
+// VerificationPredicateKind names an objective's check. The update_progress
+// tool schema offers these values.
+type VerificationPredicateKind string
+
+const (
+	PredicatePageCount  VerificationPredicateKind = "page_count"
+	PredicateTransition VerificationPredicateKind = "transition"
+	PredicateSuite      VerificationPredicateKind = "suite"
+	PredicateExitStatus VerificationPredicateKind = "exit_status"
+)
+
+// VerificationMethod names the host adapter that produced an observation.
+type VerificationMethod string
+
+const (
+	MethodManualInspection  VerificationMethod = "manual_inspection"
+	MethodStructuralPDF     VerificationMethod = "structural_pdf"
+	MethodBrowserTransition VerificationMethod = "browser_transition"
+	MethodTestSuite         VerificationMethod = "test_suite"
+	MethodChildExit         VerificationMethod = "child_exit"
+)
+
+// verificationPredicates declares each check: the adapter whose observation
+// can satisfy it and the reason recorded when none did.
+var verificationPredicates = map[VerificationPredicateKind]struct {
+	method     VerificationMethod
+	unobserved string
+}{
+	PredicatePageCount:  {MethodStructuralPDF, "no_structural_measurement"},
+	PredicateTransition: {MethodBrowserTransition, "no_transition_observed"},
+	PredicateSuite:      {MethodTestSuite, "no_tests_executed"},
+	PredicateExitStatus: {MethodChildExit, "no_child_exit_status"},
+}
+
 type VerificationArtifact struct {
 	Kind     VerificationArtifactKind `json:"kind"`
 	Identity string                   `json:"identity"`
@@ -117,13 +164,13 @@ type VerificationArtifact struct {
 // Selector names the specific transition or suite. For page_count it is empty;
 // page count requires structural measurement. An exit expectation is explicit.
 type VerificationPredicate struct {
-	Checker        string `json:"checker,omitempty"`
-	ActionSelector string `json:"action_selector,omitempty"`
-	Kind           string `json:"kind"`
-	Selector       string `json:"selector,omitempty"`
-	Expected       string `json:"expected,omitempty"`
-	Minimum        int    `json:"minimum,omitempty"`
-	Maximum        int    `json:"maximum,omitempty"`
+	Checker        string                    `json:"checker,omitempty"`
+	ActionSelector string                    `json:"action_selector,omitempty"`
+	Kind           VerificationPredicateKind `json:"kind"`
+	Selector       string                    `json:"selector,omitempty"`
+	Expected       string                    `json:"expected,omitempty"`
+	Minimum        int                       `json:"minimum,omitempty"`
+	Maximum        int                       `json:"maximum,omitempty"`
 }
 
 // VerificationObservation is produced by a host-owned adapter. Caller prose
@@ -237,6 +284,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	}
 	return d
 }
+
 
 // ObjectiveSpec contains only caller-declared subject and expectation.
 type ObjectiveSpec struct {

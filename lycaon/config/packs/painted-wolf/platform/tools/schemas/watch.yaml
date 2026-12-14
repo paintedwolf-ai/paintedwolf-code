@@ -26,6 +26,7 @@ x-paintedwolf-condition-kinds:
   file_change: {arguments: [root, path, glob, include_own], standing: true, source_backed: true}
   git_ref: {arguments: [root, ref], standing: true, source_backed: true}
   timer: {arguments: [delay_ms, at, calendar, time_zone], standing: true, scheduled: true, one_shot_with: at}
+path_arguments: []
 schema:
   type: object
   properties:
