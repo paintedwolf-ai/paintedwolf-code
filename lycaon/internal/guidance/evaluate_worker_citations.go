@@ -2,12 +2,10 @@ package guidance
 
 import (
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // Worker citation grounding codes (guard:worker_summary).
@@ -153,17 +151,6 @@ func PrependHandleTag(content, handle string) string {
 		return tag
 	}
 	return tag + "\n" + content
-}
-
-func normalizedReportPath(roots evidence.CitationRoots, raw string, byPath map[string][]string) string {
-	if key := evidence.LedgerPathKey(roots, raw, byPath); key != "" {
-		return key
-	}
-	slash := filepath.ToSlash(strings.TrimSpace(raw))
-	if slash != "" && !sandbox.HasParentTraversal(slash) {
-		return slash
-	}
-	return ""
 }
 
 // resolveWorkerFindingCitations returns one resolution per finding, at the
@@ -317,11 +304,7 @@ func citationWasObserved(roots evidence.CitationRoots, finding WorkerFindingInpu
 	if p, _, ok := evidence.SplitPathLineToken(path); ok {
 		path = p
 	}
-	norm := normalizedReportPath(roots, path, ev.ByPath)
-	if norm == "" {
-		return false
-	}
-	return len(ev.ByPath[norm]) > 0
+	return evidence.LedgerPathKey(roots, path, ev.ByPath) != ""
 }
 
 // citationResolvesToSurveyRecord checks the captured survey flag.
@@ -338,11 +321,7 @@ func citationResolvesToSurveyRecord(roots evidence.CitationRoots, finding Worker
 	if p, _, ok := evidence.SplitPathLineToken(path); ok {
 		path = p
 	}
-	norm := normalizedReportPath(roots, path, ev.ByPath)
-	if norm == "" {
-		return false
-	}
-	for _, handle := range ev.ByPath[norm] {
+	for _, handle := range ev.ByPath[evidence.LedgerPathKey(roots, path, ev.ByPath)] {
 		if rec, ok := evidence.ResolveHandle(ev, handle); ok && rec.Survey {
 			return true
 		}
@@ -392,12 +371,6 @@ func resolveWorkerFindingCitationExact(
 		res := evidence.Resolve(roots, evidence.Triple{
 			Path: path, Line: line, Excerpt: excerpt,
 		}, ev, handle)
-		if strings.TrimSpace(res.Path) == "" {
-			res.Path = evidence.LedgerPathKey(roots, path, ev.ByPath)
-			if res.Path == "" {
-				res.Path = evidence.NormalizeResolvePath(roots.ProjectDir, path)
-			}
-		}
 		// Survey records may verify excerpts against the working tree.
 		if res.Verdict == evidence.VerdictUnverifiable &&
 			HostVerifyFindingAgainstTree(roots, path, line, excerpt) {
@@ -447,7 +420,7 @@ func resolveBareHandleCitation(roots evidence.CitationRoots, ev evidence.Ledger,
 		}
 		matched := evidence.LedgerPathKey(roots, path, paths)
 		if matched == "" {
-			return evidence.Resolution{Handle: handle, Path: evidence.NormalizeResolvePath(roots.ProjectDir, path), Verdict: evidence.VerdictUnverifiable}, false
+			return evidence.Resolution{Handle: handle, Path: evidence.NormalizeResolvePath(roots, path), Verdict: evidence.VerdictUnverifiable}, false
 		}
 		resolvedPath = matched
 	}
