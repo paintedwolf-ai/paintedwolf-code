@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // decorate adds attribution, currency, and — on narrow answers — bodies.
@@ -146,9 +147,8 @@ func (s *Service) attachCurrency(ctx context.Context, scope Scope, hits []Hit) {
 			hits[i].Currency = CurrencyUnchanged
 		case err != nil:
 			hits[i].Currency = CurrencyUnknown
-		case strings.EqualFold(strings.TrimSpace(op), "delete"),
-			strings.EqualFold(strings.TrimSpace(op), "rename") &&
-				previousPath == path && currentPath != path:
+		case api.SourceChangeOp(op) == api.SourceChangeOpDelete,
+			api.SourceChangeOp(op) == api.SourceChangeOpRename && previousPath == path && currentPath != path:
 			hits[i].Currency = CurrencyPathGone
 		default:
 			hits[i].Currency = CurrencyChanged

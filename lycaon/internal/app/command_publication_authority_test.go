@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -84,7 +84,7 @@ func TestProgramPublicationRespectsCurrentEffectAuthority(t *testing.T) {
 			if c.name == "read only" && (result.Status != 0 || result.Stdout != "agent held\n") {
 				t.Fatalf("read=%+v", result)
 			}
-			if c.review && (reviewCalls != 1 || result.StopCode != approvaloutcome.CodeApprovalDenied) {
+			if c.review && (reviewCalls != 1 || result.StopCode != policycode.ApprovalDenied.String()) {
 				t.Fatalf("review calls=%d result=%+v", reviewCalls, result)
 			}
 			if c.missingProgress && (result.StopCode != "PROGRESS_MISSING" || result.CompletedEffects != 0) {
@@ -101,7 +101,7 @@ type publicationReviewGate struct{ calls *int }
 
 func (g publicationReviewGate) GateApply(_ context.Context, _, _ string, _ *string, _ string, _ tools.ToolContext) (string, error) {
 	*g.calls++
-	return "", &toolrejection.ToolReject{Code: approvaloutcome.CodeApprovalDenied}
+	return "", &toolrejection.ToolReject{Code: policycode.ApprovalDenied}
 }
 
 func TestProgramPublicationRedirectEffectsAdmitBeforeOpening(t *testing.T) {
@@ -236,7 +236,7 @@ func TestProgramPublicationReviewRaceStopsBeforeRead(t *testing.T) {
 		return owners, err
 	}
 	result := callDocumentProgram(t, f, "cat dir/a.txt; true > later.txt")
-	if calls != 1 || result.StopCode != toolrejection.ToolOwnerFailedCode || result.CompletedEffects != 0 || result.Stdout != "" {
+	if calls != 1 || result.StopCode != policycode.ToolOwnerFailed.String() || result.CompletedEffects != 0 || result.Stdout != "" {
 		t.Fatalf("review calls=%d result=%+v", calls, result)
 	}
 	disk, err := os.ReadFile(path)

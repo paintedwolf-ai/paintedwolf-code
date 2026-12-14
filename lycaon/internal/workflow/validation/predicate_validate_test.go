@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -90,7 +91,7 @@ func TestBundledSpecRulesResolveViaRegistry(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny for delegation in spec posture")
 	}
-	if out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", out.Code)
 	}
 }

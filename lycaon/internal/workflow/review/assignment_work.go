@@ -25,13 +25,13 @@ func (r *Assignments) AssertDeclared(ctx context.Context, run *api.WorkflowRun, 
 		return false, nil
 	}
 	declared := slices.Contains(runstate.DedupeReviewAgents(def.RequiredAgents, def.IfSpawnable), task.AgentType)
-	if def.AssignmentBinding == "explicit" && declared && task.WorkflowWorkID == "" {
+	if def.AssignmentBinding == workflowdef.AssignmentBindingExplicit && declared && task.WorkflowWorkID == "" {
 		return true, toolguard.RejectFanoutTask("review_work_id_required", task)
 	}
 	if task.WorkflowWorkID != "" && !declared {
 		return true, toolguard.RejectFanoutTask("undeclared_reviewer", task)
 	}
-	if declared && (def.AssignmentBinding == "explicit" || len(def.CoverageReviewers) > 0 || task.WorkflowWorkID != "") {
+	if declared && (def.AssignmentBinding == workflowdef.AssignmentBindingExplicit || len(def.CoverageReviewers) > 0 || task.WorkflowWorkID != "") {
 		return true, r.AssertInitial(ctx, run, task)
 	}
 	return true, nil

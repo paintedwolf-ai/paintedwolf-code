@@ -15,13 +15,13 @@ func TestToolApprovalCoalesceMintThenJoin(t *testing.T) {
 	chat := "chat-1"
 	key := "command\x00/proj\x00{\"command\":\"echo hi\"}"
 
-	action, id := rt.Begin(chat, key)
+	action, id, _ := rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint || id != "" {
 		t.Fatalf("first Begin: action=%v id=%q", action, id)
 	}
 	rt.RegisterPending(chat, key, "cp-shared", "tc-a")
 
-	action, id = rt.Begin(chat, key)
+	action, id, _ = rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceJoin || id != "cp-shared" {
 		t.Fatalf("second Begin: action=%v id=%q", action, id)
 	}
@@ -33,12 +33,12 @@ func TestToolApprovalCoalesceAbortMint(t *testing.T) {
 	chat := "chat-1"
 	key := "command\x00/proj\x00{}"
 
-	action, _ := rt.Begin(chat, key)
+	action, _, _ := rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("Begin: %v", action)
 	}
 	rt.AbortMint(chat, key)
-	action, _ = rt.Begin(chat, key)
+	action, _, _ = rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("after AbortMint want Mint, got %v", action)
 	}
@@ -49,11 +49,11 @@ func TestToolApprovalCoalesceDistinctActionsFromOneToolCallMintSeparately(t *tes
 	rt := approvalstate.NewToolApprovalCoalesce()
 	chat := "chat-1"
 
-	action, _ := rt.Begin(chat, "key-a")
+	action, _, _ := rt.Begin(chat, "key-a")
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("first: %v", action)
 	}
-	action, _ = rt.Begin(chat, "key-b")
+	action, _, _ = rt.Begin(chat, "key-b")
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("distinct exact action must mint separately, got %v", action)
 	}
@@ -65,13 +65,13 @@ func TestToolApprovalCoalesceForgetSession(t *testing.T) {
 	chat := "chat-1"
 	key := "key-forget"
 
-	_, _ = rt.Begin(chat, key)
+	_, _, _ = rt.Begin(chat, key)
 	rt.RegisterPending(chat, key, "cp-1", "tc-1")
 	rt.ClearPending(chat, key)
 
 	rt.ForgetSession(chat)
 
-	action, _ := rt.Begin(chat, key)
+	action, _, _ := rt.Begin(chat, key)
 	if action != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("after ForgetSession want Mint, got %v", action)
 	}
@@ -83,7 +83,7 @@ func TestToolApprovalCoalesceJoinedCount(t *testing.T) {
 	chat := "chat-1"
 	key := "key-join"
 
-	_, _ = rt.Begin(chat, key)
+	_, _, _ = rt.Begin(chat, key)
 	rt.RegisterPending(chat, key, "cp-1", "tc-0")
 	if got := rt.JoinedCount(chat, key); got != 1 {
 		t.Fatalf("after mint RegisterPending JoinedCount=%d want 1", got)
@@ -91,7 +91,7 @@ func TestToolApprovalCoalesceJoinedCount(t *testing.T) {
 
 	for i := 1; i <= 40; i++ {
 		tc := fmt.Sprintf("tc-%d", i)
-		action, id := rt.Begin(chat, key)
+		action, id, _ := rt.Begin(chat, key)
 		if action != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" {
 			t.Fatalf("join %d: action=%v id=%q", i, action, id)
 		}
@@ -125,7 +125,7 @@ func TestToolApprovalCoalesceConcurrentBegin(t *testing.T) {
 	for i := 0; i < 32; i++ {
 		go func(i int) {
 			defer wg.Done()
-			action, id := rt.Begin(chat, key)
+			action, id, _ := rt.Begin(chat, key)
 			results[i] = action
 			ids[i] = id
 			if action == approvalstate.ToolApprovalCoalesceMint {
@@ -205,12 +205,12 @@ func TestGrantKeyParity(t *testing.T) {
 	}
 	// Coalesce consumes the same string the session-grant plane uses.
 	rt := approvalstate.NewToolApprovalCoalesce()
-	actionBegin, _ := rt.Begin("chat", hitl.GrantKey(action))
+	actionBegin, _, _ := rt.Begin("chat", hitl.GrantKey(action))
 	if actionBegin != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("Begin with GrantKey: %v", actionBegin)
 	}
 	rt.RegisterPending("chat", hitl.GrantKey(action), "cp-1", "tc-1")
-	join, id := rt.Begin("chat", hitl.GrantKey(reordered))
+	join, id, _ := rt.Begin("chat", hitl.GrantKey(reordered))
 	if join != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" {
 		t.Fatalf("parity join failed: action=%v id=%q", join, id)
 	}

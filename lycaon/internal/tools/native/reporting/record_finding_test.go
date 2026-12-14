@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -97,7 +98,7 @@ func TestRecordFindingRequiresReference(t *testing.T) {
 	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{}, findingstest.New(t, dir), testFindingsScopeKey(dir)))
 	_, err := reg.Run(context.Background(), "record_finding", map[string]any{"summary": "A useful observation"}, findingContext(dir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "FINDING_UNGROUNDED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.FindingUngrounded {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -116,7 +117,7 @@ func TestRecordFindingRejectsOversizeSummary(t *testing.T) {
 
 func TestRecordFindingGroundingBlockNotStored(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	gate := &fakeFindingGate{findingErr: &toolrejection.ToolReject{Code: "FINDING_UNGROUNDED"}}
+	gate := &fakeFindingGate{findingErr: &toolrejection.ToolReject{Code: policycode.FindingUngrounded}}
 	dir := t.TempDir()
 	store := findingstest.New(t, dir)
 	testutil.FailErr(t, "register", native.RegisterRecordFindingTool(reg, reporttools.RecordFindingGates{Grounding: gate}, store, testFindingsScopeKey(dir)))
@@ -127,7 +128,7 @@ func TestRecordFindingGroundingBlockNotStored(t *testing.T) {
 		map[string]any{"summary": "ungrounded claim about something"},
 		tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "FINDING_UNGROUNDED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.FindingUngrounded {
 		t.Fatalf("err = %v", err)
 	}
 	if found := recentFindings(t, store, dir); len(found) != 0 {
@@ -208,7 +209,7 @@ func TestRecordFindingUnicodeDetailAndCorrections(t *testing.T) {
 	}
 	_, err := reg.Run(t.Context(), "record_finding", map[string]any{"summary": "detail too large", "ref": "source.go:2", "body": strings.Repeat("界", 3000)}, ctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("oversize body error: %v", err)
 	}
 }

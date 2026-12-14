@@ -129,7 +129,7 @@ func NewUnlockPlan(action ProposedAction, held HeldRelease, screen *SecretScreen
 	subject := ApprovalSubject{
 		Kind: ApprovalSubjectSecret, Title: unlockSubjectTitle,
 		Targets: []ApprovalTarget{{
-			Kind: "secret", Label: strings.Join(held.Names(), ", "),
+			Kind: api.ApprovalTargetKindSecret, Label: strings.Join(held.Names(), ", "),
 			Details: map[string]any{secretGenericShapeDetail: "Protected values"},
 		}},
 	}

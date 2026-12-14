@@ -5,9 +5,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func newRealEvaluatorFixture(t *testing.T) (*entryFixture, *programtest.ManualClock) {
@@ -48,12 +48,12 @@ func TestRealEvaluatorSleepInterruptsAtTheWaitingStatement(t *testing.T) {
 	parked := f.parkCall(t, "external -- /bin/echo start; sleep 600; external -- /bin/echo never")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
 	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
-	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != toolrejection.ToolOwnerInterruptedCode {
+	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
 	outcome := decodeProgram(t, ended[0].Report)
 	if outcome.ProgramID != parked.ProgramID || outcome.State != "interrupted" || outcome.Status != 130 || outcome.Stdout != "start\n" ||
-		outcome.Refusal == nil || outcome.Refusal.Code != toolrejection.ToolOwnerInterruptedCode {
+		outcome.Refusal == nil || outcome.Refusal.Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted %+v", outcome)
 	}
 	if clock.Pending() != 0 {
@@ -72,12 +72,12 @@ func TestRealEvaluatorRestartSettlesTheLeaseWithThePartialResult(t *testing.T) {
 	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
-	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != toolrejection.ToolOwnerInterruptedCode {
+	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("recovered resume %+v", delivery)
 	}
 	outcome := decodeProgram(t, delivery.Condition.Report)
 	if outcome.ProgramID != parked.ProgramID || outcome.State != "interrupted" || outcome.Status != 130 ||
-		outcome.StopCode != toolrejection.ToolOwnerInterruptedCode || outcome.ExecutedChildren < 1 {
+		outcome.StopCode != policycode.ToolOwnerInterrupted.String() || outcome.ExecutedChildren < 1 {
 		t.Fatalf("recovered result %s", delivery.Condition.Report)
 	}
 	f.loop.ForgetSession(t.Context(), f.Session)

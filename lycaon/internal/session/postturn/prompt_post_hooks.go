@@ -9,13 +9,14 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func turnCalledUpdateProgress(turnTools []string) bool {
 	for _, tool := range turnTools {
-		if strings.TrimSpace(tool) == "update_progress" {
+		if strings.TrimSpace(tool) == toolcontract.ToolUpdateProgress {
 			return true
 		}
 	}

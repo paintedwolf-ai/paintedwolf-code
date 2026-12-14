@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -51,8 +52,8 @@ func TestTrackerSelectionLifecycleAndPriority(t *testing.T) {
 		SessionID: sessID, IntentID: intent1, OrdinaryDecision: true,
 		PendingCount: func(context.Context) (int, bool) { return 2, true },
 	})
-	if b.Code != completioncue.CodeOutcomeCoverage {
-		t.Fatalf("expected %q, got %q", completioncue.CodeOutcomeCoverage, b.Code)
+	if b.Code != policycode.PlanOutcomeCoverage.String() {
+		t.Fatalf("expected %q, got %q", policycode.PlanOutcomeCoverage, b.Code)
 	}
 	testutil.FailErr(t, "commit outcome cue", tracker.CommitDecision(ctx, b))
 
@@ -82,8 +83,8 @@ func TestTrackerSelectionLifecycleAndPriority(t *testing.T) {
 		SessionID: sessID, IntentID: intent1, OrdinaryDecision: true,
 		PendingCount: func(context.Context) (int, bool) { return 1, true },
 	})
-	if b.Code != completioncue.CodeFinalItemCoverage {
-		t.Fatalf("expected %q, got %q", completioncue.CodeFinalItemCoverage, b.Code)
+	if b.Code != policycode.PlanFinalItemCoverage.String() {
+		t.Fatalf("expected %q, got %q", policycode.PlanFinalItemCoverage, b.Code)
 	}
 	testutil.FailErr(t, "commit final item cue", tracker.CommitDecision(ctx, b))
 
@@ -134,7 +135,7 @@ func TestTrackerSelectionLifecycleAndPriority(t *testing.T) {
 		SessionID: sessID, IntentID: intent2, OrdinaryDecision: true,
 		PendingCount: func(context.Context) (int, bool) { return 2, true },
 	})
-	if b.Code != completioncue.CodeOutcomeCoverage {
+	if b.Code != policycode.PlanOutcomeCoverage.String() {
 		t.Fatalf("expected fresh outcome cue on new intent, got %q", b.Code)
 	}
 }
@@ -178,8 +179,8 @@ func TestTrackerFinalItemSuppressesOutcomeOnExpansion(t *testing.T) {
 		PendingCount:        func(context.Context) (int, bool) { return 1, true },
 		ConfirmCheckCurrent: func(context.Context, completioncue.CheckFact) bool { return true },
 	})
-	if b.Code != completioncue.CodeFinalItemCoverage {
-		t.Fatalf("expected %q, got %q", completioncue.CodeFinalItemCoverage, b.Code)
+	if b.Code != policycode.PlanFinalItemCoverage.String() {
+		t.Fatalf("expected %q, got %q", policycode.PlanFinalItemCoverage, b.Code)
 	}
 	testutil.FailErr(t, "commit final-item cue", tracker.CommitDecision(ctx, b))
 
@@ -206,8 +207,8 @@ func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T
 			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
 			PendingCount: func(context.Context) (int, bool) { return pending, true },
 		})
-		if b.Code != completioncue.CodeFinalItemCoverage {
-			t.Fatalf("expected %q for decision-time count 1, got %q", completioncue.CodeFinalItemCoverage, b.Code)
+		if b.Code != policycode.PlanFinalItemCoverage.String() {
+			t.Fatalf("expected %q for decision-time count 1, got %q", policycode.PlanFinalItemCoverage, b.Code)
 		}
 	})
 
@@ -234,8 +235,8 @@ func TestTrackerUsesDecisionTimePendingCountAfterIntermediateChange(t *testing.T
 			SessionID: "sess-1", IntentID: "intent-1", OrdinaryDecision: true,
 			PendingCount: func(context.Context) (int, bool) { return pending, true },
 		})
-		if b.Code != completioncue.CodeOutcomeCoverage {
-			t.Fatalf("expected %q for decision-time count 2, got %q", completioncue.CodeOutcomeCoverage, b.Code)
+		if b.Code != policycode.PlanOutcomeCoverage.String() {
+			t.Fatalf("expected %q for decision-time count 2, got %q", policycode.PlanOutcomeCoverage, b.Code)
 		}
 	})
 }

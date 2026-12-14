@@ -169,6 +169,11 @@ linters:
       - text: '->RunFixture` should pass the context parameter'
         linters:
           - contextcheck
+      # Skill admission and reach scans describe text alone; caller
+      # cancellation must not change their answer.
+      - text: '->(ExecuteDetachedUnobserved|MutatingMixedModeInvocationsIn)` should pass the context parameter'
+        linters:
+          - contextcheck
       # Catalog initialization has a process lifetime.
       - text: '(->|Function `)CatalogForConsumers` should pass the context parameter'
         linters:

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -225,11 +226,7 @@ func loadDiagCommittedDeliveries(
 		return nil, false, nil
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT delivery_id, COALESCE(session_id, ''), COALESCE(worker_job_id, ''), payload_json
-		 FROM watch_deliveries
-		 WHERE session_id = ? AND state = 'committed' AND destination_kind IN ('request', 'ambient_wake')
-		 ORDER BY committed_at DESC
-		 LIMIT ?`,
+		committedConversationDeliveriesSQL,
 		snap.routedSessionID, maxDiagCommittedDeliveriesScan+1)
 	if err != nil {
 		return nil, false, err
@@ -361,3 +358,6 @@ func loadDiagAdmittedPresentationClaims(
 	}
 	return out, nil
 }
+
+//go:embed committed_conversation_deliveries.sql
+var committedConversationDeliveriesSQL string

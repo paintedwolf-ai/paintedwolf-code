@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -76,7 +77,7 @@ func (in *inputs) captureYAMLInput(reader io.Reader) (string, error) {
 	}
 	defer buffer.Close()
 	if int64(len(buffer.Bytes)) > in.limit {
-		return "", safecmd.Reject("JQ_INPUT_TOO_LARGE", map[string]any{"path": in.label, "max_bytes": in.limit})
+		return "", safecmd.Reject(policycode.JqInputTooLarge, map[string]any{"path": in.label, "max_bytes": in.limit})
 	}
 	work := &queryWorking{inv: in.inv}
 	if err := work.resize(int64(len(buffer.Bytes))); err != nil {

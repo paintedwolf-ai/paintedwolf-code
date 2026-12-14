@@ -93,7 +93,7 @@ func (f *workerFlow) refused(tool string, args map[string]any, code string) *too
 	f.call.Identity.ToolCallID = uuid.NewString()
 	_, err := f.h.ToolRegistry.Run(f.ctx, tool, args, f.call)
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != code {
+	if rej == nil || rej.Code.String() != code {
 		f.t.Fatalf("%s = %v, want a rejection with code %s", tool, err, code)
 	}
 	return rej

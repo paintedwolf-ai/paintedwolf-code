@@ -120,12 +120,17 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 			published = true
 			return
 		}
-		if begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, ""); begin == approvalstate.SandboxAskJoin {
+		begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, "")
+		switch begin {
+		case approvalstate.SandboxAskNoChat:
+			return
+		case approvalstate.SandboxAskJoin:
 			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
 				published = true
 				return
 			}
 			singleReview.gate.FinishCheckpoint(singleReview.invokingSessionID, singleReview.key, existing)
+		case approvalstate.SandboxAskMint, approvalstate.SandboxAskSkipToolCall:
 		}
 	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)

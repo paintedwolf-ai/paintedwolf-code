@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
@@ -51,7 +52,7 @@ func textDocument(tool string, access Access, resolved projectpaths.Resolved, ra
 	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".bmp", ".tiff":
 		data["is_image"] = true
 	}
-	return textfile.UntrustedDocument{}, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: data}
+	return textfile.UntrustedDocument{}, &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: data}
 }
 
 // EncodeText encodes mutation content in the opened file's representation,

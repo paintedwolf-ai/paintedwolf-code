@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -53,7 +54,7 @@ func TestMutationCapableWorkersAreAlwaysIsolated(t *testing.T) {
 		}
 		checked++
 		code := workeradmission.ValidateTaskScopeForProfile(true, true, api.TaskScope{Mode: api.TaskScopeModeRead})
-		if code != workeradmission.TaskScopeWriteRequiredCode {
+		if code != policycode.TaskScopeWriteRequired.String() {
 			t.Errorf("mutation-capable worker %q accepts scope.mode read (code %q) — it is no "+
 				"longer guaranteed an isolated branch", agent.ID, code)
 		}

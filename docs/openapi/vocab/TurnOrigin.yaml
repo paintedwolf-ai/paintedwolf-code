@@ -1,0 +1,15 @@
+# TurnOrigin: the boundary that admitted a durable turn. Stored in turns.origin.
+name: TurnOrigin
+go_package: lycaon/internal/session/store
+go_const_prefix: TurnOrigin
+description: The machine boundary that admitted a durable turn.
+groups:
+  resumable: A person or a worker waits on the turn, so a host stop leaves it recovering instead of interrupted.
+values:
+  - id: user
+    groups: [resumable]
+  - id: loop_wake
+  - id: worker
+    groups: [resumable]
+  - id: worker_closeout
+  - id: grounding_retry

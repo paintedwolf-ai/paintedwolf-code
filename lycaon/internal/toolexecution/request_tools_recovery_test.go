@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,9 +12,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
@@ -27,7 +28,7 @@ func TestRequestToolsRenderedRejectionKeepsClassification(t *testing.T) {
 	if reject.Data["need"] != "deliver the report" || !reflect.DeepEqual(reject.Data["available"], []string{"read"}) {
 		t.Fatalf("request rejection lost recovery data: %+v", reject.Data)
 	}
-	if !strings.Contains(err.Error(), "Code: TOOL_REQUEST_UNMATCHED") || strings.Contains(err.Error(), toolrejection.ToolOwnerFailedCode) {
+	if !strings.Contains(err.Error(), "Code: TOOL_REQUEST_UNMATCHED") || strings.Contains(err.Error(), policycode.ToolOwnerFailed.String()) {
 		t.Fatalf("rendered rejection disagrees with its structured code: %v", err)
 	}
 }
@@ -153,7 +154,7 @@ func TestRequestToolsRecoveryListsOnlyLoadableTools(t *testing.T) {
 func requireUnmatchedToolRequest(t *testing.T, err error) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_REQUEST_UNMATCHED" || toolrejection.HostRefusal(err) == nil {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolRequestUnmatched || toolrejection.HostRefusal(err) == nil {
 		t.Fatalf("request rejection lost its structured classification: %v", err)
 	}
 	return reject

@@ -119,7 +119,7 @@ func TestReportDeliveryRequiresTheCommittedPhaseCompletion(t *testing.T) {
 
 func withDefects(m *api.Message) {
 	m.CompletionReport.Defects = []api.CompletionReportDefect{{
-		Code: api.CompletionReportDefectCodeClaimUnreported, Reason: "claims need a finding", Subjects: []string{"c1 (failed)"}, Count: 1,
+		Code: api.CompletionReportDefectReportClaimUnreported, Reason: "claims need a finding", Subjects: []string{"c1 (failed)"}, Count: 1,
 	}}
 }
 
@@ -161,7 +161,7 @@ func TestReportWithAdvisoryDefectCompletesRun(t *testing.T) {
 	testutil.FailErr(t, "start report run", err)
 	advisory := func(m *api.Message) {
 		m.CompletionReport.Defects = []api.CompletionReportDefect{{
-			Code:     api.CompletionReportDefectCodeFenceUnreadable,
+			Code:     api.CompletionReportDefectReportFenceUnreadable,
 			Reason:   "unrecognized non-substantive member",
 			Subjects: []string{"headline_note"},
 			Count:    1,

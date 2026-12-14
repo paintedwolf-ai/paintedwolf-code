@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/guardtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,7 +54,7 @@ func TestObserveHostTurnRequiresWaitBlocksDispatchProse(t *testing.T) {
 		fmt,
 		guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }
@@ -94,7 +95,7 @@ func TestObserveHostTurnAfterPromotionRequiresRemainingWork(t *testing.T) {
 		surface.ImplementSessionState{ProgressOpenCount: 5, OpenRepairSinceUserIntent: true},
 		fmt, guard.BatchTurnGuard{},
 	)
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("open work after promotion must block prose closeout: reject=%q block=%v", reject, block)
 	}
 }
@@ -115,7 +116,7 @@ func TestObserveHostTurnRequiresWaitBlocksSynthesisProseWhenWorkersInFlight(t *t
 		fmt,
 		guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorHostTurnRequiresWaitCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorHostTurnRequiresWait.String()) {
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }

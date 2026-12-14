@@ -4,15 +4,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -44,7 +45,7 @@ func TestCommandSnapshotCaptureIncompatibleArgs(t *testing.T) {
 
 		_, err := cmd.Run(context.Background(), args, tctx)
 		tr := toolrejection.AsToolReject(err)
-		if tr == nil || tr.Code != "TOOL_ARGS_INVALID" {
+		if tr == nil || tr.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("field %s: expected TOOL_ARGS_INVALID reject, got %v", field, err)
 		}
 	}
@@ -64,10 +65,10 @@ func TestCommandSnapshotCaptureMissingFileRejection(t *testing.T) {
 				"snapshot_capture": map[string]any{"env_var": envVar},
 			}, tctx)
 			rejected := toolrejection.AsToolReject(err)
-			if rejected == nil || rejected.Code != "SNAPSHOT_FILE_NOT_PRODUCED" || rejected.Data["env_var"] != envVar {
+			if rejected == nil || rejected.Code != policycode.SnapshotFileNotProduced || rejected.Data["env_var"] != envVar {
 				t.Fatalf("snapshot refusal lost its configured input: %v", err)
 			}
-			text, err := formatter.Format(rejected.Code, rejected.Data)
+			text, err := formatter.Format(rejected.Code.String(), rejected.Data)
 			testutil.FailErr(t, "render snapshot observation", err)
 			if !strings.Contains(text, envVar) || strings.Contains(text, "Fix:") || strings.Contains(text, "Next:") || (envVar != "APP_SNAPSHOT" && strings.Contains(text, "APP_SNAPSHOT")) {
 				t.Fatalf("snapshot feedback guessed a contract or repair: %s", text)

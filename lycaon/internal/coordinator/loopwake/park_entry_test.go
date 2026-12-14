@@ -7,10 +7,11 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -138,12 +139,12 @@ func TestCommandEntryUserInputInterruptsAParkedSleep(t *testing.T) {
 	parked := f.parkCall(t, "sleep 600")
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
 	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
-	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != toolrejection.ToolOwnerInterruptedCode {
+	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
 	outcome := decodeProgram(t, ended[0].Report)
 	if outcome.ProgramID != parked.ProgramID || outcome.State != "interrupted" || outcome.Status != 130 || outcome.Stdout != "start\n" ||
-		outcome.Refusal == nil || outcome.Refusal.Code != toolrejection.ToolOwnerInterruptedCode {
+		outcome.Refusal == nil || outcome.Refusal.Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("interrupted result %s", ended[0].Report)
 	}
 	if lease, ok, err := f.store.LatestResumeCandidate(t.Context(), f.Session); err != nil || !ok || lease.ID != parked.LeaseID {
@@ -169,11 +170,11 @@ func TestCommandEntryRestartSettlesAParkedProgramFromItsReceipts(t *testing.T) {
 	restarted.Subscriptions.SetLostProgramResult(f.Runtime.ReceiptResult)
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), restarted.Subscriptions, f.store))
 	delivery := <-f.resumed
-	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != toolrejection.ToolOwnerInterruptedCode {
+	if delivery.LeaseID != parked.LeaseID || delivery.Condition.Outcome != "interrupted" || delivery.Condition.Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("recovered resume %+v", delivery)
 	}
 	outcome := decodeProgram(t, delivery.Condition.Report)
-	if outcome.ProgramID != parked.ProgramID || outcome.State != "interrupted" || outcome.Status != 130 || outcome.StopCode != toolrejection.ToolOwnerInterruptedCode {
+	if outcome.ProgramID != parked.ProgramID || outcome.State != "interrupted" || outcome.Status != 130 || outcome.StopCode != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("recovered result %s", delivery.Condition.Report)
 	}
 	// Join the program the earlier host ran; its late end must not reach the lease.

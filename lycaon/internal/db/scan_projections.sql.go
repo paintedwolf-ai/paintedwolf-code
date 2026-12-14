@@ -326,7 +326,11 @@ UPDATE security_assessments SET is_complete =
       CROSS JOIN scan_run_facts f ON f.scan_id = s.id
       WHERE b.assessment_id = security_assessments.id AND s.scanner_id = required.value
         AND s.status = 'complete'
-        AND f.coverage_status IN ('complete', 'bounded')
+        AND f.coverage_status IN (
+            -- codegen:ScanCoverageStatus.establishes_absence:start
+            'complete', 'bounded'
+            -- codegen:ScanCoverageStatus.establishes_absence:end
+        )
     )
   )
 WHERE id = ?1

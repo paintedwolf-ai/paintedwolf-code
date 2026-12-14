@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -101,7 +102,7 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 	out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, restricted)
 	if err != nil {
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SKILL_UNKNOWN" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SkillUnknown {
 			testutil.FailErr(t, "run skills_read for restricted reader", err)
 		}
 		out = ""
@@ -346,7 +347,7 @@ resources:
 				} else {
 					if admErr != nil {
 						var reject *toolrejection.ToolReject
-						if !errors.As(admErr, &reject) || reject.Code != "SKILL_UNKNOWN" {
+						if !errors.As(admErr, &reject) || reject.Code != policycode.SkillUnknown {
 							testutil.FailErr(t, "skills_read narrow admission", admErr)
 						}
 						admOut = ""
