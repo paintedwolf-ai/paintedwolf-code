@@ -22,10 +22,10 @@ const (
 )
 
 func classifyOutputReaderRoute(auth hoststate.TurnAuthority) outputReaderRoute {
-	if slices.Contains(auth.Offered, "command_output") {
+	if allowed, _ := auth.Reader.Facts()["profile_has_recall_job_output"].(bool); allowed {
 		return routeCallable
 	}
-	if slices.Contains(auth.Reader.Requestable(), "command_output") && slices.Contains(auth.Offered, "request_tools") {
+	if slices.Contains(auth.Reader.Requestable(), "recall") && slices.Contains(auth.Offered, "request_tools") {
 		return routeLoadable
 	}
 	return routeUnavailable
@@ -50,17 +50,16 @@ func verifyJobGuidanceActions(
 	waitAdmitted := slices.Contains(auth.Offered, "wait") && inject.WaitSchemaAllowsProcessDone(auth.Schemas["wait"])
 
 	joined := strings.Join(hostBlocks, "\n")
-	directCalls := parsedCallsForTool(cat, hostBlocks, "command_output")
-	hasOutputLoader := slices.ContainsFunc(parsedCallsForTool(cat, hostBlocks, "request_tools"), func(ex toolvocabtest.CallExample) bool {
-		return fmt.Sprint(ex.Args["need"]) == "command_output"
+	directCalls := slices.DeleteFunc(parsedCallsForTool(cat, hostBlocks, "recall"), func(ex toolvocabtest.CallExample) bool {
+		return !strings.Contains(ex.Raw, `"job.output"`)
 	})
 	hasWaitProcessDone := slices.ContainsFunc(parsedCallsForTool(cat, hostBlocks, "wait"), func(ex toolvocabtest.CallExample) bool {
 		return strings.Contains(ex.Raw, "process_done")
 	})
 
 	if len(jobs) == 0 {
-		if len(directCalls) > 0 || hasOutputLoader || hasWaitProcessDone {
-			return fmt.Errorf("no job, yet job actions delivered (direct=%d, loader=%t, wait=%t)", len(directCalls), hasOutputLoader, hasWaitProcessDone)
+		if len(directCalls) > 0 || hasWaitProcessDone {
+			return fmt.Errorf("no job, yet job actions delivered (direct=%d, wait=%t)", len(directCalls), hasWaitProcessDone)
 		}
 		return nil
 	}
@@ -71,10 +70,7 @@ func verifyJobGuidanceActions(
 	}
 	if hasRunning {
 		if (len(directCalls) > 0) != (route == routeCallable) {
-			return fmt.Errorf("running job command_output call=%t, route=%s", len(directCalls) > 0, route)
-		}
-		if hasOutputLoader != (route == routeLoadable) {
-			return fmt.Errorf("running job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
+			return fmt.Errorf("running job recall(job.output) call=%t, route=%s", len(directCalls) > 0, route)
 		}
 		if hasWaitProcessDone != waitAdmitted {
 			return fmt.Errorf("running job wait(process_done)=%t, wait admitted=%t", hasWaitProcessDone, waitAdmitted)
@@ -84,11 +80,8 @@ func verifyJobGuidanceActions(
 	if hasWaitProcessDone {
 		return fmt.Errorf("exited job delivered wait(process_done)")
 	}
-	if len(directCalls) > 0 {
-		return fmt.Errorf("exited job delivered a live command_output call")
-	}
-	if hasOutputLoader != (route == routeLoadable) {
-		return fmt.Errorf("exited job request_tools(need=\"command_output\")=%t, route=%s", hasOutputLoader, route)
+	if (len(directCalls) > 0) != (route == routeCallable) {
+		return fmt.Errorf("exited job recall(job.output) call=%t, route=%s", len(directCalls) > 0, route)
 	}
 	return nil
 }

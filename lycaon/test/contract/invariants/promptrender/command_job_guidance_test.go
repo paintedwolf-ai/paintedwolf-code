@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/invariants/promptrender"
@@ -212,7 +213,7 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 
 	callableRep, ok := reps["route=callable|wait_process_done=true"]
 	if !ok {
-		t.Fatal("no stock state offers command_output and wait(process_done)")
+		t.Fatal("no stock state offers recall(job.output) and wait(process_done)")
 	}
 	implementer := pickWorkerRep(t, workerStates, "implementer", api.SessionPostureBuild)
 	injR := prompts.NewInjectRenderer(s.Engine())
@@ -227,8 +228,12 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 			t.Errorf("%s: command_stop call=%t, offered=%t", rep.label, got, want)
 		}
 		heldBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-held", nil, held, jobClock, surface)
-		if got, want := len(parsedCallsForTool(s.Names, []string{heldBlock}, "held_result")) > 0, slices.Contains(rep.auth.Offered, "held_result"); got != want {
-			t.Errorf("%s: held_result call=%t, offered=%t", rep.label, got, want)
+		hasHeldCall := slices.ContainsFunc(parsedCallsForTool(s.Names, []string{heldBlock}, "recall"), func(ex toolvocabtest.CallExample) bool {
+			return strings.Contains(ex.Raw, `"held.call"`)
+		})
+		wantHeldCall, _ := rep.auth.Reader.Facts()["profile_has_recall_held_call"].(bool)
+		if hasHeldCall != wantHeldCall {
+			t.Errorf("%s: recall(held.call) call=%t, allowed=%t", rep.label, hasHeldCall, wantHeldCall)
 		}
 	}
 }

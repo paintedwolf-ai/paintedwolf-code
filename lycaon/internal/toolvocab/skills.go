@@ -82,6 +82,8 @@ var profileHasCapabilityAliases = map[string]bool{
 	"managed_secrets":        true,
 	"recall_query":           true,
 	"recall_held_call":       true,
+	"recall_job_output":      true,
+	"recall_terminal_output": true,
 	"recall_source_history":  true,
 	"recall_worker_history":  true,
 	"recall_shared_findings": true,
