@@ -27,7 +27,7 @@ func TestObserveProgressMissingBeforeDispatch_blocksTaskWithoutPlan(t *testing.T
 
 func TestObserveProgressMissingBeforeDispatch_blocksWriteWithoutChecklist(t *testing.T) {
 	sess := &api.Session{ID: "root-1"}
-	for _, tool := range []string{"write", "delete", "command"} {
+	for _, tool := range []string{"write", "restore_version", "task"} {
 		gc := oar.NewGuardContext()
 		ObserveProgressMissingBeforeDispatch(sess, true, tool, false, gc)
 		if !hasRejectCode(t, gc, ProgressMissingCode) {

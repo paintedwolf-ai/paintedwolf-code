@@ -60,7 +60,7 @@ func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
 			sk := skills.Skill{
 				Name:     "retired-" + retired,
 				Body:     "Apply the change.",
-				Metadata: map[string]string{"any_of_tools": retired},
+				Metadata: map[string]string{"paintedwolf.any_of_tools": retired},
 			}
 			err := toolvocab.RetiredNames(nil, nil, []skills.Skill{sk})
 			var retErr *toolcontract.RetiredToolError
@@ -283,16 +283,16 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 		{ID: "readonly", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	// Surviving mixed-mode mutating invocations (`sed -i`, `yq -i`, `patch`)
+	// Surviving pure-mutation command operations (`mkdir`, `chmod`, `tee`)
 	// require command mutation: unguarded they are gated off read-only readers,
 	// and guarded on profile_command_mutation they validate for both profiles.
 	for _, form := range []struct {
 		name string
 		cmd  string
 	}{
-		{"sed-i", "sed -i 's/a/b/' FILE"},
-		{"yq-i", "yq -i '.k = 1' FILE"},
-		{"patch", "patch -p1 < diff.patch"},
+		{"mkdir", "mkdir -p build"},
+		{"chmod", "chmod +x script.sh"},
+		{"tee", "tee out.txt"},
 	} {
 		t.Run("unguarded/"+form.name, func(t *testing.T) {
 			sk := skills.Skill{Name: "fixer", Body: "Run `" + form.cmd + "` to apply the change."}
@@ -377,7 +377,7 @@ func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	testutil.FailErr(t, "build tool catalog", err)
 	corpus := "Write the key with `sed -i 's/OLD/NEW/' FILE`, or `yq -i '.k = \"v\"' FILE` for YAML."
 	nothing := toolvocab.UnreachableNames(catalog, corpus, nil)
-	if strings.Join(nothing, ",") != "sed -i,yq -i" {
+	if strings.Join(nothing, ",") != "sed,yq" {
 		t.Fatalf("nothing held: %v", nothing)
 	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})
