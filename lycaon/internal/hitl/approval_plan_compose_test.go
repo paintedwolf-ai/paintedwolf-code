@@ -57,7 +57,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	decision := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced,
 		Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: path, Source: "host"}}}
 	primary, cited, reasons := PresentDecision(decision)
-	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, ApprovalSubject{Kind: ApprovalSubjectPathAccess, Title: "Allow path access", Targets: []ApprovalTarget{{Kind: target, Label: path}}}, ApprovalPresentation{
+	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, ApprovalSubject{Kind: ApprovalSubjectPathAccess, Title: "Allow path access", Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKind(target), Label: path}}}, ApprovalPresentation{
 		Action: "Access path", Impact: path, Gate: primary, Cited: cited,
 	}, reasons, []ApprovalOption{GrantOption(ApprovalGrantOffer{
 		ID: grant.ID, Rung: rung, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,

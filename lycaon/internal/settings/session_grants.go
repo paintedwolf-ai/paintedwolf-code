@@ -229,13 +229,7 @@ func (s *sessionGrants) forget(sessionID string) {
 }
 
 func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bool {
-	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability ||
-		grant.Predicate.Category == string(ApprovalCategorySocketPath) ||
-		grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability ||
-		grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP ||
-		grant.Predicate.Category == string(ApprovalCategoryLocalPort) ||
-		grant.Predicate.Category == string(ApprovalCategoryHostResource) ||
-		grant.Predicate.Category == string(ApprovalCategoryAgentPolicy) {
+	if spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category); ok && spec.TypedOverlayMatcher {
 		// Typed overlays match through their own cover functions.
 		return false
 	}

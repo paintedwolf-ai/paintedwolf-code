@@ -42,12 +42,7 @@ func executionCapabilityDecision(result *hitl.ApprovalResult) bool {
 	if result == nil || result.Decision == nil {
 		return false
 	}
-	for _, fact := range result.Decision.Cited {
-		if fact.Key == gate.ExecutionBoundaryFact {
-			return true
-		}
-	}
-	return false
+	return result.Decision.IsExecutionBoundary()
 }
 
 func (g *RuleApprovalGate) executionCapabilityOffers(action hitl.ProposedAction, result *hitl.ApprovalResult, ownsCard bool, group string) []hitl.ApprovalGrantOffer {
