@@ -12,7 +12,8 @@ const DefaultDebounce = 75 * time.Millisecond
 
 // debouncer coalesces WorktreeChanged Notify calls per project dir.
 type debouncer struct {
-	delay time.Duration
+	delay    time.Duration
+	maxPaths int
 
 	mu      sync.Mutex
 	pending map[string]*debounceEntry
@@ -120,6 +121,7 @@ type debounceEntry struct {
 	changes    map[string]WorktreeChangeKind
 	source     Source
 	cause      ProducerCause
+	collapsed  bool
 	firstEpoch Epoch
 	epochGap   bool
 	epoch      Epoch
@@ -202,8 +204,8 @@ func NotifyWorktreeChangesDebounced(ctx context.Context, dir string, changes []W
 }
 
 // NotifyWorktreeChangesDebouncedWithCause merges structured path changes with an explicit diagnostic cause.
-func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) {
-	processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
+func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
+	return processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
 }
 
 // NotifyWorktree schedules a coalesced WorktreeChanged for dir.
@@ -275,6 +277,10 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 	if source == SourceMutation || ent.source == "" {
 		ent.source = source
 	}
+	limit := d.maxPaths
+	if limit <= 0 {
+		limit = maxDebouncePaths
+	}
 	for _, change := range normalized {
 		path := change.Path
 		pending := ent.changes
@@ -284,15 +290,18 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 			}
 			pending = ent.after
 		}
-		collapsed := len(pending) >= maxDebouncePaths
+		collapsed := len(pending) >= limit
 		if (path == "." && change.Kind == WorktreeChangeResync) || collapsed {
 			// A burst wider than any consumer reconciles path by path is the
 			// whole tree; naming the root says so in one entry.
 			clear(ent.changes)
 			ent.changes["."] = WorktreeChangeResync
+			// Fold represented after-causes before clearing so resync A -> ordinary B -> resync A stays mixed.
+			ent.cause = mergeProducerCause(ent.cause, ent.afterCause)
 			if collapsed {
-				ent.cause = mergeProducerCause(ent.cause, CauseDebounceCollapse)
-			} else {
+				ent.collapsed = true
+				ent.cause = CauseDebounceCollapse
+			} else if !ent.collapsed {
 				ent.cause = mergeProducerCause(ent.cause, cause)
 			}
 			ent.epochGap = ent.epochGap || ent.afterGap
@@ -341,7 +350,7 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 	}
 	Notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
-		Source: ent.source, ProducerCause: ent.cause, FirstWorktreeEpoch: first,
+		Source: ent.source, ProducerCause: ent.cause, DebounceCollapsed: ent.collapsed, FirstWorktreeEpoch: first,
 		WorktreeEpoch: last.Value, EpochBootID: last.BootID,
 	})
 	if len(ent.after) == 0 {
