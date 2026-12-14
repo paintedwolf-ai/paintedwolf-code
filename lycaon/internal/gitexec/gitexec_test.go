@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -167,18 +168,174 @@ func TestToolchainEnvironmentFollowsEachPinnedLayout(t *testing.T) {
 	root := filepath.Join("root", "engine")
 	const hostPath = "host-path"
 	for platform, layout := range layouts {
-		env := toolchainEnvFor(filepath.Join(root, filepath.FromSlash(layout.Git)), layout, hostPath)
-		want := []string{"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath))}
-		if len(layout.RuntimePath) > 0 {
-			var dirs []string
-			for _, dir := range layout.RuntimePath {
-				dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+		if len(layout.RuntimePath) == 0 {
+			t.Errorf("%s layout must declare runtime_path so pinned child helpers precede host PATH", platform)
+		}
+		if platform == "windows-amd64" {
+			if !slices.Equal(layout.RuntimePath, []string{"mingw64/bin", "usr/bin"}) {
+				t.Errorf("%s runtime_path = %q, want [mingw64/bin usr/bin]", platform, layout.RuntimePath)
 			}
-			want = append(want, "PATH="+strings.Join(append(dirs, hostPath), string(filepath.ListSeparator)))
+		} else if !slices.Equal(layout.RuntimePath, []string{"bin"}) {
+			t.Errorf("%s runtime_path = %q, want [bin]", platform, layout.RuntimePath)
+		}
+		bin := filepath.Join(root, filepath.FromSlash(layout.Git))
+		env := toolchainEnvFor(bin, layout, hostPath)
+		var dirs []string
+		for _, dir := range layout.RuntimePath {
+			dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+		}
+		want := []string{
+			"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath)),
+			"PATH=" + strings.Join(append(slices.Clone(dirs), hostPath), string(filepath.ListSeparator)),
 		}
 		if !slices.Equal(env, want) {
 			t.Errorf("%s toolchain env = %q, want %q", platform, env, want)
 		}
+		emptyEnv := toolchainEnvFor(bin, layout, "")
+		wantEmpty := []string{
+			"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath)),
+			"PATH=" + strings.Join(dirs, string(filepath.ListSeparator)),
+		}
+		if !slices.Equal(emptyEnv, wantEmpty) {
+			t.Errorf("%s empty-PATH toolchain env = %q, want %q", platform, emptyEnv, wantEmpty)
+		}
+	}
+}
+
+func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
+	bin := useBundledGit(t)
+	layout, err := gitengine.PinnedLayout()
+	testutil.FailErr(t, "read pinned layout", err)
+	lfsBin := bundledGitLFSBinary(t)
+	if st, err := os.Stat(lfsBin); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
+		t.Fatalf("bundled git-lfs missing or not executable at %q (err=%v) — run ./task gitengine:fetch", lfsBin, err)
+	}
+
+	sentinelDir := t.TempDir()
+	sentinelLog := filepath.Join(t.TempDir(), "sentinel.log")
+	writeExecutable(t, filepath.Join(sentinelDir, "git"), fmt.Sprintf("#!/bin/sh\necho \"git $*\" >> %q\nexit 99\n", sentinelLog))
+	writeExecutable(t, filepath.Join(sentinelDir, "git-lfs"), fmt.Sprintf("#!/bin/sh\necho \"git-lfs $*\" >> %q\nexit 98\n", sentinelLog))
+	sentinelPath := sentinelDir + string(filepath.ListSeparator) + "/usr/bin:/bin"
+	t.Setenv("PATH", sentinelPath)
+	if got := exec.EffectivePathValue(); got != sentinelPath {
+		t.Fatalf("EffectivePathValue() = %q, want %q", got, sentinelPath)
+	}
+
+	dir := t.TempDir()
+	initRepo(t, dir)
+
+	// Before control: without runtime_path, pinned Git / Git LFS child lookups on PATH hit the sentinel.
+	beforeLayout := layout
+	beforeLayout.RuntimePath = nil
+	beforeEnv := toolchainEnvFor(bin, beforeLayout, exec.EffectivePathValue())
+	_, beforeLFSCode, err := exec.Run(t.Context(), bin, []string{"lfs", "version"}, exec.ExecOpts{
+		Launch:    exec.HostLaunch("git-before-control"),
+		Dir:       dir,
+		AppendEnv: beforeEnv,
+	})
+	testutil.FailErr(t, "before control git lfs version", err)
+	if beforeLFSCode != 98 {
+		t.Fatalf("before control git lfs version code = %d, want 98 (sentinel git-lfs)", beforeLFSCode)
+	}
+	_, _, err = exec.Run(t.Context(), lfsBin, []string{"env"}, exec.ExecOpts{
+		Launch:    exec.HostLaunch("git-lfs-before-control"),
+		Dir:       dir,
+		AppendEnv: beforeEnv,
+	})
+	testutil.FailErr(t, "before control git-lfs env", err)
+	beforeRaw, err := os.ReadFile(sentinelLog)
+	testutil.FailErr(t, "read before-control sentinel log", err)
+	if !strings.Contains(string(beforeRaw), "git-lfs version") || !strings.Contains(string(beforeRaw), "git ") {
+		t.Fatalf("before-control sentinel log = %q, want both git-lfs and git invocations", beforeRaw)
+	}
+	testutil.FailErr(t, "clear sentinel log after before control", os.Remove(sentinelLog))
+
+	writeFile(t, dir, "shared.txt", "base\n")
+	writeFile(t, dir, "dirty.txt", "clean\n")
+	commitWithIdentity(t, dir, "base")
+
+	e := productionExecution()
+	out, code, err := e.run(t.Context(), dir, []string{"checkout", "-b", "topic"}, Opts{}, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("checkout -b topic: err=%v code=%d out=%s", err, code, out)
+	}
+	writeFile(t, dir, "shared.txt", "topic\n")
+	commitWithIdentity(t, dir, "topic")
+
+	out, code, err = e.run(t.Context(), dir, []string{"checkout", "-"}, Opts{}, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("checkout back: err=%v code=%d out=%s", err, code, out)
+	}
+	writeFile(t, dir, "shared.txt", "main\n")
+	commitWithIdentity(t, dir, "main")
+
+	// After: dirty tracked file + conflicting merge with --autostash spawns child `git stash create`.
+	id := &Identity{Name: "Test User", Email: "test@example.com"}
+	writeFile(t, dir, "dirty.txt", "local-edit\n")
+	mergeOut, mergeCode, err := e.run(t.Context(), dir, []string{"merge", "--autostash", "--no-ff", "-m", "Merge conflict", "topic"}, Opts{Identity: id}, nil)
+	testutil.FailErr(t, "merge --autostash (abort flow)", err)
+	if mergeCode != 1 {
+		t.Fatalf("merge --autostash code = %d, want 1 (conflict); out=%s", mergeCode, mergeOut)
+	}
+
+	// Abort restores dirty worktree without touching host/sentinel git.
+	abortOut, abortCode, err := e.run(t.Context(), dir, []string{"merge", "--abort"}, Opts{}, nil)
+	testutil.FailErr(t, "merge --abort", err)
+	if abortCode != 0 {
+		t.Fatalf("merge --abort code = %d, want 0; out=%s", abortCode, abortOut)
+	}
+	gotDirty, err := os.ReadFile(filepath.Join(dir, "dirty.txt"))
+	testutil.FailErr(t, "read dirty.txt after abort", err)
+	if string(gotDirty) != "local-edit\n" {
+		t.Fatalf("dirty.txt after abort = %q, want %q", gotDirty, "local-edit\n")
+	}
+
+	// Continue flow: re-trigger conflict with --autostash, resolve, and finish via merge --continue.
+	mergeOut, mergeCode, err = e.run(t.Context(), dir, []string{"merge", "--autostash", "--no-ff", "-m", "Merge conflict", "topic"}, Opts{Identity: id}, nil)
+	testutil.FailErr(t, "merge --autostash (continue flow)", err)
+	if mergeCode != 1 {
+		t.Fatalf("second merge --autostash code = %d, want 1 (conflict); out=%s", mergeCode, mergeOut)
+	}
+	writeFile(t, dir, "shared.txt", "resolved\n")
+	addOut, addCode, err := e.run(t.Context(), dir, []string{"add", "shared.txt"}, Opts{}, nil)
+	if err != nil || addCode != 0 {
+		t.Fatalf("git add shared.txt: err=%v code=%d out=%s", err, addCode, addOut)
+	}
+	contOut, contCode, err := e.run(t.Context(), dir, []string{"merge", "--continue"}, Opts{
+		Identity:    id,
+		ExtraConfig: []string{"core.editor=true"},
+	}, nil)
+	testutil.FailErr(t, "merge --continue", err)
+	if contCode != 0 {
+		t.Fatalf("merge --continue code = %d, want 0; out=%s", contCode, contOut)
+	}
+	gotShared, err := os.ReadFile(filepath.Join(dir, "shared.txt"))
+	testutil.FailErr(t, "read shared.txt after continue", err)
+	if string(gotShared) != "resolved\n" {
+		t.Fatalf("shared.txt after continue = %q, want %q", gotShared, "resolved\n")
+	}
+	gotDirty, err = os.ReadFile(filepath.Join(dir, "dirty.txt"))
+	testutil.FailErr(t, "read dirty.txt after continue", err)
+	if string(gotDirty) != "local-edit\n" {
+		t.Fatalf("dirty.txt after continue = %q, want %q", gotDirty, "local-edit\n")
+	}
+
+	// Dashed `git lfs version` and `git lfs env` (which spawns child `git` via PATH) must use the pinned bundle.
+	lfsOut, lfsCode, err := e.run(t.Context(), dir, []string{"lfs", "version"}, Opts{}, nil)
+	testutil.FailErr(t, "git lfs version", err)
+	if lfsCode != 0 || !strings.Contains(string(lfsOut), "git-lfs/") {
+		t.Fatalf("git lfs version: code=%d out=%s", lfsCode, lfsOut)
+	}
+	lfsEnvOut, lfsEnvCode, err := e.run(t.Context(), dir, []string{"lfs", "env"}, Opts{}, nil)
+	testutil.FailErr(t, "git lfs env", err)
+	if lfsEnvCode != 0 || !strings.Contains(string(lfsEnvOut), "git version ") {
+		t.Fatalf("git lfs env: code=%d out=%s", lfsEnvCode, lfsEnvOut)
+	}
+
+	if raw, err := os.ReadFile(sentinelLog); err == nil {
+		t.Fatalf("sentinel PATH binary was invoked:\n%s", raw)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		testutil.FailErr(t, "stat sentinel log", err)
 	}
 }
 
@@ -516,6 +673,61 @@ func TestBuildEnvRestoresResolvedSSHAgentSocket(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("SSH_AUTH_SOCK missing from %v", env)
+	}
+}
+
+func TestBuildEnvPreservesLaunchPathOverride(t *testing.T) {
+	e := productionExecution()
+	e.emptyHooksDir = func() (string, error) { return t.TempDir(), nil }
+	layout, err := gitengine.PinnedLayout()
+	testutil.FailErr(t, "read pinned layout", err)
+	root := filepath.Join(t.TempDir(), "engine")
+	bin := filepath.Join(root, filepath.FromSlash(layout.Git))
+	var runtimeDirs []string
+	for _, dir := range layout.RuntimePath {
+		runtimeDirs = append(runtimeDirs, filepath.Join(root, filepath.FromSlash(dir)))
+	}
+	prefix := strings.Join(runtimeDirs, string(filepath.ListSeparator))
+	sep := string(filepath.ListSeparator)
+
+	const ambient = "/ambient/first:/ambient/second"
+	t.Setenv("PATH", ambient)
+
+	pathOf := func(env []string) string {
+		for _, entry := range env {
+			if val, ok := strings.CutPrefix(entry, "PATH="); ok {
+				return val
+			}
+		}
+		return ""
+	}
+
+	reduced := "/custom/ssh" + sep + "/usr/bin"
+	reducedCtx := WithAgentLaunch(t.Context(), AgentLaunch{
+		Plan: exec.HostLaunch("git").WithExtraEnv("FOO=bar", "PATH="+reduced),
+	})
+	reducedEnv, err := e.buildEnv(reducedCtx, bin, Opts{}, false)
+	testutil.FailErr(t, "buildEnv reduced PATH", err)
+	if got, want := pathOf(reducedEnv), prefix+sep+reduced; got != want {
+		t.Fatalf("reduced launch PATH = %q, want %q", got, want)
+	}
+
+	emptyCtx := WithAgentLaunch(t.Context(), AgentLaunch{
+		Plan: exec.HostLaunch("git").WithExtraEnv("PATH="),
+	})
+	emptyEnv, err := e.buildEnv(emptyCtx, bin, Opts{}, false)
+	testutil.FailErr(t, "buildEnv empty PATH", err)
+	if got, want := pathOf(emptyEnv), prefix; got != want {
+		t.Fatalf("empty launch PATH = %q, want %q (must not reintroduce ambient PATH)", got, want)
+	}
+
+	fallbackCtx := WithAgentLaunch(t.Context(), AgentLaunch{
+		Plan: exec.HostLaunch("git").WithExtraEnv("FOO=bar"),
+	})
+	fallbackEnv, err := e.buildEnv(fallbackCtx, bin, Opts{}, false)
+	testutil.FailErr(t, "buildEnv fallback PATH", err)
+	if got, want := pathOf(fallbackEnv), prefix+sep+ambient; got != want {
+		t.Fatalf("fallback launch PATH = %q, want %q", got, want)
 	}
 }
 
