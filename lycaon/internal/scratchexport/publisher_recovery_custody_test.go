@@ -724,3 +724,100 @@ func TestRemoveStagedFileFailsClosedWithoutFingerprint(t *testing.T) {
 		t.Fatalf("expected file removed after exact digest match, stat err = %v", statErr)
 	}
 }
+
+func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("recovers exact staged file and reconciles quota to zero", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		quota := NewSessionQuota(1024)
+		outcomes := newMemoryOutcomeStore()
+		pub := &Publisher{
+			Quota:    quota,
+			Outcomes: outcomes,
+			faultHook: func(stage string) error {
+				if stage == "after_stage_replace" {
+					return errors.New("simulated crash between Replace and identity binding")
+				}
+				return nil
+			},
+		}
+		_, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-preid",
+			InvocationID: "inv-preid-1",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "out.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("staged-before-id"), limit, false, nil)
+			},
+		})
+		if err == nil {
+			t.Fatalf("expected simulated crash error")
+		}
+		if quota.Used("sess-preid") != 0 || quota.Reserved("sess-preid") != 0 {
+			t.Fatalf("quota leaked on pre-id crash: used=%d reserved=%d", quota.Used("sess-preid"), quota.Reserved("sess-preid"))
+		}
+
+		pub.faultHook = nil
+		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid")
+		testutil.FailErr(t, "Recover after_stage_replace", err)
+		if len(rep.RemovedAbandonedTemps) != 1 || !slices.Equal(rep.ReconciledOutcomes, []string{"inv-preid-1"}) {
+			t.Fatalf("expected exact abandoned temp removed and outcome reconciled, got %+v", rep)
+		}
+		stageEntries, err := os.ReadDir(filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir)))
+		testutil.FailErr(t, "readdir stage after recovery", err)
+		if len(stageEntries) != 0 {
+			t.Fatalf("expected stage dir empty after recovery, found %d entries", len(stageEntries))
+		}
+	})
+
+	t.Run("preserves unrelated substitution and retains recovery evidence", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		pub := &Publisher{
+			faultHook: func(stage string) error {
+				if stage == "after_stage_replace" {
+					return errors.New("simulated crash between Replace and identity binding")
+				}
+				return nil
+			},
+		}
+		_, _ = pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-preid-sub",
+			InvocationID: "inv-preid-sub-1",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "out.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("staged-before-id"), limit, false, nil)
+			},
+		})
+		stageDir := filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir))
+		entries, err := os.ReadDir(stageDir)
+		testutil.FailErr(t, "readdir stage", err)
+		if len(entries) != 1 {
+			t.Fatalf("expected 1 staged file, got %d", len(entries))
+		}
+		stagedAbs := filepath.Join(stageDir, entries[0].Name())
+		testutil.FailErr(t, "substitute unrelated file", os.WriteFile(stagedAbs, []byte("unrelated-bytes"), 0o600))
+
+		pub.faultHook = nil
+		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid-sub")
+		testutil.FailErr(t, "Recover substituted pre-id temp", err)
+		if len(rep.RejectedOrphans) != 1 || len(rep.RemovedAbandonedTemps) != 0 {
+			t.Fatalf("expected substitution rejected without removal, got %+v", rep)
+		}
+		got, err := os.ReadFile(stagedAbs)
+		testutil.FailErr(t, "read preserved substitution", err)
+		if string(got) != "unrelated-bytes" {
+			t.Fatalf("unrelated substitution altered: %q", string(got))
+		}
+		intentEntries, err := os.ReadDir(filepath.Join(hostMetaRoot, intentsSubdir))
+		testutil.FailErr(t, "readdir intents", err)
+		if len(intentEntries) != 1 {
+			t.Fatalf("expected ambiguous recovery evidence preserved, got %d intents", len(intentEntries))
+		}
+	})
+}

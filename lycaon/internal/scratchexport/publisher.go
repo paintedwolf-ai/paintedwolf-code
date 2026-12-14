@@ -3,6 +3,8 @@ package scratchexport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -271,8 +273,9 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 
-	// 5. Stage privately inside session scratch with atomic no-replace creation,
-	// verify regular single-link status, and bind exact StagedIdentity immediately.
+	// 5. Record host-owned "staging" reservation intent BEFORE writing any
+	// bytes to session scratch so even a crash between Replace and identity
+	// verification is durably tracked with exact expected path, size, and SHA-256.
 	intentID := uuid.NewString()
 	stagedRel, err := expectedStagedRel(intentID)
 	if err != nil {
@@ -280,21 +283,8 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	}
 	intentRel := intentsSubdir + "/" + intentID + ".json"
 	origin := NormalizeOrigin(req.Origin)
-
-	stagedResult, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location:  fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
-		Source:    bytes.NewReader(framed.Bytes),
-		Mode:      0o600,
-		DirMode:   0o700,
-		NoReplace: true,
-	})
-	if err != nil {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
-	}
-	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
-	if err != nil {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
-	}
+	sum := sha256.Sum256(framed.Bytes)
+	payloadSHA := hex.EncodeToString(sum[:])
 
 	intent := PublicationIntent{
 		IntentID:          intentID,
@@ -303,11 +293,9 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		DestRel:           dest.RelPath,
 		DisplayPath:       dest.DisplayPath,
 		StagedRel:         stagedRel,
-		StagedIdentity:    stagedIdentity,
-		StagedStat:        stagedStat,
 		Format:            framed.Format,
-		Bytes:             stagedResult.Bytes,
-		SHA256:            stagedResult.SHA256,
+		Bytes:             payloadBytes,
+		SHA256:            payloadSHA,
 		Complete:          framed.Complete,
 		Lines:             framed.Lines,
 		Rows:              framed.Rows,
@@ -320,8 +308,34 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		_ = removeStagedFile(req.ScratchRoot, stagedRel, stagedIdentity, stagedResult.SHA256, stagedStat)
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
+	}
+
+	// 6. Stage privately inside session scratch with atomic no-replace creation.
+	stagedResult, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location:  fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
+		Source:    bytes.NewReader(framed.Bytes),
+		Mode:      0o600,
+		DirMode:   0o700,
+		NoReplace: true,
+	})
+	if err != nil {
+		return p.failWithIntent(ctx, req, intentRel, intent, err)
+	}
+	if err := p.injectFault("after_stage_replace"); err != nil {
+		// Crash simulation between staging Replace and verified identity binding.
+		return Receipt{}, err
+	}
+	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
+	if err != nil {
+		return p.failWithIntent(ctx, req, intentRel, intent, err)
+	}
+	intent.StagedIdentity = stagedIdentity
+	intent.StagedStat = stagedStat
+	intent.Bytes = stagedResult.Bytes
+	intent.SHA256 = stagedResult.SHA256
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		return p.failWithIntent(ctx, req, intentRel, intent, err)
 	}
 	if err := p.injectFault("after_stage"); err != nil {
 		// Crash simulation: leave intentStaging + exact StagedIdentity for recovery.
@@ -331,10 +345,9 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failWithIntent(ctx, req, intentRel, intent, err)
 	}
 
-	// 6. Transition host-owned intent to "ready" (binding exact StagedIdentity,
+	// 7. Transition host-owned intent to "ready" (binding exact StagedIdentity,
 	// Bytes, SHA256, and Origin/Custody) BEFORE rename so first visibility of
 	// dest.RelPath is immediately covered by host custody enforcement.
-	intent.SHA256 = stagedResult.SHA256
 	intent.State = intentReady
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
 		return p.failWithIntent(ctx, req, intentRel, intent, err)
@@ -666,46 +679,47 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 }
 
 // removeStagedFile deletes ONLY the exact validated private staging path whose
-// entry identity and stat fingerprint match the recorded staged file. When no
-// stat fingerprint is available, it fails closed unless the held file's exact
-// SHA-256 matches expectedSHA, so an unrelated or recycled-inode replacement
-// can never be deleted.
+// held descriptor metadata and digest match the recorded staged file. Inside
+// fseffect.Remove's BeforeCommit, the entry has already been quarantined to a
+// private name under the held parent, so all checks operate on target.Lstat()
+// and target.Open() rather than re-stating the original path. When no stat
+// fingerprint is available, it fails closed unless the held regular file's
+// exact SHA-256 matches expectedSHA.
 func removeStagedFile(scratchRoot, stagedRel, expectedIdentity, expectedSHA string, expectedStat *scratch.StatFingerprint) error {
-	if expectedIdentity == "" {
-		return fmt.Errorf("%w: missing staged entry identity", ErrProvenanceMismatch)
+	if expectedIdentity == "" && expectedSHA == "" {
+		return fmt.Errorf("%w: missing both staged identity and digest", ErrProvenanceMismatch)
 	}
 	return fseffect.Remove(fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(stagedRel)},
 		BeforeCommit: func(target fseffect.Target) error {
-			actual, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
-			if err != nil {
-				return err
-			}
-			if !fspath.SameEntryAcrossRestart(expectedIdentity, actual) {
-				return ErrProvenanceMismatch
-			}
 			info, err := target.Lstat()
 			if err != nil || !info.Mode().IsRegular() {
 				return ErrProvenanceMismatch
 			}
 			if expectedStat != nil {
 				liveFP, ok := scratch.StatFingerprintFromInfo(info)
-				if !ok || liveFP != *expectedStat {
+				if !ok ||
+					liveFP.Dev != expectedStat.Dev ||
+					liveFP.Ino != expectedStat.Ino ||
+					liveFP.Size != expectedStat.Size ||
+					liveFP.Mode != expectedStat.Mode ||
+					liveFP.MtimeSec != expectedStat.MtimeSec ||
+					liveFP.MtimeNsec != expectedStat.MtimeNsec {
 					return ErrProvenanceMismatch
 				}
-				return nil
-			}
-			if expectedSHA == "" {
+			} else if expectedSHA == "" {
 				return fmt.Errorf("%w: missing both stat fingerprint and digest", ErrProvenanceMismatch)
 			}
-			f, err := target.Open()
-			if err != nil {
-				return err
-			}
-			digest, hashErr := hashReader(f)
-			_ = f.Close()
-			if hashErr != nil || digest != expectedSHA {
-				return ErrProvenanceMismatch
+			if expectedSHA != "" {
+				f, err := target.Open()
+				if err != nil {
+					return ErrProvenanceMismatch
+				}
+				digest, hashErr := hashReader(f)
+				_ = f.Close()
+				if hashErr != nil || digest != expectedSHA {
+					return ErrProvenanceMismatch
+				}
 			}
 			return nil
 		},
