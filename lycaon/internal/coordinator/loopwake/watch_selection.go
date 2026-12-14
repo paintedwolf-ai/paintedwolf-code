@@ -48,7 +48,7 @@ func (l *WaitDeliveries) NotifyWatchLeaseResolved(ctx context.Context, sessionID
 	if l.Subscriptions != nil {
 		activity = l.Subscriptions.Waits.beginWaitDelivery(ctx, sessionID, "")
 	}
-	l.rememberWaitDelivery(ctx, sessionID, leaseID, winner, activity)
+	l.rememberWaitDelivery(ctx, sessionID, "", leaseID, winner, activity)
 	if l.Subscriptions != nil {
 		l.Subscriptions.Waits.breakSleep(ctx, sessionID, winner.Kind, false)
 	}
