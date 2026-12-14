@@ -315,7 +315,7 @@ linters:
       # the darwin-only raw syscalls (sendmsg, F_GETPATH fcntl and getsockopt)
       # are the only forms the kernel offers and are deprecated only there.
       - path: '^internal/(socketref/endpoint_messages_unix|fseffect/read_directory_path_darwin|socketref/peer_darwin)\.go$'
-        text: 'SA1019: unix\.SYS_(SENDMSG|FCNTL|GETSOCKOPT)'
+        text: 'SA1019: (golang\.org/x/sys/)?unix\.SYS_(SENDMSG|FCNTL|GETSOCKOPT)'
         linters:
           - staticcheck
       # Worker trees keep the modes their source and Git give them; engine storage sits under

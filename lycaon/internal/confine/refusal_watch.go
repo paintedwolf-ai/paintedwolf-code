@@ -462,16 +462,6 @@ func (f *refusalFeed) awaitReports(ctx context.Context) {
 	}
 }
 
-// feedFor is the feed of a bound action's tag; nil for an unbound one.
-func (w *refusalWatchT) feedFor(tag string) *refusalFeed {
-	if tag == "" {
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.feeds[tag]
-}
-
 func (f *refusalFeed) snapshot() SandboxRefusals {
 	f.mu.Lock()
 	defer f.mu.Unlock()
