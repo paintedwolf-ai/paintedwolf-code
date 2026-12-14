@@ -168,6 +168,12 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	}
 	var sources []grepSource
 	var paths []string
+	var repoRoot *os.Root
+	defer func() {
+		if repoRoot != nil {
+			_ = repoRoot.Close()
+		}
+	}()
 	for _, word := range before {
 		if len(paths) == 0 {
 			tree, err := resolveTree(g.ctx, g.root, word)
@@ -179,14 +185,23 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 				continue
 			}
 		}
-		target := word
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(dir, target)
+		// Validate confinement BEFORE any filesystem probe so out-of-repo operands
+		// cannot act as an existence oracle.
+		relList, err := repoRelPaths(g.ctx, g.p, dir, g.root, []string{word})
+		if err != nil {
+			return nil, nil, 0, err
 		}
-		if _, err := os.Lstat(target); err != nil {
-			writeLine(g.stderr, fmt.Sprintf("fatal: ambiguous argument '%s': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", word))
-			//nolint:nilerr // Missing revision or working-tree path reports status 128 on stderr.
-			return nil, nil, 128, nil
+		if repoRoot == nil {
+			repoRoot, err = os.OpenRoot(g.root)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if len(relList) == 1 && relList[0] != "." {
+			if _, err := repoRoot.Lstat(filepath.FromSlash(relList[0])); err != nil {
+				writeLine(g.stderr, fmt.Sprintf("fatal: ambiguous argument '%s': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", word))
+				return nil, nil, 128, nil
+			}
 		}
 		paths = append(paths, word)
 	}

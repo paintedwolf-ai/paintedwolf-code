@@ -81,6 +81,37 @@ func TestCompileFilesystemPlanLiteralWriteNamesOneEntry(t *testing.T) {
 	}
 }
 
+// A literal write grant for an absent or unstatable path never widens to WriteRoots.
+func TestCompileFilesystemPlanLiteralWriteDoesNotWidenOnFailedStat(t *testing.T) {
+	base := t.TempDir()
+	absent := filepath.Join(base, "new-file.txt")
+	subtreeDir := filepath.Join(base, "subtree")
+
+	var rules FilesystemRules
+	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches([]string{absent}, "")})
+	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches([]string{subtreeDir}, "")})
+
+	if os.Geteuid() != 0 {
+		locked := filepath.Join(base, "locked")
+		testutil.FailErr(t, "mkdir locked", os.Mkdir(locked, 0o700))
+		unstatable := filepath.Join(locked, "secret")
+		testutil.FailErr(t, "create unstatable", os.WriteFile(unstatable, nil, 0o600))
+		testutil.FailErr(t, "chmod locked", os.Chmod(locked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches([]string{unstatable}, "")})
+	}
+
+	fs, err := compileFilesystemPlan(rules)
+	testutil.FailErr(t, "compile", err)
+	want := linuxsandbox.Filesystem{
+		WriteRoots: []string{subtreeDir},
+		WriteFiles: []string{absent},
+	}
+	if got := sortedPlan(fs); !reflect.DeepEqual(got, want) {
+		t.Fatalf("plan = %+v\nwant %+v", got, want)
+	}
+}
+
 // A later grant for a masked path lifts the mask instead of restoring beneath it.
 func TestCompileFilesystemPlanLiftsMaskForLaterGrant(t *testing.T) {
 	proj := t.TempDir()
