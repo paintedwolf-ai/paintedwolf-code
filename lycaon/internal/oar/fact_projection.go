@@ -245,7 +245,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_path":              gc.Source.ReproducedSourcePath,
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
-		"source_nav_policy":                   gc.Source.SourceNavPolicy,
+		"source_nav_policy":                   projectedSourceNavPolicy(gc.Source.SourceNavPolicy, gc.Source.SourceNavSummary),
 		"source_nav_summary":                  gc.Source.SourceNavSummary,
 	}
 	maps.Copy(out, counterActivation(gc))
@@ -255,6 +255,15 @@ func bareActivation(gc *GuardContext) map[string]any {
 	maps.Copy(out, sessionActivation(gc))
 	maps.Copy(out, workflowActivation(gc))
 	return out
+}
+
+// projectedSourceNavPolicy suppresses source-navigation policy routing when no
+// non-empty summary is present, preserving empty-summary suppression in OAR.
+func projectedSourceNavPolicy(policy, summary string) string {
+	if strings.TrimSpace(summary) == "" {
+		return ""
+	}
+	return policy
 }
 
 // counterActivation projects the per-session counts the engine maintains.
