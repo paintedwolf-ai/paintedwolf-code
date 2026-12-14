@@ -42,6 +42,7 @@ func scanBatches(
 	m *Manager,
 	store *Store,
 	osRoot *os.Root,
+	opener *rootFileOpener,
 	db *sql.DB,
 	parserVersion string,
 	scanGen uint64,
@@ -90,7 +91,7 @@ func scanBatches(
 
 		// Pre-publish identity, revision, and authority recheck for each completed file.
 		verified, chunkPubErrs, chunkPubReasons := recheckChunk(
-			osRoot, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckWorkers,
+			osRoot, opener, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckWorkers,
 		)
 		pubErrors = append(pubErrors, chunkPubErrs...)
 		for _, r := range chunkPubReasons {
@@ -177,7 +178,7 @@ func scanBatches(
 		}
 
 		updates, chunkScanned, cancelErr := scanChunk(
-			ctx, osRoot, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
+			ctx, osRoot, opener, chunk, currentFiles, parserVersion, verifiedSeq, scanGen, maxBytes, extractor, m.stampOf, scanWorkers,
 		)
 		scanned += chunkScanned
 
@@ -207,6 +208,7 @@ func scanBatches(
 func scanChunk(
 	ctx context.Context,
 	osRoot *os.Root,
+	opener *rootFileOpener,
 	chunk []DiscoveredFile,
 	currentFiles map[string]fileRecord,
 	parserVersion string,
@@ -230,7 +232,7 @@ func scanChunk(
 				declRevisionMatches(rec.revisionKey, f) {
 				continue
 			}
-			u := scanOneFile(ctx, osRoot, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+			u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
 			if err := ctx.Err(); err != nil {
 				return updates, scanned, err
 			}
@@ -264,7 +266,7 @@ func scanChunk(
 					declRevisionMatches(rec.revisionKey, f) {
 					continue
 				}
-				u := scanOneFile(ctx, osRoot, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
+				u := scanOneFile(ctx, osRoot, opener, f, extractor, stampOf, verifiedSeq, scanGen, maxBytes)
 				if ctx.Err() != nil {
 					return
 				}
@@ -286,6 +288,7 @@ func scanChunk(
 
 func recheckChunk(
 	osRoot *os.Root,
+	opener *rootFileOpener,
 	updates []fileUpdate,
 	boundary BoundaryFunc,
 	scope Scope,
@@ -318,7 +321,7 @@ func recheckChunk(
 
 	if workers <= 1 || len(fsIndexes) <= 1 {
 		for _, idx := range fsIndexes {
-			recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, updates[idx], stampOf)
+			recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf)
 		}
 	} else {
 		var nextIdx atomic.Int64
@@ -334,7 +337,7 @@ func recheckChunk(
 						return
 					}
 					idx := fsIndexes[pos]
-					recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, updates[idx], stampOf)
+					recheckReasons[idx], recheckErrs[idx] = recheckFileBeforePublish(osRoot, opener, updates[idx], stampOf)
 				}
 			}()
 		}
@@ -358,12 +361,15 @@ func recheckChunk(
 // recheckFileBeforePublish validates that the file still has the exact same
 // filesystem identity (no symlink replacement), unchanged revision (size, mtime,
 // ctime), and remains readable right before SQLite publication.
-func recheckFileBeforePublish(osRoot *os.Root, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (string, error) {
+func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (string, error) {
 	fsPath := filepath.FromSlash(u.path)
 	lstatInfo, err := osRoot.Lstat(fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return "permission_denied", err
+		}
+		if isSymlinkOrEscapeErr(err) {
+			return "symlink_or_nonregular", err
 		}
 		return "concurrent_modification", err
 	}
@@ -375,10 +381,13 @@ func recheckFileBeforePublish(osRoot *os.Root, u fileUpdate, stampOf func(os.Fil
 	}
 	// Re-open briefly to verify read permission has not been revoked before
 	// checking ctime/mtime (chmod advances ctime as well as revoking access).
-	f, err := osRoot.Open(fsPath)
+	f, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return "permission_denied", err
+		}
+		if isSymlinkOrEscapeErr(err) {
+			return "symlink_or_nonregular", err
 		}
 		return "concurrent_modification", err
 	}
@@ -386,6 +395,9 @@ func recheckFileBeforePublish(osRoot *os.Root, u fileUpdate, stampOf func(os.Fil
 	_ = f.Close()
 	if statErr != nil {
 		return "concurrent_modification", statErr
+	}
+	if !fInfo.Mode().IsRegular() {
+		return "symlink_or_nonregular", fmt.Errorf("reopened entry is not a regular file before publication: %s", u.path)
 	}
 	if !os.SameFile(u.openedInfo, fInfo) {
 		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
@@ -421,6 +433,7 @@ func validateRecheckedMetadata(
 func scanOneFile(
 	ctx context.Context,
 	osRoot *os.Root,
+	opener *rootFileOpener,
 	f DiscoveredFile,
 	extractor DeclarationExtractor,
 	stampOf func(os.FileInfo) FileStamp,
@@ -450,7 +463,7 @@ func scanOneFile(
 			writeGen:    writeGen,
 		}
 	}
-	file, err := osRoot.Open(fsPath)
+	file, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		return fileUpdate{
 			path:        f.Path,
