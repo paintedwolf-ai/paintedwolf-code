@@ -1487,12 +1487,40 @@
         "held"
       ],
       "groups": {
+        "contends": [
+          "pending",
+          "running"
+        ],
         "executing": [
           "pending",
           "running"
         ],
+        "in_progress": [
+          "running",
+          "waiting",
+          "held"
+        ],
+        "started_unsettled": [
+          "running",
+          "waiting"
+        ],
         "terminal": [
           "complete",
+          "failed",
+          "canceled"
+        ],
+        "unleased": [
+          "pending",
+          "waiting",
+          "held"
+        ],
+        "unsettled": [
+          "pending",
+          "running",
+          "waiting",
+          "held"
+        ],
+        "unsuccessful": [
           "failed",
           "canceled"
         ]

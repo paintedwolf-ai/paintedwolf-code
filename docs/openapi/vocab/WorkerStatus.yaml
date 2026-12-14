@@ -1,18 +1,26 @@
 name: WorkerStatus
 go_const_prefix: WorkerStatus
 groups:
+  unsettled: The worker has not settled, so its project keeps every root.
+  contends: The job runs or waits for a lease, so it contends for its provider route.
+  terminal: The worker has settled; nothing more runs for it.
+  unsuccessful: The worker ended without a result, so work waiting on it cannot proceed.
+  unleased: No process holds the worker, so a cancellation settles it at once.
   executing: The worker is queued for or running its leg, so the host stays awake for it.
-  terminal: The worker leg has reached a final settled outcome and will not run again.
+  in_progress: The worker is actively running, waiting on a wake, or held for follow-up.
+  started_unsettled: The worker has started and not settled, so stopping its workflow asks it to cancel.
 values:
   - id: pending
-    groups: [executing]
+    groups: [unleased, contends, executing, unsettled]
   - id: running
-    groups: [executing]
+    groups: [executing, in_progress, started_unsettled, contends, unsettled]
   - id: waiting
+    groups: [in_progress, unleased, started_unsettled, unsettled]
   - id: complete
     groups: [terminal]
   - id: failed
-    groups: [terminal]
+    groups: [terminal, unsuccessful]
   - id: canceled
-    groups: [terminal]
+    groups: [terminal, unsuccessful]
   - id: held
+    groups: [in_progress, unleased, unsettled]

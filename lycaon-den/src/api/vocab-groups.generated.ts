@@ -753,22 +753,30 @@ export function isSourceOperationStateTerminal(value: string | undefined): boole
   return isSourceOperationState(value) && (SOURCE_OPERATION_STATE_GROUPS[value] as readonly SourceOperationStateGroup[]).includes("terminal");
 }
 
-export type WorkerStatusGroup = "executing" | "terminal";
+export type WorkerStatusGroup = "contends" | "executing" | "in_progress" | "started_unsettled" | "terminal" | "unleased" | "unsettled" | "unsuccessful";
 
 /** The groups each WorkerStatus value belongs to. */
 export const WORKER_STATUS_GROUPS = {
-  pending: ["executing"],
-  running: ["executing"],
-  waiting: [],
+  pending: ["unleased", "contends", "executing", "unsettled"],
+  running: ["executing", "in_progress", "started_unsettled", "contends", "unsettled"],
+  waiting: ["in_progress", "unleased", "started_unsettled", "unsettled"],
   complete: ["terminal"],
-  failed: ["terminal"],
-  canceled: ["terminal"],
-  held: [],
+  failed: ["terminal", "unsuccessful"],
+  canceled: ["terminal", "unsuccessful"],
+  held: ["in_progress", "unleased", "unsettled"],
 } as const satisfies Record<WorkerStatus, readonly WorkerStatusGroup[]>;
 
 /** Whether value is a WorkerStatus this build knows. */
 export function isWorkerStatus(value: string | undefined): value is WorkerStatus {
   return value !== undefined && Object.hasOwn(WORKER_STATUS_GROUPS, value);
+}
+
+/**
+ * contends: The job runs or waits for a lease, so it contends for its provider
+ * route.
+ */
+export function isWorkerStatusContends(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("contends");
 }
 
 /**
@@ -780,11 +788,48 @@ export function isWorkerStatusExecuting(value: string | undefined): boolean {
 }
 
 /**
- * terminal: The worker leg has reached a final settled outcome and will not
- * run again.
+ * in_progress: The worker is actively running, waiting on a wake, or held for
+ * follow-up.
+ */
+export function isWorkerStatusInProgress(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("in_progress");
+}
+
+/**
+ * started_unsettled: The worker has started and not settled, so stopping its
+ * workflow asks it to cancel.
+ */
+export function isWorkerStatusStartedUnsettled(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("started_unsettled");
+}
+
+/**
+ * terminal: The worker has settled; nothing more runs for it.
  */
 export function isWorkerStatusTerminal(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("terminal");
+}
+
+/**
+ * unleased: No process holds the worker, so a cancellation settles it at once.
+ */
+export function isWorkerStatusUnleased(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unleased");
+}
+
+/**
+ * unsettled: The worker has not settled, so its project keeps every root.
+ */
+export function isWorkerStatusUnsettled(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unsettled");
+}
+
+/**
+ * unsuccessful: The worker ended without a result, so work waiting on it
+ * cannot proceed.
+ */
+export function isWorkerStatusUnsuccessful(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("unsuccessful");
 }
 
 export type WorkerSummaryStatusGroup = "finished" | "reactable" | "resumable" | "succeeded" | "unfinished";
