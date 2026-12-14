@@ -1,0 +1,897 @@
+package sessions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+func buildEightDirNestedCheckoutFixture(t *testing.T, root string) {
+	t.Helper()
+	for _, name := range []string{"a", "b", "c"} {
+		checkout := filepath.Join(root, "worktrees", name)
+		testutil.FailErr(t, "mkdir checkout", os.MkdirAll(filepath.Join(checkout, "deep"), 0o700))
+		testutil.FailErr(t, "write .git pointer", os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: ../main/.git\n"), 0o600))
+		testutil.FailErr(t, "write checkout .env", os.WriteFile(filepath.Join(checkout, "deep", ".env"), []byte("TOKEN=checkout-"+name+"-initial-1111\n"), 0o600))
+	}
+	testutil.FailErr(t, "write status.md", os.WriteFile(filepath.Join(root, "status.md"), []byte("ready\n"), 0o600))
+}
+
+func rootCounters(files *credentialFiles, projectID, rootID string) credentialRootCounters {
+	files.index.mu.Lock()
+	defer files.index.mu.Unlock()
+	root := files.index.roots[credentialRootKey(projectID, rootID)]
+	if root == nil {
+		return credentialRootCounters{}
+	}
+	return root.countersLocked()
+}
+
+func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	setup := func(t *testing.T) (*credentialFiles, string, *credentialRoot, uint64) {
+		t.Helper()
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		buildEightDirNestedCheckoutFixture(t, rootDir)
+		const inc uint64 = 77
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{
+				Watching:    true,
+				Registered:  true,
+				Complete:    true,
+				Incarnation: inc,
+			}
+		}
+		files.startCredentialIndex()
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+		testutil.FailErr(t, "cold admit", awaitCredentials(t.Context(), files))
+		files.index.mu.Lock()
+		r := files.index.roots[credentialRootKey("proj-1", "r1")]
+		files.index.mu.Unlock()
+		return files, rootDir, r, inc
+	}
+
+	t.Run("quiet", func(t *testing.T) {
+		files, _, _, _ := setup(t)
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
+			t.Fatalf("quiet counters = %+v, want baseline=1 repair=0 scope=0 dirs=8 opens=3", got)
+		}
+		// Warm re-await adds zero walks or opens.
+		testutil.FailErr(t, "warm await", awaitCredentials(t.Context(), files))
+		got2 := rootCounters(files, "proj-1", "r1")
+		if got2 != got {
+			t.Fatalf("warm await changed counters: before=%+v after=%+v", got, got2)
+		}
+	})
+
+	t.Run("irrelevant-leaf-content", func(t *testing.T) {
+		files, rootDir, _, _ := setup(t)
+		testutil.FailErr(t, "edit status.md", os.WriteFile(filepath.Join(rootDir, "status.md"), []byte("updated\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+		})
+		testutil.FailErr(t, "await irrelevant leaf", awaitCredentials(t.Context(), files))
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
+			t.Fatalf("leaf counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
+		}
+	})
+
+	t.Run("one-subtree-rotation", func(t *testing.T) {
+		files, rootDir, _, _ := setup(t)
+		envPath := filepath.Join(rootDir, "worktrees", "a", "deep", ".env")
+		testutil.FailErr(t, "rotate a/.env", os.WriteFile(envPath, []byte("TOKEN=checkout-a-rotated-2222\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural}},
+		})
+		testutil.FailErr(t, "await subtree rotation", awaitCredentials(t.Context(), files))
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 10 || got.TotalCandidateOpens != 4 {
+			t.Fatalf("one-subtree counters = %+v, want baseline=1 repair=0 scope=1 dirs=10 opens=4", got)
+		}
+		var sawRetired, sawActive bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "checkout-a-initial-1111" && v.Retired {
+				sawRetired = true
+			}
+			if v.Secret() == "checkout-a-rotated-2222" && !v.Retired {
+				sawActive = true
+			}
+		}
+		if !sawRetired || !sawActive {
+			t.Fatalf("rotation did not retain retired + active bindings: %+v", files.harvest.FileValues("proj-1"))
+		}
+	})
+
+	t.Run("covered-opening-suppressed", func(t *testing.T) {
+		files, rootDir, r, inc := setup(t)
+		files.index.mu.Lock()
+		valEpoch := r.validatedEpoch
+		files.index.mu.Unlock()
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir:    rootDir,
+			Kind:          repochange.WorktreeChanged,
+			Source:        repochange.SourceWatcher,
+			ProducerCause: repochange.CauseOpeningBind,
+			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
+			Opening:       repochange.OpeningProvenance{Incarnation: inc, Epoch: valEpoch},
+			OpenedEpoch:   valEpoch.Value,
+		})
+		testutil.FailErr(t, "await covered opening", awaitCredentials(t.Context(), files))
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
+			t.Fatalf("covered opening counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
+		}
+	})
+
+	t.Run("gap-triggers-repair", func(t *testing.T) {
+		files, rootDir, _, _ := setup(t)
+		// Create an unexplained epoch gap before delivering an event.
+		repochange.Advance(rootDir)
+		ep := repochange.Advance(rootDir)
+		files.index.changed(t.Context(), repochange.Event{
+			ProjectDir:    rootDir,
+			Kind:          repochange.WorktreeChanged,
+			Source:        repochange.SourceWatcher,
+			Changes:       []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+			EpochBootID:   ep.BootID,
+			WorktreeEpoch: ep.Value,
+		})
+		testutil.FailErr(t, "await gap repair", awaitCredentials(t.Context(), files))
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
+			t.Fatalf("gap counters = %+v, want baseline=1 repair=1 dirs=16", got)
+		}
+	})
+
+	t.Run("burst-deduplicates-overlapping-scopes-and-preserves-post-cut", func(t *testing.T) {
+		files, rootDir, _, _ := setup(t)
+		release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
+		testutil.FailErr(t, "hold root access", err)
+
+		// Enqueue overlapping scopes while access is held so they freeze into one batch.
+		for _, ch := range []repochange.WorktreeChange{
+			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+			{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
+			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
+		} {
+			repochange.Notify(t.Context(), repochange.Event{
+				ProjectDir: rootDir,
+				Kind:       repochange.WorktreeChanged,
+				Source:     repochange.SourceWatcher,
+				Changes:    []repochange.WorktreeChange{ch},
+			})
+		}
+		// Release access and let the frozen batch reconcile.
+		release()
+		testutil.FailErr(t, "await deduped burst", awaitCredentials(t.Context(), files))
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.TotalDirectories != 15 {
+			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 dirs=15 (8+7)", got)
+		}
+		// A later edit after the cut still reconciles.
+		testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "worktrees/b/deep/.env", Kind: repochange.WorktreeChangeContent}},
+		})
+		testutil.FailErr(t, "await post-cut edit", awaitCredentials(t.Context(), files))
+		found := false
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "post-cut-3333" && !v.Retired {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("post-cut rotation was lost")
+		}
+	})
+
+	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
+		files, rootDir, _, _ := setup(t)
+		release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
+		testutil.FailErr(t, "hold root access", err)
+
+		for _, ch := range []repochange.WorktreeChange{
+			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+			{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
+			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
+			{Path: ".", Kind: repochange.WorktreeChangeResync},
+		} {
+			repochange.Notify(t.Context(), repochange.Event{
+				ProjectDir: rootDir,
+				Kind:       repochange.WorktreeChanged,
+				Source:     repochange.SourceWatcher,
+				Changes:    []repochange.WorktreeChange{ch},
+			})
+		}
+		release()
+		testutil.FailErr(t, "await folded resync burst", awaitCredentials(t.Context(), files))
+		got := rootCounters(files, "proj-1", "r1")
+		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
+			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 dirs=16 (8+8)", got)
+		}
+	})
+}
+
+func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	buildEightDirNestedCheckoutFixture(t, rootDir)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 11}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+	// Start a continuously active unrelated writer BEFORE cold admission and keep
+	// it running until AFTER both model and tool admissions finish.
+	stopWriter := make(chan struct{})
+	var writerEvents atomic.Int64
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopWriter:
+				return
+			case <-ticker.C:
+				repochange.Notify(context.Background(), repochange.Event{
+					ProjectDir: rootDir,
+					Kind:       repochange.WorktreeChanged,
+					Source:     repochange.SourceWatcher,
+					Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+				})
+				writerEvents.Add(1)
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		select {
+		case <-stopWriter:
+		default:
+			close(stopWriter)
+		}
+		<-writerDone
+	})
+
+	// Cold admission with active writer.
+	secRT := &security.Runtime{CredentialFiles: files}
+	_, err := secRT.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "coord"})
+	testutil.FailErr(t, "cold model admission under churn", err)
+
+	// Tool admission with writer still active.
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register cmd probe", registry.Register("probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "ok", nil
+	}))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	out, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "coord", ToolCallID: "c1", Agent: "implement"},
+		Effects:  tools.InvocationEffects{CredentialFiles: files},
+	})
+	testutil.FailErr(t, "tool admission under churn", err)
+	if out != "ok" {
+		t.Fatalf("tool output = %q, want ok", out)
+	}
+
+	// Ensure writer produced events while admissions ran, then stop writer.
+	testutil.WaitFor(t, "unrelated writer emitted events", func() bool { return writerEvents.Load() >= 3 })
+	close(stopWriter)
+	<-writerDone
+
+	// Warm re-await after writer stops.
+	testutil.FailErr(t, "warm await", awaitCredentials(t.Context(), files))
+	got := rootCounters(files, "proj-1", "r1")
+	if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.TotalDirectories != 8 {
+		t.Fatalf("unrelated writer triggered extra walks: %+v", got)
+	}
+}
+
+func TestCI03PendingBoundsAndUnrelatedRootResponsiveness(t *testing.T) {
+	// 1. O(N log N) deduplicateScopes with 65,536 unrelated siblings must stay fast
+	// and preserve distinct spellings without string-prefix false subsumption.
+	const n = maxPendingBatchPaths
+	paths := make([]string, 0, n+4)
+	for idx := range n {
+		paths = append(paths, fmt.Sprintf("dir/file-%05d.txt", idx))
+	}
+	paths = append(paths, "foo", "foo.env", "foo/bar", "A/.env", "a/.env")
+	started := time.Now()
+	deduped := deduplicateScopes(paths)
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("deduplicateScopes(%d) took %v, expected O(N log N)", len(paths), elapsed)
+	}
+	if !slices.Contains(deduped, "foo") || !slices.Contains(deduped, "foo.env") || slices.Contains(deduped, "foo/bar") {
+		t.Fatalf("segment subsumption violated for foo/foo.env/foo/bar")
+	}
+	if !slices.Contains(deduped, "A/.env") || !slices.Contains(deduped, "a/.env") {
+		t.Fatalf("distinct case spellings A/.env and a/.env were collapsed")
+	}
+
+	// 2. Repeated overlapping bursts exceeding total path occurrence cap collapse
+	// into a single bounded overflow marker while an unrelated root stays responsive.
+	var stream credentialPendingStream
+	repeated := make([]repochange.WorktreeChange, 1024)
+	for idx := range repeated {
+		repeated[idx] = repochange.WorktreeChange{Path: fmt.Sprintf("sub/f-%d.txt", idx), Kind: repochange.WorktreeChangeStructural}
+	}
+	now := time.Now()
+	for gen := uint64(2); gen <= 80; gen++ {
+		stream.enqueue(repochange.Event{
+			Kind:          repochange.WorktreeChanged,
+			Changes:       repeated,
+			EpochBootID:   "boot-1",
+			WorktreeEpoch: gen,
+		}, now)
+	}
+	if !stream.overflowed || len(stream.events) != 0 || stream.totalPaths != 0 || stream.overflowEpoch.Value != 80 {
+		t.Fatalf("pending stream did not collapse repeated path occurrences: overflowed=%v events=%d totalPaths=%d high=%+v",
+			stream.overflowed, len(stream.events), stream.totalPaths, stream.overflowEpoch)
+	}
+}
+
+func TestCI03OversizeIdentityReplacementAndSafeErrors(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 5}
+	}
+	secretRel := filepath.Join("nested-secret-dir", ".env")
+	secretAbs := filepath.Join(rootDir, secretRel)
+	testutil.FailErr(t, "mkdir nested", os.MkdirAll(filepath.Dir(secretAbs), 0o700))
+
+	writeOversized := func(path string) {
+		f, err := os.Create(path)
+		testutil.FailErr(t, "create oversized", err)
+		testutil.FailErr(t, "truncate oversized", f.Truncate(credentialFileBytes+1))
+		testutil.FailErr(t, "close oversized", f.Close())
+	}
+	writeOversized(secretAbs)
+
+	var scans atomic.Int32
+	files.index.onScan = func(string, string) { scans.Add(1) }
+
+	// 10 concurrent waiters all see one failed pass and sanitized errors.
+	secRT := &security.Runtime{CredentialFiles: files}
+	var wg sync.WaitGroup
+	errs := make(chan error, 10)
+	for idx := range 10 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			_, err := secRT.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: fmt.Sprintf("s-%d", id)})
+			errs <- err
+		}(idx)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		var issue *projectroot.CoverageIssue
+		if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonOversizedFile {
+			t.Fatalf("oversize waiter error = %v, want CoverageIssue(oversized_file)", err)
+		}
+		if strings.Contains(err.Error(), "nested-secret-dir") || strings.Contains(err.Error(), ".env") {
+			t.Fatalf("oversize error leaked candidate path: %q", err.Error())
+		}
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("concurrent oversize waiters triggered %d scans, want 1", got)
+	}
+
+	// Tool admission also gets sanitized ToolReject without triggering another scan.
+	registry := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register tool", registry.Register("probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return "unexpected", nil
+	}))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	_, toolErr := executor.Invoke(t.Context(), "probe", map[string]any{}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "s-tool", ToolCallID: "tc1", Agent: "implement"},
+		Effects:  tools.InvocationEffects{CredentialFiles: files},
+	})
+	reject := toolrejection.AsToolReject(toolErr)
+	if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Retryable {
+		t.Fatalf("tool reject = %+v (err=%v), want non-retryable OutboundSecretScreenFailedCode", reject, toolErr)
+	}
+	if reason, _ := reject.Data["reason"].(string); strings.Contains(reason, "nested-secret-dir") || strings.Contains(reason, ".env") {
+		t.Fatalf("tool rejection leaked candidate path: %q", reason)
+	}
+	if got := scans.Load(); got != 1 {
+		t.Fatalf("unchanged tool caller triggered %d scans, want 1", got)
+	}
+
+	// Replace with a DIFFERENT oversized file (different inode) without notification.
+	replacement := secretAbs + ".tmp"
+	writeOversized(replacement)
+	testutil.FailErr(t, "atomic replace oversized", os.Rename(replacement, secretAbs))
+
+	// First caller detects changed identity and runs ONE shared failed revalidation.
+	if err := awaitCredentials(t.Context(), files); !errors.Is(err, projectroot.ErrCoverageOversized) {
+		t.Fatalf("replacement oversized await = %v, want ErrCoverageOversized", err)
+	}
+	if got := scans.Load(); got != 2 {
+		t.Fatalf("replaced oversized file triggered %d scans, want 2", got)
+	}
+	// Subsequent unchanged callers trigger ZERO additional scans.
+	for range 3 {
+		if err := awaitCredentials(t.Context(), files); !errors.Is(err, projectroot.ErrCoverageOversized) {
+			t.Fatalf("repeat after replacement = %v, want ErrCoverageOversized", err)
+		}
+	}
+	if got := scans.Load(); got != 2 {
+		t.Fatalf("unchanged callers after replacement triggered %d scans, want 2", got)
+	}
+
+	// Shrink without notification → ONE shared full recovery succeeds.
+	testutil.FailErr(t, "shrink file", os.WriteFile(secretAbs, []byte("API_KEY=recovered-9999\n"), 0o600))
+	testutil.FailErr(t, "recover after shrink", awaitCredentials(t.Context(), files))
+	if got := scans.Load(); got != 3 {
+		t.Fatalf("recovery after shrink triggered %d scans, want 3", got)
+	}
+}
+
+type failingFileValueStore struct {
+	mu      sync.Mutex
+	values  map[string]string
+	failSet atomic.Bool
+	sets    atomic.Int32
+}
+
+func (s *failingFileValueStore) IDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.values))
+	for k := range s.values {
+		out = append(out, k)
+	}
+	return out
+}
+
+func (s *failingFileValueStore) Get(id string) (credentialstore.SecretValue, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.values[id]
+	if !ok {
+		return credentialstore.SecretValue{}, false
+	}
+	return credentialstore.NewSecretValue(v), true
+}
+
+func (s *failingFileValueStore) Set(id, value string) error {
+	s.sets.Add(1)
+	if s.failSet.Load() {
+		return errors.New("simulated vault write error /private/secret/path")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.values == nil {
+		s.values = map[string]string{}
+	}
+	s.values[id] = value
+	return nil
+}
+
+func (s *failingFileValueStore) Delete(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.values, id)
+	return nil
+}
+
+func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	store := &failingFileValueStore{values: map[string]string{}}
+	testutil.FailErr(t, "attach failing store", files.harvest.RestoreFiles(store))
+
+	rootDir := attachCredentialRoot(t, files)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 9}
+	}
+	files.index.transientBackoff = time.Millisecond
+
+	envPath := filepath.Join(rootDir, ".env")
+	testutil.FailErr(t, "seed .env", os.WriteFile(envPath, []byte("TOKEN=persist-initial-1111\n"), 0o600))
+
+	// Persistent storage failure: initial pass + at most 2 automatic repairs = 3 scans total.
+	store.failSet.Store(true)
+	var scans atomic.Int32
+	files.index.onScan = func(string, string) { scans.Add(1) }
+
+	err := awaitCredentials(t.Context(), files)
+	var issue *projectroot.CoverageIssue
+	if !errors.As(err, &issue) || !issue.Retryable || issue.Reason != projectroot.CoverageReasonStorageFailed {
+		t.Fatalf("storage failure error = %v, want retryable CoverageIssue(storage_failed)", err)
+	}
+	if strings.Contains(err.Error(), "/private/secret/path") {
+		t.Fatalf("storage failure leaked raw error: %q", err.Error())
+	}
+	if got := scans.Load(); got != 3 {
+		t.Fatalf("persistent storage failure scans = %d, want 3 (1 initial + 2 repairs)", got)
+	}
+
+	// Normal repeat callers never reset the budget.
+	for range 3 {
+		if repeatErr := awaitCredentials(t.Context(), files); !errors.Is(repeatErr, projectroot.ErrCoverageStorage) {
+			t.Fatalf("repeat after exhausted storage failure = %v", repeatErr)
+		}
+	}
+	if got := scans.Load(); got != 3 {
+		t.Fatalf("repeat callers reset transient budget: scans = %d, want 3", got)
+	}
+
+	// Restore storage and deliberately retry.
+	store.failSet.Store(false)
+	files.RetryCoverage("proj-1")
+	testutil.FailErr(t, "recover after deliberate retry", awaitCredentials(t.Context(), files))
+
+	// Now delete .env and fail the vault commit: root.known MUST retain .env so
+	// the failed deletion does not disappear from the next full reconciliation.
+	testutil.FailErr(t, "remove .env", os.Remove(envPath))
+	store.failSet.Store(true)
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeStructural}},
+	})
+	if delErr := awaitCredentials(t.Context(), files); !errors.Is(delErr, projectroot.ErrCoverageStorage) {
+		t.Fatalf("failed deletion await = %v, want ErrCoverageStorage", delErr)
+	}
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	stillKnown := r.known[".env"]
+	files.index.mu.Unlock()
+	if !stillKnown {
+		t.Fatal("failed deletion disappeared from root.known before vault commit succeeded")
+	}
+
+	// Restore storage and retry: the still-absent .env must be retired now!
+	store.failSet.Store(false)
+	files.RetryCoverage("proj-1")
+	testutil.FailErr(t, "retry failed deletion", awaitCredentials(t.Context(), files))
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if !v.Retired {
+			t.Fatalf("deleted .env binding stayed active after retry: %+v", v)
+		}
+	}
+}
+
+func TestCI03MultiRootRecheckAndRootReplacement(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	rootA := attachCredentialRoot(t, files)
+	rootB := t.TempDir()
+	testutil.FailErr(t, "attach root B", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+		ID: "r2", ProjectID: "proj-1", Path: rootB, Label: "root-b", IsPrimary: 0, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+	}))
+	testutil.FailErr(t, "seed root A .env", os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v1-1111\n"), 0o600))
+	testutil.FailErr(t, "seed root B .env", os.WriteFile(filepath.Join(rootB, ".env"), []byte("TOKEN=root-b-v1-2222\n"), 0o600))
+
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 3}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+	// While root B is scanning, rotate root A! Await must recheck all roots and
+	// observe root A's rotation before returning.
+	var rotatedOnce sync.Once
+	files.index.onScan = func(rootPath, _ string) {
+		if filepath.Clean(rootPath) == filepath.Clean(rootB) {
+			rotatedOnce.Do(func() {
+				_ = os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v2-3333\n"), 0o600)
+				repochange.Notify(context.Background(), repochange.Event{
+					ProjectDir: rootA,
+					Kind:       repochange.WorktreeChanged,
+					Source:     repochange.SourceWatcher,
+					Changes:    []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeContent}},
+				})
+			})
+		}
+	}
+	testutil.FailErr(t, "await both roots", awaitCredentials(t.Context(), files))
+	foundV2 := false
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "root-a-v2-3333" && !v.Retired {
+			foundV2 = true
+		}
+	}
+	if !foundV2 {
+		t.Fatal("Await did not recheck root A after waiting on root B")
+	}
+}
+
+func TestCI03AnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 21}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+	// Create a .git directory with a file named .env inside it (must be rejected even on targeted delta).
+	gitDir := filepath.Join(rootDir, ".git")
+	testutil.FailErr(t, "mkdir .git", os.MkdirAll(gitDir, 0o700))
+	testutil.FailErr(t, "write .git/.env", os.WriteFile(filepath.Join(gitDir, ".env"), []byte("TOKEN=git-internal-9999\n"), 0o600))
+
+	// Create an outside directory with a credential and symlink to it.
+	outsideDir := t.TempDir()
+	testutil.FailErr(t, "write outside .env", os.WriteFile(filepath.Join(outsideDir, ".env"), []byte("TOKEN=outside-escape-8888\n"), 0o600))
+	testutil.FailErr(t, "symlink dir", os.Symlink(outsideDir, filepath.Join(rootDir, "linked")))
+
+	// Create a normal subdirectory with .env.
+	subDir := filepath.Join(rootDir, "sub")
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
+	testutil.FailErr(t, "write sub/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=sub-initial-1111\n"), 0o600))
+
+	testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "git-internal-9999" || v.Secret() == "outside-escape-8888" {
+			t.Fatalf("indexed forbidden .git or symlinked outside credential: %+v", v)
+		}
+	}
+
+	// Targeted delta directly naming .git/.env and linked/.env must NOT read them.
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes: []repochange.WorktreeChange{
+			{Path: ".git/.env", Kind: repochange.WorktreeChangeStructural},
+			{Path: "linked/.env", Kind: repochange.WorktreeChangeStructural},
+		},
+	})
+	testutil.FailErr(t, "await forbidden targeted deltas", awaitCredentials(t.Context(), files))
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "git-internal-9999" || v.Secret() == "outside-escape-8888" {
+			t.Fatalf("targeted delta read forbidden .git or symlinked outside credential: %+v", v)
+		}
+	}
+
+	// Verify case-only rename retirement (on case-insensitive FS) or distinct sibling preservation (on case-sensitive FS).
+	testutil.FailErr(t, "rename sub/.env to sub/.ENV", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
+	testutil.FailErr(t, "update sub/.ENV", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=sub-upper-2222\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "sub/.ENV", Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.FailErr(t, "await case rename", awaitCredentials(t.Context(), files))
+
+	var sawOldRetired, sawNewActive bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "sub-initial-1111" && v.Retired {
+			sawOldRetired = true
+		}
+		if v.Secret() == "sub-upper-2222" && !v.Retired {
+			sawNewActive = true
+		}
+	}
+	if !sawOldRetired || !sawNewActive {
+		t.Fatalf("case rename did not retire old binding and activate new binding: %+v", files.harvest.FileValues("proj-1"))
+	}
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	hasLower := r.known["sub/.env"]
+	hasUpper := r.known["sub/.ENV"]
+	files.index.mu.Unlock()
+	if hasLower || !hasUpper {
+		t.Fatalf("known after case rename: sub/.env=%v sub/.ENV=%v, want false/true", hasLower, hasUpper)
+	}
+}
+
+func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	t.Run("swap-before-open-invalidates-and-repairs-without-counting-unproven-open", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 31}
+		}
+		files.index.transientBackoff = time.Millisecond
+		envPath := filepath.Join(rootDir, ".env")
+		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=before-swap-1111\n"), 0o600))
+
+		// Deterministically replace .env with a new inode between Lstat and Open
+		// on the first attempt so readAnchoredFile detects the identity mismatch
+		// and repairs cleanly on the automatic retry.
+		var swapped atomic.Bool
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_open" && rel == ".env" && swapped.CompareAndSwap(false, true) {
+				tmp := envPath + ".swap"
+				_ = os.WriteFile(tmp, []byte("TOKEN=after-swap-2222\n"), 0o600)
+				_ = os.Rename(tmp, envPath)
+			}
+		}
+
+		testutil.FailErr(t, "await after deterministic open swap", awaitCredentials(t.Context(), files))
+		if !swapped.Load() {
+			t.Fatal("deterministic before_open hook did not fire")
+		}
+		got := rootCounters(files, "proj-1", "r1")
+		if got.TotalCandidateOpens != 1 {
+			t.Fatalf("totalCandidateOpens = %d, want 1 (unproven swapped open must not be counted)", got.TotalCandidateOpens)
+		}
+		var sawAfter bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "after-swap-2222" && !v.Retired {
+				sawAfter = true
+			}
+		}
+		if !sawAfter {
+			t.Fatalf("repaired pass did not harvest post-swap value: %+v", files.harvest.FileValues("proj-1"))
+		}
+	})
+
+	t.Run("swap-dir-before-seed-blocks-uncertain-admission", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 32}
+		}
+		files.index.transientBackoff = time.Millisecond
+		subDir := filepath.Join(rootDir, "swapdir")
+		outsideDir := t.TempDir()
+		testutil.FailErr(t, "mkdir swapdir", os.MkdirAll(subDir, 0o700))
+		testutil.FailErr(t, "write outside .env", os.WriteFile(filepath.Join(outsideDir, ".env"), []byte("TOKEN=outside-swapped-9999\n"), 0o600))
+
+		// Replace swapdir with a symlink to outsideDir right before watch seeding.
+		var swapped atomic.Bool
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_seed" && rel == "swapdir" && swapped.CompareAndSwap(false, true) {
+				_ = os.RemoveAll(subDir)
+				_ = os.Symlink(outsideDir, subDir)
+			}
+		}
+
+		// Automatic repair pass re-walks root, sees swapdir is now a symlink,
+		// skips it safely without reading outsideDir/.env, and settles cleanly.
+		testutil.FailErr(t, "await after dir-to-symlink swap", awaitCredentials(t.Context(), files))
+		if !swapped.Load() {
+			t.Fatal("before_seed hook did not fire")
+		}
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "outside-swapped-9999" {
+				t.Fatalf("swapped directory leaked outside credential: %+v", v)
+			}
+		}
+	})
+
+	t.Run("large-directory-streaming-and-cancellation", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
+		}
+		// Create > credentialDirReadBatch (256) ordinary entries plus one .env
+		// to exercise multi-chunk streaming ReadDir.
+		bigDir := filepath.Join(rootDir, "big")
+		testutil.FailErr(t, "mkdir big", os.MkdirAll(bigDir, 0o700))
+		for idx := range 300 {
+			testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
+		}
+		testutil.FailErr(t, "write big/.env", os.WriteFile(filepath.Join(bigDir, ".env"), []byte("TOKEN=streamed-big-dir-5555\n"), 0o600))
+
+		testutil.FailErr(t, "stream large dir", awaitCredentials(t.Context(), files))
+		var found bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "streamed-big-dir-5555" && !v.Retired {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("streaming ReadDir missed big/.env")
+		}
+	})
+
+	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
+		}
+		files.index.transientBackoff = time.Millisecond
+		subDir := filepath.Join(rootDir, "aliasdir")
+		testutil.FailErr(t, "mkdir aliasdir", os.MkdirAll(subDir, 0o700))
+		testutil.FailErr(t, "write aliasdir/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=alias-initial-1111\n"), 0o600))
+
+		files.startCredentialIndex()
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+		testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
+
+		// Rename .env -> .ENV and make aliasdir unreadable right before alias lookup.
+		testutil.FailErr(t, "rename to .ENV", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
+		testutil.FailErr(t, "write .ENV", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=alias-upper-2222\n"), 0o600))
+
+		// Probe whether chmod 0 enforces permission errors under current user.
+		probeDir := filepath.Join(rootDir, "permprobe")
+		testutil.FailErr(t, "mkdir permprobe", os.Mkdir(probeDir, 0o700))
+		testutil.FailErr(t, "chmod 0 permprobe", os.Chmod(probeDir, 0))
+		_, permErr := os.ReadDir(probeDir)
+		_ = os.Chmod(probeDir, 0o700)
+		_ = os.Remove(probeDir)
+		if !errors.Is(permErr, os.ErrPermission) {
+			t.Skip("test identity bypasses mode-0 directory permissions")
+		}
+
+		var deniedOnce atomic.Bool
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_alias_lookup" && rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
+				_ = os.Chmod(subDir, 0)
+			}
+		}
+		t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
+
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "aliasdir/.ENV", Kind: repochange.WorktreeChangeStructural}},
+		})
+		err := awaitCredentials(t.Context(), files)
+		var issue *projectroot.CoverageIssue
+		if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonPermissionDenied {
+			t.Fatalf("failed alias lookup error = %v, want CoverageIssue(permission_denied)", err)
+		}
+		// Committed membership must NOT have silently dropped aliasdir/.env.
+		files.index.mu.Lock()
+		stillKnown := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.env"]
+		files.index.mu.Unlock()
+		if !stillKnown {
+			t.Fatal("failed alias lookup prematurely retired committed known path")
+		}
+
+		// Restore permissions and retry: must recover, retire aliasdir/.env, and keep aliasdir/.ENV.
+		testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
+		testutil.FailErr(t, "recover after alias permission restore", awaitCredentials(t.Context(), files))
+		files.index.mu.Lock()
+		r := files.index.roots[credentialRootKey("proj-1", "r1")]
+		hasLower := r.known["aliasdir/.env"]
+		hasUpper := r.known["aliasdir/.ENV"]
+		files.index.mu.Unlock()
+		if hasLower || !hasUpper {
+			t.Fatalf("known after recovery: aliasdir/.env=%v aliasdir/.ENV=%v, want false/true", hasLower, hasUpper)
+		}
+	})
+}

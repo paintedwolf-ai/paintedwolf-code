@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +11,8 @@ import (
 )
 
 const (
-	// maxPendingBatchPaths matches the debouncer's per-batch path cap.
+	// maxPendingBatchPaths bounds both unique paths and total retained path
+	// occurrences per root stream, matching the debouncer's per-batch cap.
 	maxPendingBatchPaths = 65536
 	// maxPendingBatchEvents bounds queued generation metadata per root stream.
 	maxPendingBatchEvents = 4096
@@ -25,7 +25,7 @@ const reasonPendingOverflow = "pending_overflow"
 type credentialPendingStream struct {
 	events           []queuedCredentialEvent
 	age              credentialQueueAge
-	uniquePaths      map[string]struct{}
+	totalPaths       int
 	overflowed       bool
 	overflowEpoch    repochange.Epoch
 	overflowEarliest uint64
@@ -58,35 +58,30 @@ func (s *credentialPendingStream) oldestAgeMS(now time.Time) int64 {
 func (s *credentialPendingStream) reset() {
 	s.events = nil
 	s.age = credentialQueueAge{}
-	s.uniquePaths = nil
+	s.totalPaths = 0
 	s.overflowed = false
 	s.overflowEpoch = repochange.Epoch{}
 	s.overflowEarliest = 0
 	s.overflowQueuedAt = time.Time{}
 }
 
-func (s *credentialPendingStream) enqueue(ev repochange.Event, now time.Time, caseInsensitive bool) {
+func eventPathCount(ev repochange.Event) int {
+	if len(ev.Changes) > 0 {
+		return len(ev.Changes)
+	}
+	return len(ev.Paths)
+}
+
+func (s *credentialPendingStream) enqueue(ev repochange.Event, now time.Time) {
 	evEpoch := eventEpoch(ev)
 	if s.overflowed {
 		s.recordOverflowEpoch(ev, evEpoch, now)
 		return
 	}
-	if len(s.events) >= maxPendingBatchEvents {
+	evPaths := eventPathCount(ev)
+	if len(s.events) >= maxPendingBatchEvents || s.totalPaths+evPaths > maxPendingBatchPaths {
 		s.collapseToOverflow(ev, evEpoch, now)
 		return
-	}
-	keys := eventAliasKeys(ev, caseInsensitive)
-	if len(s.uniquePaths)+len(keys) > maxPendingBatchPaths {
-		added := 0
-		for _, k := range keys {
-			if _, ok := s.uniquePaths[k]; !ok {
-				added++
-			}
-		}
-		if len(s.uniquePaths)+added > maxPendingBatchPaths {
-			s.collapseToOverflow(ev, evEpoch, now)
-			return
-		}
 	}
 	at, found := slices.BinarySearchFunc(s.events, ev.WorktreeEpoch, func(queued queuedCredentialEvent, value uint64) int {
 		return compareUint(queued.event.WorktreeEpoch, value)
@@ -94,16 +89,13 @@ func (s *credentialPendingStream) enqueue(ev repochange.Event, now time.Time, ca
 	if found && s.events[at].event.EpochBootID == ev.EpochBootID && s.events[at].event.Kind == ev.Kind {
 		// Merge duplicate epoch delivery conservatively instead of duplicating queue entries.
 		if hasResyncChange(ev) || ev.DebounceCollapsed {
+			s.totalPaths -= eventPathCount(s.events[at].event)
 			s.events[at].event = ev
+			s.totalPaths += evPaths
 		}
 		return
 	}
-	if s.uniquePaths == nil && len(keys) > 0 {
-		s.uniquePaths = make(map[string]struct{}, len(keys))
-	}
-	for _, k := range keys {
-		s.uniquePaths[k] = struct{}{}
-	}
+	s.totalPaths += evPaths
 	seq := s.age.push(now)
 	s.events = slices.Insert(s.events, at, queuedCredentialEvent{event: ev, queuedAt: now, ageSeq: seq})
 }
@@ -126,7 +118,7 @@ func (s *credentialPendingStream) collapseToOverflow(ev repochange.Event, evEpoc
 	}
 	s.events = nil
 	s.age = credentialQueueAge{}
-	s.uniquePaths = nil
+	s.totalPaths = 0
 	s.overflowed = true
 	s.overflowEpoch = high
 	s.overflowEarliest = earliest
@@ -151,12 +143,13 @@ func (s *credentialPendingStream) discardUpTo(cut repochange.Epoch) int {
 		drop := eventEpoch(item.event).BootID == cut.BootID && item.event.WorktreeEpoch <= cut.Value
 		if drop {
 			s.age.remove(item.ageSeq)
+			s.totalPaths -= eventPathCount(item.event)
 			discarded++
 		}
 		return drop
 	})
-	if len(s.events) == 0 {
-		s.uniquePaths = nil
+	if len(s.events) == 0 || s.totalPaths < 0 {
+		s.totalPaths = 0
 	}
 	if s.overflowed && s.overflowEpoch.BootID == cut.BootID && s.overflowEpoch.Value <= cut.Value {
 		s.overflowed = false
@@ -166,6 +159,17 @@ func (s *credentialPendingStream) discardUpTo(cut repochange.Epoch) int {
 		discarded++
 	}
 	return discarded
+}
+
+func (s *credentialPendingStream) popFront() queuedCredentialEvent {
+	item := s.events[0]
+	s.age.remove(item.ageSeq)
+	s.events = s.events[1:]
+	s.totalPaths -= eventPathCount(item.event)
+	if len(s.events) == 0 || s.totalPaths < 0 {
+		s.totalPaths = 0
+	}
+	return item
 }
 
 func eventEarliestEpoch(ev repochange.Event) uint64 {
@@ -183,44 +187,10 @@ func normalizeBatchRelPath(raw string) string {
 	return clean
 }
 
-func pathAliasKey(rel string, caseInsensitive bool) string {
-	if caseInsensitive {
-		return strings.ToLower(rel)
-	}
-	return rel
-}
-
-func defaultCaseInsensitiveFS() bool {
-	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
-}
-
-func eventAliasKeys(ev repochange.Event, caseInsensitive bool) []string {
-	if len(ev.Changes) > 0 {
-		out := make([]string, 0, len(ev.Changes))
-		for _, ch := range ev.Changes {
-			if norm := normalizeBatchRelPath(ch.Path); norm != "" {
-				out = append(out, pathAliasKey(norm, caseInsensitive))
-			}
-		}
-		return out
-	}
-	out := make([]string, 0, len(ev.Paths))
-	for _, p := range ev.Paths {
-		if norm := normalizeBatchRelPath(p); norm != "" {
-			out = append(out, pathAliasKey(norm, caseInsensitive))
-		}
-	}
-	return out
-}
-
-func isCredentialCandidatePath(rel string, caseInsensitive bool) bool {
-	if protectedpath.IsCredentialFile(rel) {
-		return true
-	}
-	if caseInsensitive {
-		return protectedpath.IsCredentialFile(strings.ToLower(rel))
-	}
-	return false
+// isCredentialCandidatePath checks both exact and case-folded spellings so
+// case-insensitive volumes never skip a candidate on the fast path.
+func isCredentialCandidatePath(rel string) bool {
+	return protectedpath.IsCredentialFile(rel) || protectedpath.IsCredentialFile(strings.ToLower(rel))
 }
 
 // isProvenIrrelevantContent reports whether ev is strictly a content-only edit
@@ -238,26 +208,53 @@ func isProvenIrrelevantContent(root *credentialRoot, ev repochange.Event) bool {
 		if norm == "" || norm == "." {
 			return false
 		}
-		if isCredentialCandidatePath(norm, root.caseInsensitive) || root.hasKnownMatchLocked(norm) {
+		if isCredentialCandidatePath(norm) || root.hasKnownMatchLocked(norm) {
 			return false
 		}
 	}
 	return true
 }
 
-// deduplicateScopes coalesces overlapping root-relative scopes using segment
-// boundaries and the root's filesystem alias rules. A subtree subsumes its
-// descendants; a file is never treated as a subtree by raw string prefix.
-func deduplicateScopes(paths []string, caseInsensitive bool) []string {
+// comparePathSegments orders normalized slash-separated paths so every
+// descendant of a directory sorts immediately after that directory and before
+// any sibling sharing a non-segment prefix (e.g. "a" < "a/b" < "a-b" < "a.env").
+func comparePathSegments(a, b string) int {
+	n := min(len(a), len(b))
+	for idx := range n {
+		ca, cb := a[idx], b[idx]
+		if ca == cb {
+			continue
+		}
+		if ca == '/' {
+			return -1
+		}
+		if cb == '/' {
+			return 1
+		}
+		if ca < cb {
+			return -1
+		}
+		return 1
+	}
+	return len(a) - len(b)
+}
+
+func isSegmentSubsumed(candidate, parent string) bool {
+	if candidate == parent {
+		return true
+	}
+	return len(candidate) > len(parent) && candidate[len(parent)] == '/' && strings.HasPrefix(candidate, parent)
+}
+
+// deduplicateScopes coalesces overlapping root-relative scopes in O(N log N)
+// time using segment boundaries while preserving distinct spellings when
+// filesystem aliasing is unproven. A subtree subsumes its descendants; a file
+// is never treated as a subtree by raw string prefix.
+func deduplicateScopes(paths []string) []string {
 	if len(paths) == 0 {
 		return nil
 	}
-	type entry struct {
-		path  string
-		alias string
-		depth int
-	}
-	items := make([]entry, 0, len(paths))
+	normalized := make([]string, 0, len(paths))
 	for _, raw := range paths {
 		norm := normalizeBatchRelPath(raw)
 		if norm == "" {
@@ -266,32 +263,18 @@ func deduplicateScopes(paths []string, caseInsensitive bool) []string {
 		if norm == "." {
 			return []string{"."}
 		}
-		items = append(items, entry{
-			path:  norm,
-			alias: pathAliasKey(norm, caseInsensitive),
-			depth: strings.Count(norm, "/"),
-		})
+		normalized = append(normalized, norm)
 	}
-	slices.SortFunc(items, func(a, b entry) int {
-		if a.depth != b.depth {
-			return a.depth - b.depth
+	if len(normalized) == 0 {
+		return nil
+	}
+	slices.SortFunc(normalized, comparePathSegments)
+	out := make([]string, 0, len(normalized))
+	for _, p := range normalized {
+		if len(out) > 0 && isSegmentSubsumed(p, out[len(out)-1]) {
+			continue
 		}
-		return strings.Compare(a.alias, b.alias)
-	})
-	kept := make([]entry, 0, len(items))
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		subsumed := false
-		for _, parent := range kept {
-			if item.alias == parent.alias || strings.HasPrefix(item.alias, parent.alias+"/") {
-				subsumed = true
-				break
-			}
-		}
-		if !subsumed {
-			kept = append(kept, item)
-			out = append(out, item.path)
-		}
+		out = append(out, p)
 	}
 	return out
 }
@@ -341,8 +324,7 @@ func freezeContiguousBatchLocked(
 		ev := item.event
 		evEpoch := eventEpoch(ev)
 		if evEpoch.BootID == cursor.BootID && evEpoch.Value <= cursor.Value {
-			stream.age.remove(item.ageSeq)
-			stream.events = stream.events[1:]
+			stream.popFront()
 			res.discarded++
 			continue
 		}
@@ -353,8 +335,7 @@ func freezeContiguousBatchLocked(
 			}
 			break
 		}
-		stream.age.remove(item.ageSeq)
-		stream.events = stream.events[1:]
+		stream.popFront()
 		consumed++
 		if res.earliest == 0 {
 			res.earliest = eventEarliestEpoch(ev)
@@ -369,18 +350,12 @@ func freezeContiguousBatchLocked(
 			res.kind = frozenFull
 			res.cause = fullCause
 			res.reason = fullReason
-			if len(stream.events) == 0 {
-				stream.uniquePaths = nil
-			}
 			return res
 		}
 		if res.cause == "" {
 			res.cause = fullCause
 			res.reason = fullReason
 		}
-	}
-	if len(stream.events) == 0 {
-		stream.uniquePaths = nil
 	}
 	if consumed == 0 {
 		if stream.overflowed {
@@ -393,7 +368,7 @@ func freezeContiguousBatchLocked(
 		return res
 	}
 	if len(scopes) > 0 {
-		deduped := deduplicateScopes(scopes, root.caseInsensitive)
+		deduped := deduplicateScopes(scopes)
 		if len(deduped) == 1 && deduped[0] == "." {
 			res.kind = frozenFull
 			res.cause = "full_requested"
@@ -466,7 +441,7 @@ func appendEventScopesLocked(root *credentialRoot, ev repochange.Event, scopes *
 				return false
 			}
 			if ch.Kind == repochange.WorktreeChangeContent &&
-				!isCredentialCandidatePath(norm, root.caseInsensitive) &&
+				!isCredentialCandidatePath(norm) &&
 				!root.hasKnownMatchLocked(norm) {
 				continue
 			}
@@ -560,20 +535,15 @@ func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) int {
 		ev := item.event
 		evEpoch := eventEpoch(ev)
 		if evEpoch.BootID == cursor.BootID && evEpoch.Value <= cursor.Value {
-			stream.age.remove(item.ageSeq)
-			stream.events = stream.events[1:]
+			stream.popFront()
 			continue
 		}
 		if !ev.ContiguousAfter(cursor) || !isProvenIrrelevantContent(root, ev) {
 			break
 		}
-		stream.age.remove(item.ageSeq)
-		stream.events = stream.events[1:]
+		stream.popFront()
 		cursor = evEpoch
 		drained++
-	}
-	if len(stream.events) == 0 {
-		stream.uniquePaths = nil
 	}
 	if drained > 0 {
 		if isCredStream {
