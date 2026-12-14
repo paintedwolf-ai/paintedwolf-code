@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -745,12 +746,13 @@ func pc11RenderRootAgentsMD() (string, error) {
 // one bound transcript.ProjectFor receipt per invocation with per-block token
 // counting and per-result chunk capping.
 func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitCounter) (int, error) {
+	// Tool call IDs follow providerwire/tool_calls.go:155 ("call_" + 8 hex chars).
 	specs := []struct {
 		callID, name, goal, handle, invID, msgID string
 	}{
-		{"call_wf_a", "worker-a", "Inspect worker_a.go and report WorkerAnchorA.", "task#1", "00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000111"},
-		{"call_wf_b", "worker-b", "Inspect worker_b.go and report WorkerAnchorB.", "task#2", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112"},
-		{"call_wf_c", "worker-c", "Inspect worker_c.go and report WorkerAnchorC.", "task#3", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113"},
+		{"call_00000002", "worker-a", "Inspect worker_a.go and report WorkerAnchorA.", "task#1", "00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000111"},
+		{"call_00000003", "worker-b", "Inspect worker_b.go and report WorkerAnchorB.", "task#2", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112"},
+		{"call_00000004", "worker-c", "Inspect worker_c.go and report WorkerAnchorC.", "task#3", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113"},
 	}
 	total := 0
 	for _, s := range specs {
@@ -1433,7 +1435,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	reqTaskBlocks, err := pc11ProjectGenericToolBlocks("request_tools", "call_wf_load_task", string(reqTaskRaw))
+	reqTaskBlocks, err := pc11ProjectGenericToolBlocks("request_tools", "call_00000001", string(reqTaskRaw))
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -1524,7 +1526,58 @@ type pc11ExecutableSourceCounts struct {
 	workerVolatileTail  int
 }
 
-// measurePC11ExecutableScriptedSources counts actual shipped prompt files,
+// pc11RenderCoordinatorStandingPrompt renders the actual coordinator standing
+// prompt templates (expanding all {% include "partials/..." %} directives) using
+// prompts.NewFileTemplateEngineLayers and the declared surface plan.
+func pc11RenderCoordinatorStandingPrompt(
+	counter promptcachesim.UnitCounter,
+	surfaceID, surfaceTpl, modeTpl string,
+) (int, error) {
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return 0, fmt.Errorf("load tool profiles: %w", err)
+	}
+	plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
+	if err != nil {
+		return 0, fmt.Errorf("compile surface plan %s: %w", surfaceID, err)
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  toolProfiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: surfaceID,
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
+	}
+	vars, err := prompts.Vars(reader, map[string]any{"project_dir": "/workspace"})
+	if err != nil {
+		return 0, fmt.Errorf("build prompt vars %s: %w", surfaceID, err)
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	total := 0
+	for _, tpl := range []string{"agents/coordinator-core.md", surfaceTpl, modeTpl} {
+		rendered, rErr := engine.Render(context.Background(), tpl, vars)
+		if rErr != nil {
+			return 0, fmt.Errorf("render %s (%s): %w", tpl, surfaceID, rErr)
+		}
+		n, cErr := counter.Count(rendered)
+		if cErr != nil {
+			return 0, fmt.Errorf("count %s (%s): %w", tpl, surfaceID, cErr)
+		}
+		total += n
+	}
+	return total, nil
+}
+
+// measurePC11ExecutableScriptedSources counts actual rendered shipped prompts,
 // active tool JSON schemas from toolschema.LoadBundled() filtered by
 // coordinator-surfaces.yaml and explore_readonly.yaml, deterministic
 // host_48cell_matrix_test.go occurrence payloads, and shipped volatile-tail
@@ -1535,29 +1588,20 @@ func measurePC11ExecutableScriptedSources(
 	profile promptcachesim.ResolvedProfile,
 	counter promptcachesim.UnitCounter,
 ) (pc11ExecutableSourceCounts, error) {
-	askPromptTokens, err := pc11CountShippedFiles(counter,
-		"packs/painted-wolf/platform/agents/prompts/coordinator-core.md",
-		"packs/painted-wolf/platform/agents/prompts/coordinator-surface-ask.md",
-		"packs/painted-wolf/platform/agents/prompts/coordinator-mode-observe-investigate.md",
-		"packs/painted-wolf/platform/agents/prompts/_shell.md",
+	askPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "observe_investigate", "agents/coordinator-surface-ask.md", "agents/coordinator-mode-observe-investigate.md",
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	buildPromptTokens, err := pc11CountShippedFiles(counter,
-		"packs/painted-wolf/platform/agents/prompts/coordinator-core.md",
-		"packs/painted-wolf/platform/agents/prompts/coordinator-surface-build.md",
-		"packs/painted-wolf/implement/agents/prompts/coordinator-mode-implement-investigate.md",
-		"packs/painted-wolf/platform/agents/prompts/_shell.md",
+	buildPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "implement_investigate", "agents/coordinator-surface-build.md", "agents/coordinator-mode-implement-investigate.md",
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	parkPromptTokens, err := pc11CountShippedFiles(counter,
-		"packs/painted-wolf/platform/agents/prompts/coordinator-core.md",
-		"packs/painted-wolf/platform/agents/prompts/coordinator-surface-build.md",
-		"packs/painted-wolf/implement/agents/prompts/coordinator-mode-implement-park.md",
-		"packs/painted-wolf/platform/agents/prompts/_shell.md",
+	parkPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "implement_park", "agents/coordinator-surface-build.md", "agents/coordinator-mode-implement-park.md",
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -1897,16 +1941,26 @@ func pc11EvaluateBackgroundAdoption(
 	rowTriggered bool,
 	policy pc11DeclaredCompactionPolicy,
 ) (dropCount int, adopt bool) {
+	return pc11EvaluateBackgroundAdoptionBounded(histTurns, len(histTurns), curHistDriver, curRows, targetRoom, rowTriggered, policy)
+}
+
+func pc11EvaluateBackgroundAdoptionBounded(
+	histTurns []pc11HistTurn,
+	eligibleCount, curHistDriver, curRows, targetRoom int,
+	rowTriggered bool,
+	policy pc11DeclaredCompactionPolicy,
+) (dropCount int, adopt bool) {
 	minRetainedRows := max(policy.pruneProtectTailMessages, policy.keepRecentMessages)
 	initialSlice := policy.messageSlice
 	if initialSlice <= 0 {
 		initialSlice = 80
 	}
 	maxPageRows := min(messageview.MaxCompactionRows, initialSlice*4)
+	eligibleTurns := histTurns[:min(len(histTurns), max(0, eligibleCount))]
 
 	for pageLimit := initialSlice; ; {
 		drops, simRows, droppedNewTokens, droppedNewRows, exhausted := pc11SliceBackgroundPage(
-			histTurns, curHistDriver, curRows, targetRoom, minRetainedRows, pageLimit, policy.keepRecentMessages,
+			eligibleTurns, curHistDriver, curRows, targetRoom, minRetainedRows, pageLimit, policy.keepRecentMessages,
 		)
 		if drops == 0 || droppedNewRows == 0 {
 			return 0, false
@@ -1923,6 +1977,81 @@ func pc11EvaluateBackgroundAdoption(
 		}
 		pageLimit = min(maxPageRows, max(pageLimit+1, pageLimit*2))
 	}
+}
+
+// pc11ActiveWorkingSetAlloc derives the active-turn working-set allocation from
+// declared constants (working_set.go:13,15,24-34 and compaction/tokens.go:92-104).
+func pc11ActiveWorkingSetAlloc(effectiveLiveBudget, hardCeiling, targetTokens int) (rows, tokens int) {
+	const (
+		activeTurnWorkingSetRows = 128
+		activeTurnRecentTokens   = 16384
+		defaultColdStartTokens   = 14000
+		coldStartMaxWindowPct    = 25
+	)
+	coldStart := defaultColdStartTokens
+	if effectiveLiveBudget > 0 {
+		coldStart = min(coldStart, effectiveLiveBudget*coldStartMaxWindowPct/100)
+	}
+	tokens = max(activeTurnRecentTokens, targetTokens/2)
+	if historyShare := hardCeiling - coldStart; historyShare > 0 {
+		tokens = min(tokens, historyShare)
+	}
+	return activeTurnWorkingSetRows, tokens
+}
+
+// pc11AdvanceWorkingSetStart holds the active working-set cutoff while its
+// suffix fits within (allocRows, allocTokens) and advances it by lessReserve()
+// (stable_cutoff.go:17,39-48) once exceeded.
+func pc11AdvanceWorkingSetStart(histTurns []pc11HistTurn, wsStart, allocRows, allocTokens int) int {
+	if len(histTurns) <= 1 {
+		return 0
+	}
+	wsStart = min(max(wsStart, 1), len(histTurns)-1)
+	wsRows, wsTokens := 0, 0
+	for i := wsStart; i < len(histTurns); i++ {
+		wsRows += histTurns[i].rows
+		wsTokens += histTurns[i].capTokens
+	}
+	if wsRows <= allocRows && wsTokens <= allocTokens {
+		return wsStart
+	}
+	const prefixGridRowStep = 32
+	targetRows := allocRows - min(prefixGridRowStep, allocRows/2)
+	tokenReserve := min(max(2048, allocTokens/16), allocTokens/4)
+	targetTokens := allocTokens - tokenReserve
+	for wsStart < len(histTurns)-1 && (wsRows > targetRows || wsTokens > targetTokens) {
+		wsRows -= histTurns[wsStart].rows
+		wsTokens -= histTurns[wsStart].capTokens
+		wsStart++
+	}
+	return wsStart
+}
+
+// pc11ForegroundFitTrigger evaluates the declared foreground request fit gate
+// (request_fit.go:107,137-138,212-217): requestInputLimit, physical ceiling,
+// and the +10% composition-change calibration margin on warm turns.
+func pc11ForegroundFitTrigger(
+	step, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
+) (triggered bool, targetRoom int) {
+	inputLimit := hardCeiling
+	if hardCeiling > 0 {
+		inputLimit = max(hardCeiling, frameInput+hardCeiling/4)
+	}
+	ceiling := inputLimit
+	if physicalResidual > 0 && (ceiling <= 0 || physicalResidual < ceiling) {
+		ceiling = physicalResidual
+	}
+	rawInput := frameInput + curHistDriver + stepNewCap
+	calibrated := rawInput
+	if step > 1 {
+		calibrated = rawInput + (rawInput+9)/10
+	}
+	if (hardCeiling > 0 && rawInput > hardCeiling) || (ceiling > 0 && calibrated > ceiling) {
+		availHist := max(0, (ceiling-frameInput)*10/11-stepNewCap)
+		histReserve := min(max(2048, availHist/16), availHist/4)
+		return true, max(0, availHist-histReserve)
+	}
+	return false, 0
 }
 
 func pc11SliceBackgroundPage(
@@ -1986,13 +2115,15 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	hardCeiling := min(manifest.Window.EffectiveLiveBudgetTokens, maxForeground)
 	fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 	// Row-count compaction bound from canonicalTailBounds (canonical_window.go:21):
-	// min(MaxCompactionRows, max(UncompactedLimit, ModelContextWindow/512)).
-	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.PhysicalWindowTokens/512))
+	// min(MaxCompactionRows, max(UncompactedLimit, ModelContextWindow/512)), where
+	// ApplyLiveBudget sets ModelContextWindow to EffectiveLiveBudgetTokens (compaction.yaml:5).
+	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.EffectiveLiveBudgetTokens/512))
 	compPolicy, err := pc11LoadDeclaredCompactionPolicy(cfg)
 	if err != nil {
 		return pc11ScriptedWorkloadPlan{}, err
 	}
 	targetTokens := manifest.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
+	wsAllocRows, wsAllocTokens := pc11ActiveWorkingSetAlloc(manifest.Window.EffectiveLiveBudgetTokens, hardCeiling, targetTokens)
 
 	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, routeKind, cfg, profile, counter)
 	if err != nil {
@@ -2042,6 +2173,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	curHistCap := 0
 	curHistMin := 0
 	curRows := 0
+	wsStart := 0
 	cutCount := 0
 	firstCutStep := 0
 
@@ -2050,6 +2182,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepRows := 2 // assistant tool_use + user tool_result
 		if step == 1 {
 			stepRows = 1 // opening user prompt
+		}
+		if workload == "restart_mid_session" && step == 151 {
+			// Boot 2 starts a new human submission, closing Boot 1's active working set.
+			wsStart = len(histTurns)
+		} else if len(histTurns) > 1 {
+			wsStart = pc11AdvanceWorkingSetStart(histTurns, wsStart, wsAllocRows, wsAllocTokens)
 		}
 		stepStandingDriver := coordStandingDriver
 		stepStandingMin := coordStandingMin
@@ -2068,24 +2206,34 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepPerSendOverhead := stepVolatile + framingAllowance
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
-		budgetEst := stepStandingDriver + curHistDriver + stepNewCap + stepPerSendOverhead
-		foregroundFit, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
+		frameInput := stepStandingDriver + stepPerSendOverhead
+		budgetEst := frameInput + curHistDriver + stepNewCap
+		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(step, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual)
+		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
 			curRows, curRows+stepRows, maxLiveRows, compPolicy,
 		)
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if foregroundFit {
+		if workload == "restart_mid_session" && step == 151 && cutCount > 0 {
+			// Documented restart-after-compaction cutoff rebuild (stable_cutoff.go:255):
+			// losing in-memory cutoffTracker state after Boot 1 compaction costs one
+			// explained reset; uncompacted sessions (cutCount == 0) stay warm (I8).
+			authorizedCut = true
+			cutCount++
+			retCap = curHistCap
+			retMin = curHistMin
+		} else if fgFit {
 			authorizedCut = true
 			cutCount++
 			if firstCutStep == 0 {
 				firstCutStep = step
 			}
-			targetRoom := max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead)
 			targetRows := maxLiveRows - stepRows
-			for len(histTurns) > 0 {
-				overTokens := curHistDriver > targetRoom
+			droppedCount := 0
+			for len(histTurns) > 1 {
+				overTokens := curHistDriver > fgTargetRoom
 				overRows := curRows > targetRows && curRows-histTurns[0].rows >= compPolicy.pruneProtectTailMessages
 				if !overTokens && !overRows {
 					break
@@ -2096,7 +2244,9 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				curHistCap -= dropped.capTokens
 				curHistMin -= dropped.minTokens
 				curRows -= dropped.rows
+				droppedCount++
 			}
+			wsStart = max(0, wsStart-droppedCount)
 			retCap = curHistCap
 			retMin = curHistMin
 		} else if backgroundEligible {
@@ -2104,7 +2254,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead),
 				max(0, targetTokens-compPolicy.summaryMessageTokens-stepNewCap),
 			)
-			dropCount, adopt := pc11EvaluateBackgroundAdoption(histTurns, curHistDriver, curRows, bgTargetRoom, rowTriggered, compPolicy)
+			dropCount, adopt := pc11EvaluateBackgroundAdoptionBounded(histTurns, wsStart, curHistDriver, curRows, bgTargetRoom, rowTriggered, compPolicy)
 			if adopt {
 				authorizedCut = true
 				cutCount++
@@ -2121,6 +2271,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				histTurns = histTurns[dropCount:]
 				// Account for the bounded compaction summary row replacing dropped prefix.
 				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: 1, isSummary: true}}, histTurns...)
+				wsStart = max(1, wsStart-dropCount+1)
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
 				curRows++
@@ -3419,17 +3570,19 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest 32k_auto", planErr)
 
 				// Derive expected first compaction/overflow independently from the
-				// declared compaction.yaml policy (never calling production compaction).
+				// declared compaction.yaml + working_set + request_fit policy.
 				hardCeiling := min(man32k.Window.EffectiveLiveBudgetTokens, plan.inputs.MaxForegroundInputTokens)
 				fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 				compPolicy, polErr := pc11LoadDeclaredCompactionPolicy(cfg)
 				testutil.FailErr(t, "pc11LoadDeclaredCompactionPolicy", polErr)
 				targetTokens := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
+				wsAllocRows, wsAllocTokens := pc11ActiveWorkingSetAlloc(man32k.Window.EffectiveLiveBudgetTokens, hardCeiling, targetTokens)
 				perSendBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
 				expectedFirstCut := 0
 				var simTurns []pc11HistTurn
 				accHist := 0
 				accRows := 0
+				wsStart := 0
 				for _, ps := range plan.steps {
 					if ps.producer != modelcall.ProducerCoordinator {
 						continue
@@ -3438,8 +3591,12 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if ps.occurrenceIndex == 1 {
 						stepRows = 1
 					}
+					if len(simTurns) > 1 {
+						wsStart = pc11AdvanceWorkingSetStart(simTurns, wsStart, wsAllocRows, wsAllocTokens)
+					}
+					fgFit, _ := pc11ForegroundFitTrigger(ps.occurrenceIndex, perSendBase, accHist, ps.newHistoryCapTokens, hardCeiling, plan.inputs.PhysicalResidualTokens)
 					budgetEst := perSendBase + accHist + ps.newHistoryCapTokens
-					fgFit, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
+					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
 						accRows, accRows+stepRows, plan.inputs.MaxLiveHistoryRows, compPolicy,
 					)
@@ -3449,7 +3606,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 							max(0, hardCeiling-fitReserve-perSendBase-ps.newHistoryCapTokens),
 							max(0, targetTokens-compPolicy.summaryMessageTokens-ps.newHistoryCapTokens),
 						)
-						_, adoptBg = pc11EvaluateBackgroundAdoption(simTurns, accHist, accRows, bgRoom, rowTrig, compPolicy)
+						_, adoptBg = pc11EvaluateBackgroundAdoptionBounded(simTurns, wsStart, accHist, accRows, bgRoom, rowTrig, compPolicy)
 					}
 					if fgFit || adoptBg {
 						expectedFirstCut = ps.occurrenceIndex
@@ -3930,6 +4087,72 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 				t.Fatalf("expected I12/missing_tier_hit at step 15 on %s, got %+v", routeKind, cutRep.Violations)
 			}
 		})
+	}
+}
+
+// TestPC11WorkingSetAndForegroundFitPolicy verifies the declared active
+// working-set allocation/reserve advance (working_set.go, stable_cutoff.go),
+// foreground fit +10% calibration margin (request_fit.go), and restart-after-
+// compaction cutoff rebuild (authorized ONLY when Boot 1 compacted).
+func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
+	pc11InstallScopedAnchorRegistry(t)
+	// 1. Active working-set allocation holds cutoff while within (rows, tokens)
+	//    and advances by lessReserve() once exceeded.
+	wsRows, wsTokens := pc11ActiveWorkingSetAlloc(24576, 24576, 8601)
+	if wsRows != 128 || wsTokens != 16384 {
+		t.Fatalf("32k_auto working-set alloc = (%d,%d), want (128,16384)", wsRows, wsTokens)
+	}
+	turns := make([]pc11HistTurn, 10)
+	turns[0] = pc11HistTurn{capTokens: 20, rows: 1}
+	for i := 1; i < len(turns); i++ {
+		turns[i] = pc11HistTurn{capTokens: 400, rows: 2}
+	}
+	if got := pc11AdvanceWorkingSetStart(turns, 1, 128, 16384); got != 1 {
+		t.Fatalf("working-set within alloc advanced to %d, want held 1", got)
+	}
+	if got := pc11AdvanceWorkingSetStart(turns, 1, 128, 3000); got <= 1 {
+		t.Fatalf("working-set over token alloc stayed at %d, want >1", got)
+	}
+
+	// 2. Foreground fit +10% calibration margin on warm turns (step > 1):
+	//    raw=22341 -> 22341+2235=24576 <= 24576 (no fit);
+	//    raw=22342 -> 22342+2235=24577 > 24576 (fit triggered).
+	if trig, _ := pc11ForegroundFitTrigger(2, 15000, 7000, 341, 24576, 24576); trig {
+		t.Fatal("expected calibrated 24576 == ceiling not to trigger foreground fit")
+	}
+	if trig, targetRoom := pc11ForegroundFitTrigger(2, 15000, 7000, 342, 24576, 24576); !trig || targetRoom <= 0 {
+		t.Fatalf("expected calibrated 24577 > ceiling to trigger foreground fit with positive targetRoom, got trig=%v targetRoom=%d", trig, targetRoom)
+	}
+
+	// 3. Restart-after-compaction cutoff rebuild:
+	//    1m_explicit has 0 Boot-1 cuts -> Boot 2 step 151 MUST NOT authorize a cut (I8 warm restart).
+	//    131k_explicit compacts in Boot 1 -> Boot 2 step 151 authorizes the single cutoffRebuilt reset.
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	manifests, err := BuildAllowanceMatrix(cfg)
+	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+	sched := mustSyntheticTariff(t)
+	counter := promptcachesim.NewFixtureCounter("pc11-ws-fit-char4", func(s string) int { return max(1, len(s)/4) })
+	profile := resolvePairedReplayProfile("automatic_prefix", "gpt-5.4", sched)
+
+	man1m, err := lookupAllowanceManifest(manifests, "restart_mid_session", "1m_explicit")
+	testutil.FailErr(t, "lookup 1m_explicit", err)
+	plan1m, err := buildPC11ScriptedWorkloadPlanFromManifest("restart_mid_session",
+		host48WindowSpec{ID: "1m_explicit", WindowTokens: 1048576, WindowSource: compaction.WindowSourceExplicit},
+		"automatic_prefix", "gpt-5.4", cfg, man1m, profile, sched, counter)
+	testutil.FailErr(t, "plan restart/1m_explicit", err)
+	if plan1m.steps[151].authorizedCut {
+		t.Fatal("restart_mid_session/1m_explicit step 151 authorized cut despite 0 Boot-1 cuts")
+	}
+
+	man131k, err := lookupAllowanceManifest(manifests, "restart_mid_session", "131k_explicit")
+	testutil.FailErr(t, "lookup 131k_explicit", err)
+	plan131k, err := buildPC11ScriptedWorkloadPlanFromManifest("restart_mid_session",
+		host48WindowSpec{ID: "131k_explicit", WindowTokens: 131072, WindowSource: compaction.WindowSourceExplicit},
+		"automatic_prefix", "gpt-5.4", cfg, man131k, profile, sched, counter)
+	testutil.FailErr(t, "plan restart/131k_explicit", err)
+	if !plan131k.steps[151].authorizedCut {
+		t.Fatal("restart_mid_session/131k_explicit step 151 expected cutoffRebuilt reset after Boot-1 compaction")
 	}
 }
 
