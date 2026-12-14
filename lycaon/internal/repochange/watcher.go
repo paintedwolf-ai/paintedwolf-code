@@ -13,6 +13,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
@@ -283,7 +284,7 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 	w.mu.Unlock()
 	if transitioned {
 		slog.Warn("worktree watcher root unavailable or unmounted",
-			"root", w.root, "watch_lost", watchLost, "root_missing", rootMissing, "identity_changed", identityChanged)
+			"root_hash", observability.OpaqueRootHash(w.root), "watch_lost", watchLost, "root_missing", rootMissing, "identity_changed", identityChanged)
 		w.notifyResync()
 	}
 	return false
@@ -427,7 +428,7 @@ func (w *worktreeWatcher) reportCoverage() {
 	w.mu.Unlock()
 	if warn {
 		slog.Warn("worktree watch is truncated; the epoch cannot see every write",
-			"root", w.root, "watched_dirs", current.Watched, "unwatched_dirs", current.Truncated)
+			"root_hash", observability.OpaqueRootHash(w.root), "watched_dirs", current.Watched, "unwatched_dirs", current.Truncated)
 	}
 }
 
@@ -474,7 +475,7 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 		w.recoverOverflow(ctx)
 		return
 	}
-	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root", w.root, "error", err)
+	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root_hash", observability.OpaqueRootHash(w.root), "error", err)
 	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherDrop)
 	w.refs.reconcile(ctx, w.addMeasuredDir)
 }
@@ -551,7 +552,7 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	w.overflows++
 	count := w.overflows
 	w.mu.Unlock()
-	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root", w.root, "overflows", count)
+	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root_hash", observability.OpaqueRootHash(w.root), "overflows", count)
 	Notify(ctx, Event{ProjectDir: w.root, Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
 	w.refs.reconcile(ctx, w.addMeasuredDir)
 	w.mu.Lock()
