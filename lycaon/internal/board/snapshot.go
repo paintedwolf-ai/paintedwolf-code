@@ -202,7 +202,7 @@ func (b *SnapshotBuilder) standingFlags(ctx context.Context, projectDir string) 
 	if err != nil || len(cfg.Rules) == 0 {
 		return nil
 	}
-	return processStandingFlags.get(ctx, projectDir, cfg.Rules)
+	return processStandingFlags.peekOrWarm(ctx, projectDir, cfg.Rules)
 }
 
 func (b *SnapshotBuilder) loadScans(ctx context.Context, canonicalPaths []string) *api.BoardScansSlice {

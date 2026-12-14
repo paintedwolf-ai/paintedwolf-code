@@ -313,6 +313,9 @@ func (m *Host) BeginEngineShutdown() {
 	m.Runner.Settlement.BeginShutdown()
 	m.Coordinator.Runtime.StopSleepTimers()
 	m.Catalog.Stop()
+	if m.Coordinator.PolicyIndex != nil {
+		m.Coordinator.PolicyIndex.Stop()
+	}
 	if m.Workers != nil && m.Workers.Workspaces != nil {
 		m.Workers.Workspaces.Close()
 	}
@@ -339,5 +342,8 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 		errs = append(errs, m.Runner.History.Runner.WaitContext(ctx))
 	}
 	errs = append(errs, m.Catalog.Wait(ctx))
+	if m.Coordinator.PolicyIndex != nil {
+		errs = append(errs, m.Coordinator.PolicyIndex.Wait(ctx))
+	}
 	return errors.Join(errs...)
 }

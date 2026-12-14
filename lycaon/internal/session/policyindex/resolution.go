@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/governance"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -159,7 +160,12 @@ func (m *Service) resolveFiles(ctx context.Context, roots []projectroot.RootRef,
 		}
 		valid = append(valid, scope)
 	}
-	files, err := governance.ResolveScopes(ctx, valid, m.maxBodyBytes())
+	resolveCtx, resolveSpan := observability.BeginBlockingPhase(ctx, "policy_scope_resolve", nil, "joined_job_id", "policy_scope_resolve")
+	files, err := governance.ResolveScopes(resolveCtx, valid, m.maxBodyBytes())
+	if len(files) > 0 {
+		observability.RecordPrepWorkUnit(resolveCtx, "policy_scope_resolve", int64(len(files)))
+	}
+	resolveSpan.End(err)
 	failures = append(failures, err)
 	sort.SliceStable(files, func(i, j int) bool { return policyBefore(files[i].Revision, files[j].Revision) })
 	return files, errors.Join(failures...)
