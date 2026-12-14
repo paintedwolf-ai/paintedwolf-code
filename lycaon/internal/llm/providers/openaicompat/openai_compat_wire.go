@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -206,6 +207,7 @@ func encodeChatCompletionRequest(req modelcall.CompletionRequest, p *Provider, s
 			GoogleThoughtSignatures: p.profile.GoogleThoughtSignatures,
 			ProviderID:              p.id,
 			Model:                   model,
+			ModelIDNamespace:        p.profile.ModelIDNamespace,
 			Vision:                  vision,
 			SessionID:               req.Debug.SessionID,
 			PromptCache:             proj,
@@ -256,9 +258,10 @@ type MessageProjection struct {
 	ReasoningWire           providerprofile.ReasoningWireStyle
 	GoogleThoughtSignatures bool
 	// ProviderID and Model gate that echo to reasoning this exact pair produced.
-	ProviderID  string
-	Model       string
-	Vision      bool
+	ProviderID       string
+	Model            string
+	ModelIDNamespace providerkind.ModelIDNamespace
+	Vision           bool
 	SessionID   string
 	PromptCache providerwire.PromptCacheProjection
 	// ToolResultImages places tool-result pixels.
@@ -274,7 +277,7 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 	if proj.ReasoningWire == providerprofile.ReasoningWireNone {
 		scope = providerwire.ReasoningReplayNone
 	}
-	msgs = providerwire.ProjectReasoning(msgs, proj.ProviderID, proj.Model, proj.PromptCache.ModelIDNamespace, scope)
+	msgs = providerwire.ProjectReasoning(msgs, proj.ProviderID, proj.Model, proj.ModelIDNamespace, scope)
 	out := make([]Message, 0, len(msgs))
 	pendingToolCallIDs := make(providerwire.ToolCallPairs)
 	vision := proj.Vision
