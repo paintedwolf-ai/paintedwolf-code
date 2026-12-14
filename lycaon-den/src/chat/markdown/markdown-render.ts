@@ -25,9 +25,27 @@ import {
 let configured = false;
 let purifyConfigured = false;
 
-const HTML_COMMENT_RE = /<!--[\s\S]*?-->/gu;
 // XML and custom-element names remain visible prose, including unmatched closers.
 const CUSTOM_MARKUP_RE = /^<\/?[a-z][a-z\d]*[-_:][\w:.-]*(?=[\s/>]|$)/iu;
+
+/** Strip well-formed HTML comments in a single forward pass without rescanning emitted literal text. */
+function stripHtmlComments(text: string): string {
+  let cursor = 0;
+  let out = "";
+  while (cursor < text.length) {
+    const start = text.indexOf("<!--", cursor);
+    if (start === -1) {
+      return cursor === 0 ? text : out + text.slice(cursor);
+    }
+    const end = text.indexOf("-->", start + 4);
+    if (end === -1) {
+      return cursor === 0 ? text : out + text.slice(cursor);
+    }
+    out += text.slice(cursor, start);
+    cursor = end + 3;
+  }
+  return out;
+}
 
 /** Block fetch-capable markup outside the image policy. */
 const SANITIZE_CONFIG = {
@@ -132,7 +150,7 @@ function ensureMarkedConfigured(): void {
       },
       html({ text }) {
         if (!renderHtmlLiterally && !CUSTOM_MARKUP_RE.test(text)) return false;
-        return escapeHtml(text.replace(HTML_COMMENT_RE, ""));
+        return escapeHtml(stripHtmlComments(text));
       },
     },
   });
