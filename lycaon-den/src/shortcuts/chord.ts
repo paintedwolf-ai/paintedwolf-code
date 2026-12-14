@@ -230,17 +230,17 @@ function eventKeyFor(key: string): { code: string; key: string } | null {
   return null;
 }
 
-/** Checks whether a platform can emit a canonical chord. */
-function chordIsProducible(
+/** Builds a synthetic KeyboardEvent init for one canonical chord on a platform. */
+function chordToKeyboardEventInit(
   canonical: string,
   platform: TauriPlatform = shortcutPlatform(),
-): boolean {
+): KeyboardEventLike | null {
   const parts = parseChord(canonical);
-  if (!parts) return false;
+  if (!parts) return null;
   const named = eventKeyFor(parts.key);
-  if (!named) return false;
+  if (!named) return null;
   const mac = platform === "macos";
-  const event: KeyboardEventLike = {
+  return {
     key: named.key,
     code: named.code,
     metaKey: Boolean((parts.mod && mac) || parts.super),
@@ -248,6 +248,33 @@ function chordIsProducible(
     altKey: Boolean(parts.alt),
     shiftKey: Boolean(parts.shift || parts.key === "?"),
   };
+}
+
+/** Builds synthetic KeyboardEvent inits for every step of a canonical binding. */
+export function bindingToKeyboardEventInits(
+  canonical: string,
+  platform: TauriPlatform = shortcutPlatform(),
+): KeyboardEventLike[] | null {
+  const parsed = parseBinding(canonical);
+  if (!parsed) return null;
+  if (parsed.kind === "chord") {
+    const init = chordToKeyboardEventInit(parsed.chord, platform);
+    return init ? [init] : null;
+  }
+  const leader = chordToKeyboardEventInit(parsed.leader, platform);
+  const second = chordToKeyboardEventInit(parsed.secondKey, platform);
+  return leader && second ? [leader, second] : null;
+}
+
+/** Checks whether a platform can emit a canonical chord. */
+function chordIsProducible(
+  canonical: string,
+  platform: TauriPlatform = shortcutPlatform(),
+): boolean {
+  const parts = parseChord(canonical);
+  if (!parts) return false;
+  const event = chordToKeyboardEventInit(canonical, platform);
+  if (!event) return false;
   return eventToChord(event, platform) === serializeChord(parts);
 }
 
