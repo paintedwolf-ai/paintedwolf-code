@@ -156,7 +156,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		}
 		msg = stripAssistantTransportMarkers(msg)
 		parts := msg.ContentParts
-		if len(parts) == 0 && !contentPartIsInstruction(msg.Authority) {
+		if len(parts) == 0 && !msg.Authority.IsInstruction() {
 			parts = api.MessageTextParts(msg)
 		}
 		parts = projectSourceText(msg, parts)
@@ -292,7 +292,7 @@ func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) s
 		if content == "" || !contentPartModelVisible(part) {
 			continue
 		}
-		if contentPartIsInstruction(part.Authority) {
+		if part.Authority.IsInstruction() {
 			out = append(out, content)
 			continue
 		}
@@ -305,33 +305,29 @@ func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) s
 	return strings.Join(out, "\n\n")
 }
 
-// contentPartModelVisible fails closed on named host-origin parts: only host
-// sources declared model-visible in pkg/api reach model text. Empty-source
-// host parts (plain messages synthesized by MessageTextParts) stay visible.
+// contentPartModelVisible fails closed on named host, empty, or unknown-origin
+// parts: only host sources declared model-visible in pkg/api reach model text.
+// Empty-source parts (legitimate plain messages synthesized by MessageTextParts)
+// and open dynamic sources on known non-host origins stay visible.
 func contentPartModelVisible(part api.MessageContentPart) bool {
 	source := strings.TrimSpace(part.Source)
-	if part.Origin == api.MessageOriginHost || part.Origin == "" {
-		if source == "" {
-			return true
-		}
+	if source == "" {
+		return true
+	}
+	switch part.Origin {
+	case api.MessageOriginUser, api.MessageOriginModel, api.MessageOriginTool,
+		api.MessageOriginPeerAgent, api.MessageOriginProject,
+		api.MessageOriginAttachment, api.MessageOriginRetrieval:
+		return source != api.ContentSourcePolicyFeedback
+	default:
 		return api.HostContentSourceModelVisible(source)
 	}
-	return source != api.ContentSourcePolicyFeedback
 }
 
 // Assistant roles structurally identify model output without a transport label.
 func contentPartUsesNativeRole(role api.MessageRole, part api.MessageContentPart) bool {
 	return role == api.MessageRoleAssistant &&
 		part.Origin == api.MessageOriginModel && part.Authority == api.ContentAuthorityNone
-}
-
-func contentPartIsInstruction(authority api.ContentAuthority) bool {
-	switch authority {
-	case api.ContentAuthoritySystem, api.ContentAuthorityUser, api.ContentAuthorityDeveloper:
-		return true
-	default:
-		return false
-	}
 }
 
 // dataHeader is the one host-authored line above an authority-none part. It names

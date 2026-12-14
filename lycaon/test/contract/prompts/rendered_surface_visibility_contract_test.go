@@ -123,7 +123,7 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 			}
 
 			wantHeader := fmt.Sprintf("Data from %s:\n%s", origin, sentinel)
-			isInstr := isInstructionAuthority(authority)
+			isInstr := authority.IsInstruction()
 
 			for _, audience := range allContentAudiences {
 				gotNoParts := transcript.ProjectFor(audience, []api.Message{noParts})
@@ -262,20 +262,107 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 	}
 }
 
-func isInstructionAuthority(authority api.ContentAuthority) bool {
-	switch authority {
-	case api.ContentAuthoritySystem, api.ContentAuthorityDeveloper, api.ContentAuthorityUser:
-		return true
-	default:
-		return false
+func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *testing.T) {
+	t.Parallel()
+
+	// Dynamic identifiers on known non-host origins stay open and data-framed.
+	for _, tc := range []struct {
+		origin api.MessageOrigin
+		source string
+	}{
+		{api.MessageOriginAttachment, "notes/design spec.md"},
+		{api.MessageOriginRetrieval, "src/internal/example.go"},
+		{api.MessageOriginTool, "custom_mcp_output"},
+		{api.MessageOriginPeerAgent, "worker-leg-2"},
+	} {
+		sentinel := fmt.Sprintf("DYN_%s_%s", tc.origin, tc.source)
+		msg := api.Message{
+			ID:        "dyn-1",
+			Role:      api.MessageRoleUser,
+			Origin:    tc.origin,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierUntrusted,
+			ContentParts: []api.MessageContentPart{{
+				Content:   sentinel,
+				Origin:    tc.origin,
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierUntrusted,
+				Source:    tc.source,
+			}},
+		}
+		wantHeader := fmt.Sprintf("Data from %s (%s):\n%s", tc.origin, tc.source, sentinel)
+		for _, audience := range allContentAudiences {
+			once := transcript.ProjectFor(audience, []api.Message{msg})
+			if got := once[len(once)-1].Content; got != wantHeader {
+				t.Errorf("ProjectFor(%s) dynamic origin=%s source=%q: got %q, want %q",
+					audience, tc.origin, tc.source, got, wantHeader)
+			}
+			twice := transcript.ProjectFor(audience, once)
+			if twice[len(twice)-1].Content != wantHeader {
+				t.Errorf("ProjectFor(%s) dynamic repeat changed for origin=%s", audience, tc.origin)
+			}
+		}
+		input, err := compaction.BuildCompactionInput(
+			context.Background(),
+			compaction.SessionInfo{ID: "session-dyn"},
+			compaction.ContextMessagesFromAPI([]api.Message{msg}),
+			4096,
+			1024,
+		)
+		if err != nil {
+			t.Fatalf("BuildCompactionInput dynamic origin=%s: %v", tc.origin, err)
+		}
+		if !strings.Contains(input.Text, wantHeader) {
+			t.Errorf("BuildCompactionInput dynamic origin=%s missing %q", tc.origin, wantHeader)
+		}
+	}
+
+	// Unrecognized origins with undeclared named sources fail closed in both paths,
+	// while empty-source parts remain framed as data.
+	for _, unknownOrigin := range []api.MessageOrigin{api.MessageOriginUnknown, api.MessageOrigin("unrecognized_origin")} {
+		undeclaredSentinel := fmt.Sprintf("UNKNOWN_ORIGIN_UNDECLARED_%s", unknownOrigin)
+		undeclaredMsg := api.Message{
+			ID:        "unk-1",
+			Role:      api.MessageRoleUser,
+			Origin:    unknownOrigin,
+			Authority: api.ContentAuthorityNone,
+			ContentParts: []api.MessageContentPart{{
+				Content:   undeclaredSentinel,
+				Origin:    unknownOrigin,
+				Authority: api.ContentAuthorityNone,
+				Source:    "undeclared_unknown_origin_source",
+			}},
+		}
+		for _, audience := range allContentAudiences {
+			if got := transcript.ProjectFor(audience, []api.Message{undeclaredMsg}); containsSentinel(got, undeclaredSentinel) {
+				t.Errorf("ProjectFor(%s) origin=%s leaked undeclared named source", audience, unknownOrigin)
+			}
+		}
+		input, err := compaction.BuildCompactionInput(
+			context.Background(),
+			compaction.SessionInfo{ID: "session-unk"},
+			compaction.ContextMessagesFromAPI([]api.Message{undeclaredMsg}),
+			4096,
+			1024,
+		)
+		if err != nil {
+			t.Fatalf("BuildCompactionInput origin=%s: %v", unknownOrigin, err)
+		}
+		if strings.Contains(input.Text, undeclaredSentinel) {
+			t.Errorf("BuildCompactionInput origin=%s leaked undeclared named source", unknownOrigin)
+		}
 	}
 }
 
 func expectedPartVisibility(origin api.MessageOrigin, spec api.HostContentSourceSpec) bool {
-	if origin == api.MessageOriginHost {
+	switch origin {
+	case api.MessageOriginUser, api.MessageOriginModel, api.MessageOriginTool,
+		api.MessageOriginPeerAgent, api.MessageOriginProject,
+		api.MessageOriginAttachment, api.MessageOriginRetrieval:
+		return spec.Source != api.ContentSourcePolicyFeedback
+	default:
 		return spec.ModelVisible
 	}
-	return spec.Source != api.ContentSourcePolicyFeedback
 }
 
 func containsSentinel(messages []api.Message, sentinel string) bool {

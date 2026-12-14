@@ -42,3 +42,22 @@ func TestHostContentSourceRegistry(t *testing.T) {
 		t.Fatalf("HostContentSourceModelVisible(%q) = true, want false", ContentSourcePolicyFeedback)
 	}
 }
+
+func TestContentAuthorityIsInstruction(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		authority ContentAuthority
+		want      bool
+	}{
+		{ContentAuthoritySystem, true},
+		{ContentAuthorityDeveloper, true},
+		{ContentAuthorityUser, true},
+		{ContentAuthorityNone, false},
+		{ContentAuthorityUnknown, false},
+		{ContentAuthority(""), false},
+	} {
+		if got := tc.authority.IsInstruction(); got != tc.want {
+			t.Errorf("ContentAuthority(%q).IsInstruction() = %v, want %v", tc.authority, got, tc.want)
+		}
+	}
+}
