@@ -308,7 +308,7 @@ func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
 	if !proof.Verification.Valid() || proof.Verification.Method != verification.Blocked {
 		t.Fatalf("unavailable validation not recorded: %+v", proof)
 	}
-	proof.ChangedPaths = []string{"material"}
+	proof.Changed = &api.ChangedPathSummary{Files: 1, Sample: []string{"material"}}
 	report := workercompletion.EnrichWorkerCompletionReport(workercompletion.WorkerCompletionReport{LegStatus: "complete"}, proof, "complete")
 	if report.LegStatus != "complete" || len(report.EvidenceObligations) != 1 ||
 		report.EvidenceObligations[0].Status != workercompletion.EvidenceStatusUnmet ||
