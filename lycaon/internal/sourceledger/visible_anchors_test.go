@@ -3,6 +3,7 @@
 package sourceledger
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -115,7 +116,7 @@ func TestTrackChatLocationFileRejectsHiddenLocation(t *testing.T) {
 		Content:   []byte("other"),
 		Size:      5,
 	}, loc)
-	if err != ErrHistoryNotFound {
+	if !errors.Is(err, ErrHistoryNotFound) {
 		t.Fatalf("TrackChatLocationFile on hidden location = %v, want ErrHistoryNotFound", err)
 	}
 }
