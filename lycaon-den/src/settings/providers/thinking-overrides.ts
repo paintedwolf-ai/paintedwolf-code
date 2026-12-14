@@ -25,20 +25,62 @@ export function thinkingCapabilitiesFor(providers: readonly ProviderMeta[], ref:
   return providers.find((provider) => provider.id === ref.provider_id)?.models.find((model) => model.id === ref.model)?.thinking ?? { state: "unknown" };
 }
 
+/** A fixed override sets exactly one control; any other shape is unknown. */
+type ThinkingControl =
+  | { kind: "application" }
+  | { kind: "effort"; effort: string }
+  | { kind: "enabled"; enabled: boolean }
+  | { kind: "budget"; budgetTokens: number }
+  | { kind: "unknown" };
+
+function thinkingControl(override: ThinkingOverride): ThinkingControl {
+  switch (override.mode) {
+    case "application":
+      return { kind: "application" };
+    case "fixed": {
+      const set: ThinkingControl[] = [];
+      if (override.effort) set.push({ kind: "effort", effort: override.effort });
+      if (override.enabled != null) set.push({ kind: "enabled", enabled: override.enabled });
+      if (override.budget_tokens != null) set.push({ kind: "budget", budgetTokens: override.budget_tokens });
+      return set.length === 1 && set[0] ? set[0] : { kind: "unknown" };
+    }
+    default:
+      return { kind: "unknown" };
+  }
+}
+
 export function thinkingValue(override: ThinkingOverride | undefined): string {
   if (!override) return "";
-  if (override.mode === "application") return "application";
-  if (override.effort) return `effort:${override.effort}`;
-  if (override.enabled != null) return override.enabled ? "on" : "off";
-  if (override.budget_tokens != null) return "budget";
-  return "";
+  const control = thinkingControl(override);
+  switch (control.kind) {
+    case "application":
+      return "application";
+    case "effort":
+      return `effort:${control.effort}`;
+    case "enabled":
+      return control.enabled ? "on" : "off";
+    case "budget":
+      return "budget";
+    case "unknown":
+      return "";
+  }
 }
 
 export function thinkingValueLabel(override: ThinkingOverride | undefined): string {
-  if (!override || override.mode === "application") return "Application behavior";
-  if (override.effort) return override.effort.charAt(0).toUpperCase() + override.effort.slice(1);
-  if (override.budget_tokens != null) return `${override.budget_tokens.toLocaleString()} thinking tokens`;
-  return override.enabled ? "Thinking on" : "Thinking off";
+  if (!override) return "Application behavior";
+  const control = thinkingControl(override);
+  switch (control.kind) {
+    case "application":
+      return "Application behavior";
+    case "effort":
+      return control.effort.charAt(0).toUpperCase() + control.effort.slice(1);
+    case "enabled":
+      return control.enabled ? "Thinking on" : "Thinking off";
+    case "budget":
+      return `${control.budgetTokens.toLocaleString()} thinking tokens`;
+    case "unknown":
+      return "Unknown thinking setting";
+  }
 }
 
 export function thinkingOptions(capabilities: ThinkingCapabilities, project: boolean) {

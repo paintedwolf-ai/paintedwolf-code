@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"sync"
@@ -70,7 +71,7 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 		return err
 	}
 	var usedEvents, usedBytes, liveParent, liveProgress, liveChildren, totalChildren int64
-	if err := tx.QueryRowContext(ctx, `SELECT p.trace_events,p.trace_bytes,CASE WHEN p.state IN ('running','waiting') THEN 1 ELSE 0 END,(SELECT count(*) FROM invocation_program_progress WHERE program_id=p.id AND state='running'),(SELECT count(*) FROM invocation_program_executions WHERE program_id=p.id AND state IN ('prepared','waiting','running')),(SELECT COALESCE(MAX(ordinal),0) FROM invocation_program_executions WHERE program_id=p.id) FROM invocation_programs p WHERE p.id=?`, programID).Scan(&usedEvents, &usedBytes, &liveParent, &liveProgress, &liveChildren, &totalChildren); err != nil {
+	if err := tx.QueryRowContext(ctx, traceBudgetSQL, programID).Scan(&usedEvents, &usedBytes, &liveParent, &liveProgress, &liveChildren, &totalChildren); err != nil {
 		return fmt.Errorf("read program trace budget: %w", err)
 	}
 	switch mode {
@@ -112,3 +113,6 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 	_, err = tx.ExecContext(ctx, `UPDATE invocation_programs SET trace_events=trace_events+?,trace_bytes=trace_bytes+? WHERE id=?`, events, bytes, programID)
 	return err
 }
+
+//go:embed trace_budget.sql
+var traceBudgetSQL string

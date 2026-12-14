@@ -215,7 +215,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 			if err != nil {
 				return err
 			}
-			if job.Status != "running" || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
+			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
 				return nil
 			}
 			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{

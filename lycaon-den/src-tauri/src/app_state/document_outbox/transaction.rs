@@ -7,18 +7,28 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+/// Every record kind carries the document address; a batch must name one document.
 pub(super) fn address(records: &[Value], old: Option<Value>) -> Result<Value, String> {
-    let Some(checkpoint) = records
-        .iter()
-        .rev()
-        .find(|r| r["kind"] == "checkpoint")
-        .or_else(|| records.last())
-    else {
-        return old.ok_or_else(|| "A new editor outbox requires a document address.".into());
-    };
+    let mut named: Option<Value> = None;
+    for record in records {
+        let address = record_address(record)?;
+        match &named {
+            Some(previous) if *previous != address => {
+                return Err("Editor records in one batch name different documents.".into());
+            }
+            Some(_) => {}
+            None => named = Some(address),
+        }
+    }
+    named
+        .or(old)
+        .ok_or_else(|| "A new editor outbox requires a document address.".into())
+}
+
+fn record_address(record: &Value) -> Result<Value, String> {
     let mut address = serde_json::Map::new();
     for key in ["documentId", "projectId", "rootId", "fileId", "path"] {
-        let value = checkpoint
+        let value = record
             .get(key)
             .and_then(Value::as_str)
             .filter(|v| !v.is_empty() && v.len() <= if key == "path" { 4096 } else { 256 })

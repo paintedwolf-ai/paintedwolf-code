@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 import type {
   ContributionChoice,
   ContributionCommand,
@@ -235,44 +235,65 @@ export function ContributionCommandFlow(props: Props) {
   );
 }
 
-function InputField(props: { field: ContributionInputField; value: unknown; onValue: (value: unknown) => void; labelledBy?: string }) {
+type FieldWidget = "checkbox" | "text" | "number" | "select" | "list";
+
+const FIELD_WIDGET = {
+  boolean: "checkbox",
+  string: "text",
+  project_path: "text",
+  number: "number",
+  enum: "select",
+  string_list: "list",
+} as const satisfies Record<ContributionInputField["type"], FieldWidget>;
+
+/** A field type this version does not know has no widget, rather than a guessed text box. */
+function fieldWidget(type: string | undefined): FieldWidget | "unsupported" {
+  return type && Object.hasOwn(FIELD_WIDGET, type) ? FIELD_WIDGET[type as ContributionInputField["type"]] : "unsupported";
+}
+
+function InputField(props: { field: Omit<ContributionInputField, "type"> & { type: string | undefined }; value: unknown; onValue: (value: unknown) => void; labelledBy?: string }) {
   const field = () => props.field;
   const title = () => `${field().title}${field().required ? " *" : ""}`;
-  return <Show when={field().type === "boolean"} fallback={
+  const widget = () => fieldWidget(field().type);
+  return <Show when={widget() === "checkbox"} fallback={
     <label class="den-command-flow__field">
       <span>{title()}</span>
       <Show when={field().description}><small>{field().description}</small></Show>
-      <Show when={field().type === "enum"} fallback={
-        <Show when={field().type === "string_list"} fallback={
-          <Show when={field().type === "number"} fallback={
-            <input
-              type="text"
-              aria-labelledby={props.labelledBy}
-              value={String(props.value ?? "")}
-              onInput={(event) => props.onValue(event.currentTarget.value)}
-            />
-          }>
-            <DenNumberInput
-              aria-labelledby={props.labelledBy}
-              value={String(props.value ?? "")}
-              min={field().min}
-              max={field().max}
-              // Clearing a number field removes its answer.
-              onNumber={(n) => props.onValue(n ?? undefined)}
-            />
-          </Show>
-        }>
+      <Switch>
+        <Match when={widget() === "text"}>
+          <input
+            type="text"
+            aria-labelledby={props.labelledBy}
+            value={String(props.value ?? "")}
+            onInput={(event) => props.onValue(event.currentTarget.value)}
+          />
+        </Match>
+        <Match when={widget() === "number"}>
+          <DenNumberInput
+            aria-labelledby={props.labelledBy}
+            value={String(props.value ?? "")}
+            min={field().min}
+            max={field().max}
+            // Clearing a number field removes its answer.
+            onNumber={(n) => props.onValue(n ?? undefined)}
+          />
+        </Match>
+        <Match when={widget() === "list"}>
           <StringListField value={props.value} onValue={props.onValue} labelledBy={props.labelledBy} />
-        </Show>
-      }>
-        <DenSelect
-          aria-label={field().title ?? "Choice"}
-          value={String(props.value ?? "")}
-          placeholder="Select…"
-          options={(field().values ?? []).map((value) => ({ value, label: value }))}
-          onValueChange={props.onValue}
-        />
-      </Show>
+        </Match>
+        <Match when={widget() === "select"}>
+          <DenSelect
+            aria-label={field().title ?? "Choice"}
+            value={String(props.value ?? "")}
+            placeholder="Select…"
+            options={(field().values ?? []).map((value) => ({ value, label: value }))}
+            onValueChange={props.onValue}
+          />
+        </Match>
+        <Match when={widget() === "unsupported"}>
+          <small data-testid="contribution-command-field-unsupported">This version of Painted Wolf Code can't ask for this answer.</small>
+        </Match>
+      </Switch>
     </label>
   }>
     <DenCheckbox
@@ -353,11 +374,18 @@ function InteractionStepView(props: { step: ContributionInteractionStep; value: 
   </div>;
 }
 
-function stepInputType(step: ContributionInteractionStep): ContributionInputField["type"] {
-  if (step.kind === "confirmation" || step.kind === "boolean") return "boolean";
-  if (step.kind === "project_path") return "project_path";
-  if (step.kind === "number") return "number";
-  return "string";
+const STEP_INPUT_TYPE = {
+  string: "string",
+  number: "number",
+  boolean: "boolean",
+  confirmation: "boolean",
+  project_path: "project_path",
+  choice: "enum",
+} as const satisfies Record<ContributionInteractionStep["kind"], ContributionInputField["type"]>;
+
+/** An unknown step kind has no input type, so its field shows as unsupported. */
+function stepInputType(step: ContributionInteractionStep): ContributionInputField["type"] | undefined {
+  return Object.hasOwn(STEP_INPUT_TYPE, step.kind) ? STEP_INPUT_TYPE[step.kind] : undefined;
 }
 
 function predicateHolds(step: ContributionInteractionStep, answers: Record<string, unknown>): boolean {

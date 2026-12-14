@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -140,14 +141,7 @@ func (r *SQLRegistry) detachRootLocked(ctx context.Context, id, rootID string) (
 	if !forcedLifecycle(ctx) {
 		var blockers int64
 		if len(allRoots) > 1 {
-			if err := tx.QueryRowContext(ctx, `SELECT (
-                    SELECT COUNT(*) FROM sessions WHERE project_id = ? AND status = 'busy'
-                ) + (
-                    SELECT COUNT(*) FROM worker_jobs WHERE project_id = ? AND (
-                        status IN ('pending', 'running', 'waiting', 'held')
-                        OR (status = 'complete' AND merge_status = 'pending')
-                    )
-                )`, id, id).Scan(&blockers); err != nil {
+			if err := tx.QueryRowContext(ctx, rootBlockersSQL, id, id).Scan(&blockers); err != nil {
 				return nil, err
 			}
 		} else {
@@ -494,3 +488,6 @@ func rootsFromRows(rows []db.ProjectRoots) ([]Root, error) {
 	}
 	return out, nil
 }
+
+//go:embed root_blockers.sql
+var rootBlockersSQL string

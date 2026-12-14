@@ -506,7 +506,9 @@ export function liveRowsInScope<Row extends ReviewLiveRow>(
         row.chatId === view.subject?.sessionId && row.turn === view.turn);
     case "session":
       return rows.filter((row) => row.chatId === view.subject?.sessionId);
-    default:
+    case "new":
+    case "commit":
+    case "pin":
       return [...rows];
   }
 }

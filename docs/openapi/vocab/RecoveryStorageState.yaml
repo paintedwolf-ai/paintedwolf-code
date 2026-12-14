@@ -1,0 +1,8 @@
+# RecoveryStorageState: stored in recovery_storage.state.
+name: RecoveryStorageState
+go_package: lycaon/internal/db
+go_const_prefix: RecoveryStorageState
+description: How much a recovery store retains.
+values:
+  - id: compact
+  - id: complete

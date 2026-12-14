@@ -153,11 +153,14 @@ func TestCommandCompletionDigestIncludesRefusalsAndTimeout(t *testing.T) {
 }
 
 func TestWaitEndedTextRetainsTheProcessReport(t *testing.T) {
-	for _, tc := range []struct{ outcome, report string }{
+	for _, tc := range []struct {
+		outcome awaitstore.Outcome
+		report  string
+	}{
 		{"satisfied", "handle=command-1 termination=timed_out exit_code=-1"},
 		{"refused", "handle=command-1 state=running\nsandbox_refusals:\n- network-bind /tmp/user.sock"},
 	} {
-		t.Run(tc.outcome, func(t *testing.T) {
+		t.Run(string(tc.outcome), func(t *testing.T) {
 			text := loopwake.WaitEndedText(awaitstore.Condition{Kind: "process_done", Outcome: tc.outcome, Report: tc.report})
 			if !strings.Contains(text, tc.report) {
 				t.Fatalf("resumed prompt lost the process report: %s", text)

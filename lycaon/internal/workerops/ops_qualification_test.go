@@ -289,9 +289,9 @@ func verifyInstructCell(t *testing.T, cell stateCell, view workerstate.View) {
 	}, f.enqueue("job-next"))
 	if view.Admits(workerstate.OpInstruct) {
 		testutil.FailErr(t, "instruct admitted", err)
-		wantOutcome := workerops.OutcomeStarted
+		wantOutcome := api.WorkerInstructOutcomeStarted
 		if view.State == workerstate.Working {
-			wantOutcome = workerops.OutcomeQueued
+			wantOutcome = api.WorkerInstructOutcomeQueued
 		}
 		if receipt.Outcome != wantOutcome {
 			t.Fatalf("receipt = %+v, want outcome %s", receipt, wantOutcome)
@@ -406,7 +406,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 		Worker: "surveyor", Instructions: "verify clean tree", AgentType: "repo-researcher",
 	}, f.enqueue("job-3"))
 	testutil.FailErr(t, "to read after reject", err)
-	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 3 {
+	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 3 {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 

@@ -12,6 +12,9 @@ import (
 // Verdict reports whether an action proceeds silently or requires review.
 type Verdict string
 
+// ExecutionBoundaryFact is the cited fact key naming the execution boundary.
+const ExecutionBoundaryFact = "boundary.execution"
+
 const (
 	// Silent means no live gate fired. The action proceeds and is recorded.
 	Silent Verdict = "silent"
@@ -68,7 +71,7 @@ func (d *Decision) Reuse() Reuse {
 		if cited.Key == "secret.issuer_unverified" {
 			return Reuse{}
 		}
-		if cited.Key == "boundary.execution" {
+		if cited.Key == ExecutionBoundaryFact {
 			out = Reuse{Shape: ReusePredicate, Scope: ScopeChat, DayCarrier: ScopeChat}
 		}
 	}
@@ -258,7 +261,7 @@ func packageExecutionKnown(execution *PackageExecution) bool {
 		return false
 	}
 	for _, pkg := range execution.Packages {
-		if pkg.Status != "resolved" || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
+		if pkg.Status != api.PackageIdentityResolved || pkg.AgeDays == nil || *pkg.AgeDays < 7 {
 			return false
 		}
 	}
@@ -282,7 +285,7 @@ func packageExecutionFacts(execution *PackageExecution) (bool, []Fact, string) {
 		if pkg.AgeDays != nil {
 			cited = append(cited, fact("package.age_days", strconv.Itoa(*pkg.AgeDays), "registry_identity"))
 		}
-		cited = append(cited, fact("package.identity_status", pkg.Status, "registry_identity"))
+		cited = append(cited, fact("package.identity_status", string(pkg.Status), "registry_identity"))
 		if pkg.SourceRepository != "" {
 			cited = append(cited, fact("package.source_repository", pkg.SourceRepository, "registry_identity"))
 		}
@@ -545,7 +548,7 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 			if f.Containment.HostExecution {
 				subject = "host_execution"
 			}
-			return true, []Fact{fact("boundary.execution", subject, "host")}, subject
+			return true, []Fact{fact(ExecutionBoundaryFact, subject, "host")}, subject
 		}
 		if f.Containment.HostExecution || f.ProcessAccess != "" {
 			return false, nil, ""

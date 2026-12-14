@@ -1,4 +1,5 @@
 description: "Count lines (LF bytes), bytes, and words in files or recursively in directories. bytes is the file size, or the editor text size when in_editor; truncated marks counts taken from a capped scan."
+path_arguments: [paths]
 schema:
   type: object
   properties:

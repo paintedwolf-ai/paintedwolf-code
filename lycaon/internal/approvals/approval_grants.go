@@ -85,7 +85,7 @@ func populateGrantSubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 		row.Subject = wire.ApprovalSubject{
 			Kind:    wire.ApprovalSubjectKindAction,
 			Title:   label,
-			Targets: []wire.ApprovalTarget{{Kind: grant.Predicate.Category, Label: label}},
+			Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKind(grant.Predicate.Category), Label: label}},
 		}
 	}
 }
@@ -330,7 +330,7 @@ func populateExecutionCapabilitySubject(row *wire.ApprovalGrant, grant hitl.Appr
 	row.Subject = wire.ApprovalSubject{
 		Kind:    kind,
 		Title:   label,
-		Targets: []wire.ApprovalTarget{{Kind: string(kind), Label: label}},
+		Targets: []wire.ApprovalTarget{{Kind: wire.ApprovalTargetKind(kind), Label: label}},
 	}
 }
 

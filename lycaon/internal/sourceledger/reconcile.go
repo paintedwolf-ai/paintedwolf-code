@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -47,7 +48,7 @@ func (c observationCause) apply(in RecordInput) RecordInput {
 	in.BatchID = c.batchID
 	in.GitTransitionID = c.gitTransitionID
 	in.Origin = api.SourceChangeOriginExternal
-	in.CaptureQuality = CaptureReconciled
+	in.CaptureQuality = string(sourcesnapshot.CaptureReconciled)
 	if c.actor != nil {
 		in.Cause = CauseGitOperation
 		in.Origin = c.actor.Origin
@@ -124,7 +125,7 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, he
 	} else {
 		afterBytes = after.bytes
 		afterSHA = after.sha
-		if head.State == "absent" || head.VersionID == "" && head.ContentSha256 == "" {
+		if api.SourceVersionState(head.State) == api.SourceVersionStateAbsent || head.VersionID == "" && head.ContentSha256 == "" {
 			op = api.SourceChangeOpCreate
 		}
 	}
@@ -141,7 +142,7 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, he
 			if after != nil && after.kind != "" {
 				return after.kind
 			}
-			if head.State == "link" {
+			if api.SourceVersionState(head.State) == api.SourceVersionStateLink {
 				return EntryKindLink
 			}
 			return EntryKindFile
