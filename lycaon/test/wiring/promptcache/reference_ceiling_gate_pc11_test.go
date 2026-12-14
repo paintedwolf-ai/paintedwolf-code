@@ -2053,9 +2053,9 @@ func pc11EvaluateBackgroundAdoptionBounded(
 			return drops, true
 		}
 		if exhausted || pageLimit >= maxPageRows {
-			if rowTriggered && simRows+pc11CompactionReplacementRows < curRows {
-				return drops, true
-			}
+			// compactSession (session_reduction.go:34-37,64-80) requires usefulCompaction
+			// and usefulReduction even on the final exhausted page; there is no
+			// row-relief-only bypass for summary adoption.
 			return 0, false
 		}
 		pageLimit = min(maxPageRows, max(pageLimit+1, pageLimit*2))
@@ -4285,6 +4285,15 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	// Even on rowTriggered, first page failing savings floor MUST grow (not bypass savings on page 1).
 	if drops, adopt := pc11EvaluateBackgroundAdoption(tinyTurns, 1500, 200, 50000, true, policy); !adopt || drops != 80 {
 		t.Fatalf("expected rowTriggered page growth from 80->160 rows when first page fails savings, got drops=%d adopt=%v", drops, adopt)
+	}
+	// 7b. Row-triggered exhausted page with row relief (simRows+2 < curRows) but
+	//     inadequate token savings MUST NOT adopt (session_reduction.go:34-37,64-80).
+	tinyExhausted := make([]pc11HistTurn, 40) // 80 rows, 10 tok/turn = 400 < 512 summary
+	for i := range tinyExhausted {
+		tinyExhausted[i] = pc11HistTurn{capTokens: 10, rows: 2}
+	}
+	if _, adopt := pc11EvaluateBackgroundAdoption(tinyExhausted, 400, 80, 50000, true, policy); adopt {
+		t.Fatal("expected row-triggered exhausted page with inadequate token savings not to adopt")
 	}
 	// 8. Protected leading human opener (LatestUserRequestID, e.g. direct_claude
 	//    messages[0] with root AGENTS.md = 1056 tokens) must NEVER be dropped by
