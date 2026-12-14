@@ -1,4 +1,6 @@
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
+import { classifyToolKind } from "../../chat/tool/tool-part-model.ts";
+import { isFormProgramTool } from "../../chat/tool/tool-transcript-visibility.ts";
 import {
   approvalCommand,
   approvalHeadline,
@@ -23,8 +25,11 @@ export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
         return approvalIdentity(checkpoint.tool_approval);
       }
       const tool = approvalToolName(checkpoint.tool_approval);
+      const isCommandProgram = Boolean(
+        tool && classifyToolKind(tool) === "command" && isFormProgramTool(tool),
+      );
       const action =
-        tool && tool !== "command" ? copy.useTool(tool) : copy.runCommand;
+        tool && !isCommandProgram ? copy.useTool(tool) : copy.runCommand;
       return join(
         action,
         approvalCommand(checkpoint.tool_approval) ||
