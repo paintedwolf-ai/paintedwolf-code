@@ -4,6 +4,7 @@ import type { MessageContentPart } from "../../../api/types.ts";
 import type { ComposerPendingKind } from "../../composer/composer-attachments.ts";
 import { formatAttachmentBytes, isAllowedImageMime } from "../../composer/composer-attachments.ts";
 import { normalizeLineRange } from "../../composer/path-file-ref.ts";
+import { CONTENT_AUTHORITY, MESSAGE_ORIGIN, MESSAGE_REFERENCE_KIND } from "../../../api/vocab.generated.ts";
 
 export type TranscriptAttachmentChip = {
   id: string;
@@ -96,15 +97,15 @@ function retrievalKind(
   part: MessageContentPart,
 ): "path-file" | "path-folder" | "external-file" | "external-folder" | "search-hit" | null {
   switch (part.reference_kind) {
-    case "external_file":
+    case MESSAGE_REFERENCE_KIND.EXTERNAL_FILE:
       return "external-file";
-    case "external_folder":
+    case MESSAGE_REFERENCE_KIND.EXTERNAL_FOLDER:
       return "external-folder";
-    case "path_file":
+    case MESSAGE_REFERENCE_KIND.PATH_FILE:
       return "path-file";
-    case "path_folder":
+    case MESSAGE_REFERENCE_KIND.PATH_FOLDER:
       return "path-folder";
-    case "search_hit":
+    case MESSAGE_REFERENCE_KIND.SEARCH_HIT:
       return "search-hit";
     default:
       return null;
@@ -113,7 +114,7 @@ function retrievalKind(
 
 function chipFromPart(part: MessageContentPart, index: number): TranscriptAttachmentChip | null {
   const origin = part.origin;
-  if (origin === "attachment") {
+  if (origin === MESSAGE_ORIGIN.ATTACHMENT) {
     const source = part.source?.trim();
     const mime = part.media_type?.trim();
     const blobId = part.blob_id?.trim();
@@ -140,7 +141,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
       artifactId: part.artifact_id,
     };
   }
-  if (origin === "retrieval") {
+  if (origin === MESSAGE_ORIGIN.RETRIEVAL) {
     const kind = retrievalKind(part);
     if (!kind) return null;
     const mime = part.media_type?.trim();
@@ -203,7 +204,7 @@ export function projectUserMessageParts(
   const proseParts: string[] = [];
   const chips: TranscriptAttachmentChip[] = [];
   parts.forEach((part, index) => {
-    if (part.origin === "user" && part.authority === "user") {
+    if (part.origin === MESSAGE_ORIGIN.USER && part.authority === CONTENT_AUTHORITY.USER) {
       const text = part.content;
       if (text.trim()) proseParts.push(text);
       return;
