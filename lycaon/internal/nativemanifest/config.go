@@ -625,80 +625,60 @@ func (c Config) ValidateDetachAfterBudget(known func(string) bool) error {
 	return nil
 }
 
-// ValidateSocketArg checks known tool names and non-empty argument names.
-func (c Config) ValidateSocketArg(known func(string) bool) error {
-	for tool, arg := range c.SocketArg {
+func validateToolArg(field string, entries map[string]string, known func(string) bool) error {
+	for tool, arg := range entries {
 		if !known(strings.TrimSpace(tool)) {
-			return fmt.Errorf("socket_arg: unknown tool %q", tool)
+			return fmt.Errorf("%s: unknown tool %q", field, tool)
 		}
 		if strings.TrimSpace(arg) == "" {
-			return fmt.Errorf("socket_arg[%s]: empty argument name", tool)
+			return fmt.Errorf("%s[%s]: empty argument name", field, tool)
 		}
 	}
 	return nil
+}
+
+func validateToolArgList(field string, entries map[string][]string, known func(string) bool) error {
+	for tool, args := range entries {
+		tool = strings.TrimSpace(tool)
+		if !known(tool) {
+			return fmt.Errorf("%s: unknown tool %q", field, tool)
+		}
+		if len(args) == 0 {
+			return fmt.Errorf("%s[%s]: requires at least one argument", field, tool)
+		}
+		seen := map[string]bool{}
+		for _, arg := range args {
+			arg = strings.TrimSpace(arg)
+			if arg == "" {
+				return fmt.Errorf("%s[%s]: empty argument name", field, tool)
+			}
+			if seen[arg] {
+				return fmt.Errorf("%s[%s]: duplicate argument %q", field, tool, arg)
+			}
+			seen[arg] = true
+		}
+	}
+	return nil
+}
+
+// ValidateSocketArg checks known tool names and non-empty argument names.
+func (c Config) ValidateSocketArg(known func(string) bool) error {
+	return validateToolArg("socket_arg", c.SocketArg, known)
 }
 
 // ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
 func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
-	for tool, args := range c.Properties.PaginatedArguments {
-		tool = strings.TrimSpace(tool)
-		if !known(tool) {
-			return fmt.Errorf("paginated_arguments: unknown tool %q", tool)
-		}
-		if len(args) == 0 {
-			return fmt.Errorf("paginated_arguments[%s]: requires at least one argument", tool)
-		}
-		seen := map[string]bool{}
-		for _, arg := range args {
-			arg = strings.TrimSpace(arg)
-			if arg == "" {
-				return fmt.Errorf("paginated_arguments[%s]: empty argument name", tool)
-			}
-			if seen[arg] {
-				return fmt.Errorf("paginated_arguments[%s]: duplicate argument %q", tool, arg)
-			}
-			seen[arg] = true
-		}
-	}
-	return nil
+	return validateToolArgList("paginated_arguments", c.Properties.PaginatedArguments, known)
 }
 
 // ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.
 func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
-	for tool, arg := range c.Properties.KeystrokeArg {
-		if !known(strings.TrimSpace(tool)) {
-			return fmt.Errorf("keystroke_arg: unknown tool %q", tool)
-		}
-		if strings.TrimSpace(arg) == "" {
-			return fmt.Errorf("keystroke_arg[%s]: empty argument name", tool)
-		}
-	}
-	return nil
+	return validateToolArg("keystroke_arg", c.Properties.KeystrokeArg, known)
 }
 
 // ValidateDisplayOnlyArgs checks known tool names and non-empty unique display-only argument names.
 func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
-	for tool, args := range c.Properties.DisplayOnlyArgs {
-		tool = strings.TrimSpace(tool)
-		if !known(tool) {
-			return fmt.Errorf("display_only_args: unknown tool %q", tool)
-		}
-		if len(args) == 0 {
-			return fmt.Errorf("display_only_args[%s]: requires at least one argument", tool)
-		}
-		seen := map[string]bool{}
-		for _, arg := range args {
-			arg = strings.TrimSpace(arg)
-			if arg == "" {
-				return fmt.Errorf("display_only_args[%s]: empty argument name", tool)
-			}
-			if seen[arg] {
-				return fmt.Errorf("display_only_args[%s]: duplicate argument %q", tool, arg)
-			}
-			seen[arg] = true
-		}
-	}
-	return nil
+	return validateToolArgList("display_only_args", c.Properties.DisplayOnlyArgs, known)
 }
 
 // ValidateProgramResultVersion checks known tool names and positive result versions.

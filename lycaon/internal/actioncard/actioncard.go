@@ -97,13 +97,13 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	result := in.Result
 	commandMarks := in.Marks
 	label := cmp.Or(in.Label, labelFor(result.Tool))
-	if label == "" && in.CallOrigin == api.MessageOriginHost && result.Tool == "task" {
+	if label == "" && in.CallOrigin == api.MessageOriginHost && toolcontract.IsClass(result.Tool, toolcontract.ClassTaskDispatch) {
 		label = "Worker finished"
 	}
 	if label == "" || (result.CommandProgram != nil && len(result.CommandProgram.Activities) > 0) {
 		return nil
 	}
-	if result.Tool == "python" {
+	if toolcontract.IsClass(result.Tool, toolcontract.ClassPythonExecution) {
 		label = PythonTitle(result.ToolArgs, len(commandMarks) > 0)
 	}
 	var parts Parts

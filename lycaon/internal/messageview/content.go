@@ -71,7 +71,7 @@ func projectContent(msg api.Message) projectedContent {
 		// Tool output is carried only by ToolResult; portable command programs
 		// also keep inline content on the message for API consumers.
 		out.Content, out.ContentParts = "", nil
-		if toolcontract.ProgramResultTool(result.Tool) {
+		if toolcontract.ProgramResultTool(result.Tool) || result.CommandProgram != nil {
 			out.Content = result.Content
 		}
 	}
