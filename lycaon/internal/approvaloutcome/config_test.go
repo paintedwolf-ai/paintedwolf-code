@@ -1,6 +1,7 @@
 package approvaloutcome_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -51,13 +52,17 @@ func TestUnknownCodeFallsBackToCode(t *testing.T) {
 	if got := cat.Message("no_such_code", nil); got != "no_such_code" {
 		t.Fatalf("unknown code = %q want identifier passthrough", got)
 	}
-	for _, code := range []string{approvaloutcome.CodeApprovalDenied, approvaloutcome.CodeApprovalExpired, approvaloutcome.CodeApprovalCanceled} {
-		if !approvaloutcome.IsCode(code) {
-			t.Fatalf("IsCode(%q) = false, want true", code)
+}
+
+func TestApprovalOutcomesRequireCopyForEveryHostDecision(t *testing.T) {
+	cfg, err := approvaloutcome.Load()
+	testutil.FailErr(t, "load approval-outcome catalog", err)
+	for code := range cfg.Outcomes {
+		without := &approvaloutcome.Config{Outcomes: maps.Clone(cfg.Outcomes)}
+		delete(without.Outcomes, code)
+		if err := approvaloutcome.Validate(without); err == nil {
+			t.Errorf("catalog without shipped approval outcome %q was accepted", code)
 		}
-	}
-	if approvaloutcome.IsCode("no_such_code") {
-		t.Fatal("IsCode(no_such_code) = true, want false")
 	}
 }
 
