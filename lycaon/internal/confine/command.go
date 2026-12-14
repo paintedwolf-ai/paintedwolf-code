@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strconv"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 )
 
@@ -39,9 +38,6 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 			return nil, func() {}, err
 		}
 		defer releaseCredential()
-		if err := preparePackageCacheDataRoots(c, fseffect.MkdirAll); err != nil {
-			return nil, func() {}, err
-		}
 		if err := c.prepareControlPlaneEntries(); err != nil {
 			return nil, func() {}, err
 		}

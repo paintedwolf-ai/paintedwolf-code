@@ -22,7 +22,7 @@ import (
 // runObjectiveChecker uses the existing program runtime and its source capture.
 // A suite requires a terminal record for the declared Go package or package::test.
 func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, args map[string]any, source string) (string, error) {
-	if o.Artifact.Kind != "source_tree" || t.Programs == nil || t.ChildReceipt == nil || t.SingleChild == nil || t.MatchingChild == nil || tc.Effects.Out == nil {
+	if o.Artifact.Kind != progress.ArtifactSourceTree || t.Programs == nil || t.ChildReceipt == nil || t.SingleChild == nil || t.MatchingChild == nil || tc.Effects.Out == nil {
 		return "", fmt.Errorf("verification requires the declared source tree and checker")
 	}
 	program := maps.Clone(args)
@@ -66,9 +66,9 @@ func (t *VerifyTool) publishCheckerVerification(ctx context.Context, tc tools.To
 	if child.StartedAt.Before(declared) {
 		return "", fmt.Errorf("execution predates objective")
 	}
-	obs := progress.VerificationObservation{ReceiptID: id, Objective: o, Selector: o.Predicate.Selector, Method: "child_exit", Observed: strconv.Itoa(child.Status), Executed: true}
-	if o.Predicate.Kind == "suite" {
-		obs.Method = "test_suite"
+	obs := progress.VerificationObservation{ReceiptID: id, Objective: o, Selector: o.Predicate.Selector, Method: progress.MethodChildExit, Observed: strconv.Itoa(child.Status), Executed: true}
+	if o.Predicate.Kind == progress.PredicateSuite {
+		obs.Method = progress.MethodTestSuite
 		single, scopeErr := t.SingleChild(ctx, o.SessionID, outcome.ProgramID)
 		if scopeErr == nil && single == id && !outcome.Truncated && textfile.StringSHA256(source) == o.Predicate.Checker && goJSONChecker(source) {
 			obs.Count, obs.Observed, obs.Skipped = goSuiteObservation(outcome.Stdout, o.Predicate.Selector)

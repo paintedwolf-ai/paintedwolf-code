@@ -383,7 +383,7 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 	seenLeads := map[string]struct{}{}
 	for _, lp := range subjects {
 		target := hitl.ApprovalTarget{
-			Kind:    string(hitl.ApprovalSubjectLocalPort),
+			Kind:    api.ApprovalTargetKindLocalPort,
 			Label:   lp.TargetLabel(),
 			Details: lp.TargetDetails(),
 		}

@@ -12,13 +12,14 @@ func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 	t.Parallel()
 	// Interpreter grammar is exercised through an explicit declaration.
 	spec := toolcontract.CommandSpecification{
-		Name:    "python",
-		Aliases: []string{"python3"},
+		Name:          "python",
+		Aliases:       []string{"python3"},
+		OptionGrammar: toolcontract.OptionGrammarInterpreter,
 		Forms: []toolcontract.OptionForm{
 			{Spellings: []string{"-u"}},
 			{Spellings: []string{"-B"}},
-			{Spellings: []string{"-c"}, Arity: 1, ValueRole: "code"},
-			{Spellings: []string{"-m"}, Arity: 1, ValueRole: "module"},
+			{Spellings: []string{"-c"}, Arity: 1, ValueRole: "code", TerminatesOptions: true},
+			{Spellings: []string{"-m"}, Arity: 1, ValueRole: "module", TerminatesOptions: true},
 		},
 	}
 
