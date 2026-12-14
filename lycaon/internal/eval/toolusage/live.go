@@ -86,7 +86,7 @@ func RunLive(ctx context.Context, opts LiveOptions) (Profile, error) {
 		}
 		rootSessionIDs := make([]string, 0, len(opts.Corpus.Tasks))
 		for _, task := range opts.Corpus.Tasks {
-			sess, err := client.createSession(ctx, wire.CreateSessionRequest{ProjectID: proj.ID})
+			sess, err := client.createSession(ctx, evaluationSession(proj.ID))
 			if err != nil {
 				return Profile{}, fmt.Errorf("run %d task %q create session: %w", run+1, task.ID, err)
 			}
@@ -144,10 +144,13 @@ func (c *liveClient) createProject(ctx context.Context, dir, name string) (wire.
 	return decodeJSON[wire.Project](c.do(req)) //nolint:bodyclose // decodeJSON closes the body
 }
 
+// The evaluation harness runs build sessions unless a corpus task
+// explicitly exercises another posture.
+func evaluationSession(projectID string) wire.CreateSessionRequest {
+	return wire.CreateSessionRequest{ProjectID: projectID, Posture: wire.SessionPostureBuild}
+}
+
 func (c *liveClient) createSession(ctx context.Context, request wire.CreateSessionRequest) (wire.Session, error) {
-	if request.Posture == "" {
-		request.Posture = wire.SessionPostureBuild
-	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return wire.Session{}, err

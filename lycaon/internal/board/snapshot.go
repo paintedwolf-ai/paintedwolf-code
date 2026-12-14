@@ -171,11 +171,7 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 }
 
 func (b *SnapshotBuilder) loadHost(ctx context.Context, languages []string) *api.BoardHostSlice {
-	target := b.DefaultExecutionTarget
-	if target == "" {
-		target = api.ExecutionTargetLocal
-	}
-	host := platform.BoardHost(target)
+	host := platform.BoardHost(b.DefaultExecutionTarget)
 	// Probed toolchains describe this machine, so only a local target reports them.
 	if host != nil && len(host.Toolchains) == 0 && host.ExecutionTarget == api.ExecutionTargetLocal {
 		host.Toolchains = packboard.Toolchains(ctx, languages)

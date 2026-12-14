@@ -51,7 +51,7 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 
 	var outputs []outputFile
 	for _, e := range enums {
-		if e.GoPackage == "" || e.OpenAPI {
+		if e.projectsToOpenAPI() {
 			openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
 			openapiBody := renderOpenAPI(e)
 			outputs = append(outputs, outputFile{path: openapiPath, body: openapiBody, hint: "OpenAPI " + e.Name})

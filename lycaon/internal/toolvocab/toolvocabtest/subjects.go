@@ -245,15 +245,12 @@ func evaluateNamedAgentBlock(evalCtx ClaimEvaluationContext, g func(ActorAuthori
 	if evalCtx.ResolveNamedAgent != nil {
 		targetAuth, err = evalCtx.ResolveNamedAgent(agentID)
 	} else {
-		posture := evalCtx.Posture
-		if posture == "" {
-			posture = api.SessionPostureBuild
+		var mode api.SessionMode
+		var posture api.SessionPosture
+		mode, posture, err = fixtureSession(evalCtx.SessionMode, evalCtx.Posture)
+		if err == nil {
+			targetAuth, err = ResolveWorkerAuthorityForSession(context.Background(), nil, mode, posture, 1, true, false, true, false, agentID)
 		}
-		mode := api.SessionModeAgent
-		if evalCtx.SessionMode != "" {
-			mode = evalCtx.SessionMode
-		}
-		targetAuth, err = ResolveWorkerAuthorityForSession(context.Background(), nil, mode, posture, 1, true, false, true, false, agentID)
 	}
 	if err != nil {
 		return []SubjectViolation{{Label: block.Label, Subject: block.Subject, Claim: agentID, Line: 1, Reason: err.Error()}}
