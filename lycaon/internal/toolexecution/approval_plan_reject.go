@@ -51,21 +51,38 @@ func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse
 }
 
 // checkPolicyDecision requires an installed policy engine to return a non-nil
-// decision and validates any blocked refusal before denial audit or rendering.
+// decision with exactly one invocation disposition (Allowed, Blocked, or
+// RequiresApproval) and validates any blocked refusal before denial audit or
+// rendering.
 func (e *Approvals) checkPolicyDecision(
 	ctx context.Context,
 	eval platform.PolicyContext,
 	decision *platform.PolicyDecision,
-	tool, profileID string,
-	args map[string]any,
 ) error {
-	if decision == nil {
-		return &toolprofiles.InvalidPolicyDecisionError{Tool: tool, ProfileID: profileID}
+	if !validInvocationPolicyDecision(decision) {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
 	}
 	if decision.Blocked {
-		return e.rejectBlockedDecision(ctx, eval, decision, decision.Approval, tool, profileID, args)
+		return e.rejectBlockedDecision(ctx, eval, decision, decision.Approval)
 	}
 	return nil
+}
+
+func validInvocationPolicyDecision(decision *platform.PolicyDecision) bool {
+	if decision == nil {
+		return false
+	}
+	dispositions := 0
+	if decision.Allowed {
+		dispositions++
+	}
+	if decision.Blocked {
+		dispositions++
+	}
+	if decision.RequiresApproval {
+		dispositions++
+	}
+	return dispositions == 1
 }
 
 func (e *Approvals) rejectBlockedDecision(
@@ -73,15 +90,13 @@ func (e *Approvals) rejectBlockedDecision(
 	eval platform.PolicyContext,
 	decision *platform.PolicyDecision,
 	approval *hitl.ApprovalResult,
-	tool, profileID string,
-	args map[string]any,
 ) error {
-	reject, err := toolprofiles.PolicyBlockReject(decision, tool, profileID)
+	reject, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
 	if err != nil {
 		return err
 	}
 	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+	return e.Rejections.rejectBeforeInvoke(ctx, eval.ToolName, eval.ProfileID, eval.ToolArgs, reject)
 }
 
 func (e *Approvals) rejectBoundaryPolicyDeny(
@@ -100,5 +115,5 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 	if err != nil {
 		return err
 	}
-	return e.rejectBlockedDecision(ctx, eval, decision, approval, tool, tc.Identity.Agent, args)
+	return e.rejectBlockedDecision(ctx, eval, decision, approval)
 }

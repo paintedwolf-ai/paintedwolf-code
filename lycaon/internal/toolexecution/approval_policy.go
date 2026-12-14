@@ -122,7 +122,7 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if err != nil {
 		return err
 	}
-	return e.Approvals.rejectBlockedDecision(ctx, eval, decision, approval, tool, profileID, args)
+	return e.Approvals.rejectBlockedDecision(ctx, eval, decision, approval)
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {

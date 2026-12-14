@@ -392,18 +392,46 @@ func TestExecutorValidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 	}
 }
 
+type recordingCheckpointMgr struct {
+	hitl.CheckpointManager
+	requests int
+}
+
+func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.requests++
+	return &hitl.CheckpointResponse{
+		CheckpointID: "chk-policy-test",
+		Status:       hitl.DecisionStatusApproved,
+		Result:       &hitl.CheckpointResult{Decision: hitl.DecisionApprove},
+	}, nil
+}
+
+func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{
+		CheckpointID: checkpointID,
+		Status:       hitl.DecisionStatusApproved,
+		Result:       &hitl.CheckpointResult{Decision: hitl.DecisionApprove},
+	}, nil
+}
+
 func TestExecutorInvalidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		decision *platform.PolicyDecision
 	}{
 		{name: "nil_decision", decision: nil},
+		{name: "empty_decision", decision: &platform.PolicyDecision{}},
 		{name: "blocked_without_code", decision: &platform.PolicyDecision{Blocked: true}},
+		{name: "allowed_and_blocked", decision: &platform.PolicyDecision{Allowed: true, Blocked: true, RejectCode: "APPROVAL_RULE_DENIED"}},
+		{name: "allowed_and_requires_approval", decision: &platform.PolicyDecision{Allowed: true, RequiresApproval: true}},
+		{name: "blocked_and_requires_approval", decision: &platform.PolicyDecision{Blocked: true, RejectCode: "APPROVAL_RULE_DENIED", RequiresApproval: true}},
+		{name: "all_dispositions", decision: &platform.PolicyDecision{Allowed: true, Blocked: true, RejectCode: "APPROVAL_RULE_DENIED", RequiresApproval: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sessionID := "sess-invalid-block-" + tc.name
 			ledgerStore := authztest.NewStore(t, sessionID)
 			rec := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: ledgerStore}}
+			chkMgr := &recordingCheckpointMgr{}
 			reg := tools.NewDefaultRegistry()
 			var ran int
 			testutil.FailErr(t, "register write", reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -412,13 +440,17 @@ func TestExecutorInvalidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 			}))
 			exec := NewExecutor(fixedDecisionPolicy{decision: tc.decision}, reg, "implement")
 			exec.Approvals.SetAuthzRecorder(rec)
+			exec.Approvals.SetCheckpointManager(t.Context(), chkMgr, nil)
 			tctx := fixtureToolContext(t.TempDir())
 			tctx.Identity.SessionID = sessionID
 			tctx.Identity.Agent = "implement"
 
 			out, err := exec.Invoke(t.Context(), "write", map[string]any{"path": "a.go", "content": "x"}, tctx)
 			if out != "" || ran != 0 {
-				t.Fatalf("invalid block dispatched tool: out=%q ran=%d", out, ran)
+				t.Fatalf("invalid decision dispatched tool: out=%q ran=%d", out, ran)
+			}
+			if chkMgr.requests != 0 {
+				t.Fatalf("invalid decision requested %d approval checkpoints, want 0", chkMgr.requests)
 			}
 			var invalidErr *toolprofiles.InvalidPolicyDecisionError
 			if !errors.As(err, &invalidErr) {
@@ -428,21 +460,78 @@ func TestExecutorInvalidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 				t.Fatalf("InvalidPolicyDecisionError = %+v, want tool=write profile=implement", invalidErr)
 			}
 			if toolrejection.AsToolReject(err) != nil {
-				t.Fatalf("invalid block produced ToolReject: %v", err)
+				t.Fatalf("invalid decision produced ToolReject: %v", err)
 			}
 			if _, rendered := guidance.RefusalFromError(err); rendered {
-				t.Fatalf("invalid block rendered a policy refusal: %v", err)
+				t.Fatalf("invalid decision rendered a policy refusal: %v", err)
 			}
 			if strings.Contains(err.Error(), "TOOL_PROFILE_DENIED") {
-				t.Fatalf("invalid block falsely attributed TOOL_PROFILE_DENIED: %v", err)
+				t.Fatalf("invalid decision falsely attributed TOOL_PROFILE_DENIED: %v", err)
 			}
 			rows, listErr := ledgerStore.ListEvents(t.Context(), sessionID)
 			testutil.FailErr(t, "list events", listErr)
 			if len(rows) != 0 {
-				t.Fatalf("invalid block emitted %d authz denial events, want 0", len(rows))
+				t.Fatalf("invalid decision emitted %d authz denial events, want 0", len(rows))
 			}
 		})
 	}
+}
+
+func TestExecutorValidAllowReviewAndListFilterThroughBoundary(t *testing.T) {
+	t.Run("allowed_dispatches", func(t *testing.T) {
+		chkMgr := &recordingCheckpointMgr{}
+		reg := tools.NewDefaultRegistry()
+		var ran int
+		testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			ran++
+			return "ok", nil
+		}))
+		exec := NewExecutor(fixedDecisionPolicy{decision: &platform.PolicyDecision{Allowed: true}}, reg, "implement")
+		exec.Approvals.SetCheckpointManager(t.Context(), chkMgr, nil)
+		tctx := fixtureToolContext(t.TempDir())
+		tctx.Identity.SessionID = "sess-valid-allow"
+		tctx.Identity.Agent = "implement"
+
+		out, err := exec.Invoke(t.Context(), "read", map[string]any{"path": "a.go"}, tctx)
+		testutil.FailErr(t, "Invoke allowed", err)
+		if out != "ok" || ran != 1 || chkMgr.requests != 0 {
+			t.Fatalf("allowed invoke: out=%q ran=%d checkpoints=%d", out, ran, chkMgr.requests)
+		}
+	})
+
+	t.Run("requires_approval_reviews_and_dispatches", func(t *testing.T) {
+		chkMgr := &recordingCheckpointMgr{}
+		reg := tools.NewDefaultRegistry()
+		var ran int
+		testutil.FailErr(t, "register read", reg.Register("read", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			ran++
+			return "approved-ok", nil
+		}))
+		exec := NewExecutor(fixedDecisionPolicy{decision: &platform.PolicyDecision{RequiresApproval: true}}, reg, "implement")
+		exec.Approvals.SetCheckpointManager(t.Context(), chkMgr, nil)
+		tctx := fixtureToolContext(t.TempDir())
+		tctx.Identity.SessionID = "sess-valid-review"
+		tctx.Identity.Agent = "implement"
+
+		out, err := exec.Invoke(t.Context(), "read", map[string]any{"path": "a.go"}, tctx)
+		testutil.FailErr(t, "Invoke review", err)
+		if out != "approved-ok" || ran != 1 || chkMgr.requests != 1 {
+			t.Fatalf("review invoke: out=%q ran=%d checkpoints=%d", out, ran, chkMgr.requests)
+		}
+	})
+
+	t.Run("list_filter_allows_unblocked_false", func(t *testing.T) {
+		profile := toolprofiles.NewProfilePolicyEngine(nil)
+		profile.SetRuntimeToolDeny(func(name string) bool { return name == "web_search" })
+		decision, err := profile.EvaluateForList(t.Context(), platform.PolicyContext{
+			ToolName:  "web_search",
+			ProfileID: "implement",
+		})
+		testutil.FailErr(t, "EvaluateForList", err)
+		if decision == nil || decision.Allowed || decision.Blocked || decision.RequiresApproval {
+			t.Fatalf("EvaluateForList decision = %+v, want Allowed=false alone", decision)
+		}
+	})
 }
 
 func TestExecutorInvalidBlockedProgramEntryThroughBoundary(t *testing.T) {
@@ -451,7 +540,10 @@ func TestExecutorInvalidBlockedProgramEntryThroughBoundary(t *testing.T) {
 		decision *platform.PolicyDecision
 	}{
 		{name: "nil_decision", decision: nil},
+		{name: "empty_decision", decision: &platform.PolicyDecision{}},
 		{name: "blocked_without_code", decision: &platform.PolicyDecision{Blocked: true}},
+		{name: "allowed_and_blocked", decision: &platform.PolicyDecision{Allowed: true, Blocked: true, RejectCode: "TOOL_PROFILE_DENIED"}},
+		{name: "requires_approval_on_program_entry", decision: &platform.PolicyDecision{RequiresApproval: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sessionID := "sess-invalid-program-entry-" + tc.name

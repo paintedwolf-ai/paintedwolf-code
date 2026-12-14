@@ -414,5 +414,11 @@ func (e *Executor) admitProgramEntryProfile(ctx context.Context, tool, profileID
 	if err != nil {
 		return err
 	}
-	return e.Approvals.checkPolicyDecision(ctx, policyEval, decision, tool, profileID, args)
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: policyEval.ToolName, ProfileID: policyEval.ProfileID}
+	}
+	return nil
 }

@@ -321,7 +321,7 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision, tool, profileID, args); err != nil {
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
 		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
@@ -376,7 +376,7 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision, tool, profileID, args); err != nil {
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
 			return nil, err
 		}
 	}
