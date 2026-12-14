@@ -198,11 +198,11 @@ func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
 		Window:            32768,
 		Reason:            "summarized",
 		Summary: messageview.ContinuationSummary{
-			Facts:     []string{"Inventory checks passed under Go 1.24."},
-			Completed: []string{"Updated inventory balance check."},
-			Reacquire: []string{
-				`Run recall(query="handle:command#10") before retrying the inventory check`,
-				`Run recall(history={"through_ord":12,"message_id":"report-5","format":"record"})`,
+			Facts:     []messageview.ContinuationSummaryItem{{Text: "Inventory checks passed under Go 1.24."}},
+			Completed: []messageview.ContinuationSummaryItem{{Text: "Updated inventory balance check."}},
+			Reacquire: []messageview.ContinuationSummaryItem{
+				{Text: `Run recall(query="handle:command#10") before retrying the inventory check`},
+				{Text: `Run recall(history={"through_ord":12,"message_id":"report-5","format":"record"})`},
 			},
 		},
 		Sources: []messageview.ContinuationSource{
@@ -236,8 +236,8 @@ func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
 	withRecall, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), true, 0)
 	testutil.FailErr(t, "render continuation with recall", err)
 	for _, want := range record.Summary.Reacquire {
-		if !strings.Contains(withRecall, want) {
-			t.Fatalf("recall-enabled render dropped Reacquire entry %q:\n%s", want, withRecall)
+		if !strings.Contains(withRecall, want.Text) {
+			t.Fatalf("recall-enabled render dropped Reacquire entry %q:\n%s", want.Text, withRecall)
 		}
 	}
 }
