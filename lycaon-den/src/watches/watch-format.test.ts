@@ -5,7 +5,6 @@ import type { AgentWatch, StandingWatch } from "../api/types.ts";
 import { parseAppState } from "../platform/persistence/app-state-parse.ts";
 import {
   formatActivitySpendHeader,
-  formatEveryMinutes,
   formatFirstPromptLine,
   formatHostWatchError,
   formatNanoUsdShort,
@@ -22,14 +21,16 @@ import {
 
 describe("watch formatting and schedule preview", () => {
   it("formats every_minutes in the largest exact unit", () => {
-    expect(formatEveryMinutes(15)).toBe("Every 15 minutes");
-    expect(formatEveryMinutes(30)).toBe("Every 30 minutes");
-    expect(formatEveryMinutes(60)).toBe("Every hour");
-    expect(formatEveryMinutes(90)).toBe("Every 90 minutes");
-    expect(formatEveryMinutes(120)).toBe("Every 2 hours");
-    expect(formatEveryMinutes(1_440)).toBe("Every day");
-    expect(formatEveryMinutes(2_880)).toBe("Every 2 days");
-    expect(formatEveryMinutes(10_080)).toBe("Every week");
+    const describeInterval = (minutes: number) =>
+      formatWatchConditionsSummary([{ kind: "timer", every_minutes: minutes }]);
+    expect(describeInterval(15)).toBe("Every 15 minutes");
+    expect(describeInterval(30)).toBe("Every 30 minutes");
+    expect(describeInterval(60)).toBe("Every hour");
+    expect(describeInterval(90)).toBe("Every 90 minutes");
+    expect(describeInterval(120)).toBe("Every 2 hours");
+    expect(describeInterval(1_440)).toBe("Every day");
+    expect(describeInterval(2_880)).toBe("Every 2 days");
+    expect(describeInterval(10_080)).toBe("Every week");
   });
 
   it("summarizes calendar, git_ref, and file_change conditions joined with or", () => {
@@ -236,7 +237,7 @@ describe("watch formatting and schedule preview", () => {
         ],
         { repeat: true },
       ),
-    ).toBe("Every minute" === formatEveryMinutes(1) ? "Every minute or Every 30s" : "Every 1 minutes or Every 30s");
+    ).toBe("Every minute or Every 30s");
 
     expect(
       formatWatchConditionsSummary([

@@ -112,7 +112,7 @@ export function normalizeDraft(
   };
 }
 
-export function scheduleChanged(seed: StandingWatchEditorSeed, value: CreateStandingWatchRequest) {
+function scheduleChanged(seed: StandingWatchEditorSeed, value: CreateStandingWatchRequest) {
   return seed.timeZone !== value.time_zone || scheduleKey(seed.conditions) !== scheduleKey(value.conditions);
 }
 

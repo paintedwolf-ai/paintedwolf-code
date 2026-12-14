@@ -127,11 +127,11 @@ it("admits the latest Activity link before publishing focus or changing the shel
   const ask = vi.fn(() => new Promise<boolean>(resolve => { decide = resolve; }));
   const stop = setConfirmDestructivePresenter(ask);
   try {
-    const rejected = openRunningStage({ projectId: "other", watchId: "one" });
+    openRunningStage({ projectId: "other", watchId: "one" });
     expect(switchProject).not.toHaveBeenCalled();
     expect(activityFocusRequest()).toBeNull();
     decide(false);
-    await rejected;
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(discard).not.toHaveBeenCalled();
     expect(switchProject).not.toHaveBeenCalled();
 
@@ -140,11 +140,11 @@ it("admits the latest Activity link before publishing focus or changing the shel
     openRunningStage({ projectId: "later", watchId: "two" });
     expect(ask).toHaveBeenCalledTimes(1);
     draft.failed();
-    const latest = openRunningStage({ projectId: "final", sessionId: "target" });
+    openRunningStage({ projectId: "final", sessionId: "target" });
     expect(ask).toHaveBeenCalledTimes(2);
     expect(activityFocusRequest()).toBeNull();
     decide(true);
-    await latest;
+    await new Promise<void>(resolve => setImmediate(resolve));
     expect(switchProject).toHaveBeenCalledExactlyOnceWith("final");
     flush();
     expect(discard).toHaveBeenCalledOnce();

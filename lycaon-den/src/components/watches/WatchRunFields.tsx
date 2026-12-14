@@ -142,8 +142,8 @@ export function WatchRunFields(props: Props) {
             <p class="den-stage-activity-hint">Only timer conditions can use a gate.</p>
           </Show>
           <Show when={props.draft.gate}>
-            <WatchSelectorFields fields={props.fields} prefix="gate" label="Gate" selector={props.draft.gate!}
-              onChange={gate => props.change({ gate })} />
+            {selector => <WatchSelectorFields fields={props.fields} prefix="gate" label="Gate" selector={selector()}
+              onChange={gate => props.change({ gate })} />}
           </Show>
           <DenCheckbox class="den-stage-activity-wide" checked={props.draft.allowUnpriced}
             onChange={event => props.change({ allowUnpriced: event.currentTarget.checked })}>

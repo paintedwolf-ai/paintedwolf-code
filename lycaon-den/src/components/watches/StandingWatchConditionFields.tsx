@@ -58,7 +58,8 @@ export function StandingWatchConditionFields(props: Props) {
     if (!multiple()) return;
     const next = props.conditions.filter(row => row.id !== id);
     props.onChange(next);
-    focus(next[Math.min(index, next.length - 1)]!.id);
+    const neighbor = next[index] ?? next.at(-1);
+    if (neighbor) focus(neighbor.id);
   };
   return (
     <fieldset class="den-stage-activity-group" data-testid="standing-watch-conditions-fieldset">
@@ -70,94 +71,100 @@ export function StandingWatchConditionFields(props: Props) {
       </legend>
       <Show when={multiple()}><p class="den-stage-activity-hint">Any condition can trigger a run.</p></Show>
       <For each={props.conditions.map(row => row.id)}>
-        {(id, index) => {
-          const row = () => props.conditions.find(item => item.id === id)!;
-          const update = (next: ConditionDraft) =>
-            props.onChange(props.conditions.map(item => item.id === id ? next : item));
-          const prefix = "condition-" + id;
-          const field = (name: string) => props.fields.id(prefix + "-" + name);
-          const description = (name: string) => props.fields.describedBy(prefix + "-" + name);
-          const label = () => "Condition " + (index() + 1);
-          const mode = () => row().calendar ? "calendar" : row().at !== undefined ? "at" : "every_minutes";
-          const switchKind = (kind: string) => {
-            if (kind === row().kind) return;
-            if (kind === "git_ref" || kind === "file_change") update({ id, kind, root_id: "" });
-            else update({ id, kind: "timer", every_minutes: "" });
-          };
-          const switchMode = (next: string) => {
-            if (mode() === next && row().delay_ms === undefined) return;
-            if (next === "calendar") update({ id, kind: "timer", calendar: { days: ["weekdays"], times: "09:00" } });
-            else if (next === "at") update({ id, kind: "timer", at: "" });
-            else update({ id, kind: "timer", every_minutes: "" });
-          };
-          const days = () => row().calendar?.days ?? [];
-          const preset = () => days().includes("every_day") ? "every_day" : days().includes("weekdays") ? "weekdays" : "custom";
-          const setDays = (days: Day[]) => update({ ...row(), calendar: { days, times: row().calendar!.times } });
-          const selector = (): WatchGate => ({ ...row(), kind: row().kind === "git_ref" ? "git_ref" : "file_change" });
-          return (
-            <div class="den-stage-activity-condition" data-testid={"standing-watch-condition-" + index()}>
-              <Show when={multiple()}>
-                <div class="den-stage-activity-heading">
-                  {label()}
-                  <DenButton variant="ghost" compact type="button" aria-label={"Remove " + label()}
-                    onClick={() => remove(id, index())}>Remove</DenButton>
-                </div>
-              </Show>
-              <div class="den-stage-activity-columns">
-                <DenField label="Kind">
-                  <DenSelect id={field("kind")} aria-label={label() + " kind"} aria-describedby={description("kind")}
-                    options={kinds} value={row().kind} onValueChange={switchKind} />
-                </DenField>
-                <Show when={row().kind === "timer"} fallback={
-                  <WatchSelectorFields fields={props.fields} prefix={prefix} label={label()}
-                    selector={selector()} onChange={next => update({ ...next, id })} />
-                }>
-                  <DenField label="Schedule">
-                    <DenSelect id={field("mode")} aria-label={label() + " timer mode"} aria-describedby={description("mode")}
-                      options={modes} value={mode()} onValueChange={switchMode} />
-                  </DenField>
-                  <Show when={mode() === "every_minutes"}>
-                    <DenField label="Every (minutes)">
-                      <DenNumberInput id={field("minutes")} aria-label={label() + " interval minutes"}
-                        aria-describedby={description("minutes")} min={15} max={10080} step={1}
-                        value={row().every_minutes ?? ""}
-                        onInput={event => update({ ...row(), every_minutes: event.currentTarget.value })} />
-                    </DenField>
+        {(id, index) => (
+          <Show when={props.conditions.find(item => item.id === id)}>
+            {row => {
+              const update = (next: ConditionDraft) =>
+                props.onChange(props.conditions.map(item => item.id === id ? next : item));
+              const prefix = "condition-" + id;
+              const field = (name: string) => props.fields.id(prefix + "-" + name);
+              const description = (name: string) => props.fields.describedBy(prefix + "-" + name);
+              const label = () => "Condition " + (index() + 1);
+              const mode = () => row().calendar ? "calendar" : row().at !== undefined ? "at" : "every_minutes";
+              const switchKind = (kind: string) => {
+                if (kind === row().kind) return;
+                if (kind === "git_ref" || kind === "file_change") update({ id, kind, root_id: "" });
+                else update({ id, kind: "timer", every_minutes: "" });
+              };
+              const switchMode = (next: string) => {
+                if (mode() === next && row().delay_ms === undefined) return;
+                if (next === "calendar") update({ id, kind: "timer", calendar: { days: ["weekdays"], times: "09:00" } });
+                else if (next === "at") update({ id, kind: "timer", at: "" });
+                else update({ id, kind: "timer", every_minutes: "" });
+              };
+              const days = () => row().calendar?.days ?? [];
+              const preset = () => days().includes("every_day") ? "every_day" : days().includes("weekdays") ? "weekdays" : "custom";
+              const setDays = (days: Day[]) => {
+                const current = row();
+                if (current.calendar) update({ ...current, calendar: { ...current.calendar, days } });
+              };
+              const selector = (): WatchGate => ({ ...row(), kind: row().kind === "git_ref" ? "git_ref" : "file_change" });
+              return (
+                <div class="den-stage-activity-condition" data-testid={"standing-watch-condition-" + index()}>
+                  <Show when={multiple()}>
+                    <div class="den-stage-activity-heading">
+                      {label()}
+                      <DenButton variant="ghost" compact type="button" aria-label={"Remove " + label()}
+                        onClick={() => remove(id, index())}>Remove</DenButton>
+                    </div>
                   </Show>
-                  <Show when={mode() === "at"}>
-                    <DenField label="Date and time">
-                      <DenInput type="datetime-local" id={field("at")} aria-label={label() + " at time"}
-                        aria-describedby={description("at")} value={localInput(row().at ?? "", props.zone)}
-                        onInput={event => update({ ...row(), at: event.currentTarget.value })} />
+                  <div class="den-stage-activity-columns">
+                    <DenField label="Kind">
+                      <DenSelect id={field("kind")} aria-label={label() + " kind"} aria-describedby={description("kind")}
+                        options={kinds} value={row().kind} onValueChange={switchKind} />
                     </DenField>
-                  </Show>
-                  <Show when={mode() === "calendar"}>
-                    <DenField label="Days">
-                      <DenSelect id={field("days")} aria-label={label() + " calendar days"} aria-describedby={description("days")}
-                        options={presets} value={preset()}
-                        onValueChange={v => setDays(v === "every_day" || v === "weekdays" ? [v] : [])} />
-                    </DenField>
-                    <Show when={preset() === "custom"}>
-                      <div class="den-stage-activity-wide den-stage-activity-days">
-                        <For each={weekdays}>{day =>
-                          <DenCheckbox checked={days().includes(day)}
-                            onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
-                            {day[0]!.toUpperCase() + day.slice(1)}
-                          </DenCheckbox>
-                        }</For>
-                      </div>
+                    <Show when={row().kind === "timer"} fallback={
+                      <WatchSelectorFields fields={props.fields} prefix={prefix} label={label()}
+                        selector={selector()} onChange={next => update({ ...next, id })} />
+                    }>
+                      <DenField label="Schedule">
+                        <DenSelect id={field("mode")} aria-label={label() + " timer mode"} aria-describedby={description("mode")}
+                          options={modes} value={mode()} onValueChange={switchMode} />
+                      </DenField>
+                      <Show when={mode() === "every_minutes"}>
+                        <DenField label="Every (minutes)">
+                          <DenNumberInput id={field("minutes")} aria-label={label() + " interval minutes"}
+                            aria-describedby={description("minutes")} min={15} max={10080} step={1}
+                            value={row().every_minutes ?? ""}
+                            onInput={event => update({ ...row(), every_minutes: event.currentTarget.value })} />
+                        </DenField>
+                      </Show>
+                      <Show when={mode() === "at"}>
+                        <DenField label="Date and time">
+                          <DenInput type="datetime-local" id={field("at")} aria-label={label() + " at time"}
+                            aria-describedby={description("at")} value={localInput(row().at ?? "", props.zone)}
+                            onInput={event => update({ ...row(), at: event.currentTarget.value })} />
+                        </DenField>
+                      </Show>
+                      <Show when={mode() === "calendar"}>
+                        <DenField label="Days">
+                          <DenSelect id={field("days")} aria-label={label() + " calendar days"} aria-describedby={description("days")}
+                            options={presets} value={preset()}
+                            onValueChange={v => setDays(v === "every_day" || v === "weekdays" ? [v] : [])} />
+                        </DenField>
+                        <Show when={preset() === "custom"}>
+                          <div class="den-stage-activity-wide den-stage-activity-days">
+                            <For each={weekdays}>{day =>
+                              <DenCheckbox checked={days().includes(day)}
+                                onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
+                                {day.charAt(0).toUpperCase() + day.slice(1)}
+                              </DenCheckbox>
+                            }</For>
+                          </div>
+                        </Show>
+                        <DenField class="den-stage-activity-wide" label="Times (HH:MM, separated by commas)">
+                          <DenInput id={field("times")} aria-label={label() + " calendar times"} aria-describedby={description("times")}
+                            value={row().calendar?.times ?? ""}
+                            onInput={event => update({ ...row(), calendar: { days: days(), times: event.currentTarget.value } })} />
+                        </DenField>
+                      </Show>
                     </Show>
-                    <DenField class="den-stage-activity-wide" label="Times (HH:MM, separated by commas)">
-                      <DenInput id={field("times")} aria-label={label() + " calendar times"} aria-describedby={description("times")}
-                        value={row().calendar?.times ?? ""}
-                        onInput={event => update({ ...row(), calendar: { days: days(), times: event.currentTarget.value } })} />
-                    </DenField>
-                  </Show>
-                </Show>
-              </div>
-            </div>
-          );
-        }}
+                  </div>
+                </div>
+              );
+            }}
+          </Show>
+        )}
       </For>
     </fieldset>
   );
