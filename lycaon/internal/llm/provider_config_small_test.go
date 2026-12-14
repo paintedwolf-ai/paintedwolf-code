@@ -519,11 +519,16 @@ provider_capacity:
 `
 )
 
-func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
-	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
-	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(reloadRaceRevA), 0o600))
-	cat, err := NewProviderCatalogAt(localPath)
-	testutil.FailErr(t, "load revA", err)
+type reloadObservedTuple struct {
+	reasoningEffort      string
+	thinkingType         string
+	promptCacheKey       string
+	promptCacheRetention string
+	replayedReasoning    bool
+}
+
+func restoreBundledCatalogRules(t *testing.T) {
+	t.Helper()
 	t.Cleanup(func() {
 		if kinds, kErr := providerkind.Load(); kErr == nil {
 			if cfg, cErr := LoadProviderConfig(); cErr == nil {
@@ -531,7 +536,10 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 			}
 		}
 	})
+}
 
+func newWireEchoServer(t *testing.T, id string) *httptest.Server {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
@@ -546,7 +554,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 				FinishReason string `json:"finish_reason"`
 			} `json:"choices"`
 		}{
-			ID: "chatcmpl-race",
+			ID: id,
 			Choices: []struct {
 				Index   int `json:"index"`
 				Message struct {
@@ -565,19 +573,33 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
+	return srv
+}
 
-	entry, ok := cat.Get("openai-1")
-	if !ok {
-		t.Fatal("missing openai-1 entry after initial load")
+func reloadProbeRequest(model, sessionID string) modelcall.CompletionRequest {
+	return modelcall.CompletionRequest{
+		Model: model,
+		Think: modelcall.ThinkMedium,
+		Debug: modelcall.RequestDebug{SessionID: sessionID},
+		Messages: []api.Message{
+			{Role: api.MessageRoleUser, Content: "first", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{
+				Role:    api.MessageRoleAssistant,
+				Content: "working",
+				ModelReasoning: &api.ModelReasoning{
+					ProviderID: "openai-1",
+					Model:      model,
+					Text:       "prior thought",
+				},
+			},
+			{Role: api.MessageRoleUser, Content: "continue"},
+		},
 	}
-	prof := providerprofile.OpenAI()
-	prof.ReasoningWire = providerprofile.ReasoningWireContent
-	provider := openaicompat.New("openai-1", srv.URL, "test-key", nil).
-		WithProfile(prof).
-		WithPromptCache(entry.PromptCache)
+}
 
-	type wireRequest struct {
+func decodeReloadWireTuple(raw string) (reloadObservedTuple, error) {
+	var wire struct {
 		ReasoningEffort string `json:"reasoning_effort"`
 		Thinking        *struct {
 			Type string `json:"type"`
@@ -589,70 +611,69 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 			ReasoningContent string `json:"reasoning_content"`
 		} `json:"messages"`
 	}
-	type observedTuple struct {
-		reasoningEffort      string
-		thinkingType         string
-		promptCacheKey       string
-		promptCacheRetention string
-		replayedReasoning    bool
+	if err := json.Unmarshal([]byte(raw), &wire); err != nil {
+		return reloadObservedTuple{}, err
 	}
-	validTuples := map[observedTuple]string{
+	var thinkType string
+	if wire.Thinking != nil {
+		thinkType = wire.Thinking.Type
+	}
+	replayed := false
+	for _, m := range wire.Messages {
+		if m.Role == "assistant" && m.ReasoningContent == "prior thought" {
+			replayed = true
+		}
+	}
+	return reloadObservedTuple{
+		reasoningEffort:      wire.ReasoningEffort,
+		thinkingType:         thinkType,
+		promptCacheKey:       wire.PromptCacheKey,
+		promptCacheRetention: wire.PromptCacheRetention,
+		replayedReasoning:    replayed,
+	}, nil
+}
+
+func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
+	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
+	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(reloadRaceRevA), 0o600))
+	cat, err := NewProviderCatalogAt(localPath)
+	testutil.FailErr(t, "load revA", err)
+	restoreBundledCatalogRules(t)
+
+	srv := newWireEchoServer(t, "chatcmpl-race")
+	entry, ok := cat.Get("openai-1")
+	if !ok {
+		t.Fatal("missing openai-1 entry after initial load")
+	}
+	prof := providerprofile.OpenAI()
+	prof.ReasoningWire = providerprofile.ReasoningWireContent
+	provider := openaicompat.New("openai-1", srv.URL, "test-key", nil).
+		WithProfile(prof).
+		WithPromptCache(entry.PromptCache)
+
+	validTuples := map[reloadObservedTuple]string{
 		{reasoningEffort: "", thinkingType: "", promptCacheKey: "", promptCacheRetention: "", replayedReasoning: false}:                   "revA",
 		{reasoningEffort: "", thinkingType: "enabled", promptCacheKey: "sess-race", promptCacheRetention: "24h", replayedReasoning: true}: "revB",
 		{reasoningEffort: "medium", thinkingType: "", promptCacheKey: "sess-race", promptCacheRetention: "", replayedReasoning: true}:     "revC",
 	}
-	readTuple := func() observedTuple {
-		req := modelcall.CompletionRequest{
-			Model: "race-probe",
-			Think: modelcall.ThinkMedium,
-			Debug: modelcall.RequestDebug{SessionID: "sess-race"},
-			Messages: []api.Message{
-				{Role: api.MessageRoleUser, Content: "first", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-				{
-					Role:    api.MessageRoleAssistant,
-					Content: "working",
-					ModelReasoning: &api.ModelReasoning{
-						ProviderID: "openai-1",
-						Model:      "race-probe",
-						Text:       "prior thought",
-					},
-				},
-				{Role: api.MessageRoleUser, Content: "continue"},
-			},
-		}
-		comp, err := provider.Complete(t.Context(), req)
+	readTuple := func() reloadObservedTuple {
+		comp, err := provider.Complete(t.Context(), reloadProbeRequest("race-probe", "sess-race"))
 		if err != nil {
 			t.Errorf("provider.Complete failed: %v", err)
-			return observedTuple{}
+			return reloadObservedTuple{}
 		}
-		var wire wireRequest
-		if err := json.Unmarshal([]byte(comp.Content), &wire); err != nil {
+		got, err := decodeReloadWireTuple(comp.Content)
+		if err != nil {
 			t.Errorf("unmarshal wire body: %v", err)
-			return observedTuple{}
+			return reloadObservedTuple{}
 		}
-		var thinkType string
-		if wire.Thinking != nil {
-			thinkType = wire.Thinking.Type
-		}
-		replayed := false
-		for _, m := range wire.Messages {
-			if m.Role == "assistant" && m.ReasoningContent == "prior thought" {
-				replayed = true
-			}
-		}
-		return observedTuple{
-			reasoningEffort:      wire.ReasoningEffort,
-			thinkingType:         thinkType,
-			promptCacheKey:       wire.PromptCacheKey,
-			promptCacheRetention: wire.PromptCacheRetention,
-			replayedReasoning:    replayed,
-		}
+		return got
 	}
 
 	var (
 		mu       sync.Mutex
 		seenRevs = make(map[string]int)
-		badTuple *observedTuple
+		badTuple *reloadObservedTuple
 		started  sync.WaitGroup
 		wg       sync.WaitGroup
 	)
@@ -736,40 +757,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 
 func TestRoutedCallStaysOnRegistrySnapshotRevisionAcrossCatalogReload(t *testing.T) {
 	t.Setenv("PW_TEST_COHERENCE_KEY", "test-key")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "application/json")
-		resp := struct {
-			ID      string `json:"id"`
-			Choices []struct {
-				Index   int `json:"index"`
-				Message struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
-				} `json:"message"`
-				FinishReason string `json:"finish_reason"`
-			} `json:"choices"`
-		}{
-			ID: "chatcmpl-coherence",
-			Choices: []struct {
-				Index   int `json:"index"`
-				Message struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
-				} `json:"message"`
-				FinishReason string `json:"finish_reason"`
-			}{{
-				Index: 0,
-				Message: struct {
-					Role    string `json:"role"`
-					Content string `json:"content"`
-				}{Role: "assistant", Content: string(body)},
-				FinishReason: "stop",
-			}},
-		}
-		_ = json.NewEncoder(w).Encode(resp)
-	}))
-	defer srv.Close()
+	srv := newWireEchoServer(t, "chatcmpl-coherence")
 
 	revA := fmt.Sprintf(`providers:
   - id: openai-1
@@ -807,13 +795,7 @@ model_prompt_cache:
 	testutil.FailErr(t, "write revA", os.WriteFile(localPath, []byte(revA), 0o600))
 	cat, err := NewProviderCatalogAt(localPath)
 	testutil.FailErr(t, "load revA", err)
-	t.Cleanup(func() {
-		if kinds, kErr := providerkind.Load(); kErr == nil {
-			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
-			}
-		}
-	})
+	restoreBundledCatalogRules(t)
 
 	reg, err := NewRegistry(t.Context(), cat, nil, nil)
 	testutil.FailErr(t, "new registry", err)
@@ -833,56 +815,17 @@ model_prompt_cache:
 		t.Fatalf("active catalog rules after cat.Reload = %+v, want revB retention=24h", activeB)
 	}
 
-	req := modelcall.CompletionRequest{
-		Model: "coherence-probe",
-		Think: modelcall.ThinkMedium,
-		Debug: modelcall.RequestDebug{SessionID: "sess-coherence"},
-		Messages: []api.Message{
-			{Role: api.MessageRoleUser, Content: "first", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{
-				Role:    api.MessageRoleAssistant,
-				Content: "working",
-				ModelReasoning: &api.ModelReasoning{
-					ProviderID: "openai-1",
-					Model:      "coherence-probe",
-					Text:       "prior thought",
-				},
-			},
-			{Role: api.MessageRoleUser, Content: "continue"},
-		},
-	}
-	type wireBody struct {
-		ReasoningEffort string `json:"reasoning_effort"`
-		Thinking        *struct {
-			Type string `json:"type"`
-		} `json:"thinking"`
-		PromptCacheKey       string `json:"prompt_cache_key"`
-		PromptCacheRetention string `json:"prompt_cache_retention"`
-		Messages             []struct {
-			Role             string `json:"role"`
-			ReasoningContent string `json:"reasoning_content"`
-		} `json:"messages"`
-	}
-	decodeWire := func(raw string) (wireBody, bool) {
-		var w wireBody
-		testutil.FailErr(t, "decode wire JSON", json.Unmarshal([]byte(raw), &w))
-		replayed := false
-		for _, m := range w.Messages {
-			if m.Role == "assistant" && m.ReasoningContent == "prior thought" {
-				replayed = true
-			}
-		}
-		return w, replayed
-	}
+	req := reloadProbeRequest("coherence-probe", "sess-coherence")
 
 	// Routed call before registry rebuild MUST encode revA (matching route planning), NOT revB.
 	pA, err := reg.Get("openai-1")
 	testutil.FailErr(t, "routed provider revA", err)
 	compA, err := pA.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete revA", err)
-	wireA, replayedA := decodeWire(compA.Content)
-	if wireA.ReasoningEffort != "" || wireA.Thinking != nil || wireA.PromptCacheKey != "" || wireA.PromptCacheRetention != "" || replayedA {
-		t.Fatalf("routed call diverged from registry snapshot revA: wire=%+v replayed=%v", wireA, replayedA)
+	gotA, err := decodeReloadWireTuple(compA.Content)
+	testutil.FailErr(t, "decode revA wire", err)
+	if gotA != (reloadObservedTuple{}) {
+		t.Fatalf("routed call diverged from registry snapshot revA: got=%+v", gotA)
 	}
 
 	// After reg.Reload rebuilds the registry snapshot to revB, both route planning and wire encoding move to revB together.
@@ -895,8 +838,15 @@ model_prompt_cache:
 	testutil.FailErr(t, "routed provider revB", err)
 	compB, err := pB.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete revB", err)
-	wireB, replayedB := decodeWire(compB.Content)
-	if wireB.ReasoningEffort != "" || wireB.Thinking == nil || wireB.Thinking.Type != "enabled" || wireB.PromptCacheKey != "sess-coherence" || wireB.PromptCacheRetention != "24h" || !replayedB {
-		t.Fatalf("routed call after registry rebuild did not encode revB: wire=%+v replayed=%v", wireB, replayedB)
+	gotB, err := decodeReloadWireTuple(compB.Content)
+	testutil.FailErr(t, "decode revB wire", err)
+	wantB := reloadObservedTuple{
+		thinkingType:         "enabled",
+		promptCacheKey:       "sess-coherence",
+		promptCacheRetention: "24h",
+		replayedReasoning:    true,
+	}
+	if gotB != wantB {
+		t.Fatalf("routed call after registry rebuild did not encode revB: got=%+v want=%+v", gotB, wantB)
 	}
 }
