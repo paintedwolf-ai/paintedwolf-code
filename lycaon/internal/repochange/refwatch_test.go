@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -73,7 +75,22 @@ func TestRefWatchEmitsHeadMovedForOutsideCommit(t *testing.T) {
 	testutil.FailErr(t, "move branch", os.WriteFile(filepath.Join(gitDir, "refs", "heads", "main"),
 		[]byte("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o644))
 
-	testutil.WaitFor(t, "the outside commit is reported as HeadMoved", func() bool { return headMoved.Load() > 0 })
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for headMoved.Load() == 0 {
+		select {
+		case <-ticker.C:
+		case <-deadline.C:
+			mu.Lock()
+			gotWorktree := slices.Clone(worktree)
+			mu.Unlock()
+			t.Fatalf("outside commit was not reported as HeadMoved within 15s (worktree=%v coverage=%+v)", gotWorktree, repochange.Coverage(root))
+		case <-t.Context().Done():
+			t.Fatalf("test ended before outside commit was reported as HeadMoved: %v", t.Context().Err())
+		}
+	}
 	repochange.ResetDebouncerForTest(t.Context())
 	mu.Lock()
 	defer mu.Unlock()
