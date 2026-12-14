@@ -299,7 +299,8 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 	// A removed tool outranks a deferred one, which outranks a loaded one.
 	rank := map[int]int{toolHeld: 0, toolDeferred: 1, toolAbsent: 2}
 	set := func(tool string, v int) {
-		if rank[v] > rank[c.tools[tool]] {
+		prev, exists := c.tools[tool]
+		if !exists || rank[v] > rank[prev] {
 			c.tools[tool] = v
 		}
 	}
