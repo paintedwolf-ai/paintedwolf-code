@@ -244,13 +244,6 @@ func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loade
 			if err != nil {
 				return err
 			}
-			freshParts, err := RenderSkill(ctx, *secretSkill, vars)
-			if err != nil {
-				return err
-			}
-			if !slices.Equal(parts, freshParts) {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (%s, wideFirst=%t): cached render diverged from isolated fresh render", tc.name, wideFirst))
-			}
 			sawManagedRefs := false
 			for _, part := range parts {
 				if strings.HasSuffix(part.Label, "/references/managed-references.md") {

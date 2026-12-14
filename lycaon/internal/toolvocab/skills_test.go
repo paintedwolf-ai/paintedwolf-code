@@ -616,3 +616,89 @@ func TestSkillToolsOfferedCommandSpansWhenCommandDeferred(t *testing.T) {
 		t.Fatal("skill with request_tools in a different block than its command span was admitted when command is deferred")
 	}
 }
+
+func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
+	t.Parallel()
+	effects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "command effects", err)
+	profiles := []sandbox.ToolProfile{{
+		ID:             "worker",
+		Tools:          map[string]bool{"command": true, "secret_generate": true, "request_tools": true},
+		CommandEffects: effects,
+	}}
+	cmdOnlyReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: "worker",
+		Plan:      toolsurface.Compile([]string{"command", "request_tools"}, []string{"secret_generate"}),
+		Offered:   []string{"command", "request_tools"},
+		Declared:  true,
+	})
+	testutil.FailErr(t, "command-only reader", err)
+	fullReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: "worker",
+		Plan:      toolsurface.Compile([]string{"command", "request_tools", "secret_generate"}, nil),
+		Offered:   []string{"command", "request_tools", "secret_generate"},
+		Declared:  true,
+	})
+	testutil.FailErr(t, "full reader", err)
+
+	makeSkill := func(name, anyOf string) skills.Skill {
+		return skills.Skill{
+			Name:        name,
+			Description: "Capability-gated procedure",
+			Metadata:    map[string]string{"paintedwolf.any_of_tools": anyOf},
+		}
+	}
+
+	orders := []struct {
+		name  string
+		steps []struct {
+			anyOf  string
+			reader prompts.Reader
+			want   bool
+		}
+	}{
+		{
+			name: "offered_then_unoffered_then_promoted",
+			steps: []struct {
+				anyOf  string
+				reader prompts.Reader
+				want   bool
+			}{
+				{anyOf: "command", reader: cmdOnlyReader, want: true},
+				{anyOf: "secret_generate", reader: cmdOnlyReader, want: false},
+				{anyOf: "secret_generate", reader: fullReader, want: true},
+			},
+		},
+		{
+			name: "unoffered_then_offered_then_promoted",
+			steps: []struct {
+				anyOf  string
+				reader prompts.Reader
+				want   bool
+			}{
+				{anyOf: "secret_generate", reader: cmdOnlyReader, want: false},
+				{anyOf: "command", reader: cmdOnlyReader, want: true},
+				{anyOf: "secret_generate", reader: fullReader, want: true},
+			},
+		},
+	}
+
+	for _, tc := range orders {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			skillName := "capability-matrix-" + tc.name
+			for i, step := range tc.steps {
+				got := toolvocab.SkillToolsOfferedForReader(makeSkill(skillName, step.anyOf), step.reader)
+				if got != step.want {
+					t.Fatalf("step %d (any_of=%s): admitted = %t, want %t", i, step.anyOf, got, step.want)
+				}
+			}
+		})
+	}
+}
