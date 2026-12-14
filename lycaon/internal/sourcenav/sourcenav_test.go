@@ -833,3 +833,89 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 		t.Fatalf("delivered firstHalf + secondHalf covers full unit 3-6, must suppress note, got %+v", p4.Note)
 	}
 }
+
+func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T) {
+	warmGoGrammar(t)
+	before := "package pkg\nfunc Compute(x int) int { return x + 1 }\n"
+	after := "package pkg\nfunc Compute(x int) int { return x + 2 }\n"
+
+	files := make([]navcapture.PinnedFile, 0, 12)
+	files = append(files, navcapture.PinnedFile{RootID: "r1", Path: "pkg/compute.go", OverlayBytes: []byte(after)})
+	for i := 1; i <= 11; i++ {
+		src := fmt.Sprintf("package c%d\nfunc U%d() int { return Compute(%d) }\n", i, i, i)
+		files = append(files, navcapture.PinnedFile{RootID: "r1", Path: fmt.Sprintf("callers/f%02d.go", i), OverlayBytes: []byte(src)})
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var blockedOnce atomic.Bool
+	manifests := stubManifests{
+		manifest: navcapture.CaptureManifest{
+			ScopeID: "scope-bg", RootID: "r1", ViewID: "primary", Revision: 1, Enumerated: true, Files: files,
+		},
+		ok: true,
+		onCall: func(ctx context.Context) {
+			if blockedOnce.CompareAndSwap(false, true) {
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+		},
+	}
+
+	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
+	svc := sourcenav.NewService(captures, manifests, nil)
+
+	writeIn := sourcenav.EvaluateInput{
+		SessionID: "s-bg",
+		TurnID:    "t1",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{{
+				RootID: "r1", ViewID: "primary", Path: "pkg/compute.go",
+				BeforeRevision: "r1", AfterRevision: "r2",
+				BeforeBytes: []byte(before), AfterBytes: []byte(after),
+			}},
+		},
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		p, ok := svc.Prepare(t.Context(), writeIn)
+		if ok {
+			svc.Settle(p, true, p.HasNote())
+		}
+	}()
+
+	<-entered
+	// Clear the session while the first lookup is in flight, AND recreate the same
+	// session ID with a read observation so a newer sessionGen is active.
+	svc.ClearSession("s-bg")
+	reopenIn := sourcenav.EvaluateInput{
+		SessionID: "s-bg",
+		TurnID:    "t-reopen",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Reads: []sourcenav.ReadWindow{{
+				RootID: "r1", ViewID: "primary", Path: "pkg/compute.go", Revision: "r2",
+				FirstLine: 2, LastLine: 2, SourceBytes: []byte(after),
+			}},
+		},
+	}
+	if rp, rok := svc.Prepare(t.Context(), reopenIn); rok {
+		svc.Settle(rp, true, rp.HasNote())
+	}
+
+	// Release the stale in-flight lookup: it MUST NOT install a background build
+	// into the cleared/reopened session.
+	close(release)
+	wg.Wait()
+
+	if st := captures.Stats(); st.BackgroundBuilds != 0 || st.ActiveBuildBytes != 0 {
+		t.Fatalf("stale lookup after ClearSession+reopen installed background build: stats=%+v", st)
+	}
+}

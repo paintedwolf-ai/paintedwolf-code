@@ -158,7 +158,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	startBg := func(req navcapture.ReachRequest) {
-		s.ensureBackgroundPreparation(in.SessionID, req)
+		s.ensureBackgroundPreparation(in.SessionID, sessGen, req)
 	}
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
@@ -260,13 +260,12 @@ func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool
 
 // ClearSession drops all state for sessionID without retaining any per-session
 // history. Any reopened session receives a strictly newer global generation, so
-// stale settlements are ignored cleanly.
+// stale settlements and stale background preparations are ignored cleanly.
 func (s *Service) ClearSession(sessionID string) {
 	if s == nil || sessionID == "" {
 		return
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	delete(s.sessionGen, sessionID)
 	delete(s.turnGen, sessionID)
 	delete(s.activeTurn, sessionID)
@@ -288,12 +287,17 @@ func (s *Service) ClearSession(sessionID string) {
 			delete(s.activePreps, k)
 		}
 	}
+	s.mu.Unlock()
+
+	// Unsubscribe outside the shared state lock.
 	for _, prep := range toUnsub {
-		prep.Unsubscribe()
+		if prep != nil {
+			prep.Unsubscribe()
+		}
 	}
 }
 
-func (s *Service) ensureBackgroundPreparation(sessionID string, req navcapture.ReachRequest) {
+func (s *Service) ensureBackgroundPreparation(sessionID string, sessGen uint64, req navcapture.ReachRequest) {
 	if s == nil || s.captures == nil || len(req.Manifest.Files) == 0 {
 		return
 	}
@@ -306,12 +310,31 @@ func (s *Service) ensureBackgroundPreparation(sessionID string, req navcapture.R
 		family:    req.Language,
 	}
 	s.mu.Lock()
+	if curGen, active := s.sessionGen[sessionID]; !active || curGen != sessGen {
+		s.mu.Unlock()
+		return
+	}
 	if _, exists := s.activePreps[key]; exists {
 		s.mu.Unlock()
 		return
 	}
+	s.mu.Unlock()
+
+	// Start background preparation outside the shared state lock.
 	req.MaxParseFiles = 0
 	prep := s.captures.StartPreparation(context.Background(), req)
+
+	s.mu.Lock()
+	if curGen, active := s.sessionGen[sessionID]; !active || curGen != sessGen {
+		s.mu.Unlock()
+		prep.Unsubscribe()
+		return
+	}
+	if _, exists := s.activePreps[key]; exists {
+		s.mu.Unlock()
+		prep.Unsubscribe()
+		return
+	}
 	s.activePreps[key] = prep
 	s.mu.Unlock()
 
