@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -206,9 +207,13 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	}, toolContext("parent-wt", root))
 	testutil.FailErr(t, "dispatch write leg in linked worktree", err)
 
-	if !strings.Contains(enqueued.Prompt, "without VCS access") || !strings.Contains(enqueued.Prompt, "read-scoped leg or the coordinator") {
-		t.Fatalf("expected worker orientation note in enqueued prompt, got:\n%s", enqueued.Prompt)
+	checkScope := func(mode api.TaskScopeMode) {
+		t.Helper()
+		if scope := enqueued.EffectiveScope(); scope.Mode != mode || !slices.Equal(scope.Paths, []string{"worktree/pkg/a.go"}) {
+			t.Fatalf("queued scope=%+v, want %s for the linked file", scope, mode)
+		}
 	}
+	checkScope(api.TaskScopeModeWrite)
 
 	var receipt map[string]any
 	testutil.FailErr(t, "decode dispatch receipt", json.Unmarshal([]byte(rawReceipt), &receipt))
@@ -216,7 +221,7 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		t.Fatalf("expected dispatch receipt to report linked_checkout=true and vcs_access=false, got: %#v", receipt)
 	}
 	note, _ := receipt["vcs_note"].(string)
-	if !strings.Contains(note, "without VCS access") {
+	if strings.TrimSpace(note) == "" || receipt["workspace_kind"] != "private_snapshot" {
 		t.Fatalf("expected dispatch receipt vcs_note, got: %#v", receipt)
 	}
 
@@ -227,9 +232,15 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 		"scope":      map[string]any{"mode": "read", "paths": []any{"worktree/pkg/a.go"}},
 	}, toolContext("parent-wt", root))
 	testutil.FailErr(t, "dispatch read leg in linked worktree", err)
+	checkScope(api.TaskScopeModeRead)
 	var readReceipt map[string]any
 	testutil.FailErr(t, "decode read dispatch receipt", json.Unmarshal([]byte(rawReadReceipt), &readReceipt))
-	if _, has := readReceipt["linked_checkout"]; has {
-		t.Fatalf("read leg receipt must not report write-only linked_checkout restriction: %#v", readReceipt)
+	if readReceipt["workspace_kind"] != "primary" {
+		t.Fatalf("unexpected read workspace: %v", readReceipt)
+	}
+	for _, key := range []string{"linked_checkout", "vcs_access", "vcs_note"} {
+		if _, has := readReceipt[key]; has {
+			t.Fatalf("read receipt includes write restriction %s: %v", key, readReceipt)
+		}
 	}
 }
