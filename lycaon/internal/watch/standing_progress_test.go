@@ -58,7 +58,13 @@ func TestWW07PagedSleepAndRestart(t *testing.T) {
 				if restart && (processed == 0 || processed == standingTimerPageSize*2) {
 					reopenProgressStore(t, h)
 				} else {
+					capacity := h.engine.capacitySignal(h.projectID)
 					testutil.FailErr(t, "advance one page", h.store.AdvanceDue(ctx))
+					select {
+					case <-capacity:
+						t.Fatalf("timer page at %d produced a spurious resume", processed)
+					default:
+					}
 				}
 				processed = min(processed+standingTimerPageSize, total)
 				reg := progressRegistration(t, h, sw)
@@ -336,7 +342,7 @@ func TestWW07DispatchRetryIsIndependentOfTimer(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "Dispatch retry", nil)
-	_, err := h.db.ExecContext(ctx, `CREATE TRIGGER fail_dispatch BEFORE UPDATE OF status ON watch_runs WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	_, err := h.db.ExecContext(ctx, `CREATE TRIGGER fail_dispatch BEFORE UPDATE OF status ON watch_runs WHEN NEW.reserved_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'injected'); END`)
 	testutil.FailErr(t, "inject dispatch failure", err)
 	first := h.clock.Advance(15 * time.Minute)
 	for _, delay := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {

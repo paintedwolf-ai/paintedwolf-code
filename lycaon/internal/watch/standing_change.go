@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,7 +22,7 @@ func recordStandingSourceTrigger(ctx context.Context, e *StandingEngine, reg Reg
 		return false, &RevisionConflictError{WatchID: sw.WatchID, CurrentRevision: sw.Revision}
 	}
 	now := e.store.clock.Now()
-	change := coalescedStandingChange{OccurrenceID: match.OccurrenceID, SourceKind: match.SourceKind, Evidence: match.Evidence, ObservedAt: now.UTC().Format(time.RFC3339Nano)}
+	change := coalescedStandingChange{Alternative: match.Alternative, OccurrenceID: match.OccurrenceID, SourceKind: match.SourceKind, Evidence: match.Evidence, ObservedAt: now.UTC().Format(time.RFC3339Nano)}
 	return commitStandingChange(ctx, e, sw, &change, cursors, now)
 }
 
@@ -75,23 +77,29 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 	for k, v := range cursors {
 		reg.Cursors[k] = v
 	}
-	if observation == nil && reg.Cursors[standingPendingChangeKey] != "" {
-		var pending coalescedStandingChange
-		if err := json.Unmarshal([]byte(reg.Cursors[standingPendingChangeKey]), &pending); err != nil {
+	var pending []coalescedStandingChange
+	if raw := reg.Cursors[standingPendingChangeKey]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &pending); err != nil {
 			return false, err
 		}
-		observation = &pending
 	}
 	if observation != nil {
+		// One latest payload per configured alternative, in observation order.
+		pending = slices.DeleteFunc(pending, func(c coalescedStandingChange) bool { return c.Alternative == observation.Alternative })
+		pending = append(pending, *observation)
+	}
+	if len(pending) > 0 {
 		if now.Before(gapEnd) {
-			raw, err := json.Marshal(observation)
+			raw, err := json.Marshal(pending)
 			if err != nil {
 				return false, err
 			}
 			reg.Cursors[standingPendingChangeKey] = string(raw)
 		} else {
-			if err := enqueueStandingChangeTx(ctx, e, tx, sw, *observation, now); err != nil {
-				return false, err
+			for _, change := range pending {
+				if err := enqueueStandingChangeTx(ctx, e, tx, sw, change, now); err != nil {
+					return false, err
+				}
 			}
 			delete(reg.Cursors, standingPendingChangeKey)
 		}
@@ -120,7 +128,10 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 
 func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, change coalescedStandingChange, now time.Time) error {
 	runKey := fmt.Sprintf("change:%s:%s", sw.WatchID, change.OccurrenceID)
-	detailBytes, err := json.Marshal(change.Evidence)
+	detail := map[string]any{}
+	maps.Copy(detail, change.Evidence)
+	detail["alternative"] = change.Alternative
+	detailBytes, err := json.Marshal(detail)
 	if err != nil {
 		return err
 	}
@@ -134,22 +145,15 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 		return err
 	}
 	var pendingID string
-	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status='pending' AND run_key LIKE 'change:%' LIMIT 1`, sw.WatchID).Scan(&pendingID)
+	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status IN ('pending','queued') AND reserved_at IS NULL AND run_key LIKE 'change:%' AND config_generation=? AND json_extract(condition_detail_json,'$.alternative')=? LIMIT 1`, sw.WatchID, sw.Revision, change.Alternative).Scan(&pendingID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if pendingID != "" {
-		if active {
-			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET condition_detail_json=?,scheduled_for=? WHERE run_id=?`, string(detailBytes), nowStr, pendingID); err != nil {
-				return err
-			}
-			return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, pendingID, sw.Revision)
+		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET condition_detail_json=?,scheduled_for=? WHERE run_id=?`, string(detailBytes), nowStr, pendingID); err != nil {
+			return err
 		}
-		if sw.Target.Kind == "existing_chat" {
-			if err := skipBusyRunsTx(ctx, e, tx, sw, pendingID, now); err != nil {
-				return err
-			}
-		}
+		return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, pendingID, sw.Revision)
 	}
 	status := RunPending
 	var endedAt any
@@ -164,16 +168,16 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 	}
 	runID := uuid.NewString()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_runs (
- run_id,watch_id,project_id,run_key,status,scheduled_for,missed_count,
+ run_id,watch_id,project_id,config_generation,run_key,status,scheduled_for,missed_count,
  condition_detail_json,prompt_snapshot,spend_limit_usd,allow_unpriced,created_at,ended_at
- ) VALUES (?,?,?,?,?,?,0,?,?,?,?,?,?)`, runID, sw.WatchID, sw.ProjectID, runKey, status, nowStr, string(detailBytes), sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr, endedAt); err != nil {
+ ) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,?)`, runID, sw.WatchID, sw.ProjectID, sw.Revision, runKey, status, nowStr, string(detailBytes), sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr, endedAt); err != nil {
 		return err
 	}
 	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, sw.Revision)
 }
 
-func skipBusyRunsTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, runID string, now time.Time) error {
-	rows, err := tx.QueryContext(ctx, `UPDATE watch_runs SET status='skipped_busy',ended_at=? WHERE watch_id=? AND status='pending' AND run_key NOT LIKE 'manual:%' AND (?='' OR run_id=?) RETURNING run_id`, now.UTC().Format(time.RFC3339Nano), sw.WatchID, runID, runID)
+func skipBusyTimersTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, now time.Time) error {
+	rows, err := tx.QueryContext(ctx, `UPDATE watch_runs SET status='skipped_busy',ended_at=? WHERE watch_id=? AND status='pending' AND run_key LIKE 'timer:%' RETURNING run_id`, now.UTC().Format(time.RFC3339Nano), sw.WatchID)
 	if err != nil {
 		return err
 	}

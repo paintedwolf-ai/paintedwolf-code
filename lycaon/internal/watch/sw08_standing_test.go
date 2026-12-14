@@ -134,6 +134,17 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
 			}
+			tx, err := sqlDB.BeginTx(ctx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, dispatchedRunRecord{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
 			h.mu.Unlock()
@@ -233,7 +244,7 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 	}
 	var spendErr *watch.SpendUnenforceableError
 	if _, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
-		ProjectID: h.projectID, Name: "Unpriced", Prompt: "run", ModelID: "custom:unpriced",
+		ProjectID: h.projectID, Name: "Unpriced", Prompt: "run", ModelID: new("custom:unpriced"),
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
 	}); !errors.As(err, &spendErr) {
 		t.Fatalf("expected SpendUnenforceableError, got %v", err)
@@ -266,7 +277,7 @@ func TestSW08ConditionsDSTHundredWatchesAndAgentIsolation(t *testing.T) {
 	for i := 5; i <= 100; i++ {
 		_, err := h.engine.Create(ctx, h.ownerID, watch.StandingWatchInput{
 			ProjectID: h.projectID, Name: fmt.Sprintf("Standing #%03d", i), Prompt: "Periodic check.",
-			ModelID: "custom:unpriced", AllowUnpriced: &allowUnpriced,
+			ModelID: new("custom:unpriced"), AllowUnpriced: &allowUnpriced,
 			Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
 		})
 		testutil.FailErr(t, "create standing watch to 100", err)

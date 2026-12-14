@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -24,8 +25,18 @@ import (
 )
 
 type standingDispatchTracker struct {
-	mu     sync.Mutex
-	active map[string]int
+	lifetime context.Context
+	mu       sync.Mutex
+	active   map[string]int
+}
+
+// A checkpoint can outlive the request that started the run. Host shutdown
+// still has to release any resume waiting on a project slot.
+func (t *standingDispatchTracker) onShutdown(cancel context.CancelFunc) func() bool {
+	if t == nil || t.lifetime == nil {
+		return func() bool { return false }
+	}
+	return context.AfterFunc(t.lifetime, cancel)
 }
 
 func (t *standingDispatchTracker) enter(sessionID string) {
@@ -89,8 +100,11 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	}
 
 	var wg sync.WaitGroup
-	tracker := &standingDispatchTracker{}
+	tracker := &standingDispatchTracker{lifetime: b.startup.ctx}
 	engine.SetCallbacks(watch.StandingCallbacks{
+		ResolveExecution: func(ctx context.Context, sw watch.StandingWatch) (string, error) {
+			return resolveWatchExecution(ctx, b, sw)
+		},
 		ModelPriceCheck: func(ctx context.Context, projectID, modelID string) (bool, error) {
 			return standingModelPriceCheck(b, ctx, projectID, modelID)
 		},
@@ -135,7 +149,10 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		}
 	}
 	if b.startup.resources != nil {
+		lifetime, stopHost := context.WithCancel(b.startup.ctx)
+		tracker.lifetime = lifetime
 		b.startup.resources.Track("standing-watch-events", 89, func(context.Context) error {
+			stopHost()
 			if stopCh != nil {
 				close(stopCh)
 			}
@@ -152,6 +169,9 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 	if env.Topic == api.EventTopicCheckpoint {
 		var ev api.CheckpointEvent
 		if json.Unmarshal(env.Data, &ev) != nil || strings.TrimSpace(ev.SessionID) == "" {
+			return
+		}
+		if tracker.isActive(ev.SessionID) {
 			return
 		}
 		if ev.Status == api.CheckpointStatusPending {
@@ -204,7 +224,7 @@ func sessionHasOpenCheckpoint(b *serveBuilder, ctx context.Context, sessionID st
 func standingModelPriceCheck(b *serveBuilder, ctx context.Context, _, modelID string) (bool, error) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" || b.providers.Costs == nil {
-		return true, nil
+		return false, nil
 	}
 	providerID, model := splitProviderModelID(modelID)
 	if est, estErr := b.providers.Costs.Estimate(ctx, providerID, model, cost.TokenUsage{PromptTokens: 1000, CompletionTokens: 1000}); estErr == nil {
@@ -225,10 +245,13 @@ func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID,
 		return false, false, nil
 	}
 	sess, getErr := b.storage.Sessions.Sessions.Get(ctx, strings.TrimSpace(sessionID))
+	if getErr != nil && !errors.Is(getErr, sessionstore.ErrSessionNotFound) {
+		return false, false, getErr
+	}
 	if getErr == nil && sess != nil && sess.ProjectID == strings.TrimSpace(projectID) && sess.ArchivedAt == nil && !sess.IsWorkerChild() {
 		if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Submissions != nil {
-			eligible, _ := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
-			return true, !eligible, nil
+			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(ctx, sess.ID)
+			return eligible || retryable, !eligible && retryable, nil
 		}
 		return true, sess.Status != api.SessionStatusIdle, nil
 	}
@@ -242,7 +265,7 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 	}
 
 	modelID := ""
-	if b.providers.Service != nil && len(roots) > 0 {
+	if b.providers.Service != nil && b.providers.Service.Policy != nil {
 		if policy, err := b.providers.Service.Policy.GetForProjectRoots(roots); err == nil {
 			if policy.Coordinator.ProviderID != "" && policy.Coordinator.Model != "" {
 				modelID = policy.Coordinator.ProviderID + ":" + policy.Coordinator.Model
@@ -265,7 +288,7 @@ func dispatchStandingWatchRun(
 	promptText string,
 ) (watch.StandingRunDispatchOutcome, error) {
 	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Submissions == nil || b.storage.Sessions == nil {
-		return watch.StandingRunDispatchOutcome{}, nil
+		return watch.StandingRunDispatchOutcome{}, errors.New("standing watch host unavailable")
 	}
 	providerID, model := splitProviderModelID(sw.ModelID)
 	sessionID := strings.TrimSpace(run.SessionID)
@@ -301,11 +324,11 @@ func dispatchStandingWatchRun(
 			if retryable {
 				return watch.StandingRunDispatchOutcome{SessionID: sessionID, BusyRetry: true}, nil
 			}
-			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, errors.New("target chat is not eligible for automatic admission")
+			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, engine.TargetUnavailable(ctx, sw)
 		}
 	}
 	if b.workflows != nil && b.workflows.Manager != nil && b.workflows.Manager.Ambient != nil {
-		if _, wfErr := b.workflows.Manager.Ambient.EnsureSessionWorkflow(ownerCtx, sessionID); wfErr != nil {
+		if wfErr := attachWatchWorkflow(ownerCtx, b.workflows.Manager.Ambient, sessionID, sw); wfErr != nil {
 			return watch.StandingRunDispatchOutcome{SessionID: sessionID}, wfErr
 		}
 	}
@@ -324,6 +347,18 @@ func dispatchStandingWatchRun(
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
 	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
+	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context) (func(context.Context) error, error) {
+		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID); err != nil {
+			return nil, err
+		}
+		return func(resumeCtx context.Context) error {
+			resumeCtx, cancel := context.WithCancel(resumeCtx)
+			defer cancel()
+			detach := tracker.onShutdown(cancel)
+			defer detach()
+			return engine.AwaitResume(resumeCtx, sw.ProjectID, run.RunID, sessionID)
+		}, nil
+	})
 	existingChat := sw.Target.Kind == "existing_chat"
 	tracker.enter(sessionID)
 	wg.Add(1)
@@ -357,7 +392,7 @@ func dispatchStandingWatchRun(
 				}
 				unlockDispatch()
 				slog.WarnContext(runCtx, "standing watch existing_chat target ineligible at admission", "run_id", runID, "session_id", sid)
-				_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+				_ = engine.TargetUnavailable(runCtx, sw)
 				return
 			}
 			defer unlockDispatch()
@@ -366,10 +401,10 @@ func dispatchStandingWatchRun(
 		var resp *promptresult.Result
 		dispatch := func(ctx context.Context) error {
 			var err error
-			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, &sessionstore.SubmissionAdmission{AfterCommit: func() error {
-				admitted = true
-				return nil
-			}})
+			if err := engine.ValidateRunExecution(ctx, sw); err != nil {
+				return err
+			}
+			resp, err = b.sessions.Manager.Submissions.HostTurnWithAdmission(ctx, sid, sessionstore.PromptSubmissionOriginLoopWake, in, engine.RunAdmission(runID, sid, func() { admitted = true }))
 			return err
 		}
 		var runErr error
@@ -378,7 +413,14 @@ func dispatchStandingWatchRun(
 		} else {
 			runErr = dispatch(turnCtx)
 		}
+		var daily *watch.DailyCapReachedError
 		switch {
+		case errors.Is(runErr, watch.ErrStandingBusy):
+			_ = engine.RequeueBusyRunByID(runCtx, runID)
+		case errors.As(runErr, &daily):
+			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunSkippedDailyCap)
+		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
+			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
 		case errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
 			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFenced)
 		case errors.Is(runErr, lifecycle.ErrStopping):

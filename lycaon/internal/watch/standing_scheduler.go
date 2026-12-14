@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -41,6 +42,15 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 	} else if hasActive {
 		return WatchRun{}, &RunActiveError{WatchID: watchID, RunID: activeID}
 	}
+	if err := verifyNewChatRoot(ctx, tx, projectID, sw.Target); err != nil {
+		var invalid *ValidationError
+		if errors.As(err, &invalid) && sw.State == StateEnabled {
+			if pauseErr := suspendStandingTx(ctx, e, tx, sw, "target_unavailable"); pauseErr != nil {
+				return WatchRun{}, pauseErr
+			}
+		}
+		return WatchRun{}, err
+	}
 	dispatchedToday, err := countDispatchedRunsTodayTx(ctx, tx, watchID, sw.TimeZone, now)
 	if err != nil {
 		return WatchRun{}, err
@@ -49,10 +59,10 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 		return WatchRun{}, &DailyCapReachedError{WatchID: watchID, DailyRunCap: sw.DailyRunCap}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_runs (
-		run_id, watch_id, project_id, run_key, status, scheduled_for, missed_count,
+		run_id, watch_id, project_id, config_generation,run_key, status, scheduled_for, missed_count,
 		condition_detail_json, prompt_snapshot, spend_limit_usd, allow_unpriced, created_at
-	) VALUES (?, ?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, ?)`,
-		runID, watchID, projectID, runKey, nowStr, string(detailBytes),
+	) VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, ?)`,
+		runID, watchID, projectID, sw.Revision, runKey, nowStr, string(detailBytes),
 		sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr); err != nil {
 		return WatchRun{}, err
 	}
@@ -146,7 +156,7 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 
 	for pid := range projects {
 		if _, err := e.store.db.ExecContext(ctx,
-			`UPDATE watch_runs SET status = 'pending', started_at = NULL WHERE project_id = ? AND status = 'running' AND (session_id IS NULL OR session_id = '')`, pid); err != nil {
+			`UPDATE watch_runs SET status='pending',reserved_at=NULL,execution_json=NULL WHERE project_id=? AND status='queued' AND reserved_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM prompt_submissions WHERE id=watch_runs.run_id)`, pid); err != nil {
 			return err
 		}
 		e.store.heap.Upsert(KindScheduleRun, standingRetryPrefix+pid, now)
@@ -221,6 +231,7 @@ func standingTriggerPeriod(conds []awaitstore.Condition, tz string, anchor, occu
 }
 
 type coalescedStandingChange struct {
+	Alternative  int            `json:"alternative"`
 	OccurrenceID string         `json:"occurrence_id"`
 	SourceKind   string         `json:"source_kind"`
 	Evidence     map[string]any `json:"evidence"`

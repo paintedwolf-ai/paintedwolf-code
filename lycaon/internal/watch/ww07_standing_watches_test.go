@@ -139,6 +139,17 @@ func (h *ww07StandingHarness) attachStore(store *Store) {
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
 			}
+			tx, err := h.db.BeginTx(ctx, nil)
+			if err != nil {
+				return StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
+				return StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return StandingRunDispatchOutcome{}, err
+			}
 			h.mu.Lock()
 			h.dispatched = append(h.dispatched, ww07DispatchedRun{WatchID: sw.WatchID, RunID: run.RunID, SessionID: sid, Prompt: prompt})
 			h.mu.Unlock()
@@ -279,9 +290,9 @@ func TestWW07C23DraftKeepDismissRefusals(t *testing.T) {
 		t.Fatalf("expected kept_from provenance, got %+v", keptWithDraft.KeptFrom)
 	}
 
-	// Double Keep on already-settled draft must fail with KeepUnavailableError (one settled outcome across windows).
+	// A different request cannot reuse the settled receipt.
 	var keepUnavail *KeepUnavailableError
-	if _, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", changedRec.Handle, StandingWatchInput{}, 0); !errors.As(err, &keepUnavail) {
+	if _, _, err := h.engine.KeepAgentWatch(ctx, h.ownerID, "chat-1", changedRec.Handle, StandingWatchInput{Name: "Another review"}, 0); !errors.As(err, &keepUnavail) {
 		t.Fatalf("expected KeepUnavailableError on second Keep, got %v", err)
 	}
 
@@ -415,7 +426,7 @@ func checkWW07StandingWatchTypedRefusals(t *testing.T, h *ww07StandingHarness) {
 		ProjectID:  h.projectID,
 		Name:       "Unpriced model watch",
 		Prompt:     "run",
-		ModelID:    "custom:unpriced",
+		ModelID:    new("custom:unpriced"),
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
 	}); !errors.As(err, &spendErr) {
 		t.Fatalf("expected SpendUnenforceableError for unpriced model without allow_unpriced, got %v", err)
@@ -729,7 +740,7 @@ func TestWW07C25DispatchConcurrencyOverlap(t *testing.T) {
 			Name:          fmt.Sprintf("Standing #%03d", i),
 			Prompt:        "Background standing check.",
 			TimeZone:      "UTC",
-			ModelID:       "custom:unpriced",
+			ModelID:       new("custom:unpriced"),
 			AllowUnpriced: &allowUnpriced,
 			Conditions:    []awaitstore.Condition{{Kind: "timer", EveryMinutes: 1440}},
 		})
@@ -1091,7 +1102,7 @@ func checkWW07UnpricedOptIn(t *testing.T, h *ww07StandingHarness) {
 		ProjectID:  h.projectID,
 		Name:       "Unpriced refused",
 		Prompt:     "check",
-		ModelID:    "custom:unpriced",
+		ModelID:    new("custom:unpriced"),
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}},
 	}); !errors.As(err, &spendErr) {
 		t.Fatalf("expected SpendUnenforceableError, got %v", err)
@@ -1101,7 +1112,7 @@ func checkWW07UnpricedOptIn(t *testing.T, h *ww07StandingHarness) {
 		ProjectID:     h.projectID,
 		Name:          "Unpriced allowed",
 		Prompt:        "check",
-		ModelID:       "custom:unpriced",
+		ModelID:       new("custom:unpriced"),
 		AllowUnpriced: &allowTrue,
 		Conditions:    []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
 	})

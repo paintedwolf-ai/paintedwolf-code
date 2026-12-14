@@ -5213,7 +5213,7 @@ CREATE TABLE standing_watch_settings (
     model_id TEXT NOT NULL DEFAULT '',
     run_spend_limit_usd REAL NOT NULL DEFAULT 2.00 CHECK (run_spend_limit_usd >= 0.10 AND run_spend_limit_usd <= 100.00),
     allow_unpriced INTEGER NOT NULL DEFAULT 0 CHECK (allow_unpriced IN (0,1)),
-    daily_run_cap INTEGER NOT NULL DEFAULT 24 CHECK (daily_run_cap >= 1 AND daily_run_cap <= 96),
+    daily_run_cap INTEGER NOT NULL DEFAULT 8 CHECK (daily_run_cap >= 1 AND daily_run_cap <= 96),
     time_zone TEXT NOT NULL CHECK (time_zone != ''),
     interval_anchor TEXT NOT NULL,
     consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
@@ -5236,6 +5236,9 @@ CREATE TABLE watch_runs (
         'fenced','canceled','skipped_overlap','skipped_unchanged','skipped_daily_cap',
         'skipped_busy','missed'
     )),
+    config_generation INTEGER NOT NULL DEFAULT 1 CHECK (config_generation > 0),
+    execution_json TEXT CHECK (execution_json IS NULL OR json_valid(execution_json)),
+    reserved_at TEXT,
     scheduled_for TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
     missed_count INTEGER NOT NULL DEFAULT 0 CHECK (missed_count >= 0),
@@ -5249,6 +5252,10 @@ CREATE TABLE watch_runs (
     ended_at TEXT
 ) STRICT;
 
+CREATE UNIQUE INDEX idx_watch_runs_active_watch ON watch_runs(watch_id)
+    WHERE reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner');
+CREATE UNIQUE INDEX idx_watch_runs_active_session ON watch_runs(session_id)
+    WHERE session_id IS NOT NULL AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner'));
 CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
 CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;

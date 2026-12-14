@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -461,6 +462,17 @@ func TestObserveStandingWatchEventIgnoresSessionCreatedIdle(t *testing.T) {
 	engine.SetCallbacks(watch.StandingCallbacks{
 		RunDispatcher: func(dCtx context.Context, _ watch.StandingWatch, run watch.WatchRun, _ string) (watch.StandingRunDispatchOutcome, error) {
 			_ = engine.LinkRunSession(dCtx, run.RunID, sess.ID)
+			tx, err := database.BeginTx(dCtx, nil)
+			if err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := engine.AdmitRunTx(dCtx, tx, run.RunID, sess.ID); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
+			if err := tx.Commit(); err != nil {
+				return watch.StandingRunDispatchOutcome{}, err
+			}
 			return watch.StandingRunDispatchOutcome{SessionID: sess.ID}, nil
 		},
 	})
@@ -505,6 +517,21 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 
 	manifests, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "load workflow manifests", err)
+	registered := manifests.All()
+	var selected workflowdef.Manifest
+	for _, m := range manifests.List() {
+		if m.Attach.Policy == workflowdef.AttachPolicySessionCreate && !m.Retired {
+			selected = m
+			break
+		}
+	}
+	if selected.ID == "" {
+		t.Fatal("missing ambient workflow fixture")
+	}
+	selected.ID = "watch-review"
+	selected.Attach.Policy = ""
+	registered[workflowdef.ManifestKey(selected.ID, selected.Version)] = selected
+	manifests = workflowdef.NewRegistry(registered)
 	wfMgr := workflow.NewManager(workflowpersistence.New(database), repos, manifests, nil)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 16, 0, 0, 0, time.UTC))
@@ -515,6 +542,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 		mu          sync.Mutex
 		assertedErr error
 		executed    bool
+		observed    []string
 	)
 	subs := submissions.New(
 		repos.Sessions, repos.Submissions, repos.People, queue.New(),
@@ -522,9 +550,18 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 		&submissionstate.Service{}, &promptstate.MutexRegistry{},
 		func(runCtx context.Context, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
 			defer lock.Unlock()
-			err := wfMgr.Policy.AssertSessionRunnable(runCtx, sid)
+			session, err := repos.Sessions.Get(runCtx, sid)
+			if err != nil {
+				return nil, err
+			}
+			active, err := wfMgr.Ambient.Runs.ActiveBySession(runCtx, sid)
+			if err != nil || active == nil {
+				return nil, errors.New("missing workflow at submission")
+			}
+			err = wfMgr.Policy.AssertSessionRunnable(runCtx, sid)
 			mu.Lock()
 			executed = true
+			observed = append(observed, session.ProviderID+":"+session.Model+"/"+active.WorkflowID)
 			assertedErr = err
 			mu.Unlock()
 			return &promptresult.Result{}, err
@@ -542,7 +579,9 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 
 	var wg sync.WaitGroup
 	tracker := &standingDispatchTracker{}
+	defaultModel := "mock:original"
 	engine.SetCallbacks(watch.StandingCallbacks{
+		ProjectDefaults: func(context.Context, []string) (string, string, string) { return "default", defaultModel, "UTC" },
 		RunDispatcher: func(dCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, promptText string) (watch.StandingRunDispatchOutcome, error) {
 			out, dErr := dispatchStandingWatchRun(b, dCtx, &wg, engine, tracker, sw, run, promptText)
 			wg.Wait()
@@ -559,6 +598,10 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
+	if sw.ModelID != "" {
+		t.Fatalf("model default frozen as %q", sw.ModelID)
+	}
+	defaultModel = "mock:current"
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
 
@@ -574,6 +617,21 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	}
 	if run.Status != watch.RunCompleted {
 		t.Fatalf("run.Status = %q, want completed", run.Status)
+	}
+
+	custom, err := engine.Create(ctx, ownerPerson.ID, watch.StandingWatchInput{
+		ProjectID: testdbseed.DefaultProjectID, Name: "Selected", Prompt: "Run",
+		ModelID: new("mock:override"), WorkflowID: selected.ID,
+		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
+	})
+	testutil.FailErr(t, "create selected workflow", err)
+	_, err = engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, custom.WatchID, custom.Revision)
+	testutil.FailErr(t, "dispatch selected workflow", err)
+	if len(observed) != 2 || !strings.HasPrefix(observed[0], "mock:current/") || observed[1] != "mock:override/"+selected.ID {
+		t.Fatalf("model and workflow at submission: %v", observed)
+	}
+	if _, _, err := watchWorkflow(ctx, wfMgr.Ambient, rootDir, "", "unknown-workflow"); err == nil {
+		t.Fatal("unknown workflow accepted")
 	}
 }
 
@@ -656,12 +714,12 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 	ownerPerson, err := repos.People.HostOwner(ctx)
 	testutil.FailErr(t, "host owner", err)
 
-	// Fail only the pre-dispatch LinkRunSession UPDATE (running row with NULL session_id),
+	// Fail only the pre-dispatch LinkRunSession UPDATE (reserved row with NULL session_id),
 	// while still allowing invokeStandingDispatcher's terminal RunFailed settlement UPDATE.
 	_, err = database.ExecContext(ctx, `
 		CREATE TRIGGER fail_standing_link_for_test
 		BEFORE UPDATE OF session_id ON watch_runs
-		WHEN OLD.session_id IS NULL AND NEW.session_id IS NOT NULL AND NEW.status = 'running'
+		WHEN OLD.session_id IS NULL AND NEW.session_id IS NOT NULL AND NEW.reserved_at IS NOT NULL
 		BEGIN
 			SELECT RAISE(ABORT, 'injected link failure');
 		END;`)
@@ -738,6 +796,17 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 }
 
 func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		name := "busy"
+		if permanent {
+			name = "archived"
+		}
+		t.Run(name, func(t *testing.T) { checkStandingTargetRace(t, permanent) })
+	}
+}
+
+func checkStandingTargetRace(t *testing.T, permanent bool) {
+	t.Helper()
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "watch_standing_existing_busy_race.db")
 	rootDir := t.TempDir()
@@ -800,7 +869,12 @@ func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *t
 	dispatchLock.Lock()
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
-	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+	if permanent {
+		_, err = database.ExecContext(ctx, "UPDATE sessions SET archived_at=? WHERE id=?", clock.Now().Format(time.RFC3339Nano), sess.ID)
+		testutil.FailErr(t, "archive before admission", err)
+	} else {
+		testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+	}
 	dispatchLock.Unlock()
 	wg.Wait()
 
@@ -816,6 +890,14 @@ func TestStandingWatchExistingChatBecomesBusyBetweenEligibilityAndAdmission(t *t
 	var statusAfterBusy, startedAtAfterBusy string
 	testutil.FailErr(t, "query requeued run", database.QueryRowContext(ctx,
 		`SELECT status, COALESCE(started_at, '') FROM watch_runs WHERE run_id = ?`, run.RunID).Scan(&statusAfterBusy, &startedAtAfterBusy))
+	if permanent {
+		paused, err := engine.Get(ctx, sw.ProjectID, sw.WatchID)
+		testutil.FailErr(t, "read unavailable target", err)
+		if paused.State != watch.StatePaused || paused.StateReason != "target_unavailable" || watch.WatchRunStatus(statusAfterBusy) != watch.RunCanceled || startedAtAfterBusy != "" {
+			t.Fatalf("unavailable target left watch=%+v status=%s start=%s", paused, statusAfterBusy, startedAtAfterBusy)
+		}
+		return
+	}
 	if watch.WatchRunStatus(statusAfterBusy) != watch.RunPending || startedAtAfterBusy != "" {
 		t.Fatalf("after busy race: status=%q started_at=%q, want pending and empty started_at", statusAfterBusy, startedAtAfterBusy)
 	}

@@ -118,7 +118,12 @@ func (h *Watches) handleCreateStandingWatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	caller := requestscope.Caller(r)
-	sw, err := h.watches.Standing().Create(r.Context(), caller.ID, watch.CreateRequestToInput(proj.ID, req))
+	in, err := watch.CreateRequestToInput(proj.ID, req)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+	sw, err := h.watches.Standing().Create(r.Context(), caller.ID, in)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
@@ -202,8 +207,13 @@ func (h *Watches) handleUpdateStandingWatch(w http.ResponseWriter, r *http.Reque
 		h.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "only disabled watches can be enabled here")
 		return
 	}
-	patch, baseRev := watch.UpdateRequestToPatch(req)
-	sw, err := h.watches.Standing().Update(r.Context(), caller.ID, proj.ID, watchID, baseRev, patch)
+	patch, err := watch.UpdateRequestToPatch(req)
+	if err != nil {
+		h.failMutationWatchError(w, r, err)
+		return
+	}
+
+	sw, err := h.watches.Standing().Update(r.Context(), caller.ID, proj.ID, watchID, req.Revision, patch)
 	if err != nil {
 		h.failMutationWatchError(w, r, err)
 		return
