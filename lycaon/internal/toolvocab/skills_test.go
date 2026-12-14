@@ -380,6 +380,14 @@ func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	if strings.Join(nothing, ",") != "sed,yq" {
 		t.Fatalf("nothing held: %v", nothing)
 	}
+	cmdOnly := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true})
+	if strings.Join(cmdOnly, ",") != "sed,yq" {
+		t.Fatalf("command without mutation must reject in-place sed/yq: %v", cmdOnly)
+	}
+	readOnlyCorpus := "Read with `sed -n '1,5p' FILE` or `yq '.k' FILE`."
+	if got := toolvocab.UnreachableNames(catalog, readOnlyCorpus, map[string]bool{"command": true}); len(got) != 0 {
+		t.Fatalf("command without mutation must allow read-only sed/yq: %v", got)
+	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})
 	if len(held) != 0 {
 		t.Fatalf("command mutation held: %v", held)
