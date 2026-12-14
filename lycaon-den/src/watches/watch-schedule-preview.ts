@@ -10,19 +10,10 @@ import {
   DEFAULT_DAILY_RUN_CAP,
   DEFAULT_MIN_GAP_MINUTES,
   DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
+  isCalendarWeekday,
   isValidTimeZone,
   viewerTimeZone,
 } from "./watch-format.ts";
-
-const WEEKDAY_ORDER = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
 
 type LocalParts = {
   year: number;
@@ -49,7 +40,7 @@ function getLocalParts(ms: number, timeZone: string): LocalParts {
   let day = 1;
   let hour = 0;
   let minute = 0;
-  let weekday = "thursday";
+  let weekday = "";
   for (const p of fmt.formatToParts(new Date(ms))) {
     if (p.type === "year") year = Number(p.value);
     else if (p.type === "month") month = Number(p.value);
@@ -141,7 +132,7 @@ function calendarMatchesWeekday(
     return (
       weekday !== "saturday" &&
       weekday !== "sunday" &&
-      WEEKDAY_ORDER.includes(weekday as (typeof WEEKDAY_ORDER)[number])
+      isCalendarWeekday(weekday)
     );
   }
   return days.includes(weekday);
