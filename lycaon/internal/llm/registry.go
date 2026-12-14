@@ -64,6 +64,7 @@ type registryState struct {
 	closed         atomic.Bool
 	thinkingPolicy atomic.Pointer[PolicyStore]
 	utilityPlane   atomic.Pointer[UtilityPlane]
+	capacityGate   atomic.Pointer[CapacityGate]
 	rateGate       *providerretry.ProviderRateGate
 	mutationMu     sync.Mutex
 	screenMu       sync.RWMutex
@@ -92,6 +93,36 @@ func (r *Registry) SetUtilityPlane(plane *UtilityPlane) {
 		return
 	}
 	r.utilityPlane.Store(plane)
+}
+
+// SetCapacityGate attaches the shared capacity gate so provider retry policies
+// coordinate wakeups by capacity scope.
+func (r *Registry) SetCapacityGate(gate *CapacityGate) {
+	if r == nil {
+		return
+	}
+	r.capacityGate.Store(gate)
+}
+
+type registryCapacityCoordinator struct {
+	gate *atomic.Pointer[CapacityGate]
+}
+
+func (c registryCapacityCoordinator) ReserveWakeupWithin(providerID, model string, desired time.Time, deadline time.Time, hasDeadline bool) (time.Time, bool) {
+	if c.gate == nil {
+		if hasDeadline && !desired.Before(deadline) {
+			return desired, false
+		}
+		return desired, true
+	}
+	return c.gate.Load().ReserveWakeupWithin(providerID, model, desired, deadline, hasDeadline)
+}
+
+func (c registryCapacityCoordinator) ReleaseWakeup(providerID, model string, wakeAt time.Time) {
+	if c.gate == nil {
+		return
+	}
+	c.gate.Load().ReleaseWakeup(providerID, model, wakeAt)
 }
 
 // SetOutboundSecretScreen sets the final plaintext screen.
