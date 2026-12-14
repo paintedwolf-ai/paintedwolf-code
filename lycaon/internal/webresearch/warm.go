@@ -334,7 +334,7 @@ func (w *Warmer) warmAsync(sessionID string, onDone func(api.IndexWarmingMeta), 
 		defer w.wg.Done()
 		defer w.finishWarm(sessionID, work)
 		meta := run(ctx)
-		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || strings.Contains(meta.Tier, "seed")) {
+		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || meta.Tier == warmTierCrawlSeed) {
 			onDone(meta)
 		}
 	}()

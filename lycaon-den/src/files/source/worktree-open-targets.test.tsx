@@ -189,6 +189,7 @@ describe("worktree and revision open targets", () => {
       fileEdits: [
         fileEditPreviewFixture({
           path: "/repos/wt-worker/src/app.ts",
+          checkout: { root_id: ROOT_ID, worktree_id: WORKER_WT, path: "src/app.ts" },
           before: "export const v = 1;\n",
           after: "export const v = 2;\n",
         }),

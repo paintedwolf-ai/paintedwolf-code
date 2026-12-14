@@ -37,7 +37,7 @@ type Request struct {
 	Turn                                                                    int
 	Body                                                                    []byte
 	State                                                                   api.SourceOperationState
-	Phase                                                                   string
+	Phase                                                                   api.SourceOperationPhase
 	EntriesProcessed, BytesProcessed                                        int64
 	Cancelable                                                              bool
 	ResponseStatus                                                          int
@@ -293,9 +293,9 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	if !applied && r.Terminal() {
 		return nil
 	}
-	r.State, r.Phase, r.Cancelable = api.SourceOperationStateInterrupted, "interrupted", false
+	r.State, r.Phase, r.Cancelable = api.SourceOperationStateInterrupted, api.SourceOperationPhaseInterrupted, false
 	if applied {
-		r.State, r.Phase = api.SourceOperationStateCompleted, "completed"
+		r.State, r.Phase = api.SourceOperationStateCompleted, api.SourceOperationPhaseCompleted
 		r.ResponseStatus, r.ResponseBody = outcome.Status, outcome.Body
 	}
 	if r.CompletedAt == nil {

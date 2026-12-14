@@ -1,6 +1,7 @@
 import type {
   EventScope,
   WorkerContextUsage,
+  WorkerSummaryStatus,
   WorkerTask,
   WorkerEvent,
 } from "../../api/types.ts";
@@ -37,7 +38,9 @@ export type WorkerRowStatus =
   | "partial"
   | "open"
   | "canceled"
-  | "error";
+  | "error"
+  /** A status this build does not know; shown as such, never as a guessed state. */
+  | "unknown";
 
 /** Optional focus when opening the workers drawer from a transcript card. */
 export type OpenWorkerOptions = {
@@ -52,8 +55,23 @@ export type WorkerDrawerFocus =
   | { section: "history"; messageSeq?: number; roundJobId?: string }
   | null;
 
-function workerResultSummaryStatus(worker: WorkerTask): string | undefined {
-  return worker.result?.status?.trim().toLowerCase();
+const SUMMARY_ROW_STATUS = {
+  complete: "done",
+  partial: "partial",
+  failed: "error",
+  canceled: "canceled",
+  held: "needs_decision",
+  open: "open",
+  needs_decision: "needs_decision",
+} as const satisfies Record<WorkerSummaryStatus, WorkerRowStatus>;
+
+/** Row status of a settled result's declared status; undefined when none is declared. */
+export function summaryRowStatus(status: string | undefined): WorkerRowStatus | undefined {
+  const declared = status?.trim();
+  if (!declared) return undefined;
+  return Object.hasOwn(SUMMARY_ROW_STATUS, declared)
+    ? SUMMARY_ROW_STATUS[declared as WorkerSummaryStatus]
+    : "unknown";
 }
 
 /** Terminal row status from queue job + optional result/summary tag (not tool rejects). */
@@ -75,25 +93,16 @@ export function workerRowStatus(worker: WorkerTask): WorkerRowStatus {
         return "done";
       }
       if (worker.merge_status === WORKER_MERGE_STATUS.ORPHANED) return "partial";
-      const summaryStatus = workerResultSummaryStatus(worker);
-      if (
-        summaryStatus === "needs_decision" ||
-        summaryStatus === "needs_input"
-      ) {
-        return "needs_decision";
-      }
-      if (summaryStatus === "partial") return "partial";
-      if (workerOverlayOpen(worker) || summaryStatus === "open") {
-        return "open";
-      }
-      return "done";
+      const declared = summaryRowStatus(worker.result?.status);
+      if (declared && declared !== "done") return declared;
+      return workerOverlayOpen(worker) ? "open" : "done";
     }
     case WORKER_STATUS.FAILED:
       return "error";
     case WORKER_STATUS.CANCELED:
       return "canceled";
     default:
-      return "running";
+      return "unknown";
   }
 }
 

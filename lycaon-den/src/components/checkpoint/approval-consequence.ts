@@ -1,7 +1,7 @@
 import { createMemo, createUniqueId } from "solid-js";
 import type { ConsequenceBand, ConsequenceCode, DetectionMatch, ToolApprovalPayload } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
-import { CONSEQUENCE_BAND, CONSEQUENCE_CODE } from "../../api/vocab.generated.ts";
+import { CONSEQUENCE_BAND } from "../../api/vocab.generated.ts";
 
 /** Payload fields override the plan when both are present. */
 export function effectiveConsequence(
@@ -23,24 +23,23 @@ export function isHighRiskBand(band?: ConsequenceBand | null): boolean {
   return band === CONSEQUENCE_BAND.HIGH_RISK;
 }
 
-function highRiskConsequenceLine(
-  code: ConsequenceCode | undefined,
-): string {
-  const copy = APPROVALS_COPY.card.highRisk.consequence;
-  switch (code) {
-    // Secret and detection impacts come from the host; rule citations are details.
-    case CONSEQUENCE_CODE.SECRET:
-    case CONSEQUENCE_CODE.DETECTION:
-      return "";
-    case CONSEQUENCE_CODE.WRITE_ROOT:
-      return copy.write_root;
-    case CONSEQUENCE_CODE.LOCAL_SOCKET:
-      return copy.local_socket;
-    case CONSEQUENCE_CODE.DIRECT_IP:
-      return copy.direct_ip;
-    default:
-      return "";
-  }
+// Secret and detection impacts come from the host, and listener and loopback
+// cards name their own target; their rule citations are details.
+const HIGH_RISK_CONSEQUENCE_LINE = {
+  secret: "",
+  detection: "",
+  local_listen: "",
+  loopback_connect: "",
+  write_root: APPROVALS_COPY.card.highRisk.consequence.write_root,
+  local_socket: APPROVALS_COPY.card.highRisk.consequence.local_socket,
+  direct_ip: APPROVALS_COPY.card.highRisk.consequence.direct_ip,
+} as const satisfies Record<ConsequenceCode, string>;
+
+function highRiskConsequenceLine(code: ConsequenceCode | undefined): string {
+  if (!code) return "";
+  return Object.hasOwn(HIGH_RISK_CONSEQUENCE_LINE, code)
+    ? HIGH_RISK_CONSEQUENCE_LINE[code]
+    : APPROVALS_COPY.card.highRisk.consequence.unknown;
 }
 
 export function useHighRisk(
