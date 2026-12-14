@@ -154,3 +154,45 @@ func TestWH07LocalBillingDaysAndExactInstantPaging(t *testing.T) {
 		t.Fatalf("allowance did not reset: %+v", run)
 	}
 }
+
+func TestWH07UnknownOutcomeThenSettlementWithoutDoubleCounting(t *testing.T) {
+	ctx := t.Context()
+	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+	sw := claimWatch(t, h, "unknown-settle")
+	tracker := cost.NewSQLTracker(h.db, watchTestPricer{})
+	guard := spendguard.New(nil, &watchSessionLimits{10}, tracker)
+	guard.SetRunSpendLookup(h.engine.ActiveRunSpend)
+	root := &api.Session{ID: "chat-1"}
+	run := manualClaim(t, h, sw)
+	nanos := int64(1_000_000_000)
+	evt := cost.UsageEvent{
+		ID:               "call-unknown-then-settled",
+		SessionID:        root.ID,
+		ProjectID:        h.projectID,
+		Model:            "priced",
+		ProviderID:       "mock",
+		Caller:           cost.CallerCoordinator,
+		PromptTokens:     100,
+		EstimatedNanoUSD: &nanos,
+	}
+
+	testutil.FailErr(t, "begin call", tracker.BeginCall(ctx, evt))
+	testutil.FailErr(t, "mark unknown", tracker.MarkCallUnknown(ctx, evt.ID))
+	got, err := h.engine.ActiveRunSpend(ctx, root.ID)
+	if err != nil || !got.Missing || got.NanoUSD != 0 {
+		t.Fatalf("after unknown outcome: spend=%+v err=%v", got, err)
+	}
+	if err := guard.Check(ctx, root.ID, root); !errors.Is(err, cost.ErrWatchAccounting) {
+		t.Fatalf("unknown outcome must block spend guard: %v", err)
+	}
+
+	// Late settlement of the same provider call clears missing and records the charge once.
+	testutil.FailErr(t, "settle usage", tracker.RecordUsage(ctx, evt))
+	testutil.FailErr(t, "duplicate settlement", tracker.RecordUsage(ctx, evt))
+	got, err = h.engine.ActiveRunSpend(ctx, root.ID)
+	if err != nil || got.Missing || got.NanoUSD != nanos {
+		t.Fatalf("after settlement: spend=%+v err=%v want NanoUSD=%d Missing=false", got, err, nanos)
+	}
+	testutil.FailErr(t, "guard allows under-cap settled run", guard.Check(ctx, root.ID, root))
+	testutil.FailErr(t, "settle run", h.engine.SettleRunByID(ctx, run.RunID, root.ID, RunCompleted))
+}
