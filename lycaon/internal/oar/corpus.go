@@ -386,11 +386,11 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 		Host:               "fixture",
 		Profiles:           []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP},
 		Window:             16,
-		Detectors:          []string{"detector://noop", "detector://error", "detector://fixture"},
+		Detectors:          oarcore.ReservedDetectors(),
 		ExpressionNodesMax: 256,
 		ProfileMap:         AnchorProfileMap{Version: SupportedSpecVersion, Core: map[string]string{}, Unsupported: []string{}},
 	}
-	for _, core := range coreAnchors {
+	for _, core := range oarcore.CoreAnchors() {
 		decl.ProfileMap.Core[core] = core
 	}
 	if len(in.Profile) > 0 {
@@ -424,7 +424,7 @@ func hostFixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDe
 	decl := *host
 	decl.HostFacts = append([]HostFactDecl(nil), host.HostFacts...)
 	decl.Detectors = append([]string(nil), host.Detectors...)
-	for _, ref := range []string{"detector://noop", "detector://error", "detector://fixture"} {
+	for _, ref := range oarcore.ReservedDetectors() {
 		if !slices.Contains(decl.Detectors, ref) {
 			decl.Detectors = append(decl.Detectors, ref)
 		}

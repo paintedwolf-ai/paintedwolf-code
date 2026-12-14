@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/oarcore"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,7 +26,12 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	if p.ProfileMap.Version != "1.0" {
 		t.Fatalf("oar_profile_version = %q, want 1.0", p.ProfileMap.Version)
 	}
-	for _, core := range coreAnchors {
+	for core := range hostCoreAdapters {
+		if !oarcore.IsCoreAnchor(core) {
+			t.Errorf("host adapter has no declared anchor: %s", core)
+		}
+	}
+	for _, core := range oarcore.CoreAnchors() {
 		_, mapped := p.ProfileMap.Core[core]
 		unsupported := false
 		for _, u := range p.ProfileMap.Unsupported {
@@ -38,6 +44,9 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 		}
 	}
 	for core, local := range p.ProfileMap.Core {
+		if got := hostCoreAdapters[core]; got != local {
+			t.Errorf("anchor %s: host dispatch %q differs from declared mapping %q", core, got, local)
+		}
 		if err := anchorcatalog.Require(local); err != nil {
 			t.Errorf("core anchor %q maps to %q, which is not in catalog.yaml", core, local)
 		}

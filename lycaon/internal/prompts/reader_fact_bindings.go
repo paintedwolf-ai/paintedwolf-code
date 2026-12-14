@@ -119,9 +119,9 @@ var validReaderCapturePoints = map[ReaderCapturePoint]bool{
 type ReaderAbsenceSemantics = hostfact.AbsenceSemantics
 
 const (
-	ReaderAbsenceZeroDefault = hostfact.AbsenceZeroDefault
+	ReaderAbsenceZeroDefault          = hostfact.AbsenceZeroDefault
 	ReaderAbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
-	ReaderAbsenceRequired = hostfact.AbsenceRequired
+	ReaderAbsenceRequired             = hostfact.AbsenceRequired
 )
 
 // ReaderFactAuthority ranks write precedence for Reader bindings.

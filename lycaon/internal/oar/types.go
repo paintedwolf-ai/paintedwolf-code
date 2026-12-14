@@ -14,19 +14,19 @@ import (
 type Kind string
 
 const (
-	KindSchema    Kind = "schema"
-	KindPolicy    Kind = "policy"
-	KindInvariant Kind = "invariant"
-	KindDetector  Kind = "detector"
+	KindSchema    Kind = oarcore.KindSchema
+	KindPolicy    Kind = oarcore.KindPolicy
+	KindInvariant Kind = oarcore.KindInvariant
+	KindDetector  Kind = oarcore.KindDetector
 )
 
-// kindOrder is Emit precedence: schema → policy → invariant → detector.
-var kindOrder = map[Kind]int{
-	KindSchema:    0,
-	KindPolicy:    1,
-	KindInvariant: 2,
-	KindDetector:  3,
-}
+var kindOrder = func() map[Kind]int {
+	order := make(map[Kind]int)
+	for i, name := range oarcore.RuleKinds() {
+		order[Kind(name)] = i
+	}
+	return order
+}()
 
 // OnFireAction is the closed declared-effect vocabulary (schema SSOT).
 type OnFireAction string

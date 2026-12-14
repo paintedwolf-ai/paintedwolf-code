@@ -64,9 +64,9 @@ var validCapturePoints = map[CapturePoint]bool{
 type AbsenceSemantics = hostfact.AbsenceSemantics
 
 const (
-	AbsenceZeroDefault = hostfact.AbsenceZeroDefault
+	AbsenceZeroDefault          = hostfact.AbsenceZeroDefault
 	AbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
-	AbsenceRequired = hostfact.AbsenceRequired
+	AbsenceRequired             = hostfact.AbsenceRequired
 )
 
 // FactAuthority ranks write precedence when multiple contributors touch a fact.
