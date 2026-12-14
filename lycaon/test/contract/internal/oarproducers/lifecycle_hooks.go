@@ -469,17 +469,15 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 			fn   func(*oar.GuardContext) error
 		}{
 			{"criteria_unmet_all", func(gc *oar.GuardContext) error {
-				gc.Grounding.GroundingVerdict = "COORDINATOR_CRITERIA_UNMET"
-				gc.ObservationData = map[string]any{"closeout_unstarted": true, "workflow_work_id": "w1", "worker": "impl-1", "overlay_id": "res-1", "closeout_criteria_unmet": true, "closeout_changes_pending": true, "closeout_changes_shelved": true, "closeout_changes_rejected": true}
+				gc.ObservationData = map[string]any{"grounding_verdict": "COORDINATOR_CRITERIA_UNMET", "closeout_unstarted": true, "workflow_work_id": "w1", "worker": "impl-1", "overlay_id": "res-1", "closeout_criteria_unmet": true, "closeout_changes_pending": true, "closeout_changes_shelved": true, "closeout_changes_rejected": true}
 				return nil
 			}},
 			{"criteria_unmet_empty", func(gc *oar.GuardContext) error {
-				gc.Grounding.GroundingVerdict = "COORDINATOR_CRITERIA_UNMET"
-				gc.ObservationData = map[string]any{"closeout_unstarted": false, "workflow_work_id": "", "closeout_criteria_unmet": false, "closeout_changes_pending": false, "closeout_changes_shelved": false, "closeout_changes_rejected": false}
+				gc.ObservationData = map[string]any{"grounding_verdict": "COORDINATOR_CRITERIA_UNMET", "closeout_unstarted": false, "workflow_work_id": "", "closeout_criteria_unmet": false, "closeout_changes_pending": false, "closeout_changes_shelved": false, "closeout_changes_rejected": false}
 				return nil
 			}},
 			{"ungrounded_claim", func(gc *oar.GuardContext) error {
-				gc.Grounding.GroundingVerdict = "COORDINATOR_UNGROUNDED_CLAIM"
+				gc.ObservationData = map[string]any{"grounding_verdict": "COORDINATOR_UNGROUNDED_CLAIM"}
 				return nil
 			}},
 			{"citation_unverifiable", func(gc *oar.GuardContext) error {
