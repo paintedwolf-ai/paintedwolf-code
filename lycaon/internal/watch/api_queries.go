@@ -331,9 +331,9 @@ func formatCalendarDaysSummary(days any) string {
 	switch v := days.(type) {
 	case string:
 		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "every_day":
+		case calendarEveryDay:
 			return "Every day"
-		case "weekdays":
+		case calendarWeekdays:
 			return "Weekdays"
 		default:
 			if len(v) > 0 {
@@ -357,9 +357,9 @@ func formatCalendarDaysSummary(days any) string {
 func joinDayNames(days []string) string {
 	if len(days) == 1 {
 		switch strings.ToLower(strings.TrimSpace(days[0])) {
-		case "every_day":
+		case calendarEveryDay:
 			return "Every day"
-		case "weekdays":
+		case calendarWeekdays:
 			return "Weekdays"
 		}
 	}
