@@ -65,7 +65,7 @@ func (e *credentialOversizeBlocked) ProbeChanged() bool {
 	if info.Size() <= e.limit {
 		return true
 	}
-	if e.info != nil && !os.SameFile(e.info, info) && info.Size() <= e.limit {
+	if e.info != nil && !os.SameFile(e.info, info) {
 		return true
 	}
 	return false
