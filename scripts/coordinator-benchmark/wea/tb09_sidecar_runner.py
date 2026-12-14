@@ -1048,7 +1048,7 @@ def run_tb09_sidecar_slots(
     slots_dir = out_dir / "slots"
     slots_dir.mkdir(parents=True, exist_ok=True)
 
-    wanted_families = {f.upper() for f in families} if families else {"A10", "A11", "A13"}
+    wanted_families = {f.upper() for f in families} if families else {slot.family for slot in TB09_SIDECAR_SLOTS}
     wanted_slots = set(slot_filter) if slot_filter else None
     selected = [
         s for s in TB09_SIDECAR_SLOTS
@@ -1766,9 +1766,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--families",
         nargs="+",
-        choices=("A10", "A11", "A13"),
+        choices=sorted({slot.family for slot in TB09_SIDECAR_SLOTS}),
         default=None,
-        help="Optional subset of TB09 families to run (default: A10 A11 A13).",
+        help="Optional subset of TB09 families to run (default: all).",
     )
     parser.add_argument("--slot", action="append", default=None, help="Optional specific slot_id(s) to run.")
     return parser

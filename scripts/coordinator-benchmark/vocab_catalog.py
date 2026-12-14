@@ -407,6 +407,21 @@ def watch_capacity_code(codes: Iterable[object]) -> str:
     return next((c for c in codes if isinstance(c, str) and c in declared), "")
 
 
+def approval_grant_scopes() -> frozenset[str]:
+    """Read the inline approval inventory contract, outside generated wire groups."""
+    import yaml
+
+    path = repo_root() / "docs/openapi/components/schemas/settings/approvals.yaml"
+    schemas = yaml.safe_load(path.read_text(encoding="utf-8"))["components"]["schemas"]
+    scope = schemas["ApprovalGrantScope"]
+    values = scope.get("enum")
+    if (scope.get("type") != "string" or not isinstance(values, list) or not values
+            or any(not isinstance(item, str) or not item.strip() for item in values)
+            or len(set(values)) != len(values)):
+        raise ValueError("invalid ApprovalGrantScope enumeration")
+    return frozenset(values)
+
+
 def shipped_watch_contract(watch_yaml: Path) -> tuple[set[str], set[str], set[str]]:
     """Return ``(prop_names, delivery_enum, condition_kinds)`` from shipped ``watch.yaml``."""
     props = load_tool_schema_properties(watch_yaml)

@@ -3,12 +3,13 @@ import contextlib
 import sqlite3
 import time
 import uuid
+from vocab_catalog import session_settled_statuses
 import smoke_workers
 
 
 def _wait_settled(app, sid):
     app.wait_for(
-        lambda: app.request(f'/v1/sessions/{sid}').get('status') in {'idle', 'interrupted', 'completed'},
+        lambda: app.request(f'/v1/sessions/{sid}').get('status') in session_settled_statuses(),
         'cancellation session settled',
     )
 

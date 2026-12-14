@@ -13,6 +13,11 @@ from typing import Any
 
 from wait_watch.observers import DenObserver
 
+
+def accessibility_denied(err_text: str) -> bool:
+    return any(tok in err_text for tok in ("-1719", "-25211", "TCC_ACCESSIBILITY_DENIED", "not allowed assistive access"))
+
+
 def _file_sha256(path: pathlib.Path) -> str:
     if not path.is_file():
         return ""
@@ -192,7 +197,7 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
     )
     if proc.returncode != 0:
         err_text = (proc.stderr or proc.stdout or "").strip()
-        if any(tok in err_text for tok in ("-1719", "-25211", "TCC_ACCESSIBILITY_DENIED", "not allowed assistive access")):
+        if accessibility_denied(err_text):
             reason = "macOS Accessibility/TCC permission unavailable for System Events keyboard navigation"
         elif "WINDOW_NOT_RUNNING" in err_text or "WINDOW_NOT_VISIBLE" in err_text:
             reason = f"native Den window ({app_name}) is not running (launch via scripts/e2e-tauri-dev.sh)"
