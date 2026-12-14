@@ -5,73 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// OverlayObservationAssessment summarizes receipt freshness, trunk.changed notices,
-// and stale-observation promotion preview hints for a worker overlay.
-type OverlayObservationAssessment struct {
-	Freshness               observation.ReceiptFreshnessResult `json:"freshness"`
-	VerificationInvalidated bool                               `json:"verification_invalidated"`
-	StaleSourcePaths        []layeredfs.QualifiedPath          `json:"stale_source_paths,omitempty"`
-	TrunkChanged            *observation.TrunkChangedNotice    `json:"trunk_changed,omitempty"`
-	PreviewHints            []observation.StaleObservationHint `json:"preview_hints,omitempty"`
-}
-
-// OverlayObservationAssessmentWithWorkspaces evaluates receipt freshness and promotion preview hints
-// for task against the scoped tracker owned by workspaces.
-func OverlayObservationAssessmentWithWorkspaces(
-	workspaces *workerworkspace.Service,
-	task *api.WorkerTask,
-) (OverlayObservationAssessment, bool) {
-	if workspaces == nil || task == nil {
-		return OverlayObservationAssessment{}, false
-	}
-	tracker, binding, checkpointID, ok := workspaces.LatestBindingFor(
-		task.ID,
-		task.ChildSessionID,
-		task.WorkspaceRoot,
-		task.WorkspacePath,
-	)
-	if !ok || tracker == nil {
-		return OverlayObservationAssessment{}, false
-	}
-	assessment := evaluateOverlaySourceObservations(
-		tracker,
-		binding,
-		checkpointID,
-	)
-	return assessment, true
-}
-
-// evaluateOverlaySourceObservations evaluates whether observed source changes across any
-// directory/root, watcher overflow uncertainty, or incomplete attribution with advanced scope
-// generation invalidate a worker's verification receipts.
-func evaluateOverlaySourceObservations(
-	tracker *observation.Tracker,
-	binding observation.VerificationBinding,
-	currentCheckpointID string,
-) OverlayObservationAssessment {
-	freshness := tracker.EvaluateReceiptFreshness(binding, currentCheckpointID)
-	var notice *observation.TrunkChangedNotice
-	if n, ok := tracker.PendingTrunkChangedNotice(); ok {
-		notice = n
-	} else if n, ok := tracker.LastTrunkChangedNotice(); ok {
-		notice = n
-	}
-	hints := tracker.BuildPromotionPreviewHintsForBinding(binding)
-	return OverlayObservationAssessment{
-		Freshness:               freshness,
-		VerificationInvalidated: freshness.Stale,
-		StaleSourcePaths:        freshness.InvalidatingPaths,
-		TrunkChanged:            notice,
-		PreviewHints:            hints,
-	}
-}
 
 // OverlaySourceProofWithWorkspaces binds worker receipts to the overlay's current source content and
 // invalidates receipts made stale by observed trunk changes, watcher overflow, or incomplete attribution

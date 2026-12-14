@@ -81,6 +81,7 @@ func createEngineTestFixture(t *testing.T) engineTestFixture {
 	desc.ABIVersion = ExpectedNativeEngineABIVersion
 	desc.ABIHeaderSHA256 = ExpectedNativeEngineABIHeaderSHA256
 	desc.CPython.Version = "3.12.0"
+	desc.License = "PSF-2.0 AND Apache-2.0"
 	desc.CPython.ReleaseTag = "python/3.12.0+20231211-040d5a6"
 	desc.CPython.WasiSDK = "20.0"
 	desc.CPython.WasmSHA256 = cpythonSHA
@@ -131,6 +132,52 @@ func createEngineTestFixture(t *testing.T) engineTestFixture {
 	}
 }
 
+func checkReleaseMetadataRefusals(t *testing.T, fx engineTestFixture, manifestPath string) {
+	t.Helper()
+	original, err := os.ReadFile(manifestPath)
+	testutil.FailErr(t, "read selected manifest", err)
+	raw, err := os.ReadFile(fx.descriptorPath)
+	testutil.FailErr(t, "read producer descriptor", err)
+	for _, tc := range []struct {
+		name, version, declaration, supplied string
+	}{
+		{"missing license", "3.12.0", "", ""},
+		{"blank selection", "3.12.0", "", " "},
+		{"blank declaration", "3.12.0", `" "`, "MIT"},
+		{"null declaration", "3.12.0", "null", "MIT"},
+		{"conflicting license", "3.12.0", `"MIT"`, "BSD-3-Clause"},
+		{"missing version", "", "", "MIT"},
+		{"malformed version", "invalid", "", "MIT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var descriptor map[string]json.RawMessage
+			testutil.FailErr(t, "decode fixture", json.Unmarshal(raw, &descriptor))
+			delete(descriptor, "license")
+			if tc.declaration != "" {
+				descriptor["license"] = json.RawMessage(tc.declaration)
+			}
+			python, err := json.Marshal(map[string]string{"version": tc.version, "wasm_sha256": fx.cpythonSHA})
+			testutil.FailErr(t, "encode CPython metadata", err)
+			descriptor["cpython"] = python
+			mutated, err := json.Marshal(descriptor)
+			testutil.FailErr(t, "encode mutated descriptor", err)
+			path := filepath.Join(t.TempDir(), "release-manifest.json")
+			testutil.FailErr(t, "write mutated descriptor", os.WriteFile(path, mutated, 0o600))
+			selected, err := SelectEngineRelease(t.Context(), SelectEngineReleaseRequest{
+				DescriptorSource: path, Tag: fx.tag, ExpectedCommit: fx.commit, ManifestPath: manifestPath, License: tc.supplied,
+			})
+			if err == nil || selected != nil {
+				t.Fatal("invalid release metadata selected")
+			}
+			after, err := os.ReadFile(manifestPath)
+			testutil.FailErr(t, "reread selected manifest", err)
+			if !bytes.Equal(original, after) {
+				t.Fatal("refused selection changed the pinned manifest")
+			}
+		})
+	}
+}
+
 func TestSelectFetchStageVerifyEngineRelease(t *testing.T) {
 	ctx := context.Background()
 	fx := createEngineTestFixture(t)
@@ -170,6 +217,12 @@ func TestSelectFetchStageVerifyEngineRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadBundledEngineManifestFile failed: %v", err)
 	}
+
+	if loaded.Engine.License != "PSF-2.0 AND Apache-2.0" || loaded.Engine.UpstreamVersion != "3.12.0" ||
+		loaded.Selection == nil || loaded.Selection.LicenseFromSelector {
+		t.Fatalf("producer metadata not preserved: %+v", loaded)
+	}
+	checkReleaseMetadataRefusals(t, fx, manifestPath)
 
 	// Build identity round-trip for both platforms.
 	for _, plat := range [][2]string{{"darwin", "arm64"}, {"linux", "amd64"}} {

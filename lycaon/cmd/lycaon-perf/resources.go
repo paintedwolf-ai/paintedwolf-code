@@ -170,15 +170,14 @@ func parseRSSBytes(value string) (int64, error) {
 }
 
 func currentFDCount(ctx context.Context, pid int) (int, error) {
-	output, err := readPlatformFDOutput(ctx, pid)
-	if err != nil {
-		return 0, err
-	}
-	return parseFDCount(output)
+	return parseFDCount(readPlatformFDOutput(ctx, pid))
 }
 
 // lsof emits numeric file descriptors alongside process IDs and pseudo-descriptors.
-func parseFDCount(output string) (int, error) {
+func parseFDCount(output string, readErr error) (int, error) {
+	if readErr != nil {
+		return 0, readErr
+	}
 	count := 0
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	for scanner.Scan() {
