@@ -76,7 +76,9 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 		return RecordedMatch{}, false, err
 	}
 	if reg.Owner.Kind != OwnerPerson {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision)
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
+			return RecordedMatch{}, false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return RecordedMatch{}, false, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"time"
@@ -27,8 +28,8 @@ func (s *Store) SetEventOutbox(outbox *eventoutbox.Outbox) {
 		s.standing.cb.EventCommitNotify = nil
 		return
 	}
-	s.standing.cb.EventPublisher = func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) {
-		enqueueWatchOutboxTx(ctx, tx, s, outbox, topic, projectID, sessionID, watchID, runID, revision)
+	s.standing.cb.EventPublisher = func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) error {
+		return enqueueWatchOutboxTx(ctx, tx, s, outbox, topic, projectID, sessionID, watchID, runID, revision)
 	}
 	s.standing.cb.EventCommitNotify = outbox.Notify
 }
@@ -47,25 +48,28 @@ func enqueueWatchOutboxTx(
 	outbox *eventoutbox.Outbox,
 	topic, projectID, sessionID, watchID, runID string,
 	revision int,
-) {
+) error {
 	projectID = strings.TrimSpace(projectID)
 	if outbox == nil || tx == nil || uuid.Validate(projectID) != nil {
-		return
+		return fmt.Errorf("invalid watch event destination")
 	}
 	switch topic {
 	case string(wire.EventTopicWatchUpdated):
-		ev := BuildWatchEventTx(ctx, s, tx, projectID, strings.TrimSpace(sessionID), strings.TrimSpace(watchID), revision)
+		ev, err := BuildWatchEventTx(ctx, s, tx, projectID, strings.TrimSpace(sessionID), strings.TrimSpace(watchID), revision)
+		if err != nil {
+			return err
+		}
 		key := events.PublishKey{
 			Project:        projectID,
 			Session:        strings.TrimSpace(ev.SessionID),
 			Facet:          ev.WatchID,
 			EntityRevision: nonNegativeUint64(ev.Revision),
 		}
-		_ = outbox.EnqueueTx(ctx, tx, wire.EventTopicWatchUpdated, key, ev)
+		return outbox.EnqueueTx(ctx, tx, wire.EventTopicWatchUpdated, key, ev)
 	case string(wire.EventTopicWatchRunUpdated):
 		run, watchName, watchRev, err := LoadWatchRunEventRecordTx(ctx, tx, runID)
 		if err != nil {
-			return
+			return err
 		}
 		if revision <= 0 {
 			revision = watchRev
@@ -84,8 +88,9 @@ func enqueueWatchOutboxTx(
 			Facet:          wr.RunID,
 			EntityRevision: nonNegativeUint64(revision),
 		}
-		_ = outbox.EnqueueTx(ctx, tx, wire.EventTopicWatchRunUpdated, key, ev)
+		return outbox.EnqueueTx(ctx, tx, wire.EventTopicWatchRunUpdated, key, ev)
 	}
+	return fmt.Errorf("unknown watch event topic")
 }
 
 const nanoUSDPerUSD = 1_000_000_000
@@ -520,12 +525,15 @@ func UpdateRequestToPatch(req wire.UpdateStandingWatchRequest) (StandingWatchPat
 }
 
 // BuildWatchEventTx constructs a WatchEvent inside tx before commit.
-func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, sessionID, watchID string, revision int) wire.WatchEvent {
+func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, sessionID, watchID string, revision int) (wire.WatchEvent, error) {
 	if revision <= 0 {
 		revision = 1
 	}
 	sw, reg, err := LoadWatchEventRecordTx(ctx, s, tx, projectID, watchID)
-	if err == nil && sw != nil {
+	if err != nil {
+		return wire.WatchEvent{}, err
+	}
+	if sw != nil {
 		swWire := StandingWatchToWire(*sw, nil)
 		pw := wire.ProjectWatch{
 			WatchID:       sw.WatchID,
@@ -541,9 +549,9 @@ func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, ses
 			ProjectID: sw.ProjectID,
 			Revision:  swWire.Revision,
 			Watch:     &pw,
-		}
+		}, nil
 	}
-	if err == nil && reg != nil {
+	if reg != nil {
 		aw := AgentWatchToWireTx(ctx, tx, *reg)
 		pw := wire.ProjectWatch{
 			WatchID:    reg.WatchID,
@@ -563,7 +571,7 @@ func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, ses
 			Handle:    reg.Handle,
 			Revision:  aw.Revision,
 			Watch:     &pw,
-		}
+		}, nil
 	}
 	ownerKind := string(OwnerPerson)
 	if strings.TrimSpace(sessionID) != "" {
@@ -576,7 +584,7 @@ func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, ses
 		ProjectID: projectID,
 		SessionID: sessionID,
 		Revision:  revision,
-	}
+	}, nil
 }
 
 // AgentWatchToWireTx projects an agent watch inside tx so uncommitted final receipts are included.

@@ -76,7 +76,9 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 		return RegisterReceipt{}, err
 	}
 	if !replayed {
-		publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision)
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
+			return RegisterReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return RegisterReceipt{}, err

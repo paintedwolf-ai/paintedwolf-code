@@ -386,8 +386,8 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 		}
 		delay, ok := strictInt64(obj["delay_ms"])
 		maxDelay := effectiveExpiry.Sub(now).Milliseconds()
-		if !ok || delay < 1000 || delay > maxDelay {
-			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be between 1000 and remaining time before expires_at")
+		if !ok || delay < 1000 || delay > maxDelay || time.Duration(delay)*time.Millisecond >= effectiveExpiry.Sub(now) {
+			return awaitstore.Condition{}, invalidField(prefix+".delay_ms", "delay_ms must be at least 1000 and fire before expires_at")
 		}
 		return awaitstore.Condition{Kind: "timer", DelayMS: delay}, nil
 	}
@@ -398,7 +398,7 @@ func parseTimerCondition(prefix string, obj map[string]any, now, effectiveExpiry
 	if hasAt {
 		atStr, ok := obj["at"].(string)
 		atStr = strings.TrimSpace(atStr)
-		parsedAt, parseErr := time.ParseInLocation("2006-01-02T15:04", atStr, loc)
+		parsedAt, parseErr := resolveCivilMinute(atStr, loc)
 		if !ok || parseErr != nil {
 			return awaitstore.Condition{}, invalidField(prefix+".at", "timer.at must be local YYYY-MM-DDTHH:MM to the minute")
 		}

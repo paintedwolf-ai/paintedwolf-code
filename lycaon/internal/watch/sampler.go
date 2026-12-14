@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -70,8 +71,6 @@ type Sampler struct {
 	mu         sync.Mutex
 	groupsByID map[string]*probeGroup
 	watchToIDs map[string][]string
-	rrQueue    []string
-	queued     map[string]bool
 	totalRuns  int64
 }
 
@@ -79,7 +78,6 @@ func newSampler() *Sampler {
 	return &Sampler{
 		groupsByID: make(map[string]*probeGroup),
 		watchToIDs: make(map[string][]string),
-		queued:     make(map[string]bool),
 	}
 }
 
@@ -229,7 +227,6 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 		}
 		if len(grp.subscribers) == 0 {
 			delete(sm.groupsByID, gid)
-			delete(sm.queued, gid)
 			emptyIDs = append(emptyIDs, gid)
 		}
 	}
@@ -240,47 +237,28 @@ func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	}
 }
 
-func enqueueDueProbeGroups(s *Store, groupIDs []string) {
-	if s == nil || s.sampler == nil || len(groupIDs) == 0 {
-		return
-	}
-	s.sampler.mu.Lock()
-	for _, gid := range groupIDs {
-		if _, exists := s.sampler.groupsByID[gid]; exists && !s.sampler.queued[gid] {
-			s.sampler.queued[gid] = true
-			s.sampler.rrQueue = append(s.sampler.rrQueue, gid)
-		}
-	}
-	s.sampler.mu.Unlock()
-}
-
-func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time) error {
-	if s == nil || s.sampler == nil {
-		return nil
-	}
+// Reinsert deferred groups first. At equal deadlines heap sequence gives
+// them the next round before any group served in this pass.
+func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []DeadlineEntry) error {
 	var selected []*probeGroup
-	var deferred []string
-
+	var entries []DeadlineEntry
 	s.sampler.mu.Lock()
-	for len(s.sampler.rrQueue) > 0 && len(selected) < MaxConcurrentProbes {
-		gid := s.sampler.rrQueue[0]
-		s.sampler.rrQueue = s.sampler.rrQueue[1:]
-		delete(s.sampler.queued, gid)
-		if grp, ok := s.sampler.groupsByID[gid]; ok && len(grp.subscribers) > 0 {
-			cp := *grp
-			cp.subscribers = make(map[string]probeSubscriber, len(grp.subscribers))
-			for k, v := range grp.subscribers {
-				cp.subscribers[k] = v
-			}
-			selected = append(selected, &cp)
+	for _, entry := range due {
+		grp := s.sampler.groupsByID[entry.Key.ID]
+		if grp == nil || len(grp.subscribers) == 0 {
+			continue
 		}
+		if len(selected) >= MaxConcurrentProbes {
+			entry.DueAt = now.Add(SamplerMinInterval)
+			s.heap.scheduleIfAbsent(entry)
+			continue
+		}
+		cp := *grp
+		cp.subscribers = maps.Clone(grp.subscribers)
+		selected = append(selected, &cp)
+		entries = append(entries, entry)
 	}
-	deferred = append(deferred, s.sampler.rrQueue...)
 	s.sampler.mu.Unlock()
-
-	for _, gid := range deferred {
-		s.heap.Upsert(KindSamplerProbe, gid, now.Add(SamplerMinInterval))
-	}
 	if len(selected) == 0 {
 		return nil
 	}
@@ -300,12 +278,13 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time) error {
 	}
 	wg.Wait()
 
-	for _, item := range results {
+	var failures []error
+	for i, item := range results {
 		if err := applyProbeGroupResult(s, ctx, item.grp, item.out, now); err != nil {
-			return err
+			failures = append(failures, s.retryDeadline(ctx, entries[i], err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, out probeOutcome, now time.Time) error {
@@ -329,31 +308,27 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	})
 
 	stateChanged := false
-	if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
-		seenWatch := map[string]bool{}
-		for _, sub := range subs {
+	var failures []error
+	seenWatch := map[string]bool{}
+	for _, sub := range subs {
+		var changed bool
+		var err error
+		if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
 			if seenWatch[sub.watchID] {
 				continue
 			}
 			seenWatch[sub.watchID] = true
-			changed, err := reconcileSourceWatchByID(s, ctx, sub.watchID)
-			if err != nil {
-				return err
-			}
-			if changed {
-				stateChanged = true
-			}
+			changed, err = reconcileSourceWatchByID(s, ctx, sub.watchID)
+		} else {
+			changed, err = applySubscriberProbeOutcome(s, ctx, sub, snapshot.condition, out)
 		}
-	} else {
-		for _, sub := range subs {
-			changed, err := applySubscriberProbeOutcome(s, ctx, sub, snapshot.condition, out)
-			if err != nil {
-				return err
-			}
-			if changed {
-				stateChanged = true
-			}
+		if err != nil {
+			failures = append(failures, err)
 		}
+		stateChanged = stateChanged || changed
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
 	}
 
 	var nextDue time.Time

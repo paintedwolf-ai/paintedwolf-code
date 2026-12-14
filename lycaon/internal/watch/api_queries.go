@@ -23,11 +23,11 @@ func NotifyEvents(s *Store) {
 	}
 }
 
-func publishAgentWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, revision int) {
+func publishAgentWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, revision int) error {
 	if s == nil || s.standing == nil {
-		return
+		return nil
 	}
-	publishWatchEventTx(ctx, s.standing, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", revision)
+	return publishWatchEventTx(ctx, s.standing, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", revision)
 }
 
 // ListProjectAgentWatches returns session- and job-owned watch registrations in projectID.
@@ -243,10 +243,12 @@ func LoadWatchRunEventRecordTx(ctx context.Context, tx *sql.Tx, runID string) (W
 	}
 	var name string
 	var rev int
-	_ = tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name, ''), COALESCE(wr.revision, 1)
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name, ''), COALESCE(wr.revision, 1)
 		FROM watch_registrations wr
 		LEFT JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
-		WHERE wr.watch_id = ?`, run.WatchID).Scan(&name, &rev)
+		WHERE wr.watch_id = ?`, run.WatchID).Scan(&name, &rev); err != nil {
+		return WatchRun{}, "", 0, err
+	}
 	if rev <= 0 {
 		rev = 1
 	}

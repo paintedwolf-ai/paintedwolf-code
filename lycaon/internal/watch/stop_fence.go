@@ -121,7 +121,9 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 			if _, _, err := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now); err != nil {
 				return StopSummary{}, err
 			}
-			publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+			if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+				return StopSummary{}, err
+			}
 			expiredIDs = append(expiredIDs, reg.WatchID)
 			summary.CanceledCount++
 			summary.CanceledHandles = append(summary.CanceledHandles, reg.Handle)
