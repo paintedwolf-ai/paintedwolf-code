@@ -103,3 +103,107 @@ func TestPolicyIndexForgetRetiresSupersededBuildAndBlocksLatePublish(t *testing.
 		t.Fatal("superseded build published late into retired session generation")
 	}
 }
+
+func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	defer m.Close()
+	rootPath := roots.roots[0].Path
+
+	oldEntered := make(chan struct{})
+	oldRelease := make(chan struct{})
+	oldReleaseOnce := sync.OnceFunc(func() { close(oldRelease) })
+	defer oldReleaseOnce()
+
+	var calls atomic.Int32
+	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			close(oldEntered)
+			<-ctx.Done()
+			<-oldRelease
+			// Old worker returns stale data ignoring ctx.Err; must NOT overwrite new publication.
+			return []governance.ResolvedAgentsMD{{Path: "STALE_OLD.md"}}, nil
+		}
+		return []governance.ResolvedAgentsMD{{Path: "FRESH_NEW.md"}}, nil
+	})
+
+	oldBuild, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
+	testutil.AwaitClosed(t, "old build entered", oldEntered)
+
+	// Forget while old build is in flight, then immediately re-admit the same session ID.
+	m.Forget(sess.ID)
+	m.Warm(t.Context(), sess)
+
+	// Now let the old canceled build finish late.
+	oldReleaseOnce()
+	<-oldBuild.done
+	if oldBuild.err == nil || oldBuild.state.Indexed() {
+		t.Fatalf("canceled old build reported success: err=%v indexed=%v", oldBuild.err, oldBuild.state.Indexed())
+	}
+
+	published, ok := m.publishedState(sess.ID, rootPath)
+	if !ok {
+		t.Fatal("new publication missing after late old completion")
+	}
+	entries := published.Snapshot()
+	if len(entries) != 1 || entries[0].Path != "FRESH_NEW.md" {
+		t.Fatalf("published entries = %+v, want [FRESH_NEW.md]", entries)
+	}
+}
+
+func TestPolicyIndexConcurrentAdmissionAndCloseDrainsBeforeReturn(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	rootPath := roots.roots[0].Path
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	defer releaseOnce()
+
+	var starts atomic.Int32
+	var drained atomic.Bool
+	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		if starts.Add(1) == 1 {
+			close(entered)
+			<-release
+			drained.Store(true)
+			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
+		}
+		return nil, ctx.Err()
+	})
+
+	m.scheduleWarm(t.Context(), sess.ID, rootPath)
+	testutil.AwaitClosed(t, "admitted build entered", entered)
+
+	closeDone := make(chan struct{})
+	go func() {
+		m.Close()
+		close(closeDone)
+	}()
+
+	// Close must NOT return before the admitted worker finishes draining.
+	select {
+	case <-closeDone:
+		if !drained.Load() {
+			t.Fatal("Close returned before admitted worker drained")
+		}
+	default:
+	}
+
+	releaseOnce()
+	testutil.AwaitClosed(t, "Close drained admitted worker", closeDone)
+	if !drained.Load() {
+		t.Fatal("admitted worker did not finish before Close returned")
+	}
+
+	// No new starts may occur after Close.
+	before := starts.Load()
+	b, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
+	<-b.done
+	if b.err == nil {
+		t.Fatal("build admitted after Close unexpectedly succeeded")
+	}
+	if starts.Load() != before {
+		t.Fatalf("worker started after Close: before=%d after=%d", before, starts.Load())
+	}
+}

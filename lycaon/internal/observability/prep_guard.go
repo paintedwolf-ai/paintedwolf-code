@@ -100,6 +100,11 @@ func WithPrepStallObserver(ctx context.Context, fn func(PrepStallSnapshot)) cont
 	return context.WithValue(ctx, prepStallObserverKey{}, fn)
 }
 
+// HasPrepStallObserver reports whether ctx already carries a stall observer.
+func HasPrepStallObserver(ctx context.Context) bool {
+	return prepStallObserverFromContext(ctx) != nil
+}
+
 func prepStallObserverFromContext(ctx context.Context) func(PrepStallSnapshot) {
 	if ctx == nil {
 		return nil
@@ -121,6 +126,7 @@ type PrepProgressMonitor struct {
 	stack        []prepPhaseFrame
 	seenPhases   map[string]bool
 	lastProgress time.Time
+	progressSeq  uint64
 	stalled      bool
 	stopped      bool
 
@@ -219,6 +225,7 @@ func (m *PrepProgressMonitor) EnterChild(spanID, phase string, ownerJobSeq uint6
 	if forward {
 		m.seenPhases[phase] = true
 		m.lastProgress = m.clock.Now()
+		m.progressSeq++
 		m.stalled = false
 	}
 	m.mu.Unlock()
@@ -280,6 +287,7 @@ func (m *PrepProgressMonitor) RecordWorkUnit(jobID string, completedUnits int64)
 		return false
 	}
 	m.lastProgress = m.clock.Now()
+	m.progressSeq++
 	m.stalled = false
 	m.mu.Unlock()
 	m.signalWake()
@@ -381,6 +389,7 @@ func (m *PrepProgressMonitor) evaluate(ctx context.Context) bool {
 	}
 	if !m.stalled && noProgress >= PrepStallThreshold {
 		m.stalled = true
+		stallSeq := m.progressSeq
 		onStalled := m.onStalled
 		m.mu.Unlock()
 		m.emitState(ctx, slog.LevelWarn, PhaseStateStalled, "", active, noProgress, false)
@@ -394,9 +403,9 @@ func (m *PrepProgressMonitor) evaluate(ctx context.Context) bool {
 				NoProgressFor: noProgress,
 				Cancel: func() {
 					m.mu.Lock()
-					stopped := m.stopped
+					stale := m.stopped || m.progressSeq != stallSeq
 					m.mu.Unlock()
-					if stopped {
+					if stale {
 						return
 					}
 					m.cancel(context.Canceled)

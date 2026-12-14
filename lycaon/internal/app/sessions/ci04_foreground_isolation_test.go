@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -169,6 +170,7 @@ func (h *ci04Hold) releaseOnce() {
 }
 
 func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
+	anchortestsetup.Install()
 	repochangetest.Acquire(t)
 
 	allOptionals := []string{
@@ -465,8 +467,6 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			files := credentialFilesFixture(t)
 			root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 			buildEightDirFixture(t, root)
-			files.startCredentialIndex()
-			defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 
 			hold := newCI04Hold(tc.name)
 			defer hold.releaseOnce()
@@ -476,10 +476,14 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			if tc.name == "foreground_screen_with_basis" {
 				files.index.onScan = func(_, _ string) {
 					if holdEnabled.Load() {
-						_ = hold.block(context.Background())
+						_ = hold.block(t.Context())
 					}
 				}
+				files.startCredentialIndex()
+				defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 			} else {
+				files.startCredentialIndex()
+				defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 				_, warmErr := (&security.Runtime{CredentialFiles: files}).ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-warm-" + tc.name})
 				testutil.FailErr(t, "warm credential index", warmErr)
 			}
@@ -557,6 +561,30 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			}()
 
 			testutil.AwaitClosed(t, "required child hold entered: "+tc.name, hold.entered)
+			if tc.name == "foreground_screen_with_basis" {
+				// Wait for the foreground turn to actually enter credential_wait on gateMon
+				// (since onScan runs on the background index goroutine).
+				deadline := time.Now().Add(3 * time.Second)
+				for time.Now().Before(deadline) {
+					var enteredWait bool
+					for _, rec := range logs.records(t) {
+						if rec["msg"] == "host phase" && rec["phase"] == "credential_wait" && rec["state"] == "entered" {
+							enteredWait = true
+							break
+						}
+					}
+					if enteredWait {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			// Give the monitor goroutine a moment to arm its 30s timer before advancing fakeClock.
+			select {
+			case <-fakeClock.armed:
+			case <-time.After(2 * time.Second):
+				t.Fatalf("required child %s monitor did not arm fake clock", tc.name)
+			}
 			if got := coordCount.Load(); got != 0 {
 				t.Fatalf("required child %s dispatched %d writes before release, want 0", tc.name, got)
 			}
@@ -573,7 +601,7 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			select {
 			case snap = <-stalledCh:
 			case <-time.After(3 * time.Second):
-				t.Fatalf("required child %s did not surface stalled phase at 30s", tc.name)
+				t.Fatalf("required child %s did not surface stalled phase at 30s (logs=%d)", tc.name, len(logs.records(t)))
 			}
 			if snap.Phase != tc.wantPhase || snap.Cancel == nil {
 				t.Fatalf("required child %s stalled snapshot = %+v, want phase %q", tc.name, snap, tc.wantPhase)
