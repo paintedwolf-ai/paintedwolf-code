@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -675,12 +677,42 @@ func writeProjectOverlayExtensions(t *testing.T, projectDir, body string) {
 
 // TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation exercises
 // the production session/catalog.Service resolver across two distinct persisted
-// projects sharing the same profile ID ("worker_readonly") with different
-// on-disk .paintedwolf/extensions.yaml overlays (zero injected profile map).
+// projects sharing one installed custom profile ID ("custom_recall_profile")
+// with different on-disk .paintedwolf/extensions.yaml overlays (zero injected
+// profile map).
+//
+// Resolver constraint (335-recall-policy-parity): project .paintedwolf/extensions.yaml
+// (extpacks/suggestion.go:20-24, extpacks/desired.go:155-160,197-237) can only
+// union unit disables onto device desired state, and sandbox/profiles.go:98-105
+// rejects duplicate profile IDs in the device catalog. Thus project overlays
+// toggle an installed custom profile enabled vs disabled per project; opposite
+// active per-view policies for the same profile ID are additionally proven by
+// TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
 func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
+	const (
+		customProfileID   = "custom_recall_profile"
+		customProfileUnit = "tools/profiles/custom_recall_profile"
+	)
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	ctx := t.Context()
 	moduleRoot := configlayout.FindModuleRoot()
+
+	// Install a real extension pack providing custom_recall_profile into the
+	// isolated device config dir via extensionstate.InstallOp.
+	packDir := filepath.Join(t.TempDir(), "recall-overlay-pack")
+	testutil.FailErr(t, "mkdir pack profiles", os.MkdirAll(filepath.Join(packDir, "tools", "profiles"), 0o755))
+	man := "manifest_version: 1\nid: acme/recall-overlay\nname: acme/recall-overlay\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.0.0\"\n"
+	testutil.FailErr(t, "write manifest", os.WriteFile(filepath.Join(packDir, "extension.yaml"), []byte(man), 0o644))
+	profYAML := strings.Join([]string{
+		"id: " + customProfileID,
+		"tools:",
+		"  recall: sticky",
+		"  source_history: sticky",
+		"deny_tools:",
+		"  - worker_history",
+	}, "\n") + "\n"
+	testutil.FailErr(t, "write profile", os.WriteFile(filepath.Join(packDir, "tools", "profiles", customProfileID+".yaml"), []byte(profYAML), 0o644))
+	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.InstallOp{Source: packDir})
 
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
 	testutil.FailErr(t, "NewTrustSurfacesStoreAt", err)
@@ -691,7 +723,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	dirA := t.TempDir()
 	writeProjectOverlayExtensions(t, dirA, "disabled: []\n")
 	dirB := t.TempDir()
-	writeProjectOverlayExtensions(t, dirB, "disabled:\n  - tools/profiles/worker_readonly\n")
+	writeProjectOverlayExtensions(t, dirB, "disabled:\n  - "+customProfileUnit+"\n")
 
 	projReg := projecttest.NewRegistry(t)
 	pA, err := projecttest.CreateWithRoot(ctx, projReg, dirA)
@@ -723,9 +755,8 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sessA.ID, pA.ID, dirA)
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sessB.ID, pB.ID, dirB)
 
-	stock, err := extpacks.DiscoverStockContent()
-	testutil.FailErr(t, "DiscoverStockContent", err)
-	boot := extpacks.Resolve(ctx, extpacks.ResolveInput{Packs: stock, Desired: extpacks.EmptyDesired()})
+	boot, err := extpacks.ResolveCatalog(ctx, nil, nil)
+	testutil.FailErr(t, "ResolveCatalog boot", err)
 
 	catalogSvc := sessioncatalog.New(st.Sessions)
 	catalogSvc.SetProjects(projReg)
@@ -741,10 +772,10 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	if viewA.Catalog.Revision == viewB.Catalog.Revision {
 		t.Fatalf("expected distinct catalog revisions for different project overlays, got %q", viewA.Catalog.Revision)
 	}
-	if !viewA.Catalog.HasLoaded("tools/profiles/worker_readonly") || viewB.Catalog.HasLoaded("tools/profiles/worker_readonly") {
+	if !viewA.Catalog.HasLoaded(customProfileUnit) || viewB.Catalog.HasLoaded(customProfileUnit) {
 		t.Fatalf("unexpected profile unit load state: A=%v B=%v",
-			viewA.Catalog.HasLoaded("tools/profiles/worker_readonly"),
-			viewB.Catalog.HasLoaded("tools/profiles/worker_readonly"))
+			viewA.Catalog.HasLoaded(customProfileUnit),
+			viewB.Catalog.HasLoaded(customProfileUnit))
 	}
 
 	sourceCalls, workerCalls := 0, 0
@@ -811,7 +842,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		deps.Context.Limits = loopTestLimits(2)
 		deps.Model.LLM = llmClient
 		_, runErr := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: "worker_readonly",
+			SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: customProfileID,
 			ToolCtx: tools.ToolContext{
 				Identity: tools.InvocationIdentity{
 					SessionID: sess.ID, ProjectID: sess.ProjectID, ParentSessionID: sess.ParentSessionID,
