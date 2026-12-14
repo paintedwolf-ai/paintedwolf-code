@@ -16,13 +16,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
-// TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches exercises the real
-// submit_verdict refusal -> OAR evaluation path twice with independently varied
-// sibling fields of identical types (string, int, []string) so any field swap
-// fails against expectations derived directly from the controlled inputs.
-func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
+func newReviewFactEvaluationPlane(t *testing.T) (*oar.GuardPipeline, toolfeedback.BlockPlane) {
+	t.Helper()
 	root := testutil.CheckoutRoot(t)
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallFile(filepath.Join(root, "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")))
 	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
@@ -35,6 +33,15 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)}
+	return pipeline, plane
+}
+
+// TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches exercises the real
+// submit_verdict refusal -> OAR evaluation path twice with independently varied
+// sibling fields of identical types (string, int, []string) so any field swap
+// fails against expectations derived directly from the controlled inputs.
+func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
+	_, plane := newReviewFactEvaluationPlane(t)
 
 	scenarios := []struct {
 		name             string
@@ -157,8 +164,64 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 			"review-phase",
 			map[string]any{"attempt": "not-an-int"},
 		)
-		if err == nil || !strings.Contains(err.Error(), "expected int") {
-			t.Fatalf("expected type mismatch error for attempt, got %v", err)
+		if err == nil {
+			t.Fatal("rejectSubmitVerdict accepted string attempt, want error")
+		}
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			t.Fatalf("mismatched detail type must not produce a ToolReject carrier, got %+v (authenticated=%v)", reject, reject.ReviewDetails.Authenticated())
+		}
+
+		// Positive control: the same call with an int attempt produces an authenticated ToolReject.
+		_, okErr := rejectSubmitVerdict(
+			tools.ToolContext{},
+			policycode.SubmitVerdictInvalid,
+			"review-phase",
+			map[string]any{"attempt": 2},
+		)
+		reject := toolrejection.AsToolReject(okErr)
+		if reject == nil || !reject.ReviewDetails.Authenticated() {
+			t.Fatalf("valid int attempt must produce authenticated ToolReject, got %v", okErr)
+		}
+		if got, ok := reject.ReviewDetails.Value("paintedwolf.review_attempt"); !ok || got != 2 {
+			t.Fatalf("paintedwolf.review_attempt = (%v, %v), want (2, true)", got, ok)
 		}
 	})
+}
+
+func TestUnauthenticatedReviewDetailsFailClosedEndToEnd(t *testing.T) {
+	pipeline, plane := newReviewFactEvaluationPlane(t)
+
+	const forgedReason = "forged-unauthenticated-reason"
+	forged := &toolrejection.ToolReject{
+		Code:          policycode.SubmitVerdictInvalid,
+		Data:          map[string]any{"review_reason": forgedReason},
+		ReviewDetails: &reviewdetails.Details{},
+	}
+	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
+	failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, forged)
+	if failure == nil {
+		t.Fatal("RejectObservation with unauthenticated ReviewDetails returned nil, want fail-closed error")
+	}
+	if refusal, ok := guidance.RefusalFromError(failure); ok {
+		if strings.Contains(refusal.Copy["cause"], forgedReason) {
+			t.Fatalf("unauthenticated ReviewDetails leaked forged reason %q into refusal cause %q", forgedReason, refusal.Copy["cause"])
+		}
+	}
+
+	// Direct pipeline observation confirms TraceErrored without publishing forged review facts.
+	gc := oar.NewGuardContext()
+	gc.ObserveToolCall("submit_verdict", nil)
+	toolfeedback.ApplyToolRejectObservations(gc, forged)
+	res, err := pipeline.EvaluateBlock(ctx, oar.AnchorToolRejected, gc)
+	testutil.FailErr(t, "EvaluateBlock(forged review details)", err)
+	sawErrored := false
+	for _, entry := range res.Trace.Entries {
+		if entry.Outcome == oar.TraceErrored {
+			sawErrored = true
+			break
+		}
+	}
+	if !sawErrored {
+		t.Fatalf("expected TraceErrored on unauthenticated ReviewDetails, got trace=%+v", res.Trace.Entries)
+	}
 }
