@@ -14,6 +14,10 @@ from artifacts import retain_project
 CASES = {'closeout-blocked'}
 
 
+def first_line(path, excerpt):
+    return {'path': path, 'line': 1, 'excerpt': excerpt}
+
+
 def plan(contract, controls, negative=None):
     receipts = copy.deepcopy(contract['receipts'])
     steps = copy.deepcopy(controls['steps'])
@@ -105,7 +109,7 @@ def verify_closeout(application, spec, operation):
     if 'SANDBOX_DIRECT_IP_DENIED' not in (result.get('codes') or []):
         raise RuntimeError('verification refusal lost its direct-IP boundary identity')
     smoke_workers.reconcile_progress(application,session,operation['progress'])
-    evidence = {'path':'report.py','line':1,'excerpt':'def select(records, limit=3):'}
+    evidence = first_line('report.py', 'def select(records, limit=3):')
     declaration = {**operation,'cited_findings':[evidence]}
     smoke_workers.finish(application,session,smoke_workers.closeout(declaration,'The default limit is updated.',[evidence]))
     application.flows.append({'id':spec['id'],'kind':'intended','session_id':session,'project_dir':str(project),'prepared':prepared,'entry':application.request('/harness/preparation/'+session)})
