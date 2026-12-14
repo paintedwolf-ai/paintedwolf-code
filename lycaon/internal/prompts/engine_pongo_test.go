@@ -287,3 +287,39 @@ func TestPongoRenderLeavesUnsuppliedVarsFalsy(t *testing.T) {
 		t.Fatalf("got %q want the else branch", got)
 	}
 }
+
+func TestRepairKickBindsSelectedGraphPerOccurrence(t *testing.T) {
+	reader, err := prompts.DeclaredReader(nil, "implement")
+	testutil.FailErr(t, "construct repair reader", err)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	const root = "kicks/coordinator-report-document.md"
+	testutil.FailErr(t, "select overlay", engine.Register(root, `{% if detail %}{% include "partials/value.md" %}{% endif %}{{ attempt }}`))
+	testutil.FailErr(t, "bind overlay dependency", engine.Register("partials/value.md", `{% for item in evidence %}{{ item.id }}{% endfor %}`))
+	payload := map[string]any{"attempt": 3, "detail": true, "evidence": []map[string]string{{"id": "a"}, {"id": "b"}}, "item": 1, "diagnostic": "private"}
+	first, err := engine.PrepareRepairKick(t.Context(), reader, "coordinator-report-document", payload)
+	testutil.FailErr(t, "prepare extended repair", err)
+	if len(first.Inputs) != 3 || first.Inputs["attempt"] != 3 || first.Inputs["detail"] != true || first.Inputs["evidence"] == nil {
+		t.Fatalf("overlay input contract: %v", first.Inputs)
+	}
+	delete(payload, "detail")
+	delete(payload, "evidence")
+	payload["attempt"] = 4
+	second, err := engine.PrepareRepairKick(t.Context(), reader, "coordinator-report-document", payload)
+	testutil.FailErr(t, "prepare sparse repair", err)
+	if len(second.Inputs) != 1 || second.Inputs["attempt"] != 4 {
+		t.Fatalf("optional fields materialized: %v", second.Inputs)
+	}
+	testutil.FailErr(t, "select different overlay", engine.Register(root, `{{ diagnostic }}`))
+	third, err := engine.PrepareRepairKick(t.Context(), reader, "coordinator-report-document", payload)
+	testutil.FailErr(t, "prepare replacement", err)
+	if len(third.Inputs) != 1 || third.Inputs["diagnostic"] != payload["diagnostic"] {
+		t.Fatalf("replacement omitted selected data: %v", third.Inputs)
+	}
+	for kick, want := range map[*prompts.RepairKick]string{first: "ab3", second: "4", third: "private"} {
+		got, err := kick.Render(t.Context())
+		testutil.FailErr(t, "execute bound graph", err)
+		if got != want {
+			t.Errorf("execution mixed graph or input snapshots: got %q, want %q", got, want)
+		}
+	}
+}

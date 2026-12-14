@@ -30,7 +30,6 @@ var retiredCloseoutWords = []string{"citations fence", "cited_evidence", "cited_
 type closeoutContract struct {
 	loop     *PromptLoop
 	selected *oar.Decision
-	rules    *oar.RuleSet
 	fired    []string
 	friction int
 	accepted int
@@ -64,7 +63,7 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 			LineRanges: []evidence.LineRange{{Start: 1, End: 5}}},
 		{Handle: "web#1", Kind: "web", Shape: evidence.ShapeURL, SourceTool: "fetch_url", URL: "https://example.test/seen"},
 	})
-	c := &closeoutContract{rules: rules}
+	c := &closeoutContract{}
 	c.loop = NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{
 			HintConfig:     hints,
@@ -98,8 +97,8 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 					c.noted = append(c.noted, code)
 					return 1, ""
 				},
-				RenderHostKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
-					return engine.RenderKick(ctx, reader, id, data)
+				RenderRepairKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+					return engine.RenderRepairKick(ctx, reader, id, data)
 				}},
 		},
 		Projection: ProjectionDeps{
@@ -257,34 +256,30 @@ func kickVariables(t *testing.T, ref string) map[string]bool {
 	return out
 }
 
-// AC-COMPAT-08: a repair kick reads exactly what the real path sends it. A name the
-// builder never sends renders as a silent fallback, which is how a retired form or an
-// empty document reaches the model. A key the kick does not read must belong to the
-// facts the closeout refusals' policy declares or reads, or to the builder both kicks share.
+// AC-COMPAT-08: compare the independently read stock references with the
+// projected execution inputs of each real repair.
 func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 	const documentContent = "Done [read#1:2].\n\n```json\n{\"headline\":\"H\",\"cited_evidence\":[{\"evidence\":\"read#1\"}]}\n```"
 	for _, tc := range []struct {
 		kick, content string
 		reportPhase   bool
-		// sharedOnly are sent to both repair kicks by one builder.
-		sharedOnly []string
 	}{
-		{kick: "coordinator-citation-grounding", content: "Done [read#9:1].", sharedOnly: []string{"pinned_body_chars", "worker_leg"}},
-		{kick: "coordinator-report-document", content: documentContent, reportPhase: true, sharedOnly: []string{"drafted_synthesis", "can_recall", "mints", "worker_leg"}},
+		{kick: "coordinator-citation-grounding", content: "Done [read#9:1]."},
+		{kick: "coordinator-report-document", content: documentContent, reportPhase: true},
 	} {
 		t.Run(tc.kick, func(t *testing.T) {
 			c := newCloseoutContract(t)
 			var sent map[string]any
 			engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-			c.loop.Closeout.Deps.RenderHostKick = func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
-				if id == tc.kick {
-					if merged, err := prompts.Vars(reader, data); err == nil {
-						sent = merged
-					} else {
-						sent = data
-					}
+			c.loop.Closeout.Deps.RenderRepairKick = func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+				kick, err := engine.PrepareRepairKick(ctx, reader, id, data)
+				if err != nil {
+					return "", err
 				}
-				return engine.RenderKick(ctx, reader, id, data)
+				if id == tc.kick {
+					sent = kick.Inputs
+				}
+				return kick.Render(ctx)
 			}
 			c.drive(t, "implement_synthesis", tc.content, tc.reportPhase, contractHistory(tc.content))
 			if sent == nil {
@@ -299,41 +294,13 @@ func TestRepairKicksReadWhatTheRealPathSends(t *testing.T) {
 			if c.selected == nil {
 				t.Fatalf("%s rendered without a selected refusal", tc.kick)
 			}
-			policyFacts := refusalCopyFacts(t, c.rules, c.selected.Rule)
 			for name := range sent {
-				if _, isPolicyFact := policyFacts[name]; !reads[name] && !isPolicyFact && !slices.Contains(tc.sharedOnly, name) && !prompts.IsDeclaredOrReservedReaderFact(name) {
+				if !reads[name] {
 					t.Errorf("%s is sent %q and does not read it", tc.kick, name)
 				}
 			}
 		})
 	}
-}
-
-// refusalCopyFacts are the occurrence facts the rules on the selected
-// refusal's anchor declare in requires_facts or bind in their copy, by kick data
-// name. One builder feeds that anchor, and the observation picks which rule fires.
-func refusalCopyFacts(t *testing.T, rules *oar.RuleSet, ruleID string) map[string]bool {
-	t.Helper()
-	selected, ok := rules.Get(ruleID)
-	if !ok {
-		t.Fatalf("refusal rule %q is not loaded", ruleID)
-	}
-	out := map[string]bool{}
-	add := func(name string) { out[strings.TrimPrefix(name, "paintedwolf.")] = true }
-	for _, rule := range rules.OnAnchor(selected.Anchor) {
-		for _, name := range rule.RequiresFacts {
-			add(name)
-		}
-		c := rule.Copy
-		for _, member := range []string{c.Title, c.What, c.Cause, c.Why, c.Fix, c.Instead, c.Message} {
-			bindings, err := oarcore.ParseCopy(member)
-			testutil.FailErr(t, "parse "+rule.ID+" copy", err)
-			for _, b := range bindings {
-				add(b.Name)
-			}
-		}
-	}
-	return out
 }
 
 // AC-CLO-13: a retired fence member is refused by name on the document budget, and
