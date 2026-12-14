@@ -144,5 +144,9 @@ func independentRoles() []invariants.Exemption {
 			participant("lycaon/config/packs/painted-wolf/platform/shared/intake/change_size/question.yaml", "/options", "sequence"),
 			participant("scripts/coordinator-benchmark/portable_command/live.py", "validate_manifest/comparison_operator/list", "list"),
 		), Reason: "The benchmark freezes an ordered model size sequence. Intake presents change-size choices to a user."},
+		{Key: duplicateIdentity([]string{"function", "id", "type"},
+			participant("scripts/coordinator-benchmark/grounding/suites/gb09_exploration/synthetic.py", "SyntheticFireworks/__call__/=tools/list/dictionary", "dict"),
+			participant("scripts/linux_release/installed_cases/terminal.py", "TerminalProvider/completion/=message/dictionary/tool_calls/list/dictionary", "dict"),
+		), Reason: "The Fireworks streaming fixture and the packaged terminal completion probe reproduce an external tool-call protocol under different installation boundaries."},
 	}
 }
