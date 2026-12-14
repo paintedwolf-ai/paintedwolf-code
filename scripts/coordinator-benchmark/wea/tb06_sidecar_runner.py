@@ -38,6 +38,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from vocab_catalog import worker_unsuccessful
 from wea.checker import check_evidence
 from wea.observers import (
+    wait_child_session,
     EditsObserver,
     hash_file,
     hash_tree,
@@ -435,18 +436,6 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
     return call_id
 
 
-def _wait_child_sid(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
-    def poll() -> str | None:
-        row = _ro_one(db_path, "SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,))
-        if not row:
-            return None
-        if worker_unsuccessful(row["status"]):
-            raise RuntimeError(f"worker job {job_id} ended early in {row['status']}: {row['error']!r}")
-        return str(row["child_session_id"]) if row["child_session_id"] else None
-
-    return app.wait_for(poll, f"child session for {job_id}", parent_sid)
-
-
 def _settle_child_leg(
     app: Any,
     db_path: pathlib.Path,
@@ -513,7 +502,7 @@ def _run_write_worker_edit(
     if not job_id:
         return {"job_id": "", "task_res": task_res, "task_code": task_code}
     wait_id = _park_wait(app, parent_sid)
-    child_sid = _wait_child_sid(app, db_path, job_id, parent_sid)
+    child_sid = wait_child_session(app, db_path, job_id, parent_sid)
     cmd_results: list[dict[str, Any]] = []
     for cmd in commands:
         _, cres, _ = _send_tool_call(

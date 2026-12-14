@@ -15,7 +15,6 @@ import contextlib
 import json
 import os
 import pathlib
-import re
 import sqlite3
 import subprocess
 import sys
@@ -32,6 +31,7 @@ from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.observers import (
+    wait_child_session,
     AuthorityObserver,
     EditsObserver,
     WorkersObserver,
@@ -42,8 +42,6 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
-
-_CODE_LINE_RE = re.compile(r"\bCode:\s*([A-Z][A-Z0-9_]{2,})\b")
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -242,28 +240,24 @@ def _extract_refusal_code(result: dict[str, Any]) -> str:
     """Extract the actual typed rejection code from tool_result_json; return '' if none."""
     if not isinstance(result, dict):
         return ""
-    for key in ("rejection", "refusal", "isolation"):
-        sub = result.get(key)
-        if isinstance(sub, dict) and sub.get("code"):
-            return str(sub["code"])
-    for fb in result.get("feedback") or ():
-        if isinstance(fb, dict) and fb.get("code"):
-            return str(fb["code"])
-    inv = result.get("invocation") or {}
-    if isinstance(inv, dict):
-        for sub_key in ("failure", "isolation"):
-            sub = inv.get(sub_key)
-            if isinstance(sub, dict) and sub.get("code"):
-                return str(sub["code"])
-    cp_dec = result.get("checkpoint_decision") or {}
-    if isinstance(cp_dec, dict) and cp_dec.get("status") == "rejected":
-        return str(cp_dec.get("code") or "CHECKPOINT_REJECTED")
-    codes = result.get("codes") or []
-    if codes:
-        return str(codes[0])
-    content = str(result.get("content") or "")
-    m = _CODE_LINE_RE.search(content)
-    return m.group(1) if m else ""
+    records = [result.get("rejection"), result.get("refusal"), result.get("isolation")]
+    feedback = result.get("feedback")
+    if isinstance(feedback, list):
+        records.extend(feedback)
+    invocation = result.get("invocation")
+    if isinstance(invocation, dict):
+        records.extend((invocation.get("failure"), invocation.get("isolation")))
+    decision = result.get("checkpoint_decision")
+    if isinstance(decision, dict) and decision.get("status") == "rejected":
+        records.append(decision)
+    for record in records:
+        code = record.get("code") if isinstance(record, dict) else None
+        if isinstance(code, str) and code and code == code.strip():
+            return code
+    codes = result.get("codes")
+    if isinstance(codes, list) and codes and isinstance(codes[0], str) and codes[0] == codes[0].strip():
+        return codes[0]
+    return ""
 
 
 def _primary_version_scope(path: str, project_id: str | None, root_id: str | None) -> tuple[str, list[str]]:
@@ -785,19 +779,7 @@ def _ctrl_workers(
         )
 
         # 3. Drive the real child worker session's model turns until the worker job settles (fail-fast on error).
-        def _child_session_id() -> str | None:
-            with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
-                row = db.execute(
-                    "SELECT child_session_id, status, error, failure_json FROM worker_jobs WHERE id=?",
-                    (job_id,),
-                ).fetchone()
-            if not row:
-                return None
-            if worker_unsuccessful(row[1]):
-                raise RuntimeError(f"worker job {job_id} ended in {row[1]}: error={row[2]!r} failure={row[3]!r}")
-            return str(row[0]) if row[0] else None
-
-        child_sid = app.wait_for(_child_session_id, "worker child session id", session_id)
+        child_sid = wait_child_session(app, app_dir / "store.db", job_id, session_id)
         # Native command `edit` operation (D14) — records genuine agent/worker attribution.
         _send_tool_call(
             app,

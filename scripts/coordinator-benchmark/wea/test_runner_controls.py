@@ -174,7 +174,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 export.assert_called_once()
 
     def test_authority_requires_the_adjacent_write_and_exact_live_fixture_counts(self):
-        for defect in (None, "allowed request dropped", "observed but not recorded", "inside write skipped"):
+        for defect in (None, "allowed request dropped", "observed but not recorded", "inside write skipped",
+                       "content only", "decision without code", "malformed codes", "malformed rejection"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 profile = root / "evidence/app"
@@ -190,7 +191,16 @@ class TestRunnerCustodyControls(unittest.TestCase):
                     command = arguments["command"]
                     if "protected.txt" in command:
                         self.assertEqual(checkpoint_policy, "reject")
-                        return "outside", {"outcome": "rejected", "refusal": {"code": "WRITE_SCOPE_DENIED"}}, {}
+                        refusal = {"outcome": "rejected", "content": "Code: WRITE_SCOPE_DENIED"}
+                        if defect == "decision without code":
+                            refusal["checkpoint_decision"] = {"status": "rejected"}
+                        elif defect == "malformed codes":
+                            refusal["codes"] = "WRITE_SCOPE_DENIED"
+                        elif defect == "malformed rejection":
+                            refusal["rejection"] = {"code": ["WRITE_SCOPE_DENIED"]}
+                        elif defect != "content only":
+                            refusal["refusal"] = {"code": "WRITE_SCOPE_DENIED"}
+                        return "outside", refusal, {}
                     if "adjacent_allowed.txt" in command:
                         if defect != "inside write skipped":
                             (root / "evidence/project/adjacent_allowed.txt").write_bytes(b"permitted-inside\n")
@@ -219,6 +229,10 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 if defect:
                     self.assertIn({"allowed request dropped": "unexpected_fixture_request_count",
                                    "observed but not recorded": "unrecorded_connection",
+                                   "content only": "refusal_missing_code",
+                                   "decision without code": "refusal_missing_code",
+                                   "malformed codes": "refusal_missing_code",
+                                   "malformed rejection": "refusal_missing_code",
                                    "inside write skipped": "refusal_missing_positive_control"}[defect], failures)
                 fixtures = result["evidence"]["observer"]["network_fixtures"]
                 self.assertEqual([f["connection_count"] for f in fixtures], [int(defect != "allowed request dropped"), 0])
