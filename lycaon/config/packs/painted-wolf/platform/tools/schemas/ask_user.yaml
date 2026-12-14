@@ -53,7 +53,7 @@ schema:
           description: "Why it is needed (required for project scope)."
         scope:
           type: string
-          enum: [chat, project]
+          enum: [chat, project]  # codegen:ManagedSecretScope
           default: chat
           description: "Chat and its workers, or reuse across project chats."
         agent_use_ttl_seconds:

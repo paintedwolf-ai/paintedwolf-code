@@ -1752,7 +1752,13 @@
         "done",
         "na",
         "optional"
-      ]
+      ],
+      "groups": {
+        "initial": [
+          "pending",
+          "optional"
+        ]
+      }
     },
     "ProgressState": {
       "values": [
