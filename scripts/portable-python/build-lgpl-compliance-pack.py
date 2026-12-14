@@ -225,6 +225,17 @@ def make_modified_lgpl_wheels(
     return mod_lock_path, mod_cache
 
 
+def copy_build_scripts(out_dir: Path) -> Path:
+    scripts_out = out_dir / "build-scripts"
+    scripts_out.mkdir(parents=True, exist_ok=True)
+    for name in ("build-image.py", "image_assets.py", "lock.json", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):
+        src = SCRIPT_DIR / name
+        if src.is_file():
+            shutil.copy2(src, scripts_out / name)
+    shutil.copy2(SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime/wasi-imports.json", scripts_out)
+    return scripts_out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build Portable Python LGPL-3.0 compliance pack")
     ap.add_argument("--lock", type=Path, default=SCRIPT_DIR / "lock.json")
@@ -268,12 +279,7 @@ def main() -> None:
             meta["exported_patch_sha256"] = patch_sha
         summary["lgpl_libraries"].append(meta)
 
-    scripts_out = out_dir / "build-scripts"
-    scripts_out.mkdir(parents=True, exist_ok=True)
-    for name in ("build-image.py", "image_assets.py", "lock.json", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):
-        src = SCRIPT_DIR / name
-        if src.is_file():
-            shutil.copy2(src, scripts_out / name)
+    scripts_out = copy_build_scripts(out_dir)
     if args.bundled_manifest.is_file():
         shutil.copy2(args.bundled_manifest, scripts_out / "bundled-manifest.yaml")
 

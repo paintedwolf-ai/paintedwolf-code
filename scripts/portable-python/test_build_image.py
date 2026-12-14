@@ -78,7 +78,10 @@ def archive_imports():
         ("wasi_snapshot_preview1", "fd_write", 0, b"\0"),
         ("wasi_snapshot_preview1", "path_open", 0, b"\0"),
         ("wasi_snapshot_preview1", "sock_accept", 0, b"\0"),
-        ("external", "tab", 1, b"\x70\x01\x01\x02"),
+        ("wasi_snapshot_preview1", "proc_raise", 0, b"\0"),
+        ("wasi_snapshot_preview1", "unknown", 0, b"\0"),
+        ("external", "fd_write", 0, b"\0"),
+        ("wasi_snapshot_preview1", "fd_write", 1, b"\x70\x01\x01\x02"),
         ("external", "memory", 2, b"\x01\x01\x02"),
         ("external", "global", 3, b"\x7f\0"),
     ]:
@@ -167,7 +170,9 @@ class BuildImageTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO())):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
-                runpy.run_path(str(BUILDER), run_name="__main__")
+                pack = runpy.run_path(str(BUILDER.with_name("build-lgpl-compliance-pack.py")))
+                kit = pack["copy_build_scripts"](root / "kit")
+                runpy.run_path(str(kit / BUILDER.name), run_name="__main__")
             self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
             self.assertFalse(initial_tar[3] & 0x08)
             self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
@@ -176,7 +181,9 @@ class BuildImageTests(unittest.TestCase):
             self.assertEqual(manifest["built_at"], "1970-01-01T00:00:01Z")
             self.assertEqual(manifest["interpreter"]["metered_wasm_sha256"], "a" * 64)
             self.assertEqual([entry["disposition"] for entry in manifest["wasm_imports"]],
-                             ["allowed", "mediated", "mediated", "denied", "denied", "denied"])
+                             ["allowed", "mediated", "mediated"] + ["denied"] * 6)
+            self.assertEqual([entry["authority"] for entry in manifest["wasm_imports"]],
+                             ["runtime", "workspace_adapter"] + ["none"] * 7)
             self.assertEqual([entry["kind"] for entry in manifest["wasm_imports"][-3:]], ["table", "memory", "global"])
             self.assertEqual({d["name"] for d in manifest["distributions"]}, {"icalendar", "reportlab", "numpy", "pandas", "rpds-py"})
             self.assertTrue((image / "packages/numpy/__config__.py").is_file())
@@ -198,6 +205,24 @@ class BuildImageTests(unittest.TestCase):
             self.assertIn("dateutil.tz", (image / "packages/icalendar/__init__.py").read_text())
             self.assertIn("sha256=", (image / "packages/icalendar-1.0.dist-info/RECORD").read_text())
             self.assertIn(sha(out / "portable-python-image.tar.gz"), (out / "SHA256SUMS").read_text())
+
+    def test_standalone_builder_rejects_broken_import_policy(self):
+        with tempfile.TemporaryDirectory() as td:
+            pack = runpy.run_path(str(BUILDER.with_name("build-lgpl-compliance-pack.py")))
+            kit = pack["copy_build_scripts"](Path(td))
+            policy = kit / "wasi-imports.json"
+            rows = json.loads(policy.read_text())
+            policy.unlink()
+            with self.assertRaises(FileNotFoundError):
+                runpy.run_path(str(kit / BUILDER.name))
+            for i, group in enumerate(rows):
+                for replacement in ([], [group, group], [group[:1]], [[None]],
+                                    [group + [group[1]]], [group + [rows[i - 1][1]]],
+                                    [group + ["bad name"]], [["unknown", *group[1:]]]):
+                    with self.subTest(group=group[0], replacement=replacement):
+                        policy.write_text(json.dumps(rows[:i] + replacement + rows[i + 1:]))
+                        with self.assertRaises(ValueError):
+                            runpy.run_path(str(kit / BUILDER.name))
 
     def test_builder_rejects_unverified_or_unsuitable_inputs(self):
         with tempfile.TemporaryDirectory() as td:
