@@ -427,6 +427,7 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		ScannerID:        "lycaon-sast",
 		Categories:       []wire.ScanCategory{wire.ScanCategorySecurity},
 		Status:           wire.CodeScanStatusComplete,
+		CoverageStatus:   wire.ScanCoveragePartial,
 		FindingsCount:    1,
 		FindingsByLevel:  map[string]int{"medium": 1},
 		Findings:         []wire.SecurityFinding{findingstest.Finding("R-inc", wire.FindingLevelMedium, "", "inc.go", 1)},
