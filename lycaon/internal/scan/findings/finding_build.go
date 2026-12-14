@@ -1,7 +1,6 @@
 package findings
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/advisory/severity"
@@ -40,7 +39,6 @@ func BuildSecurityFinding(opts FindingBuildOpts) api.SecurityFinding {
 	case "":
 		kind = api.FindingKindCustom
 	default:
-		panic(fmt.Sprintf("findings: unknown finding kind %q", kind))
 	}
 	locs := opts.Locations
 	if len(locs) == 0 {
