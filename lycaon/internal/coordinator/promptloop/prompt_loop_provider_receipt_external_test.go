@@ -73,7 +73,9 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 	}
 
 	t.Run("answered 503 rejection voids receipt and leaves no watch charge", func(t *testing.T) {
+		streamCalls := 0
 		client := scriptedTurnStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			streamCalls++
 			providerretry.RequestDeliveryBudget(ctx, nil).ObserveAttemptOutcome(true, true)
 			return nil, &failure.ProviderOverloadedError{ProviderID: "mock", Model: "priced", Status: 503}
 		}}
@@ -83,8 +85,12 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 			Session:   sess,
 			History:   userHistory("check status"),
 		})
-		if err == nil {
-			t.Fatal("expected provider overloaded error")
+		var overloaded *failure.ProviderOverloadedError
+		if !errors.As(err, &overloaded) || overloaded.Status != 503 {
+			t.Fatalf("err = %v, want *failure.ProviderOverloadedError(503)", err)
+		}
+		if streamCalls != 1 {
+			t.Fatalf("streamCalls = %d, want 1 (provider must be reached)", streamCalls)
 		}
 		var calls, charges int
 		testutil.FailErr(t, "count llm_calls", repos.DB().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM llm_calls`).Scan(&calls))
@@ -93,14 +99,16 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 			t.Fatalf("answered rejection left ledger rows: llm_calls=%d watch_run_charges=%d", calls, charges)
 		}
 		spend, err := cost.ActiveWatchSpend(t.Context(), repos.DB(), sess.ID)
-		if err != nil || spend.NanoUSD != 0 {
-			t.Fatalf("active watch spend = %+v, %v; want NanoUSD=0 nil", spend, err)
+		if err != nil || spend.RunID != "run-1" || spend.NanoUSD != 0 {
+			t.Fatalf("active watch spend = %+v, %v; want RunID=run-1 NanoUSD=0 nil", spend, err)
 		}
 		testutil.FailErr(t, "guard allows next call after answered rejection", guard.Check(t.Context(), sess.ID, sess))
 	})
 
 	t.Run("written unanswered request marks receipt unknown and blocks spend", func(t *testing.T) {
+		streamCalls := 0
 		client := scriptedTurnStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			streamCalls++
 			providerretry.RequestDeliveryBudget(ctx, nil).ObserveAttemptOutcome(true, false)
 			return nil, &failure.ProviderSilentError{ProviderID: "mock", Model: "priced", Attempts: 1, Writes: 1, UncertainDelivery: true}
 		}}
@@ -110,8 +118,12 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 			Session:   sess,
 			History:   userHistory("check status"),
 		})
-		if err == nil {
-			t.Fatal("expected provider silent error")
+		var silent *failure.ProviderSilentError
+		if !errors.As(err, &silent) || !silent.UncertainDelivery {
+			t.Fatalf("err = %v, want *failure.ProviderSilentError(UncertainDelivery=true)", err)
+		}
+		if streamCalls != 1 {
+			t.Fatalf("streamCalls = %d, want 1 (provider must be reached)", streamCalls)
 		}
 		var status string
 		testutil.FailErr(t, "query llm_calls status", repos.DB().QueryRowContext(t.Context(), `SELECT status FROM llm_calls`).Scan(&status))
@@ -127,7 +139,9 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 	})
 
 	t.Run("settled turn preserves reported receipt through deferred cleanup", func(t *testing.T) {
+		streamCalls := 0
 		client := scriptedTurnStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			streamCalls++
 			ch := make(chan modelcall.StreamChunk, 2)
 			ch <- modelcall.StreamChunk{Delta: "Done."}
 			ch <- modelcall.StreamChunk{
@@ -148,14 +162,17 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 			History:   userHistory("check status"),
 		})
 		testutil.FailErr(t, "settled turn", err)
+		if streamCalls != 1 {
+			t.Fatalf("streamCalls = %d, want 1 (provider must be reached)", streamCalls)
+		}
 		var status string
 		testutil.FailErr(t, "query llm_calls status", repos.DB().QueryRowContext(t.Context(), `SELECT status FROM llm_calls`).Scan(&status))
 		if status != "reported" {
 			t.Fatalf("llm_calls.status = %q, want reported (deferred cleanup must preserve settled receipt)", status)
 		}
 		spend, err := cost.ActiveWatchSpend(t.Context(), repos.DB(), sess.ID)
-		if err != nil || spend.NanoUSD != oneDollarNanos {
-			t.Fatalf("ActiveWatchSpend = %+v, %v; want NanoUSD=%d nil", spend, err, oneDollarNanos)
+		if err != nil || spend.RunID != "run-1" || spend.NanoUSD != oneDollarNanos {
+			t.Fatalf("ActiveWatchSpend = %+v, %v; want RunID=run-1 NanoUSD=%d nil", spend, err, oneDollarNanos)
 		}
 		testutil.FailErr(t, "guard allows under-cap settled run", guard.Check(t.Context(), sess.ID, sess))
 	})
