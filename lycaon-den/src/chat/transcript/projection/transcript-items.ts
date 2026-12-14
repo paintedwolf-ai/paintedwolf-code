@@ -10,6 +10,7 @@ import { projectActivityGroups } from "./activity-group-projection.ts";
 import { buildTranscriptOrder, sortItemsInOrder } from "./transcript-item-order.ts";
 import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
+import { catalogOwn, presentedToolName } from "../../tool/presented-tool-name.ts";
 import { TOOL_CHAT_ITEMS, TOOL_CHICKLET_TITLE_KEYS } from "../../tool/tool-presentation.generated.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { isDenTranscriptMessage, isInternalTranscriptUserMessage } from "./message-transcript.ts";
@@ -42,12 +43,12 @@ type TranscriptToolBuildOpts = {
 };
 
 function toolChatItem(toolName: string) {
-  return TOOL_CHAT_ITEMS[toolName.trim().toLowerCase()];
+  return catalogOwn(TOOL_CHAT_ITEMS, presentedToolName(toolName));
 }
 
 /** The check-in's own words: the argument its catalog entry titles the call with. */
 function checkInTextKey(toolName: string): string | undefined {
-  return TOOL_CHICKLET_TITLE_KEYS[toolName.trim().toLowerCase()]?.[0];
+  return catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presentedToolName(toolName))?.[0];
 }
 
 type ToolMessageIndex = {

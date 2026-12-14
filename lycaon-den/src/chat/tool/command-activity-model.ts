@@ -1,7 +1,7 @@
 import type { CommandActivity, CommandProgramReceipt } from "../../api/types.ts";
 import { activitySpanEntryKey, type ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
-import { addReceiptScope, commandActivityStatus, FORM_PROGRAM_TOOLS, programActivityFacts, receiptScope, resolveCommandActivityProgram } from "./command-activity-facts.ts";
+import { addReceiptScope, commandActivityStatus, FORM_PROGRAM_TOOLS, isOutputReadTool, programActivityFacts, receiptScope, resolveCommandActivityProgram } from "./command-activity-facts.ts";
 import { createCommandActivityMemory, type ActivityCallMemory, type CommandActivityMemory } from "./command-activity-memory.ts";
 
 /** Groups rank within their host phase by the tier the host declares. */
@@ -73,7 +73,7 @@ export function createCommandActivityProjection(memory = createCommandActivityMe
       const programTool = FORM_PROGRAM_TOOLS.has(part.tool);
       if (!programTool) lastRow = undefined;
 
-      if (part.tool === "command_output") {
+      if (isOutputReadTool(part.tool)) {
         const output = projectOutputRead(part, state, memory.hasRow(part.id), rows, jobs);
         if (output !== undefined) {
           if (output) render({ ...entry, part: output }, part.id, output);

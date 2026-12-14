@@ -14,6 +14,7 @@ import type { BriefingRecordLink } from "../../briefing/briefing-evidence.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { activityFileOpenTarget } from "../../files/source/file-open-target.ts";
 import { SourcePathLink } from "../source/SourcePathLink.tsx";
+import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
 import { TOOL_PATH_ENTRY_KINDS } from "../../chat/tool/tool-presentation.generated.ts";
 import { chatRefForToolRaw } from "../../chat/composer/search-add-to-chat.ts";
 import { startChatAttachmentDrag } from "../../chat/composer/chat-attachment-drag.ts";
@@ -195,7 +196,7 @@ function Opener(props: { opener: ActionOpener; part: ToolPartView; projectId?: s
                 navigationTarget={uniqueTarget()}
                 candidateTargets={ambiguousTargets()}
                 legacyActivity={!props.part.sourceLocations?.length}
-                entryKind={TOOL_PATH_ENTRY_KINDS[props.part.tool.toLowerCase()] ?? "unknown"}
+                entryKind={catalogOwn(TOOL_PATH_ENTRY_KINDS, presentedToolName(props.part.tool)) ?? "unknown"}
                 rootRefs={props.rootRefs}
               />
             </span>

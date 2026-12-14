@@ -1,4 +1,5 @@
-import { isLoopbackTarget } from "./tool-part-model.ts";
+import { classifyToolKind, isLoopbackTarget } from "./tool-part-model.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import { ACTIVITY_ROLE_TIERS, TOOL_ACTIVITY_PRESENTATION } from "./tool-presentation.generated.ts";
 import type { ToolActivityRole } from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
@@ -36,7 +37,7 @@ export function omitIndexWarmingFromTranscript(
 function entryCommandLabel(entry: ActivitySpanEntry): string {
   if (entry.kind === "index_warming") return "index warming";
   if (entry.kind === "turn_load") return LOCAL_AI_LABEL;
-  if (entry.part.tool === "skills_read") return "skill";
+  if (classifyToolKind(entry.part.tool) === "skill") return "skill";
   return entry.part.commandActivity?.fact.label ?? (entry.part.tool.trim().toLowerCase() || "tool activity");
 }
 
@@ -67,14 +68,14 @@ export function activityCandidate(
     part: item.part,
     batchOrder: item.batchOrder,
   };
-  const toolName = item.part.tool.trim().toLowerCase();
-  const presentation = TOOL_ACTIVITY_PRESENTATION[toolName];
+  const toolName = presentedToolName(item.part.tool);
+  const presentation = catalogOwn(TOOL_ACTIVITY_PRESENTATION, toolName);
 
   let headline = presentation?.headline ?? entryCommandLabel(entry);
   const weight = presentation?.weight ?? UNKNOWN_TOOL_WEIGHT;
   const role = presentation?.role;
 
-  if (toolName === "http_request" && isLoopbackTarget(item.part.args)) {
+  if (role === "endpoint" && isLoopbackTarget(item.part.args)) {
     headline = "testing endpoints";
   }
 
