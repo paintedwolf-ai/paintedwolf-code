@@ -443,3 +443,41 @@ func TestExecutorInvalidApprovalGateDenyThroughBoundary(t *testing.T) {
 		t.Fatalf("invalid gate/stage/boundary denies emitted %d authz events, want 0", len(rows))
 	}
 }
+
+func TestExecutorValidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
+	ledgerStore := authztest.NewStore(t, "sess-valid-rule-deny")
+	rec := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: ledgerStore}}
+	reg := tools.NewDefaultRegistry()
+	var ran int
+	testutil.FailErr(t, "register write", reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		ran++
+		return "ran", nil
+	}))
+	exec := NewExecutor(fixedDecisionPolicy{decision: &platform.PolicyDecision{
+		Blocked:     true,
+		RejectCode:  policycode.ApprovalRuleDenied,
+		BlockReason: policycode.ApprovalRuleDenied.String(),
+	}}, reg, "implement")
+	exec.Approvals.SetAuthzRecorder(rec)
+	tctx := fixtureToolContext(t.TempDir())
+	tctx.Identity.SessionID = "sess-valid-rule-deny"
+	tctx.Identity.Agent = "implement"
+
+	out, err := exec.Invoke(t.Context(), "write", map[string]any{"path": "a.go", "content": "x"}, tctx)
+	if err == nil || out != "" || ran != 0 {
+		t.Fatalf("valid block returned out=%q ran=%d err=%v", out, ran, err)
+	}
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != policycode.ApprovalRuleDenied {
+		t.Fatalf("reject = %+v, want %s", reject, policycode.ApprovalRuleDenied)
+	}
+	refusal, rendered := guidance.RefusalFromError(err)
+	if !rendered || refusal.Code() != policycode.ApprovalRuleDenied {
+		t.Fatalf("refusal rendered=%t code=%q, want %s", rendered, refusal.Code(), policycode.ApprovalRuleDenied)
+	}
+	rows, listErr := ledgerStore.ListEvents(t.Context(), "sess-valid-rule-deny")
+	testutil.FailErr(t, "list events", listErr)
+	if len(rows) != 1 || rows[0].Action != authzcontext.EventActionToolDenied {
+		t.Fatalf("authz rows = %+v, want 1 tool_denied event", rows)
+	}
+}
