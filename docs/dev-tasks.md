@@ -267,6 +267,24 @@ copying the bundle over it and commit it with the candidate:
 cp docs/openapi.yaml docs/openapi/baseline-bundle.yaml
 ```
 
+## Manual review of thin tests
+
+From the repository root, run [thin-tests.py](../tools/thin-tests.py) with
+`uv`. It resolves Python and the pinned Tree-sitter dependencies on first use.
+
+```bash
+uv run tools/thin-tests.py --single --kind echo --kind source
+uv run tools/thin-tests.py --kind wording lycaon-den/src
+uv run tools/thin-tests.py --help
+```
+
+The utility reads tracked files without running tests. Findings never fail a
+build. A single recognized check can contain several conditions or rely on
+helpers the script cannot follow. Review the surrounding tests before acting.
+If removing a check leaves a gap, exercise the underlying rule across cases
+and verify observable outcomes. A past incident alone does not justify a
+one-off assertion.
+
 ## Verification queue
 
 Every managed check enters through `./task`, which shares one queue across
