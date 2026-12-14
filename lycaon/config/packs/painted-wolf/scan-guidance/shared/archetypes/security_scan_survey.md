@@ -6,15 +6,15 @@
 
 **Scanner triage:** follow this procedure before native discovery:
 {% if profile_has_scan_drilldown %}
-1. If the host supplies workflow **`scan_ids`**, pass that exact array to `recall` (`scan.summary` and `scan.findings`); never substitute an ambient scan. Otherwise resolve full ids with `recall` (`scan.list`) or a pack receipt's `per_scan[].scan_id`. A board assessment token is not a scan id. If a bound id is unavailable, report it; for an unbound `SCAN_NOT_FOUND`, refresh `scan.list` once.
-2. **`recall` (`scan.summary`)** for status, then **`recall` (`scan.findings`)** for findings. Follow `next_request` (or paginate with `offset`) when `truncated`; inspect source at the returned paths to adjudicate warnings.
-3. **`recall` (`scan.compare`)** after a fix: use assigned pre/post-fix ids. Only for an unbound review, resolve the latest `new_scan_id` and omit `old_scan_id` for the previous compatible authoritative run. Board regression tails are orientation, not change evidence; cite the comparison artifact.
-
+1. If the host supplies workflow **`scan_ids`**,{% if profile_has_recall_scan_summary and profile_has_recall_scan_findings %} pass that exact array to `recall` (`scan.summary` and `scan.findings`){% elif profile_has_recall_scan_summary %} pass that exact array to `recall` (`scan.summary`){% elif profile_has_recall_scan_findings %} pass that exact array to `recall` (`scan.findings`){% else %} keep that exact array{% endif %}; never substitute an ambient scan.{% if profile_has_recall_scan_list %} Otherwise resolve full ids with `recall` (`scan.list`) or a pack receipt's `per_scan[].scan_id`.{% endif %} A board assessment token is not a scan id. If a bound id is unavailable, report it{% if profile_has_recall_scan_list %}; for an unbound `SCAN_NOT_FOUND`, refresh `scan.list` once{% endif %}.
+{% if profile_has_recall_scan_summary or profile_has_recall_scan_findings %}2. {% if profile_has_recall_scan_summary and profile_has_recall_scan_findings %}**`recall` (`scan.summary`)** for status, then **`recall` (`scan.findings`)** for findings. Follow `next_request` (or paginate with `offset`) when `truncated`; inspect source at the returned paths to adjudicate warnings.{% elif profile_has_recall_scan_summary %}**`recall` (`scan.summary`)** for status and category overview; inspect source at the returned paths to adjudicate warnings.{% else %}**`recall` (`scan.findings`)** for findings. Follow `next_request` (or paginate with `offset`) when `truncated`; inspect source at the returned paths to adjudicate warnings.{% endif %}
+{% endif %}{% if profile_has_recall_scan_compare %}3. **`recall` (`scan.compare`)** after a fix: use assigned pre/post-fix ids. Only for an unbound review, resolve the latest `new_scan_id` and omit `old_scan_id` for the previous compatible authoritative run. Board regression tails are orientation, not change evidence; cite the comparison artifact.
+{% endif %}
 **Branch on scan status:**
 
 - `complete` with findings: drill down and assess them from source.
 - `complete` with zero findings: report the empty result and its scope; do not invent issues.
-- `pending` / `running`: re-check the same ids with `recall` (`scan.summary`) once, later; do not idle or substitute a repo-wide audit.
+- `pending` / `running`:{% if profile_has_recall_scan_summary %} re-check the same ids with `recall` (`scan.summary`) once, later;{% else %} treat as not yet evidence;{% endif %} do not idle or substitute a repo-wide audit.
 {% elif profile_has_request_tools %}
 The scan reader loads on request: ask `request_tools` to read the assigned scan's findings, then triage what it returns. Treat `pending` or `running` scans as not yet evidence.
 

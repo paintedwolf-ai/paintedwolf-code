@@ -134,6 +134,18 @@ facts:
   - name: profile_has_recall_query
     type: bool
     states: Recall is offered and its frozen projected schema accepts query and history.
+  - name: profile_has_recall_scan_compare
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view scan.compare.
+  - name: profile_has_recall_scan_findings
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view scan.findings.
+  - name: profile_has_recall_scan_list
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view scan.list.
+  - name: profile_has_recall_scan_summary
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view scan.summary.
   - name: profile_has_recall_shared_findings
     type: bool
     states: Recall is offered, workspace roots are attached, and the effective profile permits record view shared.findings.

@@ -297,7 +297,6 @@ func buildReaderFacts(
 		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
 		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),
-		ProfileHasScanDrilldown:       profileHasScanDrilldownTools(offeredSet, profile.RecallViews),
 		ProfileHasTerminalCapture:     command.externalExec,
 		ProfileCanParkCommand:         toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"),
 		ProfileHasWriteTools:          len(writeTools) > 0 || command.mutation,
@@ -323,7 +322,6 @@ func buildReaderFacts(
 		SessionMode:                   sessionMode,
 		SessionScratchDir:             strings.TrimSpace(host.SessionScratchDir),
 		SurfaceID:                     surfaceID,
-		ToolCheckScanDrilldownTools:   scanDrilldownToolsForCheck(offeredSet, profile.RecallViews),
 		ToolCheckSurveyTools:          surveyTools,
 		ToolCheckVerifyTools:          verifyToolsForCheck(offeredSet, command.externalExec),
 		ToolCheckWriteTools:           writeTools,
@@ -358,10 +356,18 @@ func populateRecallReaderFacts(
 ) {
 	f.ProfileHasRecallQuery = recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected)
 	f.ProfileHasRecallHeldCall = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "held.call")
+	f.ProfileHasRecallScanList = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.list")
+	f.ProfileHasRecallScanSummary = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.summary")
+	f.ProfileHasRecallScanFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.findings")
+	f.ProfileHasRecallScanCompare = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.compare")
 	f.ProfileHasRecallSharedFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "shared.findings")
 	f.ProfileHasRecallSourceHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "source.history")
 	f.ProfileHasRecallWorkerHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "worker.history")
 	f.ProfileHasRecallWorkflowReview = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "workflow.review")
+	f.ProfileHasScanDrilldown = f.ProfileHasRecallScanList || f.ProfileHasRecallScanSummary || f.ProfileHasRecallScanFindings || f.ProfileHasRecallScanCompare
+	if f.ProfileHasScanDrilldown {
+		f.ToolCheckScanDrilldownTools = []string{"recall"}
+	}
 }
 
 func recallQueryAdmitted(

@@ -15,8 +15,12 @@ hosts: [coordinator, worker]
 {% if profile_has_command %}
 - **JSON/YAML fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for verbatim anchors.
 {% endif %}
-{% if profile_has_scan_drilldown and profile_has_recall %}
-- **`Scan: complete` findings** → `recall` (`scan.summary`, then `scan.findings`); do not start from `scan.list`.
+{% if profile_has_recall_scan_summary and profile_has_recall_scan_findings %}
+- **`Scan: complete` findings** → `recall` (`scan.summary`, then `scan.findings`){% if profile_has_recall_scan_list %}; do not start from `scan.list`{% endif %}.
+{% elif profile_has_recall_scan_summary %}
+- **`Scan: complete` findings** → `recall` (`scan.summary`).
+{% elif profile_has_recall_scan_findings %}
+- **`Scan: complete` findings** → `recall` (`scan.findings`).
 {% endif %}
 
 Cite numbered read/drill output; summaries orient only.

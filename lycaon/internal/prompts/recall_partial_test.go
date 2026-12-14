@@ -190,3 +190,177 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 			narrowedEnumProj["profile_has_recall_held_call"], narrowedEnumProj["profile_has_recall_source_history"], narrowedEnumProj["profile_has_recall_query"])
 	}
 }
+
+func TestProjectedScanRecallViewAuthorityAndRenderedGuidance(t *testing.T) {
+	scopes := sandbox.PathScopeRegistry{}
+	parseProfile := func(raw string) sandbox.ToolProfile {
+		t.Helper()
+		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)
+		testutil.FailErr(t, "parse profile", err)
+		return p
+	}
+	factsFor := func(p sandbox.ToolProfile, offered, deferred []string, rootCount int, proj map[string]map[string]any) map[string]any {
+		t.Helper()
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{p},
+			RootCount: rootCount,
+			HasGit:    rootCount > 0,
+		}, prompts.TurnProjection{
+			ProfileID:        p.ID,
+			Plan:             toolsurface.Compile(offered, deferred),
+			Offered:          offered,
+			ProjectedSchemas: proj,
+		})
+		testutil.FailErr(t, "NewReader", err)
+		return reader.Facts()
+	}
+
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	render := func(rel string, vars map[string]any) string {
+		t.Helper()
+		out, err := engine.Render(context.Background(), rel, vars)
+		testutil.FailErr(t, "render "+rel, err)
+		return out
+	}
+
+	cases := []struct {
+		name         string
+		yaml         string
+		offered      []string
+		deferred     []string
+		roots        int
+		proj         map[string]map[string]any
+		wantList     bool
+		wantSummary  bool
+		wantFindings bool
+		wantCompare  bool
+		wantDrill    bool
+	}{
+		{
+			name:      "scan_list_only",
+			yaml:      "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list]\n",
+			offered:   []string{"recall"},
+			roots:     1,
+			wantList:  true,
+			wantDrill: true,
+		},
+		{
+			name:         "scan_findings_only",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.findings]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantFindings: true,
+			wantDrill:    true,
+		},
+		{
+			name:         "no_scan_compare",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantList:     true,
+			wantSummary:  true,
+			wantFindings: true,
+			wantDrill:    true,
+		},
+		{
+			name:         "explicit_deny_recall_views_overrides_grant",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\ndeny_recall_views: [scan.summary, scan.compare]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantList:     true,
+			wantFindings: true,
+			wantDrill:    true,
+		},
+		{
+			name:    "zero_roots_denies_all_scan_views",
+			yaml:    "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered: []string{"recall"},
+			roots:   0,
+		},
+		{
+			name:     "deferred_recall_denies_all_scan_views",
+			yaml:     "id: p\ntools:\n  recall: true\n  request_tools: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered:  []string{"request_tools"},
+			deferred: []string{"recall"},
+			roots:    1,
+		},
+		{
+			name:    "explicit_projected_schema_narrows_to_scan_summary_only",
+			yaml:    "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered: []string{"recall"},
+			roots:   1,
+			proj: map[string]map[string]any{
+				"recall": {
+					"type": "object",
+					"properties": map[string]any{
+						"record": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"view": map[string]any{"type": "string", "enum": []any{"scan.summary"}},
+							},
+						},
+					},
+				},
+			},
+			wantSummary: true,
+			wantDrill:   true,
+		},
+		{
+			name:         "all_authorized",
+			yaml:         "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered:      []string{"recall"},
+			roots:        1,
+			wantList:     true,
+			wantSummary:  true,
+			wantFindings: true,
+			wantCompare:  true,
+			wantDrill:    true,
+		},
+	}
+
+	templates := []string{
+		"agents/prompts/coordinator-mode-await-host.md",
+		"guidance/coordinator-scan-finished.md",
+		"guidance/coordinator-security-plan.md",
+		"guidance/worker-task-assignment.md",
+		"units/survey-first-pass.md",
+		"partials/security-scan-targeted-context.md",
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := parseProfile(tc.yaml)
+			f := factsFor(p, tc.offered, tc.deferred, tc.roots, tc.proj)
+			if f["profile_has_recall_scan_list"] != tc.wantList ||
+				f["profile_has_recall_scan_summary"] != tc.wantSummary ||
+				f["profile_has_recall_scan_findings"] != tc.wantFindings ||
+				f["profile_has_recall_scan_compare"] != tc.wantCompare ||
+				f["profile_has_scan_drilldown"] != tc.wantDrill {
+				t.Fatalf("facts mismatch: list=%v(%v) summary=%v(%v) findings=%v(%v) compare=%v(%v) drill=%v(%v)",
+					f["profile_has_recall_scan_list"], tc.wantList,
+					f["profile_has_recall_scan_summary"], tc.wantSummary,
+					f["profile_has_recall_scan_findings"], tc.wantFindings,
+					f["profile_has_recall_scan_compare"], tc.wantCompare,
+					f["profile_has_scan_drilldown"], tc.wantDrill)
+			}
+			// Verify no rendered template prescribes an unauthorized scan.* view.
+			f["coverage_assignment"] = "assigned"
+			f["coverage_required"] = true
+			for _, tmpl := range templates {
+				rendered := render(tmpl, f)
+				if !tc.wantList && strings.Contains(rendered, "scan.list") {
+					t.Fatalf("%s prescribed unauthorized scan.list:\n%s", tmpl, rendered)
+				}
+				if !tc.wantSummary && strings.Contains(rendered, "scan.summary") {
+					t.Fatalf("%s prescribed unauthorized scan.summary:\n%s", tmpl, rendered)
+				}
+				if !tc.wantFindings && strings.Contains(rendered, "scan.findings") {
+					t.Fatalf("%s prescribed unauthorized scan.findings:\n%s", tmpl, rendered)
+				}
+				if !tc.wantCompare && strings.Contains(rendered, "scan.compare") {
+					t.Fatalf("%s prescribed unauthorized scan.compare:\n%s", tmpl, rendered)
+				}
+			}
+		})
+	}
+}

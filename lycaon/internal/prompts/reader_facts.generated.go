@@ -53,6 +53,10 @@ var declaredReaderFactScalarNames = []string{
 	"profile_has_page_controls",
 	"profile_has_recall_held_call",
 	"profile_has_recall_query",
+	"profile_has_recall_scan_compare",
+	"profile_has_recall_scan_findings",
+	"profile_has_recall_scan_list",
+	"profile_has_recall_scan_summary",
 	"profile_has_recall_shared_findings",
 	"profile_has_recall_source_history",
 	"profile_has_recall_worker_history",
@@ -152,6 +156,10 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_has_page_controls":          {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
 	"profile_has_recall_held_call":       {Name: "profile_has_recall_held_call", Type: "bool", States: "Recall is offered and the effective profile permits record view held.call."},
 	"profile_has_recall_query":           {Name: "profile_has_recall_query", Type: "bool", States: "Recall is offered and its frozen projected schema accepts query and history."},
+	"profile_has_recall_scan_compare":    {Name: "profile_has_recall_scan_compare", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view scan.compare."},
+	"profile_has_recall_scan_findings":   {Name: "profile_has_recall_scan_findings", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view scan.findings."},
+	"profile_has_recall_scan_list":       {Name: "profile_has_recall_scan_list", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view scan.list."},
+	"profile_has_recall_scan_summary":    {Name: "profile_has_recall_scan_summary", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view scan.summary."},
 	"profile_has_recall_shared_findings": {Name: "profile_has_recall_shared_findings", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view shared.findings."},
 	"profile_has_recall_source_history":  {Name: "profile_has_recall_source_history", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view source.history."},
 	"profile_has_recall_worker_history":  {Name: "profile_has_recall_worker_history", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view worker.history."},
@@ -275,6 +283,10 @@ type ReaderFacts struct {
 	ProfileHasPageControls         bool
 	ProfileHasRecallHeldCall       bool
 	ProfileHasRecallQuery          bool
+	ProfileHasRecallScanCompare    bool
+	ProfileHasRecallScanFindings   bool
+	ProfileHasRecallScanList       bool
+	ProfileHasRecallScanSummary    bool
 	ProfileHasRecallSharedFindings bool
 	ProfileHasRecallSourceHistory  bool
 	ProfileHasRecallWorkerHistory  bool
@@ -336,7 +348,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 102+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 106+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -390,6 +402,10 @@ func (f ReaderFacts) Map() map[string]any {
 	out["profile_has_page_controls"] = f.ProfileHasPageControls
 	out["profile_has_recall_held_call"] = f.ProfileHasRecallHeldCall
 	out["profile_has_recall_query"] = f.ProfileHasRecallQuery
+	out["profile_has_recall_scan_compare"] = f.ProfileHasRecallScanCompare
+	out["profile_has_recall_scan_findings"] = f.ProfileHasRecallScanFindings
+	out["profile_has_recall_scan_list"] = f.ProfileHasRecallScanList
+	out["profile_has_recall_scan_summary"] = f.ProfileHasRecallScanSummary
 	out["profile_has_recall_shared_findings"] = f.ProfileHasRecallSharedFindings
 	out["profile_has_recall_source_history"] = f.ProfileHasRecallSourceHistory
 	out["profile_has_recall_worker_history"] = f.ProfileHasRecallWorkerHistory
