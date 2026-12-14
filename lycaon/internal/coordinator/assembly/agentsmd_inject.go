@@ -16,8 +16,13 @@ type AgentsMDPolicyDelivery struct {
 }
 
 // agentsMDIndexInject keeps the session index in every standing prompt prefix.
+// When the index is unavailable at turn start, absence is latched for the turn
+// so background index completion never shifts the standing prefix mid-turn.
 func (e *turnContextAssembler) agentsMDIndexInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) []api.Message {
 	if e == nil || sess == nil || turn == nil {
+		return nil
+	}
+	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
 		return nil
 	}
 	deps := e.deps
@@ -25,6 +30,10 @@ func (e *turnContextAssembler) agentsMDIndexInject(ctx context.Context, sess *ap
 		return nil
 	}
 	block, ok := deps.AgentsMD.Index(ctx, sess)
+	if !turn.AgentsMDIndexLoaded {
+		turn.AgentsMDIndexLoaded = true
+		turn.AgentsMDIndexOK = ok && strings.TrimSpace(block.Content) != ""
+	}
 	if !ok || strings.TrimSpace(block.Content) == "" {
 		return nil
 	}
