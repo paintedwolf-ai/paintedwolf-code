@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,7 +108,10 @@ func assertBuiltWatchWorkspaceProducers(t *testing.T, probe watchIngressProbe, r
 	testutil.FailErr(t, "seed file", os.WriteFile(path, []byte("before\n"), 0o600))
 	file := probe.register(t, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watch-ingress.txt"}, auth)
 	testutil.FailErr(t, "write changed content", os.WriteFile(path, []byte("after\n"), 0o600))
-	testutil.FailErr(t, "publish workspace signal", sourcefeed.EmitProjectSignal(ctx, probe.owner.ProjectID, roots))
+	published := make(chan error, 1)
+	go func() { published <- sourcefeed.EmitProjectSignal(ctx, probe.owner.ProjectID, roots) }()
+	repochange.Notify(ctx, repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: root})
+	testutil.FailErr(t, "publish workspace signal", <-published)
 	probe.expectMatch(t, file, "file_change")
 
 	// The ref producer reads loose refs directly. Seed two valid object names
@@ -220,4 +225,42 @@ func assertBuiltSilentOutput(t *testing.T, built *ServeApp, probe watchIngressPr
 	}
 	_, err = probe.store.Cancel(ctx, probe.owner, other.Handle)
 	testutil.FailErr(t, "retire alternate timer", err)
+}
+
+// Capture the real lookup's empty result, then let the process publish its
+// exit before registration can insert its subscription.
+func assertBuiltExitDuringRegistration(t *testing.T, built *ServeApp, probe watchIngressProbe) {
+	t.Helper()
+	ctx := t.Context()
+	processes := built.Sessions.Manager.Processes
+	bg := processes.Background
+	release := make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	handle, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID: probe.owner.SessionID, ProjectID: probe.owner.ProjectID, OriginTool: "command", CommandLine: "exit-during-registration",
+		Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+			<-release
+			return bgprocess.ProgramJobResult{}, nil
+		},
+	})
+	testutil.FailErr(t, "start process", err)
+	var observed atomic.Bool
+	probe.store.SetProcessLookup(func(ctx context.Context, sessionID, key string) (watch.ProcessCompletionFact, bool, error) {
+		fact, done, err := processes.ProcessCompletion(ctx, sessionID, key)
+		if err == nil && key == handle && !done && observed.CompareAndSwap(false, true) {
+			finish()
+			_, _, err = bg.Lifecycle.Wait(ctx, sessionID, key)
+		}
+		return fact, done, err
+	})
+	defer probe.store.SetProcessLookup(processes.ProcessCompletion)
+	receipt, err := probe.store.Register(ctx, watch.RegisterRequest{
+		Owner: probe.owner, Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{handle}}},
+	})
+	testutil.FailErr(t, "subscribe across exit", err)
+	if !observed.Load() {
+		t.Fatal("process was not observed before subscription")
+	}
+	probe.expectMatch(t, receipt, "process_done")
 }

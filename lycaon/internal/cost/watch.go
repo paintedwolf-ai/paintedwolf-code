@@ -40,7 +40,7 @@ func ActiveWatchSpend(ctx context.Context, q db.DBTX, sessionID string) (RunSpen
 	return spend, nil
 }
 
-func (t *SQLTracker) checkWatchCall(ctx context.Context, evt UsageEvent) (bool, error) {
+func (t *SQLTracker) checkWatchCall(ctx context.Context, q db.DBTX, evt UsageEvent) (bool, error) {
 	required, _ := ctx.Value(requiredLedgerKey{}).(string)
 	if evt.SessionID == "" && required != "" {
 		return false, ErrWatchAccounting
@@ -48,7 +48,7 @@ func (t *SQLTracker) checkWatchCall(ctx context.Context, evt UsageEvent) (bool, 
 	if evt.SessionID == "" || t.NoCharge(evt.ProviderID, evt.Model) {
 		return false, nil
 	}
-	spend, err := ActiveWatchSpend(ctx, t.db, evt.SessionID)
+	spend, err := ActiveWatchSpend(ctx, q, evt.SessionID)
 	if required != "" && required != spend.RunID {
 		return false, ErrWatchAccounting
 	}
