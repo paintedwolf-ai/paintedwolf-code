@@ -27,7 +27,10 @@ vi.mock("../first-time-tips/FirstTimeTipsLayer.tsx", () => ({ FirstTimeTipsLayer
 vi.mock("../../find/EditorCommandBar.tsx", () => ({ EditorCommandBar: () => <div>Find</div> }));
 vi.mock("../../find/find-controller.ts", () => ({ editorCommandBarPlacement: () => "shell" }));
 vi.mock("../../platform/navigation/in-app-diff.ts", () => ({ diffViewerRequest: () => ({ projectId: "project", path: "notes.txt" }) }));
-vi.mock("../../platform/navigation/open-source.ts", () => ({ resolveSourceRequest: () => ({ status: "resolved", request: { absolutePath: "/garden/notes.txt", rootId: "root" } }) }));
+vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../platform/navigation/open-source.ts")>(),
+  resolveSourceRequest: () => ({ status: "resolved", request: { absolutePath: "/garden/notes.txt", rootId: "root" } }),
+}));
 vi.mock("../../platform/windows/item-windows.ts", () => ({ closeItemWindow: seams.close }));
 vi.mock("../../platform/windows/editor-windows.ts", () => ({ focusEditorWindow: seams.focus }));
 

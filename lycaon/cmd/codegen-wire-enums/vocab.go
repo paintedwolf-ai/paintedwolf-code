@@ -128,6 +128,10 @@ func loadVocabDir(dir string) ([]EnumDef, error) {
 	return out, nil
 }
 
+func (e EnumDef) projectsToOpenAPI() bool {
+	return e.GoPackage == "" || e.OpenAPI
+}
+
 func (e *EnumDef) validate(fileName string) error {
 	e.Name = strings.TrimSpace(e.Name)
 	if e.Name == "" {
