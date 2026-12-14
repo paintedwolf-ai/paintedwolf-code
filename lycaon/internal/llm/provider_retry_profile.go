@@ -74,6 +74,9 @@ func validateProviderHTTPRetryProfile(name string, profile providerHTTPRetryProf
 	if err := providerretry.ValidateHTTPRetry(profile.HTTPRetry); err != nil {
 		return fmt.Errorf("http_retry_profile %q: %w", name, err)
 	}
+	if profile.HTTPRetry.Availability != nil {
+		return fmt.Errorf("shipped http_retry_profile %q must not define availability; interactive capacity uses provider_capacity.retry", name)
+	}
 	if profile.ServiceClass != providerServiceClassHosted {
 		return nil
 	}
@@ -91,7 +94,7 @@ func validateProviderHTTPRetryProfile(name string, profile providerHTTPRetryProf
 		}
 	}
 	if profile.HTTPRetry.Capacity == nil ||
-		profile.HTTPRetry.Capacity.MaxRetries < 1 ||
+		profile.HTTPRetry.Capacity.Disabled ||
 		!slices.Contains(profile.HTTPRetry.Capacity.Statuses, http.StatusServiceUnavailable) {
 		return fmt.Errorf("hosted http_retry_profile %q must have a capacity retry for HTTP 503", name)
 	}
