@@ -55,27 +55,27 @@ func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
 		}
 	})
 
-	t.Run("generic recall with inline args summarizes args", func(t *testing.T) {
+	t.Run("generic recall with object args falls back to result line", func(t *testing.T) {
 		ev := runRecallEvent(
 			t,
 			"generic-args",
 			json.RawMessage(`{"query":"handle:read#1"}`),
 			`[recall#3] {"results":[]}`,
 		)
-		if ev.Err || !strings.Contains(ev.Summary, "handle:read#1") {
-			t.Fatalf("generic recall with args event = %+v, want query in summary", ev)
+		if ev.Err || ev.Summary != `{"results":[]}` {
+			t.Fatalf("generic recall with object args event = %+v, want result line", ev)
 		}
 	})
 
-	t.Run("generic recall with empty args falls back to result line", func(t *testing.T) {
+	t.Run("generic recall with single-line scalar args summarizes inline args", func(t *testing.T) {
 		ev := runRecallEvent(
 			t,
-			"generic-empty",
-			json.RawMessage(`{}`),
+			"generic-inline",
+			json.RawMessage(`"handle:read#1"`),
 			`[recall#4] no matching records`,
 		)
-		if ev.Err || ev.Summary != "no matching records" {
-			t.Fatalf("generic recall empty args event = %+v, want result line", ev)
+		if ev.Err || !strings.Contains(ev.Summary, "handle:read#1") {
+			t.Fatalf("generic recall with single-line args event = %+v, want inline args in summary", ev)
 		}
 	})
 }
