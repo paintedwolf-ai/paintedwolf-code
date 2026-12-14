@@ -1,6 +1,8 @@
 """Fixed native input operations and the fresh controller/guest step wire contract."""
 from __future__ import annotations
 
+from typing import TypedDict
+
 import hashlib
 import json
 import re
@@ -12,6 +14,48 @@ from .. import installed_evidence as evidence
 EDITOR_TEXT = 'Installed editor fixture changed through the native UI.\nFind the qualification needle.\n'
 MAX_TRANSACTIONS = 128
 MAX_DOCUMENT = 16 << 10
+
+
+class Focus(TypedDict):
+    launch: dict
+    entry: dict
+    frame: dict
+    entry_focused: bool
+    frame_active: bool
+    frame_visible: bool
+
+
+class Request(TypedDict):
+    format_version: int
+    binding: evidence.ExecutionBinding
+    transaction_id: str
+    operation: str
+    ordinal: int
+    focus: Focus
+
+
+class Delivery(TypedDict):
+    format_version: int
+    execution_nonce: str
+    vm_id: str
+    transaction_id: str
+    operation: str
+    ordinal: int
+    event_sha256: str
+    lease: dict
+    qmp_ack: dict
+
+
+class Acknowledgment(TypedDict):
+    format_version: int
+    request_sha256: str
+    delivery: Delivery
+
+
+class GuestEvent(TypedDict):
+    request: Request
+    delivery: Delivery
+    focus_after: Focus
 
 
 def _editor_steps() -> tuple[tuple[str, ...], ...]:
@@ -109,7 +153,7 @@ def process_identity(value: dict) -> dict:
 
 
 def focus(value: dict) -> dict:
-    fields = {'launch', 'entry', 'frame', 'entry_focused', 'frame_active', 'frame_visible'}
+    fields = Focus.__required_keys__
     if not isinstance(value, dict) or set(value) != fields:
         raise ValueError('native input focus proof has an unknown shape')
     for name in ('launch', 'entry', 'frame'):
@@ -122,7 +166,7 @@ def focus(value: dict) -> dict:
 
 def request(document: dict, execution: dict) -> dict:
     binding(execution)
-    fields = {'format_version', 'binding', 'transaction_id', 'operation', 'ordinal', 'focus'}
+    fields = Request.__required_keys__
     if (not isinstance(document, dict) or set(document) != fields
             or type(document['format_version']) is not int or document['format_version'] != 1
             or document['binding'] != execution):
@@ -140,13 +184,12 @@ def request_sha256(document: dict) -> str:
 
 
 def acknowledgment(document: dict, pending: dict, vm_id: str) -> dict:
-    if (not isinstance(document, dict) or set(document) != {'format_version', 'request_sha256', 'delivery'}
+    if (not isinstance(document, dict) or set(document) != Acknowledgment.__required_keys__
             or type(document['format_version']) is not int or document['format_version'] != 1
             or document['request_sha256'] != request_sha256(pending)):
         raise ValueError('native input acknowledgment is stale or differs from its pending step')
     row = document['delivery']
-    fields = {'format_version', 'execution_nonce', 'vm_id', 'transaction_id', 'operation',
-              'ordinal', 'event_sha256', 'lease', 'qmp_ack'}
+    fields = Delivery.__required_keys__
     if not isinstance(row, dict) or set(row) != fields or type(row['format_version']) is not int or row['format_version'] != 1:
         raise ValueError('native input delivery has an unknown shape')
     expected = {'execution_nonce': pending['binding']['execution_nonce'], 'vm_id': vm_id,
