@@ -312,8 +312,17 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	}
 	assertSeedIntact("after failure")
 
-	// Prompt fitting does not lower the durable retry threshold.
+	// Add enough new transcript volume after the failed pass to cross the
+	// window-derived compaction watermark again, then retry with a working summarizer.
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "validated continuation"}))
+	retrySeed := []api.Message{
+		{ID: "retry-seed-0", Role: api.MessageRoleUser, Content: block},
+		{ID: "retry-seed-1", Role: api.MessageRoleAssistant, Content: block},
+		{ID: "retry-seed-2", Role: api.MessageRoleUser, Content: block},
+		{ID: "retry-seed-3", Role: api.MessageRoleAssistant, Content: block},
+	}
+	testutil.FailErr(t, "append retry pressure", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, retrySeed...))
+	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "retry")
 	testutil.FailErr(t, "retry prompt", err)
 	mgr.Runner.History.Wait()
