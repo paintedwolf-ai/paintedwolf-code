@@ -112,6 +112,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"source_snapshots":           {Class: lifetimeCache, Reason: "re-computable source tree snapshots"},
 	"source_blob_objects":        {Class: lifetimeCache, Reason: "content-addressed blob metadata"},
 	"session_spend_warnings":     {Class: lifetimeCache, Reason: "spend warning deduplication"},
+	"session_output_views":       cascadeOwnedBy("sessions"),
 	"editor_replica_heads":       {Class: lifetimeCache, Reason: "editor replica head pointers"},
 	"editor_save_pins":           {Class: lifetimeCache, Reason: "in-flight save pins"},
 	"source_head_entries":        cascadeOwnedBy("projects"),

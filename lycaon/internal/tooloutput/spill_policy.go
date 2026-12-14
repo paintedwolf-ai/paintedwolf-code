@@ -3,6 +3,8 @@ package tooloutput
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -26,14 +28,27 @@ const (
 
 // WireSpillOutcome is the host decision for inline preview vs on-disk spill.
 type WireSpillOutcome struct {
-	Preview       string
-	SpillPath     string
-	Truncated     bool
-	SpillCapped   bool
-	OriginalBytes int
-	SpillBytes    int
-	RejectCode    string
-	RejectData    map[string]any
+	Preview        string
+	SpillPath      string
+	RetainedSHA256 string
+	Representation string
+	Complete       bool
+	Truncated      bool
+	SpillCapped    bool
+	OriginalBytes  int
+	SpillBytes     int
+	RejectCode     string
+	RejectData     map[string]any
+}
+
+// ClassifyRetainedRepresentation returns the view representation ("json" or
+// "text") and file extension ("json" or "txt") for retained screened bytes.
+// Only a complete payload consisting of one valid whole JSON value uses .json.
+func ClassifyRetainedRepresentation(payload string, complete bool) (representation, ext string) {
+	if complete && json.Valid([]byte(payload)) {
+		return "json", "json"
+	}
+	return "text", "txt"
 }
 
 // HasTruncationReceipt reports whether tool JSON already admits partial output.
@@ -156,7 +171,11 @@ func writeSpill(ctx context.Context, out WireSpillOutcome, hostDataDir, body, pa
 		return out
 	}
 	out.SpillCapped = capped
+	out.Complete = !capped
 	out.SpillBytes = len(spillPayload)
+	sum := sha256.Sum256([]byte(spillPayload))
+	out.RetainedSHA256 = hex.EncodeToString(sum[:])
+	out.Representation, _ = ClassifyRetainedRepresentation(spillPayload, out.Complete)
 	relPath := ToolOutputSpillRelPath(body)
 	if capped {
 		// A partial rendering gets its own address, so it cannot replace a retained full body.

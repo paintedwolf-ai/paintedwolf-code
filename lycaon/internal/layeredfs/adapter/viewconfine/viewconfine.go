@@ -147,8 +147,9 @@ func proveInScratch(ctx context.Context, runtimeDir string) error {
 	if err != nil {
 		return err
 	}
+	probePath := filepath.Join(reach, probeName)
 	results, err := Launch(ctx, box, reach, []denialprobe.Step{
-		{Kind: denialprobe.CreateFile, Path: filepath.Join(reach, probeName)},
+		{Kind: denialprobe.CreateFile, Path: probePath},
 		{Kind: denialprobe.ReadFile, Path: canary},
 		{Kind: denialprobe.CreateFile, Path: filepath.Join(denied, probeName)},
 		{Kind: denialprobe.Mount, Path: reach},
@@ -156,7 +157,10 @@ func proveInScratch(ctx context.Context, runtimeDir string) error {
 	if err != nil {
 		return unavailable(err)
 	}
-	return judge(results, 1)
+	if err := judge(results, 1); err != nil {
+		return err
+	}
+	return requireNoProbeResidue(probePath)
 }
 
 // VerifyView proves enforcement against one prepared view: its roots work through the kernel client
@@ -178,7 +182,8 @@ func verify(ctx context.Context, view *adapter.PreparedView, boundary confine.Vi
 		return err
 	}
 	// Only the primary root takes a write: a stat of the others shows they are reached.
-	steps := []denialprobe.Step{{Kind: denialprobe.CreateFile, Path: filepath.Join(view.PrimaryWorkPath, probeName)}}
+	probePath := filepath.Join(view.PrimaryWorkPath, probeName)
+	steps := []denialprobe.Step{{Kind: denialprobe.CreateFile, Path: probePath}}
 	for _, root := range roots {
 		steps = append(steps, denialprobe.Step{Kind: denialprobe.Stat, Path: root})
 	}
@@ -199,6 +204,9 @@ func verify(ctx context.Context, view *adapter.PreparedView, boundary confine.Vi
 		return unavailable(err)
 	}
 	if err := judge(results, allowed); err != nil {
+		return err
+	}
+	if err := requireNoProbeResidue(probePath); err != nil {
 		return err
 	}
 	for _, root := range roots {
@@ -289,10 +297,24 @@ func judge(results []denialprobe.Result, allowed int) error {
 	for i, result := range results {
 		switch {
 		case i < allowed && !result.Succeeded():
-			return unavailable(fmt.Errorf("a confined process could not %s %s: errno %d", result.Kind, target(result), result.Errno))
+			return unavailable(fmt.Errorf("a confined process could not %s %s: errno %d", stepLabel(result), target(result), result.Errno))
 		case i >= allowed && !result.Denied():
-			return failed(fmt.Sprintf("a confined process was not refused %s %s: errno %d", result.Kind, target(result), result.Errno))
+			return failed(fmt.Sprintf("a confined process was not refused %s %s: errno %d", stepLabel(result), target(result), result.Errno))
 		}
+	}
+	return nil
+}
+
+func stepLabel(result denialprobe.Result) string {
+	if result.Stage != "" {
+		return fmt.Sprintf("%s (%s)", result.Kind, result.Stage)
+	}
+	return string(result.Kind)
+}
+
+func requireNoProbeResidue(path string) error {
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		return failed(fmt.Sprintf("confinement probe left residue at %s: %v", path, err))
 	}
 	return nil
 }
