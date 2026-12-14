@@ -29,7 +29,7 @@ func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpi
 	tool = strings.TrimSpace(strings.ToLower(tool))
 	reason := EmitReasonOpaqueOverflow
 	if IsStructuredToolJSON(content) {
-		if toolcontract.IsClass(tool, toolcontract.ClassBareRepoScopeReject) && isBareRepoScope(args) {
+		if tool == toolcontract.ToolSummarize && isBareRepoScope(args) {
 			reason = EmitReasonBareRepoScope
 		} else {
 			reason = EmitReasonUnpaginatedSurvey
@@ -67,7 +67,7 @@ func EnrichSpillCapReject(tool string, args map[string]any, content string, maxS
 		}
 	}
 	data["reason"] = EmitReasonStructuredSpillCap
-	data["bare_repo_scope"] = toolcontract.IsClass(tool, toolcontract.ClassBareRepoScopeReject) && isBareRepoScope(args)
+	data["bare_repo_scope"] = tool == toolcontract.ToolSummarize && isBareRepoScope(args)
 	if data["bare_repo_scope"] == true {
 		data["path"] = "."
 	}

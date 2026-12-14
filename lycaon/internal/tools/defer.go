@@ -13,14 +13,14 @@ type SchemaActivation interface {
 	Activate(sessionID string, names []string, need string)
 }
 
-// HideSkillsReadWhenEmpty drops tools declared hidden_when_empty when the compiled skill catalog is empty.
+// HideSkillsReadWhenEmpty drops skills_read when the compiled skill catalog is empty.
 func HideSkillsReadWhenEmpty(metas []ToolMeta, skillCount int) []ToolMeta {
 	if skillCount > 0 {
 		return metas
 	}
 	out := make([]ToolMeta, 0, len(metas))
 	for _, meta := range metas {
-		if toolcontract.IsClass(meta.Name, toolcontract.ClassHiddenWhenEmpty) {
+		if meta.Name == toolcontract.ToolSkillsRead {
 			continue
 		}
 		out = append(out, meta)

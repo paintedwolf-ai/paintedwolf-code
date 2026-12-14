@@ -94,7 +94,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
-	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && !toolcontract.IsClass(tool, toolcontract.ClassSecretReferenceFileExempt) && secrets != nil && secrets.HasUnsafeFileBytes() {
+	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
 			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},

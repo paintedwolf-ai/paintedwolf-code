@@ -163,7 +163,7 @@ func recoverySources(rows []messageview.ContinuationSource, limit int) []Compact
 					}
 					row := rows[i]
 					hasHandles := len(row.Handles) > 0
-					isRecall := toolcontract.IsClass(row.Tool, toolcontract.ClassContinuationRecall)
+					isRecall := row.Tool == toolcontract.ToolRecall
 					if seen[row.MessageID] || row.MessageID == "" || isRecall != allowRecall || hasHandles != wantHandles || !hasHandles && row.Tool == "" {
 						continue
 					}

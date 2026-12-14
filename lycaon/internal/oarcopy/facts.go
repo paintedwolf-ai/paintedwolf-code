@@ -129,8 +129,9 @@ func FactsFromData(data map[string]any) map[string]any {
 	tool, _ := data["tool"].(string)
 	if tool != "" {
 		classes := toolcontract.InvocationClassesOf(tool)
-		out["paintedwolf.tool_is_python"] = classes.Python
-		out["paintedwolf.tool_is_program"] = classes.Program
+		for _, binding := range toolcontract.ToolPropertyBindings() {
+			out[binding.FactName] = binding.Read(classes)
+		}
 	}
 	args, _ := data["tool_args"].(map[string]any)
 	snapshot, observed := data[CapabilitySnapshotKey].(toolcontract.ToolCapabilitySnapshot)

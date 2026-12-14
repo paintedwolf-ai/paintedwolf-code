@@ -22,9 +22,26 @@ type InvocationFacts struct {
 	ToolIsProgram                   bool
 	ToolPayloadChunkable            bool
 	ToolIsHandoff                   bool
+	ToolChangesFiles                bool
 	CommandNotArgv                  bool
 	HTTPRequestWebPage              bool
 	HTTPRequestLoopbackOtherSession bool
+	compiledClasses                 toolcontract.InvocationClasses
+	compiledClassesTool             string
+	compiledClassesSet              bool
+}
+
+// ResolvedClasses returns the single compiled invocation class snapshot for f.Tool.
+func (f *InvocationFacts) ResolvedClasses() toolcontract.InvocationClasses {
+	if f == nil {
+		return toolcontract.InvocationClasses{}
+	}
+	if !f.compiledClassesSet || f.compiledClassesTool != f.Tool {
+		f.compiledClasses = toolcontract.InvocationClassesOf(f.Tool)
+		f.compiledClassesTool = f.Tool
+		f.compiledClassesSet = true
+	}
+	return f.compiledClasses
 }
 
 type SessionFacts struct {

@@ -38,10 +38,22 @@ func TestCatalogPropertiesMatchManifest(t *testing.T) {
 		if !slices.Contains(ToolsByOwner(contract.Owner), name) {
 			t.Errorf("ToolsByOwner(%q) missing %q", contract.Owner, name)
 		}
+		classes := InvocationClassesOf(name)
+		if got, want := classes.ChangesFiles, contract.Supports(CapabilityFileChange); got != want {
+			t.Errorf("InvocationClassesOf(%q).ChangesFiles = %v, want %v (CapabilityFileChange)", name, got, want)
+		}
+		if got, want := ChangesFiles(name), classes.ChangesFiles; got != want {
+			t.Errorf("ChangesFiles(%q) = %v, want %v", name, got, want)
+		}
 	}
 	for _, family := range cfg.FamilyIDs() {
 		if got, want := FamilyMembers(family), cfg.FamilyMembers(family); !slices.Equal(got, want) {
 			t.Errorf("FamilyMembers(%q) = %v, want %v", family, got, want)
+		}
+	}
+	for retired := range cfg.RetiredToolClasses {
+		if InvocationClassesOf(retired).ChangesFiles {
+			t.Errorf("retired tool %q unexpectedly sets ChangesFiles", retired)
 		}
 	}
 }

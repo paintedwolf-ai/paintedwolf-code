@@ -344,13 +344,14 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	if gc == nil {
 		return
 	}
-	classes := toolcontract.InvocationClassesOf(gc.Invocation.Tool)
+	classes := gc.Invocation.ResolvedClasses()
 	gc.Invocation.ToolIsTask = classes.Task
 	gc.Invocation.ToolIsDelegation = classes.Delegation
 	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
 	gc.Invocation.ToolIsState = classes.State
 	gc.Invocation.ToolIsHandoff = classes.Handoff
 	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
+	gc.Invocation.ToolChangesFiles = classes.ChangesFiles
 	if gc.Session.PermissionProfile == "" {
 		gc.Session.PermissionProfile = gc.Session.Role
 	}

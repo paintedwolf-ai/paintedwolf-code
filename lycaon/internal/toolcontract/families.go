@@ -209,6 +209,7 @@ type InvocationClasses struct {
 	Task, Delegation, State, Handoff bool
 	Python, Program                  bool
 	PayloadChunkable                 bool
+	ChangesFiles                     bool
 }
 
 // InvocationClassesOf derives the class facts of name from its contract and
@@ -225,6 +226,7 @@ func InvocationClassesOf(name string) InvocationClasses {
 		out.State = contract.Owner == OwnerWorkflowState
 		out.Handoff = contract.Owner == OwnerHandoff
 		out.PayloadChunkable = contract.ChunkablePayload
+		out.ChangesFiles = contract.Supports(CapabilityFileChange)
 	}
 	return out
 }

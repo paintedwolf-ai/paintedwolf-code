@@ -47,7 +47,7 @@ func runCommandSnapshotCapture(
 	extraWriteRoots []string,
 	toolName string,
 ) (RunOutcome, error) {
-	if !toolcontract.IsClass(toolName, toolcontract.ClassCommandSnapshotCapture) {
+	if toolName != toolcontract.ToolCommand {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_is_command_only"})
 	}
 	for _, key := range []string{"terminal_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {

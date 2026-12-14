@@ -48,7 +48,7 @@ func mergeContinuationSources(prior *messageview.Continuation, current []message
 	for _, allowRecall := range []bool{false, true} {
 		for i := len(rows) - 1; i >= 0 && len(out) < maxContinuationSources/2; i-- {
 			row := rows[i]
-			if (len(row.Handles) > 0 || row.Tool != "") && toolcontract.IsClass(row.Tool, toolcontract.ClassContinuationRecall) == allowRecall && !selected[row.MessageID] {
+			if (len(row.Handles) > 0 || row.Tool != "") && (row.Tool == toolcontract.ToolRecall) == allowRecall && !selected[row.MessageID] {
 				selected[row.MessageID] = true
 				out = append(out, row)
 			}

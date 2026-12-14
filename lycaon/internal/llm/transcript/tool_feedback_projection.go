@@ -34,7 +34,7 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 		if err != nil || len(raw) > budget {
 			compact := api.ToolFeedback{Code: feedback.Code}
 			limit := maxHostDiagnosticBytes
-			if toolcontract.IsClass(msg.ToolResult.Tool, toolcontract.ClassExtendedDiagnosticLimit) {
+			if msg.ToolResult.Tool == toolcontract.ToolSubmitVerdict {
 				limit = maxVerdictDiagnosticBytes
 			}
 			compact.Details = boundedHostDiagnostics(feedback.Details, limit)

@@ -12,7 +12,7 @@ import (
 
 // CommandResultProjectsStreams reports whether the provider replaces the result envelope with stream text.
 func CommandResultProjectsStreams(tool string) bool {
-	return toolcontract.IsClass(tool, toolcontract.ClassStreamProjecting)
+	return tool == toolcontract.ToolCommand
 }
 
 // DecodeCommandResult decodes the outcome bound to a host program receipt.

@@ -333,6 +333,9 @@ host_facts:
  - name: paintedwolf.tool_payload_chunkable
    type: bool
    tool_property: payload_chunkable
+ - name: paintedwolf.tool_changes_files
+   type: bool
+   tool_property: changes_files
    observation: True when this tool's arguments carry a free-form payload the model can split across calls; false when its arguments are always small.
  - name: paintedwolf.tool_is_handoff
    type: bool

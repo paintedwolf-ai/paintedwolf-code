@@ -179,7 +179,7 @@ func bindToolProperty(binding toolcontract.ToolPropertyBinding) domainFactBindin
 	src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
 	return bindScalar(binding.FactName, oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 		func(gc *GuardContext) bool {
-			return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
+			return binding.Read(gc.Invocation.ResolvedClasses())
 		})
 }
 
