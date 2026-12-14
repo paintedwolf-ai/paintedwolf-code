@@ -369,7 +369,7 @@ func collectCoordinatorTurnSnapshots(ctx context.Context, reg *tools.DefaultRegi
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata, ProjectRootCount: func(context.Context, *api.Session) int { return 1 }})
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "Inspect state"}}
 	var snaps []ProjectedSchemaSnapshot
-	for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {
+	for _, mode := range api.AllSessionModeValues() {
 		for _, surfID := range surfaces.SurfaceIDs() {
 			row, err := surfaces.Surface(surfID)
 			if err != nil || (mode == api.SessionModeAsk && row.RequiresAgent) {
