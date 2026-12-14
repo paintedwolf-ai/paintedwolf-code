@@ -620,7 +620,8 @@ func TestRefusingRootFSMountAncestorStatException(t *testing.T) {
 		t.Fatalf("strict ancestor Stat/Lstat must not record, got %+v", rec.Summary())
 	}
 
-	// Never suppress: root "/", traversal "..", prefix lookalike, descendant (ENOENT on Stat), OpenFile/Readlink/Mkdir (EACCES).
+	// Never suppress: root "/", traversal "..", prefix lookalike, descendant (ENOENT on Stat),
+	// or OpenFile/Readlink/Mkdir (EACCES).
 	if _, errno := root.Stat("/"); errno != experimentalsys.ENOENT {
 		t.Fatalf("Stat(/) errno = %v, want ENOENT", errno)
 	}
