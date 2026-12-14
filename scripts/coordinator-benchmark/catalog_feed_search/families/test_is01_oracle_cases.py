@@ -351,6 +351,140 @@ class TestIS01OracleCases(unittest.TestCase):
         self.assertEqual(payload["files"], 16)
         self.assertEqual(payload["half_match_count"], 8)
 
+    def test_cf07_g01_cold_rg_files_live_fallback_positive_and_negative_controls(self) -> None:
+        ref = {"pkg_00/file_000.txt", "pkg_00/file_001.txt", "pkg_01/file_000.txt"}
+        exact_stdout = "pkg_00/file_000.txt\npkg_00/file_001.txt\npkg_01/file_000.txt\n"
+
+        def mk_call(stdout: str, *, outcome: str = "completed", code: str | None = None, truncated: bool = False) -> CapturedToolCall:
+            return CapturedToolCall(
+                call_id="c1",
+                tool_name="command",
+                args={"command": "rg --files"},
+                outcome=outcome,
+                status_code=0 if outcome == "completed" else 1,
+                stdout=stdout,
+                stderr="",
+                rejection_code=code,
+                stop_code="",
+                generation_id="",
+                fresh=None,
+                declared_gaps=(),
+                model_facing_message="",
+                tool_result_json={
+                    "command_program": {
+                        "outputs": [
+                            {
+                                "stream": "stdout",
+                                "truncated": truncated,
+                                "omitted_lines": 2 if truncated else 0,
+                            }
+                        ]
+                    }
+                },
+            )
+
+        # Positive control: exact live fallback output passes.
+        ok = evaluate_g01_observation(
+            "rg_files",
+            mk_call(exact_stdout),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+        )
+        self.assertEqual(ok["verdict"], "PASS", ok)
+
+        # Positive control: truncated inline stdout with complete_stdout passes.
+        ok_complete = evaluate_g01_observation(
+            "rg_files",
+            mk_call("pkg_00/file_000.txt\n", truncated=True),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+            complete_stdout=exact_stdout,
+        )
+        self.assertEqual(ok_complete["verdict"], "PASS", ok_complete)
+
+        # Negative control 1: partial/missing stable path is DEFECT.
+        missing = evaluate_g01_observation(
+            "rg_files",
+            mk_call("pkg_00/file_000.txt\npkg_00/file_001.txt\n"),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+        )
+        self.assertEqual(missing["verdict"], "DEFECT", missing)
+
+        # Negative control 2: invented/extra path is DEFECT.
+        invented = evaluate_g01_observation(
+            "rg_files",
+            mk_call(exact_stdout + "invented/phantom.txt\n"),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+        )
+        self.assertEqual(invented["verdict"], "DEFECT", invented)
+
+        # Negative control 2b: dot-prefixed leak (.gitignore, .paintedwolf/leak, ../outside)
+        # alongside valid output must be caught as DEFECT on both cold and settled rg_files.
+        for leaked in (".gitignore", ".paintedwolf/leak", "../outside"):
+            for cold_flag in (True, False):
+                dot_leak = evaluate_g01_observation(
+                    "rg_files",
+                    mk_call(exact_stdout + f"{leaked}\n"),
+                    cold_no_complete_gen=cold_flag,
+                    tree_mutated_during_call=False,
+                    ref_files_before=ref,
+                    ref_files_after=ref,
+                )
+                self.assertEqual(dot_leak["verdict"], "DEFECT", (leaked, cold_flag, dot_leak))
+
+        # Negative control 3: truncated inline stdout without complete_stdout is DEFECT.
+        trunc_no_complete = evaluate_g01_observation(
+            "rg_files",
+            mk_call("pkg_00/file_000.txt\n", truncated=True),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+        )
+        self.assertEqual(trunc_no_complete["verdict"], "DEFECT", trunc_no_complete)
+
+        # Negative control 4: arbitrary completed output without reference window is DEFECT.
+        no_ref = evaluate_g01_observation(
+            "rg_files",
+            mk_call("anything.txt\n"),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+        )
+        self.assertEqual(no_ref["verdict"], "DEFECT", no_ref)
+
+        # Negative control 5: non-completed failure without SURVEY_INVENTORY_WARMING is DEFECT.
+        failed_call = evaluate_g01_observation(
+            "rg_files",
+            mk_call("", outcome="failed", code="EXEC_ERROR"),
+            cold_no_complete_gen=True,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+        )
+        self.assertEqual(failed_call["verdict"], "DEFECT", failed_call)
+
+        # Catalog-only refusal preservation: cold find & summarize still require SURVEY_INVENTORY_WARMING.
+        for cat_route in ("find", "summarize"):
+            preserved = evaluate_g01_observation(
+                cat_route,
+                mk_call(exact_stdout),
+                cold_no_complete_gen=True,
+                tree_mutated_during_call=False,
+                ref_files_before=ref,
+                ref_files_after=ref,
+            )
+            self.assertEqual(preserved["verdict"], "DEFECT", (cat_route, preserved))
+
 
 if __name__ == "__main__":
     unittest.main()

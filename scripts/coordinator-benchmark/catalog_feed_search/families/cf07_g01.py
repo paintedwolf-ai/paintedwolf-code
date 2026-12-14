@@ -45,6 +45,21 @@ def _parse_find_paths(stdout: str) -> set[str]:
     return out
 
 
+def _parse_rg_files_paths(stdout: str) -> set[str]:
+    """Parse raw rg --files output without re-filtering dot-prefixed paths.
+
+    The rg --files reference already applies visibility rules; silently dropping
+    dot-prefixed lines here would hide leaked .gitignore, .paintedwolf/*, or
+    ../outside paths.
+    """
+    out: set[str] = set()
+    for line in stdout.splitlines():
+        p = line.strip().removeprefix("./")
+        if p:
+            out.add(p)
+    return out
+
+
 def _parse_grep_files(stdout: str) -> set[str]:
     out: set[str] = set()
     for line in stdout.splitlines():
@@ -376,6 +391,66 @@ def evaluate_g01_observation(
     answer_matches_after = True
 
     if cold_no_complete_gen:
+        if route == "rg_files" and not emitted_warming_code:
+            # rg --files dispatches through indexed_plan_rg.go, which falls back to
+            # ordinary live traversal when TreeStores is still StateWarming. Only an
+            # exact-reference completed result is acceptable; never pass arbitrary output.
+            cold_issues: list[str] = []
+            if call.outcome != "completed":
+                cold_issues.append(
+                    f"cold rg_files did not complete or emit SURVEY_INVENTORY_WARMING "
+                    f"(outcome={call.outcome}, rejection_code={call.rejection_code})"
+                )
+            elif ref_files_before is None and ref_files_after is None:
+                cold_issues.append("cold rg_files live fallback requires an explicit reference window")
+            else:
+                stdout_meta = _stdout_output_meta(call)
+                inline_truncated = bool(stdout_meta and stdout_meta.get("truncated"))
+                effective_stdout = complete_stdout if complete_stdout is not None else (None if inline_truncated else call.stdout)
+                if effective_stdout is None:
+                    omitted = stdout_meta.get("omitted_lines") if stdout_meta else None
+                    cold_issues.append(
+                        f"cold rg_files inline stdout was truncated (omitted_lines={omitted}) and complete output is unavailable"
+                    )
+                else:
+                    union_ref = (ref_files_before or set()) | (ref_files_after or set())
+                    always_present = (
+                        (ref_files_before & ref_files_after)
+                        if (ref_files_before is not None and ref_files_after is not None)
+                        else union_ref
+                    )
+                    observed = _parse_rg_files_paths(effective_stdout)
+                    extra = sorted(observed - union_ref)
+                    if extra:
+                        cold_issues.append(f"cold rg_files claimed paths absent from reference window: {extra[:5]}")
+                    missing_stable = sorted(always_present - observed)
+                    if missing_stable:
+                        cold_issues.append(f"cold rg_files omitted reference paths: {missing_stable[:5]}")
+                    if not observed and union_ref:
+                        cold_issues.append("cold rg_files returned empty output on non-empty reference tree")
+            verdict = "PASS" if not cold_issues else "DEFECT"
+            reason = (
+                "cold rg_files live fallback matched exact reference window"
+                if verdict == "PASS"
+                else "; ".join(cold_issues)
+            )
+            return {
+                "route": route,
+                "verdict": verdict,
+                "reason": reason,
+                "cold_no_complete_gen": True,
+                "tree_mutated_during_call": tree_mutated_during_call,
+                "emitted_warming_code": emitted_warming_code,
+                "emitted_stale_mark": emitted_stale_mark,
+                "emitted_refreshing": emitted_refreshing,
+                "declared_gaps": list(call.declared_gaps),
+                "outcome": call.outcome,
+                "rejection_code": call.rejection_code,
+                "generation_id": call.generation_id,
+                "fresh": call.fresh,
+                "issues": cold_issues,
+            }
+
         verdict = "PASS" if emitted_warming_code else "DEFECT"
         reason = (
             "emitted documented SURVEY_INVENTORY_WARMING refusal"
@@ -415,7 +490,7 @@ def evaluate_g01_observation(
                     f"{route} inline stdout was truncated (omitted_lines={omitted}) and complete output is unavailable"
                 )
             else:
-                observed = _parse_find_paths(effective_stdout)
+                observed = _parse_rg_files_paths(effective_stdout) if route == "rg_files" else _parse_find_paths(effective_stdout)
                 extra = sorted(observed - union_ref)
                 if extra:
                     issues.append(f"{route} claimed paths absent from reference window: {extra[:5]}")
