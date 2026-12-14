@@ -65,45 +65,6 @@ func (c *standingFlagCache) peekOrWarm(ctx context.Context, projectDir string, r
 	return nil
 }
 
-func (c *standingFlagCache) get(ctx context.Context, projectDir string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
-	epoch := repochange.CurrentEpoch(projectDir)
-	rulesHash := standingRulesHash(rules)
-	if flags, ok := c.lookup(projectDir, epoch, rulesHash); ok {
-		return flags
-	}
-	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", projectDir, epoch.BootID, epoch.Value, rulesHash)
-	for {
-		if ctx.Err() != nil {
-			return nil
-		}
-		pending := c.work.DoChan(key, func() (any, error) {
-			if flags, ok := c.lookup(projectDir, epoch, rulesHash); ok {
-				return flags, nil
-			}
-			flags := c.load(ctx, projectDir, rules)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if repochange.Coverage(projectDir).Complete && repochange.EpochCurrent(projectDir, epoch) {
-				c.store(projectDir, standingFlagCacheRow{
-					epoch: epoch, rulesHash: rulesHash, flags: append([]standingpatterns.FlagCount(nil), flags...),
-				})
-			}
-			return flags, nil
-		})
-		select {
-		case <-ctx.Done():
-			return nil
-		case result := <-pending:
-			if result.Err != nil {
-				continue
-			}
-			flags, _ := result.Val.([]standingpatterns.FlagCount)
-			return append([]standingpatterns.FlagCount(nil), flags...)
-		}
-	}
-}
-
 func (c *standingFlagCache) lookup(projectDir string, epoch repochange.Epoch, rulesHash string) ([]standingpatterns.FlagCount, bool) {
 	if !repochange.Coverage(projectDir).Complete || !repochange.EpochCurrent(projectDir, epoch) {
 		return nil, false
