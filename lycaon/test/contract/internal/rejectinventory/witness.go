@@ -119,7 +119,7 @@ func isOutOfScopeHumanDecline(w Witness) bool {
 		return false
 	}
 	return isolation.Disposition(w.Disposition) == isolation.DispositionHumanDecision ||
-		approvaloutcome.IsCode(w.Code)
+		slices.Contains(approvaloutcome.RequiredCodes(), w.Code)
 }
 
 func (site Site) hasDecision(decision string) bool {
