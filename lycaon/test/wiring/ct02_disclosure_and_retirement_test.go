@@ -950,7 +950,7 @@ func runCT02A3RestoredSession(t *testing.T) {
 func runCT02A3DeferredRequestTools(t *testing.T) {
 	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 		Responses: []llm.MockResponseEntry{{
-			Pattern: "load deferred scan_query",
+			Pattern: "load deferred scan_pack",
 			ToolCalls: []llm.MockToolCall{{
 				ID:   "ct02-load-scan",
 				Name: "request_tools",
