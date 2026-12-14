@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { SessionEvent, SessionIdleDisposition } from "../../api/types.ts";
+import { SESSION_IDLE_DISPOSITION, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 const [dispositions, setDispositions] = createSignal<
   Record<string, SessionIdleDisposition>
@@ -19,9 +20,9 @@ export function hasTurnOutcome(
   disposition: SessionIdleDisposition | undefined,
 ): boolean {
   return (
-    disposition === "user_stopped" ||
-    disposition === "turn_error" ||
-    disposition === "interrupted"
+    disposition === SESSION_IDLE_DISPOSITION.USER_STOPPED ||
+    disposition === SESSION_IDLE_DISPOSITION.TURN_ERROR ||
+    disposition === SESSION_IDLE_DISPOSITION.INTERRUPTED
   );
 }
 
@@ -41,7 +42,7 @@ export function applyTurnOutcome(
 ): void {
   const sessionId = event.id?.trim();
   if (!sessionId) return;
-  if (event.status === "busy") {
+  if (event.status === SESSION_STATUS.BUSY) {
     clearDisposition(sessionId);
     return;
   }
