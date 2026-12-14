@@ -113,7 +113,7 @@ func TestTerminalSnapshotAltScreenGrid(t *testing.T) {
 		"id": handle, "input": "{Enter}",
 	}, tctx)
 	testutil.FailErr(t, "terminal_send", err)
-	_, err = reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
+	_, err = terminal.ReadHandler(bg)(context.Background(), map[string]any{
 		"id": handle, "idle_ms": 100.0, "timeout_ms": 2000.0,
 	}, tctx)
 	testutil.FailErr(t, "terminal_read after snapshot", err)
