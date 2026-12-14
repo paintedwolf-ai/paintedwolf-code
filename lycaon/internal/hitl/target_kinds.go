@@ -37,8 +37,9 @@ const (
 )
 
 type approvalTargetSpec struct {
-	Kind api.ApprovalTargetKind
-	Axis coverageAxis
+	Kind              api.ApprovalTargetKind
+	Axis              coverageAxis
+	DynamicPathAccess bool
 }
 
 // approvalTargetRegistry is the single ordered source of truth mapping every
@@ -61,7 +62,7 @@ var approvalTargetRegistry = []approvalTargetSpec{
 	{Kind: api.ApprovalTargetKindCredentialFile, Axis: axisWritePath},
 	{Kind: api.ApprovalTargetKindKeyMaterial, Axis: axisWritePath},
 	{Kind: api.ApprovalTargetKindReadPath, Axis: axisReadPath},
-	{Kind: api.ApprovalTargetKindPath, Axis: axisWritePath},
+	{Kind: api.ApprovalTargetKindPath, DynamicPathAccess: true},
 	{Kind: api.ApprovalTargetKindControlPlaneRead, Axis: axisControlPlaneRead},
 	{Kind: api.ApprovalTargetKindControlPlaneWrite, Axis: axisControlPlaneWrite},
 	{Kind: api.ApprovalTargetKindHostExecution, Axis: axisAction},
@@ -73,10 +74,10 @@ var approvalTargetRegistry = []approvalTargetSpec{
 
 var approvalTargetIndex = buildApprovalTargetIndex()
 
-func buildApprovalTargetIndex() map[api.ApprovalTargetKind]coverageAxis {
-	idx := make(map[api.ApprovalTargetKind]coverageAxis, len(approvalTargetRegistry))
+func buildApprovalTargetIndex() map[api.ApprovalTargetKind]approvalTargetSpec {
+	idx := make(map[api.ApprovalTargetKind]approvalTargetSpec, len(approvalTargetRegistry))
 	for _, spec := range approvalTargetRegistry {
-		idx[spec.Kind] = spec.Axis
+		idx[spec.Kind] = spec
 	}
 	return idx
 }
@@ -91,14 +92,32 @@ func AllApprovalTargetKinds() []api.ApprovalTargetKind {
 }
 
 func requiredCoverageAxis(target ApprovalTarget) (coverageAxis, bool) {
-	if target.Kind == api.ApprovalTargetKindPath {
-		if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
-			return axisReadPath, true
-		}
-		return axisWritePath, true
+	spec, ok := approvalTargetIndex[target.Kind]
+	if !ok {
+		return "", false
 	}
-	axis, ok := approvalTargetIndex[target.Kind]
-	return axis, ok
+	if spec.DynamicPathAccess {
+		raw, ok := target.Details["access"]
+		if !ok {
+			return "", false
+		}
+		access, ok := raw.(string)
+		if !ok {
+			return "", false
+		}
+		switch pathgrant.Access(access) {
+		case pathgrant.AccessRead:
+			return axisReadPath, true
+		case pathgrant.AccessWrite:
+			return axisWritePath, true
+		default:
+			return "", false
+		}
+	}
+	if spec.Axis == "" {
+		return "", false
+	}
+	return spec.Axis, true
 }
 
 func controlPlaneCoverageAxis(access confine.FilesystemAccess) (coverageAxis, bool) {

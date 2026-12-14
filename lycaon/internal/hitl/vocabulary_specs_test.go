@@ -85,11 +85,6 @@ func TestApprovalTargetKindsCoverageAxes(t *testing.T) {
 		t.Fatal("AllApprovalTargetKinds returned empty slice")
 	}
 	for _, kind := range kinds {
-		target := ApprovalTarget{Kind: kind, Label: "subject"}
-		axis, ok := requiredCoverageAxis(target)
-		if !ok || axis == "" {
-			t.Errorf("target kind %q produced (%q, %v), want registered axis", kind, axis, ok)
-		}
 		if kind == api.ApprovalTargetKindPath {
 			readTarget := ApprovalTarget{Kind: kind, Label: "subject", Details: map[string]any{"access": string(pathgrant.AccessRead)}}
 			if got, ok := requiredCoverageAxis(readTarget); !ok || got != axisReadPath {
@@ -99,6 +94,56 @@ func TestApprovalTargetKindsCoverageAxes(t *testing.T) {
 			if got, ok := requiredCoverageAxis(writeTarget); !ok || got != axisWritePath {
 				t.Errorf("path(write) axis = (%q, %v), want (%q, true)", got, ok, axisWritePath)
 			}
+			readDelta := []ApprovalAuthorityDelta{{
+				Kind:  AuthorityGrant,
+				Grant: &ApprovalGrant{Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath, Path: &pathgrant.Path{Path: "/tmp/a", Access: pathgrant.AccessRead}}},
+			}}
+			writeDelta := []ApprovalAuthorityDelta{{
+				Kind:  AuthorityGrant,
+				Grant: &ApprovalGrant{Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryPath, Path: &pathgrant.Path{Path: "/tmp/a", Access: pathgrant.AccessWrite}}},
+			}}
+			if !actionSetOptionContinues([]ApprovalTarget{readTarget}, readDelta) {
+				t.Error("actionSetOptionContinues rejected valid path(read) with read grant")
+			}
+			if actionSetOptionContinues([]ApprovalTarget{readTarget}, writeDelta) {
+				t.Error("actionSetOptionContinues accepted path(read) with write-only grant")
+			}
+			if !actionSetOptionContinues([]ApprovalTarget{writeTarget}, writeDelta) {
+				t.Error("actionSetOptionContinues rejected valid path(write) with write grant")
+			}
+			if actionSetOptionContinues([]ApprovalTarget{writeTarget}, readDelta) {
+				t.Error("actionSetOptionContinues accepted path(write) with read-only grant")
+			}
+
+			malformedPaths := []struct {
+				name    string
+				details map[string]any
+			}{
+				{name: "nil_details", details: nil},
+				{name: "missing_access", details: map[string]any{}},
+				{name: "empty_access", details: map[string]any{"access": ""}},
+				{name: "unknown_access", details: map[string]any{"access": "delete"}},
+				{name: "int_access", details: map[string]any{"access": 42}},
+				{name: "typed_non_string_access", details: map[string]any{"access": pathgrant.AccessWrite}},
+			}
+			for _, tc := range malformedPaths {
+				badTarget := ApprovalTarget{Kind: kind, Label: "subject", Details: tc.details}
+				if got, ok := requiredCoverageAxis(badTarget); ok || got != "" {
+					t.Errorf("path(%s) axis = (%q, %v), want (\"\", false)", tc.name, got, ok)
+				}
+				if actionSetOptionContinues([]ApprovalTarget{badTarget}, writeDelta) {
+					t.Errorf("actionSetOptionContinues accepted malformed path(%s) with write grant", tc.name)
+				}
+				if actionSetOptionContinues([]ApprovalTarget{badTarget}, []ApprovalAuthorityDelta{{Kind: AuthorityCurrentAction}}) {
+					t.Errorf("actionSetOptionContinues accepted malformed path(%s) with current_action", tc.name)
+				}
+			}
+			continue
+		}
+		target := ApprovalTarget{Kind: kind, Label: "subject"}
+		axis, ok := requiredCoverageAxis(target)
+		if !ok || axis == "" {
+			t.Errorf("target kind %q produced (%q, %v), want registered axis", kind, axis, ok)
 		}
 	}
 	if got, ok := requiredCoverageAxis(ApprovalTarget{Kind: api.ApprovalTargetKind("unlisted")}); ok || got != "" {
