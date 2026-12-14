@@ -106,11 +106,21 @@ type VerificationObservation struct {
 	Skipped        bool                  `json:"skipped,omitempty"`
 }
 
+// VerificationStatus is the outcome of one verification objective.
+type VerificationStatus string
+
+const (
+	VerificationUnverified VerificationStatus = "unverified"
+	VerificationSkipped    VerificationStatus = "skipped"
+	VerificationFailed     VerificationStatus = "failed"
+	VerificationVerified   VerificationStatus = "verified"
+)
+
 // VerificationDecision records the outcome for the exact requested subject.
 type VerificationDecision struct {
-	ReceiptID string `json:"receipt_id,omitempty"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
+	ReceiptID string             `json:"receipt_id,omitempty"`
+	Status    VerificationStatus `json:"status"`
+	Reason    string             `json:"reason,omitempty"`
 }
 
 func (o VerificationObjective) Validate() error {
@@ -149,7 +159,7 @@ func (o VerificationObjective) Validate() error {
 }
 
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
-	d := VerificationDecision{Status: "unverified"}
+	d := VerificationDecision{Status: VerificationUnverified}
 	if o.Validate() != nil || current != o.Artifact {
 		d.Reason = "unavailable_or_stale_subject"
 		return d
@@ -164,7 +174,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		return d
 	}
 	if observed.Skipped {
-		d.Status = "skipped"
+		d.Status = VerificationSkipped
 		return d
 	}
 	if !observed.Executed || observed.Selector != o.Predicate.Selector {
@@ -173,7 +183,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	}
 	if observed.Method == MethodChildExit && o.Predicate.Kind != PredicateExitStatus && observed.Executed {
 		if observed.Observed != "0" {
-			d.Status = "failed"
+			d.Status = VerificationFailed
 			d.Reason = "checker_failed"
 		} else {
 			d.Reason = "exit_without_assertion"
@@ -189,9 +199,9 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	if o.Predicate.Kind == PredicatePageCount {
 		passed = observed.Count >= o.Predicate.Minimum && observed.Count <= o.Predicate.Maximum
 	}
-	d.Status = "failed"
+	d.Status = VerificationFailed
 	if passed {
-		d.Status = "verified"
+		d.Status = VerificationVerified
 	}
 	return d
 }
@@ -327,5 +337,5 @@ func (v *VerificationRecord) summary() *api.ProgressVerification {
 	if v == nil {
 		return nil
 	}
-	return &api.ProgressVerification{Status: v.Decision.Status, Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: string(v.Objective.Predicate.Kind)}
+	return &api.ProgressVerification{Status: string(v.Decision.Status), Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: string(v.Objective.Predicate.Kind)}
 }
