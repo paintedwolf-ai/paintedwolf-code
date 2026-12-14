@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from linux_release.campaign import candidate_inputs as owner
+from linux_release.candidate_inventory import inventory as candidate_inventory
 from linux_release.support_matrix import package_extensions
 from release_preparation import STAMP, content_digest, inventory
 
@@ -84,6 +85,27 @@ class CandidateInstalledInputsTests(unittest.TestCase):
                     report = self.prepare(root, self.fixture(root, partial), partial, with_nix_source_build=True)
                 self.assertEqual(select.call_count, 0 if partial else 1)
                 self.assertEqual(report.get("nix_source_build"), None if partial else proof)
+
+    def test_prepared_candidates_require_exact_inventory_and_package_fields(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            payload, source, _, _ = self.fixture(Path(temporary))
+            path = payload / "candidate-packages.json"
+            actual = candidate_inventory(payload, "linux-aarch64", "aarch64", "1.2.3", source["source_commit"])
+            self.assertEqual(actual, json.loads(path.read_text()))
+            self.assertEqual(owner.package_rows(payload, source, "c"*40, "arm64", False), actual["packages"])
+            for level in ("inventory", "package"):
+                for change in ("missing", "extra"):
+                    with self.subTest(level=level, change=change):
+                        document = json.loads(json.dumps(actual))
+                        record = document if level == "inventory" else document["packages"][0]
+                        if change == "missing":
+                            del record["published" if level == "inventory" else "bytes"]
+                        else:
+                            record["publication_authority"] = True
+                        path.write_text(json.dumps(document))
+                        self.stamp(payload)
+                        with self.assertRaises(ValueError):
+                            owner.package_rows(payload, source, "c"*40, "arm64", False)
 
     def test_partial_diagnostics_can_feed_functional_cases_but_remain_explicitly_partial(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -1,6 +1,25 @@
-"""Package identities before and after repository signing."""
+"""Native candidate inventories and signed repository receipts."""
 
 from typing import TypedDict
+
+
+class CandidatePackage(TypedDict):
+    family: str
+    file: str
+    architecture: str
+    sha256: str
+    bytes: int
+
+
+class CandidateInventory(TypedDict):
+    format_version: int
+    source_commit: str
+    version: str
+    platform: str
+    architecture: str
+    packages: list[CandidatePackage]
+    qualification_status: str
+    published: bool
 
 
 class PackageIdentity(TypedDict):
@@ -13,6 +32,29 @@ class PackageIdentity(TypedDict):
 class SignedPackage(PackageIdentity):
     """The published pool path and digest, with the original input digest."""
     input_sha256: str
+
+
+class PacmanObject(TypedDict):
+    path: str
+    sha256: str
+    size: int
+
+
+class PacmanManifest(TypedDict):
+    format_version: int
+    family: str
+    source_commit: str
+    signing_generation: int
+    key_fingerprint: str
+    inventory_sha256: str
+    packages: list[PackageIdentity]
+    version: str
+    architecture: str
+    channel: str
+    repository: str
+    rehearsal: bool
+    objects: list[PacmanObject]
+    reader_consistency: str
 
 
 def package_manifest(source_commit: str, version: str, packages: list[PackageIdentity]) -> dict:

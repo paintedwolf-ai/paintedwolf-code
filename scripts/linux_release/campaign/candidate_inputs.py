@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 
+from ..native_package_records import CandidateInventory, CandidatePackage
 from ..support_matrix import architectures, package_extensions
 from .artifact_bundle import download
 from .provenance import artifact_for_run
@@ -91,7 +92,7 @@ def package_rows(root, source, controller, architecture, partial):
     else:
         verify_preparation(root,'prepared-linux-'+native,source['source_commit'],source['source_tree'])
         report=read(root/'candidate-packages.json')
-        expected={'format_version','source_commit','version','platform','architecture','packages','qualification_status','published'}
+        expected=CandidateInventory.__required_keys__
         if (not isinstance(report,dict) or set(report)!=expected or type(report['format_version']) is not int
                 or report['format_version']!=1 or report['source_commit']!=source['source_commit']
                 or report['version']!=source['version'] or report['architecture']!=native
@@ -101,7 +102,7 @@ def package_rows(root, source, controller, architecture, partial):
         rows=report['packages']
         if not isinstance(rows,list):
             raise ValueError('native candidate packages must be a list')
-        if any(not isinstance(row,dict) or set(row)!={'family','file','architecture','sha256','bytes'}
+        if any(not isinstance(row,dict) or set(row)!=CandidatePackage.__required_keys__
                or row['architecture']!=native for row in rows):
             raise ValueError('native candidate package rows differ from their selected CPU')
     if not isinstance(rows,list) or not rows or len(rows)>len(extensions):
