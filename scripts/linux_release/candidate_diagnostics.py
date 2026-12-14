@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 
+from .native_package_records import DiagnosticPackage, PartialDiagnostics
 from .support_matrix import package_extensions
 
 
@@ -50,11 +51,13 @@ def retain(source, output, controller):
                 if identity(before)!=identity(after) or identity(after)!=identity(path.lstat()):
                     raise ValueError("partial package changed during retention")
             target.chmod(0o600)
-            rows.append({"file":target.name,"source_path":path.relative_to(source).as_posix(),
-                         "sha256":digest.hexdigest(),"bytes":before.st_size})
-        report={"format_version":1,"scope":"partial-build-diagnostics","source_commit":commit,"source_tree":tree,
-                "controller_commit":controller,"complete_candidate":False,"installed_qualified":False,
-                "publication_authority":False,"packages":rows}
+            rows.append(DiagnosticPackage(file=target.name, source_path=path.relative_to(source).as_posix(),
+                                          sha256=digest.hexdigest(), bytes=before.st_size))
+        report=PartialDiagnostics(
+            format_version=1, scope="partial-build-diagnostics", source_commit=commit, source_tree=tree,
+            controller_commit=controller, complete_candidate=False, installed_qualified=False,
+            publication_authority=False, packages=rows,
+        )
         (output/"diagnostics.json").write_text(json.dumps(report,sort_keys=True,indent=2)+"\n")
         return report
     except BaseException:

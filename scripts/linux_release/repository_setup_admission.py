@@ -9,6 +9,7 @@ import stat
 import tempfile
 from urllib.parse import urlsplit
 
+from .native_package_records import SetupFile, SetupPackage, SetupReceipt
 from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_transaction import configuration
@@ -87,10 +88,10 @@ def admit_setup(package: Path, checksums: Path, signature: Path, catalog: Path, 
         else:
             deb(retained, native["version"], expected, config)
         size = retained.stat().st_size
-    return {"format_version": 1, "family": family, "source_commit": source_commit, "version": version,
-            "channel": channel, "repository_generation": repository_generation,
-            "inventory_sha256": inventory_sha256, "signing_generation": signing_generation,
-            "key_fingerprint": key_fingerprint, "rehearsal": rehearsal, "published": False,
-            "package": {"file": filename, "sha256": sha, "bytes": size},
-            "installed_files": [{"path": path, "sha256": hashlib.sha256(data).hexdigest()}
-                                for path, data in sorted(expected.items())]}
+    return SetupReceipt(format_version=1, family=family, source_commit=source_commit, version=version,
+            channel=channel, repository_generation=repository_generation,
+            inventory_sha256=inventory_sha256, signing_generation=signing_generation,
+            key_fingerprint=key_fingerprint, rehearsal=rehearsal, published=False,
+            package=SetupPackage(file=filename, sha256=sha, bytes=size),
+            installed_files=[SetupFile(path=path, sha256=hashlib.sha256(data).hexdigest())
+                                for path, data in sorted(expected.items())])

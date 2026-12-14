@@ -14,7 +14,9 @@ import stat
 import subprocess
 import tempfile
 
+from .installed_evidence import GuestMarker
 from .payload import load as load_payload
+from .payload_inventory import Executable
 from .support_matrix import machines, support
 
 POLICY = Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
@@ -77,8 +79,8 @@ def selected(tree, host=None):
         path = tree / INSTALL / 'bin' / name
         measured = physical(path, owner=(0, uid), executable=True)
         matches = [row for row in manifest['executables'] if row.get('path') == '/' + INSTALL + '/bin/' + name]
-        if len(matches) != 1 or matches[0] != {'path': '/' + INSTALL + '/bin/' + name,
-                                             'sha256': measured['sha256'], 'size': measured['bytes']}:
+        expected = Executable(path='/' + INSTALL + '/bin/' + name, sha256=measured['sha256'], size=measured['bytes'])
+        if len(matches) != 1 or matches[0] != expected or type(matches[0]['size']) is not int:
             raise ValueError('probe executable differs from its selected package manifest')
         with path.open('rb') as stream:
             header = stream.read(20)
@@ -104,9 +106,9 @@ def authority(binding, lease):
 
 def operation_lease(marker, marker_sha256, lease, binding, uid):
     """Admit only the root-written lease for this caller, package and existing guest marker."""
-    if (not isinstance(marker, dict) or set(marker) != {'format_version', 'desktop', 'package'}
+    if (not isinstance(marker, dict) or set(marker) != GuestMarker.__required_keys__
             or type(marker['format_version']) is not int or marker['format_version'] != 1
-            or marker['desktop'] not in {name.casefold() for name, row in support()['desktops'].items() if row['extracted_package_probe']} or marker['package'] != '/' + INSTALL):
+            or not isinstance(marker['desktop'], str) or marker['desktop'] not in {name.casefold() for name, row in support()['desktops'].items() if row['extracted_package_probe']} or marker['package'] != '/' + INSTALL):
         raise ValueError('existing disposable guest marker does not authorize this native package')
     expected = {'format_version': 1, 'uid': uid, 'tree': binding['tree'],
                 'engine_path': binding['pw']['path'], 'engine_sha256': binding['pw']['sha256'],

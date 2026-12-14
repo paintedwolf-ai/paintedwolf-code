@@ -12,13 +12,14 @@ from urllib.parse import urlsplit
 
 from release_distribution_contract.platforms import load_platforms, ORIGIN
 
+from .native_package_records import PackageInput, PacmanSelection, PackageIdentity, package_manifest
 from . import (native_repositories, pacman_publication, pacman_repository, pacman_r2,
                release_signing as release_qualification, repository_r2, repository_transaction)
 from .r2_objects import current, public_bytes, put, prefix as checked_prefix
 from .repository_objects import encoded
 from .repository_operations import identity, version_marker
 from .release_signing import private_key
-from .support_matrix import package_extensions, setup_packages
+from .support_matrix import native_dispatch, package_extensions, setup_packages
 from .signing import CATALOG, digest
 from .openpgp import selection
 
@@ -86,17 +87,16 @@ def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None
     if not public_linux(catalog):
         return generations
     for family in [name for name in setup_packages() if name in families]:
-        rows = [{"file": name, "sha256": row["sha256"], "architecture": row["goarch"],
-                 "native_version": read_version(family, row["path"])}
+        rows = [PackageIdentity(file=name, sha256=row["sha256"], architecture=row["goarch"],
+                                native_version=read_version(family, row["path"]))
                 for name, row in sorted(public_packages(artifacts, version, family, catalog).items())]
-        generations.append({"name": family, "family": family, "manifest": {
-            "format_version": 1, "source_commit": source_commit, "version": version, "packages": rows}})
+        generations.append({"name": family, "family": family, "manifest": package_manifest(source_commit, version, rows)})
     pacman = public_packages(artifacts, version, "pacman", catalog) if "pacman" in families else {}
     for name, row in sorted(pacman.items()):
-        generations.append({"name": "pacman-" + row["architecture"], "family": "pacman", "manifest": {
-            "format_version": 1, "source_commit": source_commit, "version": version,
-            "architecture": row["architecture"], "packages": [
-                {"file": name, "sha256": row["sha256"], "native_version": read_version("pacman", row["path"])}]}})
+        generations.append({"name": "pacman-" + row["architecture"], "family": "pacman", "manifest": PacmanSelection(
+            format_version=1, source_commit=source_commit, version=version,
+            architecture=row["architecture"], packages=[
+                PackageInput(file=name, sha256=row["sha256"], native_version=read_version("pacman", row["path"]))])})
     # Each offer is paired with the signed empty generation a halt activates when no earlier
     # Linux release exists on that channel, or when the halt names no replacement.
     for row in list(generations):
@@ -222,11 +222,11 @@ def retain_generation(receipt: dict, directory: Path, base_url: str, catalog: Pa
 
 
 def repository_publishers():
-    publishers = {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
-                  "pacman": pacman_r2.publish_r2}
-    if publishers.keys() != package_extensions().keys():
-        raise ValueError("every supported package family requires an explicit repository publisher")
-    return publishers
+    return native_dispatch(
+        deb=repository_r2.publish_r2,
+        rpm=repository_r2.publish_r2,
+        pacman=pacman_r2.publish_r2,
+    )
 
 
 def publish(generations: list[Path], artifacts: Path, version: str, source_commit: str, channels: list[str], base_url: str,

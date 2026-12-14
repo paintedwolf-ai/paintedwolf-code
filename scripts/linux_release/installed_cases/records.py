@@ -4,8 +4,33 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+from typing import TypedDict
 
 from ..installed_evidence import IDENTIFIER, STATUSES, CaseResult, source
+
+
+class Journal(TypedDict):
+    format_version: int
+    source_commit: str
+    artifact: dict
+    capability: str
+    case: str
+    status: str
+    observations: dict
+
+
+class Installation(TypedDict):
+    format_version: int
+    status: str
+    source_commit: str
+    artifact_id: str
+    evidence: list[dict]
+    observations: dict
+
+
+class FirstLaunch(Installation):
+    execution_nonce: str
+
 
 class CaseUnavailable(ValueError):
     """A required native interaction cannot run in the selected guest state."""
@@ -43,9 +68,8 @@ def retain(binding: dict, capability: str, case: str, evidence_root: Path, statu
             or len(raw) > MAX_STREAM_BYTES for name, raw in streams.items())
             or sum(map(len, streams.values())) > MAX_CASE_BYTES):
         raise ValueError("installed case evidence stream exceeds its contract")
-    document = {"format_version": 1, "source_commit": binding["source_commit"],
-                "artifact": binding["artifact"], "capability": capability,
-                "case": case, "status": status, "observations": observations}
+    document = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
+                       capability=capability, case=case, status=status, observations=observations)
     document_raw = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode()
     if len(document_raw) > MAX_OBSERVATION_BYTES or len(document_raw) + sum(map(len, streams.values())) > MAX_CASE_BYTES:
         raise ValueError("installed case observations exceed the aggregate evidence contract")

@@ -7,7 +7,7 @@ import re
 
 from .environment import query
 from ..support_matrix import support
-from ..installed_evidence import CaseResult
+from ..installed_evidence import CaseResult, ObservedEnvironment, ObservedVariant, ReleaseSnapshot
 from ..installed_cases.records import CaseUnavailable
 from ..support_matrix import variants
 
@@ -20,7 +20,7 @@ def requirements(catalog: dict, environment_id: str, capability: str) -> list[di
 
 
 def snapshot(value: object, variant: dict) -> dict:
-    if not isinstance(value, dict) or set(value) != {'kind', 'value', 'channel'}:
+    if not isinstance(value, dict) or set(value) != ReleaseSnapshot.__required_keys__:
         raise ValueError('qualification snapshot requires an exact typed identity')
     release = variant['release']
     pattern = r'[a-f0-9]{40}' if release['snapshot_kind'] == 'nixos-revision' else r'[a-f0-9]{64}'
@@ -40,9 +40,11 @@ def release_version(os_release: dict, release: dict) -> str | None:
 def observed(observations: dict, selected_snapshot: dict, variant_observation: dict, release: dict) -> dict:
     """The admission record of what this guest actually ran on."""
     monitors = variant_observation.get('monitors')
-    return {'os_id': observations['os_release']['ID'], 'version_id': release_version(observations['os_release'], release),
-            'snapshot': selected_snapshot, 'display_protocol': observations['session']['Type'],
-            'scales_percent': monitors['scales_percent'] if monitors else []}
+    return ObservedEnvironment(
+        os_id=observations['os_release']['ID'], version_id=release_version(observations['os_release'], release),
+        snapshot=selected_snapshot, display_protocol=observations['session']['Type'],
+        scales_percent=monitors['scales_percent'] if monitors else [],
+    )
 
 
 def observe(variant: dict, selected_snapshot: dict, observations: dict, binding: dict) -> dict:
@@ -73,7 +75,8 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
         monitors = gnome_monitors(session)
     if monitors['scales_percent'] != sorted(variant['scales_percent']):
         raise ValueError('actual logical monitor scales differ from the selected qualification variant')
-    return {'format_version': 1, 'variant': variant, 'snapshot': selected_snapshot, 'monitors': monitors, 'factory': factory}
+    return ObservedVariant(format_version=1, variant=variant, snapshot=selected_snapshot,
+                           monitors=monitors, factory=factory)
 
 
 def gnome_monitors(session: dict) -> dict:

@@ -14,7 +14,7 @@ import time
 from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window
 from ..installed_input.focus import EntryFocus
-from ..installed_input.protocol import EDITOR_TEXT
+from ..installed_input.protocol import EDITOR_TEXT, NativeInput
 from .records import CaseFailed, CaseUnavailable, retain
 from .process import run
 from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
@@ -75,7 +75,8 @@ def fixed_editor_keyboard(app, ui, path: Path, native=None) -> dict:
     selected = getattr(app, 'binding', {}).get('native_input')
     if selected is not None:
         from ..installed_input.guest import perform
-        if not isinstance(selected, dict) or set(selected) != {'format_version', 'vm_id', 'binding'} or selected['format_version'] != 1:
+        if (not isinstance(selected, dict) or set(selected) != NativeInput.__required_keys__
+                or type(selected['format_version']) is not int or selected['format_version'] != 1):
             raise ValueError('native input configuration differs from its fixed binding')
         return {'physical_vm_keyboard': perform(selected['binding'], selected['vm_id'],
             EntryFocus(app, ui, 'Contents of ' + path.name))}

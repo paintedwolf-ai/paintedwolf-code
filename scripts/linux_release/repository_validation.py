@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import xml.etree.ElementTree as ET
 
+from .native_package_records import RepositoryObject, SignedPackage
 from .support_matrix import architectures, setup_packages
 from .signing import verify
 from .openpgp import selection
@@ -121,7 +122,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
         raise ValueError("repository inventory differs from its selected identity")
     for row in objects:
         name = row.get("path") if isinstance(row, dict) else None
-        if (not isinstance(row, dict) or set(row) != {'path', 'sha256', 'size'} or not isinstance(name, str) or not name or PurePosixPath(name).is_absolute()
+        if (not isinstance(row, dict) or set(row) != RepositoryObject.__required_keys__ or not isinstance(name, str) or not name or PurePosixPath(name).is_absolute()
                 or PurePosixPath(name).as_posix() != name or ".." in PurePosixPath(name).parts
                 or name == "generation.json" or type(row.get("size")) is not int or row["size"] < 0
                 or not isinstance(row.get("sha256"), str) or not re.fullmatch("[a-f0-9]{64}", row["sha256"])):
@@ -130,8 +131,8 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if len(names) != len(set(names)):
         raise ValueError("repository inventory repeats an object")
     packages = receipt.get("packages")
-    if (not isinstance(packages, list) or any(not isinstance(row, dict) or set(row) != {
-            'file', 'sha256', 'architecture', 'native_version', 'input_sha256'} for row in packages)
+    if (not isinstance(packages, list) or any(
+            not isinstance(row, dict) or set(row) != SignedPackage.__required_keys__ for row in packages)
             or len({row['file'] for row in packages}) != len(packages) or {row["file"] for row in packages} != {
             name for name in names if name.endswith("." + receipt["family"])}):
         raise ValueError("repository final package inventory is incomplete")

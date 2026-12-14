@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 import tarfile
 
+from .native_package_records import PackageIdentity, PacmanManifest, RepositoryObject
 from .support_matrix import machines
 from .pacman_repository import NAME, package_info
 from .signing import digest, verify
@@ -38,9 +39,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
             or not re.fullmatch(r"[0-9a-f]{40}", receipt.get("source_commit", ""))
             or not NAME.fullmatch(receipt.get("version", ""))):
         raise ValueError("unsupported or cross-trust pacman generation")
-    fields = {'format_version', 'family', 'channel', 'version', 'source_commit', 'rehearsal', 'signing_generation',
-              'key_fingerprint', 'inventory_sha256', 'objects', 'packages', 'architecture', 'repository', 'reader_consistency'}
-    if set(receipt) != fields or receipt['reader_consistency'] != 'required-signature-fail-closed-retry':
+    if set(receipt) != PacmanManifest.__required_keys__ or receipt['reader_consistency'] != 'required-signature-fail-closed-retry':
         raise ValueError('pacman manifest has an unsupported versioned shape')
     from scripts.release_semver import parse
     parse(receipt['version'])
@@ -57,7 +56,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if not isinstance(rows, list):
         raise ValueError("pacman inventory must be explicit")
     for row in rows:
-        if (not isinstance(row, dict) or set(row) != {'path', 'sha256', 'size'} or not isinstance(row.get("path"), str) or not NAME.fullmatch(row["path"])
+        if (not isinstance(row, dict) or set(row) != RepositoryObject.__required_keys__ or not isinstance(row.get("path"), str) or not NAME.fullmatch(row["path"])
                 or row["path"] == "generation.json" or type(row.get("size")) is not int or row["size"] < 0
                 or not isinstance(row.get("sha256"), str) or not re.fullmatch("[a-f0-9]{64}", row["sha256"])):
             raise ValueError("pacman manifest has an invalid selected object")
@@ -65,8 +64,8 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if not rows or len(set(names)) != len(names):
         raise ValueError("pacman generation inventory repeats or omits selected objects")
     packages = receipt.get("packages")
-    if (not isinstance(packages, list) or any(not isinstance(row, dict) or set(row) != {
-            'file', 'sha256', 'architecture', 'native_version'} for row in packages)
+    if (not isinstance(packages, list) or any(
+            not isinstance(row, dict) or set(row) != PackageIdentity.__required_keys__ for row in packages)
             or len({row['file'] for row in packages}) != len(packages) or {row["file"] for row in packages} != {
             name for name in names if name.endswith(".pkg.tar.zst")}):
         raise ValueError("pacman final package inventory is incomplete")

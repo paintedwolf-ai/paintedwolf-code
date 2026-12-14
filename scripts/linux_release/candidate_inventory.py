@@ -16,11 +16,12 @@ for entry in (ROOT, ROOT / "scripts"):
     if str(entry) not in sys.path:
         sys.path.insert(0, str(entry))
 
+from linux_release.native_package_records import CandidateInventory, CandidatePackage, PackageIdentity, package_manifest
 from linux_release.support_matrix import architectures, machines, package_extensions
 from release_semver import release_channels, linux_package_version, parse, parse_release_build
 
 
-def inventory(directory, platform, architecture, version, source_commit):
+def inventory(directory, platform, architecture, version, source_commit) -> CandidateInventory:
     parse(version)
     if platform != "linux-" + architecture:
         raise ValueError("candidate platform differs from its native architecture")
@@ -36,11 +37,12 @@ def inventory(directory, platform, architecture, version, source_commit):
         with path.open("rb") as source:
             for block in iter(lambda: source.read(1 << 20), b""):
                 digest.update(block)
-        packages.append({"family": family, "file": path.name, "architecture": architecture,
-                         "sha256": digest.hexdigest(), "bytes": path.stat().st_size})
-    return {"format_version": 1, "source_commit": source_commit, "version": version,
-            "platform": platform, "architecture": architecture, "packages": packages,
-            "qualification_status": "unverified", "published": False}
+        packages.append(CandidatePackage(family=family, file=path.name, architecture=architecture,
+                                         sha256=digest.hexdigest(), bytes=path.stat().st_size))
+    return CandidateInventory(
+        format_version=1, source_commit=source_commit, version=version, platform=platform,
+        architecture=architecture, packages=packages, qualification_status="unverified", published=False,
+    )
 
 
 def package_row(path: Path, family: str, package: str, version: str):
@@ -56,8 +58,7 @@ def package_row(path: Path, family: str, package: str, version: str):
     aliases = {alias: name for name, row in architectures().items() for alias in (name, row["machine"])}
     if len(actual) != 3 or actual[:2] != [package, expected] or actual[2] not in aliases:
         raise ValueError("candidate native identity differs from the independently selected product version")
-    return {"file": path.name, "sha256": digest(path), "architecture": aliases[actual[2]],
-            "native_version": actual[1]}
+    return PackageIdentity(file=path.name, sha256=digest(path), architecture=aliases[actual[2]], native_version=actual[1])
 
 
 def retain(candidates: Path, destination: Path, source_commit: str, version: str, channel: str,
@@ -110,8 +111,7 @@ def retain(candidates: Path, destination: Path, source_commit: str, version: str
             staged.mkdir()
             for path in paths[family]:
                 shutil.copyfile(path, staged / path.name)
-            manifest = {"format_version": 1, "source_commit": source_commit, "version": version,
-                        "packages": rows[family]}
+            manifest = package_manifest(source_commit, version, rows[family])
             generation = destination / family
             receipt = assemble(family, manifest, staged, generation, channel, catalog,
                                catalog.parent / "rehearsal-secret.asc", True, package)
