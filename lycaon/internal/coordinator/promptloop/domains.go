@@ -90,6 +90,7 @@ type ModelDeps struct {
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
 	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
 	PrepClock                        observability.PhaseClock
+	OnPrepStall                      func(observability.PrepStallSnapshot)
 }
 
 type ToolsDeps struct {

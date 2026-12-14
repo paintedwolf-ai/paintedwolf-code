@@ -348,11 +348,14 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	defer finishPreparing()
 	ctx, llmCallID, callRole, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, isCoordinatorTurn, st)
 	preparationStarted := time.Now()
+	logBaseCtx := context.WithoutCancel(ctx)
 	prepBaseCtx := ctx
-	if observability.PrepProgressMonitorFromContext(ctx) == nil {
-		// Attach production stall observer when none is already bound on ctx.
-		prepBaseCtx = observability.WithPrepStallObserver(ctx, func(snap observability.PrepStallSnapshot) {
-			slog.WarnContext(context.WithoutCancel(ctx), "local preparation stalled",
+	if l.Deps.OnPrepStall != nil {
+		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, l.Deps.OnPrepStall)
+	}
+	if !observability.HasPrepStallObserver(prepBaseCtx) {
+		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, func(snap observability.PrepStallSnapshot) {
+			slog.WarnContext(logBaseCtx, "local preparation stalled",
 				"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
 				"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
 				"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
@@ -409,7 +412,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	// Measure the coordinator's outbound gate separately from local assembly
 	// and stop the local no-progress monitor as soon as transport dispatch begins.
-	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(ctx, "outbound_gate", l.Deps.PrepClock)
+	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "outbound_gate", l.Deps.PrepClock)
 	defer gateMon.Stop()
 	var dispatched atomic.Bool
 	finishGateAndPreparing := func() {
