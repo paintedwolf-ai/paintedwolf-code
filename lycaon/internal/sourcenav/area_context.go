@@ -22,12 +22,14 @@ type areaCandidate struct {
 }
 
 func evaluateAreaContext(
-	ctx context.Context,
+	parentCtx context.Context,
+	evalCtx context.Context,
 	in EvaluateInput,
 	claimedAreas map[sessionAreaKey]struct{},
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
 	publisher ReachPublisher,
+	startBg func(navcapture.ReachRequest),
 ) (Note, sessionAreaKey, bool) {
 	if len(in.Observation.AreaReads) == 0 {
 		return Note{}, sessionAreaKey{}, false
@@ -82,30 +84,37 @@ func evaluateAreaContext(
 
 	var reachRes navcapture.ReachResult
 	var hasReach bool
-	if ctx.Err() != nil {
+	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
-		if manifest, ok := manifests.SnapshotManifest(ctx, best.key.rootID, best.key.viewID); ok && ctx.Err() == nil {
-			reachRes = captures.LookupReach(ctx, navcapture.ReachRequest{
+		if manifest, ok := manifests.SnapshotManifest(evalCtx, best.key.rootID, best.key.viewID); ok && evalCtx.Err() == nil {
+			req := navcapture.ReachRequest{
 				Manifest:       manifest,
 				Language:       best.language,
 				TargetNames:    best.declaredCallables,
 				Role:           navcapture.ReachRoleCall,
 				ExcludeRootID:  best.key.rootID,
 				ExcludeSubtree: best.key.dir,
+				MaxParseFiles:  defaultForegroundMaxParseFiles,
 				AllowPrefilter: true,
 				Analyzer:       repomapCaptureAnalyzer,
-			})
+			}
+			reachRes = captures.LookupReach(evalCtx, req)
 			hasReach = true
+			if !reachRes.Coverage.Complete && !reachRes.Coverage.NonCallableGrammar && len(manifest.Files) > 0 && parentCtx.Err() == nil && startBg != nil {
+				startBg(req)
+			}
+		} else if evalCtx.Err() != nil {
+			return Note{}, sessionAreaKey{}, false
 		}
 	}
-	if ctx.Err() != nil {
+	if parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 
 	var pointer string
-	if publisher != nil && hasReach && ctx.Err() == nil {
+	if publisher != nil && hasReach && evalCtx.Err() == nil {
 		body := FormatReachList(ReachListInput{
 			Policy:        PolicyAreaContext,
 			AreaDir:       best.key.dir,
@@ -116,7 +125,7 @@ func evaluateAreaContext(
 			SampleNames:   best.sampleNames,
 			NearestGuides: best.nearestGuides,
 		})
-		if ptr, published := publisher.PublishReach(ctx, ReachPublishRequest{
+		if ptr, published := publisher.PublishReach(evalCtx, ReachPublishRequest{
 			SessionID:        in.SessionID,
 			ProjectID:        in.ProjectID,
 			SessionOutputDir: in.SessionOutputDir,
@@ -125,11 +134,11 @@ func evaluateAreaContext(
 			ViewID:           reachRes.ViewID,
 			Generation:       reachRes.Generation,
 			Body:             body,
-		}); published && ctx.Err() == nil {
+		}); published && evalCtx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
 	}
-	if ctx.Err() != nil {
+	if parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 

@@ -29,11 +29,13 @@ type collapsedWrite struct {
 }
 
 func evaluateWriteCalls(
-	ctx context.Context,
+	parentCtx context.Context,
+	evalCtx context.Context,
 	in EvaluateInput,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
 	publisher ReachPublisher,
+	startBg func(navcapture.ReachRequest),
 ) (Note, bool) {
 	collapsed := collapseCommittedWrites(in.Observation.Writes)
 	if len(collapsed) == 0 {
@@ -44,13 +46,13 @@ func evaluateWriteCalls(
 	hasBest := false
 
 	for _, entry := range collapsed {
-		if ctx.Err() != nil {
+		if evalCtx.Err() != nil {
 			return Note{}, false
 		}
 		if entry.discontinuous {
 			continue
 		}
-		cand, ok := analyzeCommittedWrite(ctx, entry.write)
+		cand, ok := analyzeCommittedWrite(evalCtx, entry.write)
 		if !ok {
 			continue
 		}
@@ -63,7 +65,7 @@ func evaluateWriteCalls(
 		return Note{}, false
 	}
 
-	return buildWriteCallsNote(ctx, in, best, len(collapsed) > 1, captures, manifests, publisher)
+	return buildWriteCallsNote(parentCtx, evalCtx, in, best, len(collapsed) > 1, captures, manifests, publisher, startBg)
 }
 
 func collapseCommittedWrites(writes []CommittedWrite) []collapsedWrite {
@@ -220,50 +222,57 @@ func writeCandidateLess(a, b writeCandidate) bool {
 }
 
 func buildWriteCallsNote(
-	ctx context.Context,
+	parentCtx context.Context,
+	evalCtx context.Context,
 	in EvaluateInput,
 	cand writeCandidate,
 	multiFile bool,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
 	publisher ReachPublisher,
+	startBg func(navcapture.ReachRequest),
 ) (Note, bool) {
-	if ctx.Err() != nil {
+	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, false
 	}
 	if captures == nil || manifests == nil {
 		return Note{}, false
 	}
-	manifest, ok := manifests.SnapshotManifest(ctx, cand.rootID, cand.viewID)
-	if !ok || ctx.Err() != nil {
+	manifest, ok := manifests.SnapshotManifest(evalCtx, cand.rootID, cand.viewID)
+	if !ok || evalCtx.Err() != nil {
 		return Note{}, false
 	}
-	res := captures.LookupReach(ctx, navcapture.ReachRequest{
+	req := navcapture.ReachRequest{
 		Manifest:       manifest,
 		Language:       cand.lang,
 		TargetNames:    cand.changedNames,
 		Role:           navcapture.ReachRoleCall,
 		ExcludeRootID:  cand.rootID,
 		ExcludePath:    cand.path,
+		MaxParseFiles:  defaultForegroundMaxParseFiles,
 		AllowPrefilter: true,
 		Analyzer:       repomapCaptureAnalyzer,
-	})
-	if ctx.Err() != nil {
+	}
+	res := captures.LookupReach(evalCtx, req)
+	if parentCtx.Err() != nil {
 		return Note{}, false
+	}
+	if !res.Coverage.Complete && !res.Coverage.NonCallableGrammar && len(manifest.Files) > 0 && startBg != nil {
+		startBg(req)
 	}
 	if res.Coverage.Complete && res.DistinctSites == 0 {
 		return Note{}, false
 	}
 
 	var pointer string
-	if publisher != nil && ctx.Err() == nil {
+	if publisher != nil && evalCtx.Err() == nil {
 		body := FormatReachList(ReachListInput{
 			Policy:      PolicyWriteCalls,
 			TargetPath:  cand.path,
 			TargetNames: cand.changedNames,
 			Result:      res,
 		})
-		if ptr, published := publisher.PublishReach(ctx, ReachPublishRequest{
+		if ptr, published := publisher.PublishReach(evalCtx, ReachPublishRequest{
 			SessionID:        in.SessionID,
 			ProjectID:        in.ProjectID,
 			SessionOutputDir: in.SessionOutputDir,
@@ -272,11 +281,11 @@ func buildWriteCallsNote(
 			ViewID:           res.ViewID,
 			Generation:       res.Generation,
 			Body:             body,
-		}); published && ctx.Err() == nil {
+		}); published && evalCtx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
 	}
-	if ctx.Err() != nil {
+	if parentCtx.Err() != nil {
 		return Note{}, false
 	}
 

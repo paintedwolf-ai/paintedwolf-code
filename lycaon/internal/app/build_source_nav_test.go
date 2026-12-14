@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -213,40 +212,57 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		}
 	}
 
-	// 3. Warm captures via background StartPreparation, then verify foreground 25 ms lookup returns complete 63/63.
-	prep := cat.Captures.StartPreparation(t.Context(), navcapture.ReachRequest{
-		Manifest:    warmManifest,
-		Language:    "go",
-		TargetNames: []string{"Compute"},
-		Role:        navcapture.ReachRoleCall,
-		Analyzer: func(aCtx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-			out := repomap.TagsFromBytes(aCtx, path, src)
-			fc := navcapture.FileCapture{Language: out.Language}
-			for _, d := range out.Definitions {
-				fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
-					Kind: d.Kind, Name: d.Name, FirstLine: d.FirstLine, LastLine: d.LastLine, StartByte: d.StartByte, EndByte: d.EndByte,
-				})
-			}
-			for _, c := range out.Calls {
-				fc.Calls = append(fc.Calls, navcapture.CaptureCall{
-					Name: c.Name, Line: c.Line, StartByte: c.StartByte, EndByte: c.EndByte,
-				})
-			}
-			return fc, nil
-		},
-	})
-	<-prep.Done()
-	prep.Unsubscribe()
-
+	// 3. Ready catalog with COLD captures: production svc.Prepare bounds foreground
+	// parsing (<=8 files within 25 ms), returns a truthful partial result, and
+	// automatically kicks off shared background StartPreparation (no test warming!).
 	writeIn.TurnID = "turn-2"
 	writeIn.Observation.InvocationID = "inv-write-2"
+	readyColdStart := time.Now()
+	readyColdPending, readyColdOK := svc.Prepare(ctx, writeIn)
+	readyColdElapsed := time.Since(readyColdStart)
+	if !readyColdOK || !readyColdPending.HasNote() || readyColdPending.Note.CoverageComplete {
+		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v elapsed=%v",
+			readyColdOK, readyColdPending.Note, readyColdElapsed)
+	}
+	if readyColdPending.Note.DistinctFiles > 8 {
+		t.Fatalf("foreground cold parse must stay bounded <=8 files, got %d", readyColdPending.Note.DistinctFiles)
+	}
+	svc.Settle(readyColdPending, true, true)
+
+	// Wait for the production-started background StartPreparation to finish warming captures.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cat.Captures.Stats().Entries >= 63 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if gotEntries := cat.Captures.Stats().Entries; gotEntries < 63 {
+		t.Fatalf("production background StartPreparation did not warm 63 files: entries=%d stats=%+v", gotEntries, cat.Captures.Stats())
+	}
+
+	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms.
+	writeIn.TurnID = "turn-3"
+	writeIn.Observation.InvocationID = "inv-write-3"
+	warmStart := time.Now()
 	warmPending, warmOK := svc.Prepare(ctx, writeIn)
+	warmElapsed := time.Since(warmStart)
 	if !warmOK || !warmPending.HasNote() {
-		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v", warmOK, warmPending.Note)
+		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v elapsed=%v",
+			warmOK, warmPending.Note, warmElapsed)
 	}
 	if !warmPending.Note.CoverageComplete || warmPending.Note.DistinctFiles != 63 || warmPending.Note.DistinctSites != 63 {
-		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63",
-			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites)
+		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63 (elapsed=%v)",
+			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
 	}
 	svc.Settle(warmPending, true, true)
+	t.Logf("63-file production timing: ready_cold_fg=%v (files=%d partial), warm_fg=%v (files=%d complete), bg_builds=%d",
+		readyColdElapsed, readyColdPending.Note.DistinctFiles, warmElapsed, warmPending.Note.DistinctFiles, cat.Captures.Stats().BackgroundBuilds)
+
+	// 5. Scope invalidation reconciles with ScopeID == ProjectID.
+	cat.Captures.InvalidateScope(sess.ProjectID)
+	if cat.Captures.Stats().Entries != 0 {
+		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, cat.Captures.Stats().Entries)
+	}
+	svc.ClearSession(sess.ID)
 }
