@@ -399,8 +399,8 @@ func (p *FactPublisher) publishDiagnosticValue(name string, value any, sourceSym
 	if err != nil {
 		return err
 	}
-	if reg.Authority == AuthorityEngine {
-		return fmt.Errorf("oar binding %s: diagnostic source %q cannot write engine-authority fact", name, sourceSymbol)
+	if reg.Authority != AuthorityDiagnostic {
+		return fmt.Errorf("oar binding %s: diagnostic source %q cannot write %s-authority fact", name, sourceSymbol, reg.Authority)
 	}
 	normalized, ok := normalizeFactValue(reg.FactType, value)
 	if !ok {

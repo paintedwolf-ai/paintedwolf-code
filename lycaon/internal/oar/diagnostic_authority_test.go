@@ -55,7 +55,7 @@ func TestMixedAuthorityAssignmentEvaluatedAcrossEveryAnchor(t *testing.T) {
 	testutil.FailErr(t, "NewLoader", err)
 	loader.SetDeclaration(decl)
 
-	compileAssignmentRule := func(id, onAnchor, wantValue string) *GuardPipeline {
+	compileAssignmentRule := func(id, onAnchor, localAnchor, wantValue string) *GuardPipeline {
 		t.Helper()
 		ruleYAML := fmt.Sprintf(`spec_version: "1.0"
 id: %s
@@ -69,7 +69,9 @@ when: 'paintedwolf.assignment == %q'
 what: assignment matched %s
 `, id, onAnchor, wantValue, wantValue)
 		rule := compileTestRuleYAML(t, loader, id, ruleYAML)
-		return NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(localAnchor)
+		return pipe
 	}
 
 	const (
@@ -85,8 +87,8 @@ what: assignment matched %s
 				onAnchor = localAnchor
 			}
 
-			authPipe := compileAssignmentRule("ASSIGN_AUTH_MATCH", onAnchor, authVal)
-			diagPipe := compileAssignmentRule("ASSIGN_DIAG_MATCH", onAnchor, diagVal)
+			authPipe := compileAssignmentRule("ASSIGN_AUTH_MATCH", onAnchor, localAnchor, authVal)
+			diagPipe := compileAssignmentRule("ASSIGN_DIAG_MATCH", onAnchor, localAnchor, diagVal)
 
 			gc := NewGuardContext()
 			gc.Anchor = localAnchor

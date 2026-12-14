@@ -135,7 +135,7 @@ func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) 
 			gc1.ReviewObservation = oar.ReviewObservationFromReject(toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, run1Values))
 			res1, err := pipe1.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc1)
 			contractcheck.FailErr(t, "evaluate run1 for "+tc.fact, err)
-			if res1.Decision == nil || res1.Decision.Code != rule1.ID {
+			if res1.Decision == nil || res1.Decision.Code.String() != rule1.ID {
 				t.Fatalf("%s run1 expected rule %s to fire, got %+v", tc.fact, rule1.ID, res1.Decision)
 			}
 			gc2 := oar.NewGuardContext()
@@ -147,7 +147,7 @@ func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) 
 			}
 			res2, err := pipe2.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc2)
 			contractcheck.FailErr(t, "evaluate run2 for "+tc.fact, err)
-			if res2.Decision == nil || res2.Decision.Code != rule2.ID {
+			if res2.Decision == nil || res2.Decision.Code.String() != rule2.ID {
 				t.Fatalf("%s run2 expected rule %s to fire, got %+v", tc.fact, rule2.ID, res2.Decision)
 			}
 		})
@@ -271,10 +271,14 @@ func TestOARMixedAuthorityAssignmentAcrossEveryAnchor(t *testing.T) {
 			if anchor == oar.AnchorCredentialAssignment {
 				wantVal = "auth_cred_assign"
 			}
+			onAnchor := decl.CoreAnchorFor(anchor)
+			if onAnchor == "" {
+				onAnchor = anchor
+			}
 			rule := compileJSONRule(
 				t, loader,
 				fmt.Sprintf("ASSIGNMENT_ANCHOR_%02d", idx),
-				anchor,
+				onAnchor,
 				fmt.Sprintf(`paintedwolf.assignment == %q`, wantVal),
 				[]string{"paintedwolf.assignment"},
 			)
@@ -294,7 +298,7 @@ func TestOARMixedAuthorityAssignmentAcrossEveryAnchor(t *testing.T) {
 
 			res, err := pipe.EvaluateBlock(t.Context(), anchor, gc)
 			contractcheck.FailErr(t, "EvaluateBlock "+anchor, err)
-			if res.Decision == nil || res.Decision.Code != rule.ID {
+			if res.Decision == nil || res.Decision.Code.String() != rule.ID {
 				t.Fatalf("anchor %s expected rule %s to fire for assignment=%q, got decision=%+v trace=%+v",
 					anchor, rule.ID, wantVal, res.Decision, res.Trace.Entries)
 			}
@@ -314,7 +318,7 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		t.Parallel()
 		rule := compileJSONRule(
 			t, loader, "GROUNDING_REAL_PRODUCER_RULE",
-			oar.AnchorCoordinatorPostTurn,
+			oar.CoreAnchorAgentPostTurn,
 			`paintedwolf.claims_completion == true && "src/unobserved.go" in paintedwolf.unobserved_cited_paths && "https://example.invalid/doc" in paintedwolf.unobserved_cited_urls && "handle-99" in paintedwolf.unobserved_cited_handles`,
 			[]string{
 				"paintedwolf.claims_completion",
@@ -380,7 +384,7 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		gcReal.ObservationData = map[string]any{"claims_completion": false}
 		resReal, err := pipe.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPostTurn, gcReal)
 		contractcheck.FailErr(t, "evaluate real grounding", err)
-		if resReal.Decision == nil || resReal.Decision.Code != "GROUNDING_REAL_PRODUCER_RULE" {
+		if resReal.Decision == nil || resReal.Decision.Code.String() != "GROUNDING_REAL_PRODUCER_RULE" {
 			t.Fatalf("authoritative grounding facts must fire rule, got %+v", resReal.Decision)
 		}
 	})
@@ -438,7 +442,7 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		gcReal.ObservationData = map[string]any{"worker_spawn_blocked": false, "active_worker_count": int64(0)}
 		resReal, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gcReal)
 		contractcheck.FailErr(t, "evaluate real worker facts", err)
-		if resReal.Decision == nil || resReal.Decision.Code != "WORKER_REAL_PRODUCER_RULE" {
+		if resReal.Decision == nil || resReal.Decision.Code.String() != "WORKER_REAL_PRODUCER_RULE" {
 			t.Fatalf("authoritative worker facts must fire rule, got %+v", resReal.Decision)
 		}
 	})
@@ -551,18 +555,10 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 			pub, err := bindings.NewPublisher(oar.EvaluationContext{Anchor: applicableAnchor})
 			contractcheck.FailErr(t, "NewPublisher "+name, err)
 
-			if reg.Authority == oar.AuthorityDiagnostic {
-				diagPub, err := pub.Diagnostic(reg.Source.Symbol)
-				contractcheck.FailErr(t, "Diagnostic publisher "+name, err)
-				if err := publishSampleDiagnosticFact(diagPub, name, factDecl.Type); err != nil {
-					t.Errorf("diagnostic fact %q failed publish at %s: %v", name, applicableAnchor, err)
-				}
-			} else {
-				srcPub, err := pub.ForSource(reg.Source.Symbol)
-				contractcheck.FailErr(t, "ForSource "+name, err)
-				if err := publishSampleTypedFact(srcPub, name, factDecl.Type); err != nil {
-					t.Errorf("authoritative fact %q failed publish at %s: %v", name, applicableAnchor, err)
-				}
+			srcPub, err := pub.ForSource(reg.Source.Symbol)
+			contractcheck.FailErr(t, "ForSource "+name, err)
+			if err := publishSampleTypedFact(srcPub, name, factDecl.Type); err != nil {
+				t.Errorf("fact %q failed publish at %s: %v", name, applicableAnchor, err)
 			}
 			proj := pub.Project()
 			if _, present := proj[name]; !present {
@@ -592,23 +588,6 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 
 	t.Logf("reconciled behavioral publication for all %d declared OAR facts across %d producer families (excluded-anchor rejections verified=%d)",
 		len(factNames), len(familyCounts), scopedRejectedCount)
-}
-
-func publishSampleDiagnosticFact(dp *oar.DiagnosticPublisher, name string, typ oarcore.FactType) error {
-	switch typ {
-	case oarcore.TypeBool:
-		return dp.Publish(name, true)
-	case oarcore.TypeInt:
-		return dp.Publish(name, int64(1))
-	case oarcore.TypeString:
-		return dp.Publish(name, "sample")
-	case oarcore.TypeListString:
-		return dp.Publish(name, []string{"sample"})
-	case oarcore.TypeMap:
-		return dp.Publish(name, map[string]any{"k": "v"})
-	default:
-		return fmt.Errorf("unsupported OAR diagnostic fact type %q for %s", typ, name)
-	}
 }
 
 // TestOAROccurrenceIsolationAuthorityAndExtensionRule covers occurrence
@@ -653,7 +632,7 @@ func TestOAROccurrenceIsolationAuthorityAndExtensionRule(t *testing.T) {
 		)
 		resAuth, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gcAuth)
 		contractcheck.FailErr(t, "evaluate authoritative context", err)
-		if resAuth.Decision == nil || resAuth.Decision.Code != "AUTHORITY_PRECEDENCE_CHECK" {
+		if resAuth.Decision == nil || resAuth.Decision.Code.String() != "AUTHORITY_PRECEDENCE_CHECK" {
 			t.Fatalf("authoritative ReviewDetails + engine anchor must fire rule, got %+v", resAuth.Decision)
 		}
 
@@ -735,7 +714,7 @@ func TestOAROccurrenceIsolationAuthorityAndExtensionRule(t *testing.T) {
 		gc.Session.Principal = "alice"
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gc)
 		contractcheck.FailErr(t, "evaluate extension rule", err)
-		if res.Decision == nil || res.Decision.Code != "EXT_CUSTOM_SESSION_ROLE_RULE" {
+		if res.Decision == nil || res.Decision.Code.String() != "EXT_CUSTOM_SESSION_ROLE_RULE" {
 			t.Fatalf("extension rule failed to evaluate against declared host facts: got %+v", res.Decision)
 		}
 	})
