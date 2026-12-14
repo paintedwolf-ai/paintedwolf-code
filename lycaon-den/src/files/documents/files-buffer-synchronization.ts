@@ -1,5 +1,6 @@
 import { onCleanup } from "solid-js";
 import { loadFormatSettingsForBuffer, refreshOpenFormatSettings } from "../../components/source/editor/format-settings-load.ts";
+import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { createBufferRefresh } from "./files-buffer-refresh.ts";
 import { setBufferLiveHandlers } from "./buffer-live.ts";
 import { projectFilesState } from "./files-buffer-state.ts";
@@ -22,11 +23,13 @@ export function bindFilesBufferSynchronization(options: BufferSynchronization): 
     const c = client();
     const buf = projectFilesState(projectId()).byKey[key];
     if (!c || !buf) return;
+    const pid = projectId();
     void loadFormatSettingsForBuffer({
       client: c,
-      projectId: projectId(),
+      projectId: pid,
       key,
       buffer: buf,
+      isOutside: isOutsideRoot(pid, buf.rootId),
       sessionId: sourceSessionId(),
     });
   };
@@ -37,10 +40,12 @@ export function bindFilesBufferSynchronization(options: BufferSynchronization): 
       if (!isCurrent()) return;
       const c = client();
       if (!c) return;
+      const pid = projectId();
       void refreshOpenFormatSettings({
         client: c,
-        projectId: projectId(),
+        projectId: pid,
         rootId,
+        isOutside: isOutsideRoot(pid, rootId),
         sessionId: sourceSessionId(),
       });
     },
