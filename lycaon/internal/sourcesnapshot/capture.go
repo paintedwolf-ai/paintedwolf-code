@@ -286,7 +286,7 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 
 // applyDelta surveys changed subtrees and removes vanished paths.
 func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, paths []string) error {
-	resolved, reason, err := s.resolveDeltaPaths(ctx, c, paths)
+	resolved, reason, err := resolveDeltaPaths(ctx, s, c, paths)
 	if err != nil {
 		return err
 	}

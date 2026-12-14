@@ -23,10 +23,20 @@ const (
 	dirProbeUnknown
 )
 
-// resolveDeltaPaths reconciles incoming delta paths with carried and newly
-// crossed budget boundaries. A non-empty SurveyReason requires a full root
-// resurvey to preserve parity with direct capture.
-func (s *Store) resolveDeltaPaths(ctx context.Context, c *rootCandidate, paths []string) ([]string, SurveyReason, error) {
+// deltaBoundaryReconciler reconciles incoming delta paths against carried and
+// newly crossed budget boundaries while holding one lazily opened confined root
+// handle and memoized ancestor probe outcomes for a single delta batch.
+type deltaBoundaryReconciler struct {
+	store             *Store
+	candidate         *rootCandidate
+	nestedBudgeted    []Boundary
+	dirCap            int
+	needsRootResurvey bool
+	rootHandle        *os.Root
+	checkedDirs       map[string]dirProbeOutcome
+}
+
+func resolveDeltaPaths(ctx context.Context, s *Store, c *rootCandidate, paths []string) ([]string, SurveyReason, error) {
 	collapsed := collapsePaths(paths)
 	if len(collapsed) == 0 {
 		return nil, "", nil
@@ -48,18 +58,26 @@ func (s *Store) resolveDeltaPaths(ctx context.Context, c *rootCandidate, paths [
 	if len(nestedBudgeted) == 0 && budgets.DirectoryEntries <= 0 {
 		return collapsed, "", nil
 	}
-	needsRootResurvey := budgets.SubtreeEntries > 0 || budgets.WalkEntries > 0
 
-	var (
-		rootHandle  *os.Root
-		checkedDirs map[string]dirProbeOutcome
-	)
-	defer func() {
-		if rootHandle != nil {
-			_ = rootHandle.Close()
-		}
-	}()
+	r := &deltaBoundaryReconciler{
+		store:             s,
+		candidate:         c,
+		nestedBudgeted:    nestedBudgeted,
+		dirCap:            budgets.DirectoryEntries,
+		needsRootResurvey: budgets.SubtreeEntries > 0 || budgets.WalkEntries > 0,
+	}
+	defer r.close()
+	return r.resolve(ctx, collapsed)
+}
 
+func (r *deltaBoundaryReconciler) close() {
+	if r.rootHandle != nil {
+		_ = r.rootHandle.Close()
+		r.rootHandle = nil
+	}
+}
+
+func (r *deltaBoundaryReconciler) resolve(ctx context.Context, collapsed []string) ([]string, SurveyReason, error) {
 	remapped := false
 	out := make([]string, 0, len(collapsed))
 	for _, rel := range collapsed {
@@ -69,7 +87,7 @@ func (s *Store) resolveDeltaPaths(ctx context.Context, c *rootCandidate, paths [
 		if rel == "." {
 			return nil, SurveyOverflow, nil
 		}
-		mapped, reason, changed, err := s.reconcileDeltaPath(ctx, c, rel, nestedBudgeted, budgets.DirectoryEntries, needsRootResurvey, &rootHandle, &checkedDirs)
+		mapped, reason, changed, err := r.reconcilePath(ctx, rel)
 		if err != nil {
 			return nil, "", err
 		}
@@ -87,22 +105,13 @@ func (s *Store) resolveDeltaPaths(ctx context.Context, c *rootCandidate, paths [
 	return out, "", nil
 }
 
-func (s *Store) reconcileDeltaPath(
-	ctx context.Context,
-	c *rootCandidate,
-	rel string,
-	nestedBudgeted []Boundary,
-	dirCap int,
-	needsRootResurvey bool,
-	rootHandle **os.Root,
-	checkedDirs *map[string]dirProbeOutcome,
-) (mapped string, reason SurveyReason, changed bool, err error) {
+func (r *deltaBoundaryReconciler) reconcilePath(ctx context.Context, rel string) (mapped string, reason SurveyReason, changed bool, err error) {
 	mapped = rel
-	for _, b := range nestedBudgeted {
+	for _, b := range r.nestedBudgeted {
 		if rel != b.Path && !underDir(rel, b.Path) && !underDir(b.Path, rel) {
 			continue
 		}
-		if needsRootResurvey || b.Reason == string(sandbox.BoundarySubtreeCap) {
+		if r.needsRootResurvey || b.Reason == string(sandbox.BoundarySubtreeCap) {
 			return "", SurveyBudgetBoundary, false, nil
 		}
 		if underDir(rel, b.Path) {
@@ -110,25 +119,25 @@ func (s *Store) reconcileDeltaPath(
 			changed = true
 		}
 	}
-	if dirCap <= 0 {
+	if r.dirCap <= 0 {
 		return mapped, "", changed, nil
 	}
-	if *rootHandle == nil {
-		handle, openErr := os.OpenRoot(c.root.Path)
+	if r.rootHandle == nil {
+		handle, openErr := os.OpenRoot(r.candidate.root.Path)
 		if openErr != nil {
 			if ctx.Err() != nil {
 				return "", "", false, ctx.Err()
 			}
 			return "", SurveyBudgetBoundary, false, nil
 		}
-		*rootHandle = handle
-		*checkedDirs = make(map[string]dirProbeOutcome)
+		r.rootHandle = handle
+		r.checkedDirs = make(map[string]dirProbeOutcome)
 	}
-	existingRegular, err := s.isExistingAdmittedRegularFile(ctx, c, *rootHandle, mapped)
+	existingRegular, err := r.isExistingAdmittedRegularFile(ctx, mapped)
 	if err != nil || existingRegular {
 		return mapped, "", changed, err
 	}
-	nextMapped, probeReason, probeChanged, err := s.probeAncestors(ctx, c, *rootHandle, mapped, dirCap, needsRootResurvey, *checkedDirs)
+	nextMapped, probeReason, probeChanged, err := r.probeAncestors(ctx, mapped)
 	if err != nil || probeReason != "" {
 		return "", probeReason, false, err
 	}
@@ -145,7 +154,8 @@ func (s *Store) reconcileDeltaPath(
 // os.Root enforces confinement within the root but follows in-root intermediate
 // symlinks; checking each ancestor component with Lstat rejects in-root symlink
 // aliases without listing any directory.
-func (s *Store) isExistingAdmittedRegularFile(ctx context.Context, c *rootCandidate, rootHandle *os.Root, rel string) (bool, error) {
+func (r *deltaBoundaryReconciler) isExistingAdmittedRegularFile(ctx context.Context, rel string) (bool, error) {
+	c := r.candidate
 	if !c.isDelta() {
 		return false, nil
 	}
@@ -156,19 +166,19 @@ func (s *Store) isExistingAdmittedRegularFile(ctx context.Context, c *rootCandid
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		info, err := rootHandle.Lstat(filepath.FromSlash(dir))
+		info, err := r.rootHandle.Lstat(filepath.FromSlash(dir))
 		if err != nil || !info.IsDir() {
 			return false, nil
 		}
 	}
-	info, err := rootHandle.Lstat(filepath.FromSlash(rel))
+	info, err := r.rootHandle.Lstat(filepath.FromSlash(rel))
 	if err != nil || !info.Mode().IsRegular() {
 		return false, nil
 	}
 	if entry, ok := c.overrides[rel]; ok {
 		return entry != nil, nil
 	}
-	_, found, err := s.manifestLookup(ctx, c.base, c.root.Path, rel)
+	_, found, err := r.store.manifestLookup(ctx, c.base, c.root.Path, rel)
 	if err != nil {
 		return false, err
 	}
@@ -177,33 +187,26 @@ func (s *Store) isExistingAdmittedRegularFile(ctx context.Context, c *rootCandid
 
 // probeAncestors walks rel's ancestors top-down from "." to path.Dir(rel),
 // respecting scope pruning and opening directories confined and nonblocking.
-func (s *Store) probeAncestors(
-	ctx context.Context,
-	c *rootCandidate,
-	rootHandle *os.Root,
-	rel string,
-	limit int,
-	needsRootResurvey bool,
-	checked map[string]dirProbeOutcome,
-) (mapped string, reason SurveyReason, changed bool, err error) {
+func (r *deltaBoundaryReconciler) probeAncestors(ctx context.Context, rel string) (mapped string, reason SurveyReason, changed bool, err error) {
+	c := r.candidate
 	for _, dir := range ancestorDirs(rel) {
 		if err := ctx.Err(); err != nil {
 			return "", "", false, err
 		}
-		outcome, seen := checked[dir]
+		outcome, seen := r.checkedDirs[dir]
 		if !seen {
 			if dir != "." {
 				if _, prune := c.scope.PruneDir(dir, absPath(c.root.Path, dir)); prune {
 					outcome = dirProbePruned
-					checked[dir] = outcome
+					r.checkedDirs[dir] = outcome
 				}
 			}
-			if !seen && outcome != dirProbePruned {
-				outcome, err = s.probeDirCap(ctx, rootHandle, dir, limit)
+			if outcome != dirProbePruned {
+				outcome, err = r.probeDirCap(ctx, dir)
 				if err != nil {
 					return "", "", false, err
 				}
-				checked[dir] = outcome
+				r.checkedDirs[dir] = outcome
 			}
 		}
 		switch outcome {
@@ -217,7 +220,7 @@ func (s *Store) probeAncestors(
 			}
 			return dir, "", true, nil
 		case dirProbeExceeded:
-			if dir == "." || needsRootResurvey {
+			if dir == "." || r.needsRootResurvey {
 				return "", SurveyBudgetBoundary, false, nil
 			}
 			return dir, "", true, nil
@@ -230,8 +233,8 @@ func (s *Store) probeAncestors(
 }
 
 // probeDirCap checks whether dir inside rootHandle is a real directory whose
-// listing exceeds limit, without blocking on FIFOs or following symlinks.
-func (s *Store) probeDirCap(ctx context.Context, rootHandle *os.Root, dir string, limit int) (dirProbeOutcome, error) {
+// listing exceeds dirCap, without blocking on FIFOs or following symlinks.
+func (r *deltaBoundaryReconciler) probeDirCap(ctx context.Context, dir string) (dirProbeOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return dirProbeUnknown, err
 	}
@@ -241,10 +244,10 @@ func (s *Store) probeDirCap(ctx context.Context, rootHandle *os.Root, dir string
 		err error
 	)
 	if dir == "." {
-		f, err = rootHandle.Open(".")
+		f, err = r.rootHandle.Open(".")
 	} else {
 		relOS := filepath.FromSlash(dir)
-		info, lstatErr := rootHandle.Lstat(relOS)
+		info, lstatErr := r.rootHandle.Lstat(relOS)
 		if lstatErr != nil {
 			if ctx.Err() != nil {
 				return dirProbeUnknown, ctx.Err()
@@ -260,7 +263,7 @@ func (s *Store) probeDirCap(ctx context.Context, rootHandle *os.Root, dir string
 		// OpenRoot confines directory opening to rootHandle without blocking on
 		// a concurrent FIFO replacement; top-down component Lstat above rejects
 		// in-root symlinks before descending.
-		sub, err = rootHandle.OpenRoot(relOS)
+		sub, err = r.rootHandle.OpenRoot(relOS)
 		if err == nil {
 			defer func() { _ = sub.Close() }()
 			f, err = sub.Open(".")
@@ -276,8 +279,8 @@ func (s *Store) probeDirCap(ctx context.Context, rootHandle *os.Root, dir string
 		return dirProbeUnknown, nil
 	}
 	defer func() { _ = f.Close() }()
-	s.deltas.diag.dirProbes.Add(1)
-	remaining := limit + 1
+	r.store.deltas.diag.dirProbes.Add(1)
+	remaining := r.dirCap + 1
 	for remaining > 0 {
 		if err := ctx.Err(); err != nil {
 			return dirProbeUnknown, err
