@@ -601,6 +601,30 @@ while True: time.sleep(.1)
         self.assertEqual(second.poll(), 2)
         self.assertEqual(self.queue.status()["runs"], [])
 
+    @unittest.skipIf(os.name == "nt", "requires POSIX non-blocking pipe drain")
+    def test_lifecycle_wait_reports_early_exit_without_blocking_on_descendant_pipes(self):
+        release = self.root / "descendant-release"
+        descendant = f"import time; from pathlib import Path\nwhile not Path({str(release)!r}).exists(): time.sleep(.01)"
+        supervisor = subprocess.Popen(
+            [sys.executable, "-c",
+             "import subprocess, sys\n"
+             f"subprocess.Popen([sys.executable, '-c', {descendant!r}], start_new_session=True)\n"
+             "print('supervisor early failure', file=sys.stderr, flush=True)\n"
+             "raise SystemExit(2)"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(support.reap_process, supervisor)
+        self.addCleanup(release.touch)
+        try:
+            with self.assertRaises(AssertionError) as raised:
+                self.await_state(lambda: False, processes=(supervisor,))
+        finally:
+            release.touch()
+            support.reap_process(supervisor)
+        message = str(raised.exception)
+        self.assertIn("status 2", message)
+        self.assertIn("supervisor early failure", message)
+        self.assertEqual(supervisor.poll(), 2)
+
     def test_nested_run_reuses_admission(self):
         command = [sys.executable, str(SCRIPT), "run", "--name", "nested", "--", sys.executable, "-c", "print('nested')"]
         process = self.start("outer", f"import subprocess; subprocess.run({command!r}, check=True)")

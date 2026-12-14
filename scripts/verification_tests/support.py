@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import subprocess
@@ -30,6 +31,47 @@ def _has_open_pipes(process):
     return any(stream is not None and not stream.closed for stream in (process.stdout, process.stderr))
 
 
+def _close_pipes(process):
+    for stream in (process.stdout, process.stderr):
+        if stream is not None and not stream.closed:
+            stream.close()
+
+
+def _drain_stream(stream, *, grace=0.05):
+    if stream is None or stream.closed:
+        return ""
+    chunks = []
+    fd = stream.fileno()
+    deadline = time.monotonic() + grace
+    try:
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            ready, _, _ = select.select([fd], [], [], remaining)
+            if not ready:
+                break
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            deadline = time.monotonic()
+    finally:
+        stream.close()
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _capture_exited_output(process):
+    """Collect available output from an exited process without blocking on descendants holding pipes."""
+    if os.name == "nt":
+        try:
+            out, err = process.communicate(timeout=1)
+        except subprocess.TimeoutExpired as exc:
+            out, err = exc.output, exc.stderr
+            _close_pipes(process)
+        return _decode_stream(out).strip(), _decode_stream(err).strip()
+    process.wait()
+    return _drain_stream(process.stdout).strip(), _drain_stream(process.stderr).strip()
+
+
 def _signal_process(process, sig, *, process_group=False):
     try:
         if process_group and os.name != "nt":
@@ -41,14 +83,16 @@ def _signal_process(process, sig, *, process_group=False):
 
 
 def reap_process(process, *, timeout=5, process_group=False):
-    """Terminate if still running and drain/reap without failing on already-drained pipes."""
+    """Terminate if still running and reap without blocking on descendants that inherited pipes."""
     if process.poll() is None:
         _signal_process(process, signal.SIGTERM, process_group=process_group)
     try:
-        process.communicate(timeout=timeout) if _has_open_pipes(process) else process.wait(timeout=timeout)
+        process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _signal_process(process, signal.SIGKILL, process_group=process_group)
-        process.communicate() if _has_open_pipes(process) else process.wait()
+        process.wait(timeout=timeout)
+    finally:
+        _close_pipes(process)
 
 
 def await_state(test_case, predicate, *, processes=(), describe=None, interval=0.01):
@@ -59,9 +103,7 @@ def await_state(test_case, predicate, *, processes=(), describe=None, interval=0
             if process.poll() is not None:
                 if predicate():
                     return
-                out, err = process.communicate() if _has_open_pipes(process) else ("", "")
-                stdout = _decode_stream(out).strip()
-                stderr = _decode_stream(err).strip()
+                stdout, stderr = _capture_exited_output(process)
                 details = [f"child pid={process.pid} exited with status {process.returncode} before expected state"]
                 if describe is not None:
                     details.append(f"state: {describe()}")
