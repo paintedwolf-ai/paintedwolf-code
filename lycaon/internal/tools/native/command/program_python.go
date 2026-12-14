@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
-
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -564,7 +564,7 @@ func captureActivePythonVenv(lookupEnv func(string) (string, bool), tc tools.Too
 	for _, r := range tc.Source.Roots {
 		roots = append(roots, r.Path)
 	}
-	return commandprogram.CaptureActivePythonVenv(lookupEnv, tc.Source.WorkerBranchRoot, roots)
+	return commandprogram.CaptureActivePythonVenv(lookupEnv, tc.Source.WorkerBranchRoot, roots, hostos.Host{}.Conventions().PythonVenvBinDir)
 }
 
 func isSessionScratchPath(absPath, scratchDir string) bool {
