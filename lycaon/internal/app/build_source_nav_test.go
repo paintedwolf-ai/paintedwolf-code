@@ -229,19 +229,23 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	}
 	svc.Settle(readyColdPending, true, true)
 
-	// Wait for the production-started background StartPreparation to finish warming captures.
+	// Wait deterministically for the production-started background build to finish
+	// (BackgroundBuilds >= 1 and ActiveBuildBytes == 0 confirms build completion).
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if cat.Captures.Stats().Entries >= 63 {
+		st := cat.Captures.Stats()
+		if st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 && st.Entries >= 63 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if gotEntries := cat.Captures.Stats().Entries; gotEntries < 63 {
-		t.Fatalf("production background StartPreparation did not warm 63 files: entries=%d stats=%+v", gotEntries, cat.Captures.Stats())
+	stDone := cat.Captures.Stats()
+	if stDone.BackgroundBuilds < 1 || stDone.ActiveBuildBytes != 0 || stDone.Entries < 63 {
+		t.Fatalf("production background StartPreparation did not complete: stats=%+v", stDone)
 	}
 
-	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms.
+	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms
+	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
 	writeIn.TurnID = "turn-3"
 	writeIn.Observation.InvocationID = "inv-write-3"
 	warmStart := time.Now()
@@ -256,10 +260,37 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
 	}
 	svc.Settle(warmPending, true, true)
-	t.Logf("63-file production timing: ready_cold_fg=%v (files=%d partial), warm_fg=%v (files=%d complete), bg_builds=%d",
-		readyColdElapsed, readyColdPending.Note.DistinctFiles, warmElapsed, warmPending.Note.DistinctFiles, cat.Captures.Stats().BackgroundBuilds)
 
-	// 5. Scope invalidation reconciles with ScopeID == ProjectID.
+	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
+	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
+	invalPaths := make([]string, 0, 10)
+	for i := 1; i <= 10; i++ {
+		invalPaths = append(invalPaths, fmt.Sprintf("callers/f%02d.go", i))
+	}
+	cat.Captures.InvalidateRoot(rootDir, invalPaths...)
+	writeIn.TurnID = "turn-4"
+	writeIn.Observation.InvocationID = "inv-write-4"
+	mixedStart := time.Now()
+	mixedPending, mixedOK := svc.Prepare(ctx, writeIn)
+	mixedElapsed := time.Since(mixedStart)
+	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
+		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
+			mixedOK, mixedPending.Note, mixedElapsed)
+	}
+	if mixedPending.Note.DistinctFiles < 53 || mixedPending.Note.DistinctFiles > 61 {
+		t.Fatalf("mixed warm+cold expected 53..61 distinct files (53 warm + <=8 cold misses), got %d",
+			mixedPending.Note.DistinctFiles)
+	}
+	svc.Settle(mixedPending, true, true)
+
+	t.Logf("63-file production timing: ready_cold_fg=%v (files=%d partial), warm_fg=%v (files=%d complete), mixed_fg=%v (files=%d partial), bg_builds=%d",
+		readyColdElapsed, readyColdPending.Note.DistinctFiles, warmElapsed, warmPending.Note.DistinctFiles,
+		mixedElapsed, mixedPending.Note.DistinctFiles, cat.Captures.Stats().BackgroundBuilds)
+
+	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
+	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != "r1" {
+		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
+	}
 	cat.Captures.InvalidateScope(sess.ProjectID)
 	if cat.Captures.Stats().Entries != 0 {
 		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, cat.Captures.Stats().Entries)

@@ -71,6 +71,7 @@ const defaultForegroundMaxParseFiles = 8
 type prepKey struct {
 	sessionID string
 	scopeID   string
+	rootID    string
 	viewID    string
 	revision  uint64
 	family    string
@@ -299,6 +300,7 @@ func (s *Service) ensureBackgroundPreparation(sessionID string, req navcapture.R
 	key := prepKey{
 		sessionID: sessionID,
 		scopeID:   req.Manifest.ScopeID,
+		rootID:    req.Manifest.RootID,
 		viewID:    req.Manifest.ViewID,
 		revision:  req.Manifest.Revision,
 		family:    req.Language,

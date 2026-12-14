@@ -328,6 +328,25 @@ func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedGen uint64) bool 
 	return idx.scopeInvalidationGen(scopeID) != expectedGen
 }
 
+// lookupCached returns an already-cached capture for key without counting
+// against foreground parse budgets, fenced against concurrent InvalidateScope.
+func (idx *CaptureIndex) lookupCached(expectedGen uint64, key captureCacheKey) (FileCapture, bool, error) {
+	if idx == nil {
+		return FileCapture{}, false, nil
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
+		return FileCapture{}, false, ErrScopeInvalidated
+	}
+	if elem := idx.entries[key]; elem != nil {
+		idx.hits++
+		idx.order.MoveToFront(elem)
+		return cloneFileCapture(elem.Value.(*captureCacheEntry).capture), true, nil
+	}
+	return FileCapture{}, false, nil
+}
+
 // lookupOrParse returns cached captures for key or runs analyzer once under
 // single-flight coalescing, fenced against concurrent InvalidateScope calls
 // relative to expectedGen.

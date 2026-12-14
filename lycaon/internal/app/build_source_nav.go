@@ -187,6 +187,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	}
 	return navcapture.CaptureManifest{
 		ScopeID:          meta.ProjectID,
+		RootID:           targetRoot.ID,
 		ViewID:           reqViewID,
 		Revision:         snap.Revision,
 		Enumerated:       enumerated,
