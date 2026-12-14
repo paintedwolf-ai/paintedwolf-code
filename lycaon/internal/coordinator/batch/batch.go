@@ -1,8 +1,6 @@
 package batch
 
-import (
-	"strings"
-)
+import "strings"
 
 // Coordinator batch lifecycle phases (scaffold vars coordinator_batch.phase).
 const (
@@ -12,17 +10,6 @@ const (
 	PhaseSynthesize  = "synthesize"
 	PhaseClosed      = "closed"
 )
-
-// AllPhases returns the closed coordinator batch lifecycle phase vocabulary in order.
-func AllPhases() []string {
-	return []string{
-		PhasePreDispatch,
-		PhaseDispatch,
-		PhaseIntegrate,
-		PhaseSynthesize,
-		PhaseClosed,
-	}
-}
 
 // Event is a host-managed batch phase transition trigger.
 type Event int
@@ -41,38 +28,49 @@ type State struct {
 	Seq   int
 }
 
-func targetPhaseForEvent(ev Event) string {
-	switch ev {
-	case EventVisibleUserMessage:
-		return PhasePreDispatch
-	case EventWriterTaskEnqueued:
-		return PhaseDispatch
-	case EventOverlaysPendingIdle:
-		return PhaseIntegrate
-	case EventSynthesisReady:
-		return PhaseSynthesize
-	case EventGroundedSynthesisAccepted:
-		return PhaseClosed
-	default:
-		return ""
+// Lifecycle order sets the monotone transition rank within an epoch.
+// Predispatch is host-only. Every published phase carries its host name.
+var lifecycle = [...]struct {
+	phase     string
+	event     Event
+	published bool
+}{
+	{PhasePreDispatch, EventVisibleUserMessage, false},
+	{PhaseDispatch, EventWriterTaskEnqueued, true},
+	{PhaseIntegrate, EventOverlaysPendingIdle, true},
+	{PhaseSynthesize, EventSynthesisReady, true},
+	{PhaseClosed, EventGroundedSynthesisAccepted, true},
+}
+
+// AllPhases returns the coordinator batch lifecycle in transition order.
+func AllPhases() []string {
+	out := make([]string, len(lifecycle))
+	for i, step := range lifecycle {
+		out[i] = step.phase
 	}
+	return out
+}
+
+func targetPhaseForEvent(ev Event) string {
+	for _, step := range lifecycle {
+		if step.event == ev {
+			return step.phase
+		}
+	}
+	return ""
 }
 
 func phaseRank(phase string) int {
-	switch strings.TrimSpace(strings.ToLower(phase)) {
-	case "", PhasePreDispatch:
-		return 1
-	case PhaseDispatch:
-		return 2
-	case PhaseIntegrate:
-		return 3
-	case PhaseSynthesize:
-		return 4
-	case PhaseClosed:
-		return 5
-	default:
-		return 0
+	phase = strings.TrimSpace(strings.ToLower(phase))
+	if phase == "" {
+		phase = PhasePreDispatch
 	}
+	for i, step := range lifecycle {
+		if step.phase == phase {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 // Read returns batch phase state from scaffold vars.
