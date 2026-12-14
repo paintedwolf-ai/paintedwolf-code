@@ -1486,6 +1486,16 @@
         "executing": [
           "pending",
           "running"
+        ],
+        "in_progress": [
+          "running",
+          "waiting",
+          "held"
+        ],
+        "terminal": [
+          "complete",
+          "failed",
+          "canceled"
         ]
       }
     },

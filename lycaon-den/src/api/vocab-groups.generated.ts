@@ -417,17 +417,17 @@ export function isSourceOperationStateTerminal(value: string | undefined): boole
   return isSourceOperationState(value) && (SOURCE_OPERATION_STATE_GROUPS[value] as readonly SourceOperationStateGroup[]).includes("terminal");
 }
 
-export type WorkerStatusGroup = "executing";
+export type WorkerStatusGroup = "executing" | "in_progress" | "terminal";
 
 /** The groups each WorkerStatus value belongs to. */
 export const WORKER_STATUS_GROUPS = {
   pending: ["executing"],
-  running: ["executing"],
-  waiting: [],
-  complete: [],
-  failed: [],
-  canceled: [],
-  held: [],
+  running: ["executing", "in_progress"],
+  waiting: ["in_progress"],
+  complete: ["terminal"],
+  failed: ["terminal"],
+  canceled: ["terminal"],
+  held: ["in_progress"],
 } as const satisfies Record<WorkerStatus, readonly WorkerStatusGroup[]>;
 
 /** Whether value is a WorkerStatus this build knows. */
@@ -441,6 +441,21 @@ export function isWorkerStatus(value: string | undefined): value is WorkerStatus
  */
 export function isWorkerStatusExecuting(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("executing");
+}
+
+/**
+ * in_progress: The worker is actively running, waiting on a wake, or held for
+ * follow-up.
+ */
+export function isWorkerStatusInProgress(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("in_progress");
+}
+
+/**
+ * terminal: The worker has settled; nothing more runs for it.
+ */
+export function isWorkerStatusTerminal(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("terminal");
 }
 
 export type WorkerSummaryStatusGroup = "finished" | "reactable" | "resumable" | "succeeded" | "unfinished";

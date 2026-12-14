@@ -45,3 +45,33 @@ func (v WorkerStatus) IsExecuting() bool {
 func WorkerStatusExecutingValues() []WorkerStatus {
 	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
 }
+
+// IsInProgress reports whether the value is in the in_progress group: The
+// worker is actively running, waiting on a wake, or held for follow-up.
+func (v WorkerStatus) IsInProgress() bool {
+	switch v {
+	case WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusInProgressValues returns the in_progress group in vocab order.
+func WorkerStatusInProgressValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The worker
+// has settled; nothing more runs for it.
+func (v WorkerStatus) IsTerminal() bool {
+	switch v {
+	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusTerminalValues returns the terminal group in vocab order.
+func WorkerStatusTerminalValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled}
+}
