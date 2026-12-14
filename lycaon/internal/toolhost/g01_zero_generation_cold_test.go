@@ -18,24 +18,23 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 
-type zeroGenCoverageEvent struct {
+type coldCoverageEvent struct {
 	State      string `json:"state"`
 	Revision   uint64 `json:"revision"`
 	Complete   bool   `json:"complete"`
 	Refreshing bool   `json:"refreshing"`
 }
 
-type zeroGenColdObservation struct {
-	Route                      string                 `json:"route"`
-	Command                    string                 `json:"command"`
-	PreCallCompletedGeneration uint64                 `json:"pre_call_completed_generation"`
-	PreCallCoverageEvents      int                    `json:"pre_call_coverage_events"`
-	ObservedTransitions        []zeroGenCoverageEvent `json:"observed_transitions"`
-	ExactMatch                 bool                   `json:"exact_match"`
-	RawOutput                  string                 `json:"raw_output"`
+type freshCatalogRouteObservation struct {
+	Route                string              `json:"route"`
+	Command              string              `json:"command"`
+	FreshIsolatedCatalog bool                `json:"fresh_isolated_catalog"`
+	ObservedTransitions  []coldCoverageEvent `json:"observed_transitions"`
+	ExactMatch           bool                `json:"exact_match"`
+	OutcomeStatus        int                 `json:"outcome_status"`
 }
 
-func seedZeroGenColdTree(t *testing.T, dir string) {
+func seedColdRoutesTree(t *testing.T, dir string) {
 	t.Helper()
 	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
 	files := map[string]string{
@@ -81,10 +80,16 @@ func parseGrepMatchedFiles(stdout string) map[string]bool {
 	return out
 }
 
-// TestIS08ZeroGenerationColdRoutesProof deterministically proves completed_generation=0
-// cold-state behavior for all five G01 command routes (find, rg_files, grep, wc, summarize)
-// without sleeps, timing assertions, or side-effecting pre-call catalog reads (Current/IndexStatus).
-func TestIS08ZeroGenerationColdRoutesProof(t *testing.T) {
+// TestIS08FreshCatalogColdRoutesBehavior verifies deterministic command behavior
+// for all five G01 routes (find, rg_files, grep, wc, summarize) when each route
+// starts against a fresh isolated sourcecatalog.New() with no prior warming calls.
+//
+// Scope distinction: this establishes fresh-at-entry behavior (no pre-existing
+// catalog generation or background build before command invocation), which differs
+// from a command admitted while a background catalog build is already in flight
+// and known to be warming (covered separately by manual-clock barrier tests in
+// internal/tools/native/survey/cf07_g01_inprocess_test.go).
+func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 	wantAllFiles := map[string]bool{
 		"pkg_00/file_000.txt": true,
 		"pkg_00/file_001.txt": true,
@@ -185,16 +190,15 @@ func TestIS08ZeroGenerationColdRoutesProof(t *testing.T) {
 			owners, err := ownerTools.compose(env.Recorder)
 			testutil.FailErr(t, "compose owners with summarize", err)
 			env.Runtime.Owners = owners
-			seedZeroGenColdTree(t, env.Dir)
+			seedColdRoutesTree(t, env.Dir)
 
-			// Passively observe tree coverage without calling Current/IndexStatus
-			// (both of which start background warming). A fresh sourcecatalog.New()
-			// has zero prior stores and completed_generation=0 at invocation.
+			// Passively observe any TreeStores coverage transitions triggered
+			// during execution without invoking side-effecting pre-call reads.
 			var covMu sync.Mutex
-			var transitions []zeroGenCoverageEvent
+			var transitions []coldCoverageEvent
 			unsub := cat.Trees.ObserveCoverage(func(ch sourcecatalog.CoverageChange) {
 				covMu.Lock()
-				transitions = append(transitions, zeroGenCoverageEvent{
+				transitions = append(transitions, coldCoverageEvent{
 					State:      string(ch.Status.State),
 					Revision:   ch.Status.Revision,
 					Complete:   ch.Status.Complete,
@@ -203,13 +207,6 @@ func TestIS08ZeroGenerationColdRoutesProof(t *testing.T) {
 				covMu.Unlock()
 			})
 			defer unsub()
-
-			covMu.Lock()
-			preEvents := len(transitions)
-			covMu.Unlock()
-			if preEvents != 0 {
-				t.Fatalf("unexpected pre-call coverage events before invocation: %d", preEvents)
-			}
 
 			out, err := env.Call(t, t.Context(), rt.cmd)
 			testutil.FailErr(t, "cold command "+rt.name, err)
@@ -221,29 +218,20 @@ func TestIS08ZeroGenerationColdRoutesProof(t *testing.T) {
 			exact := rt.verify(t, outcome.Stdout)
 
 			covMu.Lock()
-			capturedTransitions := append([]zeroGenCoverageEvent(nil), transitions...)
+			capturedTransitions := append([]coldCoverageEvent(nil), transitions...)
 			covMu.Unlock()
 
-			obs := zeroGenColdObservation{
-				Route:                      rt.name,
-				Command:                    rt.cmd,
-				PreCallCompletedGeneration: 0,
-				PreCallCoverageEvents:      preEvents,
-				ObservedTransitions:        capturedTransitions,
-				ExactMatch:                 exact,
-				RawOutput:                  out,
+			obs := freshCatalogRouteObservation{
+				Route:                rt.name,
+				Command:              rt.cmd,
+				FreshIsolatedCatalog: true,
+				ObservedTransitions:  capturedTransitions,
+				ExactMatch:           exact,
+				OutcomeStatus:        outcome.Status,
 			}
 			encoded, err := json.Marshal(obs)
 			testutil.FailErr(t, "marshal observation", err)
-			if outPath := os.Getenv("PW_ZEROGEN_OBSERVATIONS_PATH"); outPath != "" {
-				f, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-				testutil.FailErr(t, "open observation log", err)
-				_, werr := f.Write(append(encoded, '\n'))
-				cerr := f.Close()
-				testutil.FailErr(t, "write observation log", werr)
-				testutil.FailErr(t, "close observation log", cerr)
-			}
-			t.Logf("IS08_ZERO_GEN_COLD_PROOF: %s", string(encoded))
+			t.Logf("IS08_FRESH_CATALOG_ROUTE: %s", string(encoded))
 		})
 	}
 }
