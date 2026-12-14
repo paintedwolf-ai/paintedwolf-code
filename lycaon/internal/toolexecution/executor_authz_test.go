@@ -409,9 +409,19 @@ func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
 		if !slices.Equal(listed[0].RecallViews, []string{"custom.registered"}) {
 			t.Fatalf("RecallViews = %v, want [custom.registered]", listed[0].RecallViews)
 		}
-		props, _ := listed[0].ArgsSchema["properties"].(map[string]any)
+		props, ok := listed[0].ArgsSchema["properties"].(map[string]any)
+		if !ok || len(props) == 0 {
+			t.Fatalf("expected non-empty record-only ArgsSchema properties, got %+v", listed[0].ArgsSchema)
+		}
+		recordProp, hasRecord := props["record"].(map[string]any)
+		if !hasRecord || recordProp["type"] != "object" {
+			t.Fatalf("record-only custom view must expose a usable object record property, got %+v", props["record"])
+		}
 		if _, hasQuery := props["query"]; hasQuery {
 			t.Fatalf("record-only custom view must not expose generic query property: %+v", props)
+		}
+		if _, hasHistory := props["history"]; hasHistory {
+			t.Fatalf("record-only custom view must not expose generic history property: %+v", props)
 		}
 	})
 
