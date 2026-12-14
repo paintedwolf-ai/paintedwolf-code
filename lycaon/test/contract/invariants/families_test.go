@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
 	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
 	"github.com/lycaon/lycaon/test/contract/invariants/vocabsets"
+	"github.com/lycaon/lycaon/test/contract/invariants/vocabtype"
 )
 
 // The prompt-render family runs in its own package's binary; see
@@ -36,6 +37,7 @@ var coreFamilies = []invariants.Family{
 // Each family declares its own NeedsTypes flag and plugs in here.
 var structuralFamilies = []invariants.Family{
 	vocabsets.Family,
+	vocabtype.Family,
 }
 
 var families = slices.Concat(coreFamilies, structuralFamilies)
