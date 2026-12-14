@@ -109,6 +109,7 @@ type credentialIndex struct {
 	onScan   func(rootPath, path string)
 	onStep   func(credentialStepRecord)
 	onWait   func(rootID, waitMode string)
+	onPubWait func(stream string)
 
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot

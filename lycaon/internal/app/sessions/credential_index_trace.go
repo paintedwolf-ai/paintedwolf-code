@@ -451,6 +451,9 @@ func (i *credentialIndex) awaitPublication(ctx context.Context, root *credential
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
 		"input_epoch", step.inputEpoch.Value, "producer_reason", step.producerReason,
 	)
+	if i.onPubWait != nil {
+		i.onPubWait(step.streamName())
+	}
 	var pubErr error
 	select {
 	case <-step.publication:

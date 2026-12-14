@@ -26,13 +26,20 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 	var (
-		mu      sync.Mutex
-		records []credentialStepRecord
+		mu             sync.Mutex
+		records        []credentialStepRecord
+		pubWaitEntered = make(chan string, 4)
 	)
 	files.index.onStep = func(rec credentialStepRecord) {
 		mu.Lock()
 		records = append(records, rec)
 		mu.Unlock()
+	}
+	files.index.onPubWait = func(stream string) {
+		select {
+		case pubWaitEntered <- stream:
+		default:
+		}
 	}
 
 	ctx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -125,7 +132,11 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 
 	// 3. Hold a credential publication via debouncer to verify publication_wait
 	// attribution before releasing it.
-	restoreDebounce := repochange.UseDebounce(10 * time.Second)
+	restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
+	var restoreOnce sync.Once
+	releaseDebounce := func() { restoreOnce.Do(restoreDebounce) }
+	t.Cleanup(releaseDebounce)
+
 	repochange.NotifyCredentialChangesDebounced(ctx, root, []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher)
 	awaitDone := make(chan error, 1)
 	go func() {
@@ -133,18 +144,20 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 			ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-pubwait", Role: string(observability.CallRoleCoordinator),
 		})
 	}()
-	// Wait briefly for the publication_wait step to be entered, then flush via restore.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if pub := repochange.CredentialPublicationAfter(root, repochange.Epoch{
-			BootID: repochange.CurrentCredentialEpoch(root).BootID,
-			Value:  divergedCred + 1,
-		}); pub != nil {
-			break
+	select {
+	case stream := <-pubWaitEntered:
+		if stream != "credential" {
+			t.Fatalf("expected credential publication_wait entry, got stream=%q", stream)
 		}
-		time.Sleep(5 * time.Millisecond)
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for credential_publication_wait entry")
 	}
-	restoreDebounce()
+	select {
+	case err := <-awaitDone:
+		t.Fatalf("Await returned before held credential publication was released: err=%v", err)
+	default:
+	}
+	releaseDebounce()
 	testutil.FailErr(t, "await held credential publication", <-awaitDone)
 
 	// 4. Inject an actual credential gap alongside a shared event and verify the
@@ -228,13 +241,20 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 	var (
-		mu      sync.Mutex
-		records []credentialStepRecord
+		mu             sync.Mutex
+		records        []credentialStepRecord
+		pubWaitEntered = make(chan string, 4)
 	)
 	files.index.onStep = func(rec credentialStepRecord) {
 		mu.Lock()
 		records = append(records, rec)
 		mu.Unlock()
+	}
+	files.index.onPubWait = func(stream string) {
+		select {
+		case pubWaitEntered <- stream:
+		default:
+		}
 	}
 
 	ctx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
