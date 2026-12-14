@@ -8,3 +8,14 @@ const (
 	journalPrepared     = "prepared"
 	journalFilesApplied = "files_applied"
 )
+
+// IsPendingExtensionOperationStatus reports whether the value is in the
+// pending group: The operation has not finished, so recovery completes or
+// rolls it back.
+func IsPendingExtensionOperationStatus(v string) bool {
+	switch v {
+	case journalPrepared, journalFilesApplied:
+		return true
+	}
+	return false
+}

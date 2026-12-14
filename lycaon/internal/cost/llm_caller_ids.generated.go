@@ -9,3 +9,14 @@ const (
 	CallerWorker      = "worker"
 	CallerSummarizer  = "summarizer"
 )
+
+// IsConversationLLMCaller reports whether the value is in the conversation
+// group: The call carries a chat's conversation, so request comparisons read
+// it.
+func IsConversationLLMCaller(v string) bool {
+	switch v {
+	case CallerCoordinator, CallerWorker:
+		return true
+	}
+	return false
+}

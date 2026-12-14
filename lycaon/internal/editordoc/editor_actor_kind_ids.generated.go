@@ -10,3 +10,47 @@ const (
 	actorExternal = "external"
 	actorRestore  = "restore"
 )
+
+// IsDocumentActorEditorActorKind reports whether the value is in the
+// document_actor group: The actor changes a document's content; an external
+// replica only relays changes.
+func IsDocumentActorEditorActorKind(v string) bool {
+	switch v {
+	case actorUser, actorAgent, actorRestore:
+		return true
+	}
+	return false
+}
+
+// IsPersonActorEditorActorKind reports whether the value is in the
+// person_actor group: A person stands behind the change, so the row names
+// them.
+func IsPersonActorEditorActorKind(v string) bool {
+	switch v {
+	case actorUser, actorRestore:
+		return true
+	}
+	return false
+}
+
+// IsRequestsMutationEditorActorKind reports whether the value is in the
+// requests_mutation group: The actor can ask the host to write an editor
+// document.
+func IsRequestsMutationEditorActorKind(v string) bool {
+	switch v {
+	case actorUser, actorAgent:
+		return true
+	}
+	return false
+}
+
+// IsRevertibleEditorActorKind reports whether the value is in the revertible
+// group: A change by this actor keeps undo bytes, so document history can
+// revert it.
+func IsRevertibleEditorActorKind(v string) bool {
+	switch v {
+	case actorAgent, actorRestore:
+		return true
+	}
+	return false
+}

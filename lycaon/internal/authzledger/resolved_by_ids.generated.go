@@ -14,3 +14,34 @@ const (
 	ResolvedByHostStop = "host_stop"
 	ResolvedByPolicy   = "policy"
 )
+
+// IsNobodyResolvedBy reports whether the value is in the nobody group: Expiry,
+// a host stop or policy resolved the checkpoint, so it names no person.
+func IsNobodyResolvedBy(v string) bool {
+	switch v {
+	case ResolvedByExpiry, ResolvedByHostStop, ResolvedByPolicy:
+		return true
+	}
+	return false
+}
+
+// IsPersonResolvedBy reports whether the value is in the person group: A
+// person answered or stopped the checkpoint, so the resolution names them.
+func IsPersonResolvedBy(v string) bool {
+	switch v {
+	case ResolvedByHuman, ResolvedByUserStop:
+		return true
+	}
+	return false
+}
+
+// IsResolvesCheckpointResolvedBy reports whether the value is in the
+// resolves_checkpoint group: The resolution can close a checkpoint; a system
+// denial only records an authorization event.
+func IsResolvesCheckpointResolvedBy(v string) bool {
+	switch v {
+	case ResolvedByHuman, ResolvedByExpiry, ResolvedByUserStop, ResolvedByHostStop, ResolvedByPolicy:
+		return true
+	}
+	return false
+}

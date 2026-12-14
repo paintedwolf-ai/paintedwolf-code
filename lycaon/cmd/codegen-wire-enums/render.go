@@ -82,7 +82,9 @@ func renderGo(e EnumDef) ([]byte, error) {
 	}
 	b.WriteString(")\n")
 	if e.GoUntyped {
-		if err := renderGoGroups(&b,e);err!=nil{return nil,err}
+		if err := renderGoGroups(&b, e); err != nil {
+			return nil, err
+		}
 		return format.Source(b.Bytes())
 	}
 	b.WriteString("\n")
@@ -395,7 +397,9 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 			return err
 		}
 		method := "Is" + snakeToExported(group)
-		if e.GoUntyped{method+=e.goTypeName()}
+		if e.GoUntyped {
+			method += e.goTypeName()
+		}
 		b.WriteString("\n")
 		for _, line := range wrapComment(method+" reports whether the value is in the "+group+" group: "+strings.TrimSpace(e.Groups[group]), 76) {
 			b.WriteString("// " + line + "\n")
@@ -411,11 +415,13 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 		list := strings.Join(names, ", ")
 		if e.GoUntyped {
 			fmt.Fprintf(b, "func %s(v string) bool {\n", method)
-		}else{
+		} else {
 			fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.goTypeName(), method)
 		}
 		fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n", list)
-		if e.GoUntyped{continue}
+		if e.GoUntyped {
+			continue
+		}
 		valuesFn := e.goTypeName() + snakeToExported(group) + "Values"
 		fmt.Fprintf(b, "\n// %s returns the %s group in vocab order.\n", valuesFn, group)
 		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{%s}\n}\n", valuesFn, e.goTypeName(), e.goTypeName(), list)
@@ -431,18 +437,30 @@ func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
 	marked := 0
 	for i, line := range lines {
 		at := strings.Index(line, marker)
-		if at<0{continue}
-		suffix:=strings.TrimSuffix(line[at+len(marker):],"\n")
-		if suffix!="" && !strings.HasPrefix(suffix,"."){continue}
-		if suffix=="." {return nil,fmt.Errorf("line %d: missing tool schema group",i+1)}
-		selected,err:=e.groupValues(strings.TrimPrefix(suffix,"."))
-		if err!=nil{return nil,fmt.Errorf("line %d: %w",i+1,err)}
-		var values []string
-		for _,value:=range selected{
-			if !value.Retired {values=append(values,value.ID)}
+		if at < 0 {
+			continue
 		}
-		if len(values)==0{return nil,fmt.Errorf("line %d: %s has no active values",i+1,marker)}
-		sequence:="["+strings.Join(values,", ")+"]"
+		suffix := strings.TrimSuffix(line[at+len(marker):], "\n")
+		if suffix != "" && !strings.HasPrefix(suffix, ".") {
+			continue
+		}
+		if suffix == "." {
+			return nil, fmt.Errorf("line %d: missing tool schema group", i+1)
+		}
+		selected, err := e.groupValues(strings.TrimPrefix(suffix, "."))
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", i+1, err)
+		}
+		var values []string
+		for _, value := range selected {
+			if !value.Retired {
+				values = append(values, value.ID)
+			}
+		}
+		if len(values) == 0 {
+			return nil, fmt.Errorf("line %d: %s has no active values", i+1, marker)
+		}
+		sequence := "[" + strings.Join(values, ", ") + "]"
 		head := line[:at]
 		open := strings.Index(head, "[")
 		end := strings.LastIndex(head, "]")
