@@ -139,6 +139,8 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	)
 	if locErr != nil {
 		slog.WarnContext(ctx, "sensitive locations catalog unavailable", "error", locErr)
+	} else if locations != nil {
+		confine.SetProtectedObservationPathsSource(locations.ProtectedPaths)
 	}
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints:       r.Checkpoints,

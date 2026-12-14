@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -36,13 +37,19 @@ const (
 
 // CommandWindowInput opens one host-run command's observation window.
 type CommandWindowInput struct {
-	ProjectID   string
-	Roots       []RootSpec
-	SessionID   string
-	Turn        int
-	ToolCallID  string
-	ToolName    string
-	CommandLine string
+	ProjectID string
+	Roots     []RootSpec
+	// OutsideOnly opens a window that observes only Outside roots without
+	// anchoring or claiming attached project roots (used for isolated workers
+	// whose overlay writes settle through promotion).
+	OutsideOnly    bool
+	SessionID      string
+	JobID          string
+	SessionScratch string
+	Turn           int
+	ToolCallID     string
+	ToolName       string
+	CommandLine    string
 	// Outside are the command's write roots beyond the project.
 	Outside []OutsideRootSpec
 }
@@ -77,13 +84,16 @@ type OpenCommandWindow struct {
 }
 
 type openCommandWindow struct {
-	id         string
-	projectID  string
-	roots      []RootSpec
-	sessionID  string
-	turn       int
-	toolCallID string
-	toolName   string
+	id             string
+	projectID      string
+	roots          []RootSpec
+	outsideOnly    bool
+	sessionID      string
+	jobID          string
+	sessionScratch string
+	turn           int
+	toolCallID     string
+	toolName       string
 	// startSnapshotID anchors subsequent changes. It moves when the window
 	// re-anchors and when a pass settles drift the window did not claim.
 	startSnapshotID string
@@ -174,7 +184,11 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	}
 	in.ProjectID = strings.TrimSpace(in.ProjectID)
 	in.ToolName = strings.TrimSpace(in.ToolName)
-	if in.ProjectID == "" || in.ToolName == "" || len(in.Roots) == 0 {
+	if in.OutsideOnly {
+		if in.ProjectID == "" || in.ToolName == "" || len(in.Roots) != 0 || len(in.Outside) == 0 {
+			return nil, fmt.Errorf("outside-only command window requires project, tool name, outside roots, and no attached roots")
+		}
+	} else if in.ProjectID == "" || in.ToolName == "" || len(in.Roots) == 0 {
 		return nil, fmt.Errorf("command window requires project, tool name, and roots")
 	}
 	// Recovery interrupts every running row, so no row may be written before it
@@ -182,9 +196,13 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if err := s.RecoverInterruptedWindows(ctx); err != nil {
 		return nil, err
 	}
-	snapshotID, err := s.anchorStart(ctx, in.ProjectID, in.Roots)
-	if err != nil {
-		return nil, err
+	var snapshotID string
+	if !in.OutsideOnly {
+		var err error
+		snapshotID, err = s.anchorStart(ctx, in.ProjectID, in.Roots)
+		if err != nil {
+			return nil, err
+		}
 	}
 	outsideID, err := s.outsideNamespace(ctx, in.ProjectID)
 	if err != nil {
@@ -193,8 +211,11 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	window := &openCommandWindow{
 		outside: &outsideObservation{rootID: outsideID, joins: make(chan struct{}, 1)}, retained: newRetainedSet(),
 		id: newID(), projectID: in.ProjectID,
-		roots: append([]RootSpec(nil), in.Roots...), sessionID: strings.TrimSpace(in.SessionID),
-		turn: in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
+		roots: append([]RootSpec(nil), in.Roots...), outsideOnly: in.OutsideOnly,
+		sessionID:      strings.TrimSpace(in.SessionID),
+		jobID:          strings.TrimSpace(in.JobID),
+		sessionScratch: strings.TrimSpace(in.SessionScratch),
+		turn:           in.Turn, toolCallID: strings.TrimSpace(in.ToolCallID), toolName: in.ToolName,
 		startSnapshotID: snapshotID,
 		settled:         make(chan struct{}),
 		active:          true,
@@ -203,10 +224,16 @@ func (s *Commands) OpenCommandWindow(ctx context.Context, in CommandWindowInput)
 	if err := s.insertWindow(ctx, window, in.CommandLine); err != nil {
 		return nil, err
 	}
-	starts := append([]string{snapshotID}, s.baselineOutside(ctx, window, in.Outside)...)
-	if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
-		// No window opens, so nothing else would end the row.
-		return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
+	var starts []string
+	if snapshotID != "" {
+		starts = append(starts, snapshotID)
+	}
+	starts = append(starts, s.baselineOutside(ctx, window, in.Outside)...)
+	if len(starts) > 0 {
+		if err := s.retention.Retain(ctx, window.id, window.retained, starts...); err != nil {
+			// No window opens, so nothing else would end the row.
+			return nil, errors.Join(err, s.finishWindow(context.WithoutCancel(ctx), window, "", nil, time.Now().UTC()))
+		}
 	}
 	s.windowsMu.Lock()
 	s.openWindows[in.ProjectID] = append(s.openWindows[in.ProjectID], window)
@@ -394,7 +421,7 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 	}
 	// The process has exited, so its outside folders hold their final state now.
 	s.settleOutside(ctx, w)
-	if !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots)) {
+	if w.outsideOnly || !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots)) {
 		return s.settleCommandWindow(ctx, w, ended)
 	}
 	background := context.WithoutCancel(ctx)
@@ -432,6 +459,9 @@ func (s *Commands) awaitSettlePeriod(ctx context.Context, stop <-chan struct{}) 
 // one. Pending observers commit their references before the caller collects the
 // window, so it holds the returned release through that.
 func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandWindow) (release func(), passErr, lockErr error) {
+	if w.outsideOnly {
+		return nil, nil, nil
+	}
 	s.windowsMu.Lock()
 	owed, incomplete := w.active || w.incomplete, w.incomplete
 	s.windowsMu.Unlock()
@@ -509,7 +539,7 @@ func (s *Commands) notePassCompleted(projectID string, roots []RootSpec) {
 	s.windowsMu.Lock()
 	defer s.windowsMu.Unlock()
 	for _, window := range append([]*openCommandWindow(nil), s.openWindows[projectID]...) {
-		if !window.incomplete || inventoryBranch(window.roots) != inventoryBranch(roots) {
+		if window.outsideOnly || !window.incomplete || inventoryBranch(window.roots) != inventoryBranch(roots) {
 			continue
 		}
 		window.incomplete = false
@@ -557,7 +587,7 @@ func (s *Commands) attributionWindow(projectID string, roots []RootSpec) *openCo
 	held := make([]*openCommandWindow, 0)
 	session, seen := "", false
 	for _, window := range s.openWindows[projectID] {
-		if inventoryBranch(window.roots) != branch || (!window.active && !window.incomplete) {
+		if window.outsideOnly || inventoryBranch(window.roots) != branch || (!window.active && !window.incomplete) {
 			continue
 		}
 		if seen && window.sessionID != session {
@@ -587,6 +617,9 @@ func (s *Commands) unclaimedWindows(projectID string, roots []RootSpec) []*openC
 	branch := inventoryBranch(roots)
 	var out []*openCommandWindow
 	for _, window := range s.openWindows[projectID] {
+		if window.outsideOnly {
+			continue
+		}
 		if inventoryBranch(window.roots) == branch {
 			out = append(out, window)
 		}
@@ -669,7 +702,9 @@ type Commands struct {
 type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
-	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, comparison outsideComparison) ([]string, error)
+	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
+	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, explicit bool, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error
+	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }
 
 type commandsGitPort interface {

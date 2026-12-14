@@ -169,6 +169,7 @@ func (r *CommandServices) SetSandboxWriteRootGate(writeRoot command.SandboxWrite
 				DeniedRules:        result.DeniedRules,
 				UserGuidance:       result.UserGuidance,
 				ControlPlanePermit: result.ControlPlanePermit,
+				ValidatedSubject:   result.ValidatedSubject,
 			}
 			if result.Access != nil {
 				out.FileAccess = []pathgrant.Path{*result.Access}

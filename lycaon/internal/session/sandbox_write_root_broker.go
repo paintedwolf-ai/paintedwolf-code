@@ -99,8 +99,7 @@ func (b *WriteRootCheckpointBroker) Authorize(ctx context.Context, in command.Sa
 
 type sandboxPathReview func(context.Context, sandboxAskRequest) (sandboxAskResolution, error)
 
-func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in command.SandboxWriteRootAsk, review sandboxPathReview) (command.SandboxWriteRootResult, error) {
-	var out command.SandboxWriteRootResult
+func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in command.SandboxWriteRootAsk, review sandboxPathReview) (out command.SandboxWriteRootResult, err error) {
 	if b == nil || b.Checkpoints == nil || b.Runtime == nil {
 		return out, nil
 	}
@@ -108,6 +107,12 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if !ok {
 		return unusable, nil
 	}
+	defer func() {
+		if err == nil && out.Authorized && out.ValidatedSubject == nil {
+			subject := pathSubject
+			out.ValidatedSubject = &subject
+		}
+	}()
 	proposed := pathSubject.Path
 	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
 		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {

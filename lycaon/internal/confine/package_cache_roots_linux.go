@@ -14,22 +14,23 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
+func platformRoots(home string) platformRootLayout {
+	return platformRootLayout{
+		Cache: []string{os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache")},
+		State: []string{os.Getenv("XDG_STATE_HOME"), packageCacheHomePath(home, ".local/state")},
+		Data:  []string{os.Getenv("XDG_DATA_HOME"), packageCacheHomePath(home, ".local/share")},
+	}
+}
+
 func platformCacheDataRoots(home string) []string {
-	roots := []string{os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache")}
+	layout := platformRoots(home)
+	roots := append([]string(nil), layout.Cache...)
 	for _, path := range packageCacheDataRoots() {
 		if packageCacheDirectoryAvailable(path) == nil {
 			roots = append(roots, path)
 		}
 	}
 	return roots
-}
-
-// packageCacheDataRelRoots are package stores below Linux's data convention.
-// Their surrounding tool homes also contain global installations and executables.
-var packageCacheDataRelRoots = []string{
-	"pnpm/store",
-	"NuGet/http-cache",
-	"NuGet/plugin-cache",
 }
 
 func packageCacheDataRoots() []string {
