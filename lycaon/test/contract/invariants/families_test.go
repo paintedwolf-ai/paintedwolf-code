@@ -1,6 +1,8 @@
 package invariants_test
 
 import (
+	"slices"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/catalogload"
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
@@ -9,15 +11,17 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/failclosed"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
+	"github.com/lycaon/lycaon/test/contract/invariants/renderedsurface"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
 	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
+	"github.com/lycaon/lycaon/test/contract/invariants/vocabsets"
 )
 
 // The prompt-render family runs in its own package's binary; see
 // promptrender.TestPromptRenderInvariants.
-var families = []invariants.Family{
+var coreFamilies = []invariants.Family{
 	forbiddencalls.Family,
 	catalogload.Family,
 	specsync.Family,
@@ -30,3 +34,12 @@ var families = []invariants.Family{
 	closure.Family,
 	failclosed.Family,
 }
+
+// structuralFamilies registers cross-tree structural invariant families.
+// Each family declares its own NeedsTypes flag and plugs in here.
+var structuralFamilies = []invariants.Family{
+	vocabsets.Family,
+	renderedsurface.Family,
+}
+
+var families = slices.Concat(coreFamilies, structuralFamilies)

@@ -61,7 +61,7 @@ func extendBodyProjection(ctx context.Context, recallAvailable bool, before, pro
 
 func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message) (api.Message, bool) {
 	raw := row.Content
-	if row.ModelProjected {
+	if row.RequestAssembly.ModelProjected {
 		raw = row.ToolResult.Content
 	}
 	content, fitted, isHistory := raw, len(raw) <= 2048, false
@@ -108,7 +108,7 @@ func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message)
 	row.Authority = api.ContentAuthorityNone
 	row.Content = content
 	row.ContentParts = nil
-	row.ModelProjected = false
+	row.RequestAssembly.ModelProjected = false
 	result := *row.ToolResult
 	result.Content = content
 	row.ToolResult = &result

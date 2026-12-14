@@ -4,15 +4,11 @@ import "encoding/json"
 
 // Policy feedback rows carry rendered guidance for the model and, per entry, a
 // structured part the host reads for retention. The writer is the session's
-// guidance delivery; these constants are the one definition both sides use.
+// guidance delivery; HostSignalPolicyFeedback and the ContentSource* constants
+// in content_sources.go are the one definition both sides use.
 const (
 	// HostSignalPolicyFeedback identifies a queued policy advisory row.
 	HostSignalPolicyFeedback = "policy_feedback"
-	// ContentSourcePolicyGuidance marks the rendered guidance part.
-	ContentSourcePolicyGuidance = "policy_guidance"
-	// ContentSourcePolicyFeedback marks the structured entry part. It is host
-	// data: model projection omits it.
-	ContentSourcePolicyFeedback = "policy_feedback"
 )
 
 func isPolicyFeedbackMessage(msg Message) bool {

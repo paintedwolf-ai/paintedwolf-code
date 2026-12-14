@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // AgentsMDPolicyDelivery carries resolved policy messages and active-root layout facts.
@@ -68,9 +69,10 @@ func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistor
 }
 
 func projectPolicyLocation(msg api.Message) (string, string, bool) {
-	if msg.Role != api.MessageRoleSystem || msg.Origin != api.MessageOriginProject ||
-		msg.Authority.Effective() != api.ContentAuthorityDeveloper || msg.TrustTier.Effective() != api.ContentTrustTierTrusted ||
-		len(msg.ContentParts) != 0 || msg.SourceContext == nil || len(msg.SourceContext.Locations) != 1 {
+	if msg.RequestAssembly.Role != requestframe.ProjectGuidance || msg.Role != api.MessageRoleSystem ||
+		msg.Origin != api.MessageOriginProject || msg.Authority.Effective() != api.ContentAuthorityDeveloper ||
+		msg.TrustTier.Effective() != api.ContentTrustTierTrusted || len(msg.ContentParts) != 0 ||
+		msg.SourceContext == nil || len(msg.SourceContext.Locations) != 1 {
 		return "", "", false
 	}
 	loc := msg.SourceContext.Locations[0]

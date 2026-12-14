@@ -1,0 +1,38 @@
+package requestframe
+
+// Role identifies the purpose of a transient, host-assembled request row.
+type Role string
+
+const (
+	HistoryCoverage Role = "history_coverage"
+	ContextTrim     Role = "context_trim"
+	SkillProcedure  Role = "skill_procedure"
+	SkillPointer    Role = "skill_pointer"
+	ProjectGuidance Role = "project_guidance"
+)
+
+// Properties controls history fitting and placement around a cut.
+type Properties struct {
+	Metadata         bool
+	ProjectedHistory bool
+	HistoryBoundary  bool
+}
+
+// State holds transient prompt-assembly state outside HTTP and SSE.
+type State struct {
+	// Role is assigned by the producer during prompt assembly.
+	Role Role
+	// ModelProjected prevents repeated data marking within one request.
+	ModelProjected bool
+}
+
+var roleProperties = map[Role]Properties{
+	HistoryCoverage: {Metadata: true, ProjectedHistory: true, HistoryBoundary: true},
+	ContextTrim:     {Metadata: true, ProjectedHistory: true, HistoryBoundary: true},
+	SkillProcedure:  {Metadata: true, ProjectedHistory: true},
+	SkillPointer:    {Metadata: true, ProjectedHistory: true},
+	ProjectGuidance: {},
+}
+
+// Properties returns the declared request behavior. Ordinary rows have no frame properties.
+func (r Role) Properties() Properties { return roleProperties[r] }

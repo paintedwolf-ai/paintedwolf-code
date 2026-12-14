@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type RequestBudgets interface {
@@ -255,7 +256,7 @@ func rowsFromCut(rows []api.Message, held int64) ([]api.Message, int64) {
 	for _, row := range rows {
 		lo := bounds.minOrd(row)
 		switch {
-		case row.ID == historyCoverageNoticeID:
+		case row.RequestAssembly.Role.Properties().HistoryBoundary:
 		case row.Ord > 0 && lo < held && !row.ContextPinned:
 			if firstDropped == 0 || lo < firstDropped {
 				firstDropped = lo
@@ -320,7 +321,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 	rows := make([]api.Message, 0, len(history))
 	prior := false
 	for i, row := range history {
-		if row.ID == historyCoverageNoticeID {
+		if row.RequestAssembly.Role == requestframe.HistoryCoverage {
 			prior = true
 			for _, after := range history[i+1:] {
 				if after.Ord > 0 {
@@ -402,7 +403,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 		kept := fitted[:0:0]
 		for _, row := range fitted {
-			if row.ID != historyCoverageNoticeID && row.ID != "host-context-trim-notice" {
+			if !row.RequestFrame.Properties().HistoryBoundary {
 				kept = append(kept, row)
 			}
 		}
@@ -421,11 +422,7 @@ func (m *Service) fitWithOmissionNotice(ctx context.Context, recall bool, cfg co
 		if err != nil {
 			return nil, err
 		}
-		reference := compaction.ContextMessage{ID: notice.ID, Role: string(notice.Role),
-			ContextMessageProvenance: compaction.ContextMessageProvenance{
-				Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
-			},
-			Content: notice.Content, ContextPinned: true}
+		reference := compaction.ContextMessageFromAPI(*notice)
 		fitted = compaction.DeterministicFitWithReserve(cfg, append([]compaction.ContextMessage{reference}, contexts...), tokens, reserve)
 		nextFrom, nextThrough := omittedOrdinals(rows, fitted)
 		if nextFrom == from && nextThrough == through {
