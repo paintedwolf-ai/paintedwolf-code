@@ -5,6 +5,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
+from vocab_catalog import load_wire_enum_group
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.reference_resolver import ADMITTED_URL_KINDS, Citation, PermittedScope, has_citable_observation, parse_handle, resolve_citation
 from grounding.sidecar_driver import (
@@ -108,9 +109,10 @@ def adjudicate_refusals(receipt: dict, call_joins: list[dict], wire: Path) -> li
     witness = receipt.get("delivery_witness", {})
     owners = {row["id"]: row["session_id"] for row in receipt.get("host_model_calls", [])}
     projections = {session: [] for session in sessions}
+    conversation = load_wire_enum_group("LLMCaller", "conversation")
     for ordinal, call in enumerate(call_joins):
         session = owners.get(call["host_call_id"])
-        if session in projections and call["caller"] in {"coordinator", "worker"}:
+        if session in projections and call["caller"] in conversation:
             path = wire / f"{call['reservation_id']}-request.json"
             projections[session].append((ordinal, call["reservation_id"], json.loads(path.read_bytes())["messages"]))
     tools = {
