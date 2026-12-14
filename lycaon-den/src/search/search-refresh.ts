@@ -1,4 +1,5 @@
 import type { SearchIssueReason, SearchResponse } from "../api/types.ts";
+import { SEARCH_ISSUE_REASON } from "../api/vocab.generated.ts";
 
 const SEARCH_ISSUE_REASON_META = {
   result_limit: { catalogWarming: false, indexWarming: false, needsRefinement: true, canAdvance: false },

@@ -298,7 +298,6 @@ const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {
   reason: "This location belongs to a worker workspace, outside the project tree.",
 };
 
-const SOURCE_ENTRY_KIND_UNKNOWN = "unknown" as const;
 const HOST_ENTRY_KIND_MISSING = "missing" as const;
 
 function resolveAddressedEntryKind(path: string, entryKind?: SourceEntryKind): SourceEntryKind {

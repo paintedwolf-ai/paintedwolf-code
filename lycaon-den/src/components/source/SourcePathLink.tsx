@@ -31,7 +31,7 @@ import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import type { ScopeChangeKind } from "../../files/components/files-scope-change-mark.ts";
-import { NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
+import { NAVIGATION_ENTRY_KIND, NAVIGATION_STATUS } from "../../api/vocab.generated.ts";
 
 export type SourcePathVariant = {
   size?: "sm";
