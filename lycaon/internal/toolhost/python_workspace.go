@@ -120,7 +120,8 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 	if strings.HasPrefix(trimmed, "@") {
 		rest := strings.TrimPrefix(trimmed, "@")
 		label, sub, _ := strings.Cut(rest, "/")
-		if label == projectroot.VirtualScratchLabel || label == projectroot.VirtualOutputLabel {
+		if virtual, ok := projectroot.CanonicalVirtualRootLabel(label); ok {
+			label = virtual
 			if forScript {
 				if sub == "" {
 					return pythonruntime.DefaultGuestWorkspaceMount + "/@" + label, nil

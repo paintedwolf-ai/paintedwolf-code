@@ -34,14 +34,14 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 		return nil
 	}
 	mode := s.Config.WriteGroundingMode()
-	if mode == "off" {
+	if mode == grounding.ModeOff {
 		return nil
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
 	if sessionID == "" {
 		return nil
 	}
-	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.EscalateMode == "block" {
+	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.Blocks() {
 		return s.formatReject(policycode.FindingUngrounded, map[string]any{"reason": "grounding_escalated"})
 	}
 	if s.Ledger == nil {
@@ -66,13 +66,13 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 			&state,
 			s.Config.CircuitBreaker.MaxUngroundedWarnings,
 			s.Config.CircuitBreaker.MaxConsecutiveUngrounded,
-			s.Config.CircuitBreaker.EscalateMode == "block",
+			s.Config.CircuitBreaker.Blocks(),
 		)
 		s.State.Set(sessionID, state)
-		if state.Escalated || mode == "block" {
+		if state.Escalated || mode == grounding.ModeBlock {
 			return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
 		}
-	} else if mode == "block" {
+	} else if mode == grounding.ModeBlock {
 		return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
 	}
 	if s.Nudger != nil {

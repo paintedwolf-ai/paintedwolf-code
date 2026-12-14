@@ -95,6 +95,9 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err := cfg.ValidateSocketArg(known); err != nil {
 		return err
 	}
+	if err := cfg.ValidateCommandActivity(known); err != nil {
+		return err
+	}
 	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
 		return err
 	}

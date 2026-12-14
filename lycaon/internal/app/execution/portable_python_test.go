@@ -73,7 +73,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	})
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
@@ -250,7 +250,7 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "start host with missing image", err)
 	for range 2 {
 		if rt.Host.Commands.PortablePythonAvailable() {

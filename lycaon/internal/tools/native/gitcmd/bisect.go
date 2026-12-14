@@ -16,9 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// bisectReads change neither the work tree nor the session.
-var bisectReads = map[string]bool{"git bisect log": true, "git bisect terms": true, "git bisect visualize": true, "git bisect view": true}
-
 func bisectOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	operands := bound.Operands().Values()
 	switch spec.Name {

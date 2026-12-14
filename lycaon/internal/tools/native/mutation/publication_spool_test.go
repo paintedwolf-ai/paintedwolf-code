@@ -23,7 +23,7 @@ func (q *stagingQuota) ReserveSpill(ctx context.Context, n int64) (func(), error
 		return nil, err
 	}
 	if q.refuse {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
 	}
 	q.used += n
 	return sync.OnceFunc(func() { q.used -= n }), nil
@@ -107,7 +107,7 @@ func TestRedirectMetadataAdmissionRefusesBeforeStorage(t *testing.T) {
 		t.Fatal("unadmitted metadata returned staging storage")
 	}
 	var limit *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &limit) || limit.Account != "state" {
+	if !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" {
 		t.Fatalf("metadata admission = %v", err)
 	}
 	if h.quota.used != 0 || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) || h.read("out") != "original" {

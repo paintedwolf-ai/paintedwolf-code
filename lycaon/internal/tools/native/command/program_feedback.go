@@ -298,8 +298,7 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 	}
 	sinkOptions := map[string]bool{}
 	for _, form := range spec.Forms {
-		switch form.ValueRole {
-		case "credentials", "header", "body", "part":
+		if toolcontract.CommandValueRole(form.ValueRole).SecretSink {
 			for _, sp := range form.Spellings {
 				sinkOptions[sp] = true
 			}

@@ -111,7 +111,7 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *programRun) (string, error) {
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	readOnly := run != nil && (run.tc.Source.ReadOnly || run.tc.Source.AskMode || !run.surface.AllowsEffects(mutation))
-	mode, ok := commandmode.SelectPythonMode(spec, readOnly)
+	mode, ok := commandmode.SelectAuthorityMode(spec, readOnly)
 	if !ok {
 		return "", fmt.Errorf("native %s contract has no mode for the selected authority", spec.Name)
 	}

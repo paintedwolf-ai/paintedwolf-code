@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 func cacheRootFixture(t *testing.T) string {
@@ -26,12 +27,9 @@ func cacheRootFixture(t *testing.T) string {
 	return home
 }
 
-func assertCacheRootSet(t *testing.T, home, config string, conventions []string) {
+func assertCacheRootSet(t *testing.T, home string, conventions []string) {
 	t.Helper()
-	want := append(slices.Clone(conventions),
-		filepath.Join(home, ".bun/install/cache"), filepath.Join(home, ".npm/_cacache"),
-		filepath.Join(home, ".cargo/registry"), filepath.Join(home, ".cargo/git"),
-		filepath.Join(config, "go/telemetry"), fspath.CanonicalPath(filepath.Join(home, "granted")))
+	want := slices.Concat(conventions, toolchain.ResidualRoots(), []string{fspath.CanonicalPath(filepath.Join(home, "granted"))})
 	got := standardCacheDataRoots()
 	if !slices.Equal(got, want) {
 		t.Errorf("default root set:\n got %q\nwant %q", got, want)

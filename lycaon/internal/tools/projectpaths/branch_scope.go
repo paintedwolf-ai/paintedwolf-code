@@ -71,7 +71,7 @@ func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		// layout instead of re-resolving the display spelling through the root
 		// grammar. Branch-meta locations (the branch root itself, .git, ...) are
 		// not root-scoped and stay outside this check.
-		if dir, _, _ := strings.Cut(filepath.ToSlash(filepath.Clean(branchRel)), "/"); strings.HasPrefix(dir, "root-") {
+		if projectroot.IsRootScopedBranchRel(branchRel) {
 			if _, ok := projectroot.RootForBranchRel(tctx.Source.Roots, branchRel); !ok {
 				return Resolved{}, rootResolveErr(tctx, fmt.Errorf("%w: branch location %q does not match an attached root", projectroot.ErrUnknownRootLabel, modelPath), modelPath)
 			}

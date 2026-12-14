@@ -49,10 +49,8 @@ func runCommandSnapshotCapture(
 	if toolName != "command" {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_is_command_only"})
 	}
-	for _, key := range []string{"terminal_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-		if value, exists := args[key]; exists && value != nil && value != false && value != "" {
-			return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
-		}
+	if field := tools.CommandCaptureConflict(args, tools.CommandSnapshotCapture); field != "" {
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": field})
 	}
 
 	cfg, _ := args["snapshot_capture"].(map[string]any)

@@ -205,9 +205,17 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"network-outbound", "/run/user/1000/bus", RecoverCredentialStore, "/run/user/1000/bus", ""},
 		{"network-outbound", "/var/run/mDNSResponder", RecoverNone, "", ""},
 		{"network-outbound", "/private/var/run/mDNSResponder", RecoverNone, "", ""},
+		{"network-outbound", "/run/nscd/socket", RecoverNone, "", ""},
+		{"network-outbound", "/var/run/nscd/socket", RecoverNone, "", ""},
 		{"network-outbound", "/Users/p/repo/.git/fsmonitor--daemon.ipc", RecoverNone, "", ""},
 		{"network-outbound", "/Users/p/repo/.git/worktrees/w1/fsmonitor--daemon.ipc", RecoverNone, "", ""},
 		{"network-outbound", "fsmonitor--daemon.ipc", RecoverNone, "", ""},
+		{"file-write-create", "/proc/12/coredump_filter", RecoverNone, "", ""},
+		{"file-write-create", "/tmp/hsperfdata_runner/12", RecoverNone, "", ""},
+		{"file-write-create", "/tmp/hsperfdata_runner", RecoverNone, "", ""},
+		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12/mem", ""},
+		{"file-write-create", "/tmp/hsperfdata_runner/escape/file", RecoverWriteRoot, "/tmp/hsperfdata_runner/escape/file", ""},
+		{"file-write-create", "/tmp/pw-temp-location-1", RecoverWriteRoot, "/tmp/pw-temp-location-1", ""},
 		{"network-outbound", "remote:*:5432", RecoverOutboundPort, "", "5432"},
 		{"network-bind", "local:*:8080", RecoverLocalListen, "", "8080"},
 		{"network-bind", "/Users/p/.colima/_lima/_networks/user-v2/user-v2_fd.sock", RecoverHostExecution, "", ""},
@@ -378,7 +386,8 @@ func TestCredentialStoreRefusalsRouteToCredentialStoreCapability(t *testing.T) {
 
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve project", err)
-	rules, err := filesystemRules(Confinement{Roots: []string{project}})
+	stores := OSCredentialStores{Paths: []string{"~/Library/Keychains/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"}}
+	rules, err := filesystemRules(Confinement{Roots: []string{project}, CredentialStore: CredentialStoreAccess{Declared: stores}})
 	testutil.FailErr(t, "build rules", err)
 
 	for _, target := range []string{

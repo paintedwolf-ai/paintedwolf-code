@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const procSubstPrefix = "/dev/fd/"
@@ -285,7 +286,7 @@ func (entry *procSubstEntry) isExpectedConsumerClosure() bool {
 			return true
 		}
 	}
-	if last := entry.frame.state.last; last != nil && last.Command == "external" {
+	if last := entry.frame.state.last; last != nil && toolcontract.IsExternalLaunchForm(last.Command) {
 		var executor ExecutorClosure
 		if errors.As(last.Diagnostic, &executor) && executor.ExpectedConsumerClosure() {
 			return true

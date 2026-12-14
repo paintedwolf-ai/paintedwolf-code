@@ -155,7 +155,7 @@ func buildComposedApprovalRaise(
 	collected preparedPreInvokeCollection,
 	tc tools.ToolContext,
 ) toolApprovalRaise {
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == api.ApprovalTargetKindSecret })
 	if len(collected.reviews) == 1 {
 		req := collected.reviews[0].Request
 		singleAction := hitl.ComposedApprovalAction(action, collected.reviews)
@@ -627,29 +627,40 @@ func (e *Executor) bindPreflightStageOperation(evalTool string, command toolcont
 	return &bound
 }
 
+// capabilityReviewDenialCodeAndPath is the refusal a declined capability card
+// reports for its first target kind that has one; a path-backed refusal also
+// names the target's label. The switch names every approval target kind.
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
 		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
-		case "write_root", "credential_file", "key_material":
+		case api.ApprovalTargetKindWriteRoot, api.ApprovalTargetKindCredentialFile, api.ApprovalTargetKindKeyMaterial:
 			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
-		case "read_path":
+		case api.ApprovalTargetKindReadPath:
 			return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
-		case "path":
+		case api.ApprovalTargetKindPath:
 			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
 				return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 			}
 			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
-		case "socket":
+		case api.ApprovalTargetKindSocket:
 			return policycode.SandboxSocketPathDenied, strings.TrimSpace(target.Label)
-		case "process_control", "credential_store", "host_execution":
+		case api.ApprovalTargetKindProcessControl, api.ApprovalTargetKindCredentialStore, api.ApprovalTargetKindHostExecution:
 			return policycode.SandboxExecutionCapabilityDenied, ""
-		case "direct_ip":
+		case api.ApprovalTargetKindDirectIP:
 			return policycode.SandboxDirectIpDenied, ""
-		case "local_port":
+		case api.ApprovalTargetKindLocalPort:
+			return policycode.SandboxLocalPortDenied, ""
 			return localPortDenialCode(target), ""
+		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
+			return isolation.CodeLocalNetworkDenied, ""
+		case api.ApprovalTargetKindAction, api.ApprovalTargetKindActionSet, api.ApprovalTargetKindTool,
+			api.ApprovalTargetKindHostResource, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
+			api.ApprovalTargetKindSecret, api.ApprovalTargetKindSecretRecipient,
+			api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
+			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
 	}
 	return policycode.SandboxApprovalUnavailable, ""
@@ -673,7 +684,7 @@ func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

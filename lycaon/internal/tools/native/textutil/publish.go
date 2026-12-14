@@ -79,10 +79,9 @@ func uniqOutput(inv *invocation, operands commandprogram.Fields, run func(*nativ
 	return inv.settleStage(stage, run(nativeutility.NewOutput(inv.ctx, stage, "stream_bytes", inv.limit("stream_bytes"))))
 }
 
-// effectMode names the catalog mode of commands with several: sort -o,
-// iconv -o and uniq OUTPUT write; every other form reads. sed's mode is
-// resolved by its admitted prepared plan.
+// effectMode names the mode the catalog's declared conditions select. sed's
+// mode is resolved by its admitted prepared plan.
 func (o *Owners) effectMode(argv commandprogram.BoundArgv) string {
-	mode, _ := commandmode.SelectMultiMode(o.specs[argv.Command], argv)
+	mode, _ := commandmode.SelectMode(o.specs[argv.Command], argv)
 	return mode
 }

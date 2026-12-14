@@ -57,7 +57,7 @@ func NewSimpleAmbientGroundingGate(cfg grounding.GroundingConfig) *SimpleAmbient
 // CheckTurn evaluates coordinator sessions for post-turn grounding gaps.
 func (g *SimpleAmbientGroundingGate) CheckTurn(_ context.Context, in AmbientGroundingInput) grounding.GroundingVerdict {
 	mode := g.cfg.AmbientPostTurnMode()
-	if mode == "off" || in.LastAuditHostAssembled {
+	if mode == grounding.ModeOff || in.LastAuditHostAssembled {
 		return grounding.GroundingVerdict{OK: true}
 	}
 	if len(in.Jobs) == 0 {
@@ -176,7 +176,7 @@ func (g *AmbientGroundingCoordinator) IsEscalated(sessionID string) bool {
 	if g == nil || g.State == nil {
 		return false
 	}
-	if g.Config.CircuitBreaker.EscalateMode != "block" {
+	if !g.Config.CircuitBreaker.Blocks() {
 		return false
 	}
 	return g.State.IsEscalated(sessionID) || g.State.IsEscalated(ambientStateKey(sessionID))
@@ -220,10 +220,10 @@ func (g *AmbientGroundingCoordinator) AfterPrompt(ctx context.Context, sessionID
 }
 
 func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Context, sessionID string, in AmbientGroundingInput) error {
-	if g.Config.PostTurn.Mode == "off" || g.State == nil {
+	if g.Config.PostTurn.Mode == grounding.ModeOff || g.State == nil {
 		return nil
 	}
-	blockMode := g.Config.CircuitBreaker.EscalateMode == "block"
+	blockMode := g.Config.CircuitBreaker.Blocks()
 	state := g.State.Get(sessionID)
 	wasTripped := state.Tripped || state.Escalated
 	if in.LastAuditRepairExhausted {

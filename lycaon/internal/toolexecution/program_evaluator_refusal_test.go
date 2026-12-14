@@ -197,7 +197,7 @@ func TestProgramEvaluatorRefusalDoesNotMaskUnknownPreparationFailure(t *testing.
 	testutil.FailErr(t, "freeze actual frame", err)
 	defer frame.Close()
 	before := memory.InUse()
-	original := errors.Join(&toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}, &toolcontract.ProgramMemoryLimitError{Account: "state", Maximum: 123, Observed: 124})
+	original := errors.Join(&toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}, &toolcontract.ProgramMemoryLimitError{LimitID: "state", Maximum: 123, Observed: 124})
 	provenance := errors.New("fixture ledger attribution mismatch")
 	delivery, err := (&Rejections{}).RenderProgramRefusal(t.Context(), frame, memory, evaluatorScreen(t, memory), tc, original, provenance, nil)
 	if delivery != nil || !errors.Is(err, provenance) || memory.InUse() != before {
@@ -210,7 +210,7 @@ func TestProgramFramePrepaysFeedbackBeforeCapture(t *testing.T) {
 	memory := stageMemory(t, programFeedbackAllowance-1)
 	frame, err := FreezeProgramFrame(t.Context(), parent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "printf changed > output"}}, memory)
 	var limit *toolcontract.ProgramMemoryLimitError
-	if frame.lifetime != nil || !errors.As(err, &limit) || limit.Account != "state" || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
+	if frame.lifetime != nil || !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("frame escaped prepaid delivery admission: %+v %v %+v", frame, err, memory.InUse())
 	}
 }

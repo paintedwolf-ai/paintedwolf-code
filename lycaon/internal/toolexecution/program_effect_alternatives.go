@@ -206,195 +206,151 @@ func withinDir(root, target string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// candidateReadOnlyForm builds the read-only form the bound mode's catalog
+// alternative declares: the stage argv with options dropped or one added, or
+// a replacement command over the bound operands or the single target path.
 func candidateReadOnlyForm(bound toolcontract.BoundOperation, effect NativeEffect) (argv []string, nextAction string) {
-	cmd := bound.Command()
-	boundMode := bound.Mode()
-	stageArgv := effect.Stage.Argv
-	switch cmd {
-	case "find":
-		if boundMode != "-delete" || len(stageArgv) < 2 {
-			return nil, ""
-		}
-		filtered := make([]string, 0, len(stageArgv))
-		for _, w := range stageArgv {
-			if w == "-delete" {
-				continue
-			}
-			filtered = append(filtered, w)
-		}
-		if len(filtered) == len(stageArgv) {
-			return nil, ""
-		}
-		return filtered, "list_delete_targets"
-
-	case "sed":
-		if boundMode != "-i" || effect.Argv == nil || len(effect.Argv.PathTargets) == 0 {
-			return nil, ""
-		}
-		stripped, ok := stripInPlaceFlag("sed", stageArgv)
-		if !ok {
-			return nil, ""
-		}
-		return stripped, "preview_stream"
-
-	case "yq":
-		if boundMode != "-i" || effect.Argv == nil || len(effect.Argv.PathTargets) == 0 {
-			return nil, ""
-		}
-		stripped, ok := stripInPlaceFlag("yq", stageArgv)
-		if !ok {
-			return nil, ""
-		}
-		return stripped, "preview_query"
-
-	case "code-rewrite":
-		if boundMode != "mutation" || len(stageArgv) < 2 || slices.Contains(stageArgv, "--dry-run") {
-			return nil, ""
-		}
-		return append(slices.Clone(stageArgv), "--dry-run"), "dry_run_preview"
-
-	case "patch":
-		if boundMode != "mutation" || len(stageArgv) < 2 || slices.Contains(stageArgv, "--dry-run") {
-			return nil, ""
-		}
-		return append(slices.Clone(stageArgv), "--dry-run"), "dry_run_preview"
-
-	case "git rm", "git mv":
-		if boundMode != "mutation" || len(stageArgv) < 3 || slices.Contains(stageArgv, "-n") || slices.Contains(stageArgv, "--dry-run") {
-			return nil, ""
-		}
-		return insertAfterCommandPrefix(cmd, stageArgv, "--dry-run"), "dry_run_preview"
-
-	case "git apply":
-		if boundMode != "mutation" || len(stageArgv) < 3 || slices.Contains(stageArgv, "--check") {
-			return nil, ""
-		}
-		return insertAfterCommandPrefix("git apply", stageArgv, "--check"), "check_patch"
-
-	case "rm", "rmdir":
-		if effect.Argv == nil || len(effect.Argv.Operands) == 0 {
-			return nil, ""
-		}
-		args := []string{"ls", "-ld"}
-		needDash := false
-		for _, op := range effect.Argv.Operands {
-			if strings.HasPrefix(op, "-") {
-				needDash = true
-				break
-			}
-		}
-		if needDash {
-			args = append(args, "--")
-		}
-		args = append(args, effect.Argv.Operands...)
-		return args, "list_delete_targets"
-
-	case "edit", "replace-lines", "jq-edit":
-		path := extractSingleTargetPath(effect)
-		if path == "" {
-			return nil, ""
-		}
-		args := []string{"cat", "-n"}
-		if strings.HasPrefix(path, "-") {
-			args = append(args, "--")
-		}
-		args = append(args, path)
-		return args, "inspect_target"
-	}
-	return nil, ""
-}
-
-func stripInPlaceFlag(command string, argv []string) ([]string, bool) {
 	specs, err := compiledAlternativeSpecs()
 	if err != nil {
-		return nil, false
+		return nil, ""
 	}
-	spec, ok := specs[command]
-	if !ok || len(argv) < 2 {
-		return nil, false
+	spec, ok := specs[bound.Command()]
+	if !ok {
+		return nil, ""
 	}
-	out := make([]string, 0, len(argv))
-	out = append(out, argv[0])
+	requirement, ok := spec.Effect(bound.Mode())
+	if !ok || requirement.Alternative == nil {
+		return nil, ""
+	}
+	alt := requirement.Alternative
+	if alt.RequiresPathTargets && (effect.Argv == nil || len(effect.Argv.PathTargets) == 0) {
+		return nil, ""
+	}
+	stageArgv := effect.Stage.Argv
+	switch {
+	case len(alt.DropOptions) > 0:
+		argv = dropOptions(spec, stageArgv, alt.DropOptions)
+	case alt.AddOption != "":
+		argv = addOption(spec, stageArgv, alt.AddOption)
+	case len(alt.Command) > 0:
+		argv = replacementCommand(alt, effect)
+	}
+	if len(argv) == 0 {
+		return nil, ""
+	}
+	return argv, alt.NextAction
+}
+
+// dropOptions removes every spelling of the dropped forms before "--",
+// with the value an optional-attached form carries, and refuses a result
+// that still binds one of them.
+func dropOptions(spec toolcontract.CommandSpecification, argv []string, keys []string) []string {
+	words := strings.Fields(spec.Name)
+	if len(argv) <= len(words) {
+		return nil
+	}
+	var forms []toolcontract.OptionForm
+	for _, form := range spec.Forms {
+		if slices.Contains(keys, form.Spellings[0]) {
+			forms = append(forms, form)
+		}
+	}
+	out := slices.Clone(argv[:1])
 	removed := false
-	endOfOptions := false
 	for i := 1; i < len(argv); i++ {
 		w := argv[i]
-		if endOfOptions {
-			out = append(out, w)
-			continue
-		}
 		if w == "--" {
-			endOfOptions = true
+			out = append(out, argv[i:]...)
+			break
+		}
+		form, exact, attached := matchDroppedForm(forms, w)
+		if !exact && !attached {
 			out = append(out, w)
 			continue
 		}
-		if command == "sed" {
-			if w == "-i" || w == "-I" || w == "--in-place" {
-				removed = true
-				if i+1 < len(argv) && argv[i+1] == "" {
-					i++
-				}
-				continue
-			}
-			if strings.HasPrefix(w, "-i") || strings.HasPrefix(w, "-I") || strings.HasPrefix(w, "--in-place=") {
-				removed = true
-				continue
-			}
+		removed = true
+		if exact && form.Consumption == "optional-attached-or-empty" && i+1 < len(argv) && argv[i+1] == "" {
+			i++
 		}
-		if command == "yq" {
-			if w == "-i" || w == "--inplace" {
-				removed = true
-				continue
-			}
-		}
-		out = append(out, w)
 	}
 	if !removed {
-		return nil, false
+		return nil
 	}
 	fields := make(commandprogram.Fields, len(out))
 	for i, w := range out {
 		fields[i] = commandprogram.Field{Value: w}
 	}
-	bound, err := (commandprogram.CatalogBinder{}).Bind(spec, fields)
+	rebound, err := (commandprogram.CatalogBinder{}).Bind(spec, fields)
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	if _, stillInPlace := bound.Last("-i"); stillInPlace {
-		return nil, false
+	for _, key := range keys {
+		if _, still := rebound.Last(key); still {
+			return nil
+		}
 	}
-	if _, stillInPlace := bound.Last("-I"); stillInPlace {
-		return nil, false
-	}
-	return out, true
+	return out
 }
 
-func insertAfterCommandPrefix(command string, argv []string, flag string) []string {
-	parts := strings.Split(command, " ")
-	idx := 1
-	if parts[0] == "git" && len(parts) > 1 {
-		for idx < len(argv) {
-			word := argv[idx]
-			switch {
-			case word == "-C" || word == "-c":
-				idx += 2
-				continue
-			case strings.HasPrefix(word, "-C") || strings.HasPrefix(word, "-c") || word == "--no-pager":
-				idx++
+// matchDroppedForm reports a word that is a dropped form's spelling, or that
+// spelling with an attached value when the form takes one.
+func matchDroppedForm(forms []toolcontract.OptionForm, word string) (toolcontract.OptionForm, bool, bool) {
+	for _, form := range forms {
+		for _, spelling := range form.Spellings {
+			if word == spelling {
+				return form, true, false
+			}
+			if form.Arity == 0 {
 				continue
 			}
-			break
+			long := strings.HasPrefix(spelling, "--")
+			if (long && strings.HasPrefix(word, spelling+"=")) || (!long && len(spelling) == 2 && strings.HasPrefix(word, spelling)) {
+				return form, false, true
+			}
 		}
-		idx += len(parts) - 1
 	}
+	return toolcontract.OptionForm{}, false, false
+}
+
+// addOption appends the option to a one-word command and places it after the
+// subcommand of a subcommand form, past the global options before it.
+func addOption(spec toolcontract.CommandSpecification, argv []string, option string) []string {
+	words := strings.Fields(spec.Name)
+	if len(argv) <= len(words) || slices.Contains(argv, option) {
+		return nil
+	}
+	if len(words) == 1 {
+		return append(slices.Clone(argv), option)
+	}
+	idx := 1 + spec.GlobalOptionWords(argv[1:]) + len(words) - 1
 	if idx > len(argv) {
 		idx = len(argv)
 	}
-	out := make([]string, 0, len(argv)+1)
-	out = append(out, argv[:idx]...)
-	out = append(out, flag)
-	out = append(out, argv[idx:]...)
-	return out
+	return slices.Concat(argv[:idx], []string{option}, argv[idx:])
+}
+
+// replacementCommand runs the declared command over the bound operands or the
+// single target path, ending options before any dash-led operand.
+func replacementCommand(alt *toolcontract.EffectAlternative, effect NativeEffect) []string {
+	var operands []string
+	switch alt.Operands {
+	case toolcontract.AlternativeOperandsBound:
+		if effect.Argv != nil {
+			operands = effect.Argv.Operands
+		}
+	case toolcontract.AlternativeOperandsTargetPath:
+		if path := extractSingleTargetPath(effect); path != "" {
+			operands = []string{path}
+		}
+	}
+	if len(operands) == 0 {
+		return nil
+	}
+	args := slices.Clone(alt.Command)
+	if slices.ContainsFunc(operands, func(op string) bool { return strings.HasPrefix(op, "-") }) {
+		args = append(args, "--")
+	}
+	return append(args, operands...)
 }
 
 func extractSingleTargetPath(effect NativeEffect) string {

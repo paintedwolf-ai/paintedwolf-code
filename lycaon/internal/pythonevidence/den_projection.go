@@ -319,14 +319,11 @@ func LandedFileCount(pubs []pythondocuments.PublicationRecord) int {
 	}
 	seen := make(map[fileKey]struct{}, len(pubs))
 	for _, pub := range pubs {
-		if !PublicationLanded(pub) || pub.IsDir || pub.Operation == "mkdir" {
+		if !PublicationLanded(pub) || pub.IsDir || !pythonruntime.WorkspaceOpLandsFile(pub.Operation) {
 			continue
 		}
-		switch pub.Operation {
-		case "create", "write", "delete", "move":
-			key := pythondocuments.CanonicalKeyOf(pub.Target)
-			seen[fileKey{rootID: key.RootID, relPath: key.RelPath}] = struct{}{}
-		}
+		key := pythondocuments.CanonicalKeyOf(pub.Target)
+		seen[fileKey{rootID: key.RootID, relPath: key.RelPath}] = struct{}{}
 	}
 	return len(seen)
 }

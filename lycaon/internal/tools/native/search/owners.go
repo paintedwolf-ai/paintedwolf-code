@@ -161,15 +161,12 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return EffectMode(bound), true
+	return commandmode.SelectMode(spec, bound)
 }
 
-// EffectMode names the catalog effect mode a bound form selects.
-func EffectMode(argv commandprogram.BoundArgv) string {
-	if argv.Command != "find" {
-		return "always"
-	}
-	mode, _ := commandmode.FindMode(argv)
+// Mode names the catalog effect mode the bound form selects.
+func (p Prepared) Mode() string {
+	mode, _ := commandmode.SelectMode(p.spec, p.Argv)
 	return mode
 }
 
@@ -331,12 +328,17 @@ func (o *Owners) limit(id string) int64 {
 	if value, ok := o.overrides[id]; ok {
 		return value
 	}
+	limit, _ := o.catalogLimit(id)
+	return limit.Maximum
+}
+
+func (o *Owners) catalogLimit(id string) (toolcontract.ResourceLimit, bool) {
 	for _, limit := range o.catalog.Language.Limits {
 		if limit.ID == id {
-			return limit.Maximum
+			return limit, true
 		}
 	}
-	return 0
+	return toolcontract.ResourceLimit{}, false
 }
 
 // argvRejection maps a binder error to its catalog rejection.

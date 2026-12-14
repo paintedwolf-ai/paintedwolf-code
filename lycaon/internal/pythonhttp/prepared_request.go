@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-var requestSlots = []string{"headers.[].value", "auth.username", "auth.password", "body_json", "body_form.[].value", "body_text"}
+// requestSlots are the http_request arguments the schema declares as secret
+// reference slots.
+var requestSlots = secretmatch.HTTPSecretSlots()
 
 type preparedHTTP struct {
 	args map[string]any
