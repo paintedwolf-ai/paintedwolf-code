@@ -25261,6 +25261,7 @@ export interface operations {
                     "image/svg+xml": string;
                     "image/bmp": string;
                     "image/x-icon": string;
+                    "image/vnd.microsoft.icon": string;
                     "image/avif": string;
                 };
             };

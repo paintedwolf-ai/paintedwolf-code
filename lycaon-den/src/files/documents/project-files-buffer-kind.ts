@@ -1,3 +1,4 @@
+import { API_OPERATIONS } from "../../api/operations.generated.ts";
 import type {
   ProjectSourceReadResponse,
   SourceEncoding,
@@ -39,17 +40,7 @@ export function isWorkerFileBuffer(buffer: WorkerFileAddress | null | undefined)
 }
 
 /** Image MIME values accepted from host sniffing. */
-const LOCKED_IMAGE_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/gif",
-  "image/webp",
-  "image/svg+xml",
-  "image/bmp",
-  "image/x-icon",
-  "image/vnd.microsoft.icon",
-  "image/avif",
-]);
+const LOCKED_IMAGE_MIMES: ReadonlySet<string> = new Set(API_OPERATIONS.getProjectSourceRaw.imageMediaTypes);
 
 export function isLockedImageMime(mime: string | null | undefined): boolean {
   const m = (mime ?? "").trim().toLowerCase();

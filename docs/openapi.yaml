@@ -5610,6 +5610,7 @@ paths:
       tags:
         - projects
       operationId: getProjectSourceRaw
+      x-image-response: true
       summary: Read a jailed image payload for the in-app image viewer
       description: |
         Streams image bytes under the same path jail as GET /source. Content
@@ -5672,6 +5673,10 @@ paths:
                 type: string
                 format: binary
             image/x-icon:
+              schema:
+                type: string
+                format: binary
+            image/vnd.microsoft.icon:
               schema:
                 type: string
                 format: binary

@@ -13637,3 +13637,8 @@ type WorkspacePreparation struct {
 	UnreadableEntries int64                      `json:"unreadable_entries,omitempty"`
 	NotClonableReason WorkspaceNotClonableReason `json:"not_clonable_reason,omitempty"`
 }
+
+// GetProjectSourceRawImageMediaTypes lists the binary image formats returned by getProjectSourceRaw.
+func GetProjectSourceRawImageMediaTypes() []string {
+	return []string{"image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/vnd.microsoft.icon", "image/webp", "image/x-icon"}
+}
