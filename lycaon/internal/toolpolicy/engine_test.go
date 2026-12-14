@@ -340,3 +340,60 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 		t.Fatalf("expected ErrFormatInvalid for read, got %v", err)
 	}
 }
+
+type perToolRuleEvaluator struct {
+	deny map[string]string
+}
+
+func (p perToolRuleEvaluator) Evaluate(_ context.Context, evalCtx rules.EvalContext) (*rules.RuleOutcome, error) {
+	if code, blocked := p.deny[evalCtx.ToolName]; blocked {
+		return &rules.RuleOutcome{Allowed: false, Code: code}, nil
+	}
+	return &rules.RuleOutcome{Allowed: true}, nil
+}
+
+func TestEngineListForPromptFiltersDeniedRecallViewsAndDropsEmptyRecordOnlyRecall(t *testing.T) {
+	recordOnlySchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"record": map[string]any{"type": "object"},
+		},
+	}
+	genericSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query":  map[string]any{"type": "string"},
+			"record": map[string]any{"type": "object"},
+		},
+	}
+	sess := &api.Session{ID: "sess-recall-filter", AgentType: "coordinator", Posture: api.SessionPostureBuild}
+
+	// Record-only recall with its sole scan.summary view denied by rule must be dropped completely.
+	engDrop := NewEngine(EngineDeps{
+		ToolLister: listInvoker{metas: []tools.ToolMeta{
+			{Name: "recall", RecallViews: []string{"scan.summary"}, ArgsSchema: recordOnlySchema},
+		}},
+		Rules: perToolRuleEvaluator{deny: map[string]string{"scan_summary": "DENIED_BY_RULE"}},
+	})
+	if got := engDrop.ListForPrompt(t.Context(), sess, "coordinator"); len(got) != 0 {
+		t.Fatalf("record-only recall with all views denied must be dropped, got %+v", got)
+	}
+	if engDrop.IsOperationVisible(t.Context(), nil, "scan_summary") {
+		t.Fatal("IsOperationVisible with nil session must return false")
+	}
+	if engDrop.IsOperationVisible(t.Context(), sess, "scan_summary") {
+		t.Fatal("IsOperationVisible for denied scan_summary must return false")
+	}
+
+	// Generic recall with scan.summary denied keeps recall and remaining authorized views.
+	engKeep := NewEngine(EngineDeps{
+		ToolLister: listInvoker{metas: []tools.ToolMeta{
+			{Name: "recall", RecallViews: []string{"scan.summary", "scan.list"}, ArgsSchema: genericSchema},
+		}},
+		Rules: perToolRuleEvaluator{deny: map[string]string{"scan_summary": "DENIED_BY_RULE"}},
+	})
+	got := engKeep.ListForPrompt(t.Context(), sess, "coordinator")
+	if len(got) != 1 || got[0].Name != "recall" || len(got[0].RecallViews) != 1 || got[0].RecallViews[0] != "scan.list" {
+		t.Fatalf("generic recall filtering mismatch: got %+v", got)
+	}
+}

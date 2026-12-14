@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -279,5 +281,41 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 	var scopeRej *toolrejection.ToolReject
 	if !errors.As(err, &scopeRej) || scopeRej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
 		t.Fatalf("denied scan.findings err = %v, want RECALL_SCOPE_NOT_PERMITTED", err)
+	}
+}
+
+func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir(t *testing.T) {
+	ctx := context.Background()
+	secStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "global-security-scanners.yaml"))
+	testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
+	disabled := false
+	testutil.FailErr(t, "disable security scanners", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &disabled}))
+
+	handlers := scantoolapi.NewRecordViewHandlers(nil, scantoolapi.ResultViews{}, nil, secStore, nil)
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-disabled"},
+		Workspace: tools.InvocationWorkspace{
+			ProjectDir: t.TempDir(),
+		},
+	}
+	for name, fn := range map[string]tools.ToolHandler{
+		"list":     handlers.List,
+		"summary":  handlers.Summary,
+		"findings": handlers.Findings,
+		"compare":  handlers.Compare,
+	} {
+		_, err := fn(ctx, map[string]any{}, tctx)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "SECURITY_DISABLED" {
+			t.Fatalf("%s with scanners disabled: err = %v, want SECURITY_DISABLED", name, err)
+		}
+	}
+
+	enabled := true
+	testutil.FailErr(t, "re-enable security scanners", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &enabled}))
+	_, err = handlers.Findings(ctx, map[string]any{"project_dir": filepath.Join(t.TempDir(), "other")}, tctx)
+	var dirRej *toolrejection.ToolReject
+	if !errors.As(err, &dirRej) || dirRej.Code != scantoolapi.ScanProjectDirHostBoundCode {
+		t.Fatalf("findings with supplied project_dir: err = %v, want %s", err, scantoolapi.ScanProjectDirHostBoundCode)
 	}
 }
