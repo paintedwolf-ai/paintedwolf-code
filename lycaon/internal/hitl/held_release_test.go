@@ -77,7 +77,8 @@ func (f heldFixture) requestHeld(t *testing.T) string {
 			},
 		},
 		Payload: &hitl.SecretScreen{
-			Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true,
+			Surface: string(heldRecipients[0].Surface), SurfaceLabel: heldRecipients[0].Surface.Label(),
+			DestinationKind: heldRecipients[0].Kind, CanRedact: heldRecipients[0].Surface.CanRedact(), Managed: true,
 			DestinationID: heldRecipients[0].ID, DestinationLabel: heldRecipients[0].Label, Recipients: heldRecipients,
 			RuleID: secretmatch.ManagedRuleID, RuleTitle: secretmatch.ManagedRuleTitle, GenericShape: "Protected value",
 			Occurrences: 1, SourceKind: "tool_argument", OriginKind: "field", Held: f.held(),
@@ -99,7 +100,9 @@ func (f heldFixture) requestUnlock(t *testing.T) string {
 		},
 	}
 	plan, err := hitl.NewUnlockPlan(action, *f.held(), &hitl.SecretScreen{
-		Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: heldRecipients,
+		Surface: string(heldRecipients[0].Surface), SurfaceLabel: heldRecipients[0].Surface.Label(),
+		DestinationKind: heldRecipients[0].Kind, CanRedact: heldRecipients[0].Surface.CanRedact(), Managed: true,
+		DestinationID: heldRecipients[0].ID, DestinationLabel: heldRecipients[0].Label, Recipients: heldRecipients,
 	})
 	testutil.FailErr(t, "build unlock plan", err)
 	resp, err := f.mgr.RequestCheckpoint(f.ctx, hitl.CheckpointRequest{
