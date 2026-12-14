@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { resyncProjectBackground, projectBackgroundFor } from "../../project/project-background-store.ts";
 import { refreshProjectWatches, projectWatchesFor } from "../../watches/watches-store.ts";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 
 type Feed = { hydrated: boolean; loading: boolean; error: string | null };
@@ -56,10 +57,7 @@ export function ActivityFeedStatus(props: {
 export function ActivityEmpty() {
   return (
     <div class="den-stage-activity-empty" data-testid="activity-empty-state">
-      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M2 12h5l3-9 4 18 3-9h5" />
-      </svg>
+      <ThemeIcon slot="radar" size={16} />
       <h2 class="text-den-body font-medium" data-testid="project-running-empty">Nothing running or watching</h2>
       <p class="den-stage-activity-hint">Start a standing watch to run a prompt on a schedule or when files or Git refs change.</p>
     </div>

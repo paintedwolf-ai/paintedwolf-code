@@ -42,7 +42,8 @@ export function isValidTimeZone(tz: string): boolean {
 }
 
 /** Formats `every_minutes` in the largest exact unit per standing-watches spec. */
-export function formatEveryMinutes(minutes: number): string {
+function formatEveryMinutes(minutes: number): string {
+  if (minutes === 1) return "Every minute";
   if (minutes === 10_080) return "Every week";
   if (minutes > 0 && minutes % 1_440 === 0) {
     const days = minutes / 1_440;
