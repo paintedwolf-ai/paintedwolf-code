@@ -54,7 +54,7 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 			text: "Call `source_history(path=\"a.go\", timeout_ms=500)`; raise `source_history.timeout_ms` when slow.",
 			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "timeout_ms"}},
 		},
-		"own argument":                   {text: "Call `source_history(mode=diff)`."},
+		"own argument": {text: "Call `source_history(mode=diff)`."},
 		"rejected enum value": {
 			text: "Call `source_history(mode=\"bogus\")`.",
 			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "mode=bogus"}},
