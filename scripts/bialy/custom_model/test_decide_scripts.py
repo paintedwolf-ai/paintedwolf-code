@@ -248,9 +248,18 @@ class DecideScriptsMainTest(unittest.TestCase):
                     [row], corpus, random.Random(1), tok, 256, 128, ["requests"],
                     1, 0, "all", {}, "consensus", {"requests": True},
                 )
-                code, = train_rerank.tokenize(
-                    tok, [("run tests", corpus.tool_cards()["command"], len(rubric["levels"]) - 1)], 256,
-                )
+                examples = train_rerank.labelled_examples([{
+                    "task": "run tests", "file": "main",
+                    "candidates": [
+                        {"text": corpus.tool_cards()["command"], "target": True},
+                        {"text": "other function", "file": "main"},
+                        {"text": "related", "file": "library", "lexical": 3},
+                        {"text": "similar", "file": "library", "lexical": 2},
+                        {"text": "unrelated", "file": "library", "lexical": 0},
+                    ],
+                }], random.Random(1))
+                self.assertEqual([level for _, _, level in examples], [4, 2, 1, 1, 0])
+                code, = train_rerank.tokenize(tok, examples[:1], 256)
             self.assertEqual(len(encoded), 2)
             self.assertEqual(encoded[0], encoded[1])
             self.assertEqual(encoded[0][1], rubric["levels"])

@@ -44,6 +44,9 @@ import headfile  # noqa: E402
 from rank_inputs import candidate_text, rank_question  # noqa: E402
 import partition  # noqa: E402
 
+NEIGHBOURS_PER_ROW = 2
+RANDOMS_PER_ROW = 2
+
 
 def read_jsonl(path):
     with open(path, encoding="utf-8") as fh:
