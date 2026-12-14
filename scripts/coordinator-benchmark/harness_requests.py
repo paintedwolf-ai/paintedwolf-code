@@ -15,7 +15,8 @@ from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outc
 __all__ = (
     "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
-    "editor_replace_request", "source_write_request", "complete_leg_request",
+    "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
+    "complete_leg_request",
     "secret_create_request", "tool_call", "worker_task", "workflow_request",
 )
 
@@ -24,13 +25,27 @@ def editor_open_request(*, root_id: str, path: str, client_id: str) -> dict[str,
     return {"root_id": root_id, "path": path, "client_id": client_id}
 
 
+def editor_content_request(*, operation_id: str, client_id: str, expected_revision: int, content: str,
+                           eol: str) -> dict[str, Any]:
+    return {
+        "operation_id": operation_id, "client_id": client_id, "expected_revision": expected_revision,
+        "content": content, "eol": eol,
+    }
+
+
 def editor_replace_request(*, operation_id: str, client_id: str, expected_revision: int, content: str,
                            eol: str, mixed_eol: bool, history_vector: str | None, session_id: str | None) -> dict[str, Any]:
     return {
-        "operation_id": operation_id, "client_id": client_id, "expected_revision": expected_revision,
-        "content": content, "eol": eol, "mixed_eol": mixed_eol,
+        **editor_content_request(operation_id=operation_id, client_id=client_id, expected_revision=expected_revision,
+                                 content=content, eol=eol),
+        "mixed_eol": mixed_eol,
         "history_vector": history_vector, "session_id": session_id,
     }
+
+
+def source_restore_request(*, operation_id: str, file_id: str, root_id: str, path: str,
+                           base: dict[str, str]) -> dict[str, Any]:
+    return {"operation_id": operation_id, "file_id": file_id, "root_id": root_id, "path": path, "base": base}
 
 
 def source_write_request(*, operation_id: str, root_id: str, path: str, content: str,

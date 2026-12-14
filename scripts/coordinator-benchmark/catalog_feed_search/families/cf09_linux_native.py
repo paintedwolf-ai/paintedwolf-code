@@ -26,7 +26,6 @@ from typing import Any
 
 from .cf09_presentation import (
     COVERAGE_STATES,
-    NEEDLE_TOKEN,
     PresentationObservation,
     SURFACES,
     build_coverage_fixture,
@@ -35,6 +34,7 @@ from .cf09_presentation import (
     native_slots,
     mutate_for_refreshing,
     populate_large_tree,
+    prepare_desktop_run,
     verify_presentation_observation,
     write_presentation_evidence,
 )
@@ -625,14 +625,7 @@ def run_linux_native(
                         "roots": [{"path": str(fx.root_dir)}],
                     },
                 )
-                roots = resp.get("roots") or []
-                root_id = str(roots[0]["id"]) if roots else ""
-                projects_meta[fx.state] = {
-                    "id": str(resp["id"]),
-                    "root_id": root_id,
-                    "name": f"CF09-{fx.state}",
-                    "root_dir": str(fx.root_dir),
-                }
+                projects_meta[fx.state] = fx.project_metadata(resp)
                 if fx.state == "refreshing":
                     # Wait for the large refreshing tree to settle BEFORE Playwright mutates it.
                     settle_deadline = time.monotonic() + 30.0
@@ -683,37 +676,13 @@ def run_linux_native(
                 timeout=10,
             )
 
-            run_cfg_path = tmp / "cf09_run_config.json"
-            run_cfg_path.write_text(
-                json.dumps(
-                    {
-                        "api_url": api_url,
-                        "token": token,
-                        "out_dir": str(out_dir),
-                        "needle": NEEDLE_TOKEN,
-                        "projects": projects_meta,
-                        "warming_roots": warming_roots,
-                        "slots": slots or [],
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            pw_env = tauri_env.copy()
+            pw_env.update(prepare_desktop_run(
+                tmp / "cf09_run_config.json", api_url=api_url, token=token, port=port, out_dir=out_dir,
+                projects=projects_meta, warming_roots=warming_roots, slots=slots,
+            ))
             _write_desktop_spec(spec_path)
             spec_written = True
-
-            pw_env = tauri_env.copy()
-            pw_env.update(
-                {
-                    "PLAYWRIGHT_E2E": "desktop",
-                    "PLAYWRIGHT_REUSE_SERVER": "1",
-                    "LYCAON_E2E_ADDR": f"127.0.0.1:{port}",
-                    "LYCAON_E2E_API_URL": api_url,
-                    "LYCAON_E2E_TOKEN": token,
-                    "LYCAON_E2E_BASE_URL": "http://127.0.0.1:1420",
-                    "CF09_RUN_CONFIG": str(run_cfg_path),
-                }
-            )
             subprocess.run(
                 [
                     "bun",
