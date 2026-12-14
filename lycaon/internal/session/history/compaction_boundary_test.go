@@ -881,3 +881,84 @@ func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) 
 		})
 	}
 }
+
+func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
+	installRewordedContinuationRenderer(t)
+	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
+	cfg := boundaryTestConfig()
+	cfg.ModelContextWindow = 196608
+	cfg.HardCeilingTokens = 160000
+	cfg.TargetTokens = 40000
+	svc, sqlStore, sess := newTurnSession(t, cfg)
+	sess.ProviderID, sess.Model = "fixture", "large"
+	svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+
+	rows := make([]api.Message, 0, 110)
+	for ord := 1; ord <= 110; ord++ {
+		if ord == 2 {
+			rows = append(rows, api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "task"})
+			continue
+		}
+		rows = append(rows, api.Message{ID: fmt.Sprintf("m-%03d", ord), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("obs %d", ord)})
+	}
+	canonical := seedBoundaryRows(t, sqlStore, sess.ID, rows)
+	testutil.FailErr(t, "put view covering 1..60", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
+		Generation: 1, CoveredThroughOrd: canonical[59].Ord, CoveredThroughID: canonical[59].ID, SourceSeq: canonical[len(canonical)-1].Seq,
+		Messages: []api.Message{{
+			ID: "sum-1-60", Role: api.MessageRoleAssistant, Content: "Summary",
+			ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary"}},
+		}},
+	}))
+
+	earlierNotice, err := omissionNoticeForRecall(t.Context(), true, historyCoverageNoticeID+":61:79", 61, 79)
+	testutil.FailErr(t, "render earlier bounded notice", err)
+	unboundedNotice := api.Message{
+		ID:            historyCoverageNoticeID,
+		Role:          api.MessageRoleSystem,
+		Origin:        api.MessageOriginHost,
+		Authority:     api.ContentAuthoritySystem,
+		TrustTier:     api.ContentTrustTierTrusted,
+		ContextPinned: true,
+		Content:       "Unbounded notice with stale `recall(history={\"after_ord\":0,\"through_ord\":99})`",
+	}
+	assembled := []api.Message{canonical[1], *earlierNotice, canonical[79], unboundedNotice}
+	assembled = append(assembled, canonical[99:]...)
+
+	// 1. ApplyView + reapplication must preserve both notices with distinct IDs and positions.
+	adopted := svc.ApplyView(t.Context(), sess, assembled)
+	reapplied := svc.ApplyView(t.Context(), sess, adopted)
+	for label, msgs := range map[string][]api.Message{"adopted": adopted, "reapplied": reapplied} {
+		idx61 := indexOfID(msgs, historyCoverageNoticeID+":61:79")
+		idx80 := indexOfID(msgs, canonical[79].ID)
+		idxBare := indexOfID(msgs, historyCoverageNoticeID)
+		idx100 := indexOfID(msgs, canonical[99].ID)
+		if idx61 < 0 || idxBare < 0 || !(idx61 < idx80 && idx80 < idxBare && idxBare < idx100) {
+			t.Fatalf("%s: unexpected notice order idx61=%d idx80=%d idxBare=%d idx100=%d", label, idx61, idx80, idxBare, idx100)
+		}
+	}
+
+	// 2. FitRequest must preserve both distinct notices with no stale callable recall text.
+	sess.CompactionGeneration = 0
+	req := modelcall.CompletionRequest{
+		Model:    "large",
+		Messages: assembled,
+		Tools:    []tools.ToolMeta{{Name: "read", ArgsSchema: map[string]any{"type": "object"}}},
+	}
+	fitted, err := svc.FitRequest(t.Context(), sess, assembled, req, budgets, nil)
+	testutil.FailErr(t, "FitRequest mixed notices", err)
+	idx61 := indexOfID(fitted.Messages, historyCoverageNoticeID+":61:79")
+	idx80 := indexOfID(fitted.Messages, canonical[79].ID)
+	idxBare := indexOfID(fitted.Messages, historyCoverageNoticeID)
+	idx100 := indexOfID(fitted.Messages, canonical[99].ID)
+	if idx61 < 0 || idxBare < 0 || !(idx61 < idx80 && idx80 < idxBare && idxBare < idx100) {
+		t.Fatalf("fitted: unexpected notice order idx61=%d idx80=%d idxBare=%d idx100=%d", idx61, idx80, idxBare, idx100)
+	}
+	if fitted.Messages[idx61].HostSignalID != formatOmissionSignal(61, 79) {
+		t.Fatalf("earlier notice signal = %q, want 61..79", fitted.Messages[idx61].HostSignalID)
+	}
+	for _, idx := range []int{idx61, idxBare} {
+		if strings.Contains(fitted.Messages[idx].Content, "recall(") {
+			t.Fatalf("stale callable recall text leaked in notice %s: %q", fitted.Messages[idx].ID, fitted.Messages[idx].Content)
+		}
+	}
+}

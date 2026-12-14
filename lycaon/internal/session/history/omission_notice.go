@@ -103,16 +103,16 @@ func tailOmissionNotices(ctx context.Context, recallAvailable func(context.Conte
 }
 
 func omissionNoticesForRecallInRange(ctx context.Context, recall bool, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	return renderOmissionNoticesForIntervals(ctx, recall, omittedIntervalsInRange(covered, oldest, retained))
+	return renderOmissionNoticesForIntervals(ctx, recall, omittedIntervalsInRange(covered, oldest, retained), false)
 }
 
-func renderOmissionNoticesForIntervals(ctx context.Context, recall bool, intervals []modelcall.HistoryOmissionInterval) ([]api.Message, error) {
+func renderOmissionNoticesForIntervals(ctx context.Context, recall bool, intervals []modelcall.HistoryOmissionInterval, reserveBareID bool) ([]api.Message, error) {
 	if len(intervals) == 0 {
 		return nil, nil
 	}
 	out := make([]api.Message, 0, len(intervals))
 	for i, iv := range intervals {
-		id := historyCoverageNoticeIDForInterval(iv, i == len(intervals)-1)
+		id := historyCoverageNoticeIDForInterval(iv, !reserveBareID && i == len(intervals)-1)
 		notice, err := omissionNoticeForRecall(ctx, recall, id, iv.From, iv.Through)
 		if err != nil {
 			return nil, err
@@ -210,7 +210,7 @@ func postViewOmissionNotices(ctx context.Context, recall bool, notices []api.Mes
 		}
 		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
 	}
-	rendered, err := renderOmissionNoticesForIntervals(ctx, recall, mergeOmissionIntervals(raw))
+	rendered, err := renderOmissionNoticesForIntervals(ctx, recall, mergeOmissionIntervals(raw), len(unparseable) > 0)
 	if err != nil {
 		return nil, err
 	}
