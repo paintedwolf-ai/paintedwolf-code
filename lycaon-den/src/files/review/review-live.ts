@@ -7,7 +7,6 @@
 
 import type {
   AgentSessionPresence,
-  AgentWorkerDraftState,
   SourceChange,
 } from "../../api/types.ts";
 import {
@@ -16,7 +15,7 @@ import {
   SOURCE_CHANGE_ORIGIN,
 } from "../../api/vocab.generated.ts";
 import { Linger, type Lingered } from "../../ui/linger.ts";
-import { AGENT_LINGER_MS } from "../components/agent-presence.ts";
+import { AGENT_DRAFT_FILE_STATE, AGENT_FILE_STATE_RANK, AGENT_LINGER_MS } from "../components/agent-presence.ts";
 import {
   reviewRowKey,
   type ReviewChangeStats,
@@ -29,22 +28,6 @@ import {
   scopeSettledEpoch,
   subscribeScopeSettled,
 } from "../tree/scope-resolution.ts";
-
-const STATE_RANK: Record<ReviewLiveState, number> = {
-  waiting: 0,
-  editing: 1,
-  landing: 2,
-  ready: 3,
-  sandbox: 4,
-  reserved: 5,
-};
-
-const DRAFT_STATE: Record<AgentWorkerDraftState, ReviewLiveState> = {
-  reserved: "reserved",
-  drafting: "sandbox",
-  ready: "ready",
-  landing: "landing",
-};
 
 /** Stats are kept for this many recent landings. */
 export const REVIEW_STATS_MAX = 200;
@@ -68,7 +51,7 @@ export function projectLiveRows(
     const held = out.get(key);
     const toolCallIds = [...(held?.toolCallIds ?? []), ...(ids.toolCallId ? [ids.toolCallId] : [])];
     const jobIds = [...(held?.jobIds ?? []), ...(ids.jobId ? [ids.jobId] : [])];
-    const stronger = !held || STATE_RANK[state] < STATE_RANK[held.state];
+    const stronger = !held || AGENT_FILE_STATE_RANK[state] < AGENT_FILE_STATE_RANK[held.state];
     out.set(key, {
       rootId,
       path,
@@ -91,7 +74,7 @@ export function projectLiveRows(
         { toolCallId: activity.tool_call_id, jobId: activity.worker_id });
     }
     for (const draft of presence.worker_drafts) {
-      add(presence, draft.root_id, draft.path, DRAFT_STATE[draft.state], { jobId: draft.worker_id });
+      add(presence, draft.root_id, draft.path, AGENT_DRAFT_FILE_STATE[draft.state], { jobId: draft.worker_id });
     }
   }
   return out;
