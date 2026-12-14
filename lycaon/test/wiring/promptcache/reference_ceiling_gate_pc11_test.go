@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -573,14 +574,21 @@ func pc11ProjectToolMetas(
 	if err != nil {
 		return nil, nil, err
 	}
-	prof, _ := pc11ProfileByID(constrained, profileID)
+	prof, ok := pc11ProfileByID(constrained, profileID)
+	if !ok {
+		return nil, nil, fmt.Errorf("tool profile %q not found in shipped profiles", profileID)
+	}
+	extExecEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+	if err != nil {
+		return nil, nil, fmt.Errorf("construct external_exec command effects: %w", err)
+	}
 	watchConditions := slices.Clone(prof.WatchConditions)
 	waitConditions := slices.Clone(prof.WaitConditions)
 	hasWait := slices.Contains(names, "wait")
 	hasProgress := !askMode && slices.Contains(names, "update_progress")
 	canPark := toolschema.CanParkCommand(profileID, hasWait, waitConditions)
 	opts := toolschema.ProjectOptions{
-		CommandReadOnly:     askMode || !prof.CommandEffects.Allows(toolcontract.CommandExternalExec),
+		CommandReadOnly:     askMode || !prof.CommandEffects.Allows(extExecEffects),
 		CommandHideProgress: !hasProgress,
 		AskMode:             askMode,
 	}
@@ -622,6 +630,8 @@ func pc11ProjectToolMetas(
 		case "watch":
 			if len(watchConditions) > 0 {
 				rawArgs = toolschema.PruneWaitConditionSchema(rawArgs, watchConditions)
+			} else {
+				rawArgs = jsonvalue.CloneMap(rawArgs)
 			}
 			// executor_tool_metadata.go:181-187 (pruneWatchSchema): non-coordinator
 			// profiles restrict watch delivery to ["collect"] and omit standing.
@@ -634,8 +644,10 @@ func pc11ProjectToolMetas(
 				}
 			}
 		case "watch_control":
-			// executor_tool_metadata.go:194-205 (pruneWatchControlSchema).
+			// executor_tool_metadata.go:194-205 (pruneWatchControlSchema): deep-clone
+			// before mutating so catalog.ToolMeta's map is never aliased or mutated.
 			if profileID != prompts.CoordinatorProfileID {
+				rawArgs = jsonvalue.CloneMap(rawArgs)
 				if properties, ok := rawArgs["properties"].(map[string]any); ok {
 					if delivery, ok := properties["delivery"].(map[string]any); ok {
 						delivery["enum"] = []any{"collect"}
@@ -7746,8 +7758,23 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if _, hasStanding := coordWatchProps["standing"]; !hasStanding {
 		t.Fatalf("coordinator watch schema should retain standing property")
 	}
-	_, workerProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, "explore_readonly", []string{"command", "watch"}, false)
-	testutil.FailErr(t, "pc11ProjectToolMetas explore_readonly command+watch", err)
+	// Schema-isolation control: projecting a non-coordinator profile before the
+	// coordinator profile must never mutate the shared stock catalog or affect
+	// subsequent coordinator projections (watch and watch_control).
+	stockWatchCtrlBefore, ok := catalog.ToolMeta("watch_control")
+	if !ok {
+		t.Fatalf("bundled catalog missing watch_control")
+	}
+	stockWatchCtrlBeforeJSON, err := json.Marshal(stockWatchCtrlBefore.ArgsSchema)
+	testutil.FailErr(t, "marshal stock watch_control before", err)
+	stockWatchBefore, ok := catalog.ToolMeta("watch")
+	if !ok {
+		t.Fatalf("bundled catalog missing watch")
+	}
+	stockWatchBeforeJSON, err := json.Marshal(stockWatchBefore.ArgsSchema)
+	testutil.FailErr(t, "marshal stock watch before", err)
+	_, workerProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, "explore_readonly", []string{"command", "watch", "watch_control"}, false)
+	testutil.FailErr(t, "pc11ProjectToolMetas explore_readonly command+watch+watch_control", err)
 	workerCmdProps, ok := workerProjected["command"]["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("explore_readonly command schema missing properties map")
@@ -7772,9 +7799,46 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if !ok || len(deliveryEnum) != 1 || deliveryEnum[0] != "collect" {
 		t.Fatalf("non-coordinator watch delivery enum = %#v, want [collect]", deliveryProp["enum"])
 	}
-	// Ask-mode ConstrainSessionProfiles control: observe_investigate must narrow
-	// profile command effects to read_only while implement_investigate retains
-	// mutation/external_exec.
+	workerWatchCtrlProps, ok := workerProjected["watch_control"]["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("worker watch_control schema missing properties map")
+	}
+	wcDelivery, ok := workerWatchCtrlProps["delivery"].(map[string]any)
+	if !ok {
+		t.Fatalf("worker watch_control schema missing delivery property")
+	}
+	wcDeliveryEnum, ok := wcDelivery["enum"].([]any)
+	if !ok || len(wcDeliveryEnum) != 1 || wcDeliveryEnum[0] != "collect" {
+		t.Fatalf("non-coordinator watch_control delivery enum = %#v, want [collect]", wcDelivery["enum"])
+	}
+	// Verify stock catalog and subsequent coordinator watch_control projection were not mutated.
+	stockWatchCtrlAfter, _ := catalog.ToolMeta("watch_control")
+	stockWatchCtrlAfterJSON, err := json.Marshal(stockWatchCtrlAfter.ArgsSchema)
+	testutil.FailErr(t, "marshal stock watch_control after", err)
+	if string(stockWatchCtrlAfterJSON) != string(stockWatchCtrlBeforeJSON) {
+		t.Fatalf("projecting explore_readonly mutated stock watch_control schema")
+	}
+	stockWatchAfter, _ := catalog.ToolMeta("watch")
+	stockWatchAfterJSON, err := json.Marshal(stockWatchAfter.ArgsSchema)
+	testutil.FailErr(t, "marshal stock watch after", err)
+	if string(stockWatchAfterJSON) != string(stockWatchBeforeJSON) {
+		t.Fatalf("projecting explore_readonly mutated stock watch schema")
+	}
+	_, coordAfterWorker, err := pc11ProjectToolMetas(catalog, toolProfiles, prompts.CoordinatorProfileID, []string{"watch", "watch_control"}, false)
+	testutil.FailErr(t, "pc11ProjectToolMetas coordinator after worker", err)
+	if coordWCProps, ok := coordAfterWorker["watch_control"]["properties"].(map[string]any); ok {
+		if dProp, ok := coordWCProps["delivery"].(map[string]any); ok {
+			if enumVals, ok := dProp["enum"].([]any); ok && len(enumVals) <= 1 {
+				t.Fatalf("coordinator watch_control delivery enum unexpectedly narrowed to %#v after worker projection", enumVals)
+			}
+		}
+	}
+	if _, _, err := pc11ProjectToolMetas(catalog, toolProfiles, "nonexistent_pc11_profile", []string{"command"}, false); err == nil {
+		t.Fatalf("pc11ProjectToolMetas must fail closed on unknown profile ID")
+	}
+	// Ask-mode ConstrainSessionProfiles control: observe_investigate must define
+	// and constrain profile_command_mutation/external_exec to false while
+	// implement_investigate retains them as true.
 	askRdr, err := pc11CompileSurfaceToolPlan("observe_investigate")
 	testutil.FailErr(t, "pc11CompileSurfaceToolPlan observe_investigate", err)
 	buildRdr, err := pc11CompileSurfaceToolPlan("implement_investigate")
@@ -7783,15 +7847,23 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "prompts.Vars observe_investigate", err)
 	buildVars, err := prompts.Vars(buildRdr, nil)
 	testutil.FailErr(t, "prompts.Vars implement_investigate", err)
-	if mut, _ := askVars["profile_command_mutation"].(bool); mut {
-		t.Fatalf("observe_investigate (Ask mode) must constrain profile_command_mutation=false")
+	requireBoolVar := func(vars map[string]any, label, key string, want bool) {
+		raw, exists := vars[key]
+		if !exists {
+			t.Fatalf("%s missing required reader fact %q", label, key)
+		}
+		got, ok := raw.(bool)
+		if !ok {
+			t.Fatalf("%s reader fact %q has non-bool type %T (%v)", label, key, raw, raw)
+		}
+		if got != want {
+			t.Fatalf("%s reader fact %q = %v, want %v", label, key, got, want)
+		}
 	}
-	if ext, _ := askVars["profile_command_external_exec"].(bool); ext {
-		t.Fatalf("observe_investigate (Ask mode) must constrain profile_command_external_exec=false")
-	}
-	if mut, _ := buildVars["profile_command_mutation"].(bool); !mut {
-		t.Fatalf("implement_investigate (Build mode) must retain profile_command_mutation=true")
-	}
+	requireBoolVar(askVars, "observe_investigate", "profile_command_mutation", false)
+	requireBoolVar(askVars, "observe_investigate", "profile_command_external_exec", false)
+	requireBoolVar(buildVars, "implement_investigate", "profile_command_mutation", true)
+	requireBoolVar(buildVars, "implement_investigate", "profile_command_external_exec", true)
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
 		testutil.FailErr(t, "pc11CompileSurfaceToolPlan "+surfaceID, rErr)
