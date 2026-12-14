@@ -56,6 +56,8 @@ func defaultContentTrustTier(origin MessageOrigin) ContentTrustTier {
 		return ContentTrustTierTrusted
 	case MessageOriginTool, MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:
 		return ContentTrustTierUntrusted
+	case MessageOriginUnknown:
+		return ContentTrustTierUnknown
 	default:
 		return ContentTrustTierUnknown
 	}

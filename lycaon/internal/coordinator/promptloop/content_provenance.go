@@ -82,6 +82,8 @@ func oarContentOrigin(origin api.MessageOrigin) string {
 		return "resource"
 	case api.MessageOriginRetrieval:
 		return "retrieval"
+	case api.MessageOriginUnknown:
+		return "unknown"
 	default:
 		return "unknown"
 	}
