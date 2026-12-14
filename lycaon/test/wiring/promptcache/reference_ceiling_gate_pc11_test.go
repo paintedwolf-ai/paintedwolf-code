@@ -975,11 +975,42 @@ func pc11ProjectRecallBlocks(
 	return nil, fmt.Errorf("transcript.ProjectFor produced no projected recall message (%s)", callID)
 }
 
+// pc11VerifyRecallIndexFixtureOrder verifies that scripted recall index matches
+// carry the exact role sequence and strictly monotonic Ord/Seq coordinates
+// implied by the workload fixture before pricing.
+func pc11VerifyRecallIndexFixtureOrder(workload string, entries []recall.HistoryEntry) error {
+	var wantRoles []string
+	switch workload {
+	case "restart_mid_session":
+		wantRoles = []string{"tool", "user", "assistant"}
+	case "review_short", "implementation_long":
+		wantRoles = []string{"user", "tool", "assistant"}
+	default:
+		wantRoles = []string{"tool", "assistant"}
+	}
+	if len(entries) != len(wantRoles) {
+		return fmt.Errorf("recall index for %s produced %d entries, want %d (%v)", workload, len(entries), len(wantRoles), wantRoles)
+	}
+	for i, e := range entries {
+		if e.Role != wantRoles[i] {
+			return fmt.Errorf("recall index for %s entry %d role = %q, want %q", workload, i, e.Role, wantRoles[i])
+		}
+		if e.Record == nil || e.Record.MessageID != e.MessageID || e.Record.SourceSeq != e.Seq {
+			return fmt.Errorf("recall index for %s entry %d record_request mismatch", workload, i)
+		}
+		if i > 0 && (e.Ord <= entries[i-1].Ord || e.Seq <= entries[i-1].Seq) {
+			return fmt.Errorf("recall index for %s entry %d non-monotonic coordinates (%d/%d <= %d/%d)",
+				workload, i, e.Ord, e.Seq, entries[i-1].Ord, entries[i-1].Seq)
+		}
+	}
+	return nil
+}
+
 // pc11MeasureRecallIndexTurn models step 1 of two-step recall
-// (host_48cell_matrix_test.go:976-986): the fixture query matches the user
-// opener, the mod001 tool result (with both read and command handles), any
-// restart Boot 2 user prompt containing the anchor, and the assistant's recall
-// search call, each carrying a typed recall.HistoryRequest.
+// (host_48cell_matrix_test.go:976-986): both user prompts (opener and restart
+// Boot 2 prompt) are gated by scripted anchorQuery match, coordinates (Ord/Seq)
+// derive monotonically from the workload's scripted turn counts, and role/order
+// invariants are verified against the fixture before pricing.
 func pc11MeasureRecallIndexTurn(
 	workload, anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID string,
 	mod001Handles []string,
@@ -991,6 +1022,20 @@ func pc11MeasureRecallIndexTurn(
 		idxResMsgID = "00000000-0000-4000-8000-000000000212"
 		boot2MsgID  = "00000000-0000-4000-8000-000000000204"
 	)
+	totalCoord := 40
+	if wSpec, ok := independentReplayWorkloadSpec(workload); ok && wSpec.coordCalls > 0 {
+		totalCoord = wSpec.coordCalls
+	}
+	const (
+		openerOrd int64 = 1
+		toolOrd   int64 = 3
+		boot2Ord  int64 = 301 // 1 opener + 149*2 tool turns + 1 checkpoint reply + 1 boot2 prompt
+	)
+	asstOrd := int64(1 + (totalCoord-2)*2 + 1)
+	if workload == "restart_mid_session" && asstOrd <= boot2Ord {
+		asstOrd = boot2Ord + 2
+	}
+
 	idxArgsJSON, err := json.Marshal(map[string]any{
 		"history": map[string]any{"search": anchorQuery, "through_ord": 900},
 	})
@@ -998,33 +1043,42 @@ func pc11MeasureRecallIndexTurn(
 		return 0, recall.Result{}, err
 	}
 	asstPreviewSrc := fmt.Sprintf(`[{"id":"call_h48_rec_idx","name":"recall","arguments":%q}]`, string(idxArgsJSON))
-	idxEntries := []recall.HistoryEntry{
-		{
-			MessageID: userMsgID, Ord: 1, Role: "user",
-			Content: pc11PreviewRunes(firstPrompt, 120), Runes: utf8.RuneCountInString(firstPrompt), Seq: 1,
-			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: userMsgID, SourceSeq: 1},
-		},
-		{
-			MessageID: toolMsgID, Ord: 3, Role: "tool", Handles: mod001Handles,
-			Content: pc11PreviewRunes(mod001RawJSON, 120), Runes: utf8.RuneCountInString(mod001RawJSON), Seq: 1,
-			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: toolMsgID, SourceSeq: 1},
-		},
+
+	idxEntries := make([]recall.HistoryEntry, 0, 3)
+	if strings.Contains(firstPrompt, anchorQuery) {
+		idxEntries = append(idxEntries, recall.HistoryEntry{
+			MessageID: userMsgID, Ord: openerOrd, Role: "user",
+			Content: pc11PreviewRunes(firstPrompt, 120), Runes: utf8.RuneCountInString(firstPrompt), Seq: openerOrd,
+			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: userMsgID, SourceSeq: openerOrd},
+		})
+	}
+	if strings.Contains(mod001RawJSON, anchorQuery) {
+		idxEntries = append(idxEntries, recall.HistoryEntry{
+			MessageID: toolMsgID, Ord: toolOrd, Role: "tool", Handles: mod001Handles,
+			Content: pc11PreviewRunes(mod001RawJSON, 120), Runes: utf8.RuneCountInString(mod001RawJSON), Seq: toolOrd,
+			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: toolMsgID, SourceSeq: toolOrd},
+		})
 	}
 	if workload == "restart_mid_session" {
 		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
 		if strings.Contains(boot2Prompt, anchorQuery) {
 			idxEntries = append(idxEntries, recall.HistoryEntry{
-				MessageID: boot2MsgID, Ord: 301, Role: "user",
-				Content: pc11PreviewRunes(boot2Prompt, 120), Runes: utf8.RuneCountInString(boot2Prompt), Seq: 1,
-				Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: boot2MsgID, SourceSeq: 1},
+				MessageID: boot2MsgID, Ord: boot2Ord, Role: "user",
+				Content: pc11PreviewRunes(boot2Prompt, 120), Runes: utf8.RuneCountInString(boot2Prompt), Seq: boot2Ord,
+				Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: boot2MsgID, SourceSeq: boot2Ord},
 			})
 		}
 	}
-	idxEntries = append(idxEntries, recall.HistoryEntry{
-		MessageID: asstMsgID, Ord: 5, Role: "assistant",
-		Content: pc11PreviewRunes(asstPreviewSrc, 120), Runes: utf8.RuneCountInString(asstPreviewSrc), Seq: 1,
-		Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: asstMsgID, SourceSeq: 1},
-	})
+	if strings.Contains(asstPreviewSrc, anchorQuery) {
+		idxEntries = append(idxEntries, recall.HistoryEntry{
+			MessageID: asstMsgID, Ord: asstOrd, Role: "assistant",
+			Content: pc11PreviewRunes(asstPreviewSrc, 120), Runes: utf8.RuneCountInString(asstPreviewSrc), Seq: asstOrd,
+			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: asstMsgID, SourceSeq: asstOrd},
+		})
+	}
+	if err := pc11VerifyRecallIndexFixtureOrder(workload, idxEntries); err != nil {
+		return 0, recall.Result{}, err
+	}
 	idxBytes := 0
 	for _, e := range idxEntries {
 		idxBytes += len(e.Content)
@@ -3741,5 +3795,78 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 				t.Fatalf("expected I12/missing_tier_hit at step 15 on %s, got %+v", routeKind, cutRep.Violations)
 			}
 		})
+	}
+}
+
+// TestPC11RecallIndexScriptedMatches verifies that recall index construction
+// gates both opener and Boot 2 user prompts on scripted query matches, enforces
+// exact fixture role ordering and monotonic Ord/Seq coordinates, omits
+// nonmatching openers (preventing phantom write allowance), and selects the
+// tool record for step-2 record lookup.
+func TestPC11RecallIndexScriptedMatches(t *testing.T) {
+	pc11InstallScopedAnchorRegistry(t)
+	counter := promptcachesim.NewFixtureCounter("pc11-recall-match-char4", func(s string) int { return max(1, len(s)/4) })
+	const (
+		userID = "00000000-0000-4000-8000-000000000201"
+		toolID = "00000000-0000-4000-8000-000000000202"
+		asstID = "00000000-0000-4000-8000-000000000203"
+	)
+	handles := []string{"read#1", "command#1"}
+
+	// restart_mid_session: opener does NOT contain H48RestartAnchor001; Boot 2 user
+	// prompt DOES. Exact 3 entries must be [tool, user, assistant] with monotonic Ord/Seq.
+	restartOpener := host48FirstPrompt("restart_mid_session")
+	if strings.Contains(restartOpener, "H48RestartAnchor001") {
+		t.Fatalf("expected restart_mid_session opener not to contain H48RestartAnchor001: %q", restartOpener)
+	}
+	_, restartRaw, err := pc11ProjectCommandResultBlocks("call_h48_001", "package h48rb\nfunc H48RestartAnchor001() string { return \"rb-001\" }\n")
+	testutil.FailErr(t, "project restart mod001", err)
+	restartIdxTok, restartIdxRes, err := pc11MeasureRecallIndexTurn(
+		"restart_mid_session", "H48RestartAnchor001", restartOpener, restartRaw, userID, toolID, asstID, handles, 1800, counter,
+	)
+	testutil.FailErr(t, "pc11MeasureRecallIndexTurn restart_mid_session", err)
+	if restartIdxRes.History == nil || len(restartIdxRes.History.Entries) != 3 {
+		t.Fatalf("restart_mid_session recall index entries = %+v, want 3", restartIdxRes.History)
+	}
+	wantRestartRoles := []string{"tool", "user", "assistant"}
+	for i, wantRole := range wantRestartRoles {
+		if got := restartIdxRes.History.Entries[i].Role; got != wantRole {
+			t.Fatalf("restart_mid_session entry %d role = %q, want %q", i, got, wantRole)
+		}
+	}
+	if restartIdxRes.History.Entries[0].MessageID != toolID {
+		t.Fatalf("restart_mid_session first match MessageID = %q, want tool %q", restartIdxRes.History.Entries[0].MessageID, toolID)
+	}
+	// Step 2 record lookup must still select the tool entry and pass structural verification.
+	_, err = pc11MeasureRecallRecordTurn(restartIdxRes, restartRaw, 1800, counter)
+	testutil.FailErr(t, "pc11MeasureRecallRecordTurn restart_mid_session", err)
+
+	// review_short: opener DOES contain H48Anchor001 -> exact [user, tool, assistant].
+	reviewOpener := host48FirstPrompt("review_short")
+	_, reviewRaw, err := pc11ProjectCommandResultBlocks("call_h48_001", "package h48pkg\nfunc H48Anchor001() string { return \"v-001\" }\n")
+	testutil.FailErr(t, "project review mod001", err)
+	_, reviewIdxRes, err := pc11MeasureRecallIndexTurn(
+		"review_short", "H48Anchor001", reviewOpener, reviewRaw, userID, toolID, asstID, handles, 1800, counter,
+	)
+	testutil.FailErr(t, "pc11MeasureRecallIndexTurn review_short", err)
+	wantReviewRoles := []string{"user", "tool", "assistant"}
+	for i, wantRole := range wantReviewRoles {
+		if got := reviewIdxRes.History.Entries[i].Role; got != wantRole {
+			t.Fatalf("review_short entry %d role = %q, want %q", i, got, wantRole)
+		}
+	}
+
+	// Nonmatching opener on review_short must fail fixture verification (never silently
+	// drop a required match or grant phantom write allowance).
+	if _, _, err := pc11MeasureRecallIndexTurn(
+		"review_short", "H48Anchor001", "unrelated opener without anchor", reviewRaw, userID, toolID, asstID, handles, 1800, counter,
+	); err == nil {
+		t.Fatal("expected error when review_short opener omits anchorQuery")
+	}
+	// Extra phantom opener match on restart_mid_session must also fail fixture verification.
+	if tok, _, err := pc11MeasureRecallIndexTurn(
+		"restart_mid_session", "H48RestartAnchor001", "phantom opener H48RestartAnchor001", restartRaw, userID, toolID, asstID, handles, 1800, counter,
+	); err == nil {
+		t.Fatalf("expected error when restart_mid_session opener grants phantom 4th entry (tok=%d vs %d)", tok, restartIdxTok)
 	}
 }
