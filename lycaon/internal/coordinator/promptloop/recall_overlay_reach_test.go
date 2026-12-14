@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -685,26 +684,29 @@ func TestMain(m *testing.M) {
 
 // TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation exercises
 // the production session/catalog.Service resolver across two distinct persisted
-// projects sharing one installed custom profile ID ("custom_recall_profile")
-// with different on-disk .paintedwolf/extensions.yaml overlays (zero injected
-// profile map). Because project extension files only disable unit IDs and the
-// device catalog requires unique profile IDs, this proves enabled-vs-disabled
-// project catalog isolation and turn reach; opposite active per-view policies
-// for the same profile ID are covered by
-// TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
+// projects sharing one installed device-scoped profile ("custom_recall_profile")
+// plus a shared guidance unit ("guidance/custom-recall-note"). Project B
+// disables the shared guidance unit (producing distinct project catalog
+// revisions) while its attempted disable of the device-scoped tool profile is
+// refused with DiagProjectScopeRefused, keeping the profile's recall grants and
+// denials intact across both sessions. Also verifies a missing-profile
+// fail-closed control. Opposite active per-view policies for the same profile
+// ID are covered separately by TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
 func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
 	const (
 		customProfileID   = "custom_recall_profile"
 		customProfileUnit = "tools/profiles/custom_recall_profile"
+		sharedGuidance    = "guidance/custom-recall-note"
 	)
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	ctx := t.Context()
 	moduleRoot := configlayout.FindModuleRoot()
 
-	// Install a real extension pack providing custom_recall_profile into the
-	// isolated device config dir via extensionstate.InstallOp.
+	// Install a real extension pack providing a device-scoped tool profile and a
+	// shared guidance unit into the isolated device config dir.
 	packDir := filepath.Join(t.TempDir(), "recall-overlay-pack")
 	testutil.FailErr(t, "mkdir pack profiles", os.MkdirAll(filepath.Join(packDir, "tools", "profiles"), 0o755))
+	testutil.FailErr(t, "mkdir pack guidance", os.MkdirAll(filepath.Join(packDir, "guidance"), 0o755))
 	man := "manifest_version: 1\nid: acme/recall-overlay\nname: acme/recall-overlay\nversion: 1.0.0\ncompatibility:\n  extension_api: \"^1.0.0\"\n"
 	testutil.FailErr(t, "write manifest", os.WriteFile(filepath.Join(packDir, "extension.yaml"), []byte(man), 0o644))
 	profYAML := strings.Join([]string{
@@ -716,6 +718,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		"  - worker_history",
 	}, "\n") + "\n"
 	testutil.FailErr(t, "write profile", os.WriteFile(filepath.Join(packDir, "tools", "profiles", customProfileID+".yaml"), []byte(profYAML), 0o644))
+	testutil.FailErr(t, "write guidance", os.WriteFile(filepath.Join(packDir, "guidance", "custom-recall-note.md"), []byte("Project-toggleable guidance.\n"), 0o644))
 	extpackstest.GitInitCommit(t, packDir)
 	extpackstest.GitTag(t, packDir, "v1.0.0")
 	extstatetest.Apply(t, extstatetest.Owner(t), extstatetest.DeviceScope(), extensionstate.InstallOp{
@@ -732,7 +735,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	dirA := t.TempDir()
 	writeProjectOverlayExtensions(t, dirA, "disabled: []\n")
 	dirB := t.TempDir()
-	writeProjectOverlayExtensions(t, dirB, "disabled:\n  - "+customProfileUnit+"\n")
+	writeProjectOverlayExtensions(t, dirB, "disabled:\n  - "+sharedGuidance+"\n  - "+customProfileUnit+"\n")
 
 	projReg := projecttest.NewRegistry(t)
 	pA, err := projecttest.CreateWithRoot(ctx, projReg, dirA)
@@ -773,17 +776,19 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	catalogSvc.SetCatalogViewCache(catalogview.NewCache(moduleRoot, slog.Default()))
 	t.Cleanup(func() { catalogSvc.Stop() })
 
-	overlayB, ovErr := project.ResolveProjectOverlay(pB, sessB.WorkspaceRootID)
-	testutil.FailErr(t, "ResolveProjectOverlay B", ovErr)
-	if len(overlayB.Paths) == 0 || !surfaces.Applies(projectcontrib.SurfaceExtensionConfig, *pB) {
-		t.Fatalf("projectB overlay/trust not active: paths=%v applies=%v roots=%+v",
-			overlayB.Paths, surfaces.Applies(projectcontrib.SurfaceExtensionConfig, *pB), pB.Roots)
+	// Verify the uncached project B resolution refuses the attempted
+	// device-scoped tool profile disable with DiagProjectScopeRefused.
+	rawEffB, err := extpacks.ResolveCatalog(ctx, []string{dirB}, nil)
+	testutil.FailErr(t, "ResolveCatalog raw projectB", err)
+	refusedProfileDisable := false
+	for _, d := range rawEffB.Diagnostics {
+		if d.Code == extpacks.DiagProjectScopeRefused && d.UnitID == customProfileUnit {
+			refusedProfileDisable = true
+			break
+		}
 	}
-	mergedB, _, mErr := extpacks.LoadMergedDesired(overlayB.Paths)
-	testutil.FailErr(t, "LoadMergedDesired B", mErr)
-	if len(mergedB.Disabled) == 0 {
-		t.Fatalf("LoadMergedDesired B returned empty Disabled for paths=%v (desiredPath=%s)",
-			overlayB.Paths, extpacks.ProjectDesiredPath(dirB))
+	if !refusedProfileDisable {
+		t.Fatalf("expected DiagProjectScopeRefused for %s in projectB diagnostics, got %+v", customProfileUnit, rawEffB.Diagnostics)
 	}
 
 	viewA := catalogSvc.ViewForSessionID(ctx, sessA.ID)
@@ -792,19 +797,15 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		t.Fatalf("expected resolved catalog views, got A=%+v B=%+v", viewA, viewB)
 	}
 	if viewA.Catalog.Revision == viewB.Catalog.Revision {
-		t.Fatalf("expected distinct catalog revisions for different project overlays, got %q (A_loaded=%v B_loaded=%v A_dis=%v B_dis=%v A_unavail=%v B_unavail=%v)",
-			viewA.Catalog.Revision,
-			viewA.Catalog.HasLoaded(customProfileUnit),
-			viewB.Catalog.HasLoaded(customProfileUnit),
-			viewA.Catalog.Desired.Disabled,
-			viewB.Catalog.Desired.Disabled,
-			viewA.Unavailable,
-			viewB.Unavailable)
+		t.Fatalf("expected distinct catalog revisions for different shared guidance overlays, got %q", viewA.Catalog.Revision)
 	}
-	if !viewA.Catalog.HasLoaded(customProfileUnit) || viewB.Catalog.HasLoaded(customProfileUnit) {
-		t.Fatalf("unexpected profile unit load state: A=%v B=%v",
-			viewA.Catalog.HasLoaded(customProfileUnit),
-			viewB.Catalog.HasLoaded(customProfileUnit))
+	if !viewA.Catalog.HasLoaded(sharedGuidance) || viewB.Catalog.HasLoaded(sharedGuidance) {
+		t.Fatalf("expected shared guidance loaded in A and disabled in B: A=%v B=%v",
+			viewA.Catalog.HasLoaded(sharedGuidance), viewB.Catalog.HasLoaded(sharedGuidance))
+	}
+	if !viewA.Catalog.HasLoaded(customProfileUnit) || !viewB.Catalog.HasLoaded(customProfileUnit) {
+		t.Fatalf("expected device-scoped profile intact in both A and B: A=%v B=%v",
+			viewA.Catalog.HasLoaded(customProfileUnit), viewB.Catalog.HasLoaded(customProfileUnit))
 	}
 
 	sourceCalls, workerCalls := 0, 0
@@ -851,7 +852,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		ProjectChat:      func(context.Context, *api.Session) bool { return true },
 	})
 
-	runCall := func(sess *api.Session, call api.ToolCall) (*recordingRecorder, *api.ToolResult, []tools.ToolMeta) {
+	runCall := func(sess *api.Session, profileID string, call api.ToolCall) (*recordingRecorder, *api.ToolResult, []tools.ToolMeta) {
 		rec := newRecordingRecorder()
 		llmClient := &sequentialLLMClient{
 			completions: []*modelcall.Completion{{ToolCalls: []api.ToolCall{call}}, {Content: "Done"}},
@@ -871,7 +872,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		deps.Context.Limits = loopTestLimits(2)
 		deps.Model.LLM = llmClient
 		_, runErr := promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: customProfileID,
+			SessionID: sess.ID, Session: sess, History: userHistory("Inspect project records"), ProfileID: profileID,
 			ToolCtx: tools.ToolContext{
 				Identity: tools.InvocationIdentity{
 					SessionID: sess.ID, ProjectID: sess.ProjectID, ParentSessionID: sess.ParentSessionID,
@@ -897,40 +898,48 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	sourceArgs := map[string]any{"record": map[string]any{"view": "source.history"}}
 	workerArgs := map[string]any{"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}}}
 
-	// Project A keeps custom_recall_profile enabled: recall + source.history succeed; worker.history denied.
-	recA, _, offeredA := runCall(sessA, api.ToolCall{ID: "real-a-source", Name: recall.ToolName, Args: sourceArgs})
-	_, settleA := recA.only(t)
-	if settleA.Status != api.InvocationStatusCompleted || settleA.Failure != nil {
-		t.Fatalf("projectA source.history failed: status=%s fail=%+v", settleA.Status, settleA.Failure)
-	}
-	if _, hasRecall := findOfferedTool(offeredA, recall.ToolName); !hasRecall {
-		t.Fatal("projectA must offer recall")
-	}
-	if _, live := toolcontract.Lookup("source_history"); !live {
-		if _, offered := findOfferedTool(offeredA, "source_history"); offered {
-			t.Fatal("retired source_history must never reappear as a callable tool")
+	// Both distinct project sessions keep the device-scoped profile intact:
+	// source.history succeeds and forced worker.history is denied in both A and B.
+	for _, tc := range []struct {
+		label string
+		sess  *api.Session
+	}{
+		{"projectA", sessA},
+		{"projectB", sessB},
+	} {
+		recAllow, _, offered := runCall(tc.sess, customProfileID, api.ToolCall{ID: tc.label + "-source", Name: recall.ToolName, Args: sourceArgs})
+		_, settleAllow := recAllow.only(t)
+		if settleAllow.Status != api.InvocationStatusCompleted || settleAllow.Failure != nil {
+			t.Fatalf("%s source.history failed: status=%s fail=%+v", tc.label, settleAllow.Status, settleAllow.Failure)
 		}
+		if _, hasRecall := findOfferedTool(offered, recall.ToolName); !hasRecall {
+			t.Fatalf("%s must offer recall", tc.label)
+		}
+		if _, live := toolcontract.Lookup("source_history"); !live {
+			if _, offeredLive := findOfferedTool(offered, "source_history"); offeredLive {
+				t.Fatalf("%s: retired source_history must never reappear as a callable tool", tc.label)
+			}
+		}
+		recDeny, _, _ := runCall(tc.sess, customProfileID, api.ToolCall{ID: tc.label + "-worker-forced", Name: recall.ToolName, Args: workerArgs})
+		_, settleDeny := recDeny.only(t)
+		assertRecallScopeDenied(t, tc.label+"_forced_worker_history", settleDeny.Status, settleDeny.Failure)
 	}
-	recAW, _, _ := runCall(sessA, api.ToolCall{ID: "real-a-worker-forced", Name: recall.ToolName, Args: workerArgs})
-	_, settleAW := recAW.only(t)
-	assertRecallScopeDenied(t, "projectA_forced_worker_history", settleAW.Status, settleAW.Failure)
 
-	// Project B disables custom_recall_profile via .paintedwolf/extensions.yaml:
-	// recall is omitted and a forced call is refused pre-ledger.
-	recB, resB, offeredB := runCall(sessB, api.ToolCall{ID: "real-b-source-forced", Name: recall.ToolName, Args: sourceArgs})
-	if _, hasRecall := findOfferedTool(offeredB, recall.ToolName); hasRecall {
-		t.Fatal("projectB must not offer recall when custom_recall_profile is disabled by project overlay")
+	// Missing-profile fail-closed control: recall omitted, forced call refused pre-ledger.
+	recMiss, resMiss, offeredMiss := runCall(sessB, "nonexistent_profile", api.ToolCall{ID: "missing-profile-source", Name: recall.ToolName, Args: sourceArgs})
+	if _, hasRecall := findOfferedTool(offeredMiss, recall.ToolName); hasRecall {
+		t.Fatal("missing profile must not offer recall")
 	}
-	recB.mu.Lock()
-	begunB := len(recB.begun)
-	recB.mu.Unlock()
-	if begunB != 0 {
-		t.Fatalf("projectB forced call must reject before opening ledger receipt, begun=%d", begunB)
+	recMiss.mu.Lock()
+	begunMiss := len(recMiss.begun)
+	recMiss.mu.Unlock()
+	if begunMiss != 0 {
+		t.Fatalf("missing profile forced call must reject before opening ledger receipt, begun=%d", begunMiss)
 	}
-	if resB == nil || resB.Outcome != api.ToolResultOutcomeRejected || len(resB.Codes) == 0 || resB.Codes[0] != "TOOL_NOT_OFFERED" {
-		t.Fatalf("projectB forced call expected rejected/TOOL_NOT_OFFERED, got %+v", resB)
+	if resMiss == nil || resMiss.Outcome != api.ToolResultOutcomeRejected || len(resMiss.Codes) == 0 || resMiss.Codes[0] != "TOOL_NOT_OFFERED" {
+		t.Fatalf("missing profile forced call expected rejected/TOOL_NOT_OFFERED, got %+v", resMiss)
 	}
-	if sourceCalls != 1 || workerCalls != 0 {
-		t.Fatalf("unexpected handler counts: sourceCalls=%d (want 1) workerCalls=%d (want 0)", sourceCalls, workerCalls)
+	if sourceCalls != 2 || workerCalls != 0 {
+		t.Fatalf("unexpected handler counts: sourceCalls=%d (want 2) workerCalls=%d (want 0)", sourceCalls, workerCalls)
 	}
 }
