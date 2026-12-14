@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -177,24 +178,25 @@ type PC11ReferenceCeilingReport struct {
 // allowances and minimum stable content — NEVER derived from candidate wire
 // bodies or observed prefix mismatches.
 type pc11ScriptedStepSpec struct {
-	producer                     modelcall.SessionProducerKind
-	occurrenceIndex              int // 1-based within producer (or within worker session)
-	workerOrdinal                int // 1..3 for worker_fanout workers; 0 otherwise
-	streamKey                    string
-	checkpoint                   string
-	standingWriteCapTokens       int
-	minStableStandingTokens      int
-	newHistoryCapTokens          int
-	newHistoryBindingTokens      int
-	newHistoryFitBindingTokens   int
-	minStableHistoryPerTurn      int
-	volatileTailTokens           int  // Decision 001 uncached volatile tail content (separate from framing)
-	framingAllowanceTokens       int  // wire framing/envelope allowance (no double-counting with volatile tail)
-	authorizedStandingTransition bool // Decision 003 warm standing key change
-	authorizedCut                bool
-	retainedCapAfterCut          int
-	retainedMinAfterCut          int
-	stepGap                      time.Duration
+	producer                      modelcall.SessionProducerKind
+	occurrenceIndex               int // 1-based within producer (or within worker session)
+	workerOrdinal                 int // 1..3 for worker_fanout workers; 0 otherwise
+	streamKey                     string
+	checkpoint                    string
+	standingWriteCapTokens        int
+	minStableStandingTokens       int
+	newHistoryCapTokens           int
+	newHistoryBindingTokens       int
+	newHistoryFitBindingTokens    int
+	minStableHistoryPerTurn       int
+	volatileTailTokens            int  // Decision 001 uncached volatile tail content (separate from framing)
+	framingAllowanceTokens        int  // wire framing/envelope allowance (no double-counting with volatile tail)
+	authorizedStandingTransition  bool // Decision 003 warm standing key change
+	authorizedCut                 bool
+	retainedCapAfterCut           int
+	retainedMinAfterCut           int
+	expectedLeadingOmissionNotice string // host-rendered pre-opener [1..chrome] notice on authorized cut
+	stepGap                       time.Duration
 }
 
 // pc11ScriptedWorkloadPlan is a 100% candidate-independent scripted plan for
@@ -219,8 +221,12 @@ type pc11StreamResidency struct {
 }
 
 type pc11ReferenceTierBounds struct {
-	minStandingNeed int
-	minHistoryNeed  int
+	streamKey                      string
+	authorizedStandingTransition   bool
+	minStandingNeed                int
+	minHistoryNeed                 int
+	expectedLeadingOmissionNotice  string
+	authorizedStandingSystemHashes []string
 }
 
 func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
@@ -276,6 +282,69 @@ func wireStandingSectionTokens(parsed *promptcachesim.ParsedRequest) int {
 	return total
 }
 
+// pc11LeadingSystemHashes returns the ContentHash sequence of every leading
+// LocationSystem position (skipping leading LocationTools, stopping at the
+// first non-(Tools|System) position).
+func pc11LeadingSystemHashes(parsed *promptcachesim.ParsedRequest) []string {
+	if parsed == nil {
+		return nil
+	}
+	var out []string
+	for _, pos := range parsed.Positions {
+		if pos.Section == promptcachesim.LocationTools {
+			continue
+		}
+		if pos.Section == promptcachesim.LocationSystem {
+			out = append(out, pos.ContentHash)
+			continue
+		}
+		break
+	}
+	return out
+}
+
+// pc11MatchedLeadingOmissionNoticeTokens returns the token count of the single
+// additional trailing LocationSystem block ONLY when:
+//  1. Both expectedNotice and authorizedStandingHashes are nonempty.
+//  2. The leading LocationSystem sequence has exact length len(authorizedStandingHashes)+1
+//     (proving no standing block was replaced or omitted).
+//  3. Every prefix block [0..len(authorizedStandingHashes)-1] matches the
+//     authorized standing ContentHash sequence in exact order (proving the full
+//     authorized standing sequence remains intact).
+//  4. The final additional block at index len(authorizedStandingHashes) matches
+//     expectedNotice exactly.
+//
+// Any collision, replacement, mutation, or extra text fails closed (returns 0).
+func pc11MatchedLeadingOmissionNoticeTokens(parsed *promptcachesim.ParsedRequest, expectedNotice string, authorizedStandingHashes []string) int {
+	if parsed == nil || expectedNotice == "" || len(authorizedStandingHashes) == 0 {
+		return 0
+	}
+	var sysPos []promptcachesim.WirePosition
+	for _, pos := range parsed.Positions {
+		if pos.Section == promptcachesim.LocationTools {
+			continue
+		}
+		if pos.Section == promptcachesim.LocationSystem {
+			sysPos = append(sysPos, pos)
+			continue
+		}
+		break
+	}
+	if len(sysPos) != len(authorizedStandingHashes)+1 {
+		return 0
+	}
+	for i, wantHash := range authorizedStandingHashes {
+		if sysPos[i].ContentHash != wantHash {
+			return 0
+		}
+	}
+	extra := sysPos[len(authorizedStandingHashes)]
+	if extra.RawText == expectedNotice {
+		return extra.Tokens
+	}
+	return 0
+}
+
 func extractPC11TierHits(
 	intervals []promptcachesim.IntervalRecord,
 	parsed *promptcachesim.ParsedRequest,
@@ -298,7 +367,8 @@ func extractPC11TierHits(
 		}
 		minEligible := profile.Bounds.MinEligible
 		standingMin := pc11AlignAutomaticRead(bounds.minStandingNeed, minEligible, blockSize)
-		wireStandingNeed := pc11AlignAutomaticRead(wireStandingEnd, minEligible, blockSize)
+		standingSectionEnd := max(0, wireStandingEnd-pc11MatchedLeadingOmissionNoticeTokens(parsed, bounds.expectedLeadingOmissionNotice, bounds.authorizedStandingSystemHashes))
+		wireStandingNeed := pc11AlignAutomaticRead(standingSectionEnd, minEligible, blockSize)
 		if standingMin > 0 && readPrefixEnd >= standingMin && readPrefixEnd >= wireStandingNeed {
 			hits["standing"] = true
 		}
@@ -563,21 +633,32 @@ func pc11CountProjectedToolSchemas(
 	return wireTokens, fitTokens, oaiDelta, nil
 }
 
-// pc11RecallToolReach returns a toolreach.Request for the offered recall tool
-// carrying its projected bundled schema so guidance templates enable
+var (
+	pc11RecallReachOnce sync.Once
+	pc11RecallReachVal  toolreach.Request
+	pc11RecallReachErr  error
+)
+
+// pc11RecallToolReach returns a cached toolreach.Request for the offered recall
+// tool carrying its projected bundled schema so guidance templates enable
 // can_recall_query, can_recall_history, and can_recall_history_record
 // (compaction_summary.go:141-145, compaction/continuation-record.md:23,30).
 func pc11RecallToolReach() (toolreach.Request, error) {
-	catalog, err := toolschema.LoadBundled()
-	if err != nil {
-		return toolreach.Request{}, fmt.Errorf("load bundled tool schemas for recall reach: %w", err)
-	}
-	meta, ok := catalog.ToolMeta("recall")
-	if !ok {
-		return toolreach.Request{}, fmt.Errorf("bundled tool catalog missing recall schema")
-	}
-	proj := toolschema.ProjectToolArgsSchema("recall", meta.ArgsSchema, toolschema.ProjectOptions{})
-	return toolreach.Offered([]string{"recall"}).WithSchemas(map[string]map[string]any{"recall": proj}), nil
+	pc11RecallReachOnce.Do(func() {
+		catalog, err := toolschema.LoadBundled()
+		if err != nil {
+			pc11RecallReachErr = fmt.Errorf("load bundled tool schemas for recall reach: %w", err)
+			return
+		}
+		meta, ok := catalog.ToolMeta("recall")
+		if !ok {
+			pc11RecallReachErr = fmt.Errorf("bundled tool catalog missing recall schema")
+			return
+		}
+		proj := toolschema.ProjectToolArgsSchema("recall", meta.ArgsSchema, toolschema.ProjectOptions{})
+		pc11RecallReachVal = toolreach.Offered([]string{"recall"}).WithSchemas(map[string]map[string]any{"recall": proj})
+	})
+	return pc11RecallReachVal, pc11RecallReachErr
 }
 
 // pc11RenderScriptedCompactionReplacement independently renders the 2-row
@@ -779,30 +860,40 @@ func pc11DisjointOmissionIntervals(leadingChromeRows int, canonical []pc11HistTu
 	return intervals
 }
 
+// pc11RenderOmissionNotice renders one foreground omission notice for [from, through]
+// using the exact omission_notice.go:246-248 guidance template and recall reach.
+func pc11RenderOmissionNotice(from, through int64) (string, error) {
+	reach, err := pc11RecallToolReach()
+	if err != nil {
+		return "", err
+	}
+	text, rErr := guidance.RenderGuidanceWithReach(
+		context.Background(),
+		reach,
+		guidance.CompactionContinuationRecordRef,
+		map[string]any{
+			"level":               "references",
+			"through_ord":         through,
+			"omitted_from_ord":    from,
+			"omitted_through_ord": through,
+		},
+	)
+	if rErr != nil {
+		return "", fmt.Errorf("render omission notice [%d..%d]: %w", from, through, rErr)
+	}
+	return text, nil
+}
+
 // pc11MeasureOmissionNotices renders and counts disjoint foreground omission
 // notices using the exact omission_notice.go:246-248 guidance template.
 func pc11MeasureOmissionNotices(intervals [][2]int64, counter promptcachesim.UnitCounter) (bindingTok, wireTok int, err error) {
 	if len(intervals) == 0 {
 		return 0, 0, nil
 	}
-	reach, err := pc11RecallToolReach()
-	if err != nil {
-		return 0, 0, err
-	}
 	for _, iv := range intervals {
-		text, rErr := guidance.RenderGuidanceWithReach(
-			context.Background(),
-			reach,
-			guidance.CompactionContinuationRecordRef,
-			map[string]any{
-				"level":               "references",
-				"through_ord":         iv[1],
-				"omitted_from_ord":    iv[0],
-				"omitted_through_ord": iv[1],
-			},
-		)
+		text, rErr := pc11RenderOmissionNotice(iv[0], iv[1])
 		if rErr != nil {
-			return 0, 0, fmt.Errorf("render omission notice [%d..%d]: %w", iv[0], iv[1], rErr)
+			return 0, 0, rErr
 		}
 		bindingTok += tokenest.EstimateDefault(text)
 		n, cErr := counter.Count(text)
@@ -2872,7 +2963,20 @@ func pc11EvaluateBackgroundAdoption(
 	return pc11EvaluateBackgroundAdoptionBounded(histTurns, len(histTurns), curHistDriver, curRows, targetRoom, rowTriggered, policy)
 }
 
-// compactionReplacementRows is the canonical row count emitted by
+// pc11AttemptResumeRows matches attempt_ledger.go:17: after a no-reduction
+// background compaction attempt, repeat attempts for the same generation/rule
+// are suppressed until 32 new canonical rows are appended or a new user intent
+// arrives (attempt_control.go:70-94, 129-145).
+const pc11AttemptResumeRows = 32
+
+func pc11AttemptAdmitted(suppressedAtOrd, currentOrd int) bool {
+	if suppressedAtOrd <= 0 {
+		return true
+	}
+	return currentOrd-suppressedAtOrd >= pc11AttemptResumeRows
+}
+
+// pc11CompactionReplacementRows is the canonical row count emitted by
 // compactionReplacement (compactor.go:142-175): 1 user checkpoint bridge +
 // 1 assistant continuation summary.
 const pc11CompactionReplacementRows = 2
@@ -3404,6 +3508,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	instructionPinBudget := min(8192, max(256, hardCeiling/5))
 	trimNoticeTokens := tokenest.EstimateDefault(guidance.ContextTrimNotice)
 	heldFitStart := 0
+	attemptSuppressedOrd := 0
 	nextOrd := 1 + workflowBoundaryChromeRows
 	var priorContinuation *messageview.Continuation
 	prevReportedPrompt := 0
@@ -3443,6 +3548,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 			wsStart = len(histTurns)
 			heldFitStart = 0
+			attemptSuppressedOrd = 0
 			prevReportedPrompt = 0
 			prevTranscriptEst = 0
 		} else if len(histTurns) > 1 {
@@ -3497,7 +3603,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				Trigger:         "cutoff_rebuilt",
 				RetainedRows:    curRows,
 			})
-		} else if backgroundEligible {
+		} else if backgroundEligible && pc11AttemptAdmitted(attemptSuppressedOrd, nextOrd-1) {
 			// Preview the first eligible slice of unprotected turns to render the real
 			// 2-row compaction replacement (checkpoint bridge + RenderContinuation).
 			estSlice := make([]pc11HistTurn, 0, min(len(histTurns), compPolicy.messageSlice/2))
@@ -3520,6 +3626,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			)
 			dropCount, adopt := pc11EvaluateBackgroundAdoptionBounded(histTurns, wsStart, curHistDriver, curRows, bgTargetRoom, rowTriggered, evalPolicy)
 			if adopt {
+				attemptSuppressedOrd = 0
 				droppedTurns := make([]pc11HistTurn, 0, dropCount)
 				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
 				droppedSoFar := 0
@@ -3557,7 +3664,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					capTokens:        repWireTok,
 					minTokens:        0,
 					bindingTokens:    repBindTok,
-					fitBindingTokens: repBindTok,
+					fitBindingTokens: repWireTok,
 					rows:             pc11CompactionReplacementRows,
 					isSummary:        true,
 				}
@@ -3584,6 +3691,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					ReplacementRows: pc11CompactionReplacementRows,
 					RetainedRows:    curRows,
 				})
+			} else if len(estSlice) == 0 {
+				// attempt_control.go:136-139: no_reduction (zero eligible rows
+				// before wsStart) records attemptNoReduction and suppresses
+				// repeat attempts for attemptResumeRows (32) appended rows;
+				// insufficient_savings does NOT suppress.
+				attemptSuppressedOrd = nextOrd - 1
 			}
 		}
 		// Foreground request fit operates on the visible held-fit slice of canonical
@@ -3607,7 +3720,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount, nextHeld, omissionBindTok, omissionWireTok, fitErr = pc11ForegroundFitWithOmissionRefit(
 				histTurns, heldFitStart, workflowBoundaryChromeRows,
 				visTurns, visFitDriver, visCap, visMin, visRows,
-				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, omissionWireTok, targetRows, compPolicy.keepRecentMessages,
+				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, omissionWireTok, targetRows, max(0, compPolicy.keepRecentMessages-stepRows),
 				counter,
 			)
 			if fitErr != nil {
@@ -3646,12 +3759,27 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				}
 			}
 		}
+		expectedLeadingNotice := ""
 		if authorizedCut {
 			retCap = visCap + omissionWireTok
 			if routeKind == "automatic_prefix" {
 				// Account for OpenAI tool_call JSON framing once on retained
 				// turns after a cut (wire_openai.go:183-190).
 				retCap += visOAIToolExtra
+				// When foreground fit omits leading pre-opener chrome rows [1..chrome]
+				// on automatic_prefix, omission_notice.go:252 inserts a role="system"
+				// coverage notice right after AGENTS.md; carry its exact host-rendered
+				// text so extractPC11TierHits isolates ONLY that exact block from
+				// standing (leaving wireStandingEnd untouched for history coverage).
+				postIntervals := pc11DisjointOmissionIntervals(workflowBoundaryChromeRows, histTurns, heldFitStart)
+				if workflowBoundaryChromeRows > 0 && len(postIntervals) > 0 &&
+					postIntervals[0][0] == 1 && postIntervals[0][1] == int64(workflowBoundaryChromeRows) {
+					nText, nErr := pc11RenderOmissionNotice(1, int64(workflowBoundaryChromeRows))
+					if nErr != nil {
+						return pc11ScriptedWorkloadPlan{}, nErr
+					}
+					expectedLeadingNotice = nText
+				}
 			}
 			retMin = visMin
 		}
@@ -3700,23 +3828,24 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			stepNewCapBilled += stepOAIToolExtra
 		}
 		steps = append(steps, pc11ScriptedStepSpec{
-			producer:                     modelcall.ProducerCoordinator,
-			occurrenceIndex:              step,
-			streamKey:                    "coordinator",
-			checkpoint:                   pc11CheckpointLabel(workload, string(modelcall.ProducerCoordinator), step, 0),
-			standingWriteCapTokens:       coordStandingCap,
-			minStableStandingTokens:      stepStandingMin,
-			newHistoryCapTokens:          stepNewCapBilled,
-			newHistoryBindingTokens:      stepNewBinding,
-			newHistoryFitBindingTokens:   stepNewFitBinding,
-			minStableHistoryPerTurn:      stepNewMin,
-			volatileTailTokens:           stepVolatile,
-			framingAllowanceTokens:       framingAllowance,
-			authorizedStandingTransition: authorizedStanding,
-			authorizedCut:                authorizedCut,
-			retainedCapAfterCut:          retCap,
-			retainedMinAfterCut:          retMin,
-			stepGap:                      2 * time.Second,
+			producer:                      modelcall.ProducerCoordinator,
+			occurrenceIndex:               step,
+			streamKey:                     "coordinator",
+			checkpoint:                    pc11CheckpointLabel(workload, string(modelcall.ProducerCoordinator), step, 0),
+			standingWriteCapTokens:        coordStandingCap,
+			minStableStandingTokens:       stepStandingMin,
+			newHistoryCapTokens:           stepNewCapBilled,
+			newHistoryBindingTokens:       stepNewBinding,
+			newHistoryFitBindingTokens:    stepNewFitBinding,
+			minStableHistoryPerTurn:       stepNewMin,
+			volatileTailTokens:            stepVolatile,
+			framingAllowanceTokens:        framingAllowance,
+			authorizedStandingTransition:  authorizedStanding,
+			authorizedCut:                 authorizedCut,
+			retainedCapAfterCut:           retCap,
+			retainedMinAfterCut:           retMin,
+			expectedLeadingOmissionNotice: expectedLeadingNotice,
+			stepGap:                       2 * time.Second,
 		})
 	}
 
@@ -3979,8 +4108,11 @@ func buildPC11ReferenceStepsFromPlan(
 
 		refSteps = append(refSteps, spec)
 		tierBoundsByLID[item.logicalID] = pc11ReferenceTierBounds{
-			minStandingNeed: eligibleStandingMin,
-			minHistoryNeed:  eligibleHistoryMin,
+			streamKey:                     s.streamKey,
+			authorizedStandingTransition:  s.authorizedStandingTransition,
+			minStandingNeed:               eligibleStandingMin,
+			minHistoryNeed:                eligibleHistoryMin,
+			expectedLeadingOmissionNotice: s.expectedLeadingOmissionNotice,
 		}
 	}
 
@@ -4217,6 +4349,7 @@ func replayPC11CandidateToOracle(
 		candObs: make([]CandidateStepObservation, 0, len(receipt.Exchanges)),
 		aggBins: promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
 	}
+	authorizedStandingSysHashes := make(map[string][]string)
 	var prevTS time.Time
 
 	for i, ex := range receipt.Exchanges {
@@ -4279,6 +4412,10 @@ func replayPC11CandidateToOracle(
 		}
 
 		bounds := tierBoundsByLID[ex.LogicalID]
+		if bounds.streamKey != "" && (len(authorizedStandingSysHashes[bounds.streamKey]) == 0 || bounds.authorizedStandingTransition) {
+			authorizedStandingSysHashes[bounds.streamKey] = pc11LeadingSystemHashes(parsed)
+		}
+		bounds.authorizedStandingSystemHashes = authorizedStandingSysHashes[bounds.streamKey]
 		tierHits := extractPC11TierHits(simRes.Intervals, parsed, profile, bounds)
 		if rs, ok := refByLID[ex.LogicalID]; ok {
 			for _, reqTier := range rs.RequiredTierHits {
@@ -5985,6 +6122,102 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 	}
 	if !extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15104}}, autoParsed, autoProfile, autoBounds)["standing"] {
 		t.Fatal("automatic_prefix: expected full aligned standing hit (15104) to pass")
+	}
+	// (a2) Standing sequence structure + identity + exact additional history notice:
+	//      Authorize excluding ONLY the single additional notice when the full
+	//      prior standing sequence remains intact before it; keep wireStandingEnd
+	//      for history coverage.
+	baselineAutoBody, err := json.Marshal(map[string]any{
+		"model": "gpt-5.4",
+		"messages": []map[string]any{
+			{"role": "system", "content": standingText},
+			{"role": "user", "content": userText},
+		},
+	})
+	testutil.FailErr(t, "marshal baseline auto body", err)
+	baselineAutoParsed, err := promptcachesim.ParseOpenAIRequest(baselineAutoBody, nil, autoProfile, counter, promptcachesim.ParseOptions{})
+	testutil.FailErr(t, "parse baseline auto body", err)
+	authStandingHashes := pc11LeadingSystemHashes(baselineAutoParsed)
+
+	autoBoundsExactNotice := pc11ReferenceTierBounds{
+		minStandingNeed:                7680,
+		minHistoryNeed:                 128,
+		expectedLeadingOmissionNotice:  extraSysText,
+		authorizedStandingSystemHashes: authStandingHashes,
+	}
+	exactHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, autoBoundsExactNotice)
+	if !exactHits["standing"] || exactHits["history"] {
+		t.Fatalf("automatic_prefix exact-match leading omission notice hits = %+v, want standing=true history=false", exactHits)
+	}
+	// Negative control 1 (wrong text): extra leading system block with non-matching text fails closed.
+	autoBoundsWrongNotice := pc11ReferenceTierBounds{
+		minStandingNeed:                7680,
+		minHistoryNeed:                 128,
+		expectedLeadingOmissionNotice:  "different notice text",
+		authorizedStandingSystemHashes: authStandingHashes,
+	}
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, autoBoundsWrongNotice)["standing"] {
+		t.Fatal("automatic_prefix: wrong-text extra system block must fail closed")
+	}
+	// Negative control 2 (notice collision): in a 2-block standing sequence
+	// [standingText (15,000), lastStandingBlock (128)], replacing the last genuine
+	// standing block with the exact expected notice and omitting the extra history
+	// row leaves total=15,128 (aligned 15,104); read=14,976 MUST fail closed.
+	lastStandingBlock := strings.Repeat("G", 128*4)
+	twoBlockBaselineBody, err := json.Marshal(map[string]any{
+		"model": "gpt-5.4",
+		"messages": []map[string]any{
+			{"role": "system", "content": standingText},
+			{"role": "system", "content": lastStandingBlock},
+			{"role": "user", "content": userText},
+		},
+	})
+	testutil.FailErr(t, "marshal 2-block baseline body", err)
+	twoBlockBaselineParsed, err := promptcachesim.ParseOpenAIRequest(twoBlockBaselineBody, nil, autoProfile, counter, promptcachesim.ParseOptions{})
+	testutil.FailErr(t, "parse 2-block baseline body", err)
+	twoBlockHashes := pc11LeadingSystemHashes(twoBlockBaselineParsed)
+	collisionBounds := pc11ReferenceTierBounds{
+		minStandingNeed:                7680,
+		minHistoryNeed:                 128,
+		expectedLeadingOmissionNotice:  extraSysText,
+		authorizedStandingSystemHashes: twoBlockHashes,
+	}
+	collisionBody, err := json.Marshal(map[string]any{
+		"model": "gpt-5.4",
+		"messages": []map[string]any{
+			{"role": "system", "content": standingText},
+			{"role": "system", "content": extraSysText},
+			{"role": "user", "content": userText},
+		},
+	})
+	testutil.FailErr(t, "marshal collision body", err)
+	collisionParsed, err := promptcachesim.ParseOpenAIRequest(collisionBody, nil, autoProfile, counter, promptcachesim.ParseOptions{})
+	testutil.FailErr(t, "parse collision body", err)
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, collisionParsed, autoProfile, collisionBounds)["standing"] {
+		t.Fatal("automatic_prefix: notice-collision replacing last genuine standing block must fail closed")
+	}
+	// Negative control 3 (changed standing): mutating the genuine standing block even
+	// when the exact expected additional history notice is present MUST fail closed.
+	changedStandingBody, err := json.Marshal(map[string]any{
+		"model": "gpt-5.4",
+		"messages": []map[string]any{
+			{"role": "system", "content": strings.Repeat("M", 15000*4)},
+			{"role": "system", "content": extraSysText},
+			{"role": "user", "content": userText},
+		},
+	})
+	testutil.FailErr(t, "marshal changed standing body", err)
+	changedStandingParsed, err := promptcachesim.ParseOpenAIRequest(changedStandingBody, nil, autoProfile, counter, promptcachesim.ParseOptions{})
+	testutil.FailErr(t, "parse changed standing body", err)
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, changedStandingParsed, autoProfile, autoBoundsExactNotice)["standing"] {
+		t.Fatal("automatic_prefix: genuinely changed standing block with valid notice must fail closed")
+	}
+	// (a3) attempt_control.go attemptResumeRows (32) suppression boundary:
+	if pc11AttemptAdmitted(100, 116) || pc11AttemptAdmitted(100, 131) {
+		t.Fatal("background compaction must remain suppressed while appended rows < 32")
+	}
+	if !pc11AttemptAdmitted(100, 132) || !pc11AttemptAdmitted(0, 10) {
+		t.Fatal("background compaction must unlock at >= 32 appended rows or after generation/intent reset")
 	}
 	// (b) Read ending at wireStandingEnd (15,128) MUST NOT satisfy positive history requirement.
 	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15128}}, autoParsed, autoProfile, autoBounds)["history"] {
