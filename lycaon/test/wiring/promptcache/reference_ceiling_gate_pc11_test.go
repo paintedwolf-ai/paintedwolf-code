@@ -619,7 +619,7 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 				Status:           api.InvocationStatusCompleted,
 				SourceRevision:   pc11SynthSourceRevision,
 				SourceRootDigest: pc11SynthSourceRootDigest,
-				SourceVerdict:    "clean",
+				SourceVerdict:    api.SourceVerdictPassed,
 			},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              progID,
@@ -1593,6 +1593,7 @@ type pc11ExecutableSourceCounts struct {
 	coordStandingDriver      int
 	coordStandingPromptOnly  int // standing prompt without tools (in req.Messages)
 	coordStandingToolsOnly   int // active tool schemas (in req.Tools, excluded from TranscriptEstimate)
+	openaiToolsWrapperDelta  int // wire_openai.go:88 {"type":"function","function":...} delta for active tools
 	preHistoryAgentsMDTokens int // root AGENTS.md (in projection.frame on BOTH routes)
 	fanoutPhase2Driver       int
 	fanoutPhase3Driver       int
@@ -1844,11 +1845,43 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
+	// OpenAI wire_openai.go:88 counts each tool wrapped as {"type":"function","function":{...}}.
+	activeTools := askTools
+	if isBuild {
+		activeTools = buildTools
+	}
+	oaiToolsDelta := 0
+	for _, name := range activeTools {
+		if meta, ok := catalog.ToolMeta(name); ok {
+			raw, mErr := json.Marshal(map[string]any{
+				"name":         meta.Name,
+				"description":  meta.Description,
+				"input_schema": meta.ArgsSchema,
+			})
+			wrapped, wErr := json.Marshal(map[string]any{
+				"type": "function",
+				"function": map[string]any{
+					"name":        meta.Name,
+					"description": meta.Description,
+					"parameters":  meta.ArgsSchema,
+				},
+			})
+			if mErr == nil && wErr == nil {
+				nRaw, rErr := counter.Count(string(raw))
+				nWrap, wrapErr := counter.Count(string(wrapped))
+				if rErr == nil && wrapErr == nil && nWrap > nRaw {
+					oaiToolsDelta += nWrap - nRaw
+				}
+			}
+		}
+	}
+
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:         coordMin,
 		coordStandingDriver:      coordDriver,
 		coordStandingPromptOnly:  coordPrompt,
 		coordStandingToolsOnly:   coordTools,
+		openaiToolsWrapperDelta:  oaiToolsDelta,
 		preHistoryAgentsMDTokens: preHistoryAgentsMDTokens,
 		fanoutPhase2Driver:       buildPromptTokens + standingAgentsMDTokens + buildPlusTaskTok,
 		fanoutPhase3Driver:       parkPromptTokens + standingAgentsMDTokens + parkToolTok,
@@ -2383,10 +2416,35 @@ func pc11ForegroundFitTrigger(
 	calibratedActive bool,
 	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
 ) (triggered bool, targetRoom int) {
+	return pc11ForegroundFitTriggerCalibrated(
+		calibratedActive, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual,
+		0, 0, 0,
+	)
+}
+
+// pc11ForegroundFitTriggerCalibrated evaluates request_fit.go:101-108,131-162
+// with independent fixture integer calibration (adding tools into TranscriptEstimate
+// before scaling, then applying the +10% composition-change margin).
+func pc11ForegroundFitTriggerCalibrated(
+	calibratedActive bool,
+	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
+	prevReportedPrompt, prevTranscriptEst, toolsTokens int,
+) (triggered bool, targetRoom int) {
+	scale := func(x int) int {
+		if !calibratedActive || prevReportedPrompt <= 0 || prevTranscriptEst <= 0 {
+			return x
+		}
+		denom := prevTranscriptEst + toolsTokens
+		if denom <= 0 || prevReportedPrompt <= denom {
+			return x
+		}
+		return int(int64(x) * int64(prevReportedPrompt) / int64(denom))
+	}
 	frameBudgetInput := frameInput
 	if calibratedActive {
-		// request_fit.go:133,137 measures frame through the same calibrated estimator.
-		frameBudgetInput = frameInput + (frameInput+9)/10
+		// request_fit.go:101-108,133,137 measures frame through the same calibrated estimator.
+		sFrame := scale(frameInput)
+		frameBudgetInput = sFrame + (sFrame+9)/10
 	}
 	inputLimit := hardCeiling
 	if hardCeiling > 0 {
@@ -2399,17 +2457,26 @@ func pc11ForegroundFitTrigger(
 	rawInput := frameInput + curHistDriver + stepNewCap
 	calibrated := rawInput
 	if calibratedActive {
-		calibrated = rawInput + (rawInput+9)/10
+		sRaw := scale(rawInput)
+		calibrated = sRaw + (sRaw+9)/10
 	}
 	if ceiling > 0 && calibrated > ceiling {
-		effectiveCeiling := ceiling
-		if calibratedActive {
-			// calibrated = raw + ceil(raw/10) <= ceiling requires raw <= ceiling*10/11.
-			effectiveCeiling = ceiling * 10 / 11
+		// request_fit.go:162: capacity = max(1, (ceiling - frameBudget) * fullHistory / max(1, budgetInput - frameBudget)).
+		fullHistory := curHistDriver + stepNewCap
+		var capacity int
+		if calibrated > frameBudgetInput && fullHistory > 0 {
+			capacity = max(1, (ceiling-frameBudgetInput)*fullHistory/max(1, calibrated-frameBudgetInput))
+		} else {
+			effectiveCeiling := ceiling
+			if calibratedActive {
+				effectiveCeiling = ceiling * 10 / 11
+			}
+			capacity = max(0, effectiveCeiling-frameInput)
 		}
-		availHist := max(0, effectiveCeiling-frameInput-stepNewCap)
-		histReserve := min(max(2048, availHist/16), availHist/4)
-		return true, max(0, availHist-histReserve)
+		histReserve := min(max(2048, capacity/16), capacity/4)
+		// Subtract stepNewCap so callers dropping from pre-append curHistDriver
+		// leave room for stepNewCap within capacity - histReserve.
+		return true, max(0, capacity-histReserve-stepNewCap)
 	}
 	return false, 0
 }
@@ -2465,13 +2532,19 @@ func pc11DropForegroundFitTurns(
 ) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount int) {
 	kept = make([]pc11HistTurn, 0, len(histTurns))
 	newDriver, newCap, newMin, newRows = curHistDriver, curHistCap, curHistMin, curRows
+	const fitDropBlockMessages = 32
 	lastUnprotected := -1
+	bodyRows := 0
 	for i := len(histTurns) - 1; i >= 0; i-- {
 		if !histTurns[i].isProtectedIntent && !histTurns[i].isSummary {
-			lastUnprotected = i
-			break
+			bodyRows += histTurns[i].rows
+			if lastUnprotected < 0 {
+				lastUnprotected = i
+			}
 		}
 	}
+	// First drop until within (fgTargetRoom, targetRows).
+	droppedRows := 0
 	for i, turn := range histTurns {
 		overTokens := newDriver > fgTargetRoom
 		overRows := newRows > targetRows && newRows-turn.rows >= minTailRows
@@ -2480,6 +2553,7 @@ func pc11DropForegroundFitTurns(
 			newCap -= turn.capTokens
 			newMin -= turn.minTokens
 			newRows -= turn.rows
+			droppedRows += turn.rows
 			droppedCount++
 			continue
 		}
@@ -2487,6 +2561,35 @@ func pc11DropForegroundFitTurns(
 		if !overTokens && !overRows {
 			kept = append(kept, histTurns[i+1:]...)
 			break
+		}
+	}
+	// DeterministicFitWithReserve (deterministic_fit.go:9,140-219) rounds a required
+	// front drop up to the next fitDropBlockMessages (32) boundary, clamped by the
+	// keep-recent floor (minTailRows) so the retained prefix holds across appends.
+	if droppedRows > 0 && bodyRows > minTailRows {
+		targetGridRows := min(bodyRows-minTailRows, ((droppedRows+fitDropBlockMessages-1)/fitDropBlockMessages)*fitDropBlockMessages)
+		if targetGridRows > droppedRows {
+			lastKeptUnprot := -1
+			for i := len(kept) - 1; i >= 0; i-- {
+				if !kept[i].isProtectedIntent && !kept[i].isSummary {
+					lastKeptUnprot = i
+					break
+				}
+			}
+			gridKept := make([]pc11HistTurn, 0, len(kept))
+			for i, turn := range kept {
+				if !turn.isProtectedIntent && !turn.isSummary && i != lastKeptUnprot && droppedRows+turn.rows <= targetGridRows {
+					newDriver -= turn.fitDriverTokens()
+					newCap -= turn.capTokens
+					newMin -= turn.minTokens
+					newRows -= turn.rows
+					droppedRows += turn.rows
+					droppedCount++
+					continue
+				}
+				gridKept = append(gridKept, turn)
+			}
+			kept = gridKept
 		}
 	}
 	return kept, newDriver, newCap, newMin, newRows, droppedCount
@@ -2770,7 +2873,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// history (request_fit.go:153-162,245), advancing heldFitStart without mutating
 		// durable canonical histTurns.
 		visTurns, visFitDriver, visCap, visMin, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart)
-		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(calibratedActive, fitFrameInput, visFitDriver, stepNewFitBinding, hardCeiling, physicalResidual)
+		fgFit, fgTargetRoom := pc11ForegroundFitTriggerCalibrated(
+			calibratedActive, fitFrameInput, visFitDriver, stepNewFitBinding, hardCeiling, physicalResidual,
+			prevReportedPrompt, prevTranscriptEst, src.coordStandingToolsOnly,
+		)
 		if fgFit {
 			// DeterministicFitWithReserve reserves the transient trim notice cost
 			// before sizing the body drop (deterministic_fit.go:30).
@@ -2779,7 +2885,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			beforeRows := visRows
 			var droppedCount int
 			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount = pc11DropForegroundFitTurns(
-				visTurns, visFitDriver, visCap, visMin, visRows, fgTargetRoom, targetRows, compPolicy.pruneProtectTailMessages,
+				visTurns, visFitDriver, visCap, visMin, visRows, fgTargetRoom, targetRows, compPolicy.keepRecentMessages,
 			)
 			// Require actual drop progress (never dropping protected intent or summary head).
 			if droppedCount > 0 {
@@ -2801,6 +2907,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 						DroppedRows:     beforeRows - visRows,
 						RetainedRows:    visRows,
 					})
+				} else if len(cutSteps) > 0 {
+					// Preserve both causes in diagnostics while charging one physical cut.
+					cutSteps[len(cutSteps)-1].Trigger += "+foreground_fit"
+					cutSteps[len(cutSteps)-1].RetainedRows = visRows
 				}
 			}
 		}
@@ -2839,7 +2949,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// TranscriptEstimate excludes req.Tools; ReportedPromptTokens includes wire framing.
 		oaiToolExtra := 0
 		if routeKind == "automatic_prefix" {
-			oaiToolExtra = visOAIToolExtra + stepOAIToolExtra
+			oaiToolExtra = visOAIToolExtra + stepOAIToolExtra + src.openaiToolsWrapperDelta
 		}
 		prevTranscriptEst = src.coordStandingPromptOnly + src.preHistoryAgentsMDTokens + stepVolatile + visFitDriver + stepNewFitBinding
 		prevReportedPrompt = stepStandingDriver + stepVolatile + visCap + stepNewCap + oaiToolExtra
@@ -4172,7 +4282,10 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if stepFitBind <= 0 {
 						stepFitBind = stepBind
 					}
-					fgFit, _ := pc11ForegroundFitTrigger(calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens)
+					fgFit, _ := pc11ForegroundFitTriggerCalibrated(
+						calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens,
+						prevRep, prevTrans, src32k.coordStandingToolsOnly,
+					)
 					budgetEst := pc11BackgroundBudgetTokens(calActive, accHist, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
@@ -4190,17 +4303,25 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						expectedFirstCut = ps.occurrenceIndex
 						break
 					}
+					stepOAI := pc11ScriptedCoordinatorTurnOAIToolExtra("implementation_long", ps.occurrenceIndex, src32k.occ)
 					if ps.occurrenceIndex == 1 {
-						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, rows: stepRows, isProtectedIntent: true})
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, rows: stepRows, isProtectedIntent: true})
 					} else {
-						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, rows: stepRows})
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, rows: stepRows})
 					}
 					accHist += stepBind
 					accFitHist += stepFitBind
 					accHistCap += ps.newHistoryCapTokens
 					accRows += stepRows
+					oaiEx := 0
+					if routeKind == "automatic_prefix" {
+						for _, st := range simTurns {
+							oaiEx += st.oaiToolExtra
+						}
+						oaiEx += src32k.openaiToolsWrapperDelta
+					}
 					prevTrans = src32k.coordStandingPromptOnly + src32k.preHistoryAgentsMDTokens + ps.volatileTailTokens + accFitHist
-					prevRep = plan.inputs.ScriptedStandingDriverTokens + ps.volatileTailTokens + accHistCap
+					prevRep = plan.inputs.ScriptedStandingDriverTokens + ps.volatileTailTokens + accHistCap + oaiEx
 				}
 				if expectedFirstCut <= 2 || plan.firstAuthorizedCutStep != expectedFirstCut {
 					t.Fatalf("implementation_long/32k_auto first_authorized_cut_step = %d, want scripted overflow step %d (>2)",
