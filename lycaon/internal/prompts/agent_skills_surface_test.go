@@ -100,8 +100,8 @@ func TestNamedSkillMembershipCannotBeSpoofedByTemplateVars(t *testing.T) {
 	root := configlayout.FindModuleRoot()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	got, err := engine.Render(context.Background(), "partials/external-facts-verify.md", map[string]any{
-		"web_search_enabled":                           true,
-		"agent_skills":                                 listedSkills("unrelated-skill"),
+		"web_search_enabled": true,
+		"agent_skills":       listedSkills("unrelated-skill"),
 		"agent_has_skill_research_current_information": true,
 	})
 	testutil.FailErr(t, "render external facts", err)
