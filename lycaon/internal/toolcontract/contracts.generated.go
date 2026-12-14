@@ -163,6 +163,9 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 		"max_matches",
 		"offset",
 	},
+	"python": {
+		"purpose",
+	},
 	"read": {
 		"limit",
 		"offset",
@@ -188,6 +191,13 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 	},
 	"web_search": {
 		"parallel",
+	},
+}
+
+var compiledRootlessCallArgs = map[string][]string{
+	"summarize": {
+		"content",
+		"task",
 	},
 }
 

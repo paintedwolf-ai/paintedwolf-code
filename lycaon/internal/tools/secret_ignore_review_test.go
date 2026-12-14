@@ -38,10 +38,10 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 	var token string
 	mgr := &reviewingSecretHITL{secretScreenHITL: secretScreenHITL{status: hitl.DecisionStatusApproved}}
 	mgr.inspect = func(req hitl.CheckpointRequest) {
-		if req.SecretScreen == nil || req.SecretScreen.IgnoreCandidateID == "" {
+		if hitl.PayloadAs[*hitl.SecretScreen](req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](req.Payload).IgnoreCandidateID == "" {
 			t.Fatal("missing contextual review")
 		}
-		token = req.SecretScreen.IgnoreCandidateID
+		token = hitl.PayloadAs[*hitl.SecretScreen](req.Payload).IgnoreCandidateID
 		got, err := service.Reviews.Value("project", token)
 		testutil.FailErr(t, "review live candidate", err)
 		if got != value {

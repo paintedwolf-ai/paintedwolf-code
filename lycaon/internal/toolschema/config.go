@@ -39,6 +39,9 @@ type Entry struct {
 	Schema             map[string]any    `yaml:"schema"`
 	// Egress holds the schema's argument egress declarations, removed from Schema.
 	Egress map[string]ArgumentEgress `yaml:"-"`
+	// PathArguments declares the argument paths whose values name files; nil
+	// leaves every string argument path-bearing. See PathArgumentValues.
+	PathArguments []string `yaml:"path_arguments,omitempty"`
 }
 
 // Meta is registry-facing tool metadata derived from config.
@@ -67,6 +70,9 @@ func ParseEntry(name string, data []byte) (Entry, error) {
 	}
 	entry.Schema, entry.Egress, err = extractEgress(entry.Schema)
 	if err != nil {
+		return Entry{}, err
+	}
+	if err := entry.checkPathArguments(); err != nil {
 		return Entry{}, err
 	}
 	return entry.withCapabilityRequest(name)

@@ -40,7 +40,7 @@ func openWW05WatchStore(t *testing.T, start time.Time) (*Store, *ww02ManualClock
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
 	store := NewStore(database, clk)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, database, owner
 }
 

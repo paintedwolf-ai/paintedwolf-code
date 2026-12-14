@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -673,7 +674,7 @@ waitPark:
 	damaged.Generation = reusedView.Generation + 1
 	for i := range damaged.Messages {
 		if len(damaged.Messages[i].ContentParts) == 1 && damaged.Messages[i].ContentParts[0].Source == "compaction_summary" {
-			damaged.Messages[i].ContentParts[0].Source = "compacted_chunk"
+			damaged.Messages[i].ContentParts[0].Source = messageview.CompactedChunkSource
 			damaged.Messages[i].CompactedChunk = &wire.CompactedChunkMeta{OriginalTokens: continuationTokens, CompactedTokens: 900}
 		}
 	}

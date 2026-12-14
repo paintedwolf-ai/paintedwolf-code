@@ -57,14 +57,14 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 			if child.StartedAt.Before(declared) {
 				return "", fmt.Errorf("receipt predates objective")
 			}
-			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{Objective: objective, ReceiptID: ref, Method: "manual_inspection", InspectionNote: note})
+			return t.publishVerification(ctx, objective.Artifact, progress.VerificationObservation{Objective: objective, ReceiptID: ref, Method: progress.MethodManualInspection, InspectionNote: note})
 		}
 		return t.verifyChild(ctx, tc, objective, declared, ref)
 	}
 	if source, ok := args["command"].(string); ok && source != "" && objective.Predicate.Checker != "" {
 		return t.runObjectiveChecker(ctx, tc, objective, declared, args, source)
 	}
-	if objective.Predicate.Kind != "page_count" {
+	if objective.Predicate.Kind != progress.PredicatePageCount {
 		return "", fmt.Errorf("objective requires a scoped %s observation", objective.Predicate.Kind)
 	}
 	if _, exists := args["command"]; exists {
@@ -88,7 +88,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 	}
 	actual := objective.Artifact
 	actual.Version = stream.Revision.ContentSHA256
-	check := progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: "structural_pdf"}
+	check := progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: objective, Method: progress.MethodStructuralPDF}
 	if actual == objective.Artifact {
 		result, err := docext.New(bounds).Extract(ctx, docext.Request{Filename: objective.Artifact.Identity, MIME: "application/pdf", Bytes: data})
 		if err != nil {
@@ -118,7 +118,7 @@ func (t *VerifyTool) publishVerification(ctx context.Context, actual progress.Ve
 }
 
 func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o progress.VerificationObjective, declared time.Time, id string) (string, error) {
-	if t.ChildReceipt == nil || o.Predicate.Kind != "exit_status" || o.Artifact.Kind != "file" {
+	if t.ChildReceipt == nil || o.Predicate.Kind != progress.PredicateExitStatus || o.Artifact.Kind != progress.ArtifactFile {
 		return "", fmt.Errorf("child exit verification requires a versioned input file and an exit-status predicate")
 	}
 	receipt, err := t.ChildReceipt(ctx, o.SessionID, o.TurnID, id)
@@ -136,7 +136,7 @@ func (t *VerifyTool) verifyChild(ctx context.Context, tc tools.ToolContext, o pr
 	current := stream.Revision
 	actual := o.Artifact
 	actual.Version = current.ContentSHA256
-	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: "child_exit", Selector: receipt.Selector}
+	check := progress.VerificationObservation{Objective: o, ReceiptID: id, Method: progress.MethodChildExit, Selector: receipt.Selector}
 	for _, input := range receipt.Inputs {
 		if input.Role == toolcontract.SourceRevision && input.Path == current.Path && input.RootID == current.RootID && input.ContentSHA256 != "" && input.ContentSHA256 == o.Artifact.Version && input.Representation == current.Representation {
 			check.Executed = true

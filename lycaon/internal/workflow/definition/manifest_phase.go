@@ -9,30 +9,17 @@ import (
 
 const maxExtendsDepth = 3
 
-// FeedbackResponseType selects how a request_user_feedback phase collects its answer.
-type FeedbackResponseType string
+// AssignmentBinding selects how review agents are bound to review work. The
+// empty binding assigns reviewers from coverage.
+type AssignmentBinding string
 
-const (
-	// FeedbackResponseText is open-ended freeform input (the default).
-	FeedbackResponseText FeedbackResponseType = "text"
-	// FeedbackResponseSingleChoice is one option from Options (radio).
-	FeedbackResponseSingleChoice FeedbackResponseType = "single_choice"
-	// FeedbackResponseMultiChoice is any number of options from Options (checkbox).
-	FeedbackResponseMultiChoice FeedbackResponseType = "multi_choice"
-	// FeedbackResponseSecret collects a value through the protected secret path.
-	// It is valid for coordinator ask_user only, never manifest feedback.
-	FeedbackResponseSecret FeedbackResponseType = "secret"
-)
-
-// IsChoice reports whether the response is one of the structured-option types.
-func (t FeedbackResponseType) IsChoice() bool {
-	return t == FeedbackResponseSingleChoice || t == FeedbackResponseMultiChoice
-}
+// AssignmentBindingExplicit binds each reviewer to one declared work item.
+const AssignmentBindingExplicit AssignmentBinding = "explicit"
 
 // UserFeedbackPrompt defines a phase-entry inquiry.
 type UserFeedbackPrompt struct {
 	Prompt       string
-	ResponseType FeedbackResponseType
+	ResponseType api.FeedbackResponseType
 	Options      []string
 	// RejectOptions are the options that decline the phase instead of advancing it.
 	RejectOptions []string
@@ -44,9 +31,9 @@ type UserFeedbackPrompt struct {
 }
 
 // ResolvedResponseType defaults an empty ResponseType to text.
-func (p UserFeedbackPrompt) ResolvedResponseType() FeedbackResponseType {
+func (p UserFeedbackPrompt) ResolvedResponseType() api.FeedbackResponseType {
 	if p.ResponseType == "" {
-		return FeedbackResponseText
+		return api.FeedbackResponseText
 	}
 	return p.ResponseType
 }
@@ -126,7 +113,7 @@ type BlueprintDef struct {
 
 // ReviewLoopDef defines a bounded parallel review cycle.
 type ReviewLoopDef struct {
-	AssignmentBinding         string
+	AssignmentBinding         AssignmentBinding
 	CoverageReviewers         []string
 	FollowupAttempts          int
 	ReconcilesPhase           string

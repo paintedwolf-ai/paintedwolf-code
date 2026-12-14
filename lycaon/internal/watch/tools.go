@@ -282,11 +282,7 @@ func parseRepeatArg(raw any) (bool, error) {
 }
 
 func ownerFromToolContext(tctx tools.ToolContext) Owner {
-	return Owner{
-		ProjectID:   tctx.Identity.ProjectID,
-		SessionID:   tctx.Identity.SessionID,
-		WorkerJobID: tctx.Identity.WorkerJobID,
-	}.Normalized()
+	return ScopeOwner(tctx.Identity.ProjectID, tctx.Identity.SessionID, tctx.Identity.WorkerJobID)
 }
 
 func authorityFromToolContext(tctx tools.ToolContext) Authority {

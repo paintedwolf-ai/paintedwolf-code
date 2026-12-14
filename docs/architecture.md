@@ -159,7 +159,7 @@ A parser may recover syntax its producer was explicitly asked to emit, or rank c
 
 #### Permission floors
 
-Command safety comes from a `Contained` fact derived from the same `confine.DefaultConfinement` the executor applies ([`lycaon/internal/confine/`](../lycaon/internal/confine/)), never from program-name lists, which are incomplete for every ecosystem nobody named. Write roots derive from OS cache conventions and explicit grants; install and `bin` directories are never roots, because what lands there runs outside the sandbox.
+Command safety comes from a `Contained` fact derived from the same `confine.DefaultConfinement` the executor applies ([`lycaon/internal/confine/`](../lycaon/internal/confine/)), never from program-name lists, which are incomplete for every ecosystem nobody named. Write roots derive from OS cache conventions and explicit grants, with toolchain cache variables, opt-outs, and residual state declared in the [toolchain catalog](../lycaon/internal/toolchain/catalog.yaml); install and `bin` directories are never roots, because what lands there runs outside the sandbox.
 
 ---
 

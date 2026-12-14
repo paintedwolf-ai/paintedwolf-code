@@ -75,13 +75,14 @@ func (e *Approvals) decisionQuieted(chat string, in toolApprovalRaise) bool {
 	if !capabilitiesAreReasons(in) {
 		return false
 	}
-	if in.SecretScreenHit && in.SecretScreen == nil {
+	screen := in.secretScreen()
+	if in.SecretScreenHit && screen == nil {
 		return false
 	}
-	if in.SecretScreen != nil && (in.SecretScreen.Contested || len(in.SecretScreen.Recipients) > 1) {
+	if screen != nil && (screen.Contested || len(screen.Recipients) > 1) {
 		return false
 	}
-	return hitl.DecisionFullyQuieted(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action), func(key string) bool {
+	return hitl.DecisionFullyQuieted(in.Decision, screen, hitl.GrantKey(in.Action), func(key string) bool {
 		_, ok := e.approvalGate.AskQuietLive(chat, key)
 		return ok
 	})
@@ -91,7 +92,7 @@ func (e *Approvals) noteQuietSuppressed(chat string, in toolApprovalRaise) {
 	if e == nil || e.approvalGate == nil || in.Decision == nil {
 		return
 	}
-	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action)) {
+	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.secretScreen(), hitl.GrantKey(in.Action)) {
 		e.approvalGate.NoteAskQuietSuppressed(chat, subj.Key)
 	}
 }
@@ -101,7 +102,7 @@ func (e *Approvals) quietSkipKeys(chat string, in toolApprovalRaise) []string {
 		return nil
 	}
 	var out []string
-	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action)) {
+	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.secretScreen(), hitl.GrantKey(in.Action)) {
 		if _, ok := e.approvalGate.AskQuietLive(chat, subj.Key); ok {
 			out = append(out, subj.Key)
 		}
@@ -114,7 +115,7 @@ func (e *Approvals) quietSkipKeys(chat string, in toolApprovalRaise) []string {
 // quiet stand for that capability; a reason such as an unconfined run grants
 // none.
 func capabilitiesAreReasons(in toolApprovalRaise) bool {
-	sockets, direct := in.SocketCapability != nil, in.DirectIPCapability != nil
+	sockets, direct := hitl.PayloadAs[*hitl.SocketCapability](in.Payload) != nil, hitl.PayloadAs[*hitl.DirectIPCapability](in.Payload) != nil
 	if in.Plan != nil {
 		for _, target := range in.Plan.Subject.Targets {
 			sockets = sockets || target.Kind == "socket"

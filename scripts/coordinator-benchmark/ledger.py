@@ -3,6 +3,14 @@ from datetime import datetime
 from decimal import Decimal
 import json
 import pathlib
+import sys
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+WORKER_STATUS_CANCELED = vocab_catalog.worker_canceled_status()
 import re
 from episode_evidence import read, member
 
@@ -45,7 +53,7 @@ def scripted_execution_errors(capture, case, spec):
             continue
         path = capture / OUTCOMES / (job['id'] + '.json')
         history = json.loads(path.read_text()) if path.is_file() else []
-        if (not history and job['status'] != 'cancelled') or any(event.get('kind') == 'error' for event in history):
+        if (not history and job['status'] != WORKER_STATUS_CANCELED) or any(event.get('kind') == 'error' for event in history):
             errors.append(job['id'])
     return errors
 

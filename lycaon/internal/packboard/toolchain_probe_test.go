@@ -13,17 +13,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 func TestToolchainParsing(t *testing.T) {
-	byBinary := func(binary string) toolchainDef {
-		for _, tc := range knownToolchains {
-			if tc.binary == binary {
-				return tc
+	byBinary := func(binary string) toolchain.Probe {
+		for _, tc := range toolchain.All() {
+			if tc.VersionProbe.Executable == binary {
+				return tc.VersionProbe
 			}
 		}
-		t.Fatalf("no toolchain %s", binary)
-		return toolchainDef{}
+		t.Fatalf("no toolchain probe runs %s", binary)
+		return toolchain.Probe{}
 	}
 	for _, tc := range []struct{ binary, input, want string }{
 		{"bun", "1.3.11\n", "bun 1.3.11"},
@@ -33,8 +34,8 @@ func TestToolchainParsing(t *testing.T) {
 		{"python3", "Python 3.14.0\n", "python3 3.14.0"},
 		{"java", "openjdk version \"21.0.2\" 2024-01-16\n", "java 21.0.2"},
 	} {
-		if got := byBinary(tc.binary).parse(tc.input); got != tc.want {
-			t.Errorf("%s parse(%q) = %q, want %q", tc.binary, tc.input, got, tc.want)
+		if got := byBinary(tc.binary).Version(tc.input); got != tc.want {
+			t.Errorf("%s Version(%q) = %q, want %q", tc.binary, tc.input, got, tc.want)
 		}
 	}
 }
@@ -109,7 +110,7 @@ func TestToolchainsNeverBlockAssemblyAndUseResolvedPath(t *testing.T) {
 			t.Fatalf("first read returned %v before any probe completed", got)
 		}
 		probes.mu.Lock()
-		settledDuringFirstRead := !probes.results[pathHash("/resolved/bin")+":go,javascript,typescript"].inflight
+		settledDuringFirstRead := !probes.results[pathHash("/resolved/bin")+":go,typescript"].inflight
 		probes.mu.Unlock()
 		if settledDuringFirstRead {
 			t.Fatal("first read waited for probes instead of returning immediately")
@@ -133,8 +134,13 @@ func TestToolchainsNeverBlockAssemblyAndUseResolvedPath(t *testing.T) {
 func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := newFakeToolchainHost(50 * time.Millisecond)
-		for _, tc := range knownToolchains {
-			fake.versions[tc.binary] = "1.2.3"
+		catalog := toolchain.All()
+		wantTS := 0
+		for _, tc := range catalog {
+			fake.versions[tc.VersionProbe.Executable] = "go1.2.3"
+			if slices.Contains(tc.Languages, "typescript") {
+				wantTS++
+			}
 		}
 		probes := newToolchainProbes(fake.host())
 		probes.toolchains(t.Context(), nil)
@@ -146,8 +152,8 @@ func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
 		if got := probes.toolchains(t.Context(), nil); !slices.Equal(got, []string{"bun 1.2.3", "node 1.2.3", "pnpm 1.2.3", "yarn 1.2.3"}) {
 			t.Fatalf("unfocused priority after probing all toolchains = %v", got)
 		}
-		if got := probes.toolchains(t.Context(), []string{"TypeScript"}); len(got) != 5 {
-			t.Fatalf("focused versions = %v, want all five JavaScript-family answers", got)
+		if got := probes.toolchains(t.Context(), []string{"TypeScript"}); len(got) != wantTS {
+			t.Fatalf("focused versions = %v, want %d JavaScript-family answers", got, wantTS)
 		}
 		t.Logf("examined %d versions, peak child concurrency %d", len(fake.queries), fake.peak.Load())
 	})
@@ -163,7 +169,7 @@ func TestToolchainRefreshDeadlineStopsWaitingProbeBeforeLaunch(t *testing.T) {
 			testutil.FailErr(t, "probes.processes.Acquire failed", err)
 		}
 		defer probes.processes.Release(toolchainProcessLimit)
-		answer := probes.probe(ctx, "/resolved/bin", knownToolchains[1], 0)
+		answer := probes.probe(ctx, "/resolved/bin", toolchain.All()[1].VersionProbe, 0)
 		if len(fake.queries) != 0 || answer.backoff != toolchainRetryInterval {
 			t.Fatalf("expired queued version probe: queries=%v, retry=%v", fake.queries, answer.backoff)
 		}
@@ -175,18 +181,20 @@ func TestToolchainProbeKeepsAnswersAndRetriesOnlyUnknowns(t *testing.T) {
 		fake := newFakeToolchainHost(time.Second)
 		fake.slow = "gradle"
 		var focus []string
-		for _, tc := range knownToolchains {
-			fake.versions[tc.binary] = "v1.2.3"
-			focus = append(focus, tc.language)
+		catalog := toolchain.All()
+		for _, tc := range catalog {
+			// Both declared patterns read a version from this output.
+			fake.versions[tc.VersionProbe.Executable] = "go1.2.3"
+			focus = append(focus, tc.Languages...)
 		}
 		probes := newToolchainProbes(fake.host())
 		probes.toolchains(t.Context(), focus)
 		probes.wg.Wait()
-		if got := probes.toolchains(t.Context(), focus); len(got) != len(knownToolchains)-1 || slices.Contains(got, "gradle 1.2.3") {
+		if got := probes.toolchains(t.Context(), focus); len(got) != len(catalog)-1 || slices.Contains(got, "gradle 1.2.3") {
 			t.Fatalf("versions = %v; want every answer except the interrupted query", got)
 		}
 		probes.wg.Wait()
-		if got := len(fake.queries); got != len(knownToolchains) {
+		if got := len(fake.queries); got != len(catalog) {
 			t.Fatalf("first round ran %d queries", got)
 		}
 
@@ -221,7 +229,7 @@ func TestToolchainRetryBackoffIsCapped(t *testing.T) {
 		lookPath: func(name, _ string) (string, error) { return name, nil },
 		version:  func(context.Context, string, []string) (string, error) { return "", exec.ErrTimeout },
 	})
-	answer := probes.probe(t.Context(), "", knownToolchains[0], toolchainResultTTL)
+	answer := probes.probe(t.Context(), "", toolchain.All()[0].VersionProbe, toolchainResultTTL)
 	if answer.backoff != toolchainResultTTL {
 		t.Fatalf("backoff = %v, want %v", answer.backoff, toolchainResultTTL)
 	}

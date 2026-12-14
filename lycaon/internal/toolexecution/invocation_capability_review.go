@@ -155,7 +155,7 @@ func buildComposedApprovalRaise(
 	collected preparedPreInvokeCollection,
 	tc tools.ToolContext,
 ) toolApprovalRaise {
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == api.ApprovalTargetKindSecret })
 	if len(collected.reviews) == 1 {
 		req := collected.reviews[0].Request
 		singleAction := hitl.ComposedApprovalAction(action, collected.reviews)
@@ -189,12 +189,9 @@ func buildComposedApprovalRaise(
 			ConsequenceCode:        req.ConsequenceCode,
 			ReviewKeys:             reviewKeys,
 			CoalesceKey:            coalesceKey,
-			SocketCapability:       req.SocketCapability,
-			DirectIPCapability:     req.DirectIPCapability,
+			Payload:                req.Payload,
 			AIRationalePending:     req.AIRationalePending,
-			DeclaredEndpoints:      req.DeclaredEndpoints,
-			SecretScreen:           req.SecretScreen,
-			SecretScreenHit:        secretIncluded || req.SecretScreen != nil,
+			SecretScreenHit:        secretIncluded || hitl.PayloadAs[*hitl.SecretScreen](req.Payload) != nil,
 			Presence:               tc.Effects.Presence,
 		}
 	}
@@ -627,29 +624,39 @@ func (e *Executor) bindPreflightStageOperation(evalTool string, command toolcont
 	return &bound
 }
 
+// capabilityReviewDenialCodeAndPath is the refusal a declined capability card
+// reports for its first target kind that has one; a path-backed refusal also
+// names the target's label. The switch names every approval target kind.
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
 	if plan == nil {
 		return isolation.CodeApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
-		case "write_root", "credential_file", "key_material":
+		case api.ApprovalTargetKindWriteRoot, api.ApprovalTargetKindCredentialFile, api.ApprovalTargetKindKeyMaterial:
 			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
-		case "read_path":
+		case api.ApprovalTargetKindReadPath:
 			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
-		case "path":
+		case api.ApprovalTargetKindPath:
 			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
 				return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
 			}
 			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
-		case "socket":
+		case api.ApprovalTargetKindSocket:
 			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
-		case "process_control", "credential_store", "host_execution":
+		case api.ApprovalTargetKindProcessControl, api.ApprovalTargetKindCredentialStore, api.ApprovalTargetKindHostExecution:
 			return isolation.CodeExecutionCapabilityDenied, ""
-		case "direct_ip":
+		case api.ApprovalTargetKindDirectIP:
 			return isolation.CodeDirectIPDenied, ""
-		case "local_port":
+		case api.ApprovalTargetKindLocalPort:
 			return localPortDenialCode(target), ""
+		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
+			return isolation.CodeLocalNetworkDenied, ""
+		case api.ApprovalTargetKindAction, api.ApprovalTargetKindActionSet, api.ApprovalTargetKindTool,
+			api.ApprovalTargetKindHostResource, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
+			api.ApprovalTargetKindSecret, api.ApprovalTargetKindSecretRecipient,
+			api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
+			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
 	}
 	return isolation.CodeApprovalUnavailable, ""
@@ -673,7 +680,7 @@ func localPortDenialCode(target hitl.ApprovalTarget) string {
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

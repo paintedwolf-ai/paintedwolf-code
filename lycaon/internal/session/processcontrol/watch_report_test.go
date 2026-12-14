@@ -34,7 +34,7 @@ func TestWatchIntegrationRecordsCommandAndHeldSettlements(t *testing.T) {
 		t.Fatal("expected missing handle to report false")
 	}
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session"}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session"}
 	cmdWatch, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:        owner,
 		InvocationID: "inv-cmd-1",

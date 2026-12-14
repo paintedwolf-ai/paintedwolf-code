@@ -76,7 +76,7 @@ func (f heldFixture) requestHeld(t *testing.T) string {
 				SessionID: f.sessionID,
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true,
 			DestinationID: heldRecipients[0].ID, DestinationLabel: heldRecipients[0].Label, Recipients: heldRecipients,
 			RuleID: secretmatch.ManagedRuleID, RuleTitle: secretmatch.ManagedRuleTitle, GenericShape: "Protected value",
@@ -112,9 +112,9 @@ func (f heldFixture) requestUnlock(t *testing.T) string {
 
 func (f heldFixture) proof(t *testing.T, challenge hitl.UnlockChallenge) presence.Proof {
 	t.Helper()
-	signature := ed25519.Sign(f.key, presence.SigningMessage(challenge.ProofPayload, presence.AuthenticatorMacOS))
+	signature := ed25519.Sign(f.key, presence.SigningMessage(challenge.ProofPayload, string(api.PresenceAuthenticatorMacOS)))
 	return presence.Proof{
-		ChallengeID: challenge.ID, Authenticator: presence.AuthenticatorMacOS,
+		ChallengeID: challenge.ID, Authenticator: string(api.PresenceAuthenticatorMacOS),
 		Signature: base64.RawURLEncoding.EncodeToString(signature),
 	}
 }

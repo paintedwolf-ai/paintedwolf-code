@@ -76,14 +76,18 @@ func TestRecoveryFactsAreLazyAndKeepTheirRequestSnapshot(t *testing.T) {
 		t.Fatal("recovery facts materialized before a rule referenced them")
 	}
 	testutil.FailErr(t, "publish selected recovery fact", gc.Ensure("paintedwolf.can_list_dir"))
-	if gc.ObservationData["can_list_dir"] != true {
+	act, err := oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation can_list_dir", err)
+	if act["paintedwolf.can_list_dir"] != true {
 		t.Fatal("recovery used a later tool list")
 	}
 	testutil.FailErr(t, "publish offered inventory", gc.Ensure("paintedwolf.offered_tools"))
-	if got, _ := gc.ObservationData["offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
+	act, err = oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation offered_tools", err)
+	if got, _ := act["paintedwolf.offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
 		t.Fatalf("offered inventory lost frozen names: %v", got)
 	}
-	if _, exists := gc.ObservationData["can_read"]; exists {
+	if _, exists := act["paintedwolf.can_read"]; exists {
 		t.Fatal("unreferenced recovery fact was materialized")
 	}
 }
@@ -271,8 +275,10 @@ func TestRecoveryAvailabilityFactsMatchFrozenSchemas(t *testing.T) {
 				gc.ObservationData = map[string]any{key: !offered}
 				tools.RegisterRecoveryFacts(ctx, gc)
 				testutil.FailErr(t, "publish availability", gc.Ensure(fact.Name))
-				if gc.ObservationData[key] != offered {
-					t.Fatalf("%s did not follow its frozen schema membership", fact.Name)
+				act, err := oar.ProjectActivation(gc)
+				testutil.FailErr(t, "ProjectActivation", err)
+				if act[fact.Name] != offered {
+					t.Fatalf("%s did not follow its frozen schema membership (got %v, want %v)", fact.Name, act[fact.Name], offered)
 				}
 				if len(gc.ObservationData) != 1 {
 					t.Fatal("unrequested recovery facts were materialized")
@@ -296,30 +302,28 @@ func TestBinaryReadRecoveryRequiresOfferedViewerAndSupportedFormat(t *testing.T)
 	bp := stockBlockPlane(t)
 	for _, supported := range []bool{false, true} {
 		for _, offered := range [][]string{nil, {}, {"view_image"}, {"command"}, {"view_image", "command"}} {
-			for _, image := range []bool{false, true} {
-				t.Run(fmt.Sprintf("supported=%v/offered=%v/image=%v", supported, offered, image), func(t *testing.T) {
-					ctx := t.Context()
-					if offered != nil {
-						ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(string) bool { return true }))
-					}
-					err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{
-						"path": "asset", "bytes": 4, "reason": "binary", "is_image": image, "workspace_image_supported": supported,
-						"can_view_image": true, "can_stat": true,
-					}})
-					refusal, ok := guidance.RefusalFromError(err)
-					if !ok || refusal.Copy == nil {
-						t.Fatalf("missing OAR recovery: %v", err)
-					}
-					fix := refusal.Copy["fix"]
-					viewer := supported && slices.Contains(offered, "view_image")
-					if strings.Contains(fix, "`view_image(") != viewer {
-						t.Fatalf("incorrect viewer remedy: %s", fix)
-					}
-					if strings.Contains(fix, "perceive") {
-						t.Fatalf("recovery overclaimed evidence: %s", fix)
-					}
-				})
-			}
+			t.Run(fmt.Sprintf("supported=%v/offered=%v", supported, offered), func(t *testing.T) {
+				ctx := t.Context()
+				if offered != nil {
+					ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(string) bool { return true }))
+				}
+				err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{
+					"path": "asset", "bytes": 4, "reason": "binary", "workspace_image_supported": supported,
+					"can_view_image": true, "can_stat": true,
+				}})
+				refusal, ok := guidance.RefusalFromError(err)
+				if !ok || refusal.Copy == nil {
+					t.Fatalf("missing OAR recovery: %v", err)
+				}
+				fix := refusal.Copy["fix"]
+				viewer := supported && slices.Contains(offered, "view_image")
+				if strings.Contains(fix, "`view_image(") != viewer {
+					t.Fatalf("incorrect viewer remedy: %s", fix)
+				}
+				if strings.Contains(fix, "perceive") {
+					t.Fatalf("recovery overclaimed evidence: %s", fix)
+				}
+			})
 		}
 	}
 }

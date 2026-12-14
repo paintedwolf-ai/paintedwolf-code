@@ -53,7 +53,7 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 			var locks promptstate.MutexRegistry
 			lock := locks.Acquire("session")
 			lock.Lock()
-			_, got := service.RunLocked(t.Context(), "session", promptinput.Input{}, lock)
+			_, got := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: promptinput.TurnUser}, lock)
 			if tc.wantStop {
 				if !errors.Is(got, lifecycle.ErrStopping) || !errors.Is(turns.reported, lifecycle.ErrStopping) {
 					t.Fatalf("stop classification: returned %v, reported %v", got, turns.reported)

@@ -57,8 +57,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
+import decision_head_contract  # noqa: E402
 import rows as rowfile  # noqa: E402
-from corpus import Corpus  # noqa: E402
+from corpus import Corpus, KINDS  # noqa: E402
+
+TURN_LOAD_HEAD = decision_head_contract.preload_head_name()
+VETO_KIND = decision_head_contract.veto_kind_name(declared_kinds=KINDS)
 
 
 class Engine:
@@ -255,10 +259,10 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
         truncated += len(ex["state"].get("user", "")) >= user_chars
         qs = corpus.row_questions(ex)
         started = time.perf_counter()
-        answers = engine.call({"method": "decide", "head": "turn-load", "state": ex["state"], "questions": qs})["answers"]
+        answers = engine.call({"method": "decide", "head": TURN_LOAD_HEAD, "state": ex["state"], "questions": qs})["answers"]
         latencies.append((time.perf_counter() - started) * 1000)
         kind = answers.get("kind", {})
-        vetoed = veto and float(kind.get("confidence", 0.0)) >= kind_floor and kind.get("choice") == "answer_only"
+        vetoed = veto and float(kind.get("confidence", 0.0)) >= kind_floor and kind.get("choice") == VETO_KIND
         targets = rowfile.tool_targets(ex, tool_truth)
         truth_tools = {t for t, v in targets.items() if v == 1}
         loaded = set()

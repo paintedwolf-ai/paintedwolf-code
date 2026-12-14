@@ -355,11 +355,11 @@ func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWind
 
 // The command's baseline can be newer than the last retained head.
 func (s *Inventory) recordOutsideHead(ctx context.Context, projectID string, head db.SourceBranchHeads, change sourcesnapshot.Change, cause observationCause) error {
-	if head.State == "directory" {
+	if api.SourceVersionState(head.State) == api.SourceVersionStateDirectory {
 		return nil
 	}
 	if change.After == nil {
-		if head.State == "absent" {
+		if api.SourceVersionState(head.State) == api.SourceVersionStateAbsent {
 			return nil
 		}
 	} else {

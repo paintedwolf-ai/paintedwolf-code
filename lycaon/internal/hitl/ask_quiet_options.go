@@ -15,7 +15,7 @@ func checkpointQuietOptions(action ProposedAction, req CheckpointRequest) []Appr
 			skipQuiet[key] = struct{}{}
 		}
 	}
-	return QuietOptions(action, req.Decision, req.SecretScreen, func(key string) bool {
+	return QuietOptions(action, req.Decision, PayloadAs[*SecretScreen](req.Payload), func(key string) bool {
 		_, ok := skipQuiet[key]
 		return ok
 	})

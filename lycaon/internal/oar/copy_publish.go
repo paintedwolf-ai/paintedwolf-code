@@ -7,11 +7,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[string]any) Decision {
+func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[string]any) (Decision, error) {
 	if data == nil {
 		data = rejectDataFor(gc, r.ID)
 	}
-	facts := activation(gc)
+	facts, err := ProjectActivation(gc)
+	if err != nil {
+		return Decision{}, err
+	}
 	var nextStepsErr error
 	if bindsNextSteps(r) {
 		steps := ResolveNextSteps(ctx, r, gc)
@@ -34,5 +37,26 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 		Copy:   RenderRuleCopy(r, facts),
 
 		NextStepsErr: nextStepsErr,
+	}, nil
+}
+
+// errorBlockDecision builds a fail_closed or substitute-rule block decision when
+// rule evaluation or fact publication failed, without evaluating a partial activation.
+// When activation fails, Copy is omitted rather than rendered from partial facts.
+func errorBlockDecision(r *Rule, gc *GuardContext, data map[string]any) Decision {
+	if data == nil {
+		data = rejectDataFor(gc, r.ID)
+	}
+	var renderedCopy map[string]string
+	if facts, err := ProjectActivation(gc); err == nil {
+		renderedCopy = RenderRuleCopy(r, facts)
+	}
+	return Decision{
+		Effect: r.Effect,
+		Code:   r.ID,
+		Rule:   r.Qualified(),
+		Data:   data,
+		OnFire: append([]OnFireAction(nil), r.OnFire...),
+		Copy:   renderedCopy,
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -74,6 +75,7 @@ type GuardContext struct {
 	Response           EmptyResponseObservation
 	MCP                MCPFacts
 	Counters           CountersFacts
+	Credential         CredentialFacts
 	lazy               providerState
 	FeedbackData       map[string]any
 	Anchor             string
@@ -84,6 +86,30 @@ type GuardContext struct {
 	Reach        toolreach.Request
 	Published    map[string]any
 	FromScenario bool
+	// ReviewObservation carries authoritative review refusal facts projected by the
+	// review producer, isolated from generic ObservationData and Published maps.
+	ReviewObservation *reviewdetails.Details
+	// SessionRoleObservation carries the authoritative session role projected by
+	// the session-role producer, isolated from generic ObservationData and Published maps.
+	SessionRoleObservation *SessionRoleObservation
+	fixtureReviewValues    map[string]any
+	fixtureInputs          map[string]any
+	capturedDecl           *EngineDeclaration
+}
+
+// CaptureDeclaration pins the engine declaration captured at the start of an occurrence
+// so in-flight evaluation and copy rendering do not re-read process-global declarations.
+func (gc *GuardContext) CaptureDeclaration(decl *EngineDeclaration) {
+	if gc != nil && decl != nil {
+		gc.capturedDecl = decl
+	}
+}
+
+func (gc *GuardContext) effectiveDeclaration() *EngineDeclaration {
+	if gc != nil && gc.capturedDecl != nil {
+		return gc.capturedDecl
+	}
+	return InstalledEngineDeclaration()
 }
 
 // ClearMCPObservation zeros all MCP structural facts and clears MCPFields.
@@ -103,13 +129,57 @@ func NewGuardContext() *GuardContext {
 		Invocation: InvocationFacts{ToolArgs: map[string]any{}},
 		Access:     AccessFacts{PathOutsideScopeByTool: map[string]bool{}},
 		RejectData: map[string]map[string]any{},
-		Published:  map[string]any{"paintedwolf.native_operation": ""},
+		Published:  map[string]any{},
 		lazy: providerState{
 			providers:      map[string]FactProvider{},
 			computed:       map[string]bool{},
 			providerErrors: map[string]error{},
+			observations:   map[string]lazyObservation{},
 		},
 	}
+}
+
+// PublishLazyObservation records a lazily computed observation bound to its declared
+// producer source symbol so activation publishes it through the typed FactPublisher.
+func (gc *GuardContext) PublishLazyObservation(sourceSymbol, name string, value any) {
+	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
+		return
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if gc.lazy.observations == nil {
+		gc.lazy.observations = map[string]lazyObservation{}
+	}
+	gc.lazy.observations[strings.TrimSpace(name)] = lazyObservation{
+		sourceSymbol: strings.TrimSpace(sourceSymbol),
+		value:        value,
+	}
+	gc.lazy.version++
+}
+
+func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
+	if gc == nil {
+		return nil
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if len(gc.lazy.observations) == 0 {
+		return nil
+	}
+	out := make(map[string]lazyObservation, len(gc.lazy.observations))
+	for k, v := range gc.lazy.observations {
+		out[k] = v
+	}
+	return out
+}
+
+func (gc *GuardContext) lazyVersion() uint64 {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return gc.lazy.version
 }
 
 // RegisterProvider registers a lazy fact provider by catalogue name.
@@ -144,17 +214,18 @@ func (gc *GuardContext) Ensure(name string) error {
 		gc.lazy.mu.Unlock()
 		return err
 	}
+	provider := gc.lazy.providers[name]
+	if provider == nil {
+		gc.lazy.mu.Unlock()
+		return nil
+	}
 	if gc.lazy.providerRunning == nil {
 		gc.lazy.providerRunning = map[string]chan struct{}{}
 	}
 	pending := make(chan struct{})
 	gc.lazy.providerRunning[name] = pending
-	provider := gc.lazy.providers[name]
 	gc.lazy.mu.Unlock()
-	var err error
-	if provider != nil {
-		err = provider(gc)
-	}
+	err := provider(gc)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.computed == nil {
@@ -165,6 +236,7 @@ func (gc *GuardContext) Ensure(name string) error {
 	}
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
+	gc.lazy.version++
 	delete(gc.lazy.providerRunning, name)
 	close(pending)
 	return err
@@ -272,6 +344,6 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 		gc.Invocation.ToolPayloadChunkable = false
 	}
 	if gc.Session.PermissionProfile == "" {
-		gc.Session.PermissionProfile = gc.Session.Role
+		gc.Session.PermissionProfile = gc.SessionRole()
 	}
 }

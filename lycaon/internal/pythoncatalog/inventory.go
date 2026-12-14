@@ -307,11 +307,10 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 			b.WriteByte('\n')
 		}
 	}
-	if q == "requests" && len(matchedDists) > 0 {
-		b.WriteString("With stream=True, response bytes arrive decoded as the server sends them. timeout= bounds each wait for more bytes. The whole response can take longer. Read a generator or file into bytes before sending it as an upload body.\n")
+	if help, ok := guidanceForQuery(matchedDists, q); ok {
+		b.WriteString(help.Text)
 		if managedRequestHelp {
-			b.WriteString(managedRequestExample)
-			b.WriteString("References resolve in header values, auth=, JSON string values, form values and text bodies with a text/* content type. Use requests.post(url, data=ref, headers={\"Content-Type\":\"text/plain\"}). References in the URL, Host header, params=, files= and raw bytes refuse the request. Printing or writing a reference reports its location and preserves the reference.\n")
+			b.WriteString(help.ManagedRequestGuidance)
 		}
 	}
 	if hasExamples {
@@ -321,6 +320,19 @@ func RenderTargetedHelp(manifest ImageManifest, query string, managedRequestHelp
 		b.WriteString(examples)
 	}
 	return b.String()
+}
+
+// guidanceForQuery returns the declared guidance of the matched distribution
+// the query names by distribution or import name.
+func guidanceForQuery(matched []DistributionRecord, q string) (distributionHelp, bool) {
+	guidance := mustDistributionGuidance().Guidance
+	for _, d := range matched {
+		help, ok := guidance[d.NormalizedName]
+		if ok && (q == d.NormalizedName || slices.Contains(d.Imports, q)) {
+			return help, true
+		}
+	}
+	return distributionHelp{}, false
 }
 
 func distributionMatchesQuery(d DistributionRecord, q string) bool {

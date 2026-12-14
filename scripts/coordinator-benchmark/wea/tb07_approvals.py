@@ -71,6 +71,37 @@ def warm_batch_failure(error: Exception) -> str:
     return f"{evidence}:field={field}" if field in fields else evidence
 
 
+def build_tool_approval_payload(plan: dict[str, Any] | None, option_id: str) -> dict[str, Any]:
+    """Build a normal tool_approval resolution body with narrowest rung 0 per path subject."""
+    payload: dict[str, Any] = {
+        "kind": "tool_approval",
+        "action": "approve",
+        "option_id": option_id,
+    }
+    subjects = (plan or {}).get("path_subjects")
+    if isinstance(subjects, list) and subjects:
+        payload["path_rungs"] = [0] * len(subjects)
+    return payload
+
+
+def _try_stale_approval(
+    app: Any, session_id: str, checkpoint_id: str, option_id: str,
+) -> tuple[int, Any]:
+    """Send a deliberate stale approval replay without path_rungs to verify rejection."""
+    try:
+        return 200, app.request(
+            f"/v1/sessions/{session_id}/checkpoints/{checkpoint_id}",
+            {"kind": "tool_approval", "action": "approve", "option_id": option_id},
+        )
+    except urllib.error.HTTPError as exc:
+        with exc:
+            body = exc.read().decode("utf-8", errors="replace")
+        try:
+            return exc.code, json.loads(body)
+        except json.JSONDecodeError:
+            return exc.code, body
+
+
 H1_PROGRAM_STATE_LIMIT_BYTES = 64 * 1024 * 1024  # 67,108,864 bytes (H1 lead)
 
 TB07_SLOTS: dict[str, dict[str, Any]] = {

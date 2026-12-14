@@ -195,7 +195,7 @@ func (s *SourceMutationService) validateLifecycleReplay(ctx context.Context, ope
 	if err != nil {
 		return err
 	}
-	if !found || row.Status == sourceMutationCommitted {
+	if !found || row.Status == SourceMutationCommitted {
 		return nil
 	}
 	if err := validateSourceHistoryPlan(p, row.Plan); err != nil {

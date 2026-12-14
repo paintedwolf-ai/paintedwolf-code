@@ -69,8 +69,8 @@ func verifySharedCellHooks(t *testing.T, h *hookProducerHarness, cell roleCell) 
 			gc.Session.SessionPosture, gc.Session.SessionMode, cell.posture, cell.mode)
 	}
 	isWorker := cell.role == "worker"
-	if gc.Session.WorkerLeg != isWorker || (!isWorker && gc.Session.Role != "coordinator") {
-		t.Fatalf("worker_leg=%v role=%q", gc.Session.WorkerLeg, gc.Session.Role)
+	if gc.Session.WorkerLeg != isWorker || (!isWorker && gc.SessionRole() != oar.SessionRoleCoordinator) {
+		t.Fatalf("worker_leg=%v role=%q", gc.Session.WorkerLeg, gc.SessionRole())
 	}
 	if (isWorker && gc.Session.Surface != "") || (!isWorker && gc.Session.Surface == "") {
 		t.Fatalf("role=%s unexpected surface=%q", cell.role, gc.Session.Surface)

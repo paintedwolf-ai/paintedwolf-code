@@ -21,8 +21,8 @@ func validateCompletionWait(ctx context.Context, loop *WaitSubscriptions, tc too
 	}
 	state := loop.loopDeps().ProcessState
 	for index, condition := range conditions {
-		switch condition.Kind {
-		case "process_done":
+		switch WaitTrigger(condition.Kind) {
+		case WaitTriggerProcessDone:
 			if state == nil {
 				return fmt.Errorf("process state is unavailable")
 			}
@@ -64,7 +64,7 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 	if watches == nil {
 		return unavailable
 	}
-	view, err := watches.Inspect(ctx, watch.Owner{ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, WorkerJobID: tc.Identity.WorkerJobID}, handle)
+	view, err := watches.Inspect(ctx, watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID), handle)
 	if err != nil {
 		var unknown *watch.UnknownHandleError
 		if errors.As(err, &unknown) {
@@ -98,7 +98,7 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 		}
 		conditions[index] = map[string]any{"kind": suggestion.Kind, "handles": suggestion.Handles}
 		if len(other) > 0 {
-			conditions = append(conditions, map[string]any{"kind": "process_done", "handles": other})
+			conditions = append(conditions, map[string]any{"kind": string(WaitTriggerProcessDone), "handles": other})
 		}
 		repaired := maps.Clone(args)
 		repaired["conditions"] = conditions

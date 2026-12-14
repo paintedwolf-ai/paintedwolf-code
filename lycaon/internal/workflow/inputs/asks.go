@@ -38,7 +38,7 @@ var askUserReviewOptions = []string{"Approve", "Request changes", "Reject"}
 type UserInputRequest struct {
 	Prompt       string
 	Purpose      string
-	ResponseType workflowdef.FeedbackResponseType
+	ResponseType wire.FeedbackResponseType
 	Options      []string
 	// Artifacts identify the material under review.
 	Artifacts []string
@@ -54,7 +54,7 @@ type UserInputRequest struct {
 type UserInputHandle struct {
 	PhaseID        string
 	Prompt         string
-	ResponseType   workflowdef.FeedbackResponseType
+	ResponseType   wire.FeedbackResponseType
 	Purpose        string
 	RunID          string
 	IssuedRevision int64
@@ -92,7 +92,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 	if err != nil {
 		return UserInputHandle{}, err
 	}
-	if norm.rt == workflowdef.FeedbackResponseSecret && norm.secret != nil && norm.secret.Variable != "" && m.SecretVariableCheck != nil && m.SessionStore != nil {
+	if norm.rt == wire.FeedbackResponseSecret && norm.secret != nil && norm.secret.Variable != "" && m.SecretVariableCheck != nil && m.SessionStore != nil {
 		if sess, sessErr := m.SessionStore.Get(ctx, sessionID); sessErr == nil && sess != nil {
 			reason, holder, ok, checkErr := m.SecretVariableCheck(ctx, sess.ProjectID, m.treeRoot(ctx, sessionID), norm.secret.Scope, norm.secret.Variable)
 			if checkErr != nil {
@@ -130,7 +130,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 	if approval := m.Approvals.InheritedApprovalSnapshot(ctx, run); approval != nil {
 		return UserInputHandle{}, askUserReject("ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", map[string]any{
 			"blueprint_status":           approval.Status,
-			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == "approved",
+			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == string(wire.BlueprintStatusApproved),
 			"inherited_parent_run": approval.ParentRunID,
 			"parent_run_id":        approval.ParentRunID,
 		})

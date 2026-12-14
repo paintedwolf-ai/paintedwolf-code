@@ -45,8 +45,8 @@ func TestQuietAnswersCapabilityCardsOnlyForTheirOwnReasons(t *testing.T) {
 		{name: "direct under unconfined", reason: "unconfined", targets: []hitl.ApprovalTarget{direct}},
 		{name: "direct under its reason", reason: "direct", targets: []hitl.ApprovalTarget{direct}, want: true},
 		{name: "both under one reason", reason: "direct", targets: []hitl.ApprovalTarget{socket, direct}},
-		{name: "socket payload without plan", reason: "unconfined", raise: toolApprovalRaise{SocketCapability: &hitl.SocketCapability{}}},
-		{name: "direct payload without plan", reason: "direct", raise: toolApprovalRaise{DirectIPCapability: &hitl.DirectIPCapability{}}, want: true},
+		{name: "socket payload without plan", reason: "unconfined", raise: toolApprovalRaise{Payload: &hitl.SocketCapability{}}},
+		{name: "direct payload without plan", reason: "direct", raise: toolApprovalRaise{Payload: &hitl.DirectIPCapability{}}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := tc.raise

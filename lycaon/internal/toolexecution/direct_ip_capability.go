@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // directIPCapabilityPreflightResult is the executor-facing outcome of direct-IP preflight.
@@ -338,7 +339,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 	options = append(options, e.Approvals.quietOptionsFor(action, approvalDecision(approval))...)
 	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
 		Kind: hitl.ApprovalSubjectDirectIP, Title: title,
-		Targets: []hitl.ApprovalTarget{{Kind: "direct_ip", Label: DirectIPTargetLabel(action.Presentation.Command), Details: map[string]any{"declared_destinations": declared, "visibility": "unobserved"}}},
+		Targets: []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKindDirectIP, Label: DirectIPTargetLabel(action.Presentation.Command), Details: map[string]any{"declared_destinations": declared, "visibility": "unobserved"}}},
 	}, hitl.ApprovalPresentation{
 		Action: "Use direct network access", Tool: action.Invocation.Tool, Command: action.Presentation.Command,
 		Impact: explanation.What, Who: explanation.Who, IfWrong: explanation.IfWrong, AllowLine: explanation.AllowLine,
@@ -369,7 +370,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 		ProjectID:              tc.Identity.ProjectID,
 		Explanation:            explanation,
 		CoalesceKey:            permission.Key(directIPCoalesceKey(actionDigest, requestDigest)),
-		DirectIPCapability:     payload,
+		Payload:                payload,
 		SkipGrantOfferAutofill: true,
 		ApprovalMatches:        approvalRuleMatches(approval),
 		Decision:               approvalDecision(approval),

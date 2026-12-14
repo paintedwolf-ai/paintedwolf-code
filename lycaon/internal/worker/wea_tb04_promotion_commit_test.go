@@ -814,7 +814,10 @@ func tb04OARPipeline(t *testing.T) *oar.GuardPipeline {
 			tb04PipelineErr = err
 			return
 		}
-		oar.InstallEngineDeclaration(declaration)
+		if err := oar.InstallEngineDeclaration(declaration); err != nil {
+			tb04PipelineErr = err
+			return
+		}
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")
 		loader, err := oar.NewLoader(schemaDir)
 		if err != nil {
@@ -992,6 +995,7 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 			Summary:          outcome.Summary,
 			CompletionReport: workercompletion.ReportWire(outcome.Report),
 			Grounding:        outcome.Grounding,
+			ReportEvaluated:  outcome.ReportEvaluated,
 		})
 		testutil.FailErr(t, "complete attempt 2", err)
 		if !won {
@@ -1067,6 +1071,7 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 		Summary:          outcome.Summary,
 		CompletionReport: workercompletion.ReportWire(outcome.Report),
 		Grounding:        outcome.Grounding,
+		ReportEvaluated:  outcome.ReportEvaluated,
 	})
 	testutil.FailErr(t, "Complete after validation recovery", err)
 	if !won {

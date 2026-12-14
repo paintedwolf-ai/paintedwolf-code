@@ -66,7 +66,7 @@ func TestBuildDigestOrientationAndDrill(t *testing.T) {
 	summaries := []ProbeSummary{{
 		Label: "http_path_literals", Kind: ProbeGrep, MatchCount: 90, Emitted: 2, Folded: 10, Rolled: true,
 	}}
-	digest := buildDigest("api_routes", ".", summaries, ledger, ProbeCoverage{})
+	digest := buildDigest(Bundle{ID: "api_routes"}, ".", summaries, ledger, ProbeCoverage{})
 	if !strings.Contains(digest, "shape:") {
 		t.Fatalf("missing shape line: %s", digest)
 	}
@@ -95,7 +95,7 @@ func TestBuildDigestCompactsProbePresentationWithExactTotals(t *testing.T) {
 			FilesExamined: 3,
 		}
 	}
-	digest := buildDigest("large", ".", summaries, evidence.Ledger{}, ProbeCoverage{})
+	digest := buildDigest(Bundle{ID: "large"}, ".", summaries, evidence.Ledger{}, ProbeCoverage{})
 	if got := strings.Count(digest, " (grep):"); got != digestProbeLineMax {
 		t.Fatalf("probe lines = %d want %d", got, digestProbeLineMax)
 	}

@@ -33,12 +33,7 @@ func fillOccurrenceIdentity(ctx context.Context, gc *oar.GuardContext) {
 	gc.Session.SessionPosture = sess.Posture
 	gc.Session.SessionMode = sess.Mode
 	gc.Session.Surface = sess.Surface
-	gc.Session.WorkerLeg = strings.TrimSpace(sess.ParentSessionID) != ""
-	if gc.Session.WorkerLeg {
-		gc.Session.Role = "worker"
-	} else if sess.SessionID != "" || sess.Posture != "" || sess.Mode != "" {
-		gc.Session.Role = "coordinator"
-	}
+	gc.ObserveSessionRole(sess.SessionID, sess.ParentSessionID)
 	if caller, ok := people.Caller(ctx); ok {
 		gc.Session.Principal = caller.ID
 		gc.Session.PrincipalRoles = []string{string(caller.Role)}
@@ -186,6 +181,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
 		gc.Invocation.CapabilityContract = &snapshot
+	}
+	if tr.ReviewDetails != nil {
+		gc.ReviewObservation = tr.ReviewDetails
 	}
 	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
 	if tr.ArgumentValidation {

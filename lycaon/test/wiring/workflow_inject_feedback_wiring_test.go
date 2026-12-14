@@ -109,7 +109,7 @@ func TestPendingWorkflowFeedbackReachesCoordinator(t *testing.T) {
 	}
 
 	handle, err := h.Workflows.Manager.Asks.RequestUserInput(ctx, sess.ID, workflowinputs.UserInputRequest{
-		Prompt: "Which platform?", ResponseType: workflowdef.FeedbackResponseText, ToolCallID: "call-platform",
+		Prompt: "Which platform?", ResponseType: api.FeedbackResponseText, ToolCallID: "call-platform",
 	})
 	testutil.FailErr(t, "open workflow question", err)
 	if ids := h.Sessions.Manager.Coordinator.Guidance.PendingIDs(ctx, sess.ID); !slices.Contains(ids, pendingKick) {

@@ -213,7 +213,7 @@ func (fx *controlFixture) ledger(t *testing.T, site string, renders []map[string
 			}
 			return RecipientWorker
 		},
-		func(gc *oar.GuardContext) string { return gc.Session.Role },
+		func(gc *oar.GuardContext) string { return gc.SessionRole() },
 	)
 	restore := tracker.Install()
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{Catalog: fx.eff})
@@ -227,7 +227,7 @@ func (fx *controlFixture) ledger(t *testing.T, site string, renders []map[string
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
 	for _, occ := range occurrences {
 		gc := oar.NewGuardContext()
-		gc.Session.Role = RecipientCoordinator
+		gc.ObserveCoordinatorSessionRole()
 		gc.Session.SessionMode = occ.mode
 		gc.Invocation.Tool = occ.tool
 		if _, err := pipeline.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gc); err != nil {

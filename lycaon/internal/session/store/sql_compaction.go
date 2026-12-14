@@ -180,7 +180,7 @@ func hasDamagedContinuationProjection(projection compactionProjection) bool {
 			continue
 		}
 		for _, part := range msg.ContentParts {
-			if part.Source == "compacted_chunk" {
+			if part.Source == messageview.CompactedChunkSource {
 				hasCompactedChunk = true
 				break
 			}

@@ -305,6 +305,8 @@ resource_implied:
 grant_identity_neutral_args:
   command:
     - terminal_capture
+  python:
+    - purpose
   source_history:
     - limit
     - before_ordinal
@@ -324,6 +326,15 @@ grant_identity_neutral_args:
     - end_ms
     - count
     - crop
+
+# For a tool callable with no folder attached, the arguments a call may carry
+# and still read no project root. A rootless call that sets any other argument
+# needs an attached folder. Tools absent here need none for any call.
+# Codegen: ./task codegen:native-tool-contracts
+rootless_call_args:
+  summarize:
+    - content
+    - task
 
 # Bookkeeping calls that neither observe the tree nor act on it; a batch of
 # these leaves the coordinator's read-only survey streak unchanged.

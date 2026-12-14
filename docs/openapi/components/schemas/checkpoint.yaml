@@ -1,10 +1,7 @@
 components:
   schemas:
     CheckpointKind:
-      type: string
-      enum:
-      - tool_approval
-      - content_apply
+      $ref: './checkpoint-kind.generated.yaml#/components/schemas/CheckpointKind'
     ContentApplyDecision:
       type: string
       enum:
@@ -117,6 +114,10 @@ components:
     ApprovalOptionDecision:
       type: string
       enum: [approve, redact, track]
+    ApprovalTargetKind:
+      type: string
+      description: What one reviewed target of an approval subject is.
+      enum: [action, action_set, tool, host_resource, package, socket, destination, direct_ip, secret, secret_recipient, process_inventory, process, process_control, credential_store, host_execution, local_port, local_listen, loopback_connect, path, read_path, write_root, credential_file, key_material, control_plane_read, control_plane_write]
     ApprovalTarget:
       x-go-generate: true
       type: object
@@ -124,7 +125,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
+          $ref: checkpoint.yaml#/components/schemas/ApprovalTargetKind
         label:
           type: string
         details:

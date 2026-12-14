@@ -72,7 +72,7 @@ func (r *socketOwnerReview) RequestCheckpoint(ctx context.Context, req hitl.Chec
 	r.cards++
 	var chosen string
 	socketChoice := false
-	hasSecret := req.SecretScreen != nil
+	hasSecret := hitl.PayloadAs[*hitl.SecretScreen](req.Payload) != nil
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
 			if delta.Grant != nil && delta.Grant.Predicate.Category == hitl.ApprovalGrantCategorySecret {

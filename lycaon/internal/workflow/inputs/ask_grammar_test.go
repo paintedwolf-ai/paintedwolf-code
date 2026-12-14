@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAskUserNormalizeArgsValidation(t *testing.T) {
@@ -19,14 +19,14 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"empty prompt", UserInputRequest{Prompt: "  "}, "ASK_USER_PROMPT_REQUIRED"},
 		{"prompt too long", UserInputRequest{Prompt: strings.Repeat("🚀", MaxAskUserPromptRunes+1)}, "ASK_USER_PROMPT_TOO_LONG"},
 		{"options on text", UserInputRequest{Prompt: "q", Options: []string{"a", "b"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
-		{"choice needs options", UserInputRequest{Prompt: "q", ResponseType: workflowdef.FeedbackResponseSingleChoice}, "ASK_USER_OPTIONS_REQUIRED"},
+		{"choice needs options", UserInputRequest{Prompt: "q", ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_OPTIONS_REQUIRED"},
 		{"artifact missing", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}}, "ASK_USER_ARTIFACT_NOT_FOUND"},
 		{"compare options forbidden", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a", "b"}, Options: []string{"Approve", "Reject"}}, "ASK_USER_COMPARE_OPTIONS"},
 		{"clarify with artifacts", UserInputRequest{Prompt: "q", Purpose: "clarify", Artifacts: []string{"a"}}, "ASK_USER_PURPOSE_INVALID"},
 		{"review without artifacts", UserInputRequest{Prompt: "q", Purpose: "review"}, "ASK_USER_PURPOSE_INVALID"},
 		{"unknown purpose", UserInputRequest{Prompt: "q", Purpose: "vote"}, "ASK_USER_PURPOSE_INVALID"},
-		{"review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, Options: []string{"Approve", "Reject"}, ResponseType: workflowdef.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
-		{"review multi_choice forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: workflowdef.FeedbackResponseMultiChoice}, "ASK_USER_REVIEW_OPTIONS"},
+		{"review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, Options: []string{"Approve", "Reject"}, ResponseType: api.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
+		{"review multi_choice forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: api.FeedbackResponseMultiChoice}, "ASK_USER_REVIEW_OPTIONS"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -72,11 +72,11 @@ func TestAskUserMultiArtifactReviewAndCompare(t *testing.T) {
 	// Text response with 3 artifacts defaults to review mode with no choice options.
 	normText, err := normalizeAskUserRequest(UserInputRequest{
 		Prompt:       "Look these over and provide feedback",
-		ResponseType: workflowdef.FeedbackResponseText,
+		ResponseType: api.FeedbackResponseText,
 		Artifacts:    arts,
 	})
 	testutil.FailErr(t, "multi-artifact text review", err)
-	if normText.purpose != "review" || normText.rt != workflowdef.FeedbackResponseText || len(normText.options) != 0 {
+	if normText.purpose != "review" || normText.rt != api.FeedbackResponseText || len(normText.options) != 0 {
 		t.Fatalf("normText = %+v want purpose=review, rt=text, options=0", normText)
 	}
 
@@ -84,11 +84,11 @@ func TestAskUserMultiArtifactReviewAndCompare(t *testing.T) {
 	normReview, err := normalizeAskUserRequest(UserInputRequest{
 		Prompt:       "Review these mockups",
 		Purpose:      "review",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Artifacts:    arts,
 	})
 	testutil.FailErr(t, "multi-artifact choice review", err)
-	if normReview.purpose != "review" || normReview.rt != workflowdef.FeedbackResponseSingleChoice || len(normReview.options) != 3 {
+	if normReview.purpose != "review" || normReview.rt != api.FeedbackResponseSingleChoice || len(normReview.options) != 3 {
 		t.Fatalf("normReview = %+v want purpose=review, options=3", normReview)
 	}
 	if normReview.options[0] != "Approve" || normReview.options[1] != "Request changes" || normReview.options[2] != "Reject" {
@@ -102,7 +102,7 @@ func TestAskUserMultiArtifactReviewAndCompare(t *testing.T) {
 		Artifacts: arts,
 	})
 	testutil.FailErr(t, "multi-artifact compare", err)
-	if normCompare.purpose != "compare" || normCompare.rt != workflowdef.FeedbackResponseSingleChoice || len(normCompare.options) != 3 {
+	if normCompare.purpose != "compare" || normCompare.rt != api.FeedbackResponseSingleChoice || len(normCompare.options) != 3 {
 		t.Fatalf("normCompare = %+v want purpose=compare, options=3", normCompare)
 	}
 	if normCompare.options[0] != "A" || normCompare.options[1] != "B" || normCompare.options[2] != "C" {
@@ -117,7 +117,7 @@ func TestAskUserOptionsAtMaxOK(t *testing.T) {
 	}
 	norm, err := normalizeAskUserRequest(UserInputRequest{
 		Prompt:       "Pick one",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      opts,
 	})
 	if err != nil {
@@ -133,7 +133,7 @@ func TestAskUserOptionsTooManyReportsCounts(t *testing.T) {
 	for i := range opts {
 		opts[i] = fmt.Sprintf("option %d", i+1)
 	}
-	for _, rt := range []workflowdef.FeedbackResponseType{workflowdef.FeedbackResponseSingleChoice, workflowdef.FeedbackResponseMultiChoice} {
+	for _, rt := range []api.FeedbackResponseType{api.FeedbackResponseSingleChoice, api.FeedbackResponseMultiChoice} {
 		_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "Pick", ResponseType: rt, Options: opts})
 		reject := &AskUserReject{}
 		ok := errors.As(err, &reject)

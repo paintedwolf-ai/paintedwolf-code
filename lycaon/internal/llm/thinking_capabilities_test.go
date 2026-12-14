@@ -139,9 +139,9 @@ func TestThinkingEvidenceControlsEveryAdapterWire(t *testing.T) {
 		"mistral":  providerprofile.Mistral(),
 		"cerebras": providerprofile.Cerebras(),
 	}
-	for _, state := range []string{"unsupported", "unknown"} {
+	for _, state := range []api.ThinkingCapabilityState{api.ThinkingCapabilityStateUnsupported, api.ThinkingCapabilityStateUnknown} {
 		for name, profile := range profiles {
-			t.Run(name+"/"+state, func(t *testing.T) {
+			t.Run(name+"/"+string(state), func(t *testing.T) {
 				entry := modelinfo.Entry{ID: "qwen3", DiscoveredThinking: &modelinfo.ThinkingCapabilities{State: state}}
 				p := openaicompat.New(name, "http://unused.invalid", "", nil).WithProfile(profile)
 				p = hydrateProviderModels(p, []modelinfo.Entry{entry}).(*openaicompat.Provider)
@@ -153,7 +153,7 @@ func TestThinkingEvidenceControlsEveryAdapterWire(t *testing.T) {
 			})
 		}
 		for _, name := range []string{"ollama", "anthropic", "vertex-express"} {
-			t.Run(name+"/"+state, func(t *testing.T) {
+			t.Run(name+"/"+string(state), func(t *testing.T) {
 				entry := modelinfo.Entry{ID: "qwen3", ContextLength: 65536, DiscoveredThinking: &modelinfo.ThinkingCapabilities{State: state}}
 				for _, stream := range []bool{false, true} {
 					req := nonReasoningRequest(entry.ID)

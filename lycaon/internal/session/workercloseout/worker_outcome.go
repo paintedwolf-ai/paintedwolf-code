@@ -74,7 +74,9 @@ type WorkerSummaryOutcome struct {
 	HintCode       string
 	PolicyFeedback *api.WorkerPolicyFeedback
 	Grounding      *api.CitationGrounding
-	Provenance     string
+	// ReportEvaluated is set when closeout evaluated the report.
+	ReportEvaluated bool
+	Provenance      string
 }
 
 // HostTurnRunner runs closeout and synthesis after the primary worker Prompt.
@@ -213,7 +215,7 @@ func AppendRemainingRisk(list []string, value string) []string {
 func acceptedWorkerOutcome(accepted *api.WorkerReportAcceptance) WorkerSummaryOutcome {
 	report := workercompletion.ReportFromWire(accepted.Report)
 	report.DeclaredLegStatus = report.LegStatus
-	return WorkerSummaryOutcome{Status: StateFromLegStatus(report.LegStatus), Summary: report.Brief, Report: report, Grounding: accepted.Grounding, Provenance: "complete_leg"}
+	return WorkerSummaryOutcome{Status: StateFromLegStatus(report.LegStatus), Summary: report.Brief, Report: report, Grounding: accepted.Grounding, ReportEvaluated: true, Provenance: "complete_leg"}
 }
 
 func StateFromLegStatus(status string) string {
@@ -244,10 +246,11 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 		provenance = "spend_limit"
 	}
 	return WorkerSummaryOutcome{
-		Status:         string(api.WorkerSummaryStatusFailed),
-		HintCode:       evaluated.HintCode,
-		PolicyFeedback: evaluated.PolicyFeedback(),
-		Grounding:      &evaluated.Grounding,
-		Provenance:     provenance,
+		Status:          string(api.WorkerSummaryStatusFailed),
+		HintCode:        evaluated.HintCode,
+		PolicyFeedback:  evaluated.PolicyFeedback(),
+		Grounding:       &evaluated.Grounding,
+		ReportEvaluated: true,
+		Provenance:      provenance,
 	}, nil
 }

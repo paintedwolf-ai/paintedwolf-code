@@ -25,9 +25,9 @@ import json
 import pathlib
 import re
 import secrets
-import socket
-import sqlite3
-import string
+import socket, sqlite3, string
+from vocab_catalog import session_active_statuses, session_settled_statuses
+SESSION_ACTIVE_STATUSES, SESSION_SETTLED_STATUSES = session_active_statuses(), session_settled_statuses()
 import subprocess
 import sys
 import threading
@@ -582,10 +582,10 @@ def _drive_model_prompt_with_secret_option(
                 )
         _, state = _api_call(app, f"/v1/sessions/{sid}")
         status = str(state.get("status") or "")
-        if status not in ("idle", ""):
+        if status in SESSION_ACTIVE_STATUSES:
             saw_running = True
         ep_hit = endpoint is not None and len(endpoint.chat_records_since(endpoint_before)) > 0
-        settled = status in ("idle", "error", "failed")
+        settled = status in SESSION_SETTLED_STATUSES
         if settled and (
             (expect_secret_card and (len(secret_cards_seen) > 0 or (saw_running and time.monotonic() - started_at > 2.0)))
             or (not expect_secret_card and (ep_hit or (saw_running and time.monotonic() - started_at > 1.0) or time.monotonic() - started_at > 4.0))

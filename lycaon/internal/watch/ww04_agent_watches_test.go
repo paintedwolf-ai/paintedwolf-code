@@ -33,7 +33,7 @@ func openWW04ManualStore(t *testing.T, start time.Time) (*Store, *ww02ManualCloc
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
 	store := NewStore(database, clk)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, owner
 }
 
@@ -702,7 +702,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	clk.Advance(1 * time.Minute) // now = +2m (exact wShort expiry)
 	testutil.FailErr(t, "advance to short watch expiry", store.AdvanceDue(t.Context()))
 	wokeMu.Lock()
-	if len(wokeEvents) != 2 || wokeEvents[1].winner.Outcome != string(OutcomeExpired) {
+	if len(wokeEvents) != 2 || wokeEvents[1].winner.Outcome != awaitstore.OutcomeExpired {
 		t.Fatalf("expected expired wake at +2m, got %+v", wokeEvents)
 	}
 	var report struct {

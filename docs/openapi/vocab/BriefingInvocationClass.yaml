@@ -1,0 +1,10 @@
+# BriefingInvocationClass: stored in briefing_targets.invocation_class.
+name: BriefingInvocationClass
+go_package: lycaon/internal/db
+go_const_prefix: BriefingInvocationClass
+description: Which call class a briefing attempt ran under.
+values:
+  - id: ""
+    go: None
+  - id: overlay
+  - id: requested

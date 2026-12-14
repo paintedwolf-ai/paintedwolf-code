@@ -5,6 +5,9 @@ import "github.com/lycaon/lycaon/pkg/api"
 // CompactionSummarySource identifies the continuation part stored in history.
 const CompactionSummarySource = "compaction_summary"
 
+// CompactedChunkSource identifies the single part of a row compacted in place.
+const CompactedChunkSource = "compacted_chunk"
+
 // IsCompactionSummary identifies a single continuation summary part.
 func IsCompactionSummary(parts []api.MessageContentPart) bool {
 	return len(parts) == 1 && parts[0].Source == CompactionSummarySource
@@ -18,6 +21,13 @@ const MaxCompactionRevisionLag int64 = 4096
 
 // MaxCompactionRows bounds persisted projections independently of transcript length.
 const MaxCompactionRows = 4096
+
+// ContinuationLevelReferences is the continuation level that keeps only
+// references to earlier rows.
+const ContinuationLevelReferences = "references"
+
+// ContinuationSourceReference marks a continuation source kept as a reference.
+const ContinuationSourceReference = "reference"
 
 // Continuation covers canonical observations independently of summary quality.
 type Continuation struct {

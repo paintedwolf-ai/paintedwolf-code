@@ -69,33 +69,30 @@ func checkpointDecisionMeta(row StoredCheckpoint, status DecisionStatus) api.Che
 	return decision
 }
 
-// rejectionGuidance reads human direction from each checkpoint's result shape.
+// rejectionGuidance reads the human direction each checkpoint kind records.
 func rejectionGuidance(row StoredCheckpoint) string {
-	if row.Result != nil {
-		if comments := strings.TrimSpace(row.Result.Comments); comments != "" {
-			return comments
+	switch row.Kind {
+	case api.CheckpointKindToolApproval:
+		if row.Result != nil {
+			return strings.TrimSpace(row.Result.Comments)
 		}
-	}
-	if row.ContentResult != nil {
-		return strings.TrimSpace(row.ContentResult.Guidance)
+	case api.CheckpointKindContentApply:
+		if row.ContentResult != nil {
+			return strings.TrimSpace(row.ContentResult.Guidance)
+		}
 	}
 	return ""
 }
 
+// checkpointToolCallID reads the gated call from the one place each checkpoint
+// kind records it.
 func checkpointToolCallID(row StoredCheckpoint) string {
-	if row.Payload != nil {
-		if id := stringField(row.Payload, "tool_call_id"); id != "" {
-			return id
-		}
+	switch row.Kind {
+	case api.CheckpointKindToolApproval:
+		return stringField(row.Payload, "tool_call_id")
+	case api.CheckpointKindContentApply:
 		if apply := contentApplyFromPayload(row); apply != nil {
-			if id := strings.TrimSpace(apply.ToolCallID); id != "" {
-				return id
-			}
-		}
-	}
-	if row.Args != nil {
-		if id, ok := row.Args["tool_call_id"].(string); ok && strings.TrimSpace(id) != "" {
-			return strings.TrimSpace(id)
+			return strings.TrimSpace(apply.ToolCallID)
 		}
 	}
 	return ""

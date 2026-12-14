@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,7 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 	now := e.store.clock.Now()
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	runID := uuid.NewString()
-	runKey := "manual:" + runID
+	runKey := standingRunKey(RunTriggerManual, runID)
 	detailBytes, err := json.Marshal(map[string]any{"kind": "manual", "requested_at": now.UTC().Format(time.RFC3339)})
 	if err != nil {
 		return WatchRun{}, err
@@ -80,9 +81,9 @@ func armStandingWatchRuntime(e *StandingEngine, sw StandingWatch, now time.Time)
 		return
 	}
 	if next, err := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); err == nil && len(next) > 0 {
-		e.store.heap.Upsert(KindScheduleRun, standingTimerPrefix+sw.WatchID, next[0])
+		e.store.heap.Upsert(KindStandingTimer, sw.WatchID, next[0])
 	} else {
-		e.store.heap.Remove(KindScheduleRun, standingTimerPrefix+sw.WatchID)
+		e.store.heap.Remove(KindStandingTimer, sw.WatchID)
 	}
 	subscribeWatchSampler(e.store, Registration{
 		WatchID:    sw.WatchID,
@@ -93,22 +94,22 @@ func armStandingWatchRuntime(e *StandingEngine, sw StandingWatch, now time.Time)
 	}, now)
 }
 
-func handleStandingScheduleEntry(ctx context.Context, e *StandingEngine, key string, now time.Time) error {
-	switch {
-	case key == standingRetentionKey:
+func handleStandingScheduleEntry(ctx context.Context, e *StandingEngine, key DeadlineKey, now time.Time) error {
+	switch key.Kind {
+	case KindStandingRetention:
 		if err := pruneCompletedStandingWatches(ctx, e.store, now); err != nil {
 			return err
 		}
-		e.store.heap.Upsert(KindScheduleRun, standingRetentionKey, now.Add(6*time.Hour))
+		e.store.heap.Upsert(KindStandingRetention, "", now.Add(6*time.Hour))
 		return nil
-	case strings.HasPrefix(key, standingTimerPrefix):
-		return fireStandingTimer(ctx, e, strings.TrimPrefix(key, standingTimerPrefix), now)
-	case strings.HasPrefix(key, standingGapPrefix):
-		return flushPendingStandingChange(ctx, e, strings.TrimPrefix(key, standingGapPrefix), now)
-	case strings.HasPrefix(key, standingRetryPrefix):
-		return e.DispatchProjectRuns(ctx, strings.TrimPrefix(key, standingRetryPrefix))
+	case KindStandingTimer:
+		return fireStandingTimer(ctx, e, key.ID, now)
+	case KindStandingGap:
+		return flushPendingStandingChange(ctx, e, key.ID, now)
+	case KindStandingRetry:
+		return e.DispatchProjectRuns(ctx, key.ID)
 	default:
-		return nil
+		return fmt.Errorf("deadline kind %d is not standing schedule work", key.Kind)
 	}
 }
 
@@ -116,7 +117,7 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 	if err := pruneCompletedStandingWatches(ctx, e.store, now); err != nil {
 		return err
 	}
-	e.store.heap.Upsert(KindScheduleRun, standingRetentionKey, now.Add(6*time.Hour))
+	e.store.heap.Upsert(KindStandingRetention, "", now.Add(6*time.Hour))
 
 	enabledRegs, err := queryEnabledStandingRegistrations(ctx, e.store)
 	if err != nil {
@@ -186,7 +187,7 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) map[string]bool {
 	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running')`)
+	rRows, rErr := s.db.QueryContext(ctx, busyStandingRunProjectsSQL)
 	if rErr != nil {
 		return projects
 	}
@@ -365,7 +366,7 @@ func dueStandingTimerOccurrences(conds []awaitstore.Condition, tz string, anchor
 }
 
 func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw StandingWatch, scheduledFor time.Time, missedCount int, detail map[string]any, now time.Time) error {
-	runKey := fmt.Sprintf("timer:%s:%s", sw.WatchID, scheduledFor.UTC().Format(time.RFC3339))
+	runKey := standingRunKey(RunTriggerTimer, sw.WatchID, scheduledFor.UTC().Format(time.RFC3339))
 	var gateSnapshot string
 	gateUnchanged := false
 	if sw.Gate != nil {
@@ -433,7 +434,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 }
 
 func insertTerminalStandingTimerRun(ctx context.Context, s *Store, sw StandingWatch, scheduledFor time.Time, status WatchRunStatus, missedCount int, detail map[string]any, now time.Time) error {
-	runKey := fmt.Sprintf("timer:%s:%s", sw.WatchID, scheduledFor.UTC().Format(time.RFC3339))
+	runKey := standingRunKey(RunTriggerTimer, sw.WatchID, scheduledFor.UTC().Format(time.RFC3339))
 	nowStr, schedStr := now.UTC().Format(time.RFC3339Nano), scheduledFor.UTC().Format(time.RFC3339Nano)
 	detailBytes, err := json.Marshal(detail)
 	if err != nil {
@@ -478,7 +479,7 @@ func recordStandingSourceTrigger(ctx context.Context, e *StandingEngine, reg Reg
 					return false, mErr
 				}
 				_ = updateWatchCursor(e.store, ctx, sw.WatchID, standingPendingChangeKey, string(payload))
-				e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+sw.WatchID, gapEnd)
+				e.store.heap.Upsert(KindStandingGap, sw.WatchID, gapEnd)
 				return true, nil
 			}
 		}
@@ -511,7 +512,7 @@ func flushPendingStandingChange(ctx context.Context, e *StandingEngine, watchID 
 	if lastStartedStr != "" {
 		if lastStarted, pErr := time.Parse(time.RFC3339Nano, lastStartedStr); pErr == nil {
 			if gapEnd := lastStarted.Add(time.Duration(sw.MinGapMinutes) * time.Minute); now.Before(gapEnd) {
-				e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+watchID, gapEnd)
+				e.store.heap.Upsert(KindStandingGap, watchID, gapEnd)
 				return nil
 			}
 		}
@@ -540,7 +541,7 @@ func parseCoalescedStandingChange(raw string) (coalescedStandingChange, bool) {
 }
 
 func enqueueStandingChangeRun(ctx context.Context, e *StandingEngine, sw StandingWatch, occID string, detail map[string]any, now time.Time) error {
-	runKey := fmt.Sprintf("change:%s:%s", sw.WatchID, occID)
+	runKey := standingRunKey(RunTriggerChange, sw.WatchID, occID)
 	detailBytes, err := json.Marshal(detail)
 	if err != nil {
 		return err
@@ -556,7 +557,7 @@ func enqueueStandingChangeRun(ctx context.Context, e *StandingEngine, sw Standin
 		return nil
 	}
 	var pendingID string
-	if tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'change:%' LIMIT 1`, sw.WatchID).Scan(&pendingID) == nil && pendingID != "" {
+	if tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id = ? AND status = 'pending' AND run_key LIKE ? LIMIT 1`, sw.WatchID, runKeyLikePattern(RunTriggerChange)).Scan(&pendingID) == nil && pendingID != "" {
 		if _, hasActive := activeRunForWatchTx(ctx, tx, sw.WatchID); hasActive {
 			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET condition_detail_json = ?, scheduled_for = ? WHERE run_id = ?`, string(detailBytes), nowStr, pendingID); err != nil {
 				return err
@@ -732,13 +733,7 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	var matched int
 	if sessionID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
-			SELECT session_id FROM standing_watch_chat_provenance WHERE watch_id = ? AND session_id = ?
-			UNION ALL
-			SELECT st.id FROM sessions st JOIN standing_watch_chat_provenance p ON p.session_id = st.parent_session_id WHERE p.watch_id = ? AND st.id = ?
-			UNION ALL
-			SELECT r.session_id FROM watch_runs r WHERE r.watch_id = ? AND r.session_id = ? AND r.status IN ('running', 'waiting_for_owner')
-		)`, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
+		err := s.db.QueryRowContext(ctx, standingRunSessionSQL, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
 		if err == nil && matched > 0 {
 			return true
 		}
@@ -753,3 +748,9 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	return false
 }
+
+//go:embed standing_run_session.sql
+var standingRunSessionSQL string
+
+//go:embed busy_standing_run_projects.sql
+var busyStandingRunProjectsSQL string

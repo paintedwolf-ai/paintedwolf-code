@@ -254,12 +254,10 @@ def _extract_watch_receipt_ids(messages: list[dict[str, Any]]) -> list[str]:
 
 
 def _watch_capacity_code(result: dict[str, Any] | None) -> str:
-    if not result or result.get("outcome") != "rejected":
+    if not result or result.get("outcome") != "rejected" or not isinstance(result.get("codes"), list):
         return ""
-    codes = result.get("codes")
-    if not isinstance(codes, list):
-        return ""
-    return next((code for code in codes if isinstance(code, str) and code.startswith("WATCH_")), "")
+    from vocab_catalog import watch_capacity_code
+    return watch_capacity_code(result["codes"])
 
 
 def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:

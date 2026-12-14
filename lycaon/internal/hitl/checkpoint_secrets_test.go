@@ -23,7 +23,7 @@ func TestManagerSecretRedactionRequiresHostCapability(t *testing.T) {
 				Tool: "fetch_url",
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "fetch_url", SurfaceLabel: "page fetch",
 			RedactionNote: "Redaction is not offered here: no reviewed rewrite exists.",
 			DestinationID: "example.com",
@@ -87,7 +87,7 @@ func TestManagerSecretRedactionRequiresHostCapability(t *testing.T) {
 				Tool: "model_request",
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "model_request", CanRedact: true, DestinationID: "fireworks-main",
 			RuleID:       "gitleaks:github-pat",
 			RuleTitle:    "GitHub Personal Access Token",
@@ -117,7 +117,7 @@ func TestManagerUnrewritableSecretNamesHeldStandingRedaction(t *testing.T) {
 				Tool: "command",
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "command", SurfaceLabel: "command",
 			RedactionNote:         note,
 			StandingRedactionHeld: true,
@@ -154,7 +154,7 @@ func TestManagerSecretReleaseQuietSendsUnredacted(t *testing.T) {
 				SessionID: sessionID,
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "model_request", CanRedact: true, DestinationID: "fireworks-main",
 			DestinationLabel: "Fireworks", RuleID: "gitleaks:github-pat",
 			RuleTitle:    "GitHub Personal Access Token",
@@ -194,7 +194,7 @@ func TestManagerSecretLocationFileOrigin(t *testing.T) {
 				Tool: "model_request",
 			},
 		},
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "model_request", SurfaceLabel: "model request", CanRedact: true,
 			DestinationID: "fireworks-main", DestinationLabel: "Fireworks",
 			RuleID: "gitleaks:github-pat", RuleTitle: "GitHub Personal Access Token",

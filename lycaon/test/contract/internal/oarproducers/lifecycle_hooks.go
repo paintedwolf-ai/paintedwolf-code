@@ -94,7 +94,7 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if idx > 8 && !cell.IsBoundary && cell.Role != "worker" && idx%5 != 0 {
+		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
 		}
 		tool := "recall"
@@ -128,7 +128,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[plain]", cell, refNoH, len(cell.Auth.Offered) > 0)
 		// Deferred-unactivated branch on repeat; only a coordinator turn has
 		// deferred tools to count (policyfacts.DeferredUnactivatedCount).
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		_, blkDef, _ := h.Policy.Block(cctx, oar.AnchorToolRejected, cell.Session(sessID), tool, nil, func(gc *oar.GuardContext) error {
@@ -199,7 +199,7 @@ func (h *Harness) runSessionPreInvokeHook(ctx context.Context, cells []AuthCell)
 func (h *Harness) runCoordinatorPreInvokeHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("coord-pre-%d", idx)
@@ -307,7 +307,7 @@ func (h *Harness) runContentOutputHook(ctx context.Context, cells []AuthCell) []
 	}
 	cleanObs := oar.ContentObservation{Segments: []oar.ContentSegment{{Content: "Done.", Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted"}}}
 	for idx, cell := range cells {
-		if idx > 8 && !cell.IsBoundary && cell.Role != "worker" && idx%5 != 0 {
+		if idx > 8 && !cell.IsBoundary && cell.Role != oar.SessionRoleWorker && idx%5 != 0 {
 			continue
 		}
 		sessID := fmt.Sprintf("content-%d", idx)
@@ -449,7 +449,7 @@ func (h *Harness) runCredentialAssignmentHook(ctx context.Context, cells []AuthC
 func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("closeout-%d", idx)
@@ -468,17 +468,35 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 			fn   func(*oar.GuardContext) error
 		}{
 			{"criteria_unmet_all", func(gc *oar.GuardContext) error {
-				gc.Published["paintedwolf.grounding_verdict"] = "COORDINATOR_CRITERIA_UNMET"
-				gc.ObservationData = map[string]any{"closeout_unstarted": true, "workflow_work_id": "w1", "worker": "impl-1", "overlay_id": "res-1", "closeout_criteria_unmet": true, "closeout_changes_pending": true, "closeout_changes_shelved": true, "closeout_changes_rejected": true}
+				gc.PutRejectData("COORDINATOR_CRITERIA_UNMET", map[string]any{
+					"grounding_verdict":         "COORDINATOR_CRITERIA_UNMET",
+					"closeout_unstarted":        true,
+					"workflow_work_id":          "w1",
+					"worker":                    "impl-1",
+					"overlay_id":                "res-1",
+					"closeout_criteria_unmet":   true,
+					"closeout_changes_pending":  true,
+					"closeout_changes_shelved":  true,
+					"closeout_changes_rejected": true,
+				})
 				return nil
 			}},
 			{"criteria_unmet_empty", func(gc *oar.GuardContext) error {
-				gc.Published["paintedwolf.grounding_verdict"] = "COORDINATOR_CRITERIA_UNMET"
-				gc.ObservationData = map[string]any{"closeout_unstarted": false, "workflow_work_id": "", "closeout_criteria_unmet": false, "closeout_changes_pending": false, "closeout_changes_shelved": false, "closeout_changes_rejected": false}
+				gc.PutRejectData("COORDINATOR_CRITERIA_UNMET", map[string]any{
+					"grounding_verdict":         "COORDINATOR_CRITERIA_UNMET",
+					"closeout_unstarted":        false,
+					"workflow_work_id":          "",
+					"closeout_criteria_unmet":   false,
+					"closeout_changes_pending":  false,
+					"closeout_changes_shelved":  false,
+					"closeout_changes_rejected": false,
+				})
 				return nil
 			}},
 			{"ungrounded_claim", func(gc *oar.GuardContext) error {
-				gc.Published["paintedwolf.grounding_verdict"] = "COORDINATOR_UNGROUNDED_CLAIM"
+				gc.PutRejectData("COORDINATOR_UNGROUNDED_CLAIM", map[string]any{
+					"grounding_verdict": "COORDINATOR_UNGROUNDED_CLAIM",
+				})
 				return nil
 			}},
 			{"citation_unverifiable", func(gc *oar.GuardContext) error {
@@ -518,17 +536,17 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 	var out []FiredOutcome
 	var parentCoordReach = cells[0].Reach
 	for _, c := range cells {
-		if c.Role == "coordinator" && slices.Contains(c.Auth.Offered, "instruct_worker") && slices.Contains(c.Auth.Offered, "task") {
+		if c.Role == oar.SessionRoleCoordinator && slices.Contains(c.Auth.Offered, "instruct_worker") && slices.Contains(c.Auth.Offered, "task") {
 			parentCoordReach = c.Reach
 			break
 		}
 	}
 	for idx, cell := range cells {
-		if cell.Role != "worker" && !cell.IsBoundary {
+		if cell.Role != oar.SessionRoleWorker && !cell.IsBoundary {
 			continue
 		}
 		wCell := cell
-		wCell.Role = "worker"
+		wCell.Role = oar.SessionRoleWorker
 		sessID := fmt.Sprintf("worker-rep-%d", idx)
 		h.bindSession(sessID, wCell)
 		sess := wCell.Session(sessID)
@@ -583,7 +601,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 		for _, wc := range workerChecks {
 			_ = h.takeAdvisories()
 			ref, _, _ := h.Policy.Block(cctx, oar.AnchorWorkerReportCheck, sess, "complete_leg", nil, func(gc *oar.GuardContext) error {
-				gc.Session.Role = "worker"
+				gc.ObserveWorkerSessionRole()
 				gc.Grounding.WorkerSummaryPresent = true
 				return wc.fn(gc)
 			})
@@ -598,7 +616,7 @@ func (h *Harness) runWorkerReportHook(ctx context.Context, cells []AuthCell) []F
 func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("mid-%d", idx)
@@ -629,7 +647,7 @@ func (h *Harness) runCoordinatorMidTurnNoteHook(ctx context.Context, cells []Aut
 func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
 	var out []FiredOutcome
 	for idx, cell := range cells {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			continue
 		}
 		sessID := fmt.Sprintf("post-turn-%d", idx)

@@ -56,7 +56,7 @@ func TestUserDecisionAPIBlocksCasualChatAdvance(t *testing.T) {
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Proceed?",
-					ResponseType: workflowdef.FeedbackResponseSingleChoice,
+					ResponseType: wire.FeedbackResponseSingleChoice,
 					Options:      []string{"yes", "no"},
 				},
 			},

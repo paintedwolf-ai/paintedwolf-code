@@ -23,18 +23,23 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
 	runCtx := context.WithValue(ctx, userPromptReceiptContextKey{}, true)
-	resp, err := m.Input(runCtx, id, promptinput.Input{Text: text})
+	resp, err := m.Input(runCtx, id, promptinput.Input{TurnKind: promptinput.TurnUser, Text: text})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}
 	return resp, err
 }
 
-func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
+// PromptWorker runs a worker job's turn. A non-empty assignment is written as
+// the job's assignment row; an empty one continues the child's history.
+func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	// Text, when present, is the coordinator's instruction for this round.
-	resp, err := m.Input(ctx, id, promptinput.Input{Text: text, WorkerJobID: strings.TrimSpace(jobID), WorkerAssignment: strings.TrimSpace(text) != ""})
+	// Assignment, when present, is the coordinator's instruction for this round.
+	resp, err := m.Input(ctx, id, promptinput.Input{
+		TurnKind: promptinput.TurnUser, Text: assignment, WorkerJobID: strings.TrimSpace(jobID),
+		WorkerAssignment: strings.TrimSpace(assignment) != "",
+	})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}
@@ -43,6 +48,7 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*pr
 
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
+		TurnKind:     promptinput.TurnHostSignal,
 		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(leaseID), winner, onAdmitted))
@@ -59,6 +65,7 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
+		TurnKind:     promptinput.TurnHostSignal,
 		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(delivery.LeaseID), delivery.Condition, delivery.Admitted))
@@ -81,7 +88,7 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 			Handle:    handle,
 			Tool:      "wait",
 			Phase:     "transcript_result_admitted",
-			Outcome:   winner.Outcome,
+			Outcome:   string(winner.Outcome),
 		})
 		loopwake.ObserveProcessWait(sessionID, winner, m.observeProcess)
 		return nil
@@ -90,7 +97,8 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 
 func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		Text: surface.HostLoopWakeSentinel,
+		TurnKind: promptinput.TurnHostSignal,
+		Text:     surface.HostLoopWakeSentinel,
 		HostSignal: &promptinput.HostSignal{
 			Kind: api.MessageKindHostLoopWake,
 			ID:   string(anchor.LoopWake),
@@ -108,7 +116,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 		return false, false
 	}
 	if sess.Status != api.SessionStatusIdle {
-		return false, sess.Status == api.SessionStatusBusy || sess.Status == api.SessionStatusPreparing
+		return false, sess.Status.IsWorking()
 	}
 	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
 		return false, false
@@ -139,6 +147,7 @@ func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text s
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
+		TurnKind:     promptinput.TurnHostSignal,
 		SubmissionID: strings.TrimSpace(submissionID),
 		Text:         strings.TrimSpace(text),
 		HostSignal:   &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},

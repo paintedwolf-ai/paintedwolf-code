@@ -15,17 +15,30 @@ type RealClock struct{}
 
 func (RealClock) Now() time.Time { return time.Now().UTC() }
 
-// DeadlineKind orders coinciding deadlines: handle expiry settles before timer ticks or wait timeouts.
+// DeadlineKind says what a deadline fires; AdvanceDue dispatches on it alone.
+// Its order settles coinciding deadlines: handle expiry before timers, timers
+// before standing schedule work, and wait timeouts last.
 type DeadlineKind int
 
 const (
 	KindWatchExpiry DeadlineKind = iota + 1
-	KindTimerTick
-	KindScheduleRun
+	// KindWakeRetry retries an ambient wake; its ID is the session.
+	KindWakeRetry
+	// KindWatchTimer fires a watch's timer condition; its ID is the watch.
+	KindWatchTimer
+	// KindStandingTimer fires a standing watch's schedule; its ID is the watch.
+	KindStandingTimer
+	// KindStandingGap flushes a standing watch's held change; its ID is the watch.
+	KindStandingGap
+	// KindStandingRetry redispatches a project's standing runs; its ID is the project.
+	KindStandingRetry
+	// KindStandingRetention prunes completed standing watches; it has no ID.
+	KindStandingRetention
 	KindSamplerProbe
 	KindWaitDeadline
 )
 
+// DeadlineKey identifies one deadline: what it fires, and for which subject.
 type DeadlineKey struct {
 	Kind DeadlineKind
 	ID   string

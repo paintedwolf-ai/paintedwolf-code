@@ -15,9 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// bisectReads change neither the work tree nor the session.
-var bisectReads = map[string]bool{"git bisect log": true, "git bisect terms": true, "git bisect visualize": true, "git bisect view": true}
-
 func bisectOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	operands := bound.Operands().Values()
 	switch spec.Name {
@@ -62,7 +59,7 @@ func runBisect(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 	b := &bisect{ctx: ctx, p: p, tc: tc, root: repo.Root, out: out, stderr: stderr}
 	var err error
 	if b.state, err = git.ReadBisect(ctx, b.root); err != nil {
-		return settleGitError(err, stderr, toolcontract.NoEffect)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	operands := p.Argv.Operands().Values()
 	var status int
@@ -88,7 +85,7 @@ func runBisect(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 }
 
 func (b *bisect) settle(status int, err error) (toolcontract.ProducerResult, error) {
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if b.effects {
 		certainty = toolcontract.EffectCompleted
 	}
@@ -357,10 +354,10 @@ func (b *bisect) checkout(req git.OperationRequest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if diagnostics := strings.TrimSpace(res.Diagnostics); diagnostics != "" && res.Status != "no_op" {
+	if diagnostics := strings.TrimSpace(res.Diagnostics); diagnostics != "" && res.Status != git.OperationNoOp {
 		writeLine(b.stderr, diagnostics)
 	}
-	if res.Status == "failed" || res.Status == "conflicts" {
+	if !res.Status.Succeeded() {
 		return max(res.ExitCode, 1), nil
 	}
 	return 0, nil

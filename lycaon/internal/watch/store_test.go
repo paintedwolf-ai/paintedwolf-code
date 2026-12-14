@@ -21,7 +21,7 @@ func openTestWatchStore(t *testing.T) (*Store, *testutil.FakeClock, db.Handle, O
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC))
 	store := NewStore(database, clock)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
 }
 
@@ -183,7 +183,7 @@ func TestCrashRecoveryTieBreakingAndLegacyWaitsIntact(t *testing.T) {
 	if len(settled) != 1 || settled[0].lease.ID != parked.Lease.ID {
 		t.Fatalf("expected 1 settled lease, got %+v", settled)
 	}
-	if settled[0].winner.Kind != ConditionWatchMatch || settled[0].winner.Outcome != string(OutcomeExpired) {
+	if settled[0].winner.Kind != ConditionWatchMatch || settled[0].winner.Outcome != awaitstore.OutcomeExpired {
 		t.Fatalf("expected handle expiry to beat timeout, got %+v", settled[0].winner)
 	}
 	if !strings.Contains(settled[0].winner.Report, `"watch-2"`) {
@@ -230,7 +230,7 @@ func TestCancelIdempotencyInspectAndReplacementProtection(t *testing.T) {
 	}
 
 	// Unowned handle from session-2 is refused.
-	otherOwner := Owner{ProjectID: owner.ProjectID, SessionID: "session-2"}
+	otherOwner := Owner{Kind: OwnerSession, ProjectID: owner.ProjectID, SessionID: "session-2"}
 	_, err = store.Inspect(t.Context(), otherOwner, rcpt.Handle)
 	var unknown *UnknownHandleError
 	if !errors.As(err, &unknown) {

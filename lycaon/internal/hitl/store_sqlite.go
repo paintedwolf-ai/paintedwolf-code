@@ -3,7 +3,6 @@ package hitl
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -78,9 +77,9 @@ func checkpointInsertParams(row StoredCheckpoint) (db.InsertCheckpointParams, er
 	if err != nil {
 		return db.InsertCheckpointParams{}, fmt.Errorf("marshal payload: %w", err)
 	}
-	resultJSON, err := db.MarshalJSON(row.Result)
+	resultJSON, err := checkpointResultJSON(row.Result, row.ContentResult)
 	if err != nil {
-		return db.InsertCheckpointParams{}, fmt.Errorf("marshal result: %w", err)
+		return db.InsertCheckpointParams{}, err
 	}
 	authority, err := storedAuthority(row.AuthorityFormat, row.nativeAuthority)
 	if err != nil {
@@ -127,22 +126,24 @@ func (s *SQLStore) Get(ctx context.Context, checkpointID string) (*StoredCheckpo
 	return checkpointFromRow(row)
 }
 
+// carriesGuidance records whether a resolution gives the agent direction, so
+// approval review reads the fact instead of the result payload.
+func carriesGuidance(result *DecisionResult, content *ContentApplyResolve) int64 {
+	if (result != nil && result.Comments != "") || (content != nil && content.Guidance != "") {
+		return 1
+	}
+	return 0
+}
+
 // resolveCheckpoint commits a checkpoint, its transcript stamp, and the ledger
 // seal in one transaction: no outcome resolves that the ledger does not record.
 func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status DecisionStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	resultPayload := map[string]any{}
-	if result != nil {
-		resultPayload["tool"] = result
-	}
-	if contentResult != nil {
-		resultPayload["content_apply"] = contentResult
-	}
-	resultJSON, err := db.MarshalJSON(resultPayload)
+	resultJSON, err := checkpointResultJSON(result, contentResult)
 	if err != nil {
-		return false, fmt.Errorf("marshal result: %w", err)
+		return false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -153,6 +154,7 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	rows, err := qtx.ResolveCheckpointForSession(ctx, db.ResolveCheckpointForSessionParams{
 		NewStatus:          string(status),
 		ResultJson:         resultJSON,
+		CarriesGuidance:    carriesGuidance(result, contentResult),
 		ResolvedAt:         db.NullString(timelayout.Format(resolvedAt)),
 		ResolvedBy:         db.NullString(resolution.By),
 		ResolvedByPersonID: db.NullString(resolution.PersonID),
@@ -412,34 +414,11 @@ func checkpointFromRow(r db.GetCheckpointRow) (*StoredCheckpoint, error) {
 	if err := db.UnmarshalJSON(r.PayloadJson, &row.Payload); err != nil {
 		return nil, err
 	}
-	if r.ResultJson.Valid && r.ResultJson.String != "" {
-		var wrapper map[string]any
-		if err := db.UnmarshalJSON(r.ResultJson, &wrapper); err != nil {
-			return nil, err
-		}
-		if raw, ok := wrapper["tool"]; ok {
-			if b, err := json.Marshal(raw); err == nil {
-				var dr DecisionResult
-				if json.Unmarshal(b, &dr) == nil {
-					row.Result = &dr
-				}
-			}
-		}
-		if raw, ok := wrapper["content_apply"]; ok {
-			if b, err := json.Marshal(raw); err == nil {
-				var cr ContentApplyResolve
-				if json.Unmarshal(b, &cr) == nil {
-					row.ContentResult = &cr
-				}
-			}
-		}
-		if row.Result == nil && row.ContentResult == nil {
-			var dr DecisionResult
-			if err := db.UnmarshalJSON(r.ResultJson, &dr); err == nil && (dr.Approved || dr.Comments != "") {
-				row.Result = &dr
-			}
-		}
+	result, contentResult, err := decodeCheckpointResult(r.ResultJson)
+	if err != nil {
+		return nil, fmt.Errorf("checkpoint %s result: %w", r.ID, err)
 	}
+	row.Result, row.ContentResult = result, contentResult
 	t, err := db.ParseTime(r.CreatedAt)
 	if err != nil {
 		return nil, err
