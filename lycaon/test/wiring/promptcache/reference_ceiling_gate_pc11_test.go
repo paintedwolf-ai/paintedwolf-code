@@ -1566,10 +1566,16 @@ func pc11RenderCoordinatorStandingPrompt(
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	renderer := prompts.NewInjectRenderer(engine)
-	if catalog, uErr := renderer.UnitCatalog(); uErr == nil {
-		if blocks, bErr := prompts.RenderUnitSlots(context.Background(), renderer, catalog, reader.Selection(), vars); bErr == nil {
-			prompts.MergeUnitVars(vars, blocks)
-		}
+	catalog, uErr := renderer.UnitCatalog()
+	if uErr != nil {
+		return 0, fmt.Errorf("load prompt unit catalog (%s): %w", surfaceID, uErr)
+	}
+	blocks, bErr := prompts.RenderUnitSlots(context.Background(), renderer, catalog, reader.Selection(), vars)
+	if bErr != nil {
+		return 0, fmt.Errorf("render prompt unit slots (%s): %w", surfaceID, bErr)
+	}
+	if len(blocks) > 0 {
+		prompts.MergeUnitVars(vars, blocks)
 	}
 	total := 0
 	for _, tpl := range []string{"agents/coordinator-core.md", surfaceTpl, modeTpl} {
@@ -1577,15 +1583,20 @@ func pc11RenderCoordinatorStandingPrompt(
 		if rErr != nil {
 			return 0, fmt.Errorf("render %s (%s): %w", tpl, surfaceID, rErr)
 		}
+		if strings.Contains(rendered, "### Available tool procedures") {
+			return 0, fmt.Errorf("standing template %s (%s) unexpectedly includes tool procedures (would double-count)", tpl, surfaceID)
+		}
 		n, cErr := counter.Count(rendered)
 		if cErr != nil {
 			return 0, fmt.Errorf("count %s (%s): %w", tpl, surfaceID, cErr)
 		}
 		total += n
 	}
-	if procBlock, pErr := inject.RenderToolProceduresBlock(context.Background(), renderer, synthSessionID, reader); pErr != nil {
+	procBlock, pErr := inject.RenderToolProceduresBlock(context.Background(), renderer, synthSessionID, reader)
+	if pErr != nil {
 		return 0, fmt.Errorf("render tool procedures (%s): %w", surfaceID, pErr)
-	} else if procBlock != "" {
+	}
+	if procBlock != "" {
 		n, cErr := counter.Count(procBlock)
 		if cErr != nil {
 			return 0, fmt.Errorf("count tool procedures (%s): %w", surfaceID, cErr)
@@ -2086,7 +2097,12 @@ func pc11ForegroundFitTrigger(
 		calibrated = rawInput + (rawInput+9)/10
 	}
 	if ceiling > 0 && calibrated > ceiling {
-		availHist := max(0, (ceiling-frameInput)*10/11-stepNewCap)
+		effectiveCeiling := ceiling
+		if calibratedActive {
+			// calibrated = raw + ceil(raw/10) <= ceiling requires raw <= ceiling*10/11.
+			effectiveCeiling = ceiling * 10 / 11
+		}
+		availHist := max(0, effectiveCeiling-frameInput-stepNewCap)
 		histReserve := min(max(2048, availHist/16), availHist/4)
 		return true, max(0, availHist-histReserve)
 	}
@@ -2287,11 +2303,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			retCap = curHistCap
 			retMin = curHistMin
 		} else if fgFit {
-			authorizedCut = true
-			cutCount++
-			if firstCutStep == 0 {
-				firstCutStep = step
-			}
 			targetRows := maxLiveRows - stepRows
 			droppedCount := 0
 			for len(histTurns) > 1 {
@@ -2308,9 +2319,17 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				curRows -= dropped.rows
 				droppedCount++
 			}
-			wsStart = max(0, wsStart-droppedCount)
-			retCap = curHistCap
-			retMin = curHistMin
+			// Require actual drop progress before authorizing a foreground cut.
+			if droppedCount > 0 {
+				authorizedCut = true
+				cutCount++
+				if firstCutStep == 0 {
+					firstCutStep = step
+				}
+				wsStart = max(0, wsStart-droppedCount)
+				retCap = curHistCap
+				retMin = curHistMin
+			}
 		} else if backgroundEligible {
 			bgTargetRoom := min(
 				max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead),
@@ -4200,6 +4219,13 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	//        raw=22500 <= ceiling(24576) does NOT apply +10% margin -> NO rewrite.
 	if trig, _ := pc11ForegroundFitTrigger(false, 15000, 7000, 500, 24576, 24576); trig {
 		t.Fatal("expected uncalibrated first call (Boot 1 / Boot 2) with raw <= ceiling not to trigger foreground fit")
+	}
+	//    (d) Post-fit targetRoom must satisfy calibrated <= ceiling so foreground
+	//        fit never refires continuously on consecutive turns.
+	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15733, 4000, 380, 20889, 24576); !trig {
+		t.Fatal("expected calibrated overage to trigger foreground fit")
+	} else if nextTrig, _ := pc11ForegroundFitTrigger(true, 15733, targetRoom, 380, 20889, 24576); nextTrig {
+		t.Fatalf("post-fit targetRoom=%d still triggered foreground fit on next turn (would cause continuous refiring)", targetRoom)
 	}
 
 	// 3. Canonical input-boundary row accounting:
