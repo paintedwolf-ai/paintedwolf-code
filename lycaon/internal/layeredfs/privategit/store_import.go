@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -237,7 +238,7 @@ func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 			continue
 		}
 		ext := filepath.Ext(e.Name())
-		if ext != ".pack" && ext != ".idx" && ext != ".rev" {
+		if !slices.Contains(packMemberExtensions(), ext) {
 			continue
 		}
 		base := strings.TrimSuffix(e.Name(), ext)
