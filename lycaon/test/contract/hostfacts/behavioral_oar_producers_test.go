@@ -5,11 +5,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -248,7 +250,7 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 		rule := compileJSONRule(
 			t, loader, "CONTENT_PRODUCER_RULE",
 			oar.CoreAnchorModelInput,
-			`"role_alpha" in paintedwolf.content_roles && "origin_beta" in paintedwolf.content_origins && "auth_gamma" in paintedwolf.content_authorities && "untrusted" in paintedwolf.content_trust_tiers && "source_delta" in paintedwolf.content_sources && paintedwolf.content_segment_count == 2 && paintedwolf.content_length == 19 && paintedwolf.content_contains_untrusted == true && paintedwolf.json_unescaped_newline == true && paintedwolf.json_unexpected_end == false && paintedwolf.json_invalid_escape == false`,
+			fmt.Sprintf(`"role_alpha" in paintedwolf.content_roles && "origin_beta" in paintedwolf.content_origins && %q in paintedwolf.content_authorities && %q in paintedwolf.content_authorities && %q in paintedwolf.content_trust_tiers && "source_delta" in paintedwolf.content_sources && paintedwolf.content_segment_count == 2 && paintedwolf.content_length == 19 && paintedwolf.content_contains_untrusted == true && paintedwolf.json_unescaped_newline == true && paintedwolf.json_unexpected_end == false && paintedwolf.json_invalid_escape == false`, api.ContentAuthorityUser, api.ContentAuthorityNone, api.ContentTrustTierUntrusted),
 			[]string{
 				"paintedwolf.content_roles",
 				"paintedwolf.content_origins",
@@ -269,11 +271,11 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 		gc := oar.NewGuardContext()
 		gc.SetContentObservation(oar.ContentObservation{
 			Segments: []oar.ContentSegment{
-				{Content: "hello-world", Role: "role_alpha", Origin: "origin_beta", Authority: "auth_gamma", TrustTier: "untrusted", Source: "source_delta"},
-				{Content: "segment", Role: "role_other", Origin: "origin_other", Authority: "auth_other", TrustTier: "trusted", Source: "source_other"},
+				{Content: "hello-world", Role: "role_alpha", Origin: "origin_beta", Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierUntrusted, Source: "source_delta"},
+				{Content: "segment", Role: "role_other", Origin: "origin_other", Authority: "undeclared", TrustTier: api.ContentTrustTierTrusted, Source: "source_other"},
 			},
 			ToolCallUnparsed:   true,
-			ToolCallDiagnostic: "unescaped_newline",
+			ToolCallDiagnostic: failure.ToolCallJSONDiagnosticUnescapedNewline,
 		})
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorContentInput, gc)
 		contractcheck.FailErr(t, "evaluate real content observation", err)
@@ -285,11 +287,11 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 		gcSwapDiag := oar.NewGuardContext()
 		gcSwapDiag.SetContentObservation(oar.ContentObservation{
 			Segments: []oar.ContentSegment{
-				{Content: "hello-world", Role: "role_alpha", Origin: "origin_beta", Authority: "auth_gamma", TrustTier: "untrusted", Source: "source_delta"},
-				{Content: "segment", Role: "role_other", Origin: "origin_other", Authority: "auth_other", TrustTier: "trusted", Source: "source_other"},
+				{Content: "hello-world", Role: "role_alpha", Origin: "origin_beta", Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierUntrusted, Source: "source_delta"},
+				{Content: "segment", Role: "role_other", Origin: "origin_other", Authority: "undeclared", TrustTier: api.ContentTrustTierTrusted, Source: "source_other"},
 			},
 			ToolCallUnparsed:   true,
-			ToolCallDiagnostic: "unexpected_end",
+			ToolCallDiagnostic: failure.ToolCallJSONDiagnosticUnexpectedEnd,
 		})
 		resSwap, err := pipe.EvaluateBlock(t.Context(), oar.AnchorContentInput, gcSwapDiag)
 		contractcheck.FailErr(t, "evaluate swapped tool call diagnostic", err)
