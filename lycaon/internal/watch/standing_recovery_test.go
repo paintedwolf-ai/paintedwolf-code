@@ -110,13 +110,14 @@ func TestWH07ReopenMissingOrInterruptedSubmission(t *testing.T) {
 			run := manualClaim(t, h, sw)
 			if status != "missing" {
 				h.saveTurn(run)
-				if status == "orphan" {
+				switch status {
+				case "orphan":
 					_, err := h.db.ExecContext(ctx, "DELETE FROM turn_attempts WHERE turn_id=?", "turn-"+run.RunID)
 					testutil.FailErr(t, "lose attempt", err)
-				} else if status == "lost_chat" {
+				case "lost_chat":
 					_, err := h.db.ExecContext(ctx, "DELETE FROM sessions WHERE id=?", run.SessionID)
 					testutil.FailErr(t, "delete chat", err)
-				} else {
+				default:
 					_, err := h.db.ExecContext(ctx, "UPDATE prompt_submissions SET status=? WHERE id=?", status, run.RunID)
 					testutil.FailErr(t, "interrupt", err)
 				}
