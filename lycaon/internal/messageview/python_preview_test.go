@@ -358,9 +358,11 @@ func TestCommandPythonOversizedInputRedactionAndReopen(t *testing.T) {
 		}
 	}
 
-	// Late redaction on tool_result.tool_args.command changes the outcome: falls back to Subject.
-	lateRedacted := longStage + " # " + secretmatch.RedactedMarker + " && " + tailStage
-	redactedTailStart := len(longStage) + len(" # ") + len(secretmatch.RedactedMarker) + len(" && ")
+	// Late redaction inside stage one's quoted argument changes the outcome: falls back to Subject.
+	lateStage := "python3 -c '" + strings.Repeat("x = 1; ", 700) + `print("` + secretmatch.RedactedMarker + `")'`
+	lateRedacted := lateStage + " && " + tailStage
+	redactedTailStart := len(lateStage) + len(" && ")
+	markStart := strings.Index(lateRedacted, secretmatch.RedactedMarker)
 	redactedRes := api.Message{
 		ID:   "m-res-cmd-py-redacted",
 		Role: api.MessageRoleTool,
@@ -379,7 +381,7 @@ func TestCommandPythonOversizedInputRedactionAndReopen(t *testing.T) {
 						State:        "completed",
 						StatusCode:   &zero,
 						ExecutionIDs: []string{"exec-py-red-1"},
-						Spans:        []api.CommandActivitySpan{{SourceRef: "src-py-red", StartByte: 0, EndByte: len(longStage)}},
+						Spans:        []api.CommandActivitySpan{{SourceRef: "src-py-red", StartByte: 0, EndByte: len(lateStage)}},
 					},
 					{
 						ID:           "act-py-red-2",
@@ -394,7 +396,7 @@ func TestCommandPythonOversizedInputRedactionAndReopen(t *testing.T) {
 		},
 		HostSecretRedaction: api.NewHostSecretRedactionMeta([]api.RedactedSpan{{
 			Field:  "tool_result.tool_args.command",
-			Start:  len(longStage) + len(" # "),
+			Start:  markStart,
 			Length: len([]rune(secretmatch.RedactedMarker)),
 			Kind:   api.RedactionKindSecret,
 		}}),
