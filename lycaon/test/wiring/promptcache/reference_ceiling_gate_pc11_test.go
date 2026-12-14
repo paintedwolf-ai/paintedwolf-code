@@ -2649,8 +2649,10 @@ func pc11RenderCoordinatorStandingPrompt(
 	occ := map[string]any{
 		"project_dir":    "/workspace",
 		"skills_heading": "##",
+		// workspace-roots.md:5 reads variable, label (primary root UUID from
+		// CreateHarnessSession), and is_active to render "(session folder)".
 		"workspace_roots": []map[string]any{
-			{"label": "root", "is_primary": true},
+			{"variable": "", "label": "00000000-0000-4000-8000-000000000001", "is_active": true},
 		},
 	}
 	mutationCapable := surfaceID != "observe_investigate"
