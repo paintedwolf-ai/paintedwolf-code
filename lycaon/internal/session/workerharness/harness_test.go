@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -73,8 +74,8 @@ func (f *preparationFixture) AppendMessages(_ context.Context, id string, msgs .
 	f.messages = append(f.messages, msgs...)
 	return nil
 }
-func (f *preparationFixture) RecordSourceRunEvidence(_ context.Context, id string, s *api.Session, name string, r tools.SourceRunCapture) {
-	if id != s.ID || name != "verify" {
+func (f *preparationFixture) RecordSourceRunEvidence(ctx context.Context, id string, s *api.Session, name string, r tools.SourceRunCapture) {
+	if id != s.ID || name != "verify" || workercontext.Job(ctx) != f.call.Identity.WorkerJobID {
 		f.t.Fatalf("verification association %s %+v %s", id, s, name)
 	}
 	if f.retain {
