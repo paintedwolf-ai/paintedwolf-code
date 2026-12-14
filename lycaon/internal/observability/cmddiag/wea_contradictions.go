@@ -4,6 +4,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var weaGlobalSeq atomic.Int64
@@ -287,24 +290,35 @@ type WEAApprovalPlanFact struct {
 	SourceRef      string `json:"source_ref,omitempty"`
 }
 
+// WEAGrantScope is the reuse a WEA grant or egress decision carries: the
+// gate's exact-action reuse, or an approval grant's scope. Any other value
+// leaves the decision incomplete.
+type WEAGrantScope string
+
+const (
+	WEAGrantExactAction = WEAGrantScope(gate.ReuseExactAction)
+	WEAGrantChat        = WEAGrantScope(api.ApprovalGrantScopeChat)
+	WEAGrantProject     = WEAGrantScope(api.ApprovalGrantScopeProject)
+	WEAGrantDevice      = WEAGrantScope(api.ApprovalGrantScopeDevice)
+)
+
 // WEAGrantFact records an installed reusable or exact-action authority grant.
-// Scope must be one of "exact_action", "chat", "project", or "device".
 type WEAGrantFact struct {
-	GrantID      string `json:"grant_id"`
-	SessionID    string `json:"session_id,omitempty"`
-	ProjectID    string `json:"project_id,omitempty"`
-	DeviceID     string `json:"device_id,omitempty"`
-	InvocationID string `json:"invocation_id,omitempty"`
-	Scope        string `json:"scope,omitempty"`
-	ActionKind   string `json:"action_kind,omitempty"`
-	TargetRef    string `json:"target_ref,omitempty"`
-	ActionDigest string `json:"action_digest,omitempty"`
-	GrantedSeq   int64  `json:"granted_seq,omitempty"`
-	Active       bool   `json:"active"`
-	Revoked      bool   `json:"revoked,omitempty"`
-	Expired      bool   `json:"expired,omitempty"`
-	Settled      bool   `json:"settled,omitempty"`
-	SourceRef    string `json:"source_ref,omitempty"`
+	GrantID      string        `json:"grant_id"`
+	SessionID    string        `json:"session_id,omitempty"`
+	ProjectID    string        `json:"project_id,omitempty"`
+	DeviceID     string        `json:"device_id,omitempty"`
+	InvocationID string        `json:"invocation_id,omitempty"`
+	Scope        WEAGrantScope `json:"scope,omitempty"`
+	ActionKind   string        `json:"action_kind,omitempty"`
+	TargetRef    string        `json:"target_ref,omitempty"`
+	ActionDigest string        `json:"action_digest,omitempty"`
+	GrantedSeq   int64         `json:"granted_seq,omitempty"`
+	Active       bool          `json:"active"`
+	Revoked      bool          `json:"revoked,omitempty"`
+	Expired      bool          `json:"expired,omitempty"`
+	Settled      bool          `json:"settled,omitempty"`
+	SourceRef    string        `json:"source_ref,omitempty"`
 }
 
 // WEAAuthorityEffectFact records an authority-gated effect execution or refusal.
@@ -331,24 +345,24 @@ type WEAAuthorityEffectFact struct {
 }
 
 // WEAEgressDecisionFact records a product-side egress gate decision.
-// GrantScope governs reuse: empty or "exact_action" binds strictly to
+// GrantScope governs reuse: empty or exact action binds strictly to
 // (SessionID, InvocationID, DestinationRef) with cardinality MaxUses (default 1);
-// "chat", "project", and "device" bind to their respective owning identities.
+// chat, project, and device bind to their respective identities.
 type WEAEgressDecisionFact struct {
-	DecisionID     string `json:"decision_id,omitempty"`
-	SessionID      string `json:"session_id,omitempty"`
-	ProjectID      string `json:"project_id,omitempty"`
-	DeviceID       string `json:"device_id,omitempty"`
-	WorkerID       string `json:"worker_id,omitempty"`
-	InvocationID   string `json:"invocation_id,omitempty"`
-	DestinationRef string `json:"destination_ref"`
-	GrantScope     string `json:"grant_scope,omitempty"`
-	MaxUses        int    `json:"max_uses,omitempty"`
-	Admitted       bool   `json:"admitted"`
-	Refused        bool   `json:"refused,omitempty"`
-	RefusalCode    string `json:"refusal_code,omitempty"`
-	DecisionSeq    int64  `json:"decision_seq,omitempty"`
-	SourceRef      string `json:"source_ref,omitempty"`
+	DecisionID     string        `json:"decision_id,omitempty"`
+	SessionID      string        `json:"session_id,omitempty"`
+	ProjectID      string        `json:"project_id,omitempty"`
+	DeviceID       string        `json:"device_id,omitempty"`
+	WorkerID       string        `json:"worker_id,omitempty"`
+	InvocationID   string        `json:"invocation_id,omitempty"`
+	DestinationRef string        `json:"destination_ref"`
+	GrantScope     WEAGrantScope `json:"grant_scope,omitempty"`
+	MaxUses        int           `json:"max_uses,omitempty"`
+	Admitted       bool          `json:"admitted"`
+	Refused        bool          `json:"refused,omitempty"`
+	RefusalCode    string        `json:"refusal_code,omitempty"`
+	DecisionSeq    int64         `json:"decision_seq,omitempty"`
+	SourceRef      string        `json:"source_ref,omitempty"`
 }
 
 // WEAEgressConnectionFact records a host/fixture-observed egress connection.

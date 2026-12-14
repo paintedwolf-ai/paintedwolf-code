@@ -126,7 +126,7 @@ func TestPythonOutcomesAndRowRules(t *testing.T) {
 		result     api.ToolResult
 		wantStatus string
 		wantRow    []api.ActionFactKind
-		wantOut    string
+		wantOut    api.ActionResultOutcome
 		wantExit   *int
 		wantStop   string
 	}{

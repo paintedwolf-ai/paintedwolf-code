@@ -87,7 +87,11 @@ func (q *Queries) GetProgramPublication(ctx context.Context, arg GetProgramPubli
 const listRecoverableProgramPublications = `-- name: ListRecoverableProgramPublications :many
 SELECT session_id, program_id
 FROM invocation_program_publications
-WHERE state IN ('staged','committed') AND materialized = 0 AND program_id > ?1
+WHERE state IN (
+    -- codegen:ProgramPublicationState.written:start
+    'staged', 'committed'
+    -- codegen:ProgramPublicationState.written:end
+) AND materialized = 0 AND program_id > ?1
 ORDER BY program_id LIMIT ?2
 `
 

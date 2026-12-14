@@ -63,7 +63,7 @@ func TestNativegenStartupFailureSurvivesCatalogReload(t *testing.T) {
 	t.Cleanup(func() { _ = registry.discovery.Close(context.Background()) })
 	for range 2 {
 		status := registry.LocalGenerationStatus()
-		if status.State != string(initial.State) || status.RecoveryAction != string(initial.Action) || status.Detail != initial.Detail {
+		if status.State != api.LocalRuntimeState(initial.State) || status.RecoveryAction != string(initial.Action) || status.Detail != initial.Detail {
 			t.Fatalf("startup facts lost: %+v", status)
 		}
 		if err := registry.RepairLocalGeneration(t.Context(), entry.ID); err == nil {

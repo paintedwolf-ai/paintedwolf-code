@@ -1,20 +1,6 @@
 // Package isolation defines the closed outcome vocabulary for agent isolation.
 package isolation
 
-// Disposition distinguishes observations from isolation stop conditions.
-type Disposition string
-
-const (
-	// DispositionObservation reports an effect after a command has run.
-	DispositionObservation Disposition = "observation"
-	// DispositionRetry allows a corrected invocation to reach approval.
-	DispositionRetry Disposition = "retry"
-	// DispositionHumanDecision means the person declined the exact authority.
-	DispositionHumanDecision Disposition = "human_decision"
-	// DispositionControlPlane is the sole system-terminal authorization outcome.
-	DispositionControlPlane Disposition = "control_plane"
-)
-
 // Outcome binds an agent-public code to its authorization disposition.
 type Outcome struct {
 	Code        string
