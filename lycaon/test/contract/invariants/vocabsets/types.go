@@ -15,6 +15,14 @@ type LiteralSet struct {
 	Lang    string
 	Shape   string
 	Members []string
+	// Domain identifies the vocabulary at the collection's use site. Empty
+	// means unresolved. Such collections still participate in both checks.
+	Domain string
+	// Exhaustive is a compiler-checked projection, verified against Domain.
+	Exhaustive bool
+	// NonSet records why the parsed use requires positional or record data.
+	// Ambiguous collections stay in the selection.
+	NonSet string
 }
 
 // isGeneratedPath reports whether a repo-relative path is a generated file

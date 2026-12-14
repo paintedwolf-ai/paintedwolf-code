@@ -28,14 +28,14 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkTSNode(tree.RootNode(), lang, src, rel, &out)
+		walkTSNode(tree.RootNode(), lang, src, rel, tsTypeImports(tree.RootNode(),lang,src,rel), &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production TypeScript files")
 	return out
 }
 
-func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, out *[]LiteralSet) {
+func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, imports tsImports, out *[]LiteralSet) {
 	if node == nil {
 		return
 	}
@@ -52,6 +52,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		}
 	case "object":
 		if members, exhaustive, ok := tsObjectStringKeyMembers(node, lang, src); ok {
+			domain,full := imports.recordDomain(node,lang,src)
 			shape := "record"
 			if exhaustive {
 				shape = "typed-record"
@@ -61,13 +62,15 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "ts",
 				Shape:   shape,
+				Domain:domain,
+				Exhaustive:full,
 				Members: members,
 			})
 		}
 	}
 	count := node.NamedChildCount()
 	for i := 0; i < count; i++ {
-		walkTSNode(node.NamedChild(i), lang, src, rel, out)
+		walkTSNode(node.NamedChild(i), lang, src, rel, imports, out)
 	}
 }
 

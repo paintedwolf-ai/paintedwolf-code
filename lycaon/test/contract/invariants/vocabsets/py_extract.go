@@ -36,12 +36,10 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	}
 	switch node.Type(lang) {
 	case "list", "tuple", "set":
-		if node.Type(lang) == "list" && isPyCommandArgv(node, lang, src) {
-			break
-		}
 		if members, ok := pySequenceStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
 				File:    rel,
+				NonSet: pyNonSet(node, lang, src),
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "py",
 				Shape:   node.Type(lang),
@@ -52,6 +50,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		if members, ok := pyDictStringKeyMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
 				File:    rel,
+				NonSet: pyNonSet(node, lang, src),
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "py",
 				Shape:   "dict",
@@ -65,25 +64,35 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	}
 }
 
-func isPyCommandArgv(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+// A command's directly supplied argument vector is positional, whereas
+// membership checks on a stored list or tuple remain in the selection.
+// Likewise JSON serialization consumes a record, not a key validator.
+func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
 	parent := node.Parent()
-	if parent == nil || parent.Type(lang) != "argument_list" {
-		return false
+	if parent == nil || parent.Type(lang) != "argument_list" || parent.NamedChildCount() == 0 || parent.NamedChild(0).StartByte() != node.StartByte() {
+		return ""
 	}
 	call := parent.Parent()
 	if call == nil || call.Type(lang) != "call" {
-		return false
+		return ""
 	}
 	fn := call.ChildByFieldName("function", lang)
 	if fn == nil {
-		return false
+		return ""
 	}
-	name := fn.Text(src)
-	return strings.HasPrefix(name, "subprocess.") ||
-		strings.HasSuffix(name, ".run") ||
-		strings.HasSuffix(name, ".check_output") ||
-		strings.HasSuffix(name, ".check_call") ||
-		strings.HasSuffix(name, ".Popen")
+	switch node.Type(lang) {
+	case "dictionary":
+		switch fn.Text(src) {
+		case "json.dumps", "json.dump":
+			return "serialized record"
+		}
+	case "list", "tuple":
+		switch fn.Text(src) {
+		case "subprocess.run", "subprocess.Popen", "subprocess.check_output", "subprocess.check_call", "subprocess.call":
+			return "process argv"
+		}
+	}
+	return ""
 }
 
 func pySequenceStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {

@@ -1,6 +1,7 @@
 package vocabsets
 
 import (
+	"strings"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
 )
@@ -31,7 +32,7 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 		}
 		return
 	}
-	if node.Kind == yaml.SequenceNode && len(node.Content) >= 2 && parentKey != "requires_facts" && parentKey != "argv" {
+	if node.Kind == yaml.SequenceNode && len(node.Content) >= 2 {
 		raw := make([]string, 0, len(node.Content))
 		allStrings := true
 		for _, child := range node.Content {
@@ -46,6 +47,8 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 			if len(members) >= 2 {
 				*out = append(*out, LiteralSet{
 					File:    rel,
+					NonSet: yamlNonSet(parentKey),
+					Domain: yamlBinding(node, parentKey),
 					Line:    node.Line,
 					Lang:    "yaml",
 					Shape:   "sequence",
@@ -57,4 +60,24 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 	for _, child := range node.Content {
 		walkYAMLNode(child, rel, "", out)
 	}
+}
+
+// Only schema markers supplied by the vocabulary generator identify a
+// domain. A matching list elsewhere remains an independent candidate.
+func yamlBinding(node *yaml.Node, key string) string {
+	if key != "enum" {
+		return ""
+	}
+	name, found := strings.CutPrefix(strings.TrimSpace(strings.TrimPrefix(node.LineComment, "#")), "codegen:")
+	if !found {
+		return ""
+	}
+	return strings.TrimSpace(name)
+}
+
+func yamlNonSet(key string) string {
+	if key == "argv" {
+		return "ordered command arguments"
+	}
+	return ""
 }
