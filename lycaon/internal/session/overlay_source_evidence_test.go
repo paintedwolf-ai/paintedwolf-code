@@ -509,10 +509,10 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	verifyMsg := currentVerifyPassedMessage(overlay)
 	testutil.FailErr(t, "AppendMessages", sessionStore.Transcript.AppendMessages(ctx, child.ID, verifyMsg))
 	recordCheck := func(id string) {
-		mgr.Verification.RecordSourceRunTerminal(workerCtx, child, parent.ID, verification.ProducerVerify, tools.SourceRunCapture{
+		mgr.Verification.RecordSourceRunEvidence(workerCtx, child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
 			CheckID: id, IsCheck: true, Command: "selected-check", Cwd: ".",
 			Verdict: api.SourceVerdictPassed, SourceRevision: rev, SourceRootDigest: rootDigest,
-		}, time.Now().UTC())
+		})
 	}
 	recordCheck("earlier")
 	recordCheck("check-verify-1")

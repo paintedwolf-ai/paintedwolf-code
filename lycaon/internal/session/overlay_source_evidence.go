@@ -112,12 +112,12 @@ func OverlaySourceProofForEntries(
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
 	if workspaces != nil {
-		if tracker, _, checkpointID, ok := workspaces.LatestBindingFor(
+		if tracker, checkpointID := workspaces.TrackerForSession(
 			task.ID,
 			task.ChildSessionID,
 			task.WorkspaceRoot,
 			task.WorkspacePath,
-		); ok && tracker != nil {
+		); tracker != nil {
 			proof = proof.WithObservationFreshness(func(checkID string) bool {
 				check, found := workspaces.BindingForCheck(task.ID, task.ChildSessionID, task.WorkspaceRoot, checkID)
 				return found && check.ReceiptID == checkID && !tracker.EvaluateReceiptFreshness(check, checkpointID).Stale
