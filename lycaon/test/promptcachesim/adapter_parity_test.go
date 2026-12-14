@@ -94,11 +94,9 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 					t.Fatalf("fixed-lifetime marker = %+v, want omitted TTL with 5m fixed lifetime", m)
 				}
 			}
-		} else {
-			if parsed.Markers[0].TTL != eff.Lifetime.Standing.Duration() || parsed.Markers[1].TTL != eff.Lifetime.History.Duration() {
-				t.Fatalf("marker TTLs = [%s, %s], want [%s, %s]",
-					parsed.Markers[0].TTL, parsed.Markers[1].TTL, eff.Lifetime.Standing.Duration(), eff.Lifetime.History.Duration())
-			}
+		} else if parsed.Markers[0].TTL != eff.Lifetime.Standing.Duration() || parsed.Markers[1].TTL != eff.Lifetime.History.Duration() {
+			t.Fatalf("marker TTLs = [%s, %s], want [%s, %s]",
+				parsed.Markers[0].TTL, parsed.Markers[1].TTL, eff.Lifetime.Standing.Duration(), eff.Lifetime.History.Duration())
 		}
 	case expectAutoMarker:
 		if len(parsed.Markers) != 2 {
