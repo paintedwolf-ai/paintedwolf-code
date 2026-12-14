@@ -103,10 +103,20 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 		pkg := r.TypedPackage(dir)
 		constVals := pkgStringConstValues(pkg.Types)
 		goPreds, goSlices := collectGeneratedGoGroups(pkg, constVals)
+		r.Expect(len(goPreds), dir+" generated Go group predicate methods")
+		r.Expect(len(goSlices), dir+" generated Go group slice functions")
 		pkgPath := pkg.Types.Path()
 		if wantGoFuncs[pkgPath] == nil {
 			wantGoFuncs[pkgPath] = map[string]bool{}
 		}
+
+		wantTypes := make([]string, 0, len(byPkg[dir]))
+		for _, doc := range byPkg[dir] {
+			wantTypes = append(wantTypes, doc.goTypeName())
+		}
+		slices.Sort(wantTypes)
+		r.Diff(dir+" Go grouped types (predicates) vs YAML", wantTypes, sortedMapKeys(goPreds))
+		r.Diff(dir+" Go grouped types (slices) vs YAML", wantTypes, sortedMapKeys(goSlices))
 
 		for _, doc := range byPkg[dir] {
 			typeName := doc.goTypeName()
