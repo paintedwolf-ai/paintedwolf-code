@@ -100,3 +100,20 @@ func TestProcessSubstitutionOutputRelayFailure(t *testing.T) {
 		t.Fatalf("relay terminated with %v, want transfer failure", err)
 	}
 }
+
+func TestProcessSubstitutionSetupIsAtomic(t *testing.T) {
+	dir := t.TempDir()
+	r, w := io.Pipe()
+	defer func() { _ = r.Close(); _ = w.Close() }()
+	paths, cleanup, err := BindProcessSubstitutions(dir, []ProcessSubstitutionStream{
+		{Reader: r}, {Writer: w}, {Reader: r, Writer: w},
+	})
+	if err == nil || paths != nil || cleanup != nil {
+		t.Fatal("published a partially prepared binding")
+	}
+	entries, err := os.ReadDir(dir)
+	testutil.FailErr(t, "inspect setup rollback", err)
+	if len(entries) != 0 {
+		t.Fatalf("retained FIFOs after setup failure: %v", entries)
+	}
+}

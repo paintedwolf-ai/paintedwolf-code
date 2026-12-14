@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,10 +47,7 @@ func BindProcessSubstitutions(scratchDir string, streams []ProcessSubstitutionSt
 	for i, stream := range streams {
 		path := filepath.Join(dir, fmt.Sprintf("fd-%d", i))
 		paths[i] = path
-		err = unix.Mkfifo(path, 0o600)
-		if err == nil && stream.Writer != nil {
-			outputs[i], err = openOutputFIFO(path)
-		}
+		outputs[i], err = prepareFIFO(path, stream)
 		if err != nil {
 			for _, out := range outputs {
 				if out != nil {
@@ -98,6 +96,19 @@ func BindProcessSubstitutions(scratchDir string, streams []ProcessSubstitutionSt
 	return paths, cleanup, nil
 }
 
+func prepareFIFO(path string, stream ProcessSubstitutionStream) (*outputFIFO, error) {
+	if (stream.Reader == nil) == (stream.Writer == nil) {
+		return nil, errors.New("process substitution requires exactly one endpoint")
+	}
+	if err := unix.Mkfifo(path, 0o600); err != nil {
+		return nil, err
+	}
+	if stream.Writer != nil {
+		return openOutputFIFO(path)
+	}
+	return nil, nil
+}
+
 // The child can write and exit before the relay runs. Pin the read end before
 // publishing its path, without a dummy writer that would delay an empty EOF.
 type outputFIFO struct {
@@ -115,7 +126,7 @@ func openOutputFIFO(path string) (*outputFIFO, error) {
 		return nil, err
 	}
 	out := &outputFIFO{reader: f, done: done, stop: stop}
-	if max(f.Fd(), done.Fd()) >= unix.FD_SETSIZE {
+	if runtime.GOOS != "linux" && max(f.Fd(), done.Fd()) >= unix.FD_SETSIZE {
 		out.close()
 		return nil, unix.EMFILE
 	}
@@ -135,10 +146,7 @@ func (o *outputFIFO) drain(dst io.Writer) error {
 	// hasn't opened the FIFO yet. Even on cleanup, drain any buffered bytes.
 	fd, done := int(o.reader.Fd()), int(o.done.Fd())
 	for {
-		var read unix.FdSet
-		read.Set(fd)
-		read.Set(done)
-		_, err := unix.Select(max(fd, done)+1, &read, nil, nil, nil)
+		err := waitOutputFIFO(fd, done)
 		if errors.Is(err, unix.EINTR) {
 			continue
 		}
@@ -148,6 +156,22 @@ func (o *outputFIFO) drain(dst io.Writer) error {
 		_, err = io.Copy(dst, o.reader)
 		return err
 	}
+}
+
+func waitOutputFIFO(fd, done int) error {
+	if runtime.GOOS == "linux" {
+		// Linux poll reports hangup only after a writer has connected.
+		// Unlike select it also accepts descriptors beyond FD_SETSIZE.
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}, {Fd: int32(done), Events: unix.POLLIN}}
+		_, err := unix.Poll(fds, -1)
+		return err
+	}
+	// Darwin select observes the first writer close even with no data.
+	var read unix.FdSet
+	read.Set(fd)
+	read.Set(done)
+	_, err := unix.Select(max(fd, done)+1, &read, nil, nil, nil)
+	return err
 }
 
 func openFIFO(path string, mode int) (*os.File, error) {
