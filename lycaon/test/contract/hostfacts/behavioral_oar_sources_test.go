@@ -9,7 +9,7 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-func compileJSONRule(t *testing.T, loader *oar.Loader, id, anchor, when string, requires []string) *oar.Rule {
+func compileJSONRule(t *testing.T, loader *oar.Loader, id, anchor, when string, requires []string, onFire ...string) *oar.Rule {
 	t.Helper()
 	doc := map[string]any{
 		"spec_version": "1.0",
@@ -22,6 +22,9 @@ func compileJSONRule(t *testing.T, loader *oar.Loader, id, anchor, when string, 
 		"on_error":     "fail_closed",
 		"when":         when,
 		"what":         "contract check " + id,
+	}
+	if len(onFire) > 0 {
+		doc["on_fire"] = onFire
 	}
 	if len(requires) > 0 {
 		doc["requires_facts"] = requires
