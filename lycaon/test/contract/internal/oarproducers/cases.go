@@ -239,6 +239,15 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 			p.modeSurfaces = append(p.modeSurfaces, cell.SurfaceID)
 		}
 	}
+	if cat, catErr := surfacecatalog.Load(); catErr == nil {
+		for _, id := range cat.SurfaceIDs() {
+			mode := surfacecatalog.ExecutionMode(id)
+			if mode != "" && !seenModes[mode] {
+				seenModes[mode] = true
+				p.modeSurfaces = append(p.modeSurfaces, id)
+			}
+		}
+	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
 	sshCauses, err := enumvalues.Of[confine.SSHFailureCause]()
 	if err != nil {

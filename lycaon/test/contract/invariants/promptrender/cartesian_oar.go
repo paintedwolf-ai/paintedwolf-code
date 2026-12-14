@@ -669,6 +669,9 @@ func runBoundedWorkerRejectionMatrix(
 	var overlayCells []oarproducers.AuthCell
 	seenPreview := map[bool]bool{}
 	for _, c := range repCells {
+		if !slices.Contains(c.Auth.Offered, "promote_overlay") {
+			continue
+		}
 		hasPreview := slices.Contains(c.Auth.Offered, "preview_overlay")
 		if c.CoordinatingReadOnly || c.SurfaceID == "implement_overlay_promote" || !seenPreview[hasPreview] {
 			seenPreview[hasPreview] = true
