@@ -327,12 +327,17 @@ var implementSurfaceUniverse = []string{
 func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 	empty := surface.ImplementSessionState{}
 
-	// Open progress keeps synthesis unreachable.
+	// Open progress keeps synthesis unreachable and blocks report eligibility on open progress.
 	if workeroutcomes.BatchReadyForSynthesis(empty, nil, openPlanFixture, false, false) {
 		t.Fatal("an open plan must keep the synthesis surface unreachable (G5 gates entry on AllTerminal)")
 	}
-	if !workeroutcomes.SynthesisBlockedOnlyByOpenProgress(empty, nil, openPlanFixture, false, false) {
-		t.Fatal("an otherwise-ready batch with an open plan must be the blocked-only-by-open-progress wrap-up moment")
+	openDecision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
+		Progress:         openPlanFixture,
+		SurfaceMayFinish: true,
+		LegacyState:      &empty,
+	})
+	if openDecision.Eligible || openDecision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
+		t.Fatalf("open plan must block report eligibility on open_progress, got %+v", openDecision)
 	}
 	if !workeroutcomes.BatchReadyForSynthesis(empty, nil, terminalPlanFixture, false, false) {
 		t.Fatal("a terminal plan with all other gates satisfied must reach the synthesis surface")
