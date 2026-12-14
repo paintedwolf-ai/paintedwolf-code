@@ -44,7 +44,7 @@ func tightenStoreFileModes(dbPath string, strict bool) error {
 }
 
 func tightenStoreSidecarModes(dbPath string, strict bool) error {
-	for _, suffix := range storeSidecarSuffixes {
+	for _, suffix := range StoreSidecarSuffixes() {
 		if err := tightenExistingOwnedRegularFile(dbPath+suffix, true); err != nil && strict {
 			return err
 		}
@@ -102,7 +102,7 @@ func verifyPrivateStoreFiles(dbPath string) error {
 	if err := verifyPrivateStorePath(dbPath, false); err != nil {
 		return err
 	}
-	for _, suffix := range storeSidecarSuffixes {
+	for _, suffix := range StoreSidecarSuffixes() {
 		if err := verifyPrivateStorePath(dbPath+suffix, true); err != nil {
 			return err
 		}

@@ -31,7 +31,7 @@ func tightenStoreFileModes(dbPath string, strict bool) error {
 	if err := tightenRegularFileNonUnix(dbPath, false); err != nil && strict {
 		return err
 	}
-	for _, suffix := range storeSidecarSuffixes {
+	for _, suffix := range StoreSidecarSuffixes() {
 		if err := tightenRegularFileNonUnix(dbPath+suffix, true); err != nil && strict {
 			return err
 		}
@@ -62,7 +62,7 @@ func verifyPrivateStoreFiles(dbPath string) error {
 	if err := verifyRegularFileNonUnix(dbPath, false); err != nil {
 		return err
 	}
-	for _, suffix := range storeSidecarSuffixes {
+	for _, suffix := range StoreSidecarSuffixes() {
 		if err := verifyRegularFileNonUnix(dbPath+suffix, true); err != nil {
 			return err
 		}
