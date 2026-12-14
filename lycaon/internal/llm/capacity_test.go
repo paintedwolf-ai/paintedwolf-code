@@ -50,6 +50,48 @@ func TestProviderCapacityConfigDefault(t *testing.T) {
 	}
 }
 
+func TestShippedProviderCapacityMatchesDefaultAndCustomPropagates(t *testing.T) {
+	shipped, err := LoadProviderConfig()
+	if err != nil {
+		t.Fatalf("LoadProviderConfig: %v", err)
+	}
+	if shipped.Capacity.IsZero() {
+		t.Fatal("shipped providers.yaml must declare provider_capacity explicitly")
+	}
+	got, err := shipped.Capacity.Policy()
+	if err != nil {
+		t.Fatalf("shipped capacity policy: %v", err)
+	}
+	want := DefaultCapacityPolicy()
+	if got != want {
+		t.Fatalf("shipped providers.yaml capacity = %+v, want DefaultCapacityPolicy() = %+v", got, want)
+	}
+
+	customCfg := ProviderCapacityConfig{
+		Retry: providerretry.CapacityRetrySchedule{
+			WindowMs:         120_000,
+			InitialBackoffMs: 500,
+			MaxBackoffMs:     15_000,
+		},
+		Cooldown: CapacityCooldownConfig{
+			OverloadedMs: 10_000,
+			SilentMs:     25_000,
+		},
+	}
+	custom, err := customCfg.Policy()
+	if err != nil {
+		t.Fatalf("custom capacity policy: %v", err)
+	}
+	gate := NewCapacityGate(custom)
+	if gate.RetrySchedule() != customCfg.Retry {
+		t.Fatalf("gate.RetrySchedule() = %+v, want %+v", gate.RetrySchedule(), customCfg.Retry)
+	}
+	bound := hostedRetryProfileForTest().HTTPRetry.BindCapacitySchedule(custom.Retry)
+	if bound.CapacitySchedule() != customCfg.Retry {
+		t.Fatalf("bound.CapacitySchedule() = %+v, want %+v", bound.CapacitySchedule(), customCfg.Retry)
+	}
+}
+
 func TestCapacityGateNilIsNoop(t *testing.T) {
 	var g *CapacityGate
 	if err := g.Await(context.Background(), "p", "m"); err != nil {
