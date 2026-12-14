@@ -19862,11 +19862,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - purpose
-            - structure
-            - key_behavior
+          $ref: '#/components/schemas/FileBriefingSectionKind'
         text:
           type: string
           maxLength: 8192
@@ -41941,6 +41937,13 @@ components:
           type: string
         changed:
           type: boolean
+    FileBriefingSectionKind:
+      type: string
+      description: File briefing sections in presentation order.
+      enum:
+        - purpose
+        - structure
+        - key_behavior
     BriefingTextForm:
       type: string
       description: How a briefing input's stored text reads. The host declares it for every input it records.

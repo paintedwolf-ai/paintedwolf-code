@@ -4713,8 +4713,8 @@ func (v FileBriefingResponse) MarshalJSON() ([]byte, error) {
 
 // FileBriefingSection
 type FileBriefingSection struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	Kind FileBriefingSectionKind `json:"kind"`
+	Text string                  `json:"text"`
 }
 
 // FileEditCheckout Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.

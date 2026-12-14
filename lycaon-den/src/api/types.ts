@@ -7360,8 +7360,7 @@ export interface components {
             kind?: string;
         };
         FileBriefingSection: {
-            /** @enum {string} */
-            kind: "purpose" | "structure" | "key_behavior";
+            kind: components["schemas"]["FileBriefingSectionKind"];
             text: string;
         };
         FileBriefingResponse: {
@@ -16683,6 +16682,11 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description File briefing sections in presentation order.
+         * @enum {string}
+         */
+        FileBriefingSectionKind: "purpose" | "structure" | "key_behavior";
         /**
          * @description How a briefing input's stored text reads. The host declares it for every input it records.
          * @enum {string}
@@ -35331,6 +35335,7 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type FileBriefingSectionKind = components["schemas"]["FileBriefingSectionKind"];
 export type BriefingTextForm = components["schemas"]["BriefingTextForm"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
