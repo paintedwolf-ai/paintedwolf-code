@@ -3,7 +3,7 @@ id: STRUCTURAL_LANG_UNKNOWN
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.detail, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.structural_languages, paintedwolf.unknown_target]
+requires_facts: [paintedwolf.detail, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.structural_languages]
 when: paintedwolf.rejection_code == "STRUCTURAL_LANG_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
