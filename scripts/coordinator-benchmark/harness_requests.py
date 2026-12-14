@@ -15,7 +15,7 @@ from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outc
 __all__ = (
     "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
-    "editor_replace_request", "source_write_request",
+    "editor_replace_request", "source_write_request", "complete_leg_request",
     "secret_create_request", "tool_call", "worker_task", "workflow_request",
 )
 
@@ -55,6 +55,10 @@ def secret_create_request(*, name: str, purpose: str, secret_value: str) -> dict
 def tool_call(call_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Keep the caller's correlation ID, including intentional replays."""
     return {"id": call_id, "name": name, "args": args}
+
+
+def complete_leg_request(brief: str, objectives_met: list[str], *, leg_status: str = "complete") -> dict[str, Any]:
+    return {"leg_status": leg_status, "brief": brief, "objectives_met": objectives_met}
 
 
 def worker_task(

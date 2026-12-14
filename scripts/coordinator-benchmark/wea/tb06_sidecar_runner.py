@@ -66,7 +66,7 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
-from harness_requests import source_write_request, editor_open_request, tool_call
+from harness_requests import complete_leg_request, source_write_request, editor_open_request, tool_call
 from application_environment import sidecar_overrides
 
 
@@ -441,7 +441,7 @@ def _settle_child_leg(
             app,
             child_sid,
             "complete_leg",
-            {"leg_status": "complete", "brief": brief, "objectives_met": [brief]},
+            complete_leg_request(brief, [brief]),
         )
     else:
         app.request("/harness/llm/respond", {"id": pend["id"], "content": brief})

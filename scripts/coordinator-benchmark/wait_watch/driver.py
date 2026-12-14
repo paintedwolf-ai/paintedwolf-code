@@ -43,6 +43,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
     parse_sidecar_phase_records,
 )
@@ -784,19 +785,19 @@ def run_case(
         admission=admission_snap,
         rendered_input=rendered_snap,
         den=den_snap,
-        correlation={
-            "session_id": session_id,
-            "job_id": "",
-            "handle": handle,
-            "invocation_id": final_prod_ids.get("invocation_id") or wait_call_id or command_call_id,
-            "workspace_id": project_id,
-            "occurrence_id": final_prod_ids.get("occurrence_id") or "",
-            "claim_id": final_prod_ids.get("claim_id") or "",
-            "turn": rendered_snap.get("new_model_presentation_count", 0),
-            "revision": 1,
-            "event_seq": len(source_obs.events),
-            "clock_domain": "system",
-        },
+        correlation=Correlation(
+            session_id=session_id,
+            job_id="",
+            handle=handle,
+            invocation_id=final_prod_ids.get("invocation_id") or wait_call_id or command_call_id,
+            workspace_id=project_id,
+            occurrence_id=final_prod_ids.get("occurrence_id") or "",
+            claim_id=final_prod_ids.get("claim_id") or "",
+            turn=rendered_snap.get("new_model_presentation_count", 0),
+            revision=1,
+            event_seq=len(source_obs.events),
+            clock_domain="system",
+        ),
     )
 
     replay_inputs = {
