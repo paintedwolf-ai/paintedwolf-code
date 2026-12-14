@@ -231,7 +231,7 @@ func TestCombinedCapabilityDenialRaisesTheTargetsCode(t *testing.T) {
 		{"process", "process", nil, policycode.SandboxApprovalUnavailable, false},
 	}
 	for _, tc := range cases {
-		plan := &hitl.ApprovalPlan{Subject: hitl.ApprovalSubject{Targets: []hitl.ApprovalTarget{{Kind: tc.kind, Label: " /srv/target ", Details: tc.details}}}}
+		plan := &hitl.ApprovalPlan{Subject: hitl.ApprovalSubject{Targets: []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKind(tc.kind), Label: " /srv/target ", Details: tc.details}}}}
 		code, path := capabilityReviewDenialCodeAndPath(plan)
 		if code != tc.want || (path == "/srv/target") != tc.path {
 			t.Fatalf("%s target = (%s, %q), want %s with path %t", tc.name, code, path, tc.want, tc.path)

@@ -1,6 +1,11 @@
 package toolexecution
 
 import (
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -12,9 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"path/filepath"
-	"reflect"
-	"testing"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func TestPageApprovalUsesMountedDirectory(t *testing.T) {
