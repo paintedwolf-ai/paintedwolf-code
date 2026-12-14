@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -99,12 +100,17 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	// denied protected write through the real registered command tool.
 	rootID := proj.Roots[0].ID
 	mkTCFor := func(appInst *ServeApp, session *wire.Session, rootSessionID, callID string) tools.ToolContext {
+		agent := session.AgentType
+		if session.ID == rootSessionID {
+			agent = toolcontract.CoordinatorProfileID
+		}
 		return tools.ToolContext{
+			Turn: pythonCommandTurn(agent),
 			Identity: tools.InvocationIdentity{
 				ProjectID:     proj.ID,
 				SessionID:     session.ID,
 				RootSessionID: rootSessionID,
-				Agent:         session.AgentType,
+				Agent:         agent,
 				ToolCallID:    callID,
 			},
 			Source: tools.InvocationSource{
@@ -289,6 +295,14 @@ func verifyForbiddenPythonAPI(t *testing.T, baseURL, foreignSessionID, execution
 type pythonActivity struct {
 	executionID, artifactID, stopCode string
 	clean                             bool
+}
+
+func pythonCommandTurn(agent string) tools.InvocationTurn {
+	turn := tools.InvocationTurn{TurnOfferedToolNames: []string{"command"}}
+	if agent == toolcontract.CoordinatorProfileID {
+		turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
+	}
+	return turn
 }
 
 func seedPythonProgress(t *testing.T, app *ServeApp, projectID, session string) {

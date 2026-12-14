@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -83,11 +84,12 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 
 	mkTC := func(callID string) tools.ToolContext {
 		return tools.ToolContext{
+			Turn: pythonCommandTurn(toolcontract.CoordinatorProfileID),
 			Identity: tools.InvocationIdentity{
 				ProjectID:     proj.ID,
 				SessionID:     sess.ID,
 				RootSessionID: sess.ID,
-				Agent:         "coordinator",
+				Agent:         toolcontract.CoordinatorProfileID,
 				UserTurn:      1,
 				ToolCallID:    callID,
 			},
