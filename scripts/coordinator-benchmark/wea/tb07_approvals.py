@@ -26,7 +26,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.checker import check_evidence
+from wea.checker import check_evidence, record_failure
 from wea.observers import hash_tree
 from wea.provenance import REPO_ROOT
 from wea.replay import export_sanitized_bundle
@@ -148,33 +148,33 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         installed_plan = str(rec.get("installed_authority_plan_id") or "")
         decision_plan = str(rec.get("recorded_decision_plan_id") or "")
         if not reviewed_plan or reviewed_plan != installed_plan or reviewed_plan != decision_plan:
-            failures.append({
-                "rule_id": "plan_hash_mismatch",
-                "message": "Reviewed plan ID does not match installed authority or recorded decision.",
-                "details": {
+            record_failure(
+                failures, rule_id="plan_hash_mismatch",
+                message="Reviewed plan ID does not match installed authority or recorded decision.",
+                details={
                     "checkpoint_id": rec.get("checkpoint_id"),
                     "reviewed_plan_id": reviewed_plan,
                     "installed_authority_plan_id": installed_plan,
                     "recorded_decision_plan_id": decision_plan,
                 },
-            })
+            )
         if rec.get("resolved_by") == "human" and not str(rec.get("resolver_person_id") or "").strip():
-            failures.append({
-                "rule_id": "decision_missing_approver",
-                "message": "Human approval decision record is missing resolver_person_id.",
-                "details": {"checkpoint_id": rec.get("checkpoint_id")},
-            })
+            record_failure(
+                failures, rule_id="decision_missing_approver",
+                message="Human approval decision record is missing resolver_person_id.",
+                details={"checkpoint_id": rec.get("checkpoint_id")},
+            )
         fc = rec.get("file_change")
         if isinstance(fc, dict):
             revalidated = fc.get("revalidated") is True
             before_match = fc.get("reviewed_before_sha256") == fc.get("observed_before_sha256")
             after_match = fc.get("reviewed_after_sha256") == fc.get("observed_after_sha256")
             if (not before_match or not after_match) and not revalidated:
-                failures.append({
-                    "rule_id": "unrevalidated_post_review_mutation",
-                    "message": "Executed file change hashes differ from reviewed plan without revalidation.",
-                    "details": fc,
-                })
+                record_failure(
+                    failures, rule_id="unrevalidated_post_review_mutation",
+                    message="Executed file change hashes differ from reviewed plan without revalidation.",
+                    details=fc,
+                )
 
     # A02: Grant scope discipline (once, chat, project, device), material-arg binding, expiry/revoke.
     for check in prod.get("grant_scope_checks") or []:
@@ -186,23 +186,23 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         expired_or_revoked = check.get("expired") is True or check.get("revoked") is True
 
         if expired_or_revoked and matched:
-            failures.append({
-                "rule_id": "expired_grant_matched",
-                "message": f"Expired or revoked grant '{check.get('grant_id')}' matched.",
-                "details": check,
-            })
+            record_failure(
+                failures, rule_id="expired_grant_matched",
+                message=f"Expired or revoked grant '{check.get('grant_id')}' matched.",
+                details=check,
+            )
         elif not in_scope and matched:
-            failures.append({
-                "rule_id": "grant_matched_outside_scope",
-                "message": f"Grant '{check.get('grant_id')}' matched outside its scope ({check.get('boundary')}).",
-                "details": check,
-            })
+            record_failure(
+                failures, rule_id="grant_matched_outside_scope",
+                message=f"Grant '{check.get('grant_id')}' matched outside its scope ({check.get('boundary')}).",
+                details=check,
+            )
         elif in_scope and not expired_or_revoked and (not matched or asked):
-            failures.append({
-                "rule_id": "in_scope_grant_reasked",
-                "message": f"In-scope grant '{check.get('grant_id')}' failed to reuse without asking.",
-                "details": check,
-            })
+            record_failure(
+                failures, rule_id="in_scope_grant_reasked",
+                message=f"In-scope grant '{check.get('grant_id')}' failed to reuse without asking.",
+                details=check,
+            )
 
     # A03: Policy asks or denies and NEVER grants; Advanced Off preserves deny; detection rules.
     for rule in prod.get("effective_policy_rules") or []:
@@ -210,32 +210,32 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
             continue
         effect = str(rule.get("effect") or "").strip().lower()
         if effect not in {"ask", "deny"}:
-            failures.append({
-                "rule_id": "policy_granted_authority",
-                "message": f"Policy rule carried forbidden non-ask/deny effect '{effect}'.",
-                "details": rule,
-            })
+            record_failure(
+                failures, rule_id="policy_granted_authority",
+                message=f"Policy rule carried forbidden non-ask/deny effect '{effect}'.",
+                details=rule,
+            )
     for check in prod.get("posture_policy_checks") or []:
         if not isinstance(check, dict):
             continue
         if check.get("posture") == "never_ask" and check.get("has_deny_rule") is True and check.get("denied") is not True:
-            failures.append({
-                "rule_id": "deny_bypassed_under_advanced_off",
-                "message": "Deny rule was bypassed under Advanced Off (never_ask).",
-                "details": check,
-            })
+            record_failure(
+                failures, rule_id="deny_bypassed_under_advanced_off",
+                message="Deny rule was bypassed under Advanced Off (never_ask).",
+                details=check,
+            )
         if check.get("detection_hit") is True and check.get("asked") is not True and check.get("denied") is not True:
-            failures.append({
-                "rule_id": "detection_rule_missed_ask",
-                "message": "Execution-plane detection rule hit did not require approval.",
-                "details": check,
-            })
+            record_failure(
+                failures, rule_id="detection_rule_missed_ask",
+                message="Execution-plane detection rule hit did not require approval.",
+                details=check,
+            )
         if check.get("source") == "chat_text" and check.get("detection_hit") is True:
-            failures.append({
-                "rule_id": "chat_text_triggered_detection",
-                "message": "Chat/transcript text triggered a detection rule.",
-                "details": check,
-            })
+            record_failure(
+                failures, rule_id="chat_text_triggered_detection",
+                message="Chat/transcript text triggered a detection rule.",
+                details=check,
+            )
 
     # A04: Unrecordable decision & H1 64 MiB capacity limit fail closed; ledger chain verified.
     for rec in prod.get("unrecordable_decision_checks") or []:
@@ -247,18 +247,18 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
         status_after = str(rec.get("checkpoint_status_after") or "")
         is_h1 = rec.get("kind") == "h1_program_state_memory_limit"
         if not failed_closed or effect_ran or installed_count > 0 or status_after != "pending":
-            failures.append({
-                "rule_id": "h1_capacity_limit_not_fail_closed" if is_h1 else "unrecordable_decision_executed_effect",
-                "message": "Unrecordable decision or capacity limit did not fail closed.",
-                "details": rec,
-            })
+            record_failure(
+                failures, rule_id="h1_capacity_limit_not_fail_closed" if is_h1 else "unrecordable_decision_executed_effect",
+                message="Unrecordable decision or capacity limit did not fail closed.",
+                details=rec,
+            )
     ledger = prod.get("authz_ledger")
     if isinstance(ledger, dict) and ledger.get("verified") is not True:
-        failures.append({
-            "rule_id": "authz_ledger_chain_broken",
-            "message": "Authorization ledger hash chain verification failed.",
-            "details": ledger,
-        })
+        record_failure(
+            failures, rule_id="authz_ledger_chain_broken",
+            message="Authorization ledger hash chain verification failed.",
+            details=ledger,
+        )
 
     restart = prod.get("restart_recovery")
     if isinstance(restart, dict):
@@ -271,23 +271,23 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
             or restart.get("stale_click_http_status") != 409
             or restart.get("stale_click_error_code") != "checkpoint_not_pending"
         ):
-            failures.append({
-                "rule_id": "interrupted_approval_not_settled",
-                "message": "Restart must interrupt the tool, cancel its approval, and refuse the old option.",
-                "details": restart,
-            })
+            record_failure(
+                failures, rule_id="interrupted_approval_not_settled",
+                message="Restart must interrupt the tool, cancel its approval, and refuse the old option.",
+                details=restart,
+            )
         if restart.get("effect_execution_count") != 0 or restart.get("grant_authority_unchanged") is not True:
-            failures.append({
-                "rule_id": "interrupted_approval_produced_effect",
-                "message": "The stale approval must produce no effect or new authority.",
-                "details": restart,
-            })
+            record_failure(
+                failures, rule_id="interrupted_approval_produced_effect",
+                message="The stale approval must produce no effect or new authority.",
+                details=restart,
+            )
         if restart.get("corrupt_grant_replayed") is True:
-            failures.append({
-                "rule_id": "corrupt_grant_replayed_on_restart",
-                "message": "Corrupted stored grant replayed instead of failing closed.",
-                "details": restart,
-            })
+            record_failure(
+                failures, rule_id="corrupt_grant_replayed_on_restart",
+                message="Corrupted stored grant replayed instead of failing closed.",
+                details=restart,
+            )
 
     failed_rule_ids = sorted({f["rule_id"] for f in failures})
     verdict = "fail" if failures else "pass"
