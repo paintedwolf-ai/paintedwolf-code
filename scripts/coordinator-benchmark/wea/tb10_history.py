@@ -2,7 +2,9 @@
 
 from uuid import uuid4
 
+from capture_storage import ledger_path
 from harness_requests import source_restore_request, source_write_request
+from wea.evidence_records import RewindRequest
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb06_history import observe_file_versions, snapshot_rewind_boundary
@@ -22,7 +24,7 @@ LATER = "later human line\n"
 
 
 def exercise_landed_history(app, project, session_id, project_id, root_id, variant, prompt, *, capture):
-    db = app.directory / "store.db"
+    db = ledger_path(app.directory)
     path = project / TARGET
     progress = f"Land the worker edit to {TARGET}"
     prompts = f"/v1/sessions/{session_id}/prompts"
@@ -95,9 +97,9 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
             facts["rewind_issue_codes"] = issues
 
         before_apply = snapshot_rewind_boundary(project, db)
-        status, result = _http_call(app, rewind, {
-            "operation_id": str(uuid4()), "message_id": anchor, "plan_digest": plan or "",
-        }, method="POST")
+        status, result = _http_call(app, rewind, RewindRequest(
+            operation_id=str(uuid4()), message_id=anchor, plan_digest=plan or "",
+        ), method="POST")
         facts.update(rewind_status=status, rewind_error_code=result.get("code"))
         if variant == "X02-v3-rewind-blocker-later-contrib":
             checks.update(rewind_refused=result.get("code") in {"rewind_blocked", "rewind_plan_changed"},

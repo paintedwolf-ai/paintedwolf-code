@@ -43,7 +43,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from bootstrap_policy import open_request  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
@@ -497,9 +497,9 @@ def run_slot_c28(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
-    storage_snap = StorageObserver(app_dir / "store.db").snapshot()
+    storage_snap = StorageObserver(ledger_path(app_dir)).snapshot()
     db_regs = (storage_snap.get("tables") or {}).get("watch_registrations") or []
     db_watches = {row.get("watch_id"): row for row in db_regs}
     agent_row = db_watches.get(agent_id, {})
@@ -626,7 +626,7 @@ def run_slot_c31_ceilings(
         burst_ids = {watch_id for watch_id, _ in burst_watches}
 
         def observed_burst():
-            snapshot = StorageObserver(app_dir / "store.db").snapshot(sess_id)
+            snapshot = StorageObserver(ledger_path(app_dir)).snapshot(sess_id)
             matched = {row.get("watch_id") for row in snapshot["tables"].get("watch_matches", [])}
             return burst_ids <= matched
 

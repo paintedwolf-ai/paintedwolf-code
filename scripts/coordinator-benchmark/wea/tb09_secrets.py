@@ -21,6 +21,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.provenance import REPO_ROOT, collect_provenance
@@ -283,7 +284,7 @@ def run_tb09_sidecar_suite(
     # Phase 3: Scan SQLite DB, sidecar logs, and API observations for zero canary leaks.
     audit = audit_stores_for_canaries(
         canaries.tokens,
-        sqlite_dbs=[app_dir / "store.db"],
+        sqlite_dbs=[ledger_path(app_dir)],
         log_paths=[app_dir / "sidecar.log"],
         objects={
             "observations": observations,
