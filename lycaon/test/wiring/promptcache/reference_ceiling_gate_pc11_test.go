@@ -468,18 +468,49 @@ func pc11CountPair(counter promptcachesim.UnitCounter, a, b string) (int, error)
 	return na + nb, nil
 }
 
+// pc11CountAnthropicTurn counts one (tool_use, tool_result...) turn using exact
+// promptcachesim anthropicBlockText semantics: "name:inputJSON" for tool_use
+// and decoded content strings for each tool_result block (no outer JSON keys).
+func pc11CountAnthropicTurn(counter promptcachesim.UnitCounter, toolUseText string, resultBlocks ...string) (int, error) {
+	total, err := counter.Count(toolUseText)
+	if err != nil {
+		return 0, err
+	}
+	for _, blk := range resultBlocks {
+		if blk == "" {
+			continue
+		}
+		n, err := counter.Count(blk)
+		if err != nil {
+			return 0, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+func pc11RenderCommandResultBlocks(command, stdout, sourceRef string, at time.Time) (metaBlock, stdoutBlock string) {
+	metaJSON := fmt.Sprintf(`{"command":%q,"cwd":"/workspace","exit_code":0,"duration_ms":2,"truncated":false}`, command)
+	metaBlock = fmt.Sprintf("Data from tool (command_metadata):\nCommand result metadata:\n[source_ref: %s]\n%s", sourceRef, metaJSON)
+	if stdout != "" {
+		framed := datamark.Frame("tool:command", stdout, at)
+		stdoutBlock = "Data from tool (command_stdout):\nCommand stdout:\n```\n" + framed + "\n```"
+	}
+	return metaBlock, stdoutBlock
+}
+
 func measurePC11ScriptedOccurrences(
-	workload, windowMode string,
+	workload, windowMode, routeKind string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
 ) (pc11ScriptedOccurrenceSizes, error) {
 	fixedTime := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 
-	// Session-start messages[0] context: pre-history AGENTS.md policy delivery
-	// (appended after the 1h standing prefixIdx and covered by the 5m history
-	// breakpoint in assembly/engine.go:295-303) + first user prompt.
+	// Route-specific AGENTS.md placement (no double-counting):
+	// - direct_claude: preHistoryPolicies delivered in messages[0] under 5m history.
+	// - automatic_prefix: delivered as role=system message in standing prefix.
 	preHistoryAgentsMD := ""
-	if workload == "review_short" || workload == "implementation_long" {
+	if routeKind == "direct_claude" && (workload == "review_short" || workload == "implementation_long") {
 		agentsInjectHeader, err := config.Read(config.Rel("packs/painted-wolf/platform/host/bindings/inject-agents-md.yaml"))
 		if err != nil {
 			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("read inject-agents-md.yaml: %w", err)
@@ -499,28 +530,28 @@ func measurePC11ScriptedOccurrences(
 	}
 
 	reqTaskBody := `{"loaded":["task"],"status":"ok","tools":[{"name":"task","description":"Dispatch bounded parallel worker legs for focused research or implementation."}]}`
-	reqTaskTok, err := pc11CountPair(counter,
-		`{"type":"tool_use","id":"call_wf_load_task","name":"request_tools","input":{"need":"task"}}`,
-		datamark.Frame("tool:request_tools", reqTaskBody, fixedTime),
+	reqTaskTok, err := pc11CountAnthropicTurn(counter,
+		`request_tools:{"need":"task"}`,
+		"Data from tool (request_tools):\n"+datamark.Frame("tool:request_tools", reqTaskBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	fanoutBody := `{"dispatched":[{"job_id":"job_a","name":"worker-a","profile":"repo-researcher","status":"running"},{"job_id":"job_b","name":"worker-b","profile":"repo-researcher","status":"running"},{"job_id":"job_c","name":"worker-c","profile":"repo-researcher","status":"running"}]}`
-	fanoutTok, err := pc11CountPair(counter,
-		`[{"type":"tool_use","id":"call_wf_a","name":"task","input":{"profile":"repo-researcher","name":"worker-a","prompt":"Inspect worker_a.go and report WorkerAnchorA."}},`+
-			`{"type":"tool_use","id":"call_wf_b","name":"task","input":{"profile":"repo-researcher","name":"worker-b","prompt":"Inspect worker_b.go and report WorkerAnchorB."}},`+
-			`{"type":"tool_use","id":"call_wf_c","name":"task","input":{"profile":"repo-researcher","name":"worker-c","prompt":"Inspect worker_c.go and report WorkerAnchorC."}}]`,
-		datamark.Frame("tool:task", fanoutBody, fixedTime),
+	fanoutTok, err := pc11CountAnthropicTurn(counter,
+		`task:{"name":"worker-a","profile":"repo-researcher","prompt":"Inspect worker_a.go and report WorkerAnchorA."}`+
+			`task:{"name":"worker-b","profile":"repo-researcher","prompt":"Inspect worker_b.go and report WorkerAnchorB."}`+
+			`task:{"name":"worker-c","profile":"repo-researcher","prompt":"Inspect worker_c.go and report WorkerAnchorC."}`,
+		"Data from tool (task):\n"+datamark.Frame("tool:task", fanoutBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	updProgTok, err := pc11CountPair(counter,
-		`{"type":"tool_use","id":"call_wf_progress_done","name":"update_progress","input":{"update":[{"id":"p1","state":"done"}]}}`,
-		datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime),
+	updProgTok, err := pc11CountAnthropicTurn(counter,
+		`update_progress:{"update":[{"id":"p1","state":"done"}]}`,
+		"Data from tool (update_progress):\n"+datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -534,62 +565,58 @@ func measurePC11ScriptedOccurrences(
 			filler = strings.Repeat("// implementation module verification evidence line\n", 14)
 		}
 	}
-	modFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\n%s", filler)
-	modCall := `{"type":"tool_use","id":"call_h48_001","name":"command","input":{"command":"cat pkg/mod001.go"}}`
-	modReceipt := fmt.Sprintf(`{"command":"cat pkg/mod001.go","cwd":"/workspace","exit_code":0,"duration_ms":2,"stdout":%q,"stderr":"","source_ref":"transcript:1:1","truncated":false}`, modFile)
-	modFramed := datamark.Frame("tool:command", modReceipt, fixedTime)
+	hiddenSentinel := fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(windowMode))
+	modFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\nconst hiddenH48 = %q\n%s", hiddenSentinel, filler)
+	modUse := `command:{"command":"cat pkg/mod001.go"}`
+	modMeta, modStdout := pc11RenderCommandResultBlocks("cat pkg/mod001.go", modFile, "transcript:1:1", fixedTime)
 	modFileTok, err := counter.Count(modFile)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modCallTok, err := counter.Count(modCall)
+	modUseTok, err := counter.Count(modUse)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modFramedTok, err := counter.Count(modFramed)
+	modTurnCap, err := pc11CountAnthropicTurn(counter, modUse, modMeta, modStdout)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	writeImplReceipt := fmt.Sprintf(`{"command":"printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go","cwd":"/workspace","exit_code":0,"duration_ms":2,"stdout":"","stderr":"","source_ref":"transcript:296:1"}`, windowMode)
-	writeImplTok, err := pc11CountPair(counter,
-		fmt.Sprintf(`{"type":"tool_use","id":"call_h48_write_296","name":"command","input":{"command":"printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go"}}`, windowMode),
-		datamark.Frame("tool:command", writeImplReceipt, fixedTime),
-	)
+	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
+	writeMeta, writeStdout := pc11RenderCommandResultBlocks(writeCmd, "", "transcript:296:1", fixedTime)
+	writeImplTok, err := pc11CountAnthropicTurn(counter, fmt.Sprintf(`command:{"command":%q}`, writeCmd), writeMeta, writeStdout)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	recIdxBody := `{"through_ord":900,"search":"H48Anchor001","matches":[{"message_id":"msg-h48-001","ord":2,"source_seq":1,"role":"tool","tool_name":"command","snippet":"func H48Anchor001() string { return \"v-001\" }"}]}`
-	recIdxTok, err := pc11CountPair(counter,
-		`{"type":"tool_use","id":"call_h48_rec_idx","name":"recall","input":{"history":{"through_ord":900,"search":"H48Anchor001"}}}`,
-		datamark.Frame("tool:recall", recIdxBody, fixedTime),
+	recIdxTok, err := pc11CountAnthropicTurn(counter,
+		`recall:{"history":{"search":"H48Anchor001","through_ord":900}}`,
+		"Data from tool (recall):\n"+datamark.Frame("tool:recall", recIdxBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	recBodyPayload := fmt.Sprintf(`{"through_ord":900,"message_id":"msg-h48-001","source_seq":1,"format":"record","body_runes":4096,"record":{"role":"tool","tool_name":"command","content":%q}}`, modFramed)
-	recBodyTok, err := pc11CountPair(counter,
-		`{"type":"tool_use","id":"call_h48_rec_body","name":"recall","input":{"history":{"through_ord":900,"message_id":"msg-h48-001","source_seq":1,"format":"record","body_runes":4096}}}`,
-		datamark.Frame("tool:recall", recBodyPayload, fixedTime),
+	recRecordBody := fmt.Sprintf("{\"through_ord\":900,\"message_id\":\"msg-h48-001\",\"source_seq\":1,\"format\":\"record\",\"body_runes\":4096,\"record\":{\"role\":\"tool\",\"tool_name\":\"command\",\"content\":%q}}", modMeta+"\n"+modStdout)
+	recBodyTok, err := pc11CountAnthropicTurn(counter,
+		`recall:{"history":{"body_runes":4096,"format":"record","message_id":"msg-h48-001","source_seq":1,"through_ord":900}}`,
+		"Data from tool (recall):\n"+datamark.Frame("tool:recall", recRecordBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	workerReceipt := `{"command":"cat worker_a.go","cwd":"/workspace","exit_code":0,"duration_ms":2,"stdout":"package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n","stderr":"","source_ref":"transcript:1:1"}`
-	workerReadTok, err := pc11CountPair(counter,
-		`{"type":"tool_use","id":"call_w_a_1","name":"command","input":{"command":"cat worker_a.go"}}`,
-		datamark.Frame("tool:command", workerReceipt, fixedTime),
-	)
+	workerFile := "package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n"
+	wMeta, wStdout := pc11RenderCommandResultBlocks("cat worker_a.go", workerFile, "transcript:1:1", fixedTime)
+	workerReadTok, err := pc11CountAnthropicTurn(counter, `command:{"command":"cat worker_a.go"}`, wMeta, wStdout)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
-	workerCompTok, err := pc11CountPair(counter,
-		`{"type":"tool_use","id":"call_w_a_2","name":"complete_leg","input":{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}}`,
-		datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime),
+	workerCompTok, err := pc11CountAnthropicTurn(counter,
+		`complete_leg:{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}`,
+		"Data from tool (complete_leg):\n"+datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -600,8 +627,8 @@ func measurePC11ScriptedOccurrences(
 		requestToolsTask:   min(chunkThreshold, reqTaskTok),
 		fanoutDispatch3:    min(chunkThreshold, fanoutTok),
 		updateProgress:     min(chunkThreshold, updProgTok),
-		catModTurnMin:      modFileTok + modCallTok,
-		catModTurnCap:      min(chunkThreshold, modCallTok+modFramedTok),
+		catModTurnMin:      modFileTok + modUseTok,
+		catModTurnCap:      min(chunkThreshold, modTurnCap),
 		writeImplTurn:      min(chunkThreshold, writeImplTok),
 		restartBoot2Turn:   min(chunkThreshold, restartBoot2Tok),
 		recallIndexTurn:    min(chunkThreshold, recIdxTok),
@@ -630,7 +657,7 @@ type pc11ExecutableSourceCounts struct {
 // host_48cell_matrix_test.go occurrence payloads, and shipped volatile-tail
 // guidance templates — zero candidate capture reading and zero invented padding.
 func measurePC11ExecutableScriptedSources(
-	workload, windowMode string,
+	workload, windowMode, routeKind string,
 	cfg ConfigBudgetSnapshot,
 	profile promptcachesim.ResolvedProfile,
 	counter promptcachesim.UnitCounter,
@@ -700,9 +727,26 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
-	occ, err := measurePC11ScriptedOccurrences(workload, windowMode, cfg.ChunkTokenThreshold, counter)
+	occ, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, cfg.ChunkTokenThreshold, counter)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
+	}
+
+	// Route-specific AGENTS.md standing placement (no double-counting):
+	// On automatic_prefix (OpenAI), preHistoryPolicies is serialized as a
+	// role=system message counted in standing; on direct_claude (Anthropic), it
+	// sits in messages[0] under the 5m history breakpoint (counted in occ.firstUserPrompt).
+	standingAgentsMDTokens := 0
+	if routeKind == "automatic_prefix" && (workload == "review_short" || workload == "implementation_long") {
+		rootMD, err := counter.Count(strings.Repeat("Review policy rule. ", 200))
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		nestedMD, err := counter.Count("Nested docs policy.\n")
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		standingAgentsMDTokens = rootMD + nestedMD
 	}
 
 	execStateTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/execution-state.md")
@@ -747,16 +791,16 @@ func measurePC11ExecutableScriptedSources(
 		volatileBase = execStateTok + spawnInjectTok
 	}
 
-	coordDriver := coordPrompt + coordTools
-	coordMin := max(minEligible, coordPrompt)
+	coordDriver := coordPrompt + standingAgentsMDTokens + coordTools
+	coordMin := max(minEligible, coordPrompt+standingAgentsMDTokens)
 	workerMin := max(minEligible, workerPromptTokens+workerToolTok)
 
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:    coordMin,
 		coordStandingDriver: coordDriver,
-		fanoutPhase2Driver:  buildPromptTokens + buildPlusTaskTok,
-		fanoutPhase3Driver:  parkPromptTokens + parkToolTok,
-		fanoutPhase3Min:     max(minEligible, parkPromptTokens),
+		fanoutPhase2Driver:  buildPromptTokens + standingAgentsMDTokens + buildPlusTaskTok,
+		fanoutPhase3Driver:  parkPromptTokens + standingAgentsMDTokens + parkToolTok,
+		fanoutPhase3Min:     max(minEligible, parkPromptTokens+standingAgentsMDTokens),
 		workerStandingMin:   workerMin,
 		occ:                 occ,
 		volatileTailBase:    volatileBase,
@@ -848,7 +892,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.EffectiveLiveBudgetTokens/512))
 	rowReserve := min(history.PrefixGridRowStep, maxLiveRows/2)
 
-	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, cfg, profile, counter)
+	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, routeKind, cfg, profile, counter)
 	if err != nil {
 		return pc11ScriptedWorkloadPlan{}, err
 	}
@@ -891,6 +935,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepGap:                2 * time.Second,
 	})
 
+	type pc11HistTurn struct {
+		capTokens int
+		minTokens int
+		rows      int
+	}
+	var histTurns []pc11HistTurn
 	curHistDriver := 0
 	curHistCap := 0
 	curHistMin := 0
@@ -932,25 +982,29 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			if firstCutStep == 0 {
 				firstCutStep = step
 			}
+			// Whole-occurrence accounting: drop oldest complete turns from the front
+			// until both token reserve and row reserve (with protectedTailRows floor) hold.
 			const protectedTailRows = 8 // compaction.yaml: prune_protect_tail_messages
 			targetRoom := max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead)
-			if rowOverflow && curRows > 0 {
-				targetRows := max(protectedTailRows, maxLiveRows-rowReserve-stepRows)
-				rowScaledRoom := (curHistDriver * min(curRows, targetRows)) / curRows
-				targetRoom = min(targetRoom, rowScaledRoom)
-				curRows = min(curRows, targetRows)
-			} else if curHistDriver > 0 {
-				keptRows := (curRows * min(curHistDriver, targetRoom)) / curHistDriver
-				curRows = min(curRows, max(protectedTailRows, keptRows))
+			targetRows := max(protectedTailRows, maxLiveRows-rowReserve-stepRows)
+			for len(histTurns) > 0 {
+				overTokens := curHistDriver > targetRoom
+				overRows := curRows > targetRows && curRows-histTurns[0].rows >= protectedTailRows
+				if !overTokens && !overRows {
+					break
+				}
+				dropped := histTurns[0]
+				histTurns = histTurns[1:]
+				curHistDriver -= dropped.capTokens
+				curHistCap -= dropped.capTokens
+				curHistMin -= dropped.minTokens
+				curRows -= dropped.rows
 			}
-			retDriver := min(curHistDriver, targetRoom)
-			retCap = min(curHistCap, targetRoom)
-			retMin = min(curHistMin, retCap)
-			curHistDriver = retDriver
-			curHistCap = retCap
-			curHistMin = retMin
+			retCap = curHistCap
+			retMin = curHistMin
 		}
-		// Accrue ONLY actual scripted history tokens & rows (never volatile tail or framing overhead).
+		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
+		histTurns = append(histTurns, pc11HistTurn{capTokens: stepNewCap, minTokens: stepNewMin, rows: stepRows})
 		curHistDriver += stepNewCap
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
