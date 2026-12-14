@@ -82,8 +82,12 @@ func renderGo(e EnumDef) ([]byte, error) {
 	}
 	b.WriteString(")\n")
 	if e.GoUntyped {
-		if err := renderGoGroups(&b, e); err != nil {
-			return nil, err
+		// A tool schema needs the same group predicate at the Go validation
+		// boundary. Storage-only declarations still emit plain constants.
+		if len(e.ToolSchemas) > 0 {
+			if err := renderGoGroups(&b, e); err != nil {
+				return nil, err
+			}
 		}
 		return format.Source(b.Bytes())
 	}

@@ -12,13 +12,3 @@ const (
 	LifecycleEffectAttempt     = "effect_attempt"
 	LifecycleEphemeralControl  = "ephemeral_control"
 )
-
-// IsNoEffectInvocationLifecycle reports whether the value is in the no_effect
-// group: The call changes nothing that recovery must settle.
-func IsNoEffectInvocationLifecycle(v string) bool {
-	switch v {
-	case LifecycleReadOnly, LifecycleEphemeralControl:
-		return true
-	}
-	return false
-}
