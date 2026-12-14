@@ -10,7 +10,7 @@ from checker import Grade
 from sweep import Receiver, Writer, inspect
 from wea.runner import _open_session
 from wea.tb09_sidecar_runner import _spawn_sidecar
-from harness_requests import editor_open_request, secret_create_request
+from harness_requests import editor_content_request, editor_open_request, secret_create_request
 
 
 def settings_enter(args, scratch, value):
@@ -134,8 +134,9 @@ def changed_editor_revision(args, scratch, tokens):
             client_id=client,
         ))
         route = base + "/editor-documents/" + doc["id"]
-        updated = _api(app, route, (200,), {"client_id": client, "operation_id": str(uuid4()),
-                       "expected_revision": doc["revision"], "content": changed, "eol": "lf"}, method="PUT")
+        updated = _api(app, route, (200,), editor_content_request(
+            client_id=client, operation_id=str(uuid4()), expected_revision=doc["revision"], content=changed, eol="lf",
+        ), method="PUT")
         start = original.index("First")
         refusal = _api(app, route + "/secret-spans/mark", (409,), {
             "operation_id": str(uuid4()), "name": "old selection", "purpose": "public selection",

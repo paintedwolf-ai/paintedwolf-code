@@ -32,7 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
-from harness_requests import source_write_request, editor_open_request
+from harness_requests import source_restore_request, source_write_request, editor_open_request
 
 
 class CF08SidecarRunner:
@@ -712,13 +712,10 @@ class CF08SidecarRunner:
 
                 restore_resp = self._transport.request(
                     f"/v1/projects/{pid}/source/versions/{before_ver['id']}/restore",
-                    {
-                        "operation_id": str(uuid.uuid4()),
-                        "file_id": file_id,
-                        "root_id": rid,
-                        "path": rel,
-                        "base": {"state": "content", "sha256": ref.after_sha256},
-                    },
+                    source_restore_request(
+                        operation_id=str(uuid.uuid4()), file_id=file_id,
+                        root_id=rid, path=rel, base={"state": "content", "sha256": ref.after_sha256},
+                    ),
                     method="POST",
                 )
                 if str(restore_resp.get("sha256") or "") != before_hashes[rel]:

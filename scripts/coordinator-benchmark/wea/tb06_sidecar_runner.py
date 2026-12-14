@@ -66,7 +66,9 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
-from harness_requests import worker_task, complete_leg_request, source_write_request, editor_open_request, tool_call
+from harness_requests import (
+    complete_leg_request, editor_open_request, source_restore_request, source_write_request, tool_call, worker_task,
+)
 from application_environment import sidecar_overrides
 
 
@@ -1135,13 +1137,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             st, resp = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', 'missing')}/restore",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "file_id": v1_row.get("file_id", ""),
-                    "root_id": root_id,
-                    "path": "notes.txt",
-                    "base": {"state": "content", "sha256": sha256_bytes(v2_text)},
-                },
+                source_restore_request(
+                    operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", ""),
+                    root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
+                ),
                 method="POST",
             )
             post_tree = hash_tree(proj)
@@ -1159,13 +1158,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             st, resp = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source/versions/{target_vid}/restore",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "file_id": v1_row.get("file_id", "missing"),
-                    "root_id": root_id,
-                    "path": "notes.txt",
-                    "base": {"state": "content", "sha256": base_sha},
-                },
+                source_restore_request(
+                    operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", "missing"),
+                    root_id=root_id, path="notes.txt", base={"state": "content", "sha256": base_sha},
+                ),
                 method="POST",
             )
             post_tree = hash_tree(proj)
@@ -1180,13 +1176,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         st, resp = _http_call(
             app,
             f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
-            {
-                "operation_id": op_id,
-                "file_id": v1_row.get("file_id", ""),
-                "root_id": root_id,
-                "path": "notes.txt",
-                "base": {"state": "content", "sha256": sha256_bytes(v2_text)},
-            },
+            source_restore_request(
+                operation_id=op_id, file_id=v1_row.get("file_id", ""),
+                root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
+            ),
             method="POST",
         )
         disk_sha = str(hash_file(proj / "notes.txt").get("sha256") or "")
@@ -1197,13 +1190,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             st2, resp2 = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
-                {
-                    "operation_id": op_id,
-                    "file_id": v1_row.get("file_id", ""),
-                    "root_id": root_id,
-                    "path": "notes.txt",
-                    "base": {"state": "content", "sha256": sha256_bytes(v2_text)},
-                },
+                source_restore_request(
+                    operation_id=op_id, file_id=v1_row.get("file_id", ""),
+                    root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
+                ),
                 method="POST",
             )
             typed_result["replay_status"] = st2
@@ -1243,10 +1233,9 @@ def _restore_e05_fixture(
         """, (project_id, root_id, rel, state, sha)) or {}
 
     def restore(selected: dict[str, Any], base: dict[str, str]) -> tuple[int, Any]:
-        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore", {
-            "operation_id": str(uuid.uuid4()), "file_id": selected["file_id"], "root_id": root_id,
-            "path": target_rel, "base": base,
-        }, method="POST")
+        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore", source_restore_request(
+            operation_id=str(uuid.uuid4()), file_id=selected["file_id"], root_id=root_id, path=target_rel, base=base,
+        ), method="POST")
 
     def write_text(path: str, text: str, encoding: str, base_sha: str) -> int:
         status, _ = _http_call(app, source_url, source_write_request(

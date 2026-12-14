@@ -3,7 +3,7 @@
 from uuid import uuid4
 
 from vocab_catalog import require_declared_members
-from harness_requests import source_write_request
+from harness_requests import source_restore_request, source_write_request
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb06_history import observe_file_versions, snapshot_rewind_boundary
@@ -70,10 +70,10 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         return facts
 
     if variant == "X02-v2-restore-pre-landing-version":
-        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore", {
-            "operation_id": str(uuid4()), "file_id": baseline["file_id"], "root_id": root_id, "path": TARGET,
-            "base": {"state": "content", "sha256": landed_sha},
-        }, method="POST")
+        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore", source_restore_request(
+            operation_id=str(uuid4()), file_id=baseline["file_id"], root_id=root_id, path=TARGET,
+            base={"state": "content", "sha256": landed_sha},
+        ), method="POST")
         checks.update(restore_applied=outcome == 200,
                       bytes_restored=hash_file(path)["sha256"] == baseline_sha,
                       anchor_preserved=any(msg.get("id") == anchor for msg in app.request(messages).get("messages", [])))
