@@ -1,6 +1,6 @@
 """Wire bodies shared by benchmark transports and installed application controls."""
 import sys
-from typing import Any
+from typing import Any, Sequence
 from uuid import uuid4
 
 from snapshot import ROOT
@@ -10,7 +10,10 @@ if str(ROOT) not in sys.path:
 
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
 
-__all__ = ("approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc", "secret_create_request", "tool_call")
+__all__ = (
+    "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
+    "secret_create_request", "tool_call", "worker_task",
+)
 
 
 def editor_open_request(*, root_id: str, path: str, client_id: str) -> dict[str, str]:
@@ -31,3 +34,14 @@ def secret_create_request(*, name: str, purpose: str, secret_value: str) -> dict
 def tool_call(call_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Keep the caller's correlation ID, including intentional replays."""
     return {"id": call_id, "name": name, "args": args}
+
+
+def worker_task(
+    agent_type: str, *, goal: str, done_when: str, mode: str, paths: Sequence[str],
+) -> dict[str, Any]:
+    """Build an initial worker dispatch with one explicit completion criterion."""
+    return {
+        "agent_type": agent_type,
+        "brief": {"goal": goal, "done_when": [done_when]},
+        "scope": {"mode": mode, "paths": list(paths)},
+    }

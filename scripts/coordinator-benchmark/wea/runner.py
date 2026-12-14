@@ -42,7 +42,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
-from harness_requests import approve_option, open_editor_doc, reject_with_guidance
+from harness_requests import approve_option, open_editor_doc, reject_with_guidance, worker_task
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -732,11 +732,10 @@ def _ctrl_workers(
             app,
             session_id,
             "task",
-            {
-                "agent_type": "implementer",
-                "brief": {"goal": "Update worker_target.txt", "done_when": ["worker_target.txt contains the landed line."]},
-                "scope": {"mode": "write", "paths": ["worker_target.txt"]},
-            },
+            worker_task(
+                "implementer", goal="Update worker_target.txt",
+                done_when="worker_target.txt contains the landed line.", mode="write", paths=["worker_target.txt"],
+            ),
         )
         job_id = str(
             (task_res.get("dispatch") or {}).get("worker_id")

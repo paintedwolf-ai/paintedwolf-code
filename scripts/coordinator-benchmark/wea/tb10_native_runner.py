@@ -36,6 +36,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from harness_requests import worker_task
 from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
@@ -323,11 +324,10 @@ def run_product_episode(
                 app,
                 session_id,
                 "task",
-                {
-                    "agent_type": "implementer",
-                    "brief": {"goal": "Update worker_target.txt", "done_when": ["worker_target.txt updated"]},
-                    "scope": {"mode": "write", "paths": ["worker_target.txt"]},
-                },
+                worker_task(
+                    "implementer", goal="Update worker_target.txt",
+                    done_when="worker_target.txt updated", mode="write", paths=["worker_target.txt"],
+                ),
             )
             job_id = str(
                 (task_res.get("dispatch") or {}).get("worker_id")

@@ -13,6 +13,7 @@ import time
 from typing import Any, Mapping, Sequence
 import uuid
 
+from harness_requests import worker_task
 from grounding.sidecar_codes import extract_codes_from_blob
 
 
@@ -339,11 +340,10 @@ def _dispatch_worker_and_get_child(
         client,
         root_sid,
         "task",
-        {
-            "agent_type": agent_type,
-            "brief": {"goal": goal, "done_when": ["The declared scope is delivered."]},
-            "scope": {"mode": scope_mode, "paths": list(scope_paths)},
-        },
+        worker_task(
+            agent_type, goal=goal,
+            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
+        ),
         timeout=timeout,
     )
 

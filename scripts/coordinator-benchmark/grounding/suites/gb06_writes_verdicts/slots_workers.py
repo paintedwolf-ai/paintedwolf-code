@@ -26,7 +26,7 @@ from .sidecar_support import (
     _query_worker_jobs,
     _wait_tool_result,
 )
-from harness_requests import tool_call
+from harness_requests import tool_call, worker_task
 
 
 def _dispatch_worker_and_get_child(
@@ -62,11 +62,10 @@ def _dispatch_worker_and_get_child(
         client,
         root_sid,
         "task",
-        {
-            "agent_type": agent_type,
-            "brief": {"goal": goal, "done_when": ["The declared scope is delivered."]},
-            "scope": {"mode": scope_mode, "paths": list(scope_paths)},
-        },
+        worker_task(
+            agent_type, goal=goal,
+            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
+        ),
         timeout=timeout,
     )
     task_tr = _wait_tool_result(db_path, root_sid, "task", task_cid, timeout=30.0)
