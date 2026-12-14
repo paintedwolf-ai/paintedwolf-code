@@ -119,7 +119,7 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 		return trimmedFrom, trimmedThrough, valid, !valid
 	}
 	for _, src := range source {
-		if messageview.IsHistoryCoverageNotice(src) && (src.ID == row.ID || row.ID == historyCoverageNoticeID) {
+		if messageview.IsHistoryCoverageNotice(src) && src.ID == row.ID {
 			if from, through, ok := parseOmissionSignal(src.HostSignalID); ok {
 				trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
 				return trimmedFrom, trimmedThrough, valid, !valid
@@ -138,6 +138,16 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 		}
 	}
 	_, from, through := (requestOmission{view: view}).interval(withoutNotice, firstDropped, throughDropped)
+	for _, before := range rows[:noticeIdx] {
+		if before.Ord > 0 && before.Ord >= from && before.Ord <= through {
+			from = before.Ord + 1
+		}
+		if messageview.IsHistoryCoverageNotice(before) {
+			if _, prevThrough, ok := parseCoverageNoticeInterval(before); ok && prevThrough >= from && prevThrough <= through {
+				from = prevThrough + 1
+			}
+		}
+	}
 	trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
 	return trimmedFrom, trimmedThrough, valid, false
 }
