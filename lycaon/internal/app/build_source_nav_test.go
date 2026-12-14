@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -421,12 +422,42 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
 	}
 
-	// 3. Perform an AUTHORIZED REAL COMMAND READ through the returned @output/reach/ pointer.
-	out2 := callDocumentProgram(t, f, "cat "+pointer)
+	// 3. Perform an AUTHORIZED REAL COMMAND READ through the returned @output/reach/ pointer
+	// from a nested working directory alongside an ordinary relative project path.
+	out2 := callDocumentProgram(t, f, "cd pkg && cat target.go && cat "+pointer)
 	if out2.Status != 0 {
-		t.Fatalf("authorized command read of %s failed: status=%d out=%+v", pointer, out2.Status, out2)
+		t.Fatalf("authorized nested-cwd command read of %s failed: status=%d out=%+v", pointer, out2.Status, out2)
+	}
+	if !strings.Contains(out2.Stdout, "func Alpha() int") {
+		t.Fatalf("nested-cwd relative project read missing target.go content:\n%s", out2.Stdout)
 	}
 	if !strings.Contains(out2.Stdout, "caller/use.go") || !strings.Contains(out2.Stdout, "Alpha") {
 		t.Fatalf("authorized read of %s missing expected external caller evidence:\n%s", pointer, out2.Stdout)
+	}
+
+	// 4. Permitted @scratch write + read from a nested working directory.
+	outScratch := callDocumentProgram(t, f, "cd pkg && cat target.go > @scratch/copied.go && cat @scratch/copied.go")
+	if outScratch.Status != 0 || !strings.Contains(outScratch.Stdout, "func Alpha() int") {
+		t.Fatalf("nested-cwd @scratch write/read failed: status=%d out=%+v", outScratch.Status, outScratch)
+	}
+
+	// 5. @output write refusal from a nested working directory (@output stays read-only).
+	if rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > @output/reach/forbidden.txt"); writeErr == nil {
+		if !strings.Contains(rawWrite, `"status":1`) && !strings.Contains(rawWrite, `"refusal"`) {
+			t.Fatalf("expected @output write refusal, got raw=%q", rawWrite)
+		}
+	}
+
+	// 6. Session isolation: a different session cannot read this session's @output/reach/ view.
+	otherTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "other-session-id", ProjectID: proj.ID},
+		Host: tools.InvocationHost{
+			SessionScratchDir:  t.TempDir(),
+			SessionOutputDir:   t.TempDir(),
+			SessionOutputViews: outputViews,
+		},
+	}
+	if _, isoErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, pointer); isoErr == nil {
+		t.Fatalf("session isolation failed: other session read %s", pointer)
 	}
 }
