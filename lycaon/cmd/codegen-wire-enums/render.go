@@ -84,9 +84,9 @@ func renderGo(e EnumDef) ([]byte, error) {
 	}
 	b.WriteString(")\n")
 	if e.GoUntyped {
-		// A tool schema needs the same group predicate at the Go validation
-		// boundary. Storage-only declarations still emit plain constants.
-		if len(e.ToolSchemas) > 0 {
+		// Wire and tool projections need the same group checks in Go.
+		// Storage-only declarations still emit plain constants.
+		if e.projectsToOpenAPI() || len(e.ToolSchemas) > 0 {
 			if err := renderGoGroups(&b, e); err != nil {
 				return nil, err
 			}
