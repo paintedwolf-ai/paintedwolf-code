@@ -19,7 +19,7 @@ func TestVocabularyCollectionsFollowUsesAndDomains(t *testing.T) {
 		"docs/openapi/vocab/Region.yaml":                                                 "name: Region\nvalues: [{id: left}, {id: right}, {id: center}]\n",
 		platform + "tools/native-tools.yaml":                                             "native: {stock: [lookup, scan]}",
 		platform + "tools/lycaon-tools.yaml":                                             "{}",
-		platform + "policy/second.yaml": "{}",
+		platform + "policy/second.yaml":                                                  "{}",
 		platform + "policy/sample.yaml":                                                  "{}",
 		platform + "host/providers.yaml":                                                 "providers: [{kind: built}, {kind: cloud}]",
 		platform + "host/coordinator-surfaces.yaml":                                      "{read_only: {}, mutating: {}}",
@@ -43,7 +43,7 @@ json.dumps({"left": 1, "right": 2, "center": 3})
 		"lycaon-den/src/view.ts": `import type { Side as S } from "./api/types.ts";
 const labels: Record<S, number> = {left: 1, right: 2};
 `,
-		"lycaon/config/tool.yaml": "enum: [left, right] # codegen:Side\n",
+		"lycaon/config/tool.yaml":   "enum: [left, right] # codegen:Side\n",
 		"lycaon/config/sample.yaml": "argv: [x, y, z]\n",
 	}
 	mutations := map[string]string{
@@ -65,7 +65,7 @@ function demo<Side>() { const labels: Record<Side, number> = {left: 1, right: 2}
 		"lycaon-den/src/union.ts": `import type { Side, Region } from "./api/types.ts";
 const labels: Record<Side, number> | Record<Region, number> = {left: 1, right: 2};
 `,
-		"lycaon/config/forged.yaml": "enum: [left, right, center] # codegen:Side\n",
+		"lycaon/config/forged.yaml":     "enum: [left, right, center] # codegen:Side\n",
 		"lycaon/config/validation.yaml": "argv: [left, right, center]\n",
 	}
 	for _, changed := range []bool{false, true} {

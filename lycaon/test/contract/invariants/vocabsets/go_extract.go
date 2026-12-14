@@ -90,12 +90,12 @@ func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, modul
 	// A directly initialized diagnostic payload is a record. Errors carry
 	// concrete values in Data, whereas the keys of dispatch tables and
 	// validation maps participate in membership decisions.
-	if len(parents)>1 {
+	if len(parents) > 1 {
 		kv, field := parents[len(parents)-1].(*ast.KeyValueExpr)
 		outer, composite := parents[len(parents)-2].(*ast.CompositeLit)
-		if field && composite && kv.Value==lit {
-			if id,ok:=kv.Key.(*ast.Ident);ok && id.Name=="Data" {
-				if named,ok:=info.TypeOf(outer).(*types.Named);ok && named.Obj().Pkg()!=nil && named.Obj().Pkg().Path()==module+"/internal/toolrejection" && named.Obj().Name()=="ToolReject" {
+		if field && composite && kv.Value == lit {
+			if id, ok := kv.Key.(*ast.Ident); ok && id.Name == "Data" {
+				if named, ok := info.TypeOf(outer).(*types.Named); ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == module+"/internal/toolrejection" && named.Obj().Name() == "ToolReject" {
 					return "tool rejection payload"
 				}
 			}

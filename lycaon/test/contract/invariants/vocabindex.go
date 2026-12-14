@@ -12,12 +12,12 @@ import (
 // Vocabulary is one closed set of string identifiers declared by an OpenAPI
 // vocabulary file or a bundled host catalog.
 type Vocabulary struct {
-	Name      string
-	Kind      string // "wire-vocab" or "catalog"
-	Source    string // repo-relative path of the source file or directory
-	Values    map[string]bool
-	Retired   map[string]bool
-	GoPackage string
+	Name        string
+	Kind        string // "wire-vocab" or "catalog"
+	Source      string // repo-relative path of the source file or directory
+	Values      map[string]bool
+	Retired     map[string]bool
+	GoPackage   string
 	ToolSchemas []string
 	// LoaderPrefixes lists repo-relative path prefixes that define, generate,
 	// or load this vocabulary and are therefore authoritative rather than copies.
@@ -117,10 +117,10 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 }
 
 type wireVocabFile struct {
-	Name      string `yaml:"name"`
-	GoPackage string `yaml:"go_package"`
+	Name        string   `yaml:"name"`
+	GoPackage   string   `yaml:"go_package"`
 	ToolSchemas []string `yaml:"tool_schemas"`
-	Values    []struct {
+	Values      []struct {
 		ID      string `yaml:"id"`
 		Retired bool   `yaml:"retired"`
 	} `yaml:"values"`
@@ -171,7 +171,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			Values:         vals,
 			Retired:        retired,
 			GoPackage:      goPkg,
-			ToolSchemas: doc.ToolSchemas,
+			ToolSchemas:    doc.ToolSchemas,
 			LoaderPrefixes: loaders,
 		})
 	}
