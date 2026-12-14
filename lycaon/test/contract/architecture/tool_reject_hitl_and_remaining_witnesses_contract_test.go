@@ -76,11 +76,20 @@ func batch6AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/file_change_review_gate.go":
 		return true
 	case "internal/toolexecution/direct_ip_capability.go":
-		return site.Line == 146
+		return slices.Contains(site.Codes, isolation.CodeSocksProxyInvalid)
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 65 || site.Line == 164
+		return slices.Contains(site.Codes, isolation.CodeApprovalUnavailable) ||
+			slices.Contains(site.Codes, isolation.CodeExecutionCapabilityDenied)
 	case "internal/toolexecution/approval_plan_reject.go":
-		return site.Line == 48
+		if !slices.Contains(site.Codes, isolation.CodeApprovalUnavailable) {
+			return false
+		}
+		for _, route := range site.Decisions {
+			if slices.Contains(route.Producers(), "field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status") {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}
@@ -134,7 +143,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 1. internal/toolexecution/host_resources.go:52 — hostResourceSource == nil.
+	// 1. internal/toolexecution/host_resources.go — hostResourceSource == nil.
 	execNoHostRes := newBatch6Executor(t, nil)
 	_, err := execNoHostRes.Invoke(ctx, "command", map[string]any{
 		"command":            "echo hostres",
@@ -147,7 +156,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
 	)
 
-	// 2. internal/toolexecution/host_resources.go:67 — unmet host resources.
+	// 2. internal/toolexecution/host_resources.go — unmet host resources.
 	execUnmetHostRes := newBatch6Executor(t, nil)
 	execUnmetHostRes.Network.SetHostResourceConnectionSource(func(
 		context.Context,
@@ -168,7 +177,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
 	)
 
-	// 3. internal/toolexecution/host_resources.go:123 — unsupported non-unix transport.
+	// 3. internal/toolexecution/host_resources.go — unsupported non-unix transport.
 	execBadTransport := newBatch6Executor(t, nil)
 	execBadTransport.Network.SetHostResourceConnectionSource(func(
 		context.Context,
@@ -195,7 +204,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/hostresources.LocalServiceEndpoint.Transport",
 	)
 
-	// 4. internal/toolexecution/direct_ip_capability.go:146 — socks_proxy incompatible with direct_ip.
+	// 4. internal/toolexecution/direct_ip_capability.go — socks_proxy incompatible with direct_ip.
 	execDirectIPSocks := newBatch6Executor(t, nil)
 	socksTC := baseTC
 	socksTC.Local.SocksProxyEnv = true
@@ -214,7 +223,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
 	)
 
-	// 5. internal/toolexecution/execution_capability_review.go:65 — evaluatePreSpawn nil (no approvalGate).
+	// 5. internal/toolexecution/execution_capability_review.go — evaluatePreSpawn nil (no approvalGate).
 	execHostNoGate := newBatch6Executor(t, nil)
 	_, err = execHostNoGate.Invoke(ctx, "command", map[string]any{
 		"command":            "echo host",
@@ -234,7 +243,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Cited:     []gate.Fact{{Gate: api.GateUnobservedChannel, Key: "boundary.execution", Value: "host_execution", Source: "host"}},
 	}
 
-	// 6. internal/toolexecution/execution_capability_review.go:164 —
+	// 6. internal/toolexecution/execution_capability_review.go —
 	// checkpoint rejected -> SANDBOX_EXECUTION_CAPABILITY_DENIED.
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(
@@ -254,7 +263,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
 	)
 
-	// 7. internal/toolexecution/approval_plan_reject.go:48 — checkpoint expired -> SANDBOX_APPROVAL_UNAVAILABLE.
+	// 7. internal/toolexecution/approval_plan_reject.go — checkpoint expired -> SANDBOX_APPROVAL_UNAVAILABLE.
 	execHostExpired := newBatch6Executor(t, nil)
 	execHostExpired.Approvals.SetCheckpointManager(
 		ctx,
@@ -273,7 +282,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 	)
 
-	// 9. internal/toolexecution/process_review.go:33 — ProcessReview with no approval gate.
+	// 9. internal/toolexecution/process_review.go — ProcessReview with no approval gate.
 	execProcNoGate := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		return "", tc.Execution.ProcessReview(ctx, "list", nil)
 	})
@@ -285,7 +294,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
 	)
 
-	// 10. internal/toolexecution/file_change_review_gate.go:97 — FileChangeReview denied by approval gate.
+	// 10. internal/toolexecution/file_change_review_gate.go — FileChangeReview denied by approval gate.
 	outsideFile := filepath.Join(t.TempDir(), "denied.txt")
 	execFileDeny := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		return "", tc.Files.FileChangeReview(ctx, []tools.FileChange{{Path: outsideFile}})
