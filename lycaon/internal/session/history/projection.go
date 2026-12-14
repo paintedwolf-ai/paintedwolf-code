@@ -357,13 +357,28 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 			return history
 		}
 		if len(postNotices) > 0 {
-			var tailOldest int64
-			for _, msg := range tail {
-				if msg.Ord > 0 && (tailOldest == 0 || msg.Ord < tailOldest) {
-					tailOldest = msg.Ord
+			fallbackOrd := int64(0)
+			for i, msg := range history {
+				if messageview.IsHistoryCoverageNotice(msg) {
+					if _, _, ok := parseCoverageNoticeInterval(msg); !ok {
+						for _, next := range history[i+1:] {
+							if next.Ord > effectiveCovered {
+								fallbackOrd = next.Ord
+								break
+							}
+						}
+						break
+					}
 				}
 			}
-			combined = insertHistoryCoverageNotices(combined, postNotices, tailOldest)
+			if fallbackOrd == 0 {
+				for _, msg := range tail {
+					if msg.Ord > 0 && (fallbackOrd == 0 || msg.Ord < fallbackOrd) {
+						fallbackOrd = msg.Ord
+					}
+				}
+			}
+			combined = insertHistoryCoverageNotices(combined, postNotices, fallbackOrd)
 		}
 	}
 	return api.FilterPromptHistory(combined)
