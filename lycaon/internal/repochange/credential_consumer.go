@@ -354,29 +354,76 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	}
 }
 
-// addAnchoredCredentialDir verifies every ancestor component of relSlash under
-// rootHandle before installing the watch and re-verifies identity immediately
-// after Add so an ancestor replaced with a symlink can never leave an outside
-// watch active.
+// addAnchoredCredentialDir opens relSlash strictly through rootHandle (never
+// following symlinks) and installs an identity-bound watch on that open
+// directory handle. If the platform backend does not support identity-bound
+// registration, it refuses unsafe path registration and records explicit
+// uncertainty instead of installing an unanchored path.
 func (w *worktreeWatcher) addAnchoredCredentialDir(rootHandle *os.Root, absPath, relSlash string, cost int, measured bool) addOutcome {
-	expectedInfo, ok := verifyAnchoredDir(rootHandle, w.root, relSlash)
-	if !ok {
+	if _, ok := verifyAnchoredDir(rootHandle, w.root, relSlash); !ok {
 		return addFailed
 	}
-	var outcome addOutcome
+	dirFile, err := rootHandle.Open(filepath.FromSlash(relSlash))
+	if err != nil {
+		return addFailed
+	}
+	defer func() { _ = dirFile.Close() }()
+	info, err := dirFile.Stat()
+	if err != nil || !info.IsDir() {
+		return addFailed
+	}
 	if measured {
-		outcome = w.addMeasuredDirFor(absPath, watchConsumerCredential)
-	} else {
-		outcome = w.addDirFor(absPath, cost, watchConsumerCredential)
+		if !descriptors.WatchEntryDescriptors {
+			cost = descriptors.DirectoryCost(0)
+		} else {
+			entries, readErr := dirFile.ReadDir(-1)
+			if readErr != nil {
+				return addFailed
+			}
+			cost = descriptors.DirectoryCost(len(entries))
+			if cost > descriptors.DirectoryCostCeiling() {
+				return addExhausted
+			}
+		}
 	}
-	if outcome != addRegistered {
-		return outcome
-	}
-	if !confirmAnchoredDirIdentity(rootHandle, w.root, absPath, relSlash, expectedInfo) {
-		w.releaseSubtreeFor(absPath, watchConsumerCredential)
+	return w.addAnchoredDirFor(absPath, dirFile, cost, watchConsumerCredential)
+}
+
+func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, cost int, consumer watchConsumers) addOutcome {
+	anchored, ok := w.watcher.(anchoredPlatformWatcher)
+	if !ok {
 		w.bumpLossEpoch()
 		return addFailed
 	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, exists := w.watched[path]; exists {
+		if w.watchOwners == nil {
+			w.watchOwners = map[string]watchConsumers{}
+		}
+		w.watchOwners[path] = w.consumersOfLocked(path) | consumer
+		return addRegistered
+	}
+	if w.recursive {
+		cost = 0
+	} else if len(w.watched) >= w.maxDirs || !w.budget.Take(cost) {
+		return addExhausted
+	}
+	if err := anchored.AddAnchored(path, dir); err != nil {
+		w.budget.Give(cost)
+		w.noteRegistrationFailureLocked(path, err)
+		if errors.Is(err, errAnchoredWatchUnsupported) {
+			w.lossEpoch++
+		}
+		return addFailed
+	}
+	w.watchLimit = false
+	w.watched[path] = cost
+	if w.watchOwners == nil {
+		w.watchOwners = map[string]watchConsumers{}
+	}
+	w.watchOwners[path] = consumer
+	w.spent += cost
 	return addRegistered
 }
 
@@ -399,27 +446,6 @@ func verifyAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (os.FileI
 		lastInfo = info
 	}
 	return lastInfo, lastInfo != nil
-}
-
-func confirmAnchoredDirIdentity(rootHandle *os.Root, rootPath, absPath, relSlash string, expected os.FileInfo) bool {
-	if expected == nil {
-		return false
-	}
-	postRoot, err := rootHandle.Lstat(filepath.FromSlash(relSlash))
-	if err != nil || postRoot.Mode()&os.ModeSymlink != 0 || !postRoot.IsDir() || !os.SameFile(expected, postRoot) {
-		return false
-	}
-	postAbs, err := os.Lstat(absPath)
-	if err != nil || postAbs.Mode()&os.ModeSymlink != 0 || !postAbs.IsDir() || !os.SameFile(expected, postAbs) {
-		return false
-	}
-	physRoot := physicalDir(rootPath)
-	physAbs := physicalDir(absPath)
-	if physRoot == "" || physAbs == "" {
-		return false
-	}
-	_, within := relWithinRoot(physRoot, physAbs)
-	return within
 }
 
 func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {

@@ -161,6 +161,46 @@ func (w *fsnotifyPlatformWatcher) Add(path string) error {
 	return nil
 }
 
+type anchoredBackendStream interface {
+	AddAt(logicalPath string, dir *os.File) (uint64, error)
+}
+
+// AddAnchored installs a watch bound to the open root-confined directory handle
+// without resolving path through the filesystem. Backends that do not support
+// fd-bound registration fail explicitly rather than falling back to path Add.
+func (w *fsnotifyPlatformWatcher) AddAnchored(path string, dir *os.File) error {
+	m := w.mux
+	m.ops.Lock()
+	defer m.ops.Unlock()
+	if w.closed {
+		return fsnotify.ErrClosed
+	}
+	anchored, ok := m.fw.(anchoredBackendStream)
+	if !ok {
+		return errAnchoredWatchUnsupported
+	}
+	stream := filepath.Clean(path)
+	regID, err := anchored.AddAt(stream, dir)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	previous, moved := w.streamPaths[path]
+	moved = moved && previous != stream
+	released := moved && m.unrouteLocked(w, path, previous)
+	w.streamPaths[path] = stream
+	if m.routes[stream] == nil {
+		m.routes[stream] = map[*fsnotifyPlatformWatcher]string{}
+	}
+	m.routes[stream][w] = path
+	m.routeReg[stream] = regID
+	m.mu.Unlock()
+	if released {
+		_ = m.fw.Remove(previous)
+	}
+	return nil
+}
+
 func (w *fsnotifyPlatformWatcher) Remove(path string) error {
 	m := w.mux
 	m.ops.Lock()

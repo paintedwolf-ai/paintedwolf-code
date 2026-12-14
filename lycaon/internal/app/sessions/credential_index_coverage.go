@@ -13,11 +13,15 @@ import (
 
 // maxInvalidatedRepairs bounds consecutive full scans invalidated by ongoing
 // watcher loss or unavailable coverage before surfacing a retryable error.
-const maxInvalidatedRepairs = 2
+const (
+	maxInvalidatedRepairs    = 2
+	credentialStartupTimeout = 30 * time.Second
+)
 
 var (
 	errCredentialCoverageLost        = errors.New("credential watcher coverage lost during scan")
 	errCredentialCoverageUnavailable = errors.New("credential watcher coverage unavailable")
+	errCredentialStartupTimeout      = errors.New("credential watcher startup timed out")
 )
 
 func isCoverageFailure(err error) bool {
