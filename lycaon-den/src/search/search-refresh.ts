@@ -1,24 +1,25 @@
 import type { SearchResponse } from "../api/types.ts";
+import { SEARCH_ISSUE_REASON } from "../api/vocab.generated.ts";
 
 /** The file index is building or refreshing; its source_index events announce each new generation. */
 function catalogWarming(result: Pick<SearchResponse, "issues">): boolean {
   return result.issues?.some((issue) =>
-    issue.reason === "catalog_warming" ||
-    issue.reason === "catalog_incomplete" ||
-    issue.reason === "catalog_refreshing",
+    issue.reason === SEARCH_ISSUE_REASON.CATALOG_WARMING ||
+    issue.reason === SEARCH_ISSUE_REASON.CATALOG_INCOMPLETE ||
+    issue.reason === SEARCH_ISSUE_REASON.CATALOG_REFRESHING,
   ) ?? false;
 }
 
 /** Indexing can fill missing generations and incomplete tree coverage. */
 export function searchWarming(result: Pick<SearchResponse, "issues">): boolean {
-  return catalogWarming(result) || (result.issues?.some((issue) => issue.reason === "index_warming") ?? false);
+  return catalogWarming(result) || (result.issues?.some((issue) => issue.reason === SEARCH_ISSUE_REASON.INDEX_WARMING) ?? false);
 }
 
 /** The interactive budget cut the answer short; the complete budget can extend it. */
 export function searchNeedsRefinement(result: Pick<SearchResponse, "issues">): boolean {
   return result.issues?.some((issue) =>
-    issue.reason === "result_limit" || issue.reason === "time_budget" ||
-    issue.reason === "symbol_pending" || issue.reason === "index_warming",
+    issue.reason === SEARCH_ISSUE_REASON.RESULT_LIMIT || issue.reason === SEARCH_ISSUE_REASON.TIME_BUDGET ||
+    issue.reason === SEARCH_ISSUE_REASON.SYMBOL_PENDING || issue.reason === SEARCH_ISSUE_REASON.INDEX_WARMING,
   ) ?? false;
 }
 
@@ -32,7 +33,7 @@ export function createSearchRefresh({ retryCatalog = true }: RefreshOptions = {}
   // Pending symbols retain a frontier and can advance without background indexing.
   const searchCanAdvance = (result: Pick<SearchResponse, "issues">) =>
     (retryCatalog && catalogWarming(result)) || (result.issues?.some((issue) =>
-      issue.reason === "index_warming" || issue.reason === "symbol_pending",
+      issue.reason === SEARCH_ISSUE_REASON.INDEX_WARMING || issue.reason === SEARCH_ISSUE_REASON.SYMBOL_PENDING,
     ) ?? false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
@@ -45,7 +46,7 @@ export function createSearchRefresh({ retryCatalog = true }: RefreshOptions = {}
   const schedule = (result: Pick<SearchResponse, "issues">, rerun: () => void) => {
     clear();
     if (!searchCanAdvance(result)) { reset(); return; }
-    const pendingSymbols = result.issues?.some((issue) => issue.reason === "symbol_pending") ?? false;
+    const pendingSymbols = result.issues?.some((issue) => issue.reason === SEARCH_ISSUE_REASON.SYMBOL_PENDING) ?? false;
     if (pendingSymbols) {
       if (symbolAttempts >= 20) return;
       symbolAttempts++;
