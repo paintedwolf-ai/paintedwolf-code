@@ -38,3 +38,86 @@ func TestActivitySnapshotsReplaceMissedEdges(t *testing.T) {
 		})
 	}
 }
+
+type recordingActivityObserver struct {
+	events []api.ActivityEvent
+}
+
+func (r *recordingActivityObserver) ObserveActivity(ev api.ActivityEvent) {
+	r.events = append(r.events, ev)
+}
+
+func TestActivitySnapshotRejectsReorderedActiveAndStaleProgress(t *testing.T) {
+	obs := &recordingActivityObserver{}
+	publisher := &Publisher{ActivityObserver: obs}
+	started := time.Now().UTC()
+
+	first := api.ActivityEvent{
+		ActivityID: "lease-cred-1",
+		SessionID:  "sess-1",
+		Kind:       api.ActivityKindIndexingCredentials,
+		Status:     api.ActivityStatusActive,
+		StartedAt:  started,
+		Role:       api.ActivityCallRoleCoordinator,
+		Indexing: &api.CredentialIndexingProgress{
+			RootID:                        "r1",
+			RootLabel:                     "repo",
+			DirectoriesVisited:            25,
+			CredentialFilesRead:           2,
+			StepSequence:                  2,
+			CumulativeDirectoriesVisited:  80,
+			CumulativeCredentialFilesRead: 4,
+		},
+	}
+	publisher.PublishActivity(t.Context(), "project", "sess-1", first)
+
+	// Stale earlier step_sequence must be rejected.
+	staleStep := first
+	staleStep.Indexing = &api.CredentialIndexingProgress{
+		RootID:                        "r1",
+		RootLabel:                     "repo",
+		DirectoriesVisited:            10,
+		CredentialFilesRead:           1,
+		StepSequence:                  1,
+		CumulativeDirectoriesVisited:  10,
+		CumulativeCredentialFilesRead: 1,
+	}
+	publisher.PublishActivity(t.Context(), "project", "sess-1", staleStep)
+	if len(obs.events) != 1 {
+		t.Fatalf("stale step should not publish; got %d events", len(obs.events))
+	}
+
+	// Next step with lower reported cumulative count preserves monotonic high-water mark.
+	nextStep := first
+	nextStep.Indexing = &api.CredentialIndexingProgress{
+		RootID:                        "r1",
+		RootLabel:                     "repo",
+		DirectoriesVisited:            3,
+		CredentialFilesRead:           0,
+		StepSequence:                  3,
+		CumulativeDirectoriesVisited:  50,
+		CumulativeCredentialFilesRead: 2,
+	}
+	publisher.PublishActivity(t.Context(), "project", "sess-1", nextStep)
+	snap := publisher.SessionActivities("sess-1")
+	if len(snap) != 1 || snap[0].Indexing == nil {
+		t.Fatalf("expected 1 active indexing lease, got %+v", snap)
+	}
+	if snap[0].Indexing.CumulativeDirectoriesVisited != 80 || snap[0].Indexing.CumulativeCredentialFilesRead != 4 {
+		t.Fatalf("cumulative counters regressed: %+v", snap[0].Indexing)
+	}
+	// Mutating snapshot must not mutate stored Indexing.
+	snap[0].Indexing.DirectoriesVisited = 999
+	if publisher.SessionActivities("sess-1")[0].Indexing.DirectoriesVisited != 3 {
+		t.Fatal("snapshot mutation altered stored Indexing")
+	}
+
+	// Terminal done edge closes lease; subsequent reordered active edge must not resurrect it.
+	done := first
+	done.Status = api.ActivityStatusDone
+	publisher.PublishActivity(t.Context(), "project", "sess-1", done)
+	publisher.PublishActivity(t.Context(), "project", "sess-1", first)
+	if got := publisher.SessionActivities("sess-1"); len(got) != 0 {
+		t.Fatalf("reordered active edge resurrected closed lease: %+v", got)
+	}
+}

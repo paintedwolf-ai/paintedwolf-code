@@ -14,11 +14,13 @@ import (
 )
 
 type activityLease struct {
-	mu           sync.Mutex
-	event        api.ActivityEvent
-	publish      func(api.ActivityEvent)
-	lastProgress time.Time
-	finished     bool
+	mu              sync.Mutex
+	event           api.ActivityEvent
+	publish         func(api.ActivityEvent)
+	lastProgress    time.Time
+	activeMonitorID uint64
+	activeStateSeq  uint64
+	finished        bool
 }
 
 func activityCallRole(role observability.CallRole) api.ActivityCallRole {
@@ -98,8 +100,34 @@ func (l *turnProjection) beginActivity(
 	}}
 }
 
-// reportLocalPhase updates the local preparation phase and stalled flag on an open lease.
-func (a *activityLease) reportLocalPhase(phase api.ActivityLocalPhase, stalled bool) {
+// advanceMonitor moves the lease to a newer foreground preparation monitor
+// generation, rejecting any delayed callbacks from superseded monitors.
+func (a *activityLease) advanceMonitor(monitorID uint64, phase api.ActivityLocalPhase) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.finished || a.publish == nil || monitorID < a.activeMonitorID {
+		return
+	}
+	if monitorID > a.activeMonitorID {
+		a.activeMonitorID = monitorID
+		a.activeStateSeq = 0
+	}
+	changed := a.event.LocalPhase != phase || a.event.Stalled
+	a.event.LocalPhase = phase
+	a.event.Stalled = false
+	if changed {
+		a.publish(a.event)
+	}
+}
+
+// reportLocalPhase updates the local preparation phase and stalled flag on an
+// open lease, rejecting delayed updates from superseded monitors or progress
+// generations. Callers invoke this outside monitor locks; a.mu serializes
+// lease publication so earlier generations cannot overtake newer ones.
+func (a *activityLease) reportLocalPhase(monitorID, stateSeq uint64, phase api.ActivityLocalPhase, stalled bool) {
 	if a == nil {
 		return
 	}
@@ -108,12 +136,24 @@ func (a *activityLease) reportLocalPhase(phase api.ActivityLocalPhase, stalled b
 	if a.finished || a.publish == nil {
 		return
 	}
-	if a.event.LocalPhase == phase && a.event.Stalled == stalled {
+	if monitorID < a.activeMonitorID {
 		return
 	}
+	if monitorID == a.activeMonitorID && stateSeq > 0 && stateSeq <= a.activeStateSeq {
+		return
+	}
+	if monitorID > a.activeMonitorID {
+		a.activeMonitorID = monitorID
+		a.activeStateSeq = stateSeq
+	} else if stateSeq > a.activeStateSeq {
+		a.activeStateSeq = stateSeq
+	}
+	changed := a.event.LocalPhase != phase || a.event.Stalled != stalled
 	a.event.LocalPhase = phase
 	a.event.Stalled = stalled
-	a.publish(a.event)
+	if changed {
+		a.publish(a.event)
+	}
 }
 
 // report publishes progress for an open lease. After the call returns, only

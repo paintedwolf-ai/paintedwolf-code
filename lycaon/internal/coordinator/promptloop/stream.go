@@ -350,8 +350,11 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	defer finishPreparing()
 	preparationStarted := time.Now()
 	logBaseCtx := context.WithoutCancel(ctx)
-	prepBaseCtx := observability.WithPrepStallObserver(ctx, func(snap observability.PrepStallSnapshot) {
-		prepLease.reportLocalPhase(mapPrepPhaseToLocalPhase(snap.Phase), true)
+	prepBaseCtx := observability.WithPrepStateObserver(ctx, func(st observability.PrepProgressState) {
+		prepLease.reportLocalPhase(st.MonitorID, st.StateSeq, mapPrepPhaseToLocalPhase(st.Phase), st.Stalled)
+	})
+	prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, func(snap observability.PrepStallSnapshot) {
+		prepLease.reportLocalPhase(snap.MonitorID, snap.StateSeq, mapPrepPhaseToLocalPhase(snap.Phase), true)
 		slog.WarnContext(logBaseCtx, "local preparation stalled",
 			"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
 			"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
@@ -361,6 +364,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, l.Deps.OnPrepStall)
 	}
 	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
+	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
 	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
 	prepSpan.MarkInfoTerminal()
 	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
@@ -411,8 +415,8 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	// Measure the coordinator's outbound gate separately from local assembly
 	// and stop the local no-progress monitor as soon as transport dispatch begins.
-	prepLease.reportLocalPhase(api.ActivityLocalPhaseOutboundGate, false)
 	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "outbound_gate", l.Deps.PrepClock)
+	prepLease.advanceMonitor(gateMon.ID(), api.ActivityLocalPhaseOutboundGate)
 	defer gateMon.Stop()
 	var dispatched atomic.Bool
 	finishGateAndPreparing := func() {

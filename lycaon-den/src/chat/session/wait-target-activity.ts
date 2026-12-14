@@ -77,20 +77,28 @@ export function formatIndexingCredentialsActivity(
   return `${verb} in ${root_label}${suffix} · ${folders} · ${files}`;
 }
 
+export type LeaseIndexingHighWater = {
+  stepSeq: number;
+  dirs: number;
+  files: number;
+  cumDirs: number;
+  cumFiles: number;
+};
+
 export function isStaleIndexingProgress(
   existing: CredentialIndexingProgress | undefined,
   incoming: CredentialIndexingProgress | undefined,
+  highWater?: LeaseIndexingHighWater,
 ): boolean {
-  if (!existing || !incoming) return false;
-  const prevSeq = existing.step_sequence ?? 0;
+  if (!incoming) return false;
+  const prevSeq = Math.max(existing?.step_sequence ?? 0, highWater?.stepSeq ?? 0);
   const nextSeq = incoming.step_sequence ?? 0;
   if (prevSeq > 0 && nextSeq > 0) {
     if (nextSeq < prevSeq) return true;
     if (nextSeq === prevSeq) {
-      if (
-        incoming.directories_visited < existing.directories_visited ||
-        incoming.credential_files_read < existing.credential_files_read
-      ) {
+      const prevDirs = Math.max(existing?.directories_visited ?? 0, highWater?.dirs ?? 0);
+      const prevFiles = Math.max(existing?.credential_files_read ?? 0, highWater?.files ?? 0);
+      if (incoming.directories_visited < prevDirs || incoming.credential_files_read < prevFiles) {
         return true;
       }
     }
@@ -98,19 +106,11 @@ export function isStaleIndexingProgress(
   return false;
 }
 
-export type RootIndexingHighWater = {
-  stepSeq: number;
-  cumDirs: number;
-  cumFiles: number;
-};
-
 export function mergeMonotonicIndexingProgress(
   existing: CredentialIndexingProgress | undefined,
   incoming: CredentialIndexingProgress,
-  highWater?: RootIndexingHighWater,
-): { merged: CredentialIndexingProgress; nextHighWater: RootIndexingHighWater } {
-  const prevSeq = Math.max(existing?.step_sequence ?? 0, highWater?.stepSeq ?? 0);
-  const nextSeq = Math.max(incoming.step_sequence ?? 0, prevSeq);
+  highWater?: LeaseIndexingHighWater,
+): { merged: CredentialIndexingProgress; nextHighWater: LeaseIndexingHighWater } {
   const prevCumDirs = Math.max(
     existing?.cumulative_directories_visited ?? existing?.directories_visited ?? 0,
     highWater?.cumDirs ?? 0,
@@ -124,12 +124,14 @@ export function mergeMonotonicIndexingProgress(
   const cumDirs = Math.max(prevCumDirs, incomingCumDirs);
   const cumFiles = Math.max(prevCumFiles, incomingCumFiles);
 
-  const sameStep = (existing?.step_sequence ?? 0) === (incoming.step_sequence ?? 0);
-  const dirs = sameStep && existing
-    ? Math.max(existing.directories_visited, incoming.directories_visited)
+  const prevSeq = Math.max(existing?.step_sequence ?? 0, highWater?.stepSeq ?? 0);
+  const nextSeq = incoming.step_sequence ?? 0;
+  const sameStep = nextSeq === prevSeq;
+  const dirs = sameStep
+    ? Math.max(existing?.directories_visited ?? 0, highWater?.dirs ?? 0, incoming.directories_visited)
     : incoming.directories_visited;
-  const files = sameStep && existing
-    ? Math.max(existing.credential_files_read, incoming.credential_files_read)
+  const files = sameStep
+    ? Math.max(existing?.credential_files_read ?? 0, highWater?.files ?? 0, incoming.credential_files_read)
     : incoming.credential_files_read;
 
   const merged: CredentialIndexingProgress = {
@@ -137,9 +139,6 @@ export function mergeMonotonicIndexingProgress(
     directories_visited: dirs,
     credential_files_read: files,
   };
-  if (incoming.step_sequence !== undefined || nextSeq > 0) {
-    merged.step_sequence = nextSeq;
-  }
   if (incoming.cumulative_directories_visited !== undefined || cumDirs > dirs) {
     merged.cumulative_directories_visited = cumDirs;
   }
@@ -148,7 +147,13 @@ export function mergeMonotonicIndexingProgress(
   }
   return {
     merged,
-    nextHighWater: { stepSeq: nextSeq, cumDirs, cumFiles },
+    nextHighWater: {
+      stepSeq: Math.max(prevSeq, nextSeq),
+      dirs,
+      files,
+      cumDirs,
+      cumFiles,
+    },
   };
 }
 

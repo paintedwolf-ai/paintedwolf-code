@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -136,4 +138,122 @@ func TestCredentialWaitShownAfterFastBuildPublishesNothing(t *testing.T) {
 	release()
 	testutil.FailErr(t, "await credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"}))
 	recorder.none(t)
+}
+
+func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *testing.T) {
+	files, recorder, ticks, release := blockedCredentialWait(t)
+	armed := make(chan struct{}, 8)
+	baseAfter := files.index.after
+	files.index.after = func(d time.Duration) <-chan time.Time {
+		armed <- struct{}{}
+		return baseAfter(d)
+	}
+
+	coordCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+		SessionID: "session-1",
+		TurnID:    "turn-1",
+		AttemptID: "attempt-1",
+		CallID:    "call-coord-1",
+		Role:      observability.CallRoleCoordinator,
+	})
+	utilCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+		SessionID: "session-1",
+		CallID:    "call-title-1",
+		Role:      observability.CallRoleUtility,
+	})
+
+	coordDone := make(chan error, 1)
+	utilDone := make(chan error, 1)
+	go func() {
+		coordDone <- files.Await(coordCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
+	}()
+	<-armed
+	ticks <- time.Now()
+	coordActive := recorder.next(t)
+	<-armed
+
+	if coordActive.TurnID != "turn-1" || coordActive.AttemptID != "attempt-1" || coordActive.CallID != "call-coord-1" ||
+		coordActive.Role != api.ActivityCallRoleCoordinator || coordActive.LocalPhase != api.ActivityLocalPhaseCredentialWait {
+		t.Fatalf("coordinator wait missing attribution: %+v", coordActive)
+	}
+	if coordActive.Indexing == nil || coordActive.Indexing.StepReason != api.CredentialIndexingStepReasonColdAdmit {
+		t.Fatalf("expected cold_admit step_reason, got %+v", coordActive.Indexing)
+	}
+
+	// Overlapping utility waiter gets its own utility-attributed lease.
+	go func() {
+		utilDone <- files.Await(utilCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
+	}()
+	<-armed
+	ticks <- time.Now()
+	utilActive := recorder.next(t)
+	<-armed
+	if utilActive.Role != api.ActivityCallRoleUtility || utilActive.CallID != "call-title-1" || utilActive.ActivityID == coordActive.ActivityID {
+		t.Fatalf("utility wait attribution mismatch: %+v", utilActive)
+	}
+
+	release()
+	testutil.FailErr(t, "coordinator await", <-coordDone)
+	testutil.FailErr(t, "utility await", <-utilDone)
+
+	doneIDs := map[string]bool{}
+	for range 2 {
+		ev := recorder.next(t)
+		if ev.Status != api.ActivityStatusDone {
+			t.Fatalf("expected done edge, got %+v", ev)
+		}
+		doneIDs[ev.ActivityID] = true
+	}
+	if !doneIDs[coordActive.ActivityID] || !doneIDs[utilActive.ActivityID] {
+		t.Fatalf("missing done edges: got %+v", doneIDs)
+	}
+	recorder.none(t)
+}
+
+func TestCredentialWaitClosesLeaseOnRootWithdrawalAndSimultaneousRoots(t *testing.T) {
+	files, recorder, ticks, release := blockedCredentialWait(t)
+	defer release()
+
+	// Attach a second root while r1 is blocked.
+	r2Dir := t.TempDir()
+	_, err := files.db.Queries.AddProjectRoot(t.Context(), db.AddProjectRootParams{
+		ID:        "r2",
+		ProjectID: "proj-1",
+		Path:      r2Dir,
+		Label:     "extra_root",
+	})
+	testutil.FailErr(t, "attach second root", err)
+
+	coordCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+		SessionID: "session-1",
+		TurnID:    "turn-2",
+		AttemptID: "attempt-2",
+		CallID:    "call-coord-2",
+		Role:      observability.CallRoleCoordinator,
+	})
+	waitCtx, cancelWait := context.WithCancel(coordCtx)
+	defer cancelWait()
+
+	result := make(chan error, 1)
+	go func() {
+		result <- files.Await(waitCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
+	}()
+	ticks <- time.Now()
+	active := recorder.next(t)
+	if active.Status != api.ActivityStatusActive || active.Indexing == nil || active.Indexing.RootID != "r1" {
+		t.Fatalf("expected active lease on r1, got %+v", active)
+	}
+
+	// Withdraw r1 while waiter is blocked -> waiter must close r1 lease cleanly.
+	files.index.mu.Lock()
+	r1 := files.index.roots[credentialRootKey("proj-1", "r1")]
+	files.index.withdraw(t.Context(), r1)
+	files.index.mu.Unlock()
+	cancelWait()
+
+	<-result
+	done := recorder.next(t)
+	if done.ActivityID != active.ActivityID || done.Status != api.ActivityStatusDone {
+		t.Fatalf("expected r1 lease closed on withdrawal, got %+v", done)
+	}
 }
