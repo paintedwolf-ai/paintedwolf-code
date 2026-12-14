@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -38,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/history"
+	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -2546,9 +2548,74 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 	return reader, nil
 }
 
+// pc11ProjectAmbientHostResources projects the bundled host-resources catalog
+// through hostresources.ProjectAmbient using deterministic Linux capture
+// environment provenance (zero probing of the evaluating machine's PATH or OS,
+// matching BoardHostSlice). On read-only Ask surfaces (mutationCapable=false)
+// ProjectAmbient omits write-only ambient toolchains (ambient.go:149-164).
+func pc11ProjectAmbientHostResources(reader prompts.Reader, mutationCapable bool) (prompts.AgentPromptSurface, error) {
+	raw, err := config.Read(config.HostResources)
+	if err != nil {
+		return prompts.AgentPromptSurface{}, fmt.Errorf("read bundled host-resources catalog: %w", err)
+	}
+	cat, err := hostresources.ParseCatalog(raw, "bundled")
+	if err != nil {
+		return prompts.AgentPromptSurface{}, fmt.Errorf("parse bundled host-resources catalog: %w", err)
+	}
+	availableLinux := map[string]bool{
+		"bun": true, "clang": true, "cmake": true, "docker": true,
+		"gcc": true, "gh-cli": true, "go": true, "make": true,
+		"ninja": true, "node": true, "npm": true, "perl": true,
+		"python": true, "ruby": true, "rust": true, "sqlite": true,
+	}
+	states := make([]hostresources.State, 0, len(cat.Resources))
+	for _, def := range cat.Resources {
+		if !availableLinux[def.ID] {
+			continue
+		}
+		var uses []hostresources.Use
+		for _, r := range def.Realizations {
+			if slices.Contains(r.Platforms, "linux") {
+				uses = r.Uses
+				break
+			}
+		}
+		states = append(states, hostresources.State{
+			ID:          def.ID,
+			Family:      def.Family,
+			Label:       def.Label,
+			Category:    def.Category,
+			Description: def.Description,
+			DocsURL:     def.DocsURL,
+			Origin:      "bundled",
+			Status:      hostresources.StatusAvailable,
+			HostSupport: hostresources.HostSupported,
+			Access:      hostresources.AccessAllow,
+			Prompt:      hostresources.PromptOmit,
+			Surfaces:    slices.Clone(def.Surfaces),
+			Uses:        uses,
+		})
+	}
+	reach := hostresources.Reach{
+		Surfaces: []hostresources.ExecutionSurface{hostresources.SurfaceProcessExec},
+		Role:     hostresources.RoleCoordinator,
+		Offered:  hostresources.OfferedCapabilities(reader.Offered()),
+	}
+	ambient := hostresources.ProjectAmbient(hostresources.AmbientInput{
+		Snapshot:        hostresources.Snapshot{Resources: states},
+		Reach:           reach,
+		MutationCapable: mutationCapable,
+	})
+	return prompts.AgentPromptSurface{
+		HostResources:        sessionprofiles.HostResourceViews(ambient),
+		HostResourcesOmitted: ambient.Omitted,
+	}, nil
+}
+
 // pc11RenderCoordinatorStandingPrompt renders the actual coordinator standing
 // prompt templates (expanding all {% include "partials/..." %} directives,
-// prompt-unit slots, and offered tool procedures) using
+// prompt-unit slots, host security content-authority notice, ambient host
+// resources, and offered tool procedures) using
 // prompts.NewFileTemplateEngineLayers, prompts.RenderUnitSlots, and
 // inject.RenderToolProceduresBlock.
 func pc11RenderCoordinatorStandingPrompt(
@@ -2571,6 +2638,17 @@ func pc11RenderCoordinatorStandingPrompt(
 		"workspace_roots": []map[string]any{
 			{"label": "root", "is_primary": true},
 		},
+	}
+	mutationCapable := surfaceID != "observe_investigate"
+	promptSurface, err := pc11ProjectAmbientHostResources(reader, mutationCapable)
+	if err != nil {
+		return 0, fmt.Errorf("project ambient host resources %s: %w", surfaceID, err)
+	}
+	surfaceVarsMap := prompts.AgentPromptSurfaceTemplateVars(promptSurface)
+	for _, key := range []string{"agent_host_resources", "agent_host_resources_omitted", "agent_host_resource_uses"} {
+		if val, ok := surfaceVarsMap[key]; ok {
+			occ[key] = val
+		}
 	}
 	declaredAgents := spawn.AmbientAllowedAgents()
 	if surfaceID == "observe_investigate" {
@@ -2649,7 +2727,14 @@ func pc11RenderCoordinatorStandingPrompt(
 			parts = append(parts, trimmed)
 		}
 	}
-	total, cErr := counter.Count(strings.Join(parts, "\n\n"))
+	// transcript.ApplyContentProvenance(AudiencePrivate, ...) prepends
+	// ContentAuthorityNotice(AudiencePrivate) + "\n\n" to the first system
+	// message (content_provenance.go:182,221).
+	standingBody := strings.Join(parts, "\n\n")
+	if notice := strings.TrimSpace(transcript.ContentAuthorityNotice(transcript.AudiencePrivate)); notice != "" {
+		standingBody = notice + "\n\n" + standingBody
+	}
+	total, cErr := counter.Count(standingBody)
 	if cErr != nil {
 		return 0, fmt.Errorf("count standing prompt (%s): %w", surfaceID, cErr)
 	}
@@ -7942,6 +8027,30 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if implWithOverlay <= implNoOverlay {
 		t.Fatalf("expected RunStateRunning overlay to add standing prompt tokens: with=%d without=%d", implWithOverlay, implNoOverlay)
 	}
+	// Ambient host-resources + PATH-invariance control (machine.go:117-123, ambient.go:149-164):
+	// Build (mutationCapable=true) projects ambient host resources while Ask
+	// (mutationCapable=false) omits them, and PATH changes never alter the result.
+	buildHostRes, err := pc11ProjectAmbientHostResources(buildRdr, true)
+	testutil.FailErr(t, "pc11ProjectAmbientHostResources build", err)
+	askHostRes, err := pc11ProjectAmbientHostResources(askRdr, false)
+	testutil.FailErr(t, "pc11ProjectAmbientHostResources ask", err)
+	if len(buildHostRes.HostResources) == 0 {
+		t.Fatalf("expected non-empty ambient host resources for Build (mutationCapable=true)")
+	}
+	if len(askHostRes.HostResources) != 0 {
+		t.Fatalf("expected empty ambient host resources for Ask (mutationCapable=false), got %d", len(askHostRes.HostResources))
+	}
+	askPromptDiag, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "observe_investigate", "agents/coordinator-surface-ask.md",
+		[]string{"agents/coordinator-mode-observe-investigate.md"},
+	)
+	testutil.FailErr(t, "pc11RenderCoordinatorStandingPrompt observe_investigate", err)
+	askToolDiag, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, askList, true)
+	testutil.FailErr(t, "pc11CountProjectedToolSchemas ask", err)
+	buildToolDiag, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, buildList, false)
+	testutil.FailErr(t, "pc11CountProjectedToolSchemas build", err)
+	t.Logf("PC11 standing breakdown (counter=%s): observe_investigate prompt=%d tools=%d total=%d | implement_investigate prompt=%d tools=%d total=%d",
+		counter.Identity, askPromptDiag, askToolDiag, askPromptDiag+askToolDiag, implWithOverlay, buildToolDiag, implWithOverlay+buildToolDiag)
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
 		testutil.FailErr(t, "pc11CompileSurfaceToolPlan "+surfaceID, rErr)
