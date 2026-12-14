@@ -721,6 +721,16 @@ func createPersistedChildSessionForTest(
 	return sess
 }
 
+func assertProjectScopeRefusedForUnit(t *testing.T, diags []extpacks.Diagnostic, unitID string) {
+	t.Helper()
+	for _, d := range diags {
+		if d.Code == extpacks.DiagProjectScopeRefused && d.UnitID == unitID {
+			return
+		}
+	}
+	t.Fatalf("expected DiagProjectScopeRefused for %s, got %+v", unitID, diags)
+}
+
 // TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation exercises
 // the production session/catalog.Service resolver across two distinct persisted
 // projects sharing one installed device-scoped profile ("custom_recall_profile")
@@ -784,16 +794,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	// device-scoped tool profile disable with DiagProjectScopeRefused.
 	rawEffB, err := extpacks.ResolveCatalog(ctx, []string{dirB}, nil)
 	testutil.FailErr(t, "ResolveCatalog raw projectB", err)
-	refusedProfileDisable := false
-	for _, d := range rawEffB.Diagnostics {
-		if d.Code == extpacks.DiagProjectScopeRefused && d.UnitID == customProfileUnit {
-			refusedProfileDisable = true
-			break
-		}
-	}
-	if !refusedProfileDisable {
-		t.Fatalf("expected DiagProjectScopeRefused for %s in projectB diagnostics, got %+v", customProfileUnit, rawEffB.Diagnostics)
-	}
+	assertProjectScopeRefusedForUnit(t, rawEffB.Diagnostics, customProfileUnit)
 
 	viewA := catalogSvc.ViewForSessionID(ctx, sessA.ID)
 	viewB := catalogSvc.ViewForSessionID(ctx, sessB.ID)
