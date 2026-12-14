@@ -30,18 +30,11 @@ type FeedOptions struct {
 // Timeout includes DNS, all redirects, and the decoded response body.
 func GetFeed(ctx context.Context, rawURL string, opts FeedOptions) ([]byte, error) {
 	return getFeed(ctx, rawURL, opts, feedNetwork{
-		resolve:   egress.ResolvePublicIPs,
-		transport: func(target *url.URL, ips []netip.Addr) feedTransport { return newFeedTransport(target, ips) },
+		resolve: egress.ResolvePublicIPs,
+		transport: func(target *url.URL, ips []netip.Addr) feedTransport {
+			return egress.PinnedTransport(target, ips, 0)
+		},
 	})
-}
-
-func newFeedTransport(target *url.URL, ips []netip.Addr) *http.Transport {
-	t := egress.PinnedTransport(target, ips, 0)
-	// Each feed hop uses a fresh transport; disable keep-alives and HTTP/2 pooling
-	// so completed or canceled hops release outbound sockets deterministically.
-	t.DisableKeepAlives = true
-	t.ForceAttemptHTTP2 = false
-	return t
 }
 
 type feedTransport interface {
