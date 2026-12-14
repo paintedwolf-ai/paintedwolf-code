@@ -2094,7 +2094,11 @@ func pc11RenderWorkerAssignmentPrompt() (string, error) {
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	renderer := prompts.NewInjectRenderer(engine)
-	reader, err := prompts.DeclaredReader(nil, orchestration.ProfileRepoResearcher)
+	stockCatalog, err := pc11ResolveStockCatalog()
+	if err != nil {
+		return "", err
+	}
+	reader, err := prompts.DeclaredReader(stockCatalog, orchestration.ProfileRepoResearcher)
 	if err != nil {
 		return "", fmt.Errorf("declared reader for worker assignment: %w", err)
 	}
@@ -2491,21 +2495,45 @@ func pc11RenderCoordinatorStandingPrompt(
 	return total, nil
 }
 
+var (
+	pc11StockCatalogOnce sync.Once
+	pc11StockCatalog     *extpacks.EffectiveCatalog
+	pc11StockCatalogErr  error
+)
+
+// pc11ResolveStockCatalog returns the isolated bundled stock extension catalog
+// (never DeviceDesiredPath, so local user extensions cannot leak across hosts)
+// and fails closed on resolution, nil, or boot errors. Cached via sync.Once
+// because the bundled stock catalog is immutable across a test process.
+func pc11ResolveStockCatalog() (*extpacks.EffectiveCatalog, error) {
+	pc11StockCatalogOnce.Do(func() {
+		effCatalog, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+		if err != nil {
+			pc11StockCatalogErr = fmt.Errorf("resolve stock extension catalog: %w", err)
+			return
+		}
+		if effCatalog == nil {
+			pc11StockCatalogErr = fmt.Errorf("resolve stock extension catalog returned nil")
+			return
+		}
+		if err := effCatalog.BootError(); err != nil {
+			pc11StockCatalogErr = fmt.Errorf("stock extension catalog boot error: %w", err)
+			return
+		}
+		pc11StockCatalog = effCatalog
+	})
+	return pc11StockCatalog, pc11StockCatalogErr
+}
+
 // pc11LoadStockSkillsForReader resolves the isolated bundled stock extension
 // catalog (never DeviceDesiredPath, so local extension state cannot leak across
 // hosts), fails closed on resolution/boot/skill errors or empty stock skills,
 // and filters skills to those whose required tools reader offers, matching
 // standing_prompt.go:146,224-274 (filterOccurrenceSkillsForReader).
 func pc11LoadStockSkillsForReader(reader prompts.Reader) ([]map[string]any, error) {
-	effCatalog, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	effCatalog, err := pc11ResolveStockCatalog()
 	if err != nil {
-		return nil, fmt.Errorf("resolve stock extension catalog: %w", err)
-	}
-	if effCatalog == nil {
-		return nil, fmt.Errorf("resolve stock extension catalog returned nil")
-	}
-	if err := effCatalog.BootError(); err != nil {
-		return nil, fmt.Errorf("stock extension catalog boot error: %w", err)
+		return nil, err
 	}
 	loadedSkills, diags := extpacks.LoadEffectiveSkills(effCatalog)
 	for _, d := range diags {
@@ -2592,7 +2620,11 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 	}
 	var reader prompts.Reader
 	if isWorker {
-		reader, err = prompts.DeclaredReader(nil, orchestration.ProfileRepoResearcher)
+		stockCatalog, sErr := pc11ResolveStockCatalog()
+		if sErr != nil {
+			return "", sErr
+		}
+		reader, err = prompts.DeclaredReader(stockCatalog, orchestration.ProfileRepoResearcher)
 	} else {
 		plan, pErr := prompts.CompileSurfacePlan(surfaceID, 1)
 		if pErr != nil {
@@ -2912,12 +2944,17 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 	workerBoardTok := 0
+	workerRoundTok := 0
 	if workload == "worker_fanout" {
 		renderedWorkerBoard, wErr := pc11RenderBoardOrientationInject(workload, "", true, workerTools)
 		if wErr != nil {
 			return pc11ExecutableSourceCounts{}, wErr
 		}
 		workerBoardTok, err = counter.Count(renderedWorkerBoard)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		workerRoundTok, err = pc11CountWorkerRoundInject(counter)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -3081,7 +3118,7 @@ func measurePC11ExecutableScriptedSources(
 		volatileTailWorkers:      volatileBase + spawnInjectTok + threeWorkerRowsTok,
 		turnStatePending:         turnStatePendingTokens,
 		turnStateDone:            turnStateDoneTokens,
-		workerVolatileTail:       workerLegTok + workerBoardTok,
+		workerVolatileTail:       workerRoundTok + workerLegTok + workerBoardTok,
 	}, nil
 }
 
@@ -3095,7 +3132,11 @@ func pc11CountWorkerLegInject(counter promptcachesim.UnitCounter, workerTools []
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	renderer := prompts.NewInjectRenderer(engine)
-	reader, err := prompts.DeclaredReader(nil, orchestration.ProfileRepoResearcher)
+	stockCatalog, err := pc11ResolveStockCatalog()
+	if err != nil {
+		return 0, err
+	}
+	reader, err := prompts.DeclaredReader(stockCatalog, orchestration.ProfileRepoResearcher)
 	if err != nil {
 		return 0, fmt.Errorf("declared reader for worker-leg inject: %w", err)
 	}
@@ -3113,6 +3154,30 @@ func pc11CountWorkerLegInject(counter promptcachesim.UnitCounter, workerTools []
 		return 0, fmt.Errorf("render worker-leg inject returned empty block")
 	}
 	return counter.Count(block)
+}
+
+// pc11CountWorkerRoundInject renders the real worker-round volatile tail block
+// emitted before board and worker-leg injects on every worker turn
+// (pre_history_injects.go:165-169, worker_messages.go:63-82).
+func pc11CountWorkerRoundInject(counter promptcachesim.UnitCounter) (int, error) {
+	const synthWorkerSessionID = "00000000-0000-4000-8000-000000000033"
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	block := inject.RenderWorkerRoundBlock(context.Background(), renderer, synthWorkerSessionID, inject.WorkerRoundFrame{
+		Ordinal: 1,
+		Charter: spawn.Charter{
+			Goal: "Inspect worker_a.go and report WorkerAnchorA.",
+		},
+	})
+	content := strings.TrimSpace(block.Header + "\n\n" + block.Messages)
+	if block.Header == "" || content == "" {
+		return 0, fmt.Errorf("render worker-round inject returned empty block")
+	}
+	return counter.Count(content)
 }
 
 func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) (histCap, histMin int) {
@@ -7299,6 +7364,11 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "pc11RenderBoardOrientationInject worker", err)
 	if len(askBoard) == 0 || len(buildBoard) == 0 || len(workerBoard) == 0 {
 		t.Fatalf("expected non-empty rendered board orientations: ask=%d build=%d worker=%d", len(askBoard), len(buildBoard), len(workerBoard))
+	}
+	workerRoundTok, err := pc11CountWorkerRoundInject(counter)
+	testutil.FailErr(t, "pc11CountWorkerRoundInject", err)
+	if workerRoundTok <= 0 {
+		t.Fatalf("expected positive worker-round volatile tail tokens, got %d", workerRoundTok)
 	}
 	if len(buildBoard) <= len(askBoard) {
 		t.Fatalf("expected build board orientation (%d chars) > ask (%d chars)", len(buildBoard), len(askBoard))
