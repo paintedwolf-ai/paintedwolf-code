@@ -165,17 +165,25 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		case string:
 			return v, true
 		case int:
-			return strconv.Itoa(v), true
-		case int64:
-			return strconv.FormatInt(v, 10), true
+			return strconv.FormatInt(int64(v), 10), true
+		case int8:
+			return strconv.FormatInt(int64(v), 10), true
+		case int16:
+			return strconv.FormatInt(int64(v), 10), true
 		case int32:
 			return strconv.FormatInt(int64(v), 10), true
+		case int64:
+			return strconv.FormatInt(v, 10), true
 		case uint:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint8:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint16:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint32:
 			return strconv.FormatUint(uint64(v), 10), true
 		case uint64:
 			return strconv.FormatUint(v, 10), true
-		case uint32:
-			return strconv.FormatUint(uint64(v), 10), true
 		default:
 			return nil, false
 		}
@@ -183,8 +191,28 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		switch n := value.(type) {
 		case int:
 			return int64(n), true
+		case int8:
+			return int64(n), true
+		case int16:
+			return int64(n), true
+		case int32:
+			return int64(n), true
 		case int64:
 			return n, true
+		case uint:
+			if uint64(n) <= math.MaxInt64 {
+				return int64(n), true
+			}
+		case uint8:
+			return int64(n), true
+		case uint16:
+			return int64(n), true
+		case uint32:
+			return int64(n), true
+		case uint64:
+			if n <= math.MaxInt64 {
+				return int64(n), true
+			}
 		case float64:
 			if n >= -0x1p63 && n < 0x1p63 && math.Trunc(n) == n {
 				return int64(n), true
