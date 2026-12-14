@@ -7,8 +7,16 @@ from pathlib import Path
 import platform
 import shlex
 import subprocess
+from typing import TypedDict
 
 from ..support_matrix import support
+
+
+class CompletedQuery(TypedDict):
+    arguments: list[str]
+    exit_code: int
+    stdout: str
+    stderr: str
 
 
 def query(arguments: list[str]) -> dict:
@@ -19,8 +27,8 @@ def query(arguments: list[str]) -> dict:
         return {"arguments": arguments, "exit_code": None, "error": type(error).__name__}
     if len(result.stdout) + len(result.stderr) > 16 << 20:
         raise ValueError("platform observation exceeded its output bound")
-    return {"arguments": arguments, "exit_code": result.returncode,
-            "stdout": result.stdout.decode("utf-8", "replace"), "stderr": result.stderr.decode("utf-8", "replace")}
+    return CompletedQuery(arguments=arguments, exit_code=result.returncode,
+                          stdout=result.stdout.decode("utf-8", "replace"), stderr=result.stderr.decode("utf-8", "replace"))
 
 
 def properties(text: str) -> dict:

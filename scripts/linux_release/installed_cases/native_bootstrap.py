@@ -7,9 +7,9 @@ import json
 import os
 from pathlib import Path
 
-from ..campaign.environment import package_inventory, package_inventory_arguments
+from ..campaign.environment import CompletedQuery, package_inventory, package_inventory_arguments
 from ..campaign.runtime import bind
-from ..installed_evidence import ReleaseSnapshot
+from ..installed_evidence import ReleaseSnapshot, object_fields
 from .native_workflows import PACKAGE, native_lock, prepare_install, query
 from .native_package.native import command, current_package, operations
 from .native_package.payload import inspect
@@ -37,6 +37,28 @@ for process in processes:
  except (FileNotFoundError,ProcessLookupError): pass
 print(json.dumps({'format_version':1,'matching_processes':matches},sort_keys=True))
 '''
+
+
+def inventory_snapshot(value, family):
+    inventory = object_fields(value, CompletedQuery.__required_keys__)
+    if (inventory['arguments'] != package_inventory_arguments(family)
+            or type(inventory['exit_code']) is not int or inventory['exit_code'] != 0
+            or not isinstance(inventory['stdout'], str) or inventory['stderr'] != ''):
+        raise CaseUnavailable('bootstrap package inventory was not completely observed')
+    raw = json.dumps(inventory, sort_keys=True).encode()
+    if len(raw) > 1 << 20:
+        raise ValueError('bootstrap inventory exceeds its independent observation bound')
+    found = False
+    for line in inventory['stdout'].splitlines():
+        fields = line.split(' ' if family == 'pacman' else '\t')
+        if len(fields) != 2 or any(not field or any(c.isspace() for c in field) for field in fields):
+            raise CaseUnavailable('bootstrap inventory requires package names and versions')
+        name = fields[0].partition(':')[0] if family == 'deb' else fields[0]
+        if name == PACKAGE:
+            found = True
+    if not found:
+        raise CaseUnavailable('bootstrap inventory omitted the installed package')
+    return ReleaseSnapshot(kind='package-inventory', value=hashlib.sha256(raw).hexdigest(), channel=None)
 
 
 def finish(output, report):
@@ -103,13 +125,8 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
                     raise ValueError('bootstrap selected native ownership changed before removal')
                 owner_verified = True
                 inventory = package_inventory(family)
-                if inventory['exit_code'] or inventory.get('stderr'):
-                    raise CaseUnavailable('bootstrap package inventory was not completely observed')
-                if len(json.dumps(inventory).encode()) > 1 << 20:
-                    raise ValueError('bootstrap inventory exceeds its independent observation bound')
+                report['snapshot'] = inventory_snapshot(inventory, family)
                 report['inventory'] = inventory
-                report['snapshot'] = ReleaseSnapshot(kind='package-inventory', value=hashlib.sha256(
-                    json.dumps(inventory, sort_keys=True).encode()).hexdigest(), channel=None)
             except (OSError, ValueError) as error:
                 observations['inventory_error_type'] = type(error).__name__
             finally:
@@ -169,7 +186,7 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
 
 def verify(root: Path, execution: dict, artifact: dict) -> dict:
     from ..campaign.execution import read
-    from ..installed_evidence import CaseResult, object_fields, retained_file
+    from ..installed_evidence import CaseResult, retained_file
     from .desktop import observed_journal
     report = object_fields(read(root / 'bootstrap.json'), {'format_version', 'execution', 'status',
         'bootstrap_only', 'gui_initialized', 'pristine_operating_system', 'installation', 'snapshot', 'inventory', 'removal',
@@ -205,13 +222,7 @@ def verify(root: Path, execution: dict, artifact: dict) -> dict:
                    ('profile_absent', 'webview_profile_absent', 'selected_processes_absent'))
             or observations.get('remaining_payload_paths') != []):
         raise ValueError('bootstrap did not restore absence without initializing the application')
-    inventory = object_fields(report['inventory'], {'arguments', 'exit_code', 'stdout', 'stderr'})
-    if (inventory['arguments'] != package_inventory_arguments(artifact['installation'])
-            or type(inventory['exit_code']) is not int or inventory['exit_code'] != 0
-            or not isinstance(inventory['stdout'], str) or not inventory['stdout'] or inventory['stderr'] != ''):
-        raise ValueError('bootstrap inventory is not the complete independent native package observation')
-    expected_snapshot = ReleaseSnapshot(kind='package-inventory', value=hashlib.sha256(
-        json.dumps(inventory, sort_keys=True).encode()).hexdigest(), channel=None)
+    expected_snapshot = inventory_snapshot(report['inventory'], artifact['installation'])
     if report['snapshot'] != expected_snapshot:
         raise ValueError('bootstrap snapshot differs from its independently retained postinstall inventory')
     return report
