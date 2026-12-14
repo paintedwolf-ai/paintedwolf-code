@@ -43,26 +43,30 @@ var Family = invariants.Family{
 // whose members happen to coincide with a declared vocabulary. A stale row
 // fails the contract.
 var vocabCopyExemptions = []invariants.Exemption{
-	{Key: "lycaon-den/src/chat/session/thinking-activity-label.ts:TaskScopeMode:read,write", Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
-	{Key: "lycaon-den/src/chat/session/thinking-activity-label.ts:evidence-kinds:read,write", Reason: "ToolPartKind activity verbs do not classify evidence."},
-	{Key: "lycaon-den/src/settings/extensions/extensions-tab.ts:EventTopic:project,settings", Reason: "The two extension surfaces index tab choices, independent of event delivery."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "", "TaskScopeMode", []string{"read", "write"}), Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "", "evidence-kinds", []string{"read", "write"}), Reason: "ToolPartKind activity verbs do not classify evidence."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
 }
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
 // three-or-more-member literal sets appearing in multiple files. A stale row
 // fails the contract.
 var duplicateSetExemptions = []invariants.Exemption{
-	{Key: duplicateIdentity("add,agent,agent-pending,current,del,match,symbol,window", "lycaon-den/src/components/source/annotations/overview-ruler-model.ts", "lycaon-den/src/components/source/annotations/overview-ruler.ts"), Reason: "OverviewKind is a closed local type. Priority and geometry are total projections with different outputs."},
-	{Key: duplicateIdentity("briefing,chat,diff,diffs,image,info,text,trust,walk", "lycaon-den/src/files/components/files-pane-chrome.ts", "lycaon-den/src/files/documents/project-files-buffer-kind.ts"), Reason: "The pane chrome record covers the FileBufferKind union derived from the adjacent buffer catalog."},
-	{Key: duplicateIdentity("detected,retired,tracked", "lycaon-den/src/components/source/secrets/secret-span-copy.ts", "lycaon-den/src/components/source/secrets/secret-span-decorations.ts"), Reason: "SecretSpanState covers every label and decoration class through independent total records."},
-	{Key: duplicateIdentity("bottom,left,right,top", "lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx", "lycaon/internal/browser/measure_relations.go", "scripts/portable-python-qual/py10/verify-pdf-render.py"), Reason: "Tooltip placement, geometric relations and PDF layout have independent coordinate systems."},
+	{Key: duplicateIdentity([]string{"add", "agent", "agent-pending", "current", "del", "match", "symbol", "window"}, "lycaon-den/src/components/source/annotations/overview-ruler-model.ts", "lycaon-den/src/components/source/annotations/overview-ruler.ts"), Reason: "OverviewKind is a closed local type. Priority and geometry are total projections with different outputs."},
+	{Key: duplicateIdentity([]string{"briefing", "chat", "diff", "diffs", "image", "info", "text", "trust", "walk"}, "lycaon-den/src/files/components/files-pane-chrome.ts", "lycaon-den/src/files/documents/project-files-buffer-kind.ts"), Reason: "The pane chrome record covers the FileBufferKind union derived from the adjacent buffer catalog."},
+	{Key: duplicateIdentity([]string{"detected", "retired", "tracked"}, "lycaon-den/src/components/source/secrets/secret-span-copy.ts", "lycaon-den/src/components/source/secrets/secret-span-decorations.ts"), Reason: "SecretSpanState covers every label and decoration class through independent total records."},
+	{Key: duplicateIdentity([]string{"bottom", "left", "right", "top"}, "lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx", "lycaon/internal/browser/measure_relations.go", "scripts/portable-python-qual/py10/verify-pdf-render.py"), Reason: "Tooltip placement, geometric relations and PDF layout have independent coordinate systems."},
 }
 
 // An exemption only covers the reviewed participants. A new file using the
 // same members requires a fresh decision, as does removing an existing use.
-func duplicateIdentity(members string, paths ...string) string {
+func duplicateIdentity(members []string, paths ...string) string {
 	sort.Strings(paths)
-	return members + ":" + strings.Join(paths, ",")
+	return fmt.Sprintf("%q at %q", members, paths)
+}
+
+func copyIdentity(file, location, domain string, members []string) string {
+	return fmt.Sprintf("%q %q %q %q", file, location, domain, members)
 }
 
 func allLiteralSets(r *invariants.Run) []LiteralSet {
@@ -136,7 +140,7 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 			if v.IsAuthoritative(s.File) {
 				continue
 			}
-			key := s.File + ":" + v.Name + ":" + joined
+			key := copyIdentity(s.File, s.Location, v.Name, s.Members)
 			if seen[key] {
 				continue
 			}
@@ -159,7 +163,8 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		file string
 		line int
 	}
-	byMembers := map[string]map[string]site{} // joined -> file -> earliest site
+	byMembers := map[string]map[string]site{}
+	members := map[string][]string{}
 	for _, s := range sets {
 		if s.NonSet != "" || completeProjection(vocabs, s) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
 			continue
@@ -175,7 +180,8 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		if authoritative {
 			continue
 		}
-		key := strings.Join(s.Members, "\x00")
+		key := fmt.Sprintf("%q", s.Members)
+		members[key] = s.Members
 		files := byMembers[key]
 		if files == nil {
 			files = map[string]site{}
@@ -201,7 +207,7 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		for path := range files {
 			paths = append(paths, path)
 		}
-		if r.Exempt(duplicateIdentity(strings.ReplaceAll(key, "\x00", ","), paths...)) {
+		if r.Exempt(duplicateIdentity(members[key], paths...)) {
 			continue
 		}
 		locs := make([]string, 0, len(files))
@@ -210,6 +216,6 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		}
 		sort.Strings(locs)
 		r.Report("literal set [%s] is duplicated across %d files: %s",
-			strings.ReplaceAll(key, "\x00", ","), len(locs), strings.Join(locs, ", "))
+			strings.Join(members[key], ","), len(locs), strings.Join(locs, ", "))
 	}
 }

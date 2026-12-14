@@ -1,9 +1,11 @@
 package vocabsets
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
-	"strings"
 )
 
 func extractYAMLSets(r *invariants.Run) []LiteralSet {
@@ -16,19 +18,19 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 		if err := yaml.Unmarshal(f.Bytes(), &doc); err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkYAMLNode(&doc, rel, "", &out)
+		walkYAMLNode(&doc, rel, "", "", &out)
 	}
 	return out
 }
 
-func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
+func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]LiteralSet) {
 	if node == nil {
 		return
 	}
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
 			key := node.Content[i].Value
-			walkYAMLNode(node.Content[i+1], rel, key, out)
+			walkYAMLNode(node.Content[i+1], rel, key, location+"/"+strings.NewReplacer("~","~0","/","~1").Replace(key), out)
 		}
 		return
 	}
@@ -47,6 +49,7 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 			if len(members) >= 2 {
 				*out = append(*out, LiteralSet{
 					File:    rel,
+					Location: location,
 					Domain:  yamlBinding(node, parentKey),
 					Line:    node.Line,
 					Lang:    "yaml",
@@ -56,8 +59,12 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 			}
 		}
 	}
-	for _, child := range node.Content {
-		walkYAMLNode(child, rel, "", out)
+	for i, child := range node.Content {
+		loc := location
+		if node.Kind==yaml.SequenceNode {
+			loc += fmt.Sprintf("/%d",i)
+		}
+		walkYAMLNode(child, rel, "", loc, out)
 	}
 }
 

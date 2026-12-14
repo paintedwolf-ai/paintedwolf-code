@@ -11,6 +11,7 @@ import (
 // extracted from production source or configuration.
 type LiteralSet struct {
 	File    string
+	Location string // exact schema path for configuration choices
 	Line    int
 	Lang    string
 	Shape   string
