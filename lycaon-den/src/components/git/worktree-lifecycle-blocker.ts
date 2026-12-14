@@ -67,6 +67,20 @@ export async function flushCheckoutBuffersBeforeRemoval(
   await preserveEditorDocumentOperations();
 }
 
+const WORKTREE_BLOCKER_KINDS = {
+  dirty_worktree: true,
+  unsaved_editor: true,
+  pending_save: true,
+  active_work: true,
+  bound_elsewhere: true,
+  unmanaged_worktree: true,
+  incarnation_mismatch: true,
+} as const satisfies Record<WorktreeBlockerKind, true>;
+
+function isWorktreeBlockerKind(value: string | undefined): value is WorktreeBlockerKind {
+  return value !== undefined && Object.hasOwn(WORKTREE_BLOCKER_KINDS, value);
+}
+
 export function parseWorktreeRemovalBlocker(error: unknown): WorktreeRemovalBlocker {
   const fallback = error instanceof Error
     ? error.message
@@ -75,17 +89,7 @@ export function parseWorktreeRemovalBlocker(error: unknown): WorktreeRemovalBloc
     return { message: fallback };
   }
   const rawKind = stringField(error.details, "blocker");
-  const kind = (
-    rawKind === "dirty_worktree" ||
-    rawKind === "unsaved_editor" ||
-    rawKind === "pending_save" ||
-    rawKind === "active_work" ||
-    rawKind === "bound_elsewhere" ||
-    rawKind === "unmanaged_worktree" ||
-    rawKind === "incarnation_mismatch"
-      ? rawKind
-      : undefined
-  );
+  const kind = isWorktreeBlockerKind(rawKind) ? rawKind : undefined;
   return {
     message: fallback,
     kind,

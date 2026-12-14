@@ -1,7 +1,7 @@
 import { createEffect, createMemo, onCleanup } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { CodeScanEvent } from "../../api/types.ts";
-import { SCANS_LIVE_REFRESH_MS, SCANS_LIVE_REFRESH_MAX_MS } from "../../lib/scan-display.ts";
+import { isActiveScanStatus, SCANS_LIVE_REFRESH_MS, SCANS_LIVE_REFRESH_MAX_MS } from "../../lib/scan-display.ts";
 import { FINDINGS_QUERY_LIMIT } from "../../lib/scan-findings-table.ts";
 import type { CodeScanSubscription } from "../../store/app-state-model.ts";
 import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
@@ -29,7 +29,7 @@ export function createScanDetail(options: {
     required: false,
   });
   const scan = () => summary.value() ?? null;
-  const active = () => scan()?.status === CODE_SCAN_STATUS.PENDING || scan()?.status === CODE_SCAN_STATUS.RUNNING;
+  const active = () => isActiveScanStatus(scan()?.status);
   const resultSource = createMemo(() => {
     const client = options.client(), projectId = options.projectId(), current = scan();
     const since = options.fixedSince();

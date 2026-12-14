@@ -244,7 +244,14 @@ export function createProjectRemoval(options: {
         result = await settle(client, projectId, request);
       }
       pending.delete(projectId);
-      if (["removed", "interrupted", "failed"].includes(result.cleanup_state)) {
+      const cleanupRefreshesExtensions = {
+        not_requested: false,
+        removed: true,
+        retained: false,
+        failed: true,
+        interrupted: true,
+      } as const satisfies Record<typeof result.cleanup_state, boolean>;
+      if (cleanupRefreshesExtensions[result.cleanup_state]) {
         options.extensionsChanged();
       }
       if (result.project_state === "deleted") {

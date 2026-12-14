@@ -9,6 +9,7 @@ import {
   composerAttachmentCapabilities,
   attachmentReceiptToPending,
   attachmentRejectCode,
+  isProjectedAttachmentKind,
   rejectMessageForCode,
   textToComposerAttachment,
   type ComposerPendingArtifact,
@@ -325,7 +326,7 @@ async function stageProjectFile(
         name,
         mediaType: "mime" in payload ? payload.mime : undefined,
       };
-      const projected = payload.kind === "document" || payload.kind === "video";
+      const projected = isProjectedAttachmentKind(payload.kind);
       if (!projected) revokeComposerAttachment(payload);
       const hasReference = pendingAttachmentsForSession(destination.sessionId).some(
         (attachment) =>
@@ -644,7 +645,7 @@ export async function ingestDropClassification(
         const receipt = await importExternalAttachment(destination.projectId, classification.absolutePath);
         reference.mediaType = receipt.mime;
         const payload = attachmentReceiptToPending(receipt, { importedCopy: true });
-        return stageComposerMutation(destination, receipt.kind === "document" || receipt.kind === "video" ? [payload, reference] : [reference]);
+        return stageComposerMutation(destination, isProjectedAttachmentKind(receipt.kind) ? [payload, reference] : [reference]);
       } catch (error) {
         return stageComposerMutation(destination, [rejectChip(rejectMessageForCode(attachmentRejectCode(error)), reference.name)]);
       }

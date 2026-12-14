@@ -3,9 +3,26 @@ import type { ActionDescriptor, ActionFact, ActionFactKind, ActionLink, ActionRe
 /** A descriptor as a card draws it; `more` counts further distinct targets in a fold. */
 export type CardAction = ActionDescriptor & { more?: number };
 
-const FACT_ORDER: readonly ActionFactKind[] = [
-  "result", "source_observation", "changed", "found", "took", "steps", "stopped_by", "network", "worker", "budget", "process", "captured", "containment", "loaded_by",
-];
+const FACT_ORDER_RANK = {
+  result: 0,
+  source_observation: 1,
+  changed: 2,
+  found: 3,
+  took: 4,
+  steps: 5,
+  stopped_by: 6,
+  network: 7,
+  worker: 8,
+  budget: 9,
+  process: 10,
+  captured: 11,
+  containment: 12,
+  loaded_by: 13,
+} as const satisfies Record<ActionFactKind, number>;
+
+const FACT_ORDER = (Object.keys(FACT_ORDER_RANK) as ActionFactKind[]).sort(
+  (a, b) => FACT_ORDER_RANK[a] - FACT_ORDER_RANK[b],
+);
 
 function ordered(facts: readonly ActionFact[]): ActionFact[] {
   return FACT_ORDER.flatMap((kind) => facts.find((fact) => fact.kind === kind) ?? []).slice(0, 4);

@@ -22,7 +22,7 @@ import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { WorkerTurnsChip } from "./WorkerTurnsChip.tsx";
 import { WorkerToolCallsChip } from "./WorkerToolCallsChip.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { WORKER_STATE, WORKER_STATE_REASON } from "../../api/vocab.generated.ts";
+import { WORKER_STATE_REASON } from "../../api/vocab.generated.ts";
 
 type Props = {
   workers: WorkerTask[];
@@ -61,15 +61,25 @@ export function WorkersTab(props: Props) {
     if (ackTimer) clearTimeout(ackTimer);
   });
 
+  const BOARD_STATE_SHOWS_DETAIL = {
+    planned: false,
+    waiting: false,
+    working: false,
+    asking: true,
+    delivered: false,
+    idle: false,
+    failed: true,
+    recovering: true,
+    closed: false,
+  } as const satisfies Record<NonNullable<ReturnType<typeof boardWorkerForTask>>["state"], boolean>;
+
   const rowStateDetail = (live: WorkerTask) => {
     const bw = boardWorkerForTask(props.board, live);
     if (!bw && !live.parked_reason) return undefined;
     if (
-      bw?.state === WORKER_STATE.ASKING ||
+      (bw && BOARD_STATE_SHOWS_DETAIL[bw.state]) ||
       bw?.reason === WORKER_STATE_REASON.PARKED ||
-      Boolean(live.parked_reason) ||
-      bw?.state === WORKER_STATE.RECOVERING ||
-      bw?.state === WORKER_STATE.FAILED
+      Boolean(live.parked_reason)
     ) {
       return workerFactActivityLine(live, bw) ?? workerStateBadgeLabel(live, bw);
     }

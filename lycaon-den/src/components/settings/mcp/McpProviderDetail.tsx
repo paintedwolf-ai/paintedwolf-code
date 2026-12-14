@@ -24,10 +24,21 @@ import {
   MCP_TOOL_LOADING,
 } from "../../../api/vocab.generated.ts";
 
+const MCP_STATUS_CONFIGURED = {
+  ready: true,
+  needs_auth: false,
+  error: false,
+  rejected: false,
+  disabled: null,
+  connecting: null,
+} as const satisfies Record<NonNullable<McpProvider["status"]>, boolean | null>;
+
 export function providerIsConfigured(provider: McpProvider): boolean {
   if (isRejectedProvider(provider)) return false;
-  if (provider.status === MCP_PROVIDER_STATUS.READY) return true;
-  if (provider.status === MCP_PROVIDER_STATUS.NEEDS_AUTH || provider.status === MCP_PROVIDER_STATUS.ERROR) return false;
+  if (provider.status !== undefined) {
+    const resolved = MCP_STATUS_CONFIGURED[provider.status];
+    if (resolved !== null) return resolved;
+  }
   return Boolean(provider.enabled) && !provider.last_error;
 }
 

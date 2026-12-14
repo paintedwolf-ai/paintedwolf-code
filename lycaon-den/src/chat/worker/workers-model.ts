@@ -11,6 +11,7 @@ import {
   isWorkerDispatchTool,
   taskJobIdFromToolMessage,
 } from "../task/task-result-model.ts";
+import { isWorkerStatus, isWorkerStatusTerminal } from "../../api/vocab-groups.generated.ts";
 import { workerOverlayOpen } from "./worker-branch-model.ts";
 import {
   collapseWorkersByIdentity,
@@ -634,7 +635,7 @@ export function syncWorkerFromTaskToolMessage(
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {
-  return worker.status === "running" || worker.status === "pending" || worker.status === "waiting" || worker.status === "held";
+  return isWorkerStatus(worker.status) && !isWorkerStatusTerminal(worker.status);
 }
 
 /** Real worker jobs for the session family, including failed and canceled runs. */

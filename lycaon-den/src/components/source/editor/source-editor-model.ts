@@ -1,9 +1,9 @@
 import { isWorkerFileBuffer } from "../../../files/documents/project-files-buffer-kind.ts";
 import { LycaonApiError } from "../../../api/http.ts";
+import { isApiErrorCodeSourceWriteConflict } from "../../../api/vocab-groups.generated.ts";
 import type { SourceEncoding } from "../../../api/types.ts";
 
 import type { FileBufferKind } from "../../../files/documents/project-files-buffer-kind.ts";
-import { API_ERROR_CODE } from "../../../api/vocab.generated.ts";
 
 /** Whether the in-app viewer may edit + save this source load. */
 export function canEditLoadedSource(args: {
@@ -54,7 +54,7 @@ export function formatSourceBytes(n: number): string {
 
 export function sourceSaveErrorMessage(err: unknown): string {
   if (err instanceof LycaonApiError) {
-    if (err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT || err.code === API_ERROR_CODE.EDITOR_REVISION_CONFLICT) {
+    if (isApiErrorCodeSourceWriteConflict(err.code)) {
       return (
         err.message ||
         "File changed on disk since it was loaded. Reload, then re-apply your edit."
@@ -67,8 +67,5 @@ export function sourceSaveErrorMessage(err: unknown): string {
 }
 
 export function isSourceWriteConflict(err: unknown): boolean {
-  return err instanceof LycaonApiError && (
-    err.code === API_ERROR_CODE.SOURCE_WRITE_CONFLICT ||
-    err.code === API_ERROR_CODE.EDITOR_REVISION_CONFLICT
-  );
+  return err instanceof LycaonApiError && isApiErrorCodeSourceWriteConflict(err.code);
 }

@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import type { SearchHit, SearchResponse } from "../../api/types.ts";
 import type { SearchMatchOptions } from "../../api/http-capabilities/search.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSearchQueryLint } from "../../api/vocab-groups.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { scrollportMotionForViewport } from "../../platform/scrolling/scrollport-motion.ts";
 import { lintSearchQuery, lintFromApiError, type QueryLintError } from "../../search/search-query-model.ts";
@@ -158,11 +159,7 @@ export function createSearchResultsController(options: Options) {
       }
       // Failed queries clear retained results.
       setSearchFrame({ pages: [], index: 0 });
-      if (
-        err instanceof LycaonApiError &&
-        (err.code === API_ERROR_CODE.SEARCH_QUERY_INVALID ||
-          err.code === API_ERROR_CODE.SEARCH_PATTERN_INVALID)
-      ) {
+      if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
         setApiLint(lintFromApiError(err));
       } else {
         setSearchFailed(true);

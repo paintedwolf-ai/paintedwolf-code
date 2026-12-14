@@ -1,11 +1,11 @@
 import { createSearchRefresh } from "../../search/search-refresh.ts";
 import type { SearchHit, SearchResponse } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSearchQueryLint } from "../../api/vocab-groups.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { parseGlobField, type SearchMatchPrefs } from "../../search/search-match-prefs.ts";
 import { crossbarServerQuery, shouldRunCrossbarServerSearch } from "../../search/crossbar-model.ts";
 import { type CrossbarMode } from "../../search/crossbar-modes.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 export const SEARCH_DEBOUNCE_MS = 280;
 
@@ -97,9 +97,7 @@ export function createCrossbarRequests({ open, originProjectId, originSessionId,
       setHits([]);
       // Keep rejected queries distinct from empty results.
       setSearchErrorNote(
-        err instanceof LycaonApiError &&
-          (err.code === API_ERROR_CODE.SEARCH_QUERY_INVALID ||
-            err.code === API_ERROR_CODE.SEARCH_PATTERN_INVALID)
+        err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)
           ? err.message
           : "Search could not finish. Try again.",
       );

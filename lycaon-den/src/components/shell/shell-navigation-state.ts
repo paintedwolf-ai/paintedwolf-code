@@ -17,6 +17,22 @@ export type ShellNav =
   | "chats";
 export type Nav = ShellNav | ContextNavItemId;
 
+/** Exhaustive table of full-stage navigation surfaces left by sidebar nav and Escape. */
+const FULL_STAGE_NAV = {
+  projects: false,
+  chats: false,
+  search: false,
+  running: false,
+  settings: true,
+  context: true,
+  files: true,
+  security: true,
+  cost: true,
+  artifacts: true,
+  blueprints: true,
+  extensions: true,
+} as const satisfies Record<Nav, boolean>;
+
 /** A one-shot tab request for the Settings section being opened. */
 export type SettingsTabRequest = { general?: GeneralSettingsTab; advanced?: AdvancedSettingsTab };
 
@@ -107,15 +123,7 @@ export function createShellNavigationState(
     else openLayoutTray();
   };
   // Sidebar navigation and Escape leave full-stage surfaces.
-  const isSettingsNav = () =>
-    nav() === "settings" ||
-    nav() === "context" ||
-    nav() === "files" ||
-    nav() === "security" ||
-    nav() === "cost" ||
-    nav() === "artifacts" ||
-    nav() === "blueprints" ||
-    nav() === "extensions";
+  const isSettingsNav = () => FULL_STAGE_NAV[nav()];
 
   const closeSettingsNav = () => {
     const returnFocus = settingsReturnFocus;

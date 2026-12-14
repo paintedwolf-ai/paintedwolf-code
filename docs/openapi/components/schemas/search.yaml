@@ -54,6 +54,8 @@ components:
           items:
             type: string
           description: Root-relative globs that exclude a path (wins over include)
+    SearchHitKind:
+      $ref: './search-hit-kind.generated.yaml#/components/schemas/SearchHitKind'
     SearchHit:
       x-go-generate: true
       type: object
@@ -69,7 +71,7 @@ components:
           format: uuid
           description: Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
         hit_kind:
-          type: string
+          $ref: '#/components/schemas/SearchHitKind'
         source:
           type: string
         score:

@@ -101,9 +101,15 @@ export async function saveEditorTreeVisibleLevels(value: number): Promise<void> 
 export function defaultEditorKeymap(platform: TauriPlatform = shortcutPlatform()): DenEditorKeymap {
   return platform === "macos" ? "emacs" : "standard";
 }
+const EDITOR_KEYMAPS = {
+  standard: true,
+  emacs: true,
+  vim: true,
+} as const satisfies Record<DenEditorKeymap, true>;
+
 function chosenEditorKeymap(prefs?: DenEditorPrefs): DenEditorKeymap | undefined {
   const keymap = prefs?.keymap;
-  return keymap === "standard" || keymap === "emacs" || keymap === "vim" ? keymap : undefined;
+  return keymap !== undefined && Object.hasOwn(EDITOR_KEYMAPS, keymap) ? keymap : undefined;
 }
 // An unchosen style resolves on read, once the runtime reports its platform.
 const [chosenKeymap, setEditorKeymapPref] = createEditorPreference<DenEditorKeymap | undefined>(undefined);

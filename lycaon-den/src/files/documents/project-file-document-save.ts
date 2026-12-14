@@ -3,6 +3,7 @@ import { suspendFileDocument } from "./files-residency.ts";
 import { deliverDocumentCommand, documentCommand, resumeDocumentCommands } from "./document-command.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { EditorDocument } from "../../api/types.ts";
+import { isApiErrorCodeWorktreeMissing } from "../../api/vocab-groups.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { saveHygieneChanges } from "../../components/source/editor/save-hygiene.ts";
 import { refreshOpenFormatSettings } from "../../components/source/editor/format-settings-load.ts";
@@ -150,7 +151,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
     };
   } catch (error: unknown) {
     const message = sourceSaveErrorMessage(error);
-    if (error instanceof LycaonApiError && (error.code === "worktree_unavailable" || error.code === "worktree_not_found")) {
+    if (error instanceof LycaonApiError && isApiErrorCodeWorktreeMissing(error.code)) {
       markFilesBufferCheckoutUnavailable(args.projectId, args.key, true);
       const current = projectFilesState(args.projectId).byKey[args.key];
       if (current) {

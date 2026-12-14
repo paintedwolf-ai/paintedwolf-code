@@ -1,4 +1,5 @@
 import type { TranscriptOrdSpan } from "../layout/transcript-window.ts";
+import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind } from "../projection/transcript-item-model.ts";
 
 /** Fallback pixels per message ordinal before any resident rows have sizes. */
 export const DEFAULT_TRANSCRIPT_ORD_DENSITY_PX = 84;
@@ -91,16 +92,6 @@ type MeasurableRow = {
   };
 };
 
-const NON_ORDINAL_ROW_KINDS: ReadonlySet<string> = new Set([
-  "time_marker",
-  "unread_marker",
-  "turn_tail",
-  "pending_user",
-  "worker_file_edit",
-  "checkpoint",
-  "turn_load",
-]);
-
 /** Host message ordinals represented by a single projected row. */
 export function transcriptRowOrdSpan(
   item: MeasurableRow,
@@ -108,7 +99,7 @@ export function transcriptRowOrdSpan(
 ): number {
   const kind = item.kind;
   if (!kind) return 1;
-  if (NON_ORDINAL_ROW_KINDS.has(kind)) return 0;
+  if (isTranscriptItemKind(kind) && !TRANSCRIPT_ITEM_KIND_META[kind].ordinal) return 0;
   if (kind === "activity_group" && item.entries) {
     const ids = new Set<string>();
     let workEntries = 0;

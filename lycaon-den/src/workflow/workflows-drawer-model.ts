@@ -4,6 +4,7 @@ import type {
   WorkflowRunStatus,
   WorkflowSummary,
 } from "../api/types.ts";
+import { isWorkflowRunStatusTerminal } from "../api/vocab-groups.generated.ts";
 import { catalogWorkflowRun } from "./workflow-run-stack.ts";
 import { workflowPhaseLabel } from "./workflow-phase-labels.ts";
 
@@ -77,12 +78,7 @@ export function workflowSummaryForRun(
 }
 
 export function isTerminalWorkflowRunStatus(status: WorkflowRunStatus): boolean {
-  return (
-    status === "complete" ||
-    status === "failed" ||
-    status === "canceled" ||
-    status === "interrupted"
-  );
+  return isWorkflowRunStatusTerminal(status);
 }
 
 export function deriveReportAvailable(run: WorkflowRun): boolean {

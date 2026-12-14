@@ -89,11 +89,7 @@ export function ApprovalsPanel(props: Props) {
   const projectOverrideEnabled = (): boolean => {
     const sources = props.settingsStore.state.approvals?.field_sources;
     if (!sources) return false;
-    return (
-      sources.approval_posture === APPROVAL_FIELD_SOURCE.OVERRIDE ||
-      sources.ai_rationale_enabled === APPROVAL_FIELD_SOURCE.OVERRIDE ||
-      sources.never_ask === APPROVAL_FIELD_SOURCE.OVERRIDE
-    );
+    return Object.values(sources).some((source) => source === APPROVAL_FIELD_SOURCE.OVERRIDE);
   };
 
   // Each value is the host's; an unloaded setting selects nothing.

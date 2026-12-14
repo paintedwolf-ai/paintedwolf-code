@@ -8660,17 +8660,17 @@ type SearchHistogramBucket struct {
 // SearchHit
 type SearchHit struct {
 	// Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
-	HitID           string  `json:"hit_id"`
-	HitKind         string  `json:"hit_kind"`
-	Source          string  `json:"source"`
-	Score           float64 `json:"score,omitempty"`
-	SessionID       string  `json:"session_id,omitempty"`
-	SourceRef       string  `json:"source_ref,omitempty"`
-	LegID           string  `json:"leg_id,omitempty"`
-	Handle          string  `json:"handle,omitempty"`
-	ParentSessionID string  `json:"parent_session_id,omitempty"`
-	WorkerID        string  `json:"worker_id,omitempty"`
-	ProjectID       string  `json:"project_id"`
+	HitID           string        `json:"hit_id"`
+	HitKind         SearchHitKind `json:"hit_kind"`
+	Source          string        `json:"source"`
+	Score           float64       `json:"score,omitempty"`
+	SessionID       string        `json:"session_id,omitempty"`
+	SourceRef       string        `json:"source_ref,omitempty"`
+	LegID           string        `json:"leg_id,omitempty"`
+	Handle          string        `json:"handle,omitempty"`
+	ParentSessionID string        `json:"parent_session_id,omitempty"`
+	WorkerID        string        `json:"worker_id,omitempty"`
+	ProjectID       string        `json:"project_id"`
 	// Attached root for live file and code hits, when known.
 	RootID      string `json:"root_id,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
