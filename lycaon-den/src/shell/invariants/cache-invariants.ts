@@ -16,7 +16,7 @@ function assertCache01(): void {
 }
 
 function assertCache03(): void {
-  const registryHits = rgForbidden("projectsRegistry", join(denSrc, "src"), {
+  const registryHits = rgForbidden("projectsRegistry", denSrc, {
     allowGlobs: PROJECTS_REGISTRY_ALLOWLIST,
   });
   expect(
@@ -41,7 +41,7 @@ export const CACHE_INVARIANTS: InvariantEntry[] = [
     id: "INV-CACHE-02",
     class: "forbidden",
     pattern: "projectIdForPath\\(appStore\\.state\\.projects",
-    roots: join(denSrc, "src"),
+    roots: denSrc,
   },
   {
     id: "INV-CACHE-03",

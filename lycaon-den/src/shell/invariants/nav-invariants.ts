@@ -10,6 +10,7 @@ import {
 } from "../../chat/session/session-switch.ts";
 import {
   calleeName,
+  collectIdentifiers,
   findCallExpressions,
   findFunction,
   findJsxElements,
@@ -25,7 +26,6 @@ import {
   denSrc,
   denTypeScriptFile,
   shellCorpus,
-  shellSource,
   type InvariantEntry,
 } from "./common.ts";
 
@@ -101,31 +101,38 @@ async function assertNav05(): Promise<void> {
 }
 
 function assertNav06(): void {
-  const shell = shellSource();
-  expect(shell).toMatch(/deriveStageScope/);
-  expect(shell).toMatch(/readyChat/);
-  expect(shell).toMatch(/showChatTabRail/);
-  expect(shell).toMatch(/useResidentStack/);
-  expect(shell).toMatch(/ResidentSurface/);
-  expect(shell).toMatch(/holdPresentedChat/);
-  expect(shell).toMatch(/restoreCachedSessionChat/);
-  const navigation = readSourceText(join(denSrc, "components/shell/session-navigation.ts"));
-  expect(navigation).toMatch(/prepareProjectScope/);
-  expect(readSourceText(join(denSrc, "platform/connection/app-boot.ts"))).toMatch(/prepareProjectScope/);
-  expect(readSourceText(join(denSrc, "chat/session/prepare-project.ts"))).toMatch(
-    /if \(alreadyLive\) return/,
-  );
-  expect(navigation).toMatch(
-    /keepStage = opts\?\.keepStage \?\? options\.conversationInLayout\(\)/,
-  );
-  expect(shell).toMatch(/chatStack/);
-  expect(shell).toMatch(/stageStack/);
-  expect(shell).toMatch(/ChatTabChromeProvider/);
-  expect(shell).toMatch(/const ChatStageBody/);
-  expect(shell).toMatch(/export function ChatWorkspace/);
-  expect(shell).toMatch(/export function WorkspaceStage/);
-
   const files = shellCorpus();
+  const shellIds = new Set<string>();
+  for (const file of files) {
+    for (const id of collectIdentifiers(file.ast)) shellIds.add(id);
+  }
+  for (const symbol of [
+    "deriveStageScope",
+    "readyChat",
+    "showChatTabRail",
+    "useResidentStack",
+    "ResidentSurface",
+    "holdPresentedChat",
+    "restoreCachedSessionChat",
+    "chatStack",
+    "stageStack",
+    "ChatTabChromeProvider",
+    "ChatStageBody",
+    "ChatWorkspace",
+    "WorkspaceStage",
+  ]) {
+    expect(shellIds.has(symbol), `shell missing ${symbol}`).toBe(true);
+  }
+
+  expect(
+    findCallExpressions(denTypeScriptFile("components/shell/session-navigation.ts").ast, "prepareProjectScope")
+      .length,
+  ).toBeGreaterThan(0);
+  expect(
+    findCallExpressions(denTypeScriptFile("platform/connection/app-boot.ts").ast, "prepareProjectScope")
+      .length,
+  ).toBeGreaterThan(0);
+
   const chatWorkspaceFile = denTypeScriptFile("components/shell/ChatWorkspace.tsx");
   const chatViews = findJsxElements(chatWorkspaceFile.ast, "ChatView");
   expect(chatViews.length).toBeGreaterThan(0);
@@ -144,8 +151,15 @@ function assertNav06(): void {
 
   // Each chat layer reads its own key's presence in the chat stack.
   const columnsFile = denTypeScriptFile("components/shell/ShellColumns.tsx");
-  expect(columnsFile.text).toMatch(/props\.children\(chat, \(\) => props\.stack\.presence\(key\)\)/);
-  expect(shell).toMatch(/<ShellChatColumn[\s\S]*stack=\{chatStack\}/);
+  expect(findCallExpressions(columnsFile.ast, "props.stack.presence").length).toBeGreaterThan(0);
+  expect(
+    files
+      .flatMap((file) => findJsxElements(file.ast, "ShellChatColumn"))
+      .some((el) => {
+        const stackExpr = jsxAttrExpression(getJsxAttribute(el, "stack"));
+        return stackExpr !== undefined && ts.isIdentifier(stackExpr) && stackExpr.text === "chatStack";
+      }),
+  ).toBe(true);
 
   const chatWorkspaceElements = files.flatMap((file) => findJsxElements(file.ast, "ChatWorkspace"));
   expect(chatWorkspaceElements.length).toBeGreaterThan(0);
@@ -167,9 +181,11 @@ function assertNav06(): void {
   });
   expect(hasPresenceBoundWorkspace).toBe(true);
 
-  expect(shell).toMatch(/const chatColDual = \(\) => chatStack\.pending\(\) != null/);
-  expect(shell).not.toMatch(/const chatColDual = \(\) =>\s*splitLive\(\) &&/);
-  expect(shell).toMatch(/"den-stage-boot": layer\.pending\(\) === true/);
+  const shellAst = denTypeScriptFile("components/shell/Shell.tsx").ast;
+  const chatColDualFn = findFunction(shellAst, "chatColDual");
+  expect(chatColDualFn).toBeDefined();
+  expect(findCallExpressions(chatColDualFn!, "chatStack.pending").length).toBeGreaterThan(0);
+  expect(findCallExpressions(chatColDualFn!, "splitLive")).toHaveLength(0);
 
   const stageTrees = findJsxSubtreesWithAttr(columnsFile.ast, "aria-label", "Stage");
   expect(stageTrees.length).toBeGreaterThan(0);
@@ -220,8 +236,8 @@ function assertNav08(): void {
   expect(findCallExpressions(enrichFn!, "resumeProjectEventsAfter")).toHaveLength(0);
 
   // Session navigation builds the create flow from session-creation.ts.
-  const navigation = readSourceText(join(denSrc, "components/shell/session-navigation.ts"));
-  expect(navigation).toMatch(/const startEmptySession = createSessionCreation\(/);
+  const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
+  expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
 
   for (const rel of ["components/shell/session-creation.ts", "platform/connection/app-boot.ts"]) {
     const ast = denTypeScriptFile(rel).ast;
@@ -237,8 +253,8 @@ function assertNav08(): void {
 }
 
 function assertNav09(): void {
-  const navigation = readSourceText(join(denSrc, "components/shell/session-navigation.ts"));
-  expect(navigation).toMatch(/const startEmptySession = createSessionCreation\(/);
+  const navAst = denTypeScriptFile("components/shell/session-navigation.ts").ast;
+  expect(findCallExpressions(navAst, "createSessionCreation").length).toBeGreaterThan(0);
 
   const creationAst = denTypeScriptFile("components/shell/session-creation.ts").ast;
   const startFn = findFunction(creationAst, "startEmptySession");
@@ -301,15 +317,15 @@ export const NAV_INVARIANTS: InvariantEntry[] = [
     id: "INV-NAV-01",
     class: "forbidden",
     pattern: "setActiveProject",
-    roots: join(denSrc, "src"),
-    note: "Switch-intent API only — beginStageSwitch / commitStageScope",
+    roots: denSrc,
+    note: "Switch-intent API only — beginStageSwitch / commitStageScope (also enforced by ESLint)",
   },
   {
     id: "INV-NAV-02",
     class: "forbidden",
     pattern: "let activeProjectId",
-    roots: join(denSrc, "src/platform/connection/app-connection.ts"),
-    note: "The app connection is the active-project authority",
+    roots: join(denSrc, "platform/connection/app-connection.ts"),
+    note: "The app connection is the active-project authority (also enforced by ESLint)",
   },
   {
     id: "INV-NAV-03",

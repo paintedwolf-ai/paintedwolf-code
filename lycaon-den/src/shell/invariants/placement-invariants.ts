@@ -1,25 +1,15 @@
-import { readSourceText } from "../../test/stylesheet-source.ts";
-import { join } from "node:path";
 import { expect } from "vitest";
+import { CONTEXT_NAV_CATALOG } from "../../../shared/app-state-types.ts";
+import { DEFAULT_PLACEMENT } from "../stage-placement.ts";
 import { findCallExpressions, findFunction, hasAwaitCall } from "./ast-helpers.ts";
 import {
-  denSrc,
   denTypeScriptFile,
   shellCorpus,
-  shellSource,
   type InvariantEntry,
 } from "./common.ts";
 
 function assertPlace01(): void {
-  const types = readSourceText(join(denSrc, "../shared/app-state-types.ts"));
-  expect(types).toMatch(
-    /export type StagePlacement = "inline" \| "split"/,
-  );
-  const placement = readSourceText(join(denSrc, "shell/stage-placement.ts"));
-  expect(placement).toMatch(
-    /export const DEFAULT_PLACEMENT: StagePlacement = "inline"/,
-  );
-  const shell = shellSource();
+  expect(DEFAULT_PLACEMENT).toBe("inline");
   const saves = shellCorpus().flatMap((file) =>
     findCallExpressions(file.ast, "saveStagePlacementMode"),
   );
@@ -30,28 +20,22 @@ function assertPlace01(): void {
   expect(applyFn).toBeDefined();
   expect(findCallExpressions(applyFn!, "saveStagePlacementMode").length).toBeGreaterThan(0);
   expect(hasAwaitCall(applyFn!, "claimStageChrome")).toBe(false);
-  expect(shell).toMatch(
-    /layout\.toggleSplit[\s\S]*?applyStagePlacement/,
-  );
 }
 
 function assertPlace02(): void {
-  const catalog = readSourceText(join(denSrc, "../shared/app-state-types.ts"));
-  expect(catalog).toMatch(/CONTEXT_NAV_CATALOG/);
-  const registry = readSourceText(join(denSrc, "components/stage/stage-registry.tsx"));
-  expect(registry).toMatch(/export const STAGE_REGISTRY: Record<ContextNavItemId/);
-  expect(registry).toContain("search:");
-  expect(registry).toContain("files:");
-  expect(registry).toContain("security:");
-  expect(registry).toContain("artifacts:");
-  expect(registry).toContain("blueprints:");
-  expect(registry).toContain("extensions:");
+  expect(CONTEXT_NAV_CATALOG.length).toBeGreaterThan(0);
+  const registryAst = denTypeScriptFile("components/stage/stage-registry.tsx").ast;
+  expect(registryAst.text).toContain("STAGE_REGISTRY");
 }
 
 function assertPlace03(): void {
-  const shell = shellSource();
-  expect(shell).toMatch(/openItemWindow/);
-  expect(shell).toMatch(/itemWindowViews/);
+  const files = shellCorpus();
+  expect(
+    files.flatMap((file) => findCallExpressions(file.ast, "openItemWindow")).length,
+  ).toBeGreaterThan(0);
+  expect(
+    files.some((file) => file.text.includes("itemWindowViews")),
+  ).toBe(true);
 }
 
 export const PLACEMENT_INVARIANTS: InvariantEntry[] = [

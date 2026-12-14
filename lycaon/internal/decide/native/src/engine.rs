@@ -326,8 +326,7 @@ impl Engine {
             return Ok(&self.base);
         }
         self.heads.get(name).ok_or_else(|| Error::HeadNotLoaded {
-            name: name.to_string(),
-            loaded: self.loaded_heads().into_iter().map(String::from).collect(),
+            name: name.to_string(), loaded: self.loaded_heads().into_iter().map(String::from).collect(),
         })
     }
 
@@ -491,9 +490,7 @@ fn load_head(runtime: &Runtime, path: &Path, backbone: &str) -> Result<(String, 
     let meta = heads::read_metadata_of(path)?;
     if meta.backbone != backbone {
         return Err(Error::HeadBackboneMismatch {
-            path: path.display().to_string(),
-            head_backbone: meta.backbone,
-            checkpoint_backbone: backbone.to_string(),
+            path: path.display().to_string(), head_backbone: meta.backbone, checkpoint_backbone: backbone.to_string(),
         });
     }
     let head = runtime.load_head(path, &path.display().to_string())?;
@@ -621,10 +618,7 @@ mod tests {
         // answered by the checkpoint's own untrained head.
         assert_eq!(engine.rank(HEAD_CODE_RANK, "pick", &candidates).unwrap().len(), 1);
         let refused = engine.rank(HEAD_WEB_RANK, "pick", &candidates).unwrap_err();
-        assert!(
-            matches!(refused, Error::HeadNotLoaded { ref name, .. } if name == HEAD_WEB_RANK),
-            "{refused}"
-        );
+        assert!(matches!(refused, Error::HeadNotLoaded { ref name, .. } if name == HEAD_WEB_RANK), "{refused}");
         // Warming never depends on which heads loaded.
         engine.warm().unwrap();
     }
@@ -644,14 +638,7 @@ mod tests {
             Ok(_) => panic!("a head from another backbone loaded"),
             Err(e) => e,
         };
-        assert!(
-            matches!(
-                err,
-                Error::HeadBackboneMismatch { ref head_backbone, ref checkpoint_backbone, .. }
-                    if head_backbone == "answerdotai/ModernBERT-large" && checkpoint_backbone == "tiny"
-            ),
-            "{err}"
-        );
+        assert!(matches!(err, Error::HeadBackboneMismatch { ref head_backbone, ref checkpoint_backbone, .. } if head_backbone == "answerdotai/ModernBERT-large" && checkpoint_backbone == "tiny"), "{err}");
     }
 
     #[test]
