@@ -31,23 +31,30 @@ func EffectiveCeiling(configuredSpillCeiling, availableQuota, producerLimit int6
 }
 
 // Quota accounts for session scratch bytes across concurrent exports and
-// cleans up reservations on failure or cancellation.
+// settles committed exports exactly once across retries, failures after rename,
+// and restarts.
 type Quota interface {
 	// Available reports remaining scratch bytes available for sessionID.
 	// Returning a negative value means quota is unbounded by this tracker.
 	Available(ctx context.Context, sessionID string) (int64, error)
-	// Reserve holds bytes for an in-flight export. Callers must call either
-	// commit(finalBytes) on publication success or release() on failure/cancel.
-	Reserve(ctx context.Context, sessionID string, bytes int64) (commit func(finalBytes int64), release func(), err error)
+	// Reserve holds bytes for an in-flight occurrence. Callers must either call
+	// Settle on publication or release() on pre-rename failure/cancel.
+	Reserve(ctx context.Context, sessionID, occurrenceID string, bytes int64) (release func(), err error)
+	// Settle charges finalBytes for occurrenceID exactly once, converting any
+	// active reservation into committed usage. Repeated calls for the same
+	// (sessionID, occurrenceID) are idempotent no-ops.
+	Settle(ctx context.Context, sessionID, occurrenceID string, finalBytes int64) error
 }
 
-// SessionQuota is a thread-safe per-session byte quota tracker.
+// SessionQuota is a thread-safe per-session byte quota tracker with idempotent
+// per-occurrence settlement.
 type SessionQuota struct {
 	maxBytes int64
 
 	mu       sync.Mutex
 	used     map[string]int64
-	reserved map[string]int64
+	reserved map[string]map[string]int64
+	settled  map[string]map[string]int64
 }
 
 // NewSessionQuota creates a per-session scratch quota capped at maxBytes.
@@ -58,7 +65,8 @@ func NewSessionQuota(maxBytes int64) *SessionQuota {
 	return &SessionQuota{
 		maxBytes: maxBytes,
 		used:     make(map[string]int64),
-		reserved: make(map[string]int64),
+		reserved: make(map[string]map[string]int64),
+		settled:  make(map[string]map[string]int64),
 	}
 }
 
@@ -92,7 +100,15 @@ func (q *SessionQuota) Reserved(sessionID string) int64 {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.reserved[sessionID]
+	return q.reservedSumLocked(sessionID)
+}
+
+func (q *SessionQuota) reservedSumLocked(sessionID string) int64 {
+	var total int64
+	for _, n := range q.reserved[sessionID] {
+		total += n
+	}
+	return total
 }
 
 // Available implements Quota.
@@ -105,7 +121,7 @@ func (q *SessionQuota) Available(ctx context.Context, sessionID string) (int64, 
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	avail := q.maxBytes - q.used[sessionID] - q.reserved[sessionID]
+	avail := q.maxBytes - q.used[sessionID] - q.reservedSumLocked(sessionID)
 	if avail < 0 {
 		return 0, nil
 	}
@@ -113,53 +129,66 @@ func (q *SessionQuota) Available(ctx context.Context, sessionID string) (int64, 
 }
 
 // Reserve implements Quota.
-func (q *SessionQuota) Reserve(ctx context.Context, sessionID string, bytes int64) (func(int64), func(), error) {
+func (q *SessionQuota) Reserve(ctx context.Context, sessionID, occurrenceID string, bytes int64) (func(), error) {
 	if q == nil {
-		return func(int64) {}, func() {}, nil
+		return func() {}, nil
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+		return nil, ctx.Err()
 	}
 	if bytes < 0 {
-		return nil, nil, fmt.Errorf("%w: negative reservation %d", ErrQuotaExceeded, bytes)
+		return nil, fmt.Errorf("%w: negative reservation %d", ErrQuotaExceeded, bytes)
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	avail := q.maxBytes - q.used[sessionID] - q.reserved[sessionID]
-	if bytes > avail {
-		return nil, nil, fmt.Errorf("%w: need %d bytes, %d available of %d", ErrQuotaExceeded, bytes, max(0, avail), q.maxBytes)
+	if _, done := q.settled[sessionID][occurrenceID]; done {
+		return func() {}, nil
 	}
-	q.reserved[sessionID] += bytes
+	existing := q.reserved[sessionID][occurrenceID]
+	delta := bytes - existing
+	avail := q.maxBytes - q.used[sessionID] - q.reservedSumLocked(sessionID)
+	if delta > avail {
+		return nil, fmt.Errorf("%w: need %d bytes, %d available of %d", ErrQuotaExceeded, bytes, max(0, avail), q.maxBytes)
+	}
+	if q.reserved[sessionID] == nil {
+		q.reserved[sessionID] = make(map[string]int64)
+	}
+	q.reserved[sessionID][occurrenceID] = bytes
 
-	var settled bool
-	commit := func(finalBytes int64) {
-		q.mu.Lock()
-		defer q.mu.Unlock()
-		if settled {
-			return
-		}
-		settled = true
-		q.reserved[sessionID] -= bytes
-		if q.reserved[sessionID] < 0 {
-			q.reserved[sessionID] = 0
-		}
-		if finalBytes > 0 {
-			q.used[sessionID] += finalBytes
-		}
-	}
 	release := func() {
 		q.mu.Lock()
 		defer q.mu.Unlock()
-		if settled {
+		if _, done := q.settled[sessionID][occurrenceID]; done {
 			return
 		}
-		settled = true
-		q.reserved[sessionID] -= bytes
-		if q.reserved[sessionID] < 0 {
-			q.reserved[sessionID] = 0
-		}
+		delete(q.reserved[sessionID], occurrenceID)
 	}
-	return commit, release, nil
+	return release, nil
+}
+
+// Settle implements Quota with idempotent per-occurrence deduplication.
+func (q *SessionQuota) Settle(ctx context.Context, sessionID, occurrenceID string, finalBytes int64) error {
+	if q == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if finalBytes < 0 {
+		finalBytes = 0
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, done := q.settled[sessionID][occurrenceID]; done {
+		return nil
+	}
+	delete(q.reserved[sessionID], occurrenceID)
+	if q.settled[sessionID] == nil {
+		q.settled[sessionID] = make(map[string]int64)
+	}
+	q.settled[sessionID][occurrenceID] = finalBytes
+	q.used[sessionID] += finalBytes
+	return nil
 }
 
 // ForgetSession removes quota accounting for a cleaned-up session.
@@ -170,5 +199,6 @@ func (q *SessionQuota) ForgetSession(sessionID string) {
 	q.mu.Lock()
 	delete(q.used, sessionID)
 	delete(q.reserved, sessionID)
+	delete(q.settled, sessionID)
 	q.mu.Unlock()
 }

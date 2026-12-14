@@ -36,6 +36,13 @@ type OutcomeRecorder interface {
 	RecordExportOutcome(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error
 }
 
+// OutcomeLookup is an optional interface implemented alongside OutcomeRecorder
+// to answer same-occurrence replays without repeating producer execution or
+// recreating a missing working copy.
+type OutcomeLookup interface {
+	LookupExportOutcome(ctx context.Context, sessionID, invocationID string) (ExportOutcome, bool, error)
+}
+
 // OperationWithExport pairs a completed operation's original outcome/handle
 // with its export result so publication failure after operation completion
 // never reports the operation itself as failed.

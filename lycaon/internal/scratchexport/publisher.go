@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,31 +19,45 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-// intentState tracks the durable lifecycle of one publication intent.
+// intentState tracks the durable lifecycle of one host-owned publication intent.
 type intentState string
 
 const (
-	intentStaging intentState = "staging"
-	intentReady   intentState = "ready"
+	intentStaging   intentState = "staging"
+	intentReady     intentState = "ready"
+	intentPublished intentState = "published"
+	intentFailed    intentState = "failed"
 )
 
-// PublicationIntent couples a private staged temporary file with its atomic
-// no-replace destination rename and origin/custody metadata.
+// PublicationIntent couples a private staged temporary file in session scratch
+// with its atomic no-replace destination rename, host-authoritative custody
+// metadata, quota settlement, and outcome persistence.
 type PublicationIntent struct {
-	IntentID       string       `json:"intent_id"`
-	SessionID      string       `json:"session_id"`
-	InvocationID   string       `json:"invocation_id"`
-	DestRel        string       `json:"dest_rel"`
-	DisplayPath    string       `json:"display_path"`
-	StagedRel      string       `json:"staged_rel"`
-	StagedIdentity string       `json:"staged_identity,omitempty"`
-	Format         Format       `json:"format"`
-	Bytes          int64        `json:"bytes"`
-	SHA256         string       `json:"sha256,omitempty"`
-	Complete       bool         `json:"complete"`
-	Origin         OriginInput  `json:"origin"`
-	State          intentState  `json:"state"`
-	CreatedAt      string       `json:"created_at"`
+	IntentID          string      `json:"intent_id"`
+	SessionID         string      `json:"session_id"`
+	InvocationID      string      `json:"invocation_id"`
+	DestRel           string      `json:"dest_rel"`
+	DisplayPath       string      `json:"display_path"`
+	StagedRel         string      `json:"staged_rel"`
+	StagedIdentity    string      `json:"staged_identity,omitempty"`
+	Format            Format      `json:"format"`
+	Bytes             int64       `json:"bytes"`
+	SHA256            string      `json:"sha256,omitempty"`
+	Complete          bool        `json:"complete"`
+	Lines             *int64      `json:"lines,omitempty"`
+	Rows              *int64      `json:"rows,omitempty"`
+	OriginalTotal     *int64      `json:"original_total,omitempty"`
+	ProducerTruncated bool        `json:"producer_truncated,omitempty"`
+	ExportTruncated   bool        `json:"export_truncated,omitempty"`
+	Continuation      any         `json:"continuation,omitempty"`
+	Origin            OriginInput `json:"origin"`
+	State             intentState `json:"state"`
+	QuotaSettled      bool        `json:"quota_settled,omitempty"`
+	StagedCleanupDone bool        `json:"staged_cleanup_done,omitempty"`
+	Receipt           *Receipt    `json:"receipt,omitempty"`
+	FailureCode       string      `json:"failure_code,omitempty"`
+	FailureDetail     string      `json:"failure_detail,omitempty"`
+	CreatedAt         string      `json:"created_at"`
 }
 
 // PublishRequest describes one scratch export to validate, frame, stage, bind,
@@ -50,6 +66,9 @@ type PublishRequest struct {
 	SessionID              string
 	InvocationID           string
 	ScratchRoot            string
+	// HostMetaRoot is the host-owned metadata directory outside writable
+	// ScratchRoot where publication intents and provenance records live.
+	HostMetaRoot           string
 	Destination            string
 	ConfiguredSpillCeiling int64
 	ProducerLimit          int64
@@ -60,7 +79,7 @@ type PublishRequest struct {
 }
 
 // Publisher coordinates rooted no-clobber staging, quota accounting, origin
-// binding, and crash recovery for session scratch exports.
+// binding, outcome persistence, and crash recovery for session scratch exports.
 type Publisher struct {
 	Quota      Quota
 	Provenance ProvenanceStore
@@ -70,30 +89,76 @@ type Publisher struct {
 	faultHook func(stage string) error
 }
 
-// Publish validates the destination, reserves scratch quota, frames within the
-// effective byte ceiling, stages privately in session scratch, records the
-// publication intent and origin/custody metadata before readable publication,
-// and installs the file via an atomic no-replace rename.
+// sessionRecoveryLocks serialize concurrent recovery and occurrence reconciliation
+// per (hostMetaRoot, sessionID).
+var (
+	sessionLocksMu sync.Mutex
+	sessionLocks   = map[string]*sessionRefLock{}
+)
+
+type sessionRefLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func lockSession(hostMetaRoot, sessionID string) func() {
+	key := filepath.Clean(hostMetaRoot) + "\x00" + strings.TrimSpace(sessionID)
+	sessionLocksMu.Lock()
+	l := sessionLocks[key]
+	if l == nil {
+		l = &sessionRefLock{}
+		sessionLocks[key] = l
+	}
+	l.refs++
+	sessionLocksMu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		sessionLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 && sessionLocks[key] == l {
+			delete(sessionLocks, key)
+		}
+		sessionLocksMu.Unlock()
+	}
+}
+
+// Publish validates the destination, checks same-occurrence replay, reserves
+// scratch quota, frames within the effective byte ceiling, stages privately in
+// session scratch, records host-owned publication intent and custody metadata
+// before readable publication, installs the file via atomic no-replace rename,
+// settles quota once, and preserves the durable intent until outcome recording
+// succeeds.
 func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := ctx.Err(); err != nil {
-		return Receipt{}, err
-	}
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
 	req.ScratchRoot = strings.TrimSpace(req.ScratchRoot)
+	req.HostMetaRoot = strings.TrimSpace(req.HostMetaRoot)
 	if req.SessionID == "" || req.InvocationID == "" || req.ScratchRoot == "" || req.Frame == nil {
 		return Receipt{}, fmt.Errorf("%w: incomplete scratch export request", ErrInvalidDestination)
 	}
+	if err := validateHostMetaRoot(req.HostMetaRoot, req.ScratchRoot); err != nil {
+		return Receipt{}, err
+	}
+
+	// 0. Check same-occurrence replay before running any producer or touching files.
+	if receipt, replayed, err := p.replayRecordedOccurrence(ctx, req); replayed {
+		return receipt, err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return p.failBeforeStaging(ctx, req, req.Destination, err)
+	}
 
 	// 1. Validate destination lexically and against the live scratch root before
-	// any framing or side effects.
+	// invoking any consuming/effectful producer.
 	dest, err := PreflightDestination(req.ScratchRoot, req.Destination)
 	if err != nil {
-		p.recordOutcome(ctx, req, NewExportFailure(req.Destination, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, req.Destination, err)
 	}
 
 	// 2. Compute effective byte ceiling = min(configured spill ceiling, available quota, producer limit).
@@ -101,166 +166,81 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	if p.Quota != nil {
 		availQuota, err = p.Quota.Available(ctx, req.SessionID)
 		if err != nil {
-			p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-			return Receipt{}, err
+			return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 		}
 	}
 	ceiling := EffectiveCeiling(req.ConfiguredSpillCeiling, availQuota, req.ProducerLimit)
 	if ceiling <= 0 {
-		err = fmt.Errorf("%w: effective export ceiling is 0 bytes", ErrQuotaExceeded)
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, fmt.Errorf("%w: effective export ceiling is 0 bytes", ErrQuotaExceeded))
 	}
 
 	// 3. Frame the export payload within the effective byte ceiling.
 	framed, err := req.Frame(ceiling)
 	if err != nil {
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 	if !framed.Format.Valid() {
-		err = fmt.Errorf("%w: %q", ErrInvalidFormat, framed.Format)
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, fmt.Errorf("%w: %q", ErrInvalidFormat, framed.Format))
 	}
 	payloadBytes := int64(len(framed.Bytes))
 	if payloadBytes > ceiling {
-		err = fmt.Errorf("%w: framed payload (%d bytes) exceeds ceiling (%d bytes)", ErrQuotaExceeded, payloadBytes, ceiling)
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, fmt.Errorf("%w: framed payload (%d bytes) exceeds ceiling (%d bytes)", ErrQuotaExceeded, payloadBytes, ceiling))
 	}
 
-	// 4. Reserve scratch quota for the staged/published bytes.
-	commitQuota := func(int64) {}
+	// 4. Reserve scratch quota keyed by this invocation occurrence.
 	releaseQuota := func() {}
 	if p.Quota != nil {
-		commitQuota, releaseQuota, err = p.Quota.Reserve(ctx, req.SessionID, payloadBytes)
+		releaseQuota, err = p.Quota.Reserve(ctx, req.SessionID, req.InvocationID, payloadBytes)
 		if err != nil {
-			p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-			return Receipt{}, err
+			return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 		}
 	}
-	committed := false
+	settledQuota := false
 	defer func() {
-		if !committed {
+		if !settledQuota {
 			releaseQuota()
 		}
 	}()
 
 	if err := ctx.Err(); err != nil {
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 
-	// 5. Record publication intent in "staging" state before writing the temp file.
+	// 5. Stage privately inside session scratch with atomic no-replace creation,
+	// verify regular single-link status, and bind exact StagedIdentity immediately.
 	intentID := uuid.NewString()
-	stagedRel := stageSubdir + "/" + intentID + ".tmp"
+	stagedRel, err := expectedStagedRel(intentID)
+	if err != nil {
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
+	}
 	intentRel := intentsSubdir + "/" + intentID + ".json"
 	origin := NormalizeOrigin(req.Origin)
 
-	intent := PublicationIntent{
-		IntentID:     intentID,
-		SessionID:    req.SessionID,
-		InvocationID: req.InvocationID,
-		DestRel:      dest.RelPath,
-		DisplayPath:  dest.DisplayPath,
-		StagedRel:    stagedRel,
-		Format:       framed.Format,
-		Bytes:        payloadBytes,
-		Complete:     framed.Complete,
-		Origin:       origin,
-		State:        intentStaging,
-		CreatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	if err := writeIntent(req.ScratchRoot, intentRel, intent); err != nil {
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
-	}
-
-	// 6. Stage privately inside session scratch.
 	stagedResult, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
-		Source:   bytes.NewReader(framed.Bytes),
-		Mode:     0o600,
-		DirMode:  0o700,
+		Location:  fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
+		Source:    bytes.NewReader(framed.Bytes),
+		Mode:      0o600,
+		DirMode:   0o700,
+		NoReplace: true,
 	})
 	if err != nil {
-		cleanupStaging(req.ScratchRoot, stagedRel, intentRel, "")
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
-	if err := p.injectFault("after_stage"); err != nil {
-		// Simulate crash before cleanup/ready transition: leave intent + temp for recovery.
-		return Receipt{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		cleanupStaging(req.ScratchRoot, stagedRel, intentRel, "")
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
-	}
-
 	stagedIdentity, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
 	if err != nil {
-		cleanupStaging(req.ScratchRoot, stagedRel, intentRel, "")
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 
-	// 7. Record "ready" publication intent (coupling staged identity, digest, and
-	// origin/custody metadata) BEFORE making the file readable at destination.
-	intent.StagedIdentity = stagedIdentity
-	intent.Bytes = stagedResult.Bytes
-	intent.SHA256 = stagedResult.SHA256
-	intent.State = intentReady
-	if err := writeIntent(req.ScratchRoot, intentRel, intent); err != nil {
-		cleanupStaging(req.ScratchRoot, stagedRel, intentRel, stagedIdentity)
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
-	}
-	if err := p.injectFault("after_ready_intent"); err != nil {
-		// Simulate crash after ready intent before rename: recovery can complete or clean up.
-		return Receipt{}, err
-	}
-
-	// 8. Atomic no-replace rename into existing parent directory.
-	renameErr := fseffect.RelocateGuardedExistingParent(
-		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
-		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(dest.RelPath)},
-		stagedIdentity,
-	)
-	if renameErr != nil {
-		cleanupStaging(req.ScratchRoot, stagedRel, intentRel, stagedIdentity)
-		mapped := mapPublishError(req.ScratchRoot, dest, renameErr)
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, mapped))
-		return Receipt{}, mapped
-	}
-	if err := p.injectFault("after_rename"); err != nil {
-		// Simulate crash after rename before provenance/intent settlement.
-		return Receipt{}, err
-	}
-
-	// 9. Verify published file version and bind final provenance before clearing intent.
-	version, err := verifyPublishedRegularFile(req.ScratchRoot, dest.RelPath, stagedResult.Bytes, stagedIdentity)
-	if err != nil {
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
-	}
-	originRec := buildOriginRecord(intent, version)
-	if err := p.Provenance.Record(req.ScratchRoot, originRec); err != nil {
-		p.recordOutcome(ctx, req, NewExportFailure(dest.DisplayPath, err))
-		return Receipt{}, err
-	}
-	_ = removeFile(req.ScratchRoot, intentRel)
-
-	commitQuota(stagedResult.Bytes)
-	committed = true
-
-	receipt := Receipt{
-		SavedPath:         dest.DisplayPath,
-		RelPath:           dest.RelPath,
+	intent := PublicationIntent{
+		IntentID:          intentID,
+		SessionID:         req.SessionID,
+		InvocationID:      req.InvocationID,
+		DestRel:           dest.RelPath,
+		DisplayPath:       dest.DisplayPath,
+		StagedRel:         stagedRel,
+		StagedIdentity:    stagedIdentity,
 		Format:            framed.Format,
 		Bytes:             stagedResult.Bytes,
-		SHA256:            stagedResult.SHA256,
 		Complete:          framed.Complete,
 		Lines:             framed.Lines,
 		Rows:              framed.Rows,
@@ -268,17 +248,171 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		ProducerTruncated: framed.ProducerTruncated,
 		ExportTruncated:   framed.ExportTruncated,
 		Continuation:      framed.Continuation,
-		FileVersion:       version,
+		Origin:            origin,
+		State:             intentStaging,
+		CreatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	p.recordOutcome(ctx, req, NewExportSuccess(receipt))
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		_ = removeStagedFile(req.ScratchRoot, stagedRel, stagedIdentity)
+		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
+	}
+	if err := p.injectFault("after_stage"); err != nil {
+		// Crash simulation: leave intentStaging + exact StagedIdentity for recovery.
+		return Receipt{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return p.failWithIntent(ctx, req, intentRel, intent, err)
+	}
+
+	// 6. Transition host-owned intent to "ready" (binding exact StagedIdentity,
+	// Bytes, SHA256, and Origin/Custody) BEFORE rename so first visibility of
+	// dest.RelPath is immediately covered by host custody enforcement.
+	intent.SHA256 = stagedResult.SHA256
+	intent.State = intentReady
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		return p.failWithIntent(ctx, req, intentRel, intent, err)
+	}
+	if err := p.injectFault("after_ready_intent"); err != nil {
+		// Crash simulation: leave intentReady before rename for recovery.
+		return Receipt{}, err
+	}
+
+	// 7. Atomic no-replace rename into existing parent directory.
+	renameErr := fseffect.RelocateGuardedExistingParent(
+		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
+		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(dest.RelPath)},
+		stagedIdentity,
+	)
+	if renameErr != nil {
+		mapped := mapPublishError(req.ScratchRoot, dest, renameErr)
+		return p.failWithIntent(ctx, req, intentRel, intent, mapped)
+	}
+	if err := p.injectFault("after_rename"); err != nil {
+		// Crash simulation: dest is now visible; intentReady enforces custody
+		// at first visibility and recovery settles provenance, quota, and outcome.
+		return Receipt{}, err
+	}
+
+	// 8. Verify exact published bytes, digest, and file version; commit provenance;
+	// settle quota once; persist intentPublished BEFORE recording outcome.
+	version, err := verifyPublishedRegularFile(req.ScratchRoot, dest.RelPath, stagedResult.Bytes, stagedIdentity, stagedResult.SHA256)
+	if err != nil {
+		return p.failAfterRename(ctx, req, intentRel, intent, err)
+	}
+	if err := p.Provenance.Record(req.HostMetaRoot, buildOriginRecord(intent, version)); err != nil {
+		return p.failAfterRename(ctx, req, intentRel, intent, err)
+	}
+	if p.Quota != nil {
+		if err := p.Quota.Settle(ctx, req.SessionID, req.InvocationID, stagedResult.Bytes); err != nil {
+			return p.failAfterRename(ctx, req, intentRel, intent, err)
+		}
+	}
+	settledQuota = true
+
+	receipt := buildReceipt(intent, version)
+	intent.Receipt = &receipt
+	intent.QuotaSettled = true
+	intent.StagedCleanupDone = true
+	intent.State = intentPublished
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		return receipt, fmt.Errorf("%w: persist published intent: %w", ErrOutcomePersistence, err)
+	}
+	if err := p.injectFault("after_published_intent"); err != nil {
+		// Crash simulation before RecordExportOutcome: intentPublished preserves settlement.
+		return receipt, err
+	}
+
+	// 9. Record export outcome and ONLY clear the durable intent on success.
+	if err := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportSuccess(receipt)); err != nil {
+		return receipt, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
+	}
+	_ = removeFile(req.HostMetaRoot, intentRel)
 	return receipt, nil
 }
 
-func (p *Publisher) recordOutcome(ctx context.Context, req PublishRequest, outcome ExportOutcome) {
-	if p == nil || p.Outcomes == nil {
-		return
+func (p *Publisher) replayRecordedOccurrence(ctx context.Context, req PublishRequest) (Receipt, bool, error) {
+	if lookup, ok := p.Outcomes.(OutcomeLookup); ok && lookup != nil {
+		outcome, found, err := lookup.LookupExportOutcome(ctx, req.SessionID, req.InvocationID)
+		if err != nil {
+			return Receipt{}, true, err
+		}
+		if found {
+			if outcome.Succeeded && outcome.Receipt != nil {
+				return *outcome.Receipt, true, nil
+			}
+			return Receipt{}, true, fmt.Errorf("%w: %s (%s)", ErrRecordedExportFailed, outcome.ErrorCode, outcome.ErrorDetail)
+		}
 	}
-	_ = p.Outcomes.RecordExportOutcome(ctx, req.SessionID, req.InvocationID, outcome)
+
+	// Also reconcile any unsettled durable intent for this exact occurrence without
+	// repeating the producer.
+	intentRel, intent, found, err := findIntentForOccurrence(req.HostMetaRoot, req.SessionID, req.InvocationID)
+	if err != nil {
+		return Receipt{}, true, err
+	}
+	if !found {
+		return Receipt{}, false, nil
+	}
+	unlock := lockSession(req.HostMetaRoot, req.SessionID)
+	defer unlock()
+	var rep RecoveryReport
+	settled, recErr := p.recoverIntent(ctx, req.HostMetaRoot, req.ScratchRoot, intentRel, intent, &rep)
+	if recErr != nil {
+		return Receipt{}, true, recErr
+	}
+	if settled != nil && settled.Receipt != nil {
+		return *settled.Receipt, true, nil
+	}
+	if settled != nil && settled.State == intentFailed {
+		return Receipt{}, true, fmt.Errorf("%w: %s (%s)", ErrRecordedExportFailed, settled.FailureCode, settled.FailureDetail)
+	}
+	return Receipt{}, true, fmt.Errorf("%w: occurrence reconciled without receipt", ErrRecordedExportFailed)
+}
+
+func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, destDisplay string, cause error) (Receipt, error) {
+	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(destDisplay, cause)); recErr != nil {
+		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
+	}
+	return Receipt{}, cause
+}
+
+func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
+	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity)
+	cleaned := cleanupErr == nil || errors.Is(cleanupErr, fs.ErrNotExist)
+
+	intent.State = intentFailed
+	intent.StagedCleanupDone = cleaned
+	intent.FailureCode = ErrorCode(cause)
+	intent.FailureDetail = cause.Error()
+	_ = writeIntent(req.HostMetaRoot, intentRel, intent)
+
+	recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause))
+	if recErr != nil {
+		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
+	}
+	if !cleaned {
+		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrCleanupFailed, cleanupErr))
+	}
+	_ = removeFile(req.HostMetaRoot, intentRel)
+	return Receipt{}, cause
+}
+
+func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
+	// Keep the intent durably on disk so recovery can inspect the post-rename state.
+	intent.FailureCode = ErrorCode(cause)
+	intent.FailureDetail = cause.Error()
+	_ = writeIntent(req.HostMetaRoot, intentRel, intent)
+	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause)); recErr != nil {
+		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
+	}
+	return Receipt{}, cause
+}
+
+func (p *Publisher) recordOutcome(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error {
+	if p == nil || p.Outcomes == nil {
+		return nil
+	}
+	return p.Outcomes.RecordExportOutcome(ctx, sessionID, invocationID, outcome)
 }
 
 func (p *Publisher) injectFault(stage string) error {
@@ -288,13 +422,31 @@ func (p *Publisher) injectFault(stage string) error {
 	return p.faultHook(stage)
 }
 
-func writeIntent(scratchRoot, intentRel string, intent PublicationIntent) error {
+func buildReceipt(intent PublicationIntent, version FileVersion) Receipt {
+	return Receipt{
+		SavedPath:         intent.DisplayPath,
+		RelPath:           intent.DestRel,
+		Format:            intent.Format,
+		Bytes:             intent.Bytes,
+		SHA256:            intent.SHA256,
+		Complete:          intent.Complete,
+		Lines:             cloneInt64Ptr(intent.Lines),
+		Rows:              cloneInt64Ptr(intent.Rows),
+		OriginalTotal:     cloneInt64Ptr(intent.OriginalTotal),
+		ProducerTruncated: intent.ProducerTruncated,
+		ExportTruncated:   intent.ExportTruncated,
+		Continuation:      intent.Continuation,
+		FileVersion:       version,
+	}
+}
+
+func writeIntent(hostMetaRoot, intentRel string, intent PublicationIntent) error {
 	data, err := json.Marshal(intent)
 	if err != nil {
 		return fmt.Errorf("marshal publication intent: %w", err)
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(intentRel)},
+		Location: fseffect.Location{Root: hostMetaRoot, Rel: filepath.FromSlash(intentRel)},
 		Source:   bytes.NewReader(data),
 		Mode:     0o600,
 		DirMode:  0o700,
@@ -319,7 +471,7 @@ func verifyStagedRegularFile(scratchRoot, stagedRel string, expectedBytes int64)
 	return fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
 }
 
-func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64, expectedIdentity string) (FileVersion, error) {
+func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64, expectedIdentity, expectedSHA string) (FileVersion, error) {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
 		return FileVersion{}, err
@@ -342,12 +494,21 @@ func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64
 	if err != nil {
 		return FileVersion{}, err
 	}
+	if info.Size() != expectedBytes {
+		return FileVersion{}, fmt.Errorf("%w: published size %d differs from staged %d", ErrProvenanceMismatch, info.Size(), expectedBytes)
+	}
 	version, err := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(destRel)), info)
 	if err != nil {
 		return FileVersion{}, err
 	}
 	if expectedIdentity != "" && !fspath.SameEntryAcrossRestart(expectedIdentity, version.EntryIdentity) {
 		return FileVersion{}, fmt.Errorf("%w: published entry identity differs from staged file", ErrProvenanceMismatch)
+	}
+	if expectedSHA != "" {
+		digest, err := hashReader(f)
+		if err != nil || digest != expectedSHA {
+			return FileVersion{}, fmt.Errorf("%w: published digest differs from staged file", ErrProvenanceMismatch)
+		}
 	}
 	return version, nil
 }
@@ -382,7 +543,6 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 		return fmt.Errorf("%w: %s", ErrParentMissing, dest.ParentRel)
 	}
 	if errors.Is(err, fs.ErrExist) {
-		// Re-inspect occupant to preserve specific target classification.
 		if _, preflightErr := PreflightDestination(scratchRoot, dest.RelPath); preflightErr != nil {
 			return preflightErr
 		}
@@ -391,25 +551,16 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 	return err
 }
 
-func cleanupStaging(scratchRoot, stagedRel, intentRel, expectedIdentity string) {
-	if stagedRel != "" {
-		_ = removeStagedFile(scratchRoot, stagedRel, expectedIdentity)
-	}
-	if intentRel != "" {
-		_ = removeFile(scratchRoot, intentRel)
-	}
-}
-
+// removeStagedFile deletes ONLY the exact validated private staging path whose
+// entry identity matches expectedIdentity. It refuses empty identities so an
+// unrelated replacement can never be deleted.
 func removeStagedFile(scratchRoot, stagedRel, expectedIdentity string) error {
-	if !strings.HasPrefix(stagedRel, stageSubdir+"/") {
-		return ErrReservedPath
+	if expectedIdentity == "" {
+		return fmt.Errorf("%w: missing staged entry identity", ErrProvenanceMismatch)
 	}
 	return fseffect.Remove(fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(stagedRel)},
-		BeforeCommit: func(target fseffect.Target) error {
-			if expectedIdentity == "" {
-				return nil
-			}
+		BeforeCommit: func(_ fseffect.Target) error {
 			actual, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
 			if err != nil {
 				return err
@@ -422,12 +573,37 @@ func removeStagedFile(scratchRoot, stagedRel, expectedIdentity string) error {
 	})
 }
 
-func removeFile(scratchRoot, rel string) error {
+func removeFile(root, rel string) error {
 	err := fseffect.Remove(fseffect.RemoveRequest{
-		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(rel)},
+		Location: fseffect.Location{Root: root, Rel: filepath.FromSlash(rel)},
 	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err
+}
+
+func findIntentForOccurrence(hostMetaRoot, sessionID, invocationID string) (string, PublicationIntent, bool, error) {
+	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
+	entries, err := os.ReadDir(intentsDirAbs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", PublicationIntent{}, false, nil
+	}
+	if err != nil {
+		return "", PublicationIntent{}, false, err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		rel := intentsSubdir + "/" + entry.Name()
+		intent, loadErr := loadIntent(hostMetaRoot, rel)
+		if loadErr != nil {
+			continue
+		}
+		if intent.SessionID == sessionID && intent.InvocationID == invocationID {
+			return rel, intent, true, nil
+		}
+	}
+	return "", PublicationIntent{}, false, nil
 }

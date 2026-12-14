@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -19,6 +20,13 @@ const (
 // Valid reports whether f is a supported scratch export format.
 func (f Format) Valid() bool {
 	return f == FormatText || f == FormatJSONL || f == FormatJSON
+}
+
+// PartialContinuation describes an advancing continuation position for a
+// partial JSON envelope export, resuming at the first omitted item.
+type PartialContinuation struct {
+	NextOffset int    `json:"next_offset,omitempty"`
+	NextCursor string `json:"next_cursor,omitempty"`
 }
 
 // FramedPayload is a boundary-safe, ceiling-bounded export body ready to stage.
@@ -133,20 +141,38 @@ func FrameJSONEnvelope(raw json.RawMessage, limit int64, producerTruncated bool,
 }
 
 // EnvelopeBuilder builds a valid JSON envelope for the included prefix of rows.
-// When exportTruncated is true, the builder must embed explicit continuation
-// metadata inside the returned JSON and return the continuation token/value.
+// nextOffset is StartOffset + len(included), pointing at the first omitted item.
+// When exportTruncated is true, the builder must embed explicit advancing
+// continuation metadata in the returned JSON and return a non-nil continuation.
 type EnvelopeBuilder func(included []json.RawMessage, exportTruncated bool, nextOffset int) (encoded json.RawMessage, continuation any, err error)
 
+// RowsEnvelopeOptions configures bounded partial-envelope JSON framing.
+type RowsEnvelopeOptions struct {
+	// StartOffset is the starting offset of rows[0] within the pinned selection
+	// (e.g. from an explicit page offset or cursor). Continuation advances from
+	// StartOffset + includedCount so resumption begins at the first omitted item.
+	StartOffset int
+	// ExplicitLimit, when > 0, caps the selection to the caller's explicit page
+	// or evidence window without ever widening it.
+	ExplicitLimit int
+	// MinRows is the minimum number of rows required for a valid export.
+	MinRows int
+	// ProducerTruncated reports whether the producer itself truncated the result.
+	ProducerTruncated bool
+	// OriginalTotal is the known total row count, or nil when unknown.
+	OriginalTotal *int64
+}
+
 // FrameJSONRowsEnvelope emits a valid JSON envelope containing the maximum
-// number of whole rows (at least minRows) that fit within limit, with explicit
-// continuation when partial export occurs. If even minRows cannot fit, it
-// refuses atomically with ErrRecordTooLarge.
+// number of whole rows (at least opts.MinRows) that fit within limit.
+// It bounds the candidate prefix by byte budget BEFORE invoking build so an
+// arbitrarily large pinned selection is never materialized into a huge envelope,
+// requires a valid advancing continuation whenever partial export occurs, and
+// refuses atomically with ErrRecordTooLarge if the minimum envelope cannot fit.
 func FrameJSONRowsEnvelope(
 	rows []json.RawMessage,
 	limit int64,
-	producerTruncated bool,
-	originalTotal *int64,
-	minRows int,
+	opts RowsEnvelopeOptions,
 	build EnvelopeBuilder,
 ) (FramedPayload, error) {
 	if limit < 0 {
@@ -155,52 +181,84 @@ func FrameJSONRowsEnvelope(
 	if build == nil {
 		return FramedPayload{}, fmt.Errorf("%w: envelope builder is required", ErrInvalidFormat)
 	}
+	if opts.StartOffset < 0 {
+		return FramedPayload{}, fmt.Errorf("%w: negative start offset", ErrInvalidFormat)
+	}
+
+	// Never widen an explicit page or evidence window.
+	selected := rows
+	if opts.ExplicitLimit > 0 && len(selected) > opts.ExplicitLimit {
+		selected = selected[:opts.ExplicitLimit]
+	}
+
+	minRows := opts.MinRows
 	if minRows < 0 {
 		minRows = 0
 	}
-	if minRows > len(rows) {
-		minRows = len(rows)
+	if minRows > len(selected) {
+		minRows = len(selected)
 	}
 
-	// Fast path: try full export first.
-	fullBytes, fullCont, err := build(rows, false, len(rows))
-	if err != nil {
-		return FramedPayload{}, err
-	}
-	fullTrimmed := bytes.TrimSpace(fullBytes)
-	if len(fullTrimmed) == 0 || !json.Valid(fullTrimmed) {
-		return FramedPayload{}, fmt.Errorf("%w: envelope builder produced invalid JSON", ErrInvalidFormat)
-	}
-	if int64(len(fullTrimmed)) <= limit {
-		count := int64(len(rows))
-		return FramedPayload{
-			Format:            FormatJSON,
-			Bytes:             append([]byte(nil), fullTrimmed...),
-			Complete:          !producerTruncated,
-			ProducerTruncated: producerTruncated,
-			ExportTruncated:   false,
-			Rows:              &count,
-			OriginalTotal:     cloneInt64Ptr(originalTotal),
-			Continuation:      fullCont,
-		}, nil
+	// Pre-bound the maximum candidate row count before invoking build so we
+	// never materialize an arbitrarily large full body under a small ceiling.
+	maxFit := boundRowPrefixByBytes(selected, limit)
+	if maxFit < minRows {
+		return FramedPayload{}, fmt.Errorf("%w: minimum JSON envelope (%d rows) exceeds %d-byte ceiling", ErrRecordTooLarge, minRows, limit)
 	}
 
-	// Binary search for the largest k in [minRows, len(rows)-1] that fits.
+	// Only attempt the non-truncated full build when every selected row's raw
+	// bytes can fit under limit.
+	if maxFit == len(selected) {
+		fullBytes, fullCont, err := build(selected, false, opts.StartOffset+len(selected))
+		if err != nil {
+			return FramedPayload{}, err
+		}
+		fullTrimmed := bytes.TrimSpace(fullBytes)
+		if len(fullTrimmed) == 0 || !json.Valid(fullTrimmed) {
+			return FramedPayload{}, fmt.Errorf("%w: envelope builder produced invalid JSON", ErrInvalidFormat)
+		}
+		if int64(len(fullTrimmed)) <= limit {
+			count := int64(len(selected))
+			return FramedPayload{
+				Format:            FormatJSON,
+				Bytes:             append([]byte(nil), fullTrimmed...),
+				Complete:          !opts.ProducerTruncated,
+				ProducerTruncated: opts.ProducerTruncated,
+				ExportTruncated:   false,
+				Rows:              &count,
+				OriginalTotal:     cloneInt64Ptr(opts.OriginalTotal),
+				Continuation:      fullCont,
+			}, nil
+		}
+		// Full envelope overhead pushed it over limit; partial search starts below len(selected).
+		maxFit = len(selected) - 1
+	}
+
+	if len(selected) == 0 || maxFit < minRows {
+		return FramedPayload{}, fmt.Errorf("%w: minimum JSON envelope (%d rows) exceeds %d-byte ceiling", ErrRecordTooLarge, minRows, limit)
+	}
+
+	// Binary search for the largest k in [minRows, maxFit] that fits with a valid
+	// advancing continuation resuming at StartOffset + k.
 	lo := minRows
-	hi := len(rows) - 1
+	hi := maxFit
 	bestCount := -1
 	var bestBytes []byte
 	var bestCont any
 
 	for lo <= hi {
 		mid := lo + (hi-lo)/2
-		candidate, cont, buildErr := build(rows[:mid], true, mid)
+		nextOffset := opts.StartOffset + mid
+		candidate, cont, buildErr := build(selected[:mid], true, nextOffset)
 		if buildErr != nil {
 			return FramedPayload{}, buildErr
 		}
 		trimmed := bytes.TrimSpace(candidate)
 		if len(trimmed) == 0 || !json.Valid(trimmed) {
 			return FramedPayload{}, fmt.Errorf("%w: partial envelope builder produced invalid JSON", ErrInvalidFormat)
+		}
+		if err := validatePartialContinuation(cont, opts.StartOffset, nextOffset, mid); err != nil {
+			return FramedPayload{}, err
 		}
 		if int64(len(trimmed)) <= limit {
 			bestCount = mid
@@ -220,12 +278,94 @@ func FrameJSONRowsEnvelope(
 		Format:            FormatJSON,
 		Bytes:             bestBytes,
 		Complete:          false,
-		ProducerTruncated: producerTruncated,
+		ProducerTruncated: opts.ProducerTruncated,
 		ExportTruncated:   true,
 		Rows:              &count,
-		OriginalTotal:     cloneInt64Ptr(originalTotal),
+		OriginalTotal:     cloneInt64Ptr(opts.OriginalTotal),
 		Continuation:      bestCont,
 	}, nil
+}
+
+// boundRowPrefixByBytes returns the largest prefix count k <= len(rows) whose
+// raw byte lengths (plus minimum comma separators) do not exceed limit.
+func boundRowPrefixByBytes(rows []json.RawMessage, limit int64) int {
+	var sum int64
+	for i, row := range rows {
+		n := int64(len(bytes.TrimSpace(row)))
+		if i > 0 {
+			n++ // ',' separator in JSON array
+		}
+		if sum+n > limit {
+			return i
+		}
+		sum += n
+	}
+	return len(rows)
+}
+
+func validatePartialContinuation(cont any, startOffset, expectedNextOffset, included int) error {
+	if cont == nil {
+		return fmt.Errorf("%w: partial JSON envelope requires an explicit continuation", ErrInvalidFormat)
+	}
+	switch c := cont.(type) {
+	case PartialContinuation:
+		return validatePartialContinuationStruct(c, startOffset, expectedNextOffset, included)
+	case *PartialContinuation:
+		if c == nil {
+			return fmt.Errorf("%w: partial JSON envelope requires an explicit continuation", ErrInvalidFormat)
+		}
+		return validatePartialContinuationStruct(*c, startOffset, expectedNextOffset, included)
+	case string:
+		if strings.TrimSpace(c) == "" {
+			return fmt.Errorf("%w: partial JSON envelope continuation cursor is empty", ErrInvalidFormat)
+		}
+		return nil
+	case map[string]any:
+		if len(c) == 0 {
+			return fmt.Errorf("%w: partial JSON envelope continuation is empty", ErrInvalidFormat)
+		}
+		if rawNext, ok := c["next_offset"]; ok {
+			got, okNum := asInt(rawNext)
+			if !okNum || got != expectedNextOffset || (included > 0 && got <= startOffset) {
+				return fmt.Errorf("%w: partial continuation next_offset=%v does not resume at %d", ErrInvalidFormat, rawNext, expectedNextOffset)
+			}
+		} else if rawCur, ok := c["next_cursor"]; ok {
+			s, okStr := rawCur.(string)
+			if !okStr || strings.TrimSpace(s) == "" {
+				return fmt.Errorf("%w: partial continuation next_cursor is empty", ErrInvalidFormat)
+			}
+		}
+		return nil
+	default:
+		return nil
+	}
+}
+
+func validatePartialContinuationStruct(c PartialContinuation, startOffset, expectedNextOffset, included int) error {
+	hasCursor := strings.TrimSpace(c.NextCursor) != ""
+	if !hasCursor && c.NextOffset != expectedNextOffset {
+		return fmt.Errorf("%w: partial continuation next_offset=%d does not resume at %d", ErrInvalidFormat, c.NextOffset, expectedNextOffset)
+	}
+	if !hasCursor && included > 0 && c.NextOffset <= startOffset {
+		return fmt.Errorf("%w: partial continuation next_offset=%d did not advance past %d", ErrInvalidFormat, c.NextOffset, startOffset)
+	}
+	if hasCursor && c.NextOffset != 0 && c.NextOffset != expectedNextOffset {
+		return fmt.Errorf("%w: partial continuation next_offset=%d does not resume at %d", ErrInvalidFormat, c.NextOffset, expectedNextOffset)
+	}
+	return nil
+}
+
+func asInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		return int(n), float64(int(n)) == n
+	default:
+		return 0, false
+	}
 }
 
 func trimToUTF8Boundary(b []byte, limit int) int {

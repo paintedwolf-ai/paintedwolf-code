@@ -8,6 +8,8 @@ import "errors"
 var (
 	// ErrInvalidDestination marks a lexically invalid save_as path.
 	ErrInvalidDestination = errors.New("invalid scratch export destination")
+	// ErrHostMetaUnavailable marks a missing host-owned metadata root outside writable scratch.
+	ErrHostMetaUnavailable = errors.New("host-owned scratch export metadata root is unavailable")
 	// ErrReservedPath marks a destination inside a host-reserved scratch area.
 	ErrReservedPath = errors.New("reserved scratch export destination")
 	// ErrSymlinkComponent marks a symlink along the destination parent or leaf.
@@ -32,6 +34,12 @@ var (
 	ErrProvenanceMismatch = errors.New("scratch export provenance mismatch")
 	// ErrSessionMismatch marks an attempt to inspect or recover another session's export metadata.
 	ErrSessionMismatch = errors.New("scratch export session mismatch")
+	// ErrOutcomePersistence marks a failure to durably record the export outcome while keeping recovery intent intact.
+	ErrOutcomePersistence = errors.New("scratch export outcome persistence failed")
+	// ErrRecordedExportFailed marks a replay of an occurrence whose prior export failed.
+	ErrRecordedExportFailed = errors.New("recorded scratch export failed")
+	// ErrCleanupFailed marks a guarded staged temp cleanup failure where recovery evidence is preserved.
+	ErrCleanupFailed = errors.New("scratch export staged temp cleanup failed")
 )
 
 // ErrorCode maps a scratch export error to a stable machine-readable code.
@@ -39,6 +47,8 @@ func ErrorCode(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case errors.Is(err, ErrHostMetaUnavailable):
+		return "SCRATCH_EXPORT_HOST_META_UNAVAILABLE"
 	case errors.Is(err, ErrReservedPath):
 		return "SCRATCH_EXPORT_RESERVED_PATH"
 	case errors.Is(err, ErrSymlinkComponent):
@@ -63,6 +73,12 @@ func ErrorCode(err error) string {
 		return "SCRATCH_EXPORT_PROVENANCE_MISMATCH"
 	case errors.Is(err, ErrSessionMismatch):
 		return "SCRATCH_EXPORT_SESSION_MISMATCH"
+	case errors.Is(err, ErrOutcomePersistence):
+		return "SCRATCH_EXPORT_OUTCOME_PERSISTENCE_FAILED"
+	case errors.Is(err, ErrRecordedExportFailed):
+		return "SCRATCH_EXPORT_RECORDED_FAILURE"
+	case errors.Is(err, ErrCleanupFailed):
+		return "SCRATCH_EXPORT_CLEANUP_FAILED"
 	case errors.Is(err, ErrInvalidDestination):
 		return "SCRATCH_EXPORT_INVALID_DESTINATION"
 	default:

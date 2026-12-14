@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -65,7 +67,7 @@ type OriginInput struct {
 }
 
 // OriginRecord is the durable provenance record bound to session, file version,
-// and digest inside session scratch.
+// and digest under host authority (outside writable scratch).
 type OriginRecord struct {
 	SessionID         string            `json:"session_id"`
 	InvocationID      string            `json:"invocation_id"`
@@ -91,6 +93,7 @@ type OriginRecord struct {
 type CustodyAssessment struct {
 	Found             bool
 	Mutated           bool
+	PendingIntent     bool
 	ExactMappingValid bool
 	ExternalUntrusted bool
 	Custody           CustodyClass
@@ -203,12 +206,15 @@ func DeriveFromCopy(src OriginRecord, destRel string, exactByteMatch bool, newVe
 	return dest
 }
 
-// ProvenanceStore persists and verifies origin/custody metadata inside session
-// scratch so normal scratch retention removes both working copy and provenance.
+// ProvenanceStore persists and verifies host-authoritative origin/custody
+// metadata under HostMetaRoot (outside agent-writable session scratch).
 type ProvenanceStore struct{}
 
-// Record writes rec atomically to the session scratch provenance store.
-func (ProvenanceStore) Record(scratchRoot string, rec OriginRecord) error {
+// Record writes rec atomically under hostMetaRoot.
+func (ProvenanceStore) Record(hostMetaRoot string, rec OriginRecord) error {
+	if strings.TrimSpace(hostMetaRoot) == "" {
+		return ErrHostMetaUnavailable
+	}
 	if strings.TrimSpace(rec.SessionID) == "" || strings.TrimSpace(rec.RelPath) == "" {
 		return fmt.Errorf("%w: session and relative path are required", ErrInvalidDestination)
 	}
@@ -217,7 +223,7 @@ func (ProvenanceStore) Record(scratchRoot string, rec OriginRecord) error {
 		return fmt.Errorf("marshal provenance record: %w", err)
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(provenanceRelPath(rec.RelPath))},
+		Location: fseffect.Location{Root: hostMetaRoot, Rel: filepath.FromSlash(provenanceRelPath(rec.RelPath))},
 		Source:   bytes.NewReader(data),
 		Mode:     0o600,
 		DirMode:  0o700,
@@ -225,14 +231,21 @@ func (ProvenanceStore) Record(scratchRoot string, rec OriginRecord) error {
 	return err
 }
 
-// Load reads the recorded OriginRecord for relPath and checks session ownership.
-func (ProvenanceStore) Load(scratchRoot, sessionID, relPath string) (OriginRecord, bool, error) {
+// Load reads the committed OriginRecord for relPath from hostMetaRoot and
+// verifies session ownership.
+func (ProvenanceStore) Load(hostMetaRoot, sessionID, relPath string) (OriginRecord, bool, error) {
+	if strings.TrimSpace(hostMetaRoot) == "" {
+		return OriginRecord{}, false, ErrHostMetaUnavailable
+	}
 	dest, err := NormalizeDestination(relPath)
 	if err != nil {
 		return OriginRecord{}, false, err
 	}
-	root, err := fseffect.OpenReadRoot(scratchRoot)
+	root, err := fseffect.OpenReadRoot(hostMetaRoot)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return OriginRecord{}, false, nil
+		}
 		return OriginRecord{}, false, err
 	}
 	defer func() { _ = root.Close() }()
@@ -260,19 +273,37 @@ func (ProvenanceStore) Load(scratchRoot, sessionID, relPath string) (OriginRecor
 	return rec, true, nil
 }
 
-// Inspect verifies relPath against its recorded OriginRecord. If the file was
-// edited, appended, overwritten, replaced, or linked, ExactMappingValid is
-// invalidated while conservative external/untrusted custody is preserved.
-func (s ProvenanceStore) Inspect(scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
+// Inspect enforces the host custody boundary at first visibility, checking both
+// committed provenance and active host-owned ready/published intents (so files
+// visible immediately after rename, including after_rename crashes, carry their
+// custody boundary before recovery completes). It verifies regular file mode,
+// single-link status, exact file version, and exact bytes/digest.
+func (s ProvenanceStore) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
+	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
+		return CustodyAssessment{}, err
+	}
 	dest, err := NormalizeDestination(relPath)
 	if err != nil {
 		return CustodyAssessment{}, err
 	}
-	rec, found, err := s.Load(scratchRoot, sessionID, dest.RelPath)
-	if err != nil || !found {
-		return CustodyAssessment{Found: false}, err
+
+	rec, found, err := s.Load(hostMetaRoot, sessionID, dest.RelPath)
+	if err != nil {
+		return CustodyAssessment{}, err
+	}
+	if found {
+		return inspectCommittedRecord(scratchRoot, dest.RelPath, rec, verifyDigest)
 	}
 
+	// Check active host-owned ready/published intents for first-visibility custody.
+	intent, intentFound, err := findIntentForDest(hostMetaRoot, sessionID, dest.RelPath)
+	if err != nil || !intentFound {
+		return CustodyAssessment{Found: false}, err
+	}
+	return inspectPendingIntent(scratchRoot, dest.RelPath, intent)
+}
+
+func inspectCommittedRecord(scratchRoot, relPath string, rec OriginRecord, verifyDigest bool) (CustodyAssessment, error) {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
 		return CustodyAssessment{}, err
@@ -280,16 +311,16 @@ func (s ProvenanceStore) Inspect(scratchRoot, sessionID, relPath string, verifyD
 	defer func() { _ = root.Close() }()
 
 	mutated := false
-	st, statErr := root.Stat(dest.RelPath, false, nil)
+	st, statErr := root.Stat(relPath, false, nil)
 	if statErr != nil || !st.Mode.IsRegular() || (st.POSIX && st.Links > 1) {
 		mutated = true
 	} else {
-		f, openErr := root.Open(dest.RelPath)
+		f, openErr := root.Open(relPath)
 		if openErr != nil {
 			mutated = true
 		} else {
 			info, infoErr := f.Stat()
-			liveVersion, verErr := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(dest.RelPath)), info)
+			liveVersion, verErr := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(relPath)), info)
 			if infoErr != nil || verErr != nil || liveVersion != rec.FileVersion || info.Size() != rec.Bytes {
 				mutated = true
 			} else if verifyDigest {
@@ -303,25 +334,16 @@ func (s ProvenanceStore) Inspect(scratchRoot, sessionID, relPath string, verifyD
 	}
 
 	if mutated {
-		custody := CustodyOpaque
-		if rec.ExternalUntrusted {
-			if rec.Custody == CustodyMixed {
-				custody = CustodyMixed
-			} else {
-				custody = CustodyExternal
-			}
-		}
 		return CustodyAssessment{
 			Found:             true,
 			Mutated:           true,
 			ExactMappingValid: false,
 			ExternalUntrusted: rec.ExternalUntrusted,
-			Custody:           custody,
+			Custody:           conservativeMutatedCustody(rec.Custody, rec.ExternalUntrusted),
 			SourceURLs:        append([]string(nil), rec.SourceURLs...),
 			Record:            rec,
 		}, nil
 	}
-
 	return CustodyAssessment{
 		Found:             true,
 		Mutated:           false,
@@ -333,10 +355,51 @@ func (s ProvenanceStore) Inspect(scratchRoot, sessionID, relPath string, verifyD
 	}, nil
 }
 
+func inspectPendingIntent(scratchRoot, relPath string, intent PublicationIntent) (CustodyAssessment, error) {
+	origin := NormalizeOrigin(intent.Origin)
+	matches, exists := verifyFileMatchesIntent(scratchRoot, relPath, intent.StagedIdentity, intent.Bytes, intent.SHA256)
+	if !exists {
+		return CustodyAssessment{Found: false}, nil
+	}
+	rec := buildOriginRecord(intent, FileVersion{EntryIdentity: intent.StagedIdentity})
+	if !matches {
+		return CustodyAssessment{
+			Found:             true,
+			Mutated:           true,
+			PendingIntent:     true,
+			ExactMappingValid: false,
+			ExternalUntrusted: origin.ExternalUntrusted,
+			Custody:           conservativeMutatedCustody(origin.Custody, origin.ExternalUntrusted),
+			SourceURLs:        append([]string(nil), origin.SourceURLs...),
+			Record:            rec,
+		}, nil
+	}
+	return CustodyAssessment{
+		Found:             true,
+		Mutated:           false,
+		PendingIntent:     true,
+		ExactMappingValid: origin.ExactMappingValid,
+		ExternalUntrusted: origin.ExternalUntrusted,
+		Custody:           origin.Custody,
+		SourceURLs:        append([]string(nil), origin.SourceURLs...),
+		Record:            rec,
+	}, nil
+}
+
+func conservativeMutatedCustody(base CustodyClass, external bool) CustodyClass {
+	if external || base == CustodyExternal || base == CustodyMixed {
+		if base == CustodyMixed {
+			return CustodyMixed
+		}
+		return CustodyExternal
+	}
+	return CustodyOpaque
+}
+
 // InvalidateExactMapping marks an existing provenance record as derived/mutated,
 // clearing exact source mappings while preserving conservative external custody.
-func (s ProvenanceStore) InvalidateExactMapping(scratchRoot, sessionID, relPath string) error {
-	rec, found, err := s.Load(scratchRoot, sessionID, relPath)
+func (s ProvenanceStore) InvalidateExactMapping(hostMetaRoot, sessionID, relPath string) error {
+	rec, found, err := s.Load(hostMetaRoot, sessionID, relPath)
 	if err != nil || !found {
 		return err
 	}
@@ -347,7 +410,56 @@ func (s ProvenanceStore) InvalidateExactMapping(scratchRoot, sessionID, relPath 
 	for i := range rec.Ranges {
 		rec.Ranges[i].ExactMapping = false
 	}
-	return s.Record(scratchRoot, rec)
+	return s.Record(hostMetaRoot, rec)
+}
+
+func findIntentForDest(hostMetaRoot, sessionID, destRel string) (PublicationIntent, bool, error) {
+	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
+	entries, err := os.ReadDir(intentsDirAbs)
+	if errors.Is(err, fs.ErrNotExist) {
+		return PublicationIntent{}, false, nil
+	}
+	if err != nil {
+		return PublicationIntent{}, false, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") {
+			names = append(names, entry.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		intent, loadErr := loadIntent(hostMetaRoot, intentsSubdir+"/"+name)
+		if loadErr != nil {
+			continue
+		}
+		if intent.SessionID != strings.TrimSpace(sessionID) || intent.DestRel != destRel {
+			continue
+		}
+		if intent.State == intentReady || intent.State == intentPublished {
+			return intent, true, nil
+		}
+	}
+	return PublicationIntent{}, false, nil
+}
+
+func validateHostMetaRoot(hostMetaRoot, scratchRoot string) error {
+	meta := strings.TrimSpace(hostMetaRoot)
+	if meta == "" {
+		return ErrHostMetaUnavailable
+	}
+	scratchDir := strings.TrimSpace(scratchRoot)
+	if scratchDir == "" {
+		return nil
+	}
+	cleanMeta := filepath.Clean(fspath.CanonicalPath(meta))
+	cleanScratch := filepath.Clean(fspath.CanonicalPath(scratchDir))
+	rel, err := filepath.Rel(cleanScratch, cleanMeta)
+	if err == nil && (rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..")) {
+		return fmt.Errorf("%w: metadata root must live outside writable session scratch", ErrHostMetaUnavailable)
+	}
+	return nil
 }
 
 func provenanceRelPath(relPath string) string {

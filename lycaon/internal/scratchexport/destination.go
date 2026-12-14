@@ -14,11 +14,14 @@ import (
 
 const (
 	// InternalDirName is the host-reserved directory inside session scratch
-	// holding private export staging files, publication intents, and provenance.
+	// holding private same-filesystem staging files prior to atomic rename.
+	// Publication intents and provenance metadata live under HostMetaRoot
+	// outside the agent-writable scratch directory.
 	InternalDirName = ".pw-export"
 	stageSubdir     = InternalDirName + "/stage"
-	intentsSubdir   = InternalDirName + "/intents"
-	provenanceDir   = InternalDirName + "/provenance"
+
+	intentsSubdir = "intents"
+	provenanceDir = "provenance"
 
 	scratchVirtualPrefix = "@scratch/"
 )
@@ -176,4 +179,24 @@ func hasDrivePrefix(p string) bool {
 	}
 	c := p[0]
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// expectedStagedRel returns the exact validated private staging path for intentID.
+func expectedStagedRel(intentID string) (string, error) {
+	if !validSingleToken(intentID) {
+		return "", fmt.Errorf("%w: invalid intent id %q", ErrProvenanceMismatch, intentID)
+	}
+	return stageSubdir + "/" + intentID + ".tmp", nil
+}
+
+func validSingleToken(s string) bool {
+	if s == "" || s == "." || s == ".." {
+		return false
+	}
+	for _, r := range s {
+		if r == '/' || r == '\\' || r == 0 || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
 }

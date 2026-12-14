@@ -16,25 +16,63 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-type recordingOutcomes struct {
+type memoryOutcomeStore struct {
 	mu      sync.Mutex
-	entries []ExportOutcome
+	failErr error
+	records map[string]ExportOutcome
+	writes  int
 }
 
-func (r *recordingOutcomes) RecordExportOutcome(_ context.Context, _, _ string, outcome ExportOutcome) error {
-	r.mu.Lock()
-	r.entries = append(r.entries, outcome)
-	r.mu.Unlock()
+func newMemoryOutcomeStore() *memoryOutcomeStore {
+	return &memoryOutcomeStore{records: make(map[string]ExportOutcome)}
+}
+
+func (s *memoryOutcomeStore) RecordExportOutcome(_ context.Context, sessionID, invocationID string, outcome ExportOutcome) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes++
+	if s.failErr != nil {
+		return s.failErr
+	}
+	s.records[sessionID+"\x00"+invocationID] = outcome
 	return nil
 }
 
-func TestPublisherEndToEndAndPreflightBeforeProducer(t *testing.T) {
+func (s *memoryOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, invocationID string) (ExportOutcome, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out, ok := s.records[sessionID+"\x00"+invocationID]
+	return out, ok, nil
+}
+
+func (s *memoryOutcomeStore) setFail(err error) {
+	s.mu.Lock()
+	s.failErr = err
+	s.mu.Unlock()
+}
+
+func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 	scratchRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
 	testutil.FailErr(t, "mkdir reports", os.Mkdir(filepath.Join(scratchRoot, "reports"), 0o700))
 
 	quota := NewSessionQuota(1024)
-	outcomes := &recordingOutcomes{}
+	outcomes := newMemoryOutcomeStore()
 	pub := &Publisher{Quota: quota, Outcomes: outcomes}
+
+	// HostMetaRoot inside writable ScratchRoot must be refused.
+	if _, err := pub.Publish(context.Background(), PublishRequest{
+		SessionID:    "sess-1",
+		InvocationID: "inv-bad-meta",
+		ScratchRoot:  scratchRoot,
+		HostMetaRoot: filepath.Join(scratchRoot, ".meta"),
+		Destination:  "reports/out.txt",
+		Frame: func(limit int64) (FramedPayload, error) {
+			return FrameText([]byte("x"), limit, false, nil)
+		},
+	}); !errors.Is(err, ErrHostMetaUnavailable) {
+		t.Fatalf("meta inside scratch err = %v, want ErrHostMetaUnavailable", err)
+	}
 
 	// Known-invalid destination must fail BEFORE invoking Frame (consuming/effectful producer).
 	producerCalled := false
@@ -42,6 +80,7 @@ func TestPublisherEndToEndAndPreflightBeforeProducer(t *testing.T) {
 		SessionID:    "sess-1",
 		InvocationID: "inv-bad",
 		ScratchRoot:  scratchRoot,
+		HostMetaRoot: hostMetaRoot,
 		Destination:  "missing-dir/out.json",
 		Frame: func(limit int64) (FramedPayload, error) {
 			producerCalled = true
@@ -66,6 +105,7 @@ func TestPublisherEndToEndAndPreflightBeforeProducer(t *testing.T) {
 		SessionID:              "sess-1",
 		InvocationID:           "inv-1",
 		ScratchRoot:            scratchRoot,
+		HostMetaRoot:           hostMetaRoot,
 		Destination:            "reports/mixed.jsonl",
 		ConfiguredSpillCeiling: 512,
 		Origin: OriginInput{
@@ -94,8 +134,8 @@ func TestPublisherEndToEndAndPreflightBeforeProducer(t *testing.T) {
 		t.Fatalf("quota accounting mismatch: used=%d reserved=%d want %d/0", quota.Used("sess-1"), quota.Reserved("sess-1"), receipt.Bytes)
 	}
 
-	// Verify provenance is bound to session, file version, and digest.
-	assess, err := pub.Provenance.Inspect(scratchRoot, "sess-1", "reports/mixed.jsonl", true)
+	// Verify provenance is bound to session, file version, and digest under host authority.
+	assess, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-1", "reports/mixed.jsonl", true)
 	testutil.FailErr(t, "Inspect published file", err)
 	if !assess.Found || assess.Mutated || !assess.ExactMappingValid || !assess.ExternalUntrusted || assess.Custody != CustodyMixed {
 		t.Fatalf("unexpected custody assessment: %+v", assess)
@@ -105,14 +145,14 @@ func TestPublisherEndToEndAndPreflightBeforeProducer(t *testing.T) {
 	}
 
 	// Cross-session lookup is refused.
-	if _, err := pub.Provenance.Inspect(scratchRoot, "sess-other", "reports/mixed.jsonl", true); !errors.Is(err, ErrSessionMismatch) {
+	if _, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-other", "reports/mixed.jsonl", true); !errors.Is(err, ErrSessionMismatch) {
 		t.Fatalf("cross-session inspect err = %v, want ErrSessionMismatch", err)
 	}
 
 	// Editing the scratch copy invalidates exact mappings while preserving conservative external custody.
 	absFile := filepath.Join(scratchRoot, "reports", "mixed.jsonl")
 	testutil.FailErr(t, "tamper scratch copy", os.WriteFile(absFile, []byte("{\"edited\":true}\n"), 0o600))
-	edited, err := pub.Provenance.Inspect(scratchRoot, "sess-1", "reports/mixed.jsonl", true)
+	edited, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-1", "reports/mixed.jsonl", true)
 	testutil.FailErr(t, "Inspect edited file", err)
 	if !edited.Found || !edited.Mutated || edited.ExactMappingValid || !edited.ExternalUntrusted {
 		t.Fatalf("edited file custody must invalidate exact mapping and keep external custody: %+v", edited)
@@ -131,6 +171,7 @@ func TestPublisherEndToEndAndPreflightBeforeProducer(t *testing.T) {
 
 func TestPublisherConcurrentSameDestinationNeverClobbers(t *testing.T) {
 	scratchRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
 	quota := NewSessionQuota(4096)
 	pub := &Publisher{Quota: quota}
 
@@ -146,11 +187,11 @@ func TestPublisherConcurrentSameDestinationNeverClobbers(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			// Even with identical bytes, a second distinct call to the same destination must fail.
 			_, err := pub.Publish(context.Background(), PublishRequest{
 				SessionID:    "sess-race",
 				InvocationID: "inv-" + string(rune('a'+idx)),
 				ScratchRoot:  scratchRoot,
+				HostMetaRoot: hostMetaRoot,
 				Destination:  "shared.txt",
 				Frame: func(limit int64) (FramedPayload, error) {
 					return FrameText([]byte("same-bytes"), limit, false, nil)
@@ -176,14 +217,134 @@ func TestPublisherConcurrentSameDestinationNeverClobbers(t *testing.T) {
 	}
 }
 
-func TestPublisherCrashRecoveryMatrix(t *testing.T) {
+func TestPublisherOutcomePersistenceFaultRecoveryAndReplay(t *testing.T) {
+	ctx := context.Background()
+	scratchRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
+	quota := NewSessionQuota(1024)
+	outcomes := newMemoryOutcomeStore()
+	outcomes.setFail(errors.New("sqlite busy"))
+	pub := &Publisher{Quota: quota, Outcomes: outcomes}
+
+	var producerCalls atomic.Int32
+	req := PublishRequest{
+		SessionID:    "sess-out",
+		InvocationID: "inv-out-1",
+		ScratchRoot:  scratchRoot,
+		HostMetaRoot: hostMetaRoot,
+		Destination:  "result.txt",
+		Origin:       OriginInput{Custody: CustodyExternal, SourceURLs: []string{"https://example.test/x"}, ExactMappingValid: true},
+		Frame: func(limit int64) (FramedPayload, error) {
+			producerCalls.Add(1)
+			return FrameText([]byte("important-data"), limit, false, nil)
+		},
+	}
+
+	// Publish must NOT silently discard outcome persistence errors and must keep intent durable.
+	receipt, err := pub.Publish(ctx, req)
+	if !errors.Is(err, ErrOutcomePersistence) {
+		t.Fatalf("outcome persistence failure err = %v, want ErrOutcomePersistence", err)
+	}
+	if receipt.SavedPath != "@scratch/result.txt" || receipt.Bytes != int64(len("important-data")) {
+		t.Fatalf("expected valid receipt preserved alongside outcome error: %+v", receipt)
+	}
+	if quota.Used("sess-out") != receipt.Bytes {
+		t.Fatalf("quota used = %d, want %d", quota.Used("sess-out"), receipt.Bytes)
+	}
+
+	// Delete the working copy before recovery: recovery must reconcile the outcome
+	// WITHOUT recreating the missing working copy and WITHOUT double-charging quota.
+	testutil.FailErr(t, "delete working copy", os.Remove(filepath.Join(scratchRoot, "result.txt")))
+	outcomes.setFail(nil)
+
+	rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-out")
+	testutil.FailErr(t, "Recover after outcome persistence failure", err)
+	if !slices.Equal(rep.ReconciledOutcomes, []string{"inv-out-1"}) {
+		t.Fatalf("expected inv-out-1 reconciled, got %+v", rep)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchRoot, "result.txt")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("recovery must not recreate missing working copy: %v", statErr)
+	}
+	if quota.Used("sess-out") != receipt.Bytes {
+		t.Fatalf("quota double-charged on recovery: used=%d, want %d", quota.Used("sess-out"), receipt.Bytes)
+	}
+
+	// Replay of the same occurrence returns the recorded receipt WITHOUT repeating
+	// the producer and WITHOUT recreating the missing working copy.
+	replayed, err := pub.Publish(ctx, req)
+	testutil.FailErr(t, "Replay same occurrence", err)
+	if replayed.SHA256 != receipt.SHA256 || producerCalls.Load() != 1 {
+		t.Fatalf("replay mismatch: sha=%q want %q, producerCalls=%d want 1", replayed.SHA256, receipt.SHA256, producerCalls.Load())
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchRoot, "result.txt")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("replay must not recreate missing working copy: %v", statErr)
+	}
+}
+
+func TestPublisherFirstVisibilityCustodyAndCrashRecoveryMatrix(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("crash during staging removes only intent-identified temp", func(t *testing.T) {
+	t.Run("first visibility after_rename enforces custody before recovery and settles quota once across restart", func(t *testing.T) {
 		scratchRoot := t.TempDir()
-		unrelated := filepath.Join(scratchRoot, "keep-me.txt")
-		testutil.FailErr(t, "write unrelated", os.WriteFile(unrelated, []byte("untouched"), 0o600))
+		hostMetaRoot := t.TempDir()
+		quota := NewSessionQuota(1024)
+		pub := &Publisher{
+			Quota: quota,
+			faultHook: func(stage string) error {
+				if stage == "after_rename" {
+					return errors.New("simulated crash right after rename")
+				}
+				return nil
+			},
+		}
+		_, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-vis",
+			InvocationID: "inv-vis-1",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "visible.txt",
+			Origin: OriginInput{
+				Custody:           CustodyExternal,
+				SourceURLs:        []string{"https://example.test/vis"},
+				ExactMappingValid: true,
+			},
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("external-bytes"), limit, false, nil)
+			},
+		})
+		if err == nil {
+			t.Fatalf("expected simulated crash error")
+		}
 
+		// BEFORE Recover runs, Inspect MUST enforce custody at first visibility!
+		firstVis, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-vis", "visible.txt", true)
+		testutil.FailErr(t, "Inspect at first visibility after_rename", err)
+		if !firstVis.Found || !firstVis.PendingIntent || firstVis.Mutated || !firstVis.ExternalUntrusted || !firstVis.ExactMappingValid {
+			t.Fatalf("first-visibility custody not enforced: %+v", firstVis)
+		}
+
+		// Simulate restart with fresh SessionQuota: Recover settles quota exactly once.
+		freshQuota := NewSessionQuota(1024)
+		recoveredPub := &Publisher{Quota: freshQuota}
+		rep, err := recoveredPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-vis")
+		testutil.FailErr(t, "Recover after_rename on fresh quota", err)
+		if !slices.Equal(rep.CompletedPublications, []string{"visible.txt"}) {
+			t.Fatalf("expected completed publication, got %+v", rep)
+		}
+		if freshQuota.Used("sess-vis") != int64(len("external-bytes")) {
+			t.Fatalf("quota after restart recovery = %d, want %d", freshQuota.Used("sess-vis"), len("external-bytes"))
+		}
+		// Second Recover is a clean no-op and never double-charges quota.
+		_, err = recoveredPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-vis")
+		testutil.FailErr(t, "Second Recover", err)
+		if freshQuota.Used("sess-vis") != int64(len("external-bytes")) {
+			t.Fatalf("quota double-charged on second Recover: %d", freshQuota.Used("sess-vis"))
+		}
+	})
+
+	t.Run("original-file substitution at staged path is never deleted and preserves recovery evidence", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
 		pub := &Publisher{
 			faultHook: func(stage string) error {
 				if stage == "after_stage" {
@@ -192,115 +353,105 @@ func TestPublisherCrashRecoveryMatrix(t *testing.T) {
 				return nil
 			},
 		}
-		_, err := pub.Publish(ctx, PublishRequest{
-			SessionID:    "sess-rec",
-			InvocationID: "inv-stage-crash",
+		_, _ = pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-sub",
+			InvocationID: "inv-sub-1",
 			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
 			Destination:  "out.txt",
 			Frame: func(limit int64) (FramedPayload, error) {
-				return FrameText([]byte("staged"), limit, false, nil)
+				return FrameText([]byte("original-stage"), limit, false, nil)
 			},
 		})
-		if err == nil {
-			t.Fatalf("expected simulated crash error")
+
+		// Replace the staged temp file with a different inode/file before recovery.
+		stageDir := filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir))
+		entries, err := os.ReadDir(stageDir)
+		testutil.FailErr(t, "readdir stage", err)
+		if len(entries) != 1 {
+			t.Fatalf("expected 1 staged file, got %d", len(entries))
 		}
+		stagedAbs := filepath.Join(stageDir, entries[0].Name())
+		testutil.FailErr(t, "remove original staged", os.Remove(stagedAbs))
+		testutil.FailErr(t, "substitute unrelated file", os.WriteFile(stagedAbs, []byte("unrelated-replacement"), 0o600))
 
 		pub.faultHook = nil
-		rep, err := pub.Recover(ctx, scratchRoot, "sess-rec")
-		testutil.FailErr(t, "Recover after_stage", err)
-		if len(rep.RemovedAbandonedTemps) != 1 || len(rep.CompletedPublications) != 0 {
-			t.Fatalf("unexpected recovery report: %+v", rep)
+		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-sub")
+		testutil.FailErr(t, "Recover substituted staged file", err)
+		if len(rep.RejectedOrphans) != 1 || len(rep.RemovedAbandonedTemps) != 0 {
+			t.Fatalf("expected substitution rejected without deleting unrelated file: %+v", rep)
 		}
-		if _, statErr := os.Lstat(filepath.Join(scratchRoot, "out.txt")); !errors.Is(statErr, fs.ErrNotExist) {
-			t.Fatalf("destination should not exist after staging crash: %v", statErr)
+		// Substituted file MUST still exist and intent MUST be preserved as recovery evidence.
+		got, err := os.ReadFile(stagedAbs)
+		testutil.FailErr(t, "read substituted file", err)
+		if string(got) != "unrelated-replacement" {
+			t.Fatalf("substituted file altered: %q", string(got))
 		}
-		got, err := os.ReadFile(unrelated)
-		testutil.FailErr(t, "read unrelated", err)
-		if string(got) != "untouched" {
-			t.Fatalf("unrelated file altered: %q", string(got))
+		intentEntries, err := os.ReadDir(filepath.Join(hostMetaRoot, intentsSubdir))
+		testutil.FailErr(t, "readdir intents", err)
+		if len(intentEntries) != 1 {
+			t.Fatalf("recovery evidence intent was discarded on cleanup refusal: got %d intents", len(intentEntries))
 		}
 	})
 
-	t.Run("crash after ready intent completes checked publication", func(t *testing.T) {
+	t.Run("concurrent Recover calls serialize cleanly and settle quota once", func(t *testing.T) {
 		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		quota := NewSessionQuota(2048)
 		pub := &Publisher{
+			Quota: quota,
 			faultHook: func(stage string) error {
 				if stage == "after_ready_intent" {
-					return errors.New("simulated crash after ready intent")
+					return errors.New("simulated crash after ready")
 				}
 				return nil
 			},
 		}
-		_, err := pub.Publish(ctx, PublishRequest{
-			SessionID:    "sess-rec",
-			InvocationID: "inv-ready-crash",
+		_, _ = pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-conc",
+			InvocationID: "inv-conc-1",
 			ScratchRoot:  scratchRoot,
-			Destination:  "ready.txt",
-			Origin: OriginInput{
-				Custody:           CustodyExternal,
-				SourceURLs:        []string{"https://example.test/r"},
-				ExactMappingValid: true,
-			},
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "conc.txt",
 			Frame: func(limit int64) (FramedPayload, error) {
-				return FrameText([]byte("ready-payload"), limit, false, nil)
+				return FrameText([]byte("concurrent-recover"), limit, false, nil)
 			},
 		})
-		if err == nil {
-			t.Fatalf("expected simulated crash error")
-		}
 
-		pub.faultHook = nil
-		rep, err := pub.Recover(ctx, scratchRoot, "sess-rec")
-		testutil.FailErr(t, "Recover after_ready_intent", err)
-		if !slices.Equal(rep.CompletedPublications, []string{"ready.txt"}) {
-			t.Fatalf("expected completed publication for ready.txt, got %+v", rep)
-		}
-		assess, err := pub.Provenance.Inspect(scratchRoot, "sess-rec", "ready.txt", true)
-		testutil.FailErr(t, "Inspect recovered file", err)
-		if !assess.Found || assess.Mutated || !assess.ExternalUntrusted || !assess.ExactMappingValid {
-			t.Fatalf("recovered provenance mismatch: %+v", assess)
-		}
-	})
-
-	t.Run("crash after rename binds provenance on recovery", func(t *testing.T) {
-		scratchRoot := t.TempDir()
-		pub := &Publisher{
-			faultHook: func(stage string) error {
-				if stage == "after_rename" {
-					return errors.New("simulated crash after rename")
+		freshQuota := NewSessionQuota(2048)
+		recPub := &Publisher{Quota: freshQuota}
+		var (
+			wg        sync.WaitGroup
+			start     = make(chan struct{})
+			completed atomic.Int32
+		)
+		for range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				rep, err := recPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-conc")
+				if err != nil {
+					t.Errorf("concurrent Recover err: %v", err)
+					return
 				}
-				return nil
-			},
+				completed.Add(int32(len(rep.CompletedPublications)))
+			}()
 		}
-		_, err := pub.Publish(ctx, PublishRequest{
-			SessionID:    "sess-rec",
-			InvocationID: "inv-rename-crash",
-			ScratchRoot:  scratchRoot,
-			Destination:  "renamed.txt",
-			Origin:       OriginInput{Custody: CustodyLocal, ExactMappingValid: true},
-			Frame: func(limit int64) (FramedPayload, error) {
-				return FrameText([]byte("renamed-payload"), limit, false, nil)
-			},
-		})
-		if err == nil {
-			t.Fatalf("expected simulated crash error")
-		}
+		close(start)
+		wg.Wait()
 
-		pub.faultHook = nil
-		rep, err := pub.Recover(ctx, scratchRoot, "sess-rec")
-		testutil.FailErr(t, "Recover after_rename", err)
-		if !slices.Equal(rep.CompletedPublications, []string{"renamed.txt"}) {
-			t.Fatalf("expected completed publication for renamed.txt, got %+v", rep)
+		if completed.Load() != 1 {
+			t.Fatalf("expected exactly 1 completed publication across concurrent Recover calls, got %d", completed.Load())
 		}
-		assess, err := pub.Provenance.Inspect(scratchRoot, "sess-rec", "renamed.txt", true)
-		testutil.FailErr(t, "Inspect post-rename recovered file", err)
-		if !assess.Found || assess.Mutated || !assess.ExactMappingValid {
-			t.Fatalf("post-rename provenance mismatch: %+v", assess)
+		if freshQuota.Used("sess-conc") != int64(len("concurrent-recover")) {
+			t.Fatalf("quota settled %d, want %d", freshQuota.Used("sess-conc"), len("concurrent-recover"))
 		}
 	})
 
-	t.Run("orphaned mismatched file is never served as verified content", func(t *testing.T) {
+	t.Run("orphaned mismatched destination is never served as verified content", func(t *testing.T) {
 		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
 		pub := &Publisher{
 			faultHook: func(stage string) error {
 				if stage == "after_rename" {
@@ -310,9 +461,10 @@ func TestPublisherCrashRecoveryMatrix(t *testing.T) {
 			},
 		}
 		_, _ = pub.Publish(ctx, PublishRequest{
-			SessionID:    "sess-rec",
-			InvocationID: "inv-orphan",
+			SessionID:    "sess-orph",
+			InvocationID: "inv-orph-1",
 			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
 			Destination:  "orphan.txt",
 			Frame: func(limit int64) (FramedPayload, error) {
 				return FrameText([]byte("original"), limit, false, nil)
@@ -322,12 +474,12 @@ func TestPublisherCrashRecoveryMatrix(t *testing.T) {
 		testutil.FailErr(t, "replace with orphan", os.WriteFile(filepath.Join(scratchRoot, "orphan.txt"), []byte("foreign!"), 0o600))
 
 		pub.faultHook = nil
-		rep, err := pub.Recover(ctx, scratchRoot, "sess-rec")
+		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-orph")
 		testutil.FailErr(t, "Recover orphan", err)
 		if !slices.Equal(rep.RejectedOrphans, []string{"orphan.txt"}) || len(rep.CompletedPublications) != 0 {
 			t.Fatalf("expected orphan rejection, got %+v", rep)
 		}
-		assess, err := pub.Provenance.Inspect(scratchRoot, "sess-rec", "orphan.txt", true)
+		assess, err := pub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-orph", "orphan.txt", true)
 		testutil.FailErr(t, "Inspect orphan", err)
 		if assess.Found {
 			t.Fatalf("orphaned file must never have verified provenance: %+v", assess)
@@ -335,8 +487,9 @@ func TestPublisherCrashRecoveryMatrix(t *testing.T) {
 	})
 }
 
-func TestScratchCleanupRemovesWorkingCopyAndProvenance(t *testing.T) {
+func TestScratchCleanupRemovesWorkingCopy(t *testing.T) {
 	stateRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
 	folders := scratch.New(stateRoot)
 	dirs, err := folders.Ensure("sess-clean")
 	testutil.FailErr(t, "Ensure session folders", err)
@@ -346,6 +499,7 @@ func TestScratchCleanupRemovesWorkingCopyAndProvenance(t *testing.T) {
 		SessionID:    "sess-clean",
 		InvocationID: "inv-clean",
 		ScratchRoot:  dirs.Scratch,
+		HostMetaRoot: hostMetaRoot,
 		Destination:  "temp.txt",
 		Origin:       OriginInput{Custody: CustodyExternal, ExactMappingValid: true},
 		Frame: func(limit int64) (FramedPayload, error) {

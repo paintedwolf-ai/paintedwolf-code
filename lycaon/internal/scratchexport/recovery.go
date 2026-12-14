@@ -19,28 +19,38 @@ import (
 // RecoveryReport summarizes intent-driven scratch export recovery actions.
 type RecoveryReport struct {
 	CompletedPublications []string
+	ReconciledOutcomes    []string
 	RemovedAbandonedTemps []string
 	RejectedOrphans       []string
+	PreservedFailures     []string
 	SkippedOtherSessions  []string
 }
 
-// Recover inspects ONLY recorded publication intents in session scratch.
-// It either completes a checked ready publication (verifying staged identity,
-// digest, and destination validity) or removes ONLY abandoned temporary files
-// identified by a publication intent. Orphaned files without a verified match
-// are never served as verified content.
-func (p *Publisher) Recover(ctx context.Context, scratchRoot, sessionID string) (RecoveryReport, error) {
+// Recover inspects ONLY recorded host-owned publication intents under
+// hostMetaRoot for sessionID, serialized per session to prevent concurrent
+// recovery races. It completes checked ready publications, reconciles unsettled
+// outcomes, settles quota exactly once, and removes ONLY abandoned temp files
+// matching the exact validated private path and entry identity. When cleanup or
+// outcome persistence fails, recovery evidence is preserved on disk.
+func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string) (RecoveryReport, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	var report RecoveryReport
+	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	sessionID = strings.TrimSpace(sessionID)
 	if scratchRoot == "" || sessionID == "" {
 		return report, fmt.Errorf("%w: scratch root and session id are required", ErrInvalidDestination)
 	}
+	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
+		return report, err
+	}
 
-	intentsDirAbs := filepath.Join(scratchRoot, filepath.FromSlash(intentsSubdir))
+	unlock := lockSession(hostMetaRoot, sessionID)
+	defer unlock()
+
+	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
 	entries, err := os.ReadDir(intentsDirAbs)
 	if errors.Is(err, fs.ErrNotExist) {
 		return report, nil
@@ -62,105 +72,283 @@ func (p *Publisher) Recover(ctx context.Context, scratchRoot, sessionID string) 
 			return report, err
 		}
 		intentRel := intentsSubdir + "/" + name
-		intent, loadErr := loadIntent(scratchRoot, intentRel)
+		intent, loadErr := loadIntent(hostMetaRoot, intentRel)
 		if loadErr != nil {
-			// Corrupt intent cannot identify a safe temp file or verified destination.
+			// Preserve corrupt recovery evidence rather than discarding it silently.
 			report.RejectedOrphans = append(report.RejectedOrphans, intentRel)
-			_ = removeFile(scratchRoot, intentRel)
 			continue
 		}
 		if intent.SessionID != sessionID {
 			report.SkippedOtherSessions = append(report.SkippedOtherSessions, intent.IntentID)
 			continue
 		}
-		if err := p.recoverIntent(scratchRoot, intentRel, intent, &report); err != nil {
+		if _, err := p.recoverIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, &report); err != nil {
 			return report, err
 		}
 	}
 	return report, nil
 }
 
-func (p *Publisher) recoverIntent(scratchRoot, intentRel string, intent PublicationIntent, report *RecoveryReport) error {
-	if !strings.HasPrefix(intent.StagedRel, stageSubdir+"/") {
+func (p *Publisher) recoverIntent(
+	ctx context.Context,
+	hostMetaRoot, scratchRoot, intentRel string,
+	intent PublicationIntent,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	// Bind cleanup strictly to the exact validated private staging path for intent.IntentID.
+	wantStagedRel, err := expectedStagedRel(intent.IntentID)
+	if err != nil || intent.StagedRel != wantStagedRel {
 		report.RejectedOrphans = append(report.RejectedOrphans, intent.IntentID)
-		return removeFile(scratchRoot, intentRel)
+		return &intent, nil
 	}
 
-	// Staging intent never reached ready: remove only the intent-identified temp file.
-	if intent.State != intentReady || intent.StagedIdentity == "" || intent.SHA256 == "" {
-		_ = removeStagedFile(scratchRoot, intent.StagedRel, "")
-		if err := removeFile(scratchRoot, intentRel); err != nil {
-			return err
+	switch intent.State {
+	case intentPublished:
+		return p.recoverPublishedIntent(ctx, hostMetaRoot, intentRel, intent, report)
+	case intentFailed:
+		return p.recoverFailedIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
+	case intentStaging:
+		return p.recoverStagingIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
+	case intentReady:
+		return p.recoverReadyIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
+	default:
+		report.RejectedOrphans = append(report.RejectedOrphans, intent.IntentID)
+		return &intent, nil
+	}
+}
+
+func (p *Publisher) recoverPublishedIntent(
+	ctx context.Context,
+	hostMetaRoot, intentRel string,
+	intent PublicationIntent,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	if intent.Receipt == nil {
+		report.RejectedOrphans = append(report.RejectedOrphans, intent.IntentID)
+		return &intent, nil
+	}
+	// Do NOT recreate a missing working copy; settle quota once and reconcile outcome.
+	if !intent.QuotaSettled && p.Quota != nil {
+		if err := p.Quota.Settle(ctx, intent.SessionID, intent.InvocationID, intent.Bytes); err != nil {
+			report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+			return &intent, nil
 		}
+		intent.QuotaSettled = true
+		if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+			return &intent, err
+		}
+	}
+	if err := p.recordOutcome(ctx, intent.SessionID, intent.InvocationID, NewExportSuccess(*intent.Receipt)); err != nil {
+		// Preserve durable intent until outcome recording succeeds.
+		report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+		return &intent, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
+	}
+	if err := removeFile(hostMetaRoot, intentRel); err != nil {
+		return &intent, err
+	}
+	report.ReconciledOutcomes = append(report.ReconciledOutcomes, intent.InvocationID)
+	return &intent, nil
+}
+
+func (p *Publisher) recoverFailedIntent(
+	ctx context.Context,
+	hostMetaRoot, scratchRoot, intentRel string,
+	intent PublicationIntent,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	if !intent.StagedCleanupDone {
+		cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
+		if err != nil {
+			report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+			return &intent, nil
+		}
+		if cleaned {
+			intent.StagedCleanupDone = true
+			if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+				return &intent, err
+			}
+			report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
+		}
+	}
+	outcome := ExportOutcome{
+		Destination: intent.DisplayPath,
+		Succeeded:   false,
+		ErrorCode:   intent.FailureCode,
+		ErrorDetail: intent.FailureDetail,
+	}
+	if err := p.recordOutcome(ctx, intent.SessionID, intent.InvocationID, outcome); err != nil {
+		report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+		return &intent, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
+	}
+	if err := removeFile(hostMetaRoot, intentRel); err != nil {
+		return &intent, err
+	}
+	report.ReconciledOutcomes = append(report.ReconciledOutcomes, intent.InvocationID)
+	return &intent, nil
+}
+
+func (p *Publisher) recoverStagingIntent(
+	ctx context.Context,
+	hostMetaRoot, scratchRoot, intentRel string,
+	intent PublicationIntent,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
+	if err != nil {
+		// Identity mismatch (substituted file) or missing identity with live file:
+		// never delete an unrelated replacement and never discard recovery evidence.
+		report.RejectedOrphans = append(report.RejectedOrphans, intent.StagedRel)
+		return &intent, nil
+	}
+	if cleaned {
 		report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
-		return nil
 	}
 
-	// Ready intent: check if the staged file still exists with matching identity & digest.
+	intent.State = intentFailed
+	intent.StagedCleanupDone = true
+	if intent.FailureCode == "" {
+		intent.FailureCode = "SCRATCH_EXPORT_INTERRUPTED"
+		intent.FailureDetail = "export interrupted during staging"
+	}
+	if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+		return &intent, err
+	}
+	return p.recoverFailedIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
+}
+
+func (p *Publisher) recoverReadyIntent(
+	ctx context.Context,
+	hostMetaRoot, scratchRoot, intentRel string,
+	intent PublicationIntent,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	if intent.StagedIdentity == "" || intent.SHA256 == "" {
+		report.RejectedOrphans = append(report.RejectedOrphans, intent.IntentID)
+		return &intent, nil
+	}
+
 	stagedMatches, stagedExists := verifyFileMatchesIntent(scratchRoot, intent.StagedRel, intent.StagedIdentity, intent.Bytes, intent.SHA256)
 	if stagedExists {
 		if !stagedMatches {
-			// Temp file was tampered or replaced; do not publish it.
-			_ = removeStagedFile(scratchRoot, intent.StagedRel, intent.StagedIdentity)
-			_ = removeFile(scratchRoot, intentRel)
+			// Original-file substitution or tampered staged file: never delete
+			// an unrelated replacement and never discard recovery evidence.
 			report.RejectedOrphans = append(report.RejectedOrphans, intent.StagedRel)
-			return nil
+			return &intent, nil
 		}
 		// Destination must still be valid and unoccupied to complete checked publication.
 		if _, err := PreflightDestination(scratchRoot, intent.DestRel); err != nil {
-			_ = removeStagedFile(scratchRoot, intent.StagedRel, intent.StagedIdentity)
-			_ = removeFile(scratchRoot, intentRel)
-			report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
-			return nil
+			return p.failReadyDuringRecovery(ctx, hostMetaRoot, scratchRoot, intentRel, intent, err, report)
 		}
 		if err := fseffect.RelocateGuardedExistingParent(
 			fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(intent.StagedRel)},
 			fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(intent.DestRel)},
 			intent.StagedIdentity,
 		); err != nil {
-			_ = removeStagedFile(scratchRoot, intent.StagedRel, intent.StagedIdentity)
-			_ = removeFile(scratchRoot, intentRel)
-			report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
-			return nil
+			return p.failReadyDuringRecovery(ctx, hostMetaRoot, scratchRoot, intentRel, intent, err, report)
 		}
-		version, err := verifyPublishedRegularFile(scratchRoot, intent.DestRel, intent.Bytes, intent.StagedIdentity)
-		if err != nil {
-			report.RejectedOrphans = append(report.RejectedOrphans, intent.DestRel)
-			return removeFile(scratchRoot, intentRel)
-		}
-		if err := p.Provenance.Record(scratchRoot, buildOriginRecord(intent, version)); err != nil {
-			return err
-		}
-		if err := removeFile(scratchRoot, intentRel); err != nil {
-			return err
-		}
-		report.CompletedPublications = append(report.CompletedPublications, intent.DestRel)
-		return nil
+		return p.finalizeRecoveredPublication(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
 	}
 
 	// Staged file is gone: check whether the rename already succeeded before crash.
 	destMatches, _ := verifyFileMatchesIntent(scratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256)
 	if destMatches {
-		version, err := verifyPublishedRegularFile(scratchRoot, intent.DestRel, intent.Bytes, intent.StagedIdentity)
-		if err == nil {
-			if err := p.Provenance.Record(scratchRoot, buildOriginRecord(intent, version)); err != nil {
-				return err
-			}
-			if err := removeFile(scratchRoot, intentRel); err != nil {
-				return err
-			}
-			report.CompletedPublications = append(report.CompletedPublications, intent.DestRel)
-			return nil
-		}
+		return p.finalizeRecoveredPublication(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
 	}
 
-	// Never serve an orphaned or mismatched file as verified content.
+	// Never serve an orphaned or substituted file as verified content.
 	report.RejectedOrphans = append(report.RejectedOrphans, intent.DestRel)
-	return removeFile(scratchRoot, intentRel)
+	intent.State = intentFailed
+	intent.StagedCleanupDone = true
+	intent.FailureCode = ErrorCode(ErrProvenanceMismatch)
+	intent.FailureDetail = "orphaned or substituted destination did not match recorded publication intent"
+	if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+		return &intent, err
+	}
+	return p.recoverFailedIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
 }
 
-func loadIntent(scratchRoot, intentRel string) (PublicationIntent, error) {
-	root, err := fseffect.OpenReadRoot(scratchRoot)
+func (p *Publisher) finalizeRecoveredPublication(
+	ctx context.Context,
+	hostMetaRoot, scratchRoot, intentRel string,
+	intent PublicationIntent,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	version, err := verifyPublishedRegularFile(scratchRoot, intent.DestRel, intent.Bytes, intent.StagedIdentity, intent.SHA256)
+	if err != nil {
+		report.RejectedOrphans = append(report.RejectedOrphans, intent.DestRel)
+		return &intent, nil
+	}
+	if err := p.Provenance.Record(hostMetaRoot, buildOriginRecord(intent, version)); err != nil {
+		return &intent, err
+	}
+	if !intent.QuotaSettled && p.Quota != nil {
+		if err := p.Quota.Settle(ctx, intent.SessionID, intent.InvocationID, intent.Bytes); err != nil {
+			return &intent, err
+		}
+		intent.QuotaSettled = true
+	}
+	receipt := buildReceipt(intent, version)
+	intent.Receipt = &receipt
+	intent.StagedCleanupDone = true
+	intent.State = intentPublished
+	if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+		return &intent, err
+	}
+	report.CompletedPublications = append(report.CompletedPublications, intent.DestRel)
+	return p.recoverPublishedIntent(ctx, hostMetaRoot, intentRel, intent, report)
+}
+
+func (p *Publisher) failReadyDuringRecovery(
+	ctx context.Context,
+	hostMetaRoot, scratchRoot, intentRel string,
+	intent PublicationIntent,
+	cause error,
+	report *RecoveryReport,
+) (*PublicationIntent, error) {
+	cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
+	if err != nil {
+		report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
+		return &intent, nil
+	}
+	if cleaned {
+		report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
+	}
+	intent.State = intentFailed
+	intent.StagedCleanupDone = true
+	intent.FailureCode = ErrorCode(cause)
+	intent.FailureDetail = cause.Error()
+	if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
+		return &intent, err
+	}
+	return p.recoverFailedIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, report)
+}
+
+func (p *Publisher) cleanupGuardedTemp(scratchRoot string, intent PublicationIntent) (removed bool, err error) {
+	if intent.StagedIdentity == "" {
+		// Refuse to delete a file without an identity; only succeed if absent.
+		root, openErr := fseffect.OpenReadRoot(scratchRoot)
+		if openErr != nil {
+			return false, openErr
+		}
+		defer func() { _ = root.Close() }()
+		_, statErr := root.Stat(intent.StagedRel, false, nil)
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, ErrProvenanceMismatch
+	}
+	err = removeStagedFile(scratchRoot, intent.StagedRel, intent.StagedIdentity)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func loadIntent(hostMetaRoot, intentRel string) (PublicationIntent, error) {
+	root, err := fseffect.OpenReadRoot(hostMetaRoot)
 	if err != nil {
 		return PublicationIntent{}, err
 	}
@@ -180,7 +368,7 @@ func loadIntent(scratchRoot, intentRel string) (PublicationIntent, error) {
 	if err := json.Unmarshal(data, &intent); err != nil {
 		return PublicationIntent{}, err
 	}
-	if intent.IntentID == "" || intent.SessionID == "" || intent.DestRel == "" || intent.StagedRel == "" {
+	if intent.IntentID == "" || intent.SessionID == "" || intent.InvocationID == "" || intent.DestRel == "" || intent.StagedRel == "" {
 		return PublicationIntent{}, ErrProvenanceMismatch
 	}
 	return intent, nil
