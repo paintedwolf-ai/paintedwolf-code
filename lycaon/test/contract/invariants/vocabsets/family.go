@@ -23,7 +23,7 @@ var Family = invariants.Family{
 				invariants.Dir("lycaon-den/src"),
 				invariants.Dir("scripts"),
 			},
-			Exempt: vocabCopyExemptions,
+			Exempt: slices.Concat(vocabCopyExemptions, scannerChoices(), formatterPriorities()),
 			Check:  literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{

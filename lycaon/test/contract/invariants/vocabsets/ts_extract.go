@@ -65,6 +65,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "ts",
 				Shape:   "array",
+				Location: tsArrayBinding(node,lang,src),
 				Members: members,
 			})
 		}
@@ -218,4 +219,14 @@ func unquoteJSString(raw string) (string, bool) {
 	inner = strings.ReplaceAll(inner, `\'`, `'`)
 	inner = strings.ReplaceAll(inner, `\\`, `\`)
 	return inner, true
+}
+
+func tsArrayBinding(n *gotreesitter.Node,lang *gotreesitter.Language,src []byte) string {
+	p:=n.Parent()
+	for p!=nil && (p.Type(lang)=="as_expression" || p.Type(lang)=="satisfies_expression") {p=p.Parent()}
+	if p==nil || p.Type(lang)!="variable_declarator" {return ""}
+	name:=p.ChildByFieldName("name",lang)
+	decl:=p.Parent()
+	if name==nil || decl==nil || decl.Parent()==nil || decl.Parent().Type(lang)!="program" {return ""}
+	return name.Text(src)
 }

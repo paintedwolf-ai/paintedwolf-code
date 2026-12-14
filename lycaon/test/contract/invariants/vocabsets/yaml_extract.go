@@ -2,6 +2,8 @@ package vocabsets
 
 import (
 	"fmt"
+	"path"
+	"regexp"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -51,6 +53,7 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey, location string, out *[]Liter
 					File:     rel,
 					Location: location,
 					Domain:   yamlBinding(node, parentKey),
+					NonSet: yamlOrder(rel,location),
 					Line:     node.Line,
 					Lang:     "yaml",
 					Shape:    "sequence",
@@ -79,4 +82,14 @@ func yamlBinding(node *yaml.Node, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(name)
+}
+
+var stepWords = regexp.MustCompile(`^/steps/[0-9]+/(program|probe)$`)
+
+// NextStep.Program and Probe are rendered word by word and dispatched in
+// order. A key with the same spelling in another schema is not evidence.
+func yamlOrder(rel,location string) string {
+	match,_:=path.Match("lycaon/config/packs/*/*/host/next-steps/*.yaml", rel)
+	if match && stepWords.MatchString(location) {return "native step words"}
+	return ""
 }
