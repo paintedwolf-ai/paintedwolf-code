@@ -18,7 +18,8 @@ type LiteralSet struct {
 	Members  []string
 	// Domain identifies the vocabulary at the collection's use site. Empty
 	// means unresolved. Such collections still participate in both checks.
-	Domain string
+	Domain     string
+	TableValue string
 	// Exhaustive is a compiler-checked projection, verified against Domain.
 	Exhaustive bool
 	// NonSet records why the parsed use requires positional or record data.

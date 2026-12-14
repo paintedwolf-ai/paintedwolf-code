@@ -42,7 +42,8 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 			}
 			out = append(out, LiteralSet{
 				File:       rel,
-				Location: goUse(lit, parents),
+				Location:   goUse(lit, parents),
+				TableValue: goTableValue(info, lit, r.Go().Module),
 				Domain:     goDomain(info, lit, vocabs, r.Go().Module),
 				Exhaustive: goValueProjection(info, lit),
 				NonSet:     goNonSet(info, lit, parents, r.Go().Module),
@@ -78,7 +79,9 @@ func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
 			}
 		}
 	}
-	if name == "" { return scope }
+	if name == "" {
+		return scope
+	}
 	return scope + "=" + name
 }
 
@@ -131,10 +134,16 @@ func goValueProjection(info *types.Info, lit *ast.CompositeLit) bool {
 		// Empty literal slices or nil markers are still potential sets.
 		for _, entry := range lit.Elts {
 			kv, ok := entry.(*ast.KeyValueExpr)
-			if !ok { return false }
+			if !ok {
+				return false
+			}
 			id, ok := kv.Value.(*ast.Ident)
-			if !ok { return false }
-			if _, ok := info.Uses[id].(*types.Var); !ok { return false }
+			if !ok {
+				return false
+			}
+			if _, ok := info.Uses[id].(*types.Var); !ok {
+				return false
+			}
 		}
 		return true
 	}

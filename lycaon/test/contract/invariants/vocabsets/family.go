@@ -116,16 +116,6 @@ func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 	} else if !s.Exhaustive || grouped {
 		return false
 	}
-	// Incomplete evidence is handled before postures run any gates.
-	// Match the production floor table only if it covers every other
-	// declared gate, and never gives missing evidence a posture floor.
-	if s.Lang == "go" && s.File == "lycaon/internal/gate/posture.go" && s.Location == "=gateFloor" && s.Domain == "ApprovalGate" {
-		if !values["incomplete_facts"] || len(s.Members)+1 != len(values) { return false }
-		for _, member := range s.Members {
-			if member == "incomplete_facts" || !values[member] { return false }
-		}
-		return true
-	}
 	if len(s.Members) != len(values) {
 		return false
 	}
@@ -140,7 +130,8 @@ func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	vocabs := r.Vocabularies()
 	r.Expect(len(vocabs.All()), "declared vocabularies")
-	sets := allLiteralSets(r)
+	sets := slices.Clone(allLiteralSets(r))
+	checkCatalogTables(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
 	// Deduplicate identical (file, vocab, members) reports within a file while
@@ -175,7 +166,8 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 
 func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	vocabs := r.Vocabularies()
-	sets := allLiteralSets(r)
+	sets := slices.Clone(allLiteralSets(r))
+	checkCatalogTables(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
 	type site struct {

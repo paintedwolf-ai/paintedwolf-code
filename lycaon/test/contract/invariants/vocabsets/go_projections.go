@@ -1,0 +1,104 @@
+package vocabsets
+
+import (
+	"go/ast"
+	"go/types"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/webresearch"
+	"github.com/lycaon/lycaon/test/contract/invariants"
+)
+
+// A declaration used for dispatch may legitimately project every member
+// of a group. Resolve the map value type as well as the key type.
+func goTableValue(info *types.Info, lit *ast.CompositeLit, module string) string {
+	if info == nil || info.TypeOf(lit) == nil {
+		return ""
+	}
+	m, ok := info.TypeOf(lit).Underlying().(*types.Map)
+	if !ok {
+		return ""
+	}
+	switch val := types.Unalias(m.Elem()).(type) {
+	case *types.Named:
+		if pkg := val.Obj().Pkg(); pkg != nil {
+			return strings.TrimPrefix(pkg.Path(), module+"/") + "." + val.Obj().Name()
+		}
+	case *types.Signature:
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				return ""
+			}
+			switch fn := kv.Value.(type) {
+			case *ast.FuncLit:
+			case *ast.Ident:
+				if _, ok := info.Uses[fn].(*types.Func); !ok {
+					return ""
+				}
+			default:
+				return ""
+			}
+		}
+		return "function"
+	}
+	return ""
+}
+
+// Validate even the missing-table case: a removed or empty dispatch
+// cannot be mistaken for a successful search with no matching sets.
+func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
+	cat, err := webresearch.LoadCatalog()
+	if err != nil {
+		r.Fatalf("load web research providers: %v", err)
+	}
+	custom, shapes := map[string]bool{}, map[string]bool{}
+	for _, entry := range cat.Entries() {
+		switch entry.EffectiveFamily() {
+		case webresearch.FamilyCustom:
+			custom[entry.ID] = true
+		case webresearch.FamilyPackageRegistry:
+			shapes[strings.TrimSpace(entry.FamilyParams["shape"])] = true
+		}
+	}
+	errors, ok := r.Vocabularies().ByName("ApiErrorCode")
+	if !ok {
+		r.Fatalf("missing API error vocabulary")
+	}
+	gates, ok := r.Vocabularies().ByName("ApprovalGate")
+	if !ok || !gates.Values["incomplete_facts"] {
+		r.Fatalf("missing gate for incomplete evidence")
+	}
+	// Incomplete evidence is handled before postures run any gates.
+	floors := maps.Clone(gates.Values)
+	delete(floors, "incomplete_facts")
+	for _, spec := range []struct {
+		path, binding, domain, value string
+		keys                         map[string]bool
+	}{
+		{"webresearch/registry.go", "=customBuilders", "", "function", custom},
+		{"webresearch/package_registry.go", "=packageRegistryShapes", "", "function", shapes},
+		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", "internal/policycode.Code", errors.Groups["socket_resolution"]},
+		{"gate/posture.go", "=gateFloor", "ApprovalGate", "internal/gate.Posture", floors},
+	} {
+		found := false
+		for i := range sets {
+			s := &sets[i]
+			if s.File != "lycaon/internal/"+spec.path || s.Location != spec.binding {
+				continue
+			}
+			found = true
+			want := slices.Sorted(maps.Keys(spec.keys))
+			if s.Shape != "map" || s.Domain != spec.domain || s.TableValue != spec.value || !slices.Equal(s.Members, want) {
+				r.Report("%s:%d dispatch %s (%s to %s) covers %q, want %s to %s over %q", s.File, s.Line, s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.value, want)
+				continue
+			}
+			s.NonSet = "verified dispatch over the active catalog"
+		}
+		if !found {
+			r.Report("missing dispatch %s in %s", spec.binding, spec.path)
+		}
+	}
+}
