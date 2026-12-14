@@ -141,6 +141,7 @@ type credentialStepRecord struct {
 	ProjectID                string
 	RootID                   string
 	Stream                   string
+	TriggerStream            string
 	JobSeq                   uint64
 	StepNumber               uint64
 	OwnerCallID              string
@@ -149,6 +150,9 @@ type credentialStepRecord struct {
 	StartEpoch               uint64
 	EndEpoch                 uint64
 	EpochBootID              string
+	CredInputEpoch           uint64
+	CredEndEpoch             uint64
+	CredEpochBootID          string
 	Coverage                 string
 	CoverageCause            string
 	ProducerReason           string
@@ -182,6 +186,7 @@ func (r credentialStepRecord) slogAttrs() []any {
 		"project_id", r.ProjectID,
 		"root_id", r.RootID,
 		"stream", r.Stream,
+		"trigger_stream", r.TriggerStream,
 		"job_seq", r.JobSeq,
 		"step_number", r.StepNumber,
 		"owner_call_id", r.OwnerCallID,
@@ -190,6 +195,9 @@ func (r credentialStepRecord) slogAttrs() []any {
 		"start_epoch", r.StartEpoch,
 		"end_epoch", r.EndEpoch,
 		"epoch_boot_id", r.EpochBootID,
+		"cred_input_epoch", r.CredInputEpoch,
+		"cred_end_epoch", r.CredEndEpoch,
+		"cred_epoch_boot_id", r.CredEpochBootID,
 		"coverage", r.Coverage,
 		"coverage_cause", r.CoverageCause,
 		"producer_reason", r.ProducerReason,
@@ -399,7 +407,7 @@ func (root *credentialRoot) makeCredentialStep(credEpoch repochange.Epoch, paths
 	root.stepSeq++
 	scope, count, maxDepth, rootInc := classifySelectedScope(false, paths, pub != nil)
 	return credentialStep{
-		credEpoch: credEpoch, isCredStream: true, paths: paths, publication: pub,
+		credEpoch: credEpoch, credInputEpoch: root.credEpoch, isCredStream: true, triggerStream: "credential", paths: paths, publication: pub,
 		inputEpoch: root.credEpoch, earliestEpoch: earliest, openingEpoch: opening,
 		coverage: cov, coverageCause: cause, producerReason: reason,
 		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
@@ -410,6 +418,19 @@ func (root *credentialRoot) makeCredentialStep(credEpoch repochange.Epoch, paths
 }
 
 func (step credentialStep) streamName() string {
+	if step.isCredStream {
+		return "credential"
+	}
+	if step.full {
+		return "both"
+	}
+	return "shared"
+}
+
+func (step credentialStep) triggerStreamName() string {
+	if step.triggerStream != "" {
+		return step.triggerStream
+	}
 	if step.isCredStream {
 		return "credential"
 	}
@@ -445,11 +466,12 @@ func (i *credentialIndex) awaitPublication(ctx context.Context, root *credential
 func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepStats, pubMS int64, err error, durMS int64) credentialStepRecord {
 	end := step.endEpoch()
 	rec := credentialStepRecord{
-		ProjectID: root.projectID, RootID: root.id, Stream: step.streamName(),
+		ProjectID: root.projectID, RootID: root.id, Stream: step.streamName(), TriggerStream: step.triggerStreamName(),
 		JobSeq: step.jobSeq, StepNumber: step.stepNumber,
 		OwnerCallID: step.ownerCallID, OwnerRole: step.ownerRole,
 		InputEpoch: step.inputEpoch.Value, StartEpoch: step.inputEpoch.Value,
 		EndEpoch: end.Value, EpochBootID: end.BootID,
+		CredInputEpoch: step.credInputEpoch.Value, CredEndEpoch: step.credEpoch.Value, CredEpochBootID: step.credEpoch.BootID,
 		Coverage: coverageEnum(step.coverage), CoverageCause: step.coverageCause,
 		ProducerReason: step.producerReason, SelectedScope: step.selectedScope,
 		FullFlag: step.full, EarliestRepresentedEpoch: step.earliestEpoch,
@@ -483,11 +505,12 @@ func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRo
 			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
 		}
 	},
-		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(),
+		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(), "trigger_stream", step.triggerStreamName(),
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
 		"owner_call_id", step.ownerCallID, "owner_role", step.ownerRole,
 		"input_epoch", step.inputEpoch.Value, "start_epoch", step.inputEpoch.Value,
 		"end_epoch", step.endEpoch().Value, "epoch_boot_id", step.endEpoch().BootID,
+		"cred_input_epoch", step.credInputEpoch.Value, "cred_end_epoch", step.credEpoch.Value, "cred_epoch_boot_id", step.credEpoch.BootID,
 		"coverage", coverageEnum(step.coverage), "coverage_cause", step.coverageCause,
 		"producer_reason", step.producerReason, "selected_scope", step.selectedScope,
 		"full", step.full, "earliest_represented_epoch", step.earliestEpoch,

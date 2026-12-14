@@ -42,6 +42,7 @@ type credentialRoot struct {
 	full                      bool
 	fullReason                string
 	fullCause                 string
+	fullStream                string
 	queue                     []queuedCredentialEvent
 	queueAge                  credentialQueueAge
 	credQueue                 []queuedCredentialEvent
@@ -68,10 +69,12 @@ type credentialRoot struct {
 type credentialStep struct {
 	epoch             repochange.Epoch
 	credEpoch         repochange.Epoch
+	credInputEpoch    repochange.Epoch
 	lossEpoch         uint64
 	incarnation       uint64
 	validatedComplete bool
 	isCredStream      bool
+	triggerStream     string
 	full              bool
 	paths             []string
 	publication       <-chan struct{}
@@ -598,7 +601,7 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 			(cov.Faulted || cov.Overflowed || root.validatedComplete || root.validatedStableIncomplete ||
 				cov.LossEpoch != root.lossEpoch || (root.incarnation != 0 && cov.Incarnation != root.incarnation))
 		if !root.ready || root.full || needsCoverageRepair {
-			reason, cause := root.fullReason, root.fullCause
+			reason, cause, trigStream := root.fullReason, root.fullCause, root.fullStream
 			if reason == "" {
 				reason, cause = reasonFullRequested, "full_requested"
 				if !root.ready && root.passes == 0 {
@@ -607,8 +610,11 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 					reason, cause = reasonCoverageExpired, "expired"
 				}
 			}
+			if trigStream == "" {
+				trigStream = "shared"
+			}
 			qSize, oldestMS := len(root.queue), root.queueAge.oldestAgeMS(now)
-			root.full, root.fullReason, root.fullCause = false, "", ""
+			root.full, root.fullReason, root.fullCause, root.fullStream = false, "", "", ""
 			epoch := repochange.CurrentEpoch(root.path)
 			credEpoch := repochange.CurrentCredentialEpoch(root.path)
 			root.queue = slices.DeleteFunc(root.queue, func(item queuedCredentialEvent) bool {
@@ -628,7 +634,9 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 				return drop
 			})
 			step := root.makeStep(epoch, true, nil, nil, cov, cause, reason, epoch.Value, 0, qSize, oldestMS, discarded)
+			step.credInputEpoch = root.credEpoch
 			step.credEpoch = credEpoch
+			step.triggerStream = trigStream
 			step.lossEpoch = cov.LossEpoch
 			step.incarnation = cov.Incarnation
 			step.validatedComplete = cov.Complete
@@ -708,7 +716,7 @@ func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot, c
 			}
 			root.credQueueAge.remove(item.ageSeq)
 			root.credQueue = root.credQueue[1:]
-			root.full, root.fullReason, root.fullCause = true, reasonEpochGap, "gap"
+			root.full, root.fullReason, root.fullCause, root.fullStream = true, reasonEpochGap, "gap", "credential"
 			return credentialStep{}, false, true
 		}
 		root.credQueueAge.remove(item.ageSeq)
@@ -721,14 +729,14 @@ func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot, c
 		if event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
 			return root.makeCredentialStep(epoch, event.Paths, nil, cov, "credential_delta", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true, false
 		}
-		root.full, root.fullReason, root.fullCause = true, reason, "full_requested"
+		root.full, root.fullReason, root.fullCause, root.fullStream = true, reason, "full_requested", "credential"
 		return credentialStep{}, false, true
 	}
 	if !repochange.CredentialEpochCurrent(root.path, root.credEpoch) {
 		if publication := repochange.CredentialPublicationAfter(root.path, root.credEpoch); publication != nil {
 			return root.makeCredentialStep(root.credEpoch, nil, publication, cov, "publication_wait", reasonPublicationWait, root.credEpoch.Value, 0, 0, 0, discarded), true, false
 		}
-		root.full, root.fullReason, root.fullCause = true, reasonEpochMismatch, "gap"
+		root.full, root.fullReason, root.fullCause, root.fullStream = true, reasonEpochMismatch, "gap", "credential"
 		return credentialStep{}, false, true
 	}
 	return credentialStep{}, false, false
