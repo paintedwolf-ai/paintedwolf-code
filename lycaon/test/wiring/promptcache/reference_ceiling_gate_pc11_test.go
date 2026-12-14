@@ -196,10 +196,8 @@ type pc11StreamResidency struct {
 }
 
 type pc11ReferenceTierBounds struct {
-	minStandingNeed      int
-	minHistoryNeed       int
-	authorizedCut        bool
-	omissionNoticeTokens int
+	minStandingNeed int
+	minHistoryNeed  int
 }
 
 func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
@@ -255,50 +253,6 @@ func wireStandingSectionTokens(parsed *promptcachesim.ParsedRequest) int {
 	return total
 }
 
-// pc11LeadingSystemCounts returns the count of contiguous leading role=system
-// messages before history on an automatic_prefix (OpenAI) wire body and the
-// token count of the extra trailing system messages appended beyond baselineCount
-// on an authorized cut (purely structural position/count provenance, zero text
-// inspection). On non-cut steps it always returns 0 extra tokens.
-func pc11LeadingSystemDeltaTokens(
-	rawBody []byte,
-	profile promptcachesim.ResolvedProfile,
-	counter promptcachesim.UnitCounter,
-	authorizedCut bool,
-	baselineLeadCount int,
-) (leadCount, extraTrailingTokens int) {
-	if profile.Lookup != promptcachesim.LookupAutomaticPrefix || len(rawBody) == 0 {
-		return 0, 0
-	}
-	var wire struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content any    `json:"content"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(rawBody, &wire); err != nil {
-		return 0, 0
-	}
-	for leadCount < len(wire.Messages) && wire.Messages[leadCount].Role == "system" {
-		leadCount++
-	}
-	if !authorizedCut || baselineLeadCount <= 0 || leadCount <= baselineLeadCount {
-		return leadCount, 0
-	}
-	for i := baselineLeadCount; i < leadCount; i++ {
-		text, ok := wire.Messages[i].Content.(string)
-		if !ok {
-			return leadCount, 0
-		}
-		n, err := counter.Count(text)
-		if err != nil {
-			return leadCount, 0
-		}
-		extraTrailingTokens += n
-	}
-	return leadCount, extraTrailingTokens
-}
-
 func extractPC11TierHits(
 	intervals []promptcachesim.IntervalRecord,
 	parsed *promptcachesim.ParsedRequest,
@@ -312,10 +266,6 @@ func extractPC11TierHits(
 		}
 	}
 	wireStandingEnd := wireStandingSectionTokens(parsed)
-	standingCheckEnd := wireStandingEnd
-	if bounds.authorizedCut && bounds.omissionNoticeTokens > 0 {
-		standingCheckEnd = max(0, wireStandingEnd-bounds.omissionNoticeTokens)
-	}
 	hits := make(map[string]bool, 2)
 
 	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
@@ -325,12 +275,12 @@ func extractPC11TierHits(
 		}
 		minEligible := profile.Bounds.MinEligible
 		standingMin := pc11AlignAutomaticRead(bounds.minStandingNeed, minEligible, blockSize)
-		wireStandingNeed := pc11AlignAutomaticRead(standingCheckEnd, minEligible, blockSize)
+		wireStandingNeed := pc11AlignAutomaticRead(wireStandingEnd, minEligible, blockSize)
 		if standingMin > 0 && readPrefixEnd >= standingMin && readPrefixEnd >= wireStandingNeed {
 			hits["standing"] = true
 		}
-		// Keep the UNMODIFIED wireStandingEnd for actual history coverage so a read
-		// ending at an omission notice can never satisfy a positive history requirement.
+		// Keep the unmodified wireStandingEnd for actual history coverage so a read
+		// ending within the leading system preamble never satisfies history.
 		if readPrefixEnd > wireStandingEnd {
 			expectedAligned := pc11AlignAutomaticRead(wireStandingEnd+bounds.minHistoryNeed, minEligible, blockSize)
 			if bounds.minHistoryNeed == 0 || expectedAligned <= wireStandingEnd || readPrefixEnd >= expectedAligned {
@@ -2720,7 +2670,6 @@ func buildPC11ReferenceStepsFromPlan(
 		tierBoundsByLID[item.logicalID] = pc11ReferenceTierBounds{
 			minStandingNeed: eligibleStandingMin,
 			minHistoryNeed:  eligibleHistoryMin,
-			authorizedCut:   s.authorizedCut,
 		}
 	}
 
@@ -2958,7 +2907,6 @@ func replayPC11CandidateToOracle(
 		aggBins: promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
 	}
 	var prevTS time.Time
-	baselineLeadSystemByProducer := make(map[string]int, 4)
 
 	for i, ex := range receipt.Exchanges {
 		stepNum := i + 1
@@ -3020,13 +2968,6 @@ func replayPC11CandidateToOracle(
 		}
 
 		bounds := tierBoundsByLID[ex.LogicalID]
-		leadCount, extraTrail := pc11LeadingSystemDeltaTokens(
-			ex.RawBody, profile, counter, bounds.authorizedCut, baselineLeadSystemByProducer[ex.Producer],
-		)
-		if !bounds.authorizedCut && leadCount > 0 && baselineLeadSystemByProducer[ex.Producer] == 0 {
-			baselineLeadSystemByProducer[ex.Producer] = leadCount
-		}
-		bounds.omissionNoticeTokens = extraTrail
 		tierHits := extractPC11TierHits(simRes.Intervals, parsed, profile, bounds)
 		if rs, ok := refByLID[ex.LogicalID]; ok {
 			for _, reqTier := range rs.RequiredTierHits {
@@ -4385,10 +4326,10 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 }
 
 // TestPC11CutStandingPreservationAndPlannerCalibration verifies:
-//  1. Structural leading-system delta isolation on authorized cuts crosses a
-//     128-token block boundary, rejects false-positive subtraction on warm
-//     non-cut steps, rejects partial standing misses above standingMin on both
-//     routes, and preserves unmodified wireStandingEnd for history coverage.
+//  1. Fail-closed full aligned standing verification on both routes: any extra
+//     leading system block without independent provenance is NOT subtracted,
+//     partial standing misses above standingMin are rejected on both routes,
+//     and a read ending at wireStandingEnd never satisfies positive history.
 //  2. Calibration (+10% margin) is actively exercised through
 //     buildPC11ScriptedWorkloadPlanFromManifest with cold-start and Boot 2
 //     reboot (step 151) boundaries.
@@ -4397,11 +4338,11 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	counter := promptcachesim.NewFixtureCounter("pc11-cut-stand-char4", func(s string) int { return max(1, len(s)/4) })
 
-	// 1. Standing = 15,000 (aligned 14,976); extra trailing system notice = 128 tokens
-	//    (total wireStandingEnd = 15,128 -> aligned 15,104 > 14,976, crossing a 128-token
-	//    alignment boundary so unadjusted wireStandingNeed would fail readPrefixEnd=14,976).
+	// 1. Standing = 15,000 + extra 128-token system block = 15,128 (aligned 15,104).
+	//    Fail-closed: absent independent provenance, no subtraction occurs, so
+	//    readPrefixEnd=14,976 fails against aligned 15,104 while readPrefixEnd=15,104 passes.
 	standingText := strings.Repeat("S", 15000*4)
-	noticeText := strings.Repeat("N", 128*4)
+	extraSysText := strings.Repeat("E", 128*4)
 	userText := strings.Repeat("U", 256*4)
 
 	autoProfile := resolvePairedReplayProfile("automatic_prefix", "gpt-5.4", sched)
@@ -4409,49 +4350,33 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 		"model": "gpt-5.4",
 		"messages": []map[string]any{
 			{"role": "system", "content": standingText},
-			{"role": "system", "content": noticeText},
+			{"role": "system", "content": extraSysText},
 			{"role": "user", "content": userText},
 		},
 	})
 	testutil.FailErr(t, "marshal auto body", err)
 	autoParsed, err := promptcachesim.ParseOpenAIRequest(autoBody, autoProfile, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "parse auto body", err)
+	autoBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 128}
 
-	// (a) False-positive control: on a warm non-cut step, extra trailing system
-	//     tokens MUST NOT be subtracted (extra == 0), so readPrefixEnd=14,976 fails
-	//     against unadjusted aligned 15,104.
-	if lead, extra := pc11LeadingSystemDeltaTokens(autoBody, autoProfile, counter, false, 1); lead != 2 || extra != 0 {
-		t.Fatalf("warm non-cut step: got lead=%d extra=%d, want (2, 0)", lead, extra)
+	// (a) Fail-closed: extra 128-token system block is NOT subtracted, so 14,976 fails
+	//     against aligned 15,104; full aligned read 15,104 passes standing.
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, autoBounds)["standing"] {
+		t.Fatal("automatic_prefix: extra system block without provenance must fail closed (14976 < 15104)")
 	}
-	warmNonCutBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 128, authorizedCut: false, omissionNoticeTokens: 128}
-	if hits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, warmNonCutBounds); hits["standing"] {
-		t.Fatal("automatic_prefix: warm non-cut step must NOT subtract omissionNoticeTokens")
+	if !extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15104}}, autoParsed, autoProfile, autoBounds)["standing"] {
+		t.Fatal("automatic_prefix: expected full aligned standing hit (15104) to pass")
 	}
-
-	// (b) Positive cut control crossing 128-token boundary: on an authorized cut
-	//     with baselineLeadCount=1, extra=128 is isolated structurally so 14,976 passes standing.
-	lead, extraTok := pc11LeadingSystemDeltaTokens(autoBody, autoProfile, counter, true, 1)
-	if lead != 2 || extraTok != 128 {
-		t.Fatalf("authorized cut delta: got lead=%d extra=%d, want (2, 128)", lead, extraTok)
+	// (b) Read ending at wireStandingEnd (15,128) MUST NOT satisfy positive history requirement.
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15128}}, autoParsed, autoProfile, autoBounds)["history"] {
+		t.Fatal("automatic_prefix: read ending at wireStandingEnd (15128) must NOT satisfy positive history requirement")
 	}
-	cutBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 128, authorizedCut: true, omissionNoticeTokens: extraTok}
-	fullAutoHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, cutBounds)
-	if !fullAutoHits["standing"] {
-		t.Fatal("automatic_prefix: expected full standing hit (14976) on authorized cut with 128-tok trailing notice to pass")
-	}
-	// (c) Unmodified wireStandingEnd for history: a read ending at the notice
-	//     (15,128 == wireStandingEnd) MUST NOT satisfy a positive history requirement.
-	atNoticeHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15128}}, autoParsed, autoProfile, cutBounds)
-	if atNoticeHits["history"] {
-		t.Fatal("automatic_prefix: read ending at omission notice (wireStandingEnd=15128) must NOT satisfy positive history requirement")
-	}
-	// (d) Partial standing miss above standingMin (10,240 >= 7,680, < 14,976) MUST FAIL.
-	partialAutoHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 10240}}, autoParsed, autoProfile, cutBounds)
-	if partialAutoHits["standing"] {
-		t.Fatal("automatic_prefix: partial standing miss (10240 < 14976) above standingMin (7680) must be rejected")
+	// (c) Partial standing miss above standingMin (10,240 >= 7,680, < 15,104) MUST FAIL.
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 10240}}, autoParsed, autoProfile, autoBounds)["standing"] {
+		t.Fatal("automatic_prefix: partial standing miss (10240 < 15104) above standingMin (7680) must be rejected")
 	}
 
-	// (e) direct_claude: full standing hit passes; partial standing miss above standingMin fails.
+	// (d) direct_claude: full standing hit passes; partial standing miss above standingMin fails.
 	directProfile := resolvePairedReplayProfile("direct_claude", "claude-sonnet-4-6", sched)
 	directBody, err := json.Marshal(map[string]any{
 		"model":  "claude-sonnet-4-6",
@@ -4463,7 +4388,7 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 	testutil.FailErr(t, "marshal direct body", err)
 	directParsed, err := promptcachesim.ParseAnthropicRequest(directBody, directProfile, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "parse direct body", err)
-	directBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 0, authorizedCut: true}
+	directBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 0}
 	if !extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15000}}, directParsed, directProfile, directBounds)["standing"] {
 		t.Fatal("direct_claude: expected full standing hit (15000) to pass")
 	}
