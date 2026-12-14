@@ -241,6 +241,19 @@ func (t *anchoredScanTarget) close() {
 	}
 }
 
+// qualifyAnchoredPathError rewrites a component-relative *fs.PathError so
+// projectroot.DeniedCoverage retains the exact full root-relative location.
+func qualifyAnchoredPathError(rel string, err error) error {
+	if err == nil || rel == "" || rel == "." {
+		return err
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: pe.Op, Path: filepath.FromSlash(rel), Err: pe.Err}
+	}
+	return err
+}
+
 // openAnchoredTarget walks rel component by component from rootHandle using
 // non-following Lstat + single-component OpenRoot + SameFile continuity checks.
 func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel string) (anchoredScanTarget, error) {
@@ -263,7 +276,13 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 	curInfo := rootInfo
 	ownCur := false
 	curAbs := rootPath
+	curRel := ""
 	for idx, seg := range segments {
+		if curRel == "" {
+			curRel = seg
+		} else {
+			curRel = curRel + "/" + seg
+		}
 		curAbs = filepath.Join(curAbs, seg)
 		if repochange.IsPrivatePath(curAbs) {
 			if ownCur {
@@ -279,7 +298,7 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 			if errors.Is(err, fs.ErrNotExist) {
 				return anchoredScanTarget{outcome: scanTargetRetireOnly}, nil
 			}
-			return anchoredScanTarget{}, err
+			return anchoredScanTarget{}, qualifyAnchoredPathError(curRel, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			if ownCur {
@@ -321,7 +340,7 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 			if errors.Is(err, fs.ErrNotExist) {
 				return anchoredScanTarget{outcome: scanTargetRetireOnly}, nil
 			}
-			return anchoredScanTarget{}, err
+			return anchoredScanTarget{}, qualifyAnchoredPathError(curRel, err)
 		}
 		if ownCur {
 			_ = cur.Close()
@@ -400,7 +419,7 @@ func (i *credentialIndex) walkAnchoredDir(
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		return err
+		return qualifyAnchoredPathError(rel, err)
 	}
 	root.directories.Add(1)
 	root.counts.totalDirectories.Add(1)
@@ -420,7 +439,7 @@ func (i *credentialIndex) walkAnchoredDir(
 	subdirs, err := i.streamAnchoredDirEntries(ctx, root, dirRoot, dirFile, rel, abs, batch, stats, seen)
 	_ = dirFile.Close()
 	if err != nil {
-		return err
+		return qualifyAnchoredPathError(rel, err)
 	}
 	walkedDirs[rel] = true
 	return i.descendAnchoredSubdirs(ctx, root, dirRoot, subdirs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
@@ -506,7 +525,7 @@ func (i *credentialIndex) processAnchoredEntry(
 			if errors.Is(lstatErr, fs.ErrNotExist) {
 				return childDirEntry{}, nil
 			}
-			return childDirEntry{}, lstatErr
+			return childDirEntry{}, qualifyAnchoredPathError(entryRel, lstatErr)
 		}
 		mode = info.Mode().Type()
 		if mode&os.ModeSymlink != 0 {
@@ -558,7 +577,7 @@ func (i *credentialIndex) descendAnchoredSubdirs(
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return err
+			return qualifyAnchoredPathError(child.rel, err)
 		}
 		walkErr := i.walkAnchoredDir(ctx, root, childRoot, childInfo, child.rel, child.abs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
 		_ = childRoot.Close()
@@ -701,10 +720,16 @@ func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, er
 			_ = cur.Close()
 		}
 	}()
+	curRel := ""
 	for idx, seg := range segments {
+		if curRel == "" {
+			curRel = seg
+		} else {
+			curRel = curRel + "/" + seg
+		}
 		info, err := cur.Lstat(seg)
 		if err != nil {
-			return nil, err
+			return nil, qualifyAnchoredPathError(curRel, err)
 		}
 		if idx == len(segments)-1 {
 			return info, nil
@@ -714,7 +739,7 @@ func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, er
 		}
 		nextRoot, _, err := openVerifiedChildDir(cur, seg)
 		if err != nil {
-			return nil, err
+			return nil, qualifyAnchoredPathError(curRel, err)
 		}
 		if ownCur {
 			_ = cur.Close()
@@ -734,10 +759,11 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 			_ = cur.Close()
 		}
 	}()
+	curRel := "."
 	for idx, seg := range segments {
 		dirFile, err := cur.Open(".")
 		if err != nil {
-			return false, err
+			return false, qualifyAnchoredPathError(curRel, err)
 		}
 		root.directories.Add(1)
 		root.counts.totalDirectories.Add(1)
@@ -747,7 +773,7 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 		found, readErr := dirContainsExactName(dirFile, seg)
 		_ = dirFile.Close()
 		if readErr != nil {
-			return false, readErr
+			return false, qualifyAnchoredPathError(curRel, readErr)
 		}
 		if !found {
 			return false, nil
@@ -755,12 +781,17 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 		if idx == len(segments)-1 {
 			return true, nil
 		}
+		if curRel == "." {
+			curRel = seg
+		} else {
+			curRel = curRel + "/" + seg
+		}
 		nextRoot, _, err := openVerifiedChildDir(cur, seg)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return false, nil
 			}
-			return false, err
+			return false, qualifyAnchoredPathError(curRel, err)
 		}
 		if ownCur {
 			_ = cur.Close()
@@ -813,7 +844,7 @@ func (i *credentialIndex) readAnchoredFile(
 			return false, batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: rel}, false)
 		}
 		if err != nil {
-			return false, err
+			return false, qualifyAnchoredPathError(rel, err)
 		}
 	}
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
@@ -830,12 +861,12 @@ func (i *credentialIndex) readAnchoredFile(
 		return false, batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: rel}, false)
 	}
 	if err != nil {
-		return false, err
+		return false, qualifyAnchoredPathError(rel, err)
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return false, err
+		return false, qualifyAnchoredPathError(rel, err)
 	}
 	if !info.Mode().IsRegular() || !os.SameFile(lstatInfo, info) {
 		return false, errCredentialIdentityMismatch
