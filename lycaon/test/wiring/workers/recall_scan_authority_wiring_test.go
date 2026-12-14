@@ -571,11 +571,17 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 			})
 			t.Run("coordinator_broadened_access_still_denies_view", func(t *testing.T) {
 				offered, results, _ := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
-					return []api.ToolCall{scanSummaryCall("call-summary", scanID), retiredScanSummaryCall(scanID)}
+					return []api.ToolCall{genericQueryCall, scanSummaryCall("call-summary", scanID), retiredScanSummaryCall(scanID)}
 				})
-				if meta, ok := findOfferedTool(offered, "recall"); ok && slices.Contains(meta.RecallViews, "scan.summary") {
+				meta, ok := findOfferedTool(offered, "recall")
+				if !ok {
+					t.Fatalf("expected recall offered under broadened coordinator build access, got %v", wiring.SortedToolNamesFromMeta(offered))
+				}
+				assertFullRecallSchemaAgreement(t, meta)
+				if slices.Contains(meta.RecallViews, "scan.summary") {
 					t.Fatalf("denied scan.summary leaked into coordinator RecallViews: %v", meta.RecallViews)
 				}
+				assertRecallCompleted(t, results, genericQueryCall.ID)
 				assertRecallRejectedWithCode(t, results, "call-summary", "COORDINATOR_TOOL_DENIED")
 				assertRecallRejectedWithCode(t, results, "call-retired-scan-summary", "TOOL_NOT_OFFERED")
 			})
