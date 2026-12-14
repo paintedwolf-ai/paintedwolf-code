@@ -626,26 +626,40 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		Tools:          map[string]bool{"command": true, "secret_generate": true, "request_tools": true},
 		CommandEffects: effects,
 	}}
-	cmdOnlyReader, err := prompts.NewReader(prompts.HostFacts{
+	// Use the same deferred plan across readers: deferred with loader offered
+	// (reachable via request_tools), deferred without loader (unreachable until
+	// promoted), and promoted to offered, while secret_revoke stays absent.
+	plan := toolsurface.Compile([]string{"command", "request_tools"}, []string{"secret_generate"})
+	deferredWithLoader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Plan:      toolsurface.Compile([]string{"command", "request_tools"}, []string{"secret_generate"}),
+		Plan:      plan,
 		Offered:   []string{"command", "request_tools"},
 		Declared:  true,
 	})
-	testutil.FailErr(t, "command-only reader", err)
-	fullReader, err := prompts.NewReader(prompts.HostFacts{
+	testutil.FailErr(t, "deferred-with-loader reader", err)
+	deferredWithoutLoader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Plan:      toolsurface.Compile([]string{"command", "request_tools", "secret_generate"}, nil),
-		Offered:   []string{"command", "request_tools", "secret_generate"},
+		Plan:      plan,
+		Offered:   []string{"command"},
 		Declared:  true,
 	})
-	testutil.FailErr(t, "full reader", err)
+	testutil.FailErr(t, "deferred-without-loader reader", err)
+	afterPromotion, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: "worker",
+		Plan:      plan,
+		Offered:   []string{"command", "secret_generate"},
+		Declared:  true,
+	})
+	testutil.FailErr(t, "after-promotion reader", err)
 
 	makeSkill := func(name, anyOf string) skills.Skill {
 		return skills.Skill{
@@ -655,36 +669,46 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		}
 	}
 
+	type admissionStep struct {
+		anyOf  string
+		reader prompts.Reader
+		want   bool
+	}
 	orders := []struct {
 		name  string
-		steps []struct {
-			anyOf  string
-			reader prompts.Reader
-			want   bool
-		}
+		steps []admissionStep
 	}{
 		{
-			name: "offered_then_unoffered_then_promoted",
-			steps: []struct {
-				anyOf  string
-				reader prompts.Reader
-				want   bool
-			}{
-				{anyOf: "command", reader: cmdOnlyReader, want: true},
-				{anyOf: "secret_generate", reader: cmdOnlyReader, want: false},
-				{anyOf: "secret_generate", reader: fullReader, want: true},
+			name: "offered_then_deferred_then_absent_then_promoted",
+			steps: []admissionStep{
+				{anyOf: "command", reader: deferredWithLoader, want: true},
+				{anyOf: "secret_generate", reader: deferredWithLoader, want: true},
+				{anyOf: "secret_revoke", reader: deferredWithLoader, want: false},
+				{anyOf: "secret_revoke, command", reader: deferredWithLoader, want: true},
+				{anyOf: "secret_revoke, secret_generate", reader: deferredWithLoader, want: true},
+				{anyOf: "command", reader: deferredWithoutLoader, want: true},
+				{anyOf: "secret_generate", reader: deferredWithoutLoader, want: false},
+				{anyOf: "secret_revoke, command", reader: deferredWithoutLoader, want: true},
+				{anyOf: "secret_revoke, secret_generate", reader: deferredWithoutLoader, want: false},
+				{anyOf: "secret_generate", reader: afterPromotion, want: true},
+				{anyOf: "secret_revoke, secret_generate", reader: afterPromotion, want: true},
+				{anyOf: "secret_revoke", reader: afterPromotion, want: false},
 			},
 		},
 		{
-			name: "unoffered_then_offered_then_promoted",
-			steps: []struct {
-				anyOf  string
-				reader prompts.Reader
-				want   bool
-			}{
-				{anyOf: "secret_generate", reader: cmdOnlyReader, want: false},
-				{anyOf: "command", reader: cmdOnlyReader, want: true},
-				{anyOf: "secret_generate", reader: fullReader, want: true},
+			name: "absent_then_deferred_then_offered_then_promoted",
+			steps: []admissionStep{
+				{anyOf: "secret_revoke", reader: deferredWithoutLoader, want: false},
+				{anyOf: "secret_generate", reader: deferredWithoutLoader, want: false},
+				{anyOf: "secret_revoke, secret_generate", reader: deferredWithoutLoader, want: false},
+				{anyOf: "command", reader: deferredWithoutLoader, want: true},
+				{anyOf: "secret_revoke, command", reader: deferredWithoutLoader, want: true},
+				{anyOf: "secret_revoke", reader: deferredWithLoader, want: false},
+				{anyOf: "secret_generate", reader: deferredWithLoader, want: true},
+				{anyOf: "secret_revoke, secret_generate", reader: deferredWithLoader, want: true},
+				{anyOf: "secret_revoke", reader: afterPromotion, want: false},
+				{anyOf: "secret_generate", reader: afterPromotion, want: true},
+				{anyOf: "secret_revoke, secret_generate", reader: afterPromotion, want: true},
 			},
 		},
 	}
@@ -696,7 +720,7 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 			for i, step := range tc.steps {
 				got := toolvocab.SkillToolsOfferedForReader(makeSkill(skillName, step.anyOf), step.reader)
 				if got != step.want {
-					t.Fatalf("step %d (any_of=%s): admitted = %t, want %t", i, step.anyOf, got, step.want)
+					t.Fatalf("step %d (any_of=%q): admitted = %t, want %t", i, step.anyOf, got, step.want)
 				}
 			}
 		})
