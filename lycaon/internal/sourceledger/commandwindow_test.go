@@ -151,7 +151,7 @@ func TestCommandWindowAdmitsWhatTheCommandChanged(t *testing.T) {
 	}
 	deletion, err := store.Comparisons.CompareEffect(ctx, "p1", got["old.txt"].ID)
 	testutil.FailErr(t, "compare deletion", err)
-	if deletion.Before.Content != "stale\n" || deletion.After.State != "absent" {
+	if deletion.Before.Content != "stale\n" || deletion.After.State != api.SourceVersionStateAbsent {
 		t.Fatalf("deletion comparison = %+v", deletion)
 	}
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,11 +108,11 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	if source.RootID == "" || !filepath.IsLocal(source.Path) || source.Path == "." {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A commit comparison requires a folder and a relative file path."}
 	}
-	stage := strings.TrimSpace(source.Stage)
+	stage := source.Stage
 	if stage == "" {
-		stage = "working"
+		stage = wire.CommitComparisonStageWorking
 	}
-	if stage != "working" && stage != "staged" && stage != "unstaged" {
+	if !slices.Contains(wire.AllCommitComparisonStageValues(), stage) {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A commit comparison stage must be working, staged, or unstaged."}
 	}
 	targetProject := p
@@ -191,7 +192,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	relRepoPath := prefix + strings.TrimPrefix(filepath.ToSlash(source.Path), "/")
 
 	switch stage {
-	case "working":
+	case wire.CommitComparisonStageWorking:
 		oid := strings.TrimSpace(source.BeforeBlobOID)
 		if oid == "" {
 			var batched bool
@@ -207,7 +208,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		before = gitBlobComparisonSide(ctx, mgr, rootAbs, oid)
 		before.RootID, before.Path = source.RootID, source.Path
 		after = verifyHistoricalWorkingSide(readWorkingCommit(targetProject, source.RootID, rootAbs, source.Path).Side, source.ExpectedAfterSHA256)
-	case "staged":
+	case wire.CommitComparisonStageStaged:
 		beforeLookupPath := source.Path
 		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
 			if !filepath.IsLocal(bp) || bp == "." {
@@ -235,7 +236,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		before.RootID, before.Path = source.RootID, beforeLookupPath
 		after = gitBlobComparisonSide(ctx, mgr, rootAbs, indexOID)
 		after.RootID, after.Path = source.RootID, source.Path
-	case "unstaged":
+	case wire.CommitComparisonStageUnstaged:
 		beforePath := source.Path
 		if bp := strings.TrimSpace(source.BeforePath); bp != "" {
 			if !filepath.IsLocal(bp) || bp == "." {
@@ -268,15 +269,15 @@ func unavailableWorkingSide(rootID, path string, expectedAfterSHA256 *string) so
 		return sourceledger.ComparisonSide{
 			RootID:       rootID,
 			Path:         path,
-			State:        "absent",
-			Availability: sourceledger.ContentAbsent,
+			State:        wire.SourceVersionStateAbsent,
+			Availability: wire.SourceContentAvailabilityAbsent,
 		}
 	}
 	return sourceledger.ComparisonSide{
 		RootID:       rootID,
 		Path:         path,
-		State:        "content",
-		Availability: sourceledger.ContentUnavailable,
+		State:        wire.SourceVersionStateContent,
+		Availability: wire.SourceContentAvailabilityUnavailable,
 		Reason:       "content_unavailable",
 	}
 }
@@ -287,12 +288,12 @@ func verifyHistoricalWorkingSide(side sourceledger.ComparisonSide, expectedAfter
 	}
 	want := strings.TrimSpace(*expectedAfterSHA256)
 	if want == "" {
-		if side.State == "absent" {
+		if side.State == wire.SourceVersionStateAbsent {
 			return side
 		}
 		return unavailableWorkingSide(side.RootID, side.Path, expectedAfterSHA256)
 	}
-	if side.State != "content" || side.SHA256 != want {
+	if side.State != wire.SourceVersionStateContent || side.SHA256 != want {
 		return unavailableWorkingSide(side.RootID, side.Path, expectedAfterSHA256)
 	}
 	return side
@@ -300,9 +301,9 @@ func verifyHistoricalWorkingSide(side sourceledger.ComparisonSide, expectedAfter
 
 func finalizeCommitComparison(before, after sourceledger.ComparisonSide) sourceledger.Comparison {
 	op := wire.SourceChangeOpWrite
-	if after.State == "absent" {
+	if after.State == wire.SourceVersionStateAbsent {
 		op = wire.SourceChangeOpDelete
-	} else if before.State == "absent" {
+	} else if before.State == wire.SourceVersionStateAbsent {
 		op = wire.SourceChangeOpCreate
 	}
 	return sourceledger.Comparison{InRange: true, Op: op, Before: before, After: after}

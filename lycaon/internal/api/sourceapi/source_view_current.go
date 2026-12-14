@@ -68,12 +68,12 @@ func (s *ComparisonViews) installCurrentSource(view *sourceView, snapshot *curre
 	projection := &sourceViewProjection{comparisonProjection: snapshot.document, closeSource: snapshot.close}
 	projection.users.Store(1)
 	endpoint := &wire.SourceReaderEndpoint{RootID: snapshot.stream.RootID, Path: snapshot.stream.Path,
-		State: "content", Availability: "available", Sha256: snapshot.document.RawSHA256, SizeBytes: snapshot.stream.SizeBytes,
+		State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityAvailable, Sha256: snapshot.document.RawSHA256, SizeBytes: snapshot.stream.SizeBytes,
 		SecretScreen: &wire.SecretScreen{Truncated: true}}
 	view.mu.Lock()
 	view.comparisonData.current, view.comparisonData.projection = snapshot, projection
 	view.comparisonData.details = &wire.SourceComparisonDetails{InRange: true, Before: endpoint, After: endpoint, Summary: &snapshot.document.Summary}
-	view.state, view.projectionRevision = "ready", uuid.NewString()
+	view.state, view.projectionRevision = wire.SourceViewStateReady, uuid.NewString()
 	view.mu.Unlock()
 	stop := sourcefeed.Subscribe(view.scope.Project, view.workspaceID, func(sourcefeed.Notice) {
 		if !snapshot.stream.Current() {

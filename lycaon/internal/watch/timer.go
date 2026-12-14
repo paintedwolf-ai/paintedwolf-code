@@ -306,7 +306,7 @@ func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time
 		if _, _, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:   "timer",
 			OccurrenceID: occID,
-			Outcome:      "satisfied",
+			Outcome:      awaitstore.OutcomeSatisfied,
 			Evidence:     ev,
 		}, cursorUpdates); err != nil {
 			return err
