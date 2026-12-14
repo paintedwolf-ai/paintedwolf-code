@@ -401,7 +401,7 @@ describe("createAppStore", () => {
       ],
       workers: [],
       checkpoints: [],
-      progress: [],
+      progress: { steps: [], revision: 0 },
       continuations: [],
     });
     const afterReconnect = store.state.sessionActivity["sess-1"]?.activities?.["cred-1"]?.indexing;
@@ -434,7 +434,7 @@ describe("createAppStore", () => {
       activities: [step2],
       workers: [],
       checkpoints: [],
-      progress: [],
+      progress: { steps: [], revision: 0 },
       continuations: [],
     });
     expect(store.state.sessionActivity["sess-1"]?.activities).toBeUndefined();
@@ -520,7 +520,7 @@ describe("createAppStore", () => {
       activities: [lease256],
       workers: [],
       checkpoints: [],
-      progress: [],
+      progress: { steps: [], revision: 0 },
       continuations: [],
     });
     expect(store.state.sessionActivity["sess-roll"]?.activities).toBeUndefined();
