@@ -200,7 +200,7 @@ webE2e("draft project incident replay: outside links open cleanly, dedupe tabs, 
 webE2e("attached-repo project: in-root and $scratch links both open cleanly without 4xx", async ({ page, request }, testInfo) => {
   const root = e2eTempDir(request, "outside-links-attached");
   writeFileSync(path.join(root, "service.yaml"), "name: attached-service\nversion: 1\n");
-  const project = await bootstrapActiveProject(page, request, root, e2eUniqueLabel("Outside links attached"));
+  await bootstrapActiveProject(page, request, root, e2eUniqueLabel("Outside links attached"));
   await waitForChatComposerReady(page);
   const sessionId = await settledChatSessionId(page);
 
