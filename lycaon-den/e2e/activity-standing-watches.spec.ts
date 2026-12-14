@@ -194,7 +194,12 @@ webE2e.describe("Activity standing watches", () => {
           const disclosure = activity.getByTestId(`standing-watch-select-${kept.watch_id}`);
           if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
           await activity.getByTestId(`standing-watch-history-chat-${run.run_id}`).click();
-          await expect(liveChatStage(page).getByTestId("chat-stream")).toHaveAttribute("data-session-id", chat!, { timeout: 60_000 });
+          await expect.poll(
+            () => liveChatStage(page).getByTestId("chat-stream").evaluateAll(streams =>
+              streams.map(stream => stream.getAttribute("data-session-id")),
+            ),
+            { timeout: 60_000 },
+          ).toEqual([chat]);
         }
       } finally {
         await clearStandingWatches(request, project.id);
