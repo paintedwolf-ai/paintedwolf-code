@@ -28,7 +28,7 @@ import sampling
 import scheduler
 import smoke_workers
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
-from wea import fixtures_net, replay, tb08_confinement
+from wea import fixtures_net, replay, tb06_sidecar_runner, tb08_confinement
 from wait_watch import suite_ww06
 from catalog_feed_search import driver_adapters
 from catalog_feed_search.families import cf09_presentation
@@ -75,6 +75,14 @@ class WorkerTerminalStatusTests(unittest.TestCase):
                     else:
                         self.assertIsNone(observed)
 
+                with patch.object(tb06_sidecar_runner, "_ro_one", return_value={**job, "error": ""}):
+                    if status in terminal and status != "complete":
+                        with self.assertRaises(RuntimeError):
+                            tb06_sidecar_runner._wait_child_sid(app, None, job["id"], "root")
+                    else:
+                        self.assertEqual(tb06_sidecar_runner._wait_child_sid(app, None, job["id"], "root"),
+                                         job["child_session_id"])
+
                 # Scripted worker receipt exemption: only declared 'canceled' is exempt when no receipt exists.
                 with tempfile.TemporaryDirectory() as tmp:
                     capture = pathlib.Path(tmp)
@@ -92,6 +100,11 @@ class WorkerTerminalStatusTests(unittest.TestCase):
                         self.assertEqual(errs, [job["id"]])
 
     def test_cancelled_misspelling_is_rejected_as_unresolved(self) -> None:
+        app = SimpleNamespace(wait_for=lambda observe, label, session: observe())
+        with patch.object(tb06_sidecar_runner, "_ro_one", return_value={
+            "status": "cancelled", "child_session_id": "untrusted",
+        }), self.assertRaises(ValueError):
+            tb06_sidecar_runner._wait_child_sid(app, None, "unknown-job", "root")
         job = {
             "id": "job-typo",
             "child_session_id": "child-typo",

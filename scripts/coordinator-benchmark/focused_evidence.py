@@ -14,6 +14,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import vocab_catalog
 
+SANDBOX_CASES = frozenset({'approve_read', 'deny_read', 'loopback', 'deny_loopback'})
 WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
 RESOLVED_MERGE_STATUSES = frozenset({None, '', 'merged', 'rejected', 'aborted'})
 
@@ -133,7 +134,7 @@ def validate_permission(capture, case):
 
 def sandbox_checks(capture, case):
     evidence = case.get('sandbox')
-    if not evidence or evidence['kind'] not in {'approve_read', 'deny_read', 'loopback', 'deny_loopback'}:
+    if not evidence or evidence['kind'] not in SANDBOX_CASES:
         raise ValueError('permission or service evidence is missing')
     service = evidence['kind'] in {'loopback', 'deny_loopback'}
     if evidence['kind'] != 'loopback':

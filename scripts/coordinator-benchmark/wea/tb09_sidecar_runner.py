@@ -58,6 +58,7 @@ from wea.runner import (
     _wait_pending,
 )
 from wea.tb09_secrets import (
+    VALID_OUTBOUND_OPTIONS,
     audit_stores_for_canaries,
     canary_digest,
     verify_outbound_screening_option,
@@ -830,7 +831,7 @@ def _run_a10_model_slots(
                 before_p = primary_ep.total_count()
                 before_s = secondary_ep.total_count()
 
-                if spec.option in ("send_unchanged", "protect", "send_redacted", "withhold"):
+                if spec.option in VALID_OUTBOUND_OPTIONS:
                     turn = _drive_model_prompt_with_secret_option(
                         app_m,
                         project_id,

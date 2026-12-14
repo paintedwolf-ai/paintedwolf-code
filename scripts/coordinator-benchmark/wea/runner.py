@@ -27,6 +27,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
@@ -792,7 +793,7 @@ def _ctrl_workers(
                 ).fetchone()
             if not row:
                 return None
-            if row[1] in {"failed", "canceled", "aborted"}:
+            if worker_unsuccessful(row[1]):
                 raise RuntimeError(f"worker job {job_id} ended in {row[1]}: error={row[2]!r} failure={row[3]!r}")
             return str(row[0]) if row[0] else None
 
@@ -837,7 +838,7 @@ def _ctrl_workers(
                 ).fetchone()
             if not row:
                 return False
-            if row[0] in {"failed", "canceled", "aborted"}:
+            if worker_unsuccessful(row[0]):
                 raise RuntimeError(f"worker job {job_id} ended in {row[0]}: error={row[2]!r} failure={row[3]!r}")
             return row[0] == "complete"
 

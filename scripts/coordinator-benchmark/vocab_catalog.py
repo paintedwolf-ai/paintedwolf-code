@@ -26,6 +26,10 @@ def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
+def host_catalog_directory() -> Path:
+    return repo_root() / "lycaon/config/packs/painted-wolf/platform/host"
+
+
 def _strip_yaml_scalar(raw: str) -> str:
     value = raw.strip()
     if not value:
@@ -181,16 +185,7 @@ def load_workflow_vocabulary() -> tuple[dict, ...]:
 @lru_cache(maxsize=1)
 def load_providers_catalog() -> tuple[dict[str, object], ...]:
     """Parse ``providers:`` entries from the host providers catalog YAML."""
-    path = (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "providers.yaml"
-    )
+    path = host_catalog_directory() / "providers.yaml"
     if not path.is_file():
         raise FileNotFoundError(f"providers catalog not found: {path}")
     entries: list[dict[str, object]] = []
@@ -264,16 +259,7 @@ def cloud_provider_kinds() -> frozenset[str]:
 
 @lru_cache(maxsize=1)
 def load_decision_release() -> dict:
-    path = (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "decision-release.json"
-    )
+    path = host_catalog_directory() / "decision-release.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -348,6 +334,12 @@ def nativegen_tier_short_names() -> tuple[str, ...]:
 def worker_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
     """Terminal ``WorkerStatus`` group from the generated wire vocabulary catalog."""
     return load_wire_enum_group("WorkerStatus", "terminal", catalog_path=catalog_path)
+
+
+def worker_unsuccessful(status: str) -> bool:
+    """Pollers must not accept a child session from an unknown or failed job."""
+    require_declared_members("WorkerStatus", (status,))
+    return status in load_wire_enum_group("WorkerStatus", "unsuccessful")
 
 
 def worker_canceled_status(*, catalog_path: Path | None = None) -> str:

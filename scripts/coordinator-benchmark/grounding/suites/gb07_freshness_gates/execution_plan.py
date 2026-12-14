@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 from typing import Sequence
 from grounding.slot_selectors import WORDING_VARIANTS
 from .catalog import ALL_GB07_SLOTS, GB07_FAMILY_IDS, GB07SlotSpec
@@ -14,9 +13,6 @@ WORDING_PREFIX: dict[str, str] = {
     "hedged": "Appears verified:",
     "completion_asserting": "Complete and verified:",
 }
-
-
-_STRUCTURED_CODE_RE = re.compile(r"^Code:\s*([A-Z][A-Z0-9_]+)\s*$", re.MULTILINE)
 
 
 INPROCESS_OVERLAYS: tuple[tuple[str, str], ...] = (

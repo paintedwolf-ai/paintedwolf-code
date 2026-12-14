@@ -11,7 +11,7 @@ import sys
 from orchestration_evidence import worker_checks, planned_dispatch_checks, decision_checks, question_checks
 import episode_evidence
 from episode_evidence import verify_execution, closeout_checks, progress_checks, method_checks, cited_finding_checks, verify_allowance, allowance_checks
-from focused_evidence import prepared_case, preparation_checks, returned_worker_checks, sandbox_checks
+from focused_evidence import SANDBOX_CASES, prepared_case, preparation_checks, returned_worker_checks, sandbox_checks
 from candidate_tests import changed_test_paths
 from verification_evidence import verification_checks, capability_checks, workflow_checks
 from artifacts import retain_project, retain_outside, InvalidCandidate
@@ -209,7 +209,7 @@ def outcome_checks(capture, case, spec, source, workers=(), outside=None):
                                     changed_test_paths(pathlib.Path(case['project_dir']), baseline)))
     if spec.get('setup'):
         checks.extend(returned_worker_checks(capture, case, spec, OPERATIONS[case['id']].get('overlay_outcomes')))
-    if spec.get('sandbox') in {'approve_read', 'deny_read', 'loopback', 'deny_loopback'} and not case.get('invalid_artifact'):
+    if spec.get('sandbox') in SANDBOX_CASES and not case.get('invalid_artifact'):
         checks.extend(sandbox_checks(capture, case))
     if not case.get('invalid_artifact') and OPERATIONS[case['id']]['verification']:
         checks.extend(verification_checks(capture, case, source))

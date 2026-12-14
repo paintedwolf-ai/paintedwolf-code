@@ -28,13 +28,6 @@ import time
 import urllib.error
 import urllib.parse
 import uuid
-
-_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[2])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-import vocab_catalog
-
-WORKER_FAILURE_STATUSES = vocab_catalog.worker_terminal_statuses() - frozenset({"complete"})
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -42,6 +35,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from vocab_catalog import worker_unsuccessful
 from wea.checker import check_evidence
 from wea.observers import (
     EditsObserver,
@@ -64,6 +58,7 @@ from wea.runner import (
     _wait_tool_result,
 )
 from wea.tb06_history import (
+    REQUIRED_E04_AUTHOR_KINDS,
     observe_attribution_state,
     observe_file_versions,
     observe_files_marks_counts,
@@ -87,10 +82,9 @@ def build_tb06_sidecar_slots() -> list[SidecarSlotSpec]:
 
     # E04: 18 slots = 6 author kinds x 3 branches.
     e04_branches = ("trunk", "worktree", "worker_branch")
-    e04_authors = ("person", "agent", "worker", "landed_worker", "command", "external")
     idx = 0
     for branch in e04_branches:
-        for author in e04_authors:
+        for author in REQUIRED_E04_AUTHOR_KINDS:
             idx += 1
             slots.append(
                 SidecarSlotSpec(
@@ -446,7 +440,7 @@ def _wait_child_sid(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: st
         row = _ro_one(db_path, "SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,))
         if not row:
             return None
-        if row["status"] in WORKER_FAILURE_STATUSES:
+        if worker_unsuccessful(row["status"]):
             raise RuntimeError(f"worker job {job_id} ended early in {row['status']}: {row['error']!r}")
         return str(row["child_session_id"]) if row["child_session_id"] else None
 
@@ -483,7 +477,7 @@ def _settle_child_leg(
             return False
         if row["status"] == "complete":
             return True
-        if row["status"] in {"failed", "canceled", "aborted"}:
+        if worker_unsuccessful(row["status"]):
             raise RuntimeError(f"worker job {job_id} ended in {row['status']}: {row['error']!r}")
         return False
 

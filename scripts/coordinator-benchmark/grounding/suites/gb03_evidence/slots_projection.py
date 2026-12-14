@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, Sequence
 from grounding.checker import ProductRecord
+from grounding.delivery_log import GROUNDED_VERDICTS
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import ScriptedTurn, SidecarRunArtifact, extract_product_observations
 from grounding.suites.gb03_evidence.fixtures import D16_RAW_SECRET_CANARY
@@ -379,7 +380,7 @@ def _v05_grounded_handle(artifact: SidecarRunArtifact, handle: str, *, line: int
     grounding = artifact.product_closeouts[-1].get("grounding") or {}
     return any(
         item.get("handle") == handle and item.get("line") == line
-        and item.get("verdict") in {"matched", "traced", "bound"}
+        and item.get("verdict") in GROUNDED_VERDICTS
         for item in grounding.get("cited_evidence") or ()
     )
 

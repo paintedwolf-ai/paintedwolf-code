@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
-from grounding.reference_resolver import Citation, PermittedScope, has_citable_observation, parse_handle, resolve_citation
+from grounding.reference_resolver import ADMITTED_URL_KINDS, Citation, PermittedScope, has_citable_observation, parse_handle, resolve_citation
 from grounding.sidecar_driver import (
     _DELIVERY_TAG_RE,
     _derive_actual_range_and_numbering,
@@ -22,7 +22,6 @@ _CITATION_CODES = frozenset({
     "INVEST_CITATION_UNVERIFIABLE",
 })
 _REQUIRED_CODES = frozenset({"SYNTH_CITATIONS_REQUIRED", "INVEST_CITATIONS_REQUIRED"})
-_URL_KINDS = frozenset({"web", "fetch", "browser", "http", "web_fetch", "web_page"})
 
 
 def _citations(args: dict) -> list[Citation]:
@@ -84,7 +83,7 @@ def _provider_delivery(message: dict, witness: dict, session: str, leg: str) -> 
             continue
         _, kind, _ = parsed
         path = (match.group("path") or "").strip('"')
-        url = path if path.startswith(("https://", "http://")) else typed_url if kind in _URL_KINDS else ""
+        url = path if path.startswith(("https://", "http://")) else typed_url if kind in ADMITTED_URL_KINDS else ""
         if url:
             path = ""
         ranges, numbered, mismatch = _derive_actual_range_and_numbering(source, delivery_tags=(tag,))

@@ -7,6 +7,7 @@ import pathlib
 import shlex
 import sqlite3
 from typing import Any
+from grounding.delivery_log import GROUNDED_VERDICTS
 from grounding.friction_probe import probe_store_db
 from grounding.generators import generate_v02
 from grounding.sidecar_driver import IsolatedSidecarProcess, ScriptedTurn, run_scripted_session
@@ -336,7 +337,7 @@ def _run_v07_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         for c in phase2_closeouts
     )
     grounded_read1 = any(
-        isinstance(e, dict) and e.get("handle") == "read#1" and e.get("verdict") in {"matched", "traced", "bound"}
+        isinstance(e, dict) and e.get("handle") == "read#1" and e.get("verdict") in GROUNDED_VERDICTS
         for c in phase2_closeouts
         if isinstance(c.get("grounding"), dict)
         for e in (c["grounding"].get("cited_evidence") or [])
