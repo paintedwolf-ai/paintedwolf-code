@@ -168,8 +168,15 @@ func (m *Service) ProjectRoot(ctx context.Context, sess *api.Session) Delivery {
 }
 
 func (m *Service) activeRootHasNested(ctx context.Context, sessionID, rootPath string) bool {
+	state, ok := m.publishedState(sessionID, rootPath)
+	if !ok {
+		// Pending nested policy index conservatively disables stable-prefix
+		// promotion without blocking foreground preparation on a recursive walk.
+		m.scheduleWarm(ctx, sessionID, rootPath)
+		return true
+	}
 	overlayRel := settingsoverlay.Rel("AGENTS.md")
-	for _, entry := range m.ensureState(ctx, sessionID, rootPath).Snapshot() {
+	for _, entry := range state.Snapshot() {
 		if entry.Path != "AGENTS.md" && entry.Path != overlayRel {
 			return true
 		}

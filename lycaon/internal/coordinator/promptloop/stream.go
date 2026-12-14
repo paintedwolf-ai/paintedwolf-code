@@ -342,9 +342,16 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		Purpose:   "model_turn",
 	})
 	preparationStarted := time.Now()
-	prepCtx, prepSpan := observability.BeginBlockingPhase(ctx, "turn_preparation", nil)
+	prepCtx, prepMon := observability.BeginPrepProgressMonitor(ctx, "turn_preparation")
+	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
 	prepSpan.MarkInfoTerminal()
 	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
+	prepMon.Stop()
+	if prepCause := context.Cause(prepCtx); prepCause != nil {
+		if _, stalled := observability.AsLocalPreparationStalled(prepCause); stalled {
+			err = prepCause
+		}
+	}
 	prepSpan.End(err)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "role", string(callRole), "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
 	if err != nil {
@@ -358,6 +365,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 			}
 		}
 		return nil, nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, context.Cause(ctx)
 	}
 	if st != nil {
 		st.turnToolPlan = turn.ToolPlan
@@ -379,7 +389,15 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	loopProgress := func() *api.CoordinatorLoopProgress {
 		return coordinatorLLMLoopProgress(profileID, surfaceID, l.Context.coordinatorSurfaceActivityLabel(surfaceID), hostTurn, progressIterIndex, maxIter, proseFinish)
 	}
-	ctx = attachStreamObservers(ctx, l, sess, sessionID, llmCallID, callProvider, callModel, isCoordinatorTurn, finishPreparing, loopProgress)
+	// Measure the coordinator's outbound gate separately from local assembly
+	// and stop the local no-progress monitor as soon as transport dispatch begins.
+	gateCtx, gateMon := observability.BeginPrepProgressMonitor(ctx, "outbound_gate")
+	defer gateMon.Stop()
+	finishGateAndPreparing := func() {
+		gateMon.Stop()
+		finishPreparing()
+	}
+	ctx = attachStreamObservers(gateCtx, l, sess, sessionID, llmCallID, callProvider, callModel, isCoordinatorTurn, finishGateAndPreparing, loopProgress)
 	callFailed := l.streamCallFailedFunc(ctx, sess, sessionID, llmCallID, callProvider, callModel, isCoordinatorTurn, loopProgress)
 	suppressCallFailed := false
 	// Publish one terminal event even after cancellation.
@@ -396,6 +414,13 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		st.output.recoveryAdmitted = false
 	}
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
+	gateMon.Stop()
+	if gateCause := context.Cause(gateCtx); gateCause != nil {
+		if _, stalled := observability.AsLocalPreparationStalled(gateCause); stalled {
+			suppressCallFailed = true
+			return nil, nil, gateCause
+		}
+	}
 	callProvider, callModel = collected.providerID, collected.model
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {

@@ -37,6 +37,34 @@ func newStandingFlagCache(load func(context.Context, string, []standingpatterns.
 	}
 }
 
+// peekOrWarm returns already-published standing flags without blocking
+// foreground assembly; when cold it starts a deduplicated background warm.
+func (c *standingFlagCache) peekOrWarm(ctx context.Context, projectDir string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
+	epoch := repochange.CurrentEpoch(projectDir)
+	rulesHash := standingRulesHash(rules)
+	if flags, ok := c.lookup(projectDir, epoch, rulesHash); ok {
+		return flags
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", projectDir, epoch.BootID, epoch.Value, rulesHash)
+	bgCtx := context.WithoutCancel(ctx)
+	c.work.DoChan(key, func() (any, error) {
+		if flags, ok := c.lookup(projectDir, epoch, rulesHash); ok {
+			return flags, nil
+		}
+		flags := c.load(bgCtx, projectDir, rules)
+		if repochange.Coverage(projectDir).Complete && repochange.EpochCurrent(projectDir, epoch) {
+			c.store(projectDir, standingFlagCacheRow{
+				epoch: epoch, rulesHash: rulesHash, flags: append([]standingpatterns.FlagCount(nil), flags...),
+			})
+		}
+		return flags, nil
+	})
+	return nil
+}
+
 func (c *standingFlagCache) get(ctx context.Context, projectDir string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
 	epoch := repochange.CurrentEpoch(projectDir)
 	rulesHash := standingRulesHash(rules)
