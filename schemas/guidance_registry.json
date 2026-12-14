@@ -1861,7 +1861,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
+      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.output_path %} Retained {{ paintedwolf.output_representation }} is at {{ paintedwolf.output_path }} ({{ paintedwolf.retained_bytes }} bytes).{% else %}{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}{% endif %}"
     },
     "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY": {
       "branch_instruction": "Preserve accepted work and resolve the reported validation failure before promotion",
@@ -3438,7 +3438,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "The host saved the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes to {{ paintedwolf.spill_path }} at the {{ paintedwolf.cap }}-byte spill cap. Native utilities read that host path directly; an installed program cannot open it."
+      "summary": "{% if paintedwolf.output_path %}The host saved the first {{ paintedwolf.retained_bytes }} of {{ paintedwolf.original_bytes }} output bytes (incomplete text prefix) to {{ paintedwolf.output_path }} at the {{ paintedwolf.cap }}-byte spill cap.{% else %}{% if paintedwolf.output_unavailable_reason %}Only the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes were retained at the {{ paintedwolf.cap }}-byte spill cap, and the output view could not be materialized ({{ paintedwolf.output_unavailable_reason }}).{% else %}The host saved the first {{ paintedwolf.spill_bytes }} of {{ paintedwolf.original_bytes }} output bytes to {{ paintedwolf.spill_path }} at the {{ paintedwolf.cap }}-byte spill cap. Native utilities read that host path directly; an installed program cannot open it.{% endif %}{% endif %}"
     },
     "TOOL_OUTPUT_SPILL_CAP_EXCEEDED": {
       "branch_instruction": "Preserve completed work; recover only the observations still needed",
@@ -3457,7 +3457,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "Tool output was shortened for the inline budget.{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes). Native utilities read that host path directly; an installed program cannot open it.{% else %} No spill file is available for the omitted output.{% endif %}"
+      "summary": "Tool output was shortened for the inline budget.{% if paintedwolf.output_path %} Complete retained {{ paintedwolf.output_representation }} output is at {{ paintedwolf.output_path }} ({{ paintedwolf.retained_bytes }} bytes).{% else %}{% if paintedwolf.output_unavailable_reason %} Output view could not be materialized ({{ paintedwolf.output_unavailable_reason }}).{% if paintedwolf.spill_path %} Legacy retained spill is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% endif %}{% else %}{% if paintedwolf.spill_path %} Retained output is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes). Native utilities read that host path directly; an installed program cannot open it.{% else %} No retained output file is available for the omitted output.{% endif %}{% endif %}{% endif %}"
     },
     "TOOL_OWNER_FAILED": {
       "category": "recoverable",
