@@ -3,6 +3,7 @@ package repochange
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sync"
 )
 
@@ -80,9 +81,14 @@ func NotifyCredential(ctx context.Context, ev Event) {
 		ev.FirstWorktreeEpoch = ev.WorktreeEpoch
 	}
 	credObsMu.RLock()
-	snapshot := make([]Observer, 0, len(credObservers))
-	for _, observer := range credObservers {
-		snapshot = append(snapshot, observer)
+	ids := make([]uint64, 0, len(credObservers))
+	for id := range credObservers {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	snapshot := make([]Observer, 0, len(ids))
+	for _, id := range ids {
+		snapshot = append(snapshot, credObservers[id])
 	}
 	credObsMu.RUnlock()
 	for _, fn := range snapshot {
