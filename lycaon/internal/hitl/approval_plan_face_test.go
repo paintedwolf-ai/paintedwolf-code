@@ -223,7 +223,7 @@ func TestCapabilityWideningActionSetFacesTask(t *testing.T) {
 }
 
 func TestSecretPlanRequiresGenericShape(t *testing.T) {
-	_, err = hitl.NewApprovalPlan(
+	_, err := hitl.NewApprovalPlan(
 		hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: "model_request",
@@ -254,7 +254,7 @@ func TestPlanRungsAreUniqueAndOrdered(t *testing.T) {
 	dup := hitl.CurrentActionOption()
 	dup2 := hitl.CurrentActionOption()
 	dup2.ID = "other-once"
-	_, err = hitl.NewApprovalPlan(
+	_, err := hitl.NewApprovalPlan(
 		hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: "command",
@@ -278,7 +278,7 @@ func TestPlanRungsAreUniqueAndOrdered(t *testing.T) {
 }
 
 func TestGateProvenanceIsAlwaysRequired(t *testing.T) {
-	_, err = hitl.NewApprovalPlan(
+	_, err := hitl.NewApprovalPlan(
 		hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: "command",
