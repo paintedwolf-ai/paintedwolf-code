@@ -336,7 +336,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if len(capture.requests) <= reqsBeforeRetry {
 		t.Fatalf("immediate retry did not dispatch a provider request: before=%d after=%d", reqsBeforeRetry, len(capture.requests))
 	}
-	retryReq := capture.requests[len(capture.requests)-1]
+	retryReq := capture.requests[reqsBeforeRetry]
 	deliveredRecovery := false
 	for _, msg := range retryReq.Messages {
 		if messageview.IsCompactionSummary(msg.ContentParts) && strings.Contains(msg.Content, fmt.Sprintf("%d", failedView.CoveredThroughOrd)) {
@@ -347,12 +347,17 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if !deliveredRecovery {
 		t.Fatalf("immediate retry request did not carry the published recovery view (covered_through_ord=%d)", failedView.CoveredThroughOrd)
 	}
-	assembledInput := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(retryReq.Messages))
-	if assembledInput > cfg.HardCeilingTokens {
-		t.Fatalf("immediate retry assembled input = %d tokens, exceeds ceiling %d", assembledInput, cfg.HardCeilingTokens)
+	assembledInput := modelcall.EstimateRequestInput(retryReq)
+	headroom := min(1024, max(0, cfg.ModelContextWindow/8))
+	initialReserve := max(128, min(4096, cfg.ModelContextWindow/8))
+	effectiveCeiling := min(cfg.HardCeilingTokens, cfg.ModelContextWindow-headroom-initialReserve)
+	if assembledInput > effectiveCeiling {
+		t.Fatalf("immediate retry whole-request input = %d tokens, exceeds effective ceiling %d (hard=%d, window=%d, headroom=%d, reserve=%d)",
+			assembledInput, effectiveCeiling, cfg.HardCeilingTokens, cfg.ModelContextWindow, headroom, initialReserve)
 	}
-	t.Logf("recovery_retry_budget: window=%d effective_ceiling=%d target=%d assembled_input=%d reserved_output=%d margin=%d",
-		cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens, assembledInput, retryReq.MaxTokens, cfg.HardCeilingTokens-assembledInput)
+	t.Logf("recovery_retry_budget: window=%d hard_ceiling=%d headroom=%d initial_reserve=%d effective_ceiling=%d target=%d assembled_input=%d hard_margin=%d effective_margin=%d req_max_tokens=%d window_slack=%d",
+		cfg.ModelContextWindow, cfg.HardCeilingTokens, headroom, initialReserve, effectiveCeiling, cfg.TargetTokens, assembledInput,
+		cfg.HardCeilingTokens-assembledInput, effectiveCeiling-assembledInput, retryReq.MaxTokens, cfg.ModelContextWindow-headroom-retryReq.MaxTokens-assembledInput)
 	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get session after immediate retry", err)
 	if got.CompactionGeneration < failedView.Generation {
