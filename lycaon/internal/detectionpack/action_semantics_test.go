@@ -147,3 +147,26 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestPresenceResolutionConservativelyCombinesEveryMapping(t *testing.T) {
+	t.Parallel()
+	evidence := []string{"", PresenceFalse, PresenceUnknown, PresenceTrue}
+	if len(allowedPresence) != len(evidence)-1 {
+		t.Fatal("presence coverage differs from accepted consequence evidence")
+	}
+	mapping := func(value string) actionMapping {
+		return actionMapping{actionMappingYAML: actionMappingYAML{
+			ApprovalCategory: "mcp", AmountPresent: value, TargetPresent: value, BulkAction: value,
+		}}
+	}
+	for i, left := range evidence {
+		for j, right := range evidence {
+			catalog := ActionSemanticsCatalog{mappings: []actionMapping{mapping(left), mapping(right)}}
+			facts := catalog.Resolve("mcp_payments_create_transfer", "mcp", "payments.create_transfer", nil)
+			want := evidence[max(i, j)]
+			if facts.BulkAction != want || facts.AmountPresent != want || facts.TargetPresent != want {
+				t.Errorf("resolving %q followed by %q gave %+v, want presence %q", left, right, facts, want)
+			}
+		}
+	}
+}
