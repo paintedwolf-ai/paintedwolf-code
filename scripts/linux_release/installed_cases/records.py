@@ -40,6 +40,18 @@ class CaseFailed(ValueError):
     """A captured installed product or interaction failed its required contract."""
 
 
+def launch_observation(health, revision, pid):
+    return {'health_status': health.get('status'), 'store_revision': revision, 'engine_pid': pid}
+
+
+def node_observation(pid, role, name):
+    return {"pid": pid, "role": role, "name": name}
+
+
+def clipboard_unavailable(reason, xclip_bin, xdotool_bin):
+    return {"reason": reason, "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)}
+
+
 def failure_observations(error: Exception, *, include_details: bool = False) -> dict:
     details = getattr(error, "observations", {}) or {}
     return {

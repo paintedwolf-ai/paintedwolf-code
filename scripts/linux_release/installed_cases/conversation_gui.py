@@ -17,6 +17,7 @@ from pathlib import Path
 import tempfile
 import time
 
+from .records import launch_observation
 from . import conversation_workflow
 from .app import InstalledApp
 from .conversation_reconnect import ReconnectProvider, reconnect_during_turn
@@ -132,8 +133,8 @@ def restart_and_reconnect_protected_gui(binding: dict) -> tuple[str, dict, dict]
     )
     observations = {
         'via': 'protected_gui_atspi',
-        'first_launch': {'health_status': h1.get('status'), 'store_revision': rev1, 'engine_pid': pid1},
-        'second_launch': {'health_status': h2.get('status'), 'store_revision': rev2, 'engine_pid': pid2},
+        'first_launch': launch_observation(h1, rev1, pid1),
+        'second_launch': launch_observation(h2, rev2, pid2),
         'project_id': project_id,
         'pre_restart_session_id': session_id,
         'process_restarted': process_restarted,
