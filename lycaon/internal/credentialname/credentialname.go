@@ -58,13 +58,17 @@ func Contexts() []Context {
 
 // Entries returns the declared entries in catalog order.
 func (c Catalog) Entries() []Entry {
-	return slices.Clone(c.entries)
+	out := slices.Clone(c.entries)
+	for i := range out {
+		out[i].In = slices.Clone(out[i].In)
+	}
+	return out
 }
 
 // Names returns the names that apply in ctx, in catalog order.
 func (c Catalog) Names(ctx Context) []string {
 	var out []string
-	for _, e := range c.Entries() {
+	for _, e := range c.entries {
 		if slices.Contains(e.In, ctx) {
 			out = append(out, e.Name)
 		}

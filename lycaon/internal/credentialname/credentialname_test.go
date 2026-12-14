@@ -82,3 +82,56 @@ func (c Catalog) entriesMatching(ctx Context, name string) []string {
 	}
 	return out
 }
+
+func TestEntriesReturnsIndependentSnapshot(t *testing.T) {
+	c := Bundled()
+	baseline := c.Entries()
+	baselineFieldNames := c.Names(Field)
+	baselineURLNames := c.Names(URL)
+
+	mutated := c.Entries()
+	for i := range mutated {
+		mutated[i].Name = "mutated_name"
+		mutated[i].Match = Match("mutated_match")
+		for j := range mutated[i].In {
+			mutated[i].In[j] = Context("mutated_context")
+		}
+	}
+	injected := c.Entries()
+	for i := range injected {
+		if !slices.Contains(injected[i].In, Field) && len(injected[i].In) > 0 {
+			injected[i].In[0] = Field
+		}
+	}
+
+	after := Bundled().Entries()
+	if len(after) != len(baseline) {
+		t.Fatalf("Entries() length changed after caller mutation: got %d, want %d", len(after), len(baseline))
+	}
+	for i := range baseline {
+		if after[i].Name != baseline[i].Name || after[i].Match != baseline[i].Match || !slices.Equal(after[i].In, baseline[i].In) {
+			t.Fatalf("Entries()[%d] mutated: got %+v, want %+v", i, after[i], baseline[i])
+		}
+	}
+
+	if got := Bundled().Names(Field); !slices.Equal(got, baselineFieldNames) {
+		t.Fatalf("Names(Field) changed after caller mutation: got %v, want %v", got, baselineFieldNames)
+	}
+	if got := Bundled().Names(URL); !slices.Equal(got, baselineURLNames) {
+		t.Fatalf("Names(URL) changed after caller mutation: got %v, want %v", got, baselineURLNames)
+	}
+
+	for ctx, names := range replacedRedactorCorpus {
+		for _, name := range names {
+			if !Bundled().Matches(ctx, name) {
+				t.Fatalf("Matches(%s, %q) returned false after caller mutated Entries()", ctx, name)
+			}
+		}
+	}
+	if Bundled().Matches(Field, "mutated_name") || Bundled().Matches(URL, "mutated_name") {
+		t.Fatal("mutated entry name leaked into Bundled().Matches")
+	}
+	if Bundled().Matches(Field, "passwd") {
+		t.Fatal("URL-only entry matched Field after caller mutated Entries()")
+	}
+}
