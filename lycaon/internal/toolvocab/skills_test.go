@@ -159,20 +159,20 @@ func TestSkillToolsOfferedResolvesCoordinatorBranches(t *testing.T) {
 func TestSkillToolsOfferedAnyOfToolsDisjunction(t *testing.T) {
 	stock := skills.Skill{
 		Name: "mutate-a-tree",
-		Body: "Apply the change with `code_rewrite` or `jq_edit`.",
+		Body: "Apply the change with `python` or `restore_version`.",
 		Metadata: map[string]string{
-			"paintedwolf.any_of_tools": "code_rewrite, jq_edit",
+			"paintedwolf.any_of_tools": "python, restore_version",
 		},
 	}
 	if skillOffered(t, stock, map[string]bool{"command": true}) {
 		t.Fatal("disjunctive skill with no any_of member offered was accepted")
 	}
-	if !skillOffered(t, stock, map[string]bool{"command": true, "jq_edit": true}) {
+	if !skillOffered(t, stock, map[string]bool{"command": true, "restore_version": true}) {
 		t.Fatal("disjunctive skill with one any_of member offered was rejected")
 	}
 	// any_of members are individually optional in the body scan: one offered
 	// member admits the skill even though the other is absent.
-	if !skillOffered(t, stock, map[string]bool{"code_rewrite": true}) {
+	if !skillOffered(t, stock, map[string]bool{"python": true}) {
 		t.Fatal("disjunctive skill admitted by its only offered member was rejected")
 	}
 	empty := stock
