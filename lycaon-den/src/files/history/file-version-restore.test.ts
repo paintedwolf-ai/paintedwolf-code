@@ -294,7 +294,7 @@ describe("file version restore", () => {
           subject: "Old commit",
           author_name: "Author",
           authored_at: "2026-08-23T10:00:00Z",
-          change_kind: "modified",
+          committed_at: "2026-08-23T10:00:00Z",
           source_path: noEncodingBuffer.path,
           blob_oid: "blob-123",
         },
