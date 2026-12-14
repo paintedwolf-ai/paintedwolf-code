@@ -147,6 +147,13 @@ func (m *Host) SetDeliveredWorkerIDs(list workeroutcomes.DeliveredWorkerIDs) {
 	}
 }
 
+// SetWorkerAffordances sets how per-turn tool planning derives transient worker controls.
+func (m *Host) SetWorkerAffordances(fn workeroutcomes.WorkerAffordances) {
+	if m != nil && m.Workers.State != nil {
+		m.Workers.State.SetWorkerAffordances(fn)
+	}
+}
+
 // SetWorkerRoster sets how a coordinator's request lists its workers.
 func (m *Host) SetWorkerRoster(roster assembly.WorkerRosterSource) {
 	if m == nil || m.Coordinator.Assembly == nil {

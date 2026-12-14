@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workermessaging"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -305,6 +306,23 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
 		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
+	})
+	r.deps.Sessions.Manager.SetWorkerAffordances(func(ctx context.Context, sessionID string, scope workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
+		aff, err := roster.Reader.SessionAffordances(ctx, coordinator(sessionID), workerops.AffordanceScope{
+			ActiveIntentSince:  scope.ActiveIntentSince,
+			ActiveIntentJobIDs: scope.ActiveIntentJobIDs,
+			HasPlan:            scope.HasPlan,
+			HasPendingPlan:     scope.HasPendingPlan,
+			ResumedAssignment:  scope.ResumedAssignment,
+		})
+		if err != nil {
+			return workeroutcomes.AffordanceSnapshot{}, err
+		}
+		return workeroutcomes.AffordanceSnapshot{
+			Tools:          aff.ToolNames(),
+			ObservedKnown:  true,
+			ObservedRounds: aff.ObservedRounds,
+		}, nil
 	})
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {
