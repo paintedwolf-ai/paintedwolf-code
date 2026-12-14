@@ -1,6 +1,8 @@
 package oar
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -18,9 +20,17 @@ func ensureCatalog(t *testing.T) {
 	// ([OAR-PROF-3]), so a test that loads rules needs it installed too.
 	profile := filepath.Join(testutil.CheckoutRoot(t), "lycaon", "config", "packs", "painted-wolf",
 		"platform", "host", "anchors", "oar-profile.yaml")
-	declaration, err := LoadEngineDeclaration(profile)
+	declaration, err := loadEngineDeclaration(profile)
 	testutil.FailErr(t, "load capability document", err)
 	testutil.FailErr(t, "install capability document", InstallEngineDeclaration(declaration))
+}
+
+func loadEngineDeclaration(path string) (*EngineDeclaration, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 — test fixture path supplied by the caller.
+	if err != nil {
+		return nil, fmt.Errorf("oar engine declaration: read %s: %w", path, err)
+	}
+	return ParseEngineDeclaration(raw)
 }
 
 // installTestDeclaration swaps installedDeclaration for partial fixture unit tests

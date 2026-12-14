@@ -57,8 +57,10 @@ func TestOARLoadWithSecretDetector(t *testing.T) {
 	if _, err := os.Stat(schemaDir); err != nil {
 		schemaDir = filepath.Join(root, "..", "schemas")
 	}
-	p, err := oar.LoadEngineDeclaration(profile)
-	testutil.FailErr(t, "LoadEngineDeclaration", err)
+	profileRaw, err := os.ReadFile(profile)
+	testutil.FailErr(t, "ReadFile oar-profile", err)
+	p, err := oar.ParseEngineDeclaration(profileRaw)
+	testutil.FailErr(t, "ParseEngineDeclaration", err)
 	prev := oar.InstalledEngineDeclaration()
 	testutil.FailErr(t, "InstallEngineDeclaration", oar.InstallEngineDeclaration(p))
 	t.Cleanup(func() {
