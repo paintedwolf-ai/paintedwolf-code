@@ -134,7 +134,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			break
 		}
 	}
-	out, err = applyChangedFiles(run, out)
+	out, err = applyChangedFiles(ctx, run, out)
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -715,7 +715,7 @@ func fitStagedStreamsToReceiptBudget(
 	return applyStreamBudget(best)
 }
 
-func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, error) {
+func applyChangedFiles(ctx context.Context, run *programRun, out ProgramOutcome) (ProgramOutcome, error) {
 	if run.tc.Effects.Out != nil {
 		defer func() { _ = run.tc.Effects.Out.CloseChangedFilesSpool() }()
 	}
@@ -748,7 +748,7 @@ func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, err
 		return fitted, nil
 	}
 	if fitted.ChangedFilesPath != "" {
-		totalUnique, pubErr := publishChangedFilesOverflowWithChunkCap(run.tc, programID, effects, preOmitted > 0, defaultSpillDedupChunkCap)
+		totalUnique, pubErr := publishChangedFilesOverflowWithChunkCap(ctx, run.tc, programID, effects, preOmitted > 0, defaultSpillDedupChunkCap)
 		if pubErr != nil {
 			// Never advertise an incomplete overflow page as complete; preserve
 			// committed effects and truncation without failing the command.

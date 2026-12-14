@@ -83,6 +83,72 @@ func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T
 	}
 }
 
+func newBudgetOverflowPublicationFixture(
+	t *testing.T,
+	smallCtxTokens int,
+	escapedPayload string,
+	mutatedNames []string,
+) *programtest.Fixture {
+	t.Helper()
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	var touchSpec toolcontract.CommandSpecification
+	for _, spec := range catalog.Commands {
+		if spec.Name == "touch" {
+			touchSpec = spec
+			break
+		}
+	}
+	if touchSpec.Name == "" {
+		t.Fatal("touch command missing from catalog")
+	}
+
+	f := programtest.New(t, programtest.Options{
+		Natives: func(dir string) map[string]command.NativeOperation {
+			return map[string]command.NativeOperation{
+				"touch": {
+					Tool: "write",
+					Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+						bound, err := commandprogram.CatalogBinder{}.Bind(touchSpec, req.Argv)
+						if err != nil {
+							return command.NativePrepared{}, err
+						}
+						return command.NativePrepared{
+							Review: bound.Review("write"),
+							Invoke: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+								for _, name := range mutatedNames {
+									abs := filepath.Join(dir, name)
+									if err := os.WriteFile(abs, []byte("ok\n"), 0o600); err != nil {
+										return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, err
+									}
+									if tc.Effects.Out != nil {
+										tc.Effects.Out.RecordChangedFile(ctx, abs)
+									}
+								}
+								return toolcontract.ProducerResult{
+									Terminal:            toolcontract.ProducerCompleted,
+									Complete:            true,
+									PublicationEligible: true,
+									EffectCertainty:     toolcontract.EffectCompleted,
+								}, nil
+							},
+						}, nil
+					},
+				},
+			}
+		},
+	})
+	prevConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		if prevConfigure != nil {
+			prevConfigure(tc)
+		}
+		tc.Host.ModelContextWindow = smallCtxTokens
+	}
+	testutil.FailErr(t, "write escaped fixture", os.WriteFile(filepath.Join(f.Dir, "escaped.txt"), []byte(escapedPayload), 0o600))
+	return f
+}
+
 func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) {
 	ctx := t.Context()
 	const smallCtxTokens = 32768
@@ -100,69 +166,8 @@ func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) 
 	}
 	source := fmt.Sprintf("external -- /bin/sh -c 'printf %q; exit 7'; touch trigger.txt; cat escaped.txt", diag)
 
-	catalog, err := toolcontract.LanguageV1()
-	testutil.FailErr(t, "load command catalog", err)
-	var touchSpec toolcontract.CommandSpecification
-	for _, spec := range catalog.Commands {
-		if spec.Name == "touch" {
-			touchSpec = spec
-			break
-		}
-	}
-	if touchSpec.Name == "" {
-		t.Fatal("touch command missing from catalog")
-	}
-
-	newFixture := func(t *testing.T) *programtest.Fixture {
-		t.Helper()
-		f := programtest.New(t, programtest.Options{
-			Natives: func(dir string) map[string]command.NativeOperation {
-				return map[string]command.NativeOperation{
-					"touch": {
-						Tool: "write",
-						Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
-							bound, err := commandprogram.CatalogBinder{}.Bind(touchSpec, req.Argv)
-							if err != nil {
-								return command.NativePrepared{}, err
-							}
-							return command.NativePrepared{
-								Review: bound.Review("write"),
-								Invoke: func(_ context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-									for _, name := range mutatedNames {
-										abs := filepath.Join(dir, name)
-										if err := os.WriteFile(abs, []byte("ok\n"), 0o600); err != nil {
-											return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, err
-										}
-										if tc.Effects.Out != nil {
-											tc.Effects.Out.RecordChangedFile(abs)
-										}
-									}
-									return toolcontract.ProducerResult{
-										Terminal:            toolcontract.ProducerCompleted,
-										Complete:            true,
-										PublicationEligible: true,
-										EffectCertainty:     toolcontract.EffectCompleted,
-									}, nil
-								},
-							}, nil
-						},
-					},
-				}
-			},
-		})
-		prevConfigure := f.Configure
-		f.Configure = func(tc *tools.ToolContext) {
-			if prevConfigure != nil {
-				prevConfigure(tc)
-			}
-			tc.Host.ModelContextWindow = smallCtxTokens
-		}
-		testutil.FailErr(t, "write escaped fixture", os.WriteFile(filepath.Join(f.Dir, "escaped.txt"), []byte(escapedPayload), 0o600))
-		return f
-	}
-
 	t.Run("committed_receipt_respects_budget_and_window_parity", func(t *testing.T) {
-		f := newFixture(t)
+		f := newBudgetOverflowPublicationFixture(t, smallCtxTokens, escapedPayload, mutatedNames)
 
 		raw, err := f.Call(t, ctx, source)
 		testutil.FailErr(t, "run combined program", err)
@@ -226,7 +231,7 @@ func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) 
 	})
 
 	t.Run("pending_outputs_stay_invisible_before_commit_and_recover", func(t *testing.T) {
-		f := newFixture(t)
+		f := newBudgetOverflowPublicationFixture(t, smallCtxTokens, escapedPayload, mutatedNames)
 		_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_program_publication BEFORE UPDATE ON invocation_program_publications
 			WHEN NEW.state = 'committed'
 			BEGIN SELECT RAISE(ABORT, 'provenance write failed'); END`)

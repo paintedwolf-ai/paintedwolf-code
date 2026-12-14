@@ -2,6 +2,7 @@ package tools
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -87,7 +88,7 @@ const MaxChangedFiles = api.MaxSourceContextLocations
 // MergeChild moves a child's outputs onto o. Effects that already happened
 // always cross. Advisory facts cross by scope. Program settlement facts cross
 // only with the whole program.
-func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScope) {
+func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocationOut, scope MergeScope) {
 	if o == nil || child == nil || o == child {
 		return
 	}
@@ -112,11 +113,11 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		o.truncateSourceContext()
 	}
 	for _, path := range child.ChangedFiles.Paths {
-		o.recordChangedFile(path)
+		o.recordChangedFile(ctx, path)
 	}
 	if child.ChangedFiles.spool != nil {
 		err := walkChangedFilesSpool(child.ChangedFiles.spool, func(path string) error {
-			o.recordChangedFile(path)
+			o.recordChangedFile(ctx, path)
 			return nil
 		})
 		_ = child.ChangedFiles.spool.Close()
@@ -255,11 +256,11 @@ func (o *ToolInvocationOut) recordSourceLocation(target api.NavigationTarget) {
 
 // RecordChangedFile records an observed completed file effect path in effect
 // order, deduplicating repeated writes to the same path.
-func (o *ToolInvocationOut) RecordChangedFile(absPath string) {
-	o.WithLock(func(o *ToolInvocationOut) { o.recordChangedFile(absPath) })
+func (o *ToolInvocationOut) RecordChangedFile(ctx context.Context, absPath string) {
+	o.WithLock(func(o *ToolInvocationOut) { o.recordChangedFile(ctx, absPath) })
 }
 
-func (o *ToolInvocationOut) recordChangedFile(absPath string) {
+func (o *ToolInvocationOut) recordChangedFile(ctx context.Context, absPath string) {
 	if absPath == "" {
 		return
 	}
@@ -269,7 +270,7 @@ func (o *ToolInvocationOut) recordChangedFile(absPath string) {
 	if len(o.ChangedFiles.Paths) >= MaxChangedFiles {
 		o.ChangedFiles.Omitted++
 		o.truncateSourceContext()
-		o.spillChangedFile(absPath)
+		o.spillChangedFile(ctx, absPath)
 		return
 	}
 	if o.ChangedFiles.seen == nil {
@@ -279,7 +280,7 @@ func (o *ToolInvocationOut) recordChangedFile(absPath string) {
 	o.ChangedFiles.Paths = append(o.ChangedFiles.Paths, absPath)
 }
 
-func (o *ToolInvocationOut) spillChangedFile(absPath string) {
+func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string) {
 	if o.ChangedFiles.Incomplete {
 		return
 	}
@@ -300,7 +301,7 @@ func (o *ToolInvocationOut) spillChangedFile(absPath string) {
 		o.ChangedFiles.Incomplete = true
 		return
 	}
-	if _, err := o.ChangedFiles.spool.Write(append(encoded, '\n')); err != nil {
+	if _, err := o.ChangedFiles.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 		o.ChangedFiles.Incomplete = true
 	}
 }

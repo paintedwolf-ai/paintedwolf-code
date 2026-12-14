@@ -243,29 +243,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
 		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
 	}
-	run.windows = &tools.ProgramWindows{}
-	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
-		return nil
-	})
-	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
+	ctx, owners, failureAttempt, verification, err := bindProgramRunOwners(ctx, r, run, tc, args, paths, memory)
 	if err != nil {
 		return "", err
 	}
-	run.drafts = tools.NewProgramDrafts(tool, verification.observeLaunch)
-	ctx = tools.WithProgramDrafts(ctx, run.drafts)
-	var owners ProgramOwners
-	if r.Owners != nil {
-		if owners, err = r.Owners(tc, paths, memory, r.sessionResources(tc.Identity.SessionID)); err != nil {
-			return "", err
-		}
-	}
-	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
-	run.sessions, run.custody = r.Sessions, r.Provenance
-	run.externalHidden = r.ExternalHidden
-	run.pythonRunner = r.PortablePython
-	run.publishDocument = owners.PublishDocument
 	if err := r.bindProgramCapture(ctx, run); err != nil {
 		return "", err
 	}
