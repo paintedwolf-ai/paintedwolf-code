@@ -391,7 +391,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		},
 		{
 			name: "no_op", status: git.OperationNoOp, diag: "nothing to drop",
-			wantStatus: 0, wantEffect: toolcontract.NoEffect, wantStdout: "nothing to drop", wantPopDrops: true,
+			wantStatus: 0, wantEffect: toolcontract.EffectNone, wantStdout: "nothing to drop", wantPopDrops: true,
 		},
 		{
 			name: "conflicts", status: git.OperationConflicts, diag: "CONFLICT in a.txt", exitCode: 1,
@@ -399,7 +399,7 @@ func TestMutationOperationsSettleDeclaredAndUndeclaredStatuses(t *testing.T) {
 		},
 		{
 			name: "failed", status: git.OperationFailed, diag: "stash failed", exitCode: 2,
-			wantStatus: 2, wantEffect: toolcontract.NoEffect, wantStderr: "stash failed",
+			wantStatus: 2, wantEffect: toolcontract.EffectNone, wantStderr: "stash failed",
 		},
 		{
 			name: "undeclared_status_fails_with_unknown_effect", status: git.OperationStatus("undeclared"),

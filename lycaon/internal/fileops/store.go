@@ -4,11 +4,11 @@ package fileops
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -217,8 +217,7 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 		}
 		return out, nil
 	}
-	terminal, terminalArgs := stateSet(api.SourceOperationStateTerminalValues())
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE project_id=? AND person_id=? ORDER BY CASE WHEN state IN (`+terminal+`) THEN 1 ELSE 0 END,COALESCE(completed_at, created_at) DESC,id LIMIT 100`, append([]any{projectID, personID}, terminalArgs...)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+personRequestsSQL, projectID, personID)
 	if err != nil {
 		return nil, err
 	}
@@ -269,8 +268,7 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		sort.Slice(requests, func(i, j int) bool { return requests[i].ID < requests[j].ID })
 		return requests[:min(len(requests), limit)], nil
 	}
-	recoverable, recoverableArgs := stateSet(api.SourceOperationStateRecoverableValues())
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE state IN (`+recoverable+`) AND id>? ORDER BY id LIMIT ?`, append(recoverableArgs, after, limit)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+recoveryPageSQL, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -307,11 +305,8 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	return s.Update(ctx, r)
 }
 
-// stateSet renders a declared state group as SQL placeholders and arguments.
-func stateSet(states []api.SourceOperationState) (string, []any) {
-	args := make([]any, len(states))
-	for i, state := range states {
-		args[i] = string(state)
-	}
-	return strings.TrimSuffix(strings.Repeat("?,", len(states)), ","), args
-}
+//go:embed recovery_page.sql
+var recoveryPageSQL string
+
+//go:embed person_requests.sql
+var personRequestsSQL string

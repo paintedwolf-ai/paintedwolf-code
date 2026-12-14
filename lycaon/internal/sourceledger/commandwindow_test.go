@@ -2,19 +2,20 @@ package sourceledger
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/timelayout"
-	"os"
-	"path/filepath"
-	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/pkg/api"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
 )
 
 type diskLedger struct {
@@ -131,7 +132,7 @@ func TestCommandWindowAdmitsWhatTheCommandChanged(t *testing.T) {
 			t.Fatalf("missing effect for %s in %+v", path, got)
 		}
 		if effect.Op != op || effect.Origin != api.SourceChangeOriginExternal ||
-			effect.Cause != CauseCommandWindow || effect.CaptureQuality != CaptureReconciled ||
+			effect.Cause != CauseCommandWindow || effect.CaptureQuality != string(sourcesnapshot.CaptureReconciled) ||
 			effect.CommandWindowID != window.ID || effect.SessionID != "s1" || effect.Turn != 3 ||
 			effect.ToolCallID != "call-1" || effect.ToolName != "command" {
 			t.Fatalf("%s effect = %+v", path, effect)
