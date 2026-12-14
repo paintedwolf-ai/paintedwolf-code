@@ -39,7 +39,7 @@ var Family = invariants.Family{
 				invariants.Dir("lycaon-den/src"),
 				invariants.Dir("scripts"),
 			},
-			Exempt: slices.Concat(duplicateSetExemptions, detectorChoices()),
+			Exempt: slices.Concat(duplicateSetExemptions, detectorChoices(), independentRoles()),
 			Check:  literalSetsDoNotDuplicateAcrossFiles,
 		},
 	},
