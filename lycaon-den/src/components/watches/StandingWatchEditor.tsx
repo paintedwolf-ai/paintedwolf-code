@@ -2,6 +2,7 @@ import { Show, createSignal, onCleanup, onSettled } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { StandingWatch } from "../../api/types.ts";
+import { observeSharedContentBox } from "../../layout/shared-resize-observer.ts";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
 import { navigateFromActivity, ownActivityDraft } from "../../platform/navigation/activity-navigation.ts";
 import { useNow } from "../../time/now.ts";
@@ -48,7 +49,21 @@ export function StandingWatchEditor(props: Props) {
     retired = true;
     owner.retire();
   });
-  onSettled(() => { focusWithoutScroll(nameInput); });
+  let viewport!: HTMLElement;
+  const keepFieldInView = () => {
+    const focused = document.activeElement;
+    if (!focused || !viewport.contains(focused)) return;
+    const field = focused.closest("label") ?? focused;
+    const box = viewport.getBoundingClientRect();
+    const bounds = field.getBoundingClientRect();
+    if (bounds.height > box.height) return;
+    if (bounds.bottom > box.bottom) viewport.scrollTop += Math.ceil(bounds.bottom - box.bottom);
+    else if (bounds.top < box.top) viewport.scrollTop -= Math.ceil(box.top - bounds.top);
+  };
+  onSettled(() => {
+    focusWithoutScroll(nameInput);
+    return observeSharedContentBox(viewport, keepFieldInView);
+  });
 
   const now = useNow("minute", () => Boolean(seed.keepSource));
   const missing = (at = now()) => {
@@ -109,7 +124,8 @@ export function StandingWatchEditor(props: Props) {
   return (
     <form class="den-stage-activity-editor" data-testid="standing-watch-editor" novalidate onSubmit={event => void submit(event)}>
       <Scrollport class="den-stage-activity-scroll" contentClass="den-stage-activity-content"
-        viewport={{ "data-testid": "activity-editor-viewport" }}>
+        viewportRef={element => { viewport = element; }}
+        viewport={{ "data-testid": "activity-editor-viewport", onFocusIn: keepFieldInView }}>
         <Show when={!props.client()}><p class="den-stage-activity-hint" role="status">Reconnecting to backend…</p></Show>
         <Show when={missing()}><p role="alert">This watch is no longer available.</p></Show>
         <Show when={seed.mode === "keep" && seed.watchId}>
@@ -118,12 +134,12 @@ export function StandingWatchEditor(props: Props) {
         <fieldset disabled={saving()} class="den-stage-activity-fields" inert={saving()}>
           <legend class="sr-only">Standing watch</legend>
           <DenField label={seed.changedFields.has("name") ? "Name (changed)" : "Name"}>
-            <DenInput id={fields.id("name")} ref={nameInput} required aria-describedby={fields.describedBy("name")}
+            <DenInput id={fields.id("name")} ref={nameInput} placeholder="Review failed checks" required aria-describedby={fields.describedBy("name")}
               data-testid="standing-watch-name-input" value={draft().name}
               onInput={event => change({ name: event.currentTarget.value })} />
           </DenField>
           <DenField label={seed.changedFields.has("prompt") ? "Prompt (changed)" : "Prompt"}>
-            <DenTextarea id={fields.id("prompt")} required rows={3} aria-describedby={fields.describedBy("prompt")}
+            <DenTextarea id={fields.id("prompt")} required rows={3} placeholder="What should the agent do each time this watch runs?" aria-describedby={fields.describedBy("prompt")}
               data-testid="standing-watch-prompt-input" value={draft().prompt}
               onInput={event => change({ prompt: event.currentTarget.value })} />
           </DenField>

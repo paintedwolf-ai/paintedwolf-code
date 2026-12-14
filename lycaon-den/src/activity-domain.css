@@ -1,4 +1,8 @@
 .den-browse-stage:has(.den-stage-activity-title) {
+  .den-browse-chrome__primary {
+    min-height: max(1.7143rem, calc(var(--text-den-label) * 1.4 + 0.5em));
+  }
+
   .den-browse-chrome__title {
     flex-shrink: 1;
     min-width: 0;
@@ -20,6 +24,15 @@
 }
 
 .den-stage-activity-editor {
+  .den-scrollport__viewport {
+    overflow-anchor: none;
+  }
+
+  .den-stage-activity-columns :is(.den-select, .den-number-input, .den-input) {
+    width: 100%;
+    min-width: 0;
+  }
+
   .den-stage-activity-group {
     margin: 0;
     padding: 0;
@@ -54,7 +67,15 @@
     width: 100%;
     justify-content: space-between;
     white-space: normal;
-    font-weight: 500;
+    color: var(--den-text);
+    font-size: var(--text-den-body);
+    font-weight: 600;
+  }
+
+  button.den-stage-activity-heading {
+    border-top: 1px solid var(--den-line);
+    border-radius: 0;
+    padding: 1rem 0 0.25rem;
   }
 
   .den-stage-activity-heading .den-stage-activity-hint {

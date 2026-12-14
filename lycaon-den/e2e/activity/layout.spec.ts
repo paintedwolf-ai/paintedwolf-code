@@ -52,6 +52,12 @@ webE2e("Populated Activity and proposal review keep their inset and controls at 
   await expect(stage.getByTestId("project-running-stop-layout")).toBeEnabled();
   await sizeActivity(stage, 584, 744);
   await captureActivity(stage, info, "populated");
+  await page.screenshot({ path: info.outputPath("activity-adjacent.png"), animations: "disabled" });
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-den-appearance", "dark");
+  await captureActivity(stage, info, "populated-dark");
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-den-appearance", "light");
   for (const width of [561, 560, 360, 320, 900]) {
     await sizeActivity(stage, width, 480);
     await captureActivity(stage, info, "rows-" + width);
