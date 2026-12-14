@@ -773,6 +773,63 @@
         ]
       }
     },
+    "BrowserButton": {
+      "values": [
+        "left",
+        "right",
+        "middle"
+      ]
+    },
+    "BrowserModifier": {
+      "values": [
+        "Alt",
+        "Control",
+        "Meta",
+        "Shift",
+        "Mod"
+      ]
+    },
+    "BrowserRouteFailure": {
+      "values": [
+        "failed",
+        "aborted",
+        "timed_out",
+        "connection_refused",
+        "connection_reset",
+        "name_not_resolved",
+        "internet_disconnected",
+        "blocked"
+      ]
+    },
+    "BrowserStepKind": {
+      "values": [
+        "click",
+        "hover",
+        "drag",
+        "scroll",
+        "fill",
+        "type",
+        "select",
+        "press",
+        "route",
+        "wait_for",
+        "wait"
+      ],
+      "groups": {
+        "capture": [
+          "click",
+          "hover",
+          "drag",
+          "scroll",
+          "fill",
+          "type",
+          "select",
+          "press",
+          "wait_for",
+          "wait"
+        ]
+      }
+    },
     "CaptureQuality": {
       "values": [
         "exact",
@@ -2141,6 +2198,18 @@
         ]
       }
     },
+    "ProcessSignalName": {
+      "values": [
+        "TERM",
+        "KILL",
+        "INT",
+        "HUP",
+        "STOP",
+        "CONT",
+        "USR1",
+        "USR2"
+      ]
+    },
     "ProgramPublicationState": {
       "values": [
         "preparing",
@@ -2887,6 +2956,13 @@
       "values": [
         "read",
         "write"
+      ]
+    },
+    "TerminalObserveMode": {
+      "values": [
+        "ack",
+        "delta",
+        "screen"
       ]
     },
     "ThinkingCapabilityState": {

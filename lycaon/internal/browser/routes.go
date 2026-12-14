@@ -27,15 +27,15 @@ const (
 )
 
 // routeFailures maps the failure names a route may answer with to browser network errors.
-var routeFailures = map[string]proto.NetworkErrorReason{
-	"failed":                proto.NetworkErrorReasonFailed,
-	"aborted":               proto.NetworkErrorReasonAborted,
-	"timed_out":             proto.NetworkErrorReasonTimedOut,
-	"connection_refused":    proto.NetworkErrorReasonConnectionRefused,
-	"connection_reset":      proto.NetworkErrorReasonConnectionReset,
-	"name_not_resolved":     proto.NetworkErrorReasonNameNotResolved,
-	"internet_disconnected": proto.NetworkErrorReasonInternetDisconnected,
-	"blocked":               proto.NetworkErrorReasonBlockedByClient,
+var routeFailures = map[BrowserRouteFailure]proto.NetworkErrorReason{
+	routeFailureFailed:               proto.NetworkErrorReasonFailed,
+	routeFailureAborted:              proto.NetworkErrorReasonAborted,
+	routeFailureTimedOut:             proto.NetworkErrorReasonTimedOut,
+	routeFailureConnectionRefused:    proto.NetworkErrorReasonConnectionRefused,
+	routeFailureConnectionReset:      proto.NetworkErrorReasonConnectionReset,
+	routeFailureNameNotResolved:      proto.NetworkErrorReasonNameNotResolved,
+	routeFailureInternetDisconnected: proto.NetworkErrorReasonInternetDisconnected,
+	routeFailureBlocked:              proto.NetworkErrorReasonBlockedByClient,
 }
 
 // RouteRule answers matching page requests without the network. A rule with no status,
@@ -85,7 +85,7 @@ func ValidateRoutes(rules []RouteRule) error {
 			return invalid("bad_status", "status", r.Status)
 		}
 		if r.Fail != "" {
-			if _, ok := routeFailures[r.Fail]; !ok {
+			if _, ok := routeFailures[BrowserRouteFailure(r.Fail)]; !ok {
 				return invalid("unknown_failure", "fail", r.Fail)
 			}
 			if r.Status != 0 || r.Body != "" || r.BodyPath != "" {
@@ -198,7 +198,7 @@ func routeAnswer(rule RouteRule, index int) fetchAnswer {
 		return answer
 	}
 	if rule.Fail != "" {
-		answer.fail = routeFailures[rule.Fail]
+		answer.fail = routeFailures[BrowserRouteFailure(rule.Fail)]
 		return answer
 	}
 	answer.status = rule.Status

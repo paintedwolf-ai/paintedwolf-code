@@ -125,3 +125,22 @@ func TestRouteActionKeepsActiveRulesWhenReplacementIsInvalid(t *testing.T) {
 		t.Fatalf("original route after rejected replacement = %+v, matched %v", route, ok)
 	}
 }
+
+func TestDeclaredFailuresProduceDistinctNetworkErrors(t *testing.T) {
+	errorsByName := make(map[string]bool)
+	for _, name := range AllBrowserRouteFailureValues() {
+		rule := RouteRule{URL: "/example", Fail: string(name)}
+		if err := ValidateRoutes([]RouteRule{rule}); err != nil {
+			t.Fatalf("declared route failure %q: %v", name, err)
+		}
+		answer := routeAnswer(rule, 0)
+		if answer.pass || answer.fail == "" || errorsByName[string(answer.fail)] {
+			t.Errorf("route failure %q produced invalid or shared error %q", name, answer.fail)
+		}
+		errorsByName[string(answer.fail)] = true
+		rule.Status = 200
+		if err := ValidateRoutes([]RouteRule{rule}); err == nil {
+			t.Errorf("failure %q admitted with response", name)
+		}
+	}
+}

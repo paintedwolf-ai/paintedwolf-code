@@ -10,7 +10,11 @@ schema:
     cwd: {type: string, description: "$name[/sub], @label[/sub], or absolute. Default: session folder."}
     winsize: {type: object, additionalProperties: false, required: [cols, rows], description: Dimensions; default 80x24., properties: {cols: {type: integer, minimum: 1, maximum: 240, description: Columns.}, rows: {type: integer, minimum: 1, maximum: 120, description: Rows.}}}
     env: {type: object, additionalProperties: {type: string}, description: "Inline env; pass `{{paintedwolf-secret:…}}` here, not `$NAME` in command."}
-    observe: {type: string, enum: [ack, delta, screen], default: screen, description: "Return ack, one output delta, or the settled screen."}
+    observe:
+      type: string
+      enum: [ack, delta, screen]  # codegen:TerminalObserveMode
+      default: screen
+      description: "Return ack, one output delta, or the settled screen."
     socks_proxy: {type: boolean, description: SOCKS5h proxy.}
     capability_request:
       minProperties: 1

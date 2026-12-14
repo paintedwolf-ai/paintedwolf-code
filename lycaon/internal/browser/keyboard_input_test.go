@@ -81,3 +81,29 @@ func TestKeyboardFollowsThePlatformConvention(t *testing.T) {
 		}
 	}
 }
+
+func TestPointerInputsResolveDistinctButtonsAndPhysicalModifiers(t *testing.T) {
+	buttons := make(map[int]bool)
+	for _, name := range AllBrowserButtonValues() {
+		button, err := mouseButton(string(name))
+		testutil.FailErr(t, "resolve button", err)
+		mask := buttonsMask(button)
+		if mask == 0 || buttons[mask] || mask&(mask-1) != 0 {
+			t.Fatalf("button %q resolves to invalid or shared mask %d", name, mask)
+		}
+		buttons[mask] = true
+	}
+	for _, name := range AllBrowserModifierValues() {
+		mod, ok := modifierFor(string(name))
+		if !ok || mod.bit == 0 {
+			t.Fatalf("unresolved modifier %q", name)
+		}
+		want := string(name)
+		if name == browserModifierMod {
+			want = modifierKeys[string(hostKeyboard.ShortcutModifier)].name
+		}
+		if mod.name != want {
+			t.Errorf("modifier %q resolved to %q, want %q", name, mod.name, want)
+		}
+	}
+}
