@@ -1574,19 +1574,34 @@ func pc11RenderCoordinatorStandingPrompt(
 	if bErr != nil {
 		return 0, fmt.Errorf("render prompt unit slots (%s): %w", surfaceID, bErr)
 	}
-	// Ownership invariant: "procedures" slot is rendered exclusively by
-	// inject.RenderToolProceduresBlock (tool_procedures.go:26-28), never here.
-	if _, hasProc := blocks["procedures"]; hasProc {
-		return 0, fmt.Errorf("prompt unit slots (%s) unexpectedly rendered procedures slot owned by RenderToolProceduresBlock", surfaceID)
+	varsNoProc, err := prompts.Vars(reader, map[string]any{"project_dir": "/workspace"})
+	if err != nil {
+		return 0, fmt.Errorf("build prompt vars without procedures (%s): %w", surfaceID, err)
 	}
 	if len(blocks) > 0 {
 		prompts.MergeUnitVars(vars, blocks)
+		blocksNoProc := make(map[string]string, len(blocks))
+		for k, v := range blocks {
+			if k == "procedures" {
+				blocksNoProc[k] = ""
+				continue
+			}
+			blocksNoProc[k] = v
+		}
+		prompts.MergeUnitVars(varsNoProc, blocksNoProc)
 	}
 	total := 0
 	for _, tpl := range []string{"agents/coordinator-core.md", surfaceTpl, modeTpl} {
 		rendered, rErr := engine.Render(context.Background(), tpl, vars)
 		if rErr != nil {
 			return 0, fmt.Errorf("render %s (%s): %w", tpl, surfaceID, rErr)
+		}
+		renderedNoProc, npErr := engine.Render(context.Background(), tpl, varsNoProc)
+		if npErr != nil {
+			return 0, fmt.Errorf("render %s without procedures (%s): %w", tpl, surfaceID, npErr)
+		}
+		if rendered != renderedNoProc {
+			return 0, fmt.Errorf("standing template %s (%s) consumed units.procedures (would double-count RenderToolProceduresBlock)", tpl, surfaceID)
 		}
 		n, cErr := counter.Count(rendered)
 		if cErr != nil {
