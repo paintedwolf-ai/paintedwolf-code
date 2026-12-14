@@ -269,6 +269,117 @@ func (k *KickEngine) RenderPendingNudge(ctx context.Context, sessionID string, l
 	return item.nudge, item.lease, item.nudge != "", nil
 }
 
+// RenderedKick carries rendered kick prose and optional typed ContentParts
+// separating one-decision instructions from attributed worker result data.
+type RenderedKick struct {
+	Text  string
+	Parts []api.MessageContentPart
+}
+
+// RenderPendingNudgeParts renders a staged nudge with structured instruction/data
+// parts when the staged kick is coordinator-worker-task-finished.
+func (k *KickEngine) RenderPendingNudgeParts(
+	ctx context.Context,
+	sessionID string,
+	live CoordinatorKickRenderContext,
+) (RenderedKick, uint64, bool, error) {
+	if k == nil {
+		return RenderedKick{}, 0, false, nil
+	}
+	queue := k.sessionKickQueue(sessionID)
+	item := queue.stagedItem()
+	if item == nil {
+		return RenderedKick{}, 0, false, nil
+	}
+	if !item.deferred || item.eager || strings.TrimSpace(item.kickID) != "coordinator-worker-task-finished" || !live.Reader.Valid() {
+		text, lease, ok, err := k.RenderPendingNudge(ctx, sessionID, live)
+		if !ok || err != nil {
+			return RenderedKick{}, lease, ok, err
+		}
+		// Tag fallback/non-split kicks as typed parts so historical projection
+		// never retains stale trusted directives or promotes worker evidence.
+		source := api.ContentSourceKickInstruction
+		authority := api.ContentAuthoritySystem
+		if strings.TrimSpace(item.kickID) == "coordinator-worker-task-finished" {
+			source = api.ContentSourceWorkerResultData
+			authority = api.ContentAuthorityNone
+		}
+		return RenderedKick{
+			Text: text,
+			Parts: []api.MessageContentPart{{
+				Content:   text,
+				Origin:    api.MessageOriginHost,
+				Authority: authority,
+				TrustTier: api.ContentTrustTierTrusted,
+				Source:    source,
+			}},
+		}, lease, true, nil
+	}
+	if item.observed() {
+		queue.dropStaged(item)
+		return RenderedKick{}, 0, false, nil
+	}
+	if item.hasSeq && live.BatchSeq > 0 && item.batchSeq > 0 && item.batchSeq < live.BatchSeq {
+		queue.dropStaged(item)
+		return RenderedKick{}, 0, false, nil
+	}
+	const partDelim = "\x1ePW_KICK_PART_SPLIT\x1e"
+	splitCtx := live
+	splitCtx.splitPartsDelim = partDelim
+	raw, err := k.renderCoordinatorKick(ctx, sessionID, item.kickID, item.meta, splitCtx)
+	if err != nil {
+		return RenderedKick{}, 0, false, err
+	}
+	instText, dataText, found := strings.Cut(raw, partDelim)
+	if !found {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return RenderedKick{}, 0, false, fmt.Errorf("kick %q rendered empty", item.kickID)
+		}
+		// Without the split delimiter, project as attributed host data rather
+		// than an untagged trusted directive so worker evidence is never promoted.
+		return RenderedKick{
+			Text: trimmed,
+			Parts: []api.MessageContentPart{{
+				Content:   trimmed,
+				Origin:    api.MessageOriginHost,
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierTrusted,
+				Source:    api.ContentSourceWorkerResultData,
+			}},
+		}, item.lease, true, nil
+	}
+	var parts []api.MessageContentPart
+	var sections []string
+	if trimmed := strings.TrimSpace(instText); trimmed != "" {
+		parts = append(parts, api.MessageContentPart{
+			Content:   trimmed,
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthoritySystem,
+			TrustTier: api.ContentTrustTierTrusted,
+			Source:    api.ContentSourceKickInstruction,
+		})
+		sections = append(sections, trimmed)
+	}
+	if trimmed := strings.TrimSpace(dataText); trimmed != "" {
+		parts = append(parts, api.MessageContentPart{
+			Content:   trimmed,
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierTrusted,
+			Source:    api.ContentSourceWorkerResultData,
+		})
+		sections = append(sections, trimmed)
+	}
+	if len(sections) == 0 {
+		return RenderedKick{}, 0, false, fmt.Errorf("kick %q rendered empty", item.kickID)
+	}
+	return RenderedKick{
+		Text:  strings.Join(sections, "\n\n"),
+		Parts: parts,
+	}, item.lease, true, nil
+}
+
 // HasLatest reports whether a kick is held under latestKey.
 func (k *KickEngine) HasLatest(sessionID, latestKey string) bool {
 	if k == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(latestKey) == "" {

@@ -7,7 +7,7 @@ requires_facts: [paintedwolf.batch_closed, paintedwolf.batch_phase, paintedwolf.
 # closeout_surface gates the whole rule: the host reads a closeout only on a
 # surface whose declared exit is `report`. Elsewhere closeout_has_answer is false
 # by construction, so the rule would demand a report that can never be built.
-when: '!paintedwolf.batch_closed && paintedwolf.workers_idle && paintedwolf.last_assistant != "" && !paintedwolf.closeout_has_answer && paintedwolf.closeout_surface && ((paintedwolf.batch_phase == "synthesize") || paintedwolf.surface_may_finish) && !(paintedwolf.is_host_cycle_turn && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish)))'
+when: '!paintedwolf.batch_closed && paintedwolf.workers_idle && !paintedwolf.progress_has_open_steps && !paintedwolf.pending_overlay_promote && paintedwolf.last_assistant != "" && !paintedwolf.closeout_has_answer && paintedwolf.closeout_surface && ((paintedwolf.batch_phase == "synthesize") || paintedwolf.surface_may_finish) && !(paintedwolf.is_host_cycle_turn && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish)))'
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator

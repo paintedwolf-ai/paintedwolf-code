@@ -108,6 +108,15 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 	if live.DirectWorkReturns {
 		data["direct_work_returns"] = true
 	}
+	if live.CanResumeWait {
+		data["can_resume_wait"] = true
+	}
+	if live.SuppressGroupAction {
+		data["suppress_group_action"] = true
+	}
+	if live.splitPartsDelim != "" {
+		data["split_parts"] = live.splitPartsDelim
+	}
 	return data
 }
 
