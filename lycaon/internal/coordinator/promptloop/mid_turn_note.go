@@ -89,7 +89,7 @@ func modelSourceContext(st *promptLoopTurnState) *api.SourceContext {
 
 // midTurnNoteSourceContext binds mentioned paths (including session areas when
 // the optional model resolver is present) onto the note's source context.
-func (c *CloseoutDomain) midTurnNoteSourceContext(ctx context.Context, sessionID, content string, st *promptLoopTurnState) *api.SourceContext {
+func (c *turnCloseout) midTurnNoteSourceContext(ctx context.Context, sessionID, content string, st *promptLoopTurnState) *api.SourceContext {
 	var areas projectroot.SessionAreas
 	if c != nil && c.Model != nil && c.Model.Deps.SessionAreasFor != nil {
 		areas = c.Model.Deps.SessionAreasFor(ctx, sessionID)
