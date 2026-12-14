@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -386,10 +387,15 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 		t.Fatalf("worker_ro.txt must not exist, err=%v", err)
 	}
 
-	// 4b. Failed / unresolved profile lookup on broader surface fails closed (never widens to pyEffectAll).
-	unkResp := runInstalledPython(t, ctx, rt, pythonInput(`open("unknown_profile.txt", "w").write("nope")`), workspaceTC("sess-unknown-prof", "nonexistent_profile_xyz", "implement_investigate", wsDir))
-	if unkResp.PythonRuntimes[0].CleanCompletion || unkResp.StopCode != string(pythonruntime.StopEffectNotAllowed) {
-		t.Fatalf("unresolved profile on implement_investigate = %+v, want COMMAND_EFFECT_NOT_ALLOWED", unkResp)
+	// 4b. An unresolved profile cannot bind the program directory or launch the guest.
+	unknown := workspaceTC("sess-unknown-prof", "nonexistent_profile_xyz", "implement_investigate", wsDir)
+	if _, err := rt.Host.Boundary.CommandEffects(ctx, unknown.ProfileID()); err == nil {
+		t.Fatal("unknown profile unexpectedly resolved")
+	}
+	unknown.Effects.Out = &tools.ToolInvocationOut{}
+	_, err := invokeInstalledPython(t, ctx, rt, pythonInput(`open("unknown_profile.txt", "w").write("nope")`), unknown)
+	if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != "CWD_NOT_DIRECTORY" || unknown.Effects.Out.PythonReceiptID != "" || len(unknown.Effects.Out.Facts.PythonStageRuntimes) != 0 {
+		t.Fatalf("unresolved profile must fail before guest execution: err=%v, stages=%+v", err, unknown.Effects.Out.Facts.PythonStageRuntimes)
 	}
 	if _, err := os.Stat(filepath.Join(wsDir, "unknown_profile.txt")); !os.IsNotExist(err) {
 		t.Fatalf("unknown_profile.txt must not exist, err=%v", err)
