@@ -65,11 +65,13 @@ func renderGo(e EnumDef) ([]byte, error) {
 		b.WriteString("type " + tn + " string\n\n")
 	}
 	b.WriteString("const (\n")
-	for _, v := range e.Values {
+	names := make([]string, len(e.Values))
+	for i, v := range e.Values {
 		name, err := e.constName(v)
 		if err != nil {
 			return nil, err
 		}
+		names[i] = name
 		if c := v.Comment; c != "" {
 			for _, line := range wrapComment(name+" "+c, 76) {
 				fmt.Fprintf(&b, "\t// %s\n", line)
@@ -82,17 +84,20 @@ func renderGo(e EnumDef) ([]byte, error) {
 	}
 	b.WriteString(")\n")
 	if e.GoUntyped {
+		// A tool schema needs the same group predicate at the Go validation
+		// boundary. Storage-only declarations still emit plain constants.
+		if len(e.ToolSchemas) > 0 {
+			if err := renderGoGroups(&b, e); err != nil {
+				return nil, err
+			}
+		}
 		return format.Source(b.Bytes())
 	}
 	b.WriteString("\n")
 	allFn := "All" + tn + "Values"
 	allVar := "all" + tn + "Values"
 	fmt.Fprintf(&b, "var %s = []%s{\n", allVar, tn)
-	for _, v := range e.Values {
-		name, err := e.constName(v)
-		if err != nil {
-			return nil, err
-		}
+	for _, name := range names {
 		fmt.Fprintf(&b, "\t%s,\n", name)
 	}
 	b.WriteString("}\n\n")
@@ -152,9 +157,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 		}
 	}
 	if e.Name == "MessageKind" {
-		if err := renderGoMessageKindProperties(&b, e); err != nil {
-			return nil, err
-		}
+		renderGoMessageKindProperties(&b, e, names)
 	}
 	formatted, err := format.Source(b.Bytes())
 	if err != nil {
@@ -179,15 +182,11 @@ func renderGoErrorRecovery(b *bytes.Buffer, e EnumDef) error {
 	return nil
 }
 
-func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef) error {
+func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef, names []string) {
 	b.WriteString("\n// messageKindExcludedFromModelHistory holds each kind's declared model_history.\n")
 	b.WriteString("var messageKindExcludedFromModelHistory = map[MessageKind]bool{\n")
-	for _, value := range e.Values {
-		constant, err := e.constName(value)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "\t%s: %t,\n", constant, value.ModelHistory == modelHistoryExcluded)
+	for i, value := range e.Values {
+		fmt.Fprintf(b, "\t%s: %t,\n", names[i], value.ModelHistory == modelHistoryExcluded)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// ExcludedFromModelHistory reports whether rows of kind k stay out of model\n")
@@ -195,18 +194,13 @@ func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef) error {
 	b.WriteString("func (k MessageKind) ExcludedFromModelHistory() bool {\n\treturn messageKindExcludedFromModelHistory[k]\n}\n")
 	b.WriteString("\n// messageKindHiddenFromPerson holds each kind's declared den_presentation.\n")
 	b.WriteString("var messageKindHiddenFromPerson = map[MessageKind]bool{\n")
-	for _, value := range e.Values {
-		constant, err := e.constName(value)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "\t%s: %t,\n", constant, value.DenPresentation == denPresentationHidden)
+	for i, value := range e.Values {
+		fmt.Fprintf(b, "\t%s: %t,\n", names[i], value.DenPresentation == denPresentationHidden)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// HiddenFromPerson reports whether rows of kind k are kept from people: Den\n")
 	b.WriteString("// draws nothing for them and exports omit them. A row without a kind is shown.\n")
 	b.WriteString("func (k MessageKind) HiddenFromPerson() bool {\n\treturn messageKindHiddenFromPerson[k]\n}\n")
-	return nil
 }
 
 func renderMessageKindsTS(e EnumDef) []byte {
@@ -397,6 +391,9 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 			return err
 		}
 		method := "Is" + snakeToExported(group)
+		if e.GoUntyped {
+			method += e.goTypeName()
+		}
 		b.WriteString("\n")
 		for _, line := range wrapComment(method+" reports whether the value is in the "+group+" group: "+strings.TrimSpace(e.Groups[group]), 76) {
 			b.WriteString("// " + line + "\n")
@@ -410,8 +407,15 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 			names[i] = name
 		}
 		list := strings.Join(names, ", ")
-		fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.goTypeName(), method)
+		if e.GoUntyped {
+			fmt.Fprintf(b, "func %s(v string) bool {\n", method)
+		} else {
+			fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.goTypeName(), method)
+		}
 		fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n", list)
+		if e.GoUntyped {
+			continue
+		}
 		valuesFn := e.goTypeName() + snakeToExported(group) + "Values"
 		fmt.Fprintf(b, "\n// %s returns the %s group in vocab order.\n", valuesFn, group)
 		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{%s}\n}\n", valuesFn, e.goTypeName(), e.goTypeName(), list)
@@ -419,23 +423,38 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 	return nil
 }
 
-// renderToolSchemaEnum rewrites the flow sequence on every line marked
-// "# codegen:<Name>" to the vocabulary's values in order. A schema with no
-// marked line, or a marked line with no flow sequence, is refused.
+// A tool schema can project the full domain or one named group. Each
+// marked flow sequence follows declaration order and excludes retired values.
 func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
 	marker := "# codegen:" + e.Name
-	values := make([]string, 0, len(e.Values))
-	for _, value := range e.Values {
-		values = append(values, value.ID)
-	}
-	sequence := "[" + strings.Join(values, ", ") + "]"
 	lines := strings.SplitAfter(string(source), "\n")
 	marked := 0
 	for i, line := range lines {
 		at := strings.Index(line, marker)
-		if at < 0 || strings.TrimRight(line[at:], "\n") != marker {
+		if at < 0 {
 			continue
 		}
+		suffix := strings.TrimSuffix(line[at+len(marker):], "\n")
+		if suffix != "" && !strings.HasPrefix(suffix, ".") {
+			continue
+		}
+		if suffix == "." {
+			return nil, fmt.Errorf("line %d: missing tool schema group", i+1)
+		}
+		selected, err := e.groupValues(strings.TrimPrefix(suffix, "."))
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", i+1, err)
+		}
+		var values []string
+		for _, value := range selected {
+			if !value.Retired {
+				values = append(values, value.ID)
+			}
+		}
+		if len(values) == 0 {
+			return nil, fmt.Errorf("line %d: %s has no active values", i+1, marker)
+		}
+		sequence := "[" + strings.Join(values, ", ") + "]"
 		head := line[:at]
 		open := strings.Index(head, "[")
 		end := strings.LastIndex(head, "]")
