@@ -16,14 +16,15 @@ import (
 )
 
 type preparationFixture struct {
-	t        *testing.T
-	call     tools.ToolContext
-	messages []api.Message
-	receipts []workercompletion.WorkerInvocationReceipt
-	run      tools.SourceRunCapture
-	retain   bool
-	clean    bool
-	runErr   error
+	t          *testing.T
+	call       tools.ToolContext
+	messages   []api.Message
+	receipts   []workercompletion.WorkerInvocationReceipt
+	run        tools.SourceRunCapture
+	retain     bool
+	clean      bool
+	inspectErr error
+	runErr     error
 }
 
 func (f *preparationFixture) PromptToolProfile(context.Context, *api.Session) (string, error) {
@@ -89,12 +90,15 @@ func (f *preparationFixture) WorkerRevision(context.Context, *api.WorkerTask) wo
 	return workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 }
 func (f *preparationFixture) service() *Service {
-	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, _ []api.Message, _ string, r workercompletion.SourceRevision) workercompletion.WorkerCompletionProof {
+	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+		if f.inspectErr != nil {
+			return workercompletion.WorkerCompletionProof{}, f.inspectErr
+		}
 		var entries []workercompletion.ChangedEntry
 		if !f.clean {
 			entries = []workercompletion.ChangedEntry{{Path: "material.txt", Kind: workercompletion.ChangedEntryKindFile}}
 		}
-		return workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r)
+		return workercompletion.BuildWorkerCompletionProofWithEntries(nil, entries, nil, r).WithSourceRuns(runs), nil
 	})
 }
 
@@ -134,6 +138,7 @@ func TestVerifyRequiresRetainedCurrentTerminalReceipt(t *testing.T) {
 			{"unbound", func(f *preparationFixture) { f.run.SourceRootDigest = "" }, false},
 			{"stale content", func(f *preparationFixture) { f.run.SourceRootDigest = "stale" }, false},
 			{"stale revision", func(f *preparationFixture) { f.run.SourceRevision = "old" }, false},
+			{"inspection failed", func(f *preparationFixture) { f.inspectErr = context.Canceled }, false},
 			{"different outcome", func(f *preparationFixture) {
 				f.retain = false
 				f.receipts = []workercompletion.WorkerInvocationReceipt{

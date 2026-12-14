@@ -124,7 +124,10 @@ func (m *Service) verifyPreparedWorkerEvidence(ctx context.Context, child *api.S
 	if err != nil {
 		return err
 	}
-	proof := m.proof(ctx, job, nil, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job)).WithSourceRuns(receipts)
+	proof, err := m.proof(ctx, job, receipts, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job))
+	if err != nil {
+		return fmt.Errorf("inspect prepared worker changes: %w", err)
+	}
 	// A different passing check cannot certify this invocation, even on a clean overlay.
 	var retained bool
 	for _, receipt := range proof.InvocationReceipts {
