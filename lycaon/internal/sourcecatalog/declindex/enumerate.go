@@ -198,6 +198,8 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		return DeclarationResult{}, openRootErr
 	}
 	defer func() { _ = osRoot.Close() }()
+	opener := newRootFileOpener(osRoot)
+	defer func() { _ = opener.Close() }()
 
 	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
 	restrictedCaller := req.Admits != nil || req.AdmitsDir != nil || req.Scope != broadScope
@@ -246,7 +248,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	}
 
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
-		ctx, db, store, osRoot, req, extractor, parserVersion, meta.revision,
+		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
 		dirty, catalogInstance, catalogRevision, catalogClean, restrictedCaller, subtree,
 		broadFiles, broadSet, admittedSet, drafts, draftPaths,
 		discoveryIncomplete, incompleteReasons,
@@ -280,6 +282,7 @@ func (m *Manager) reconcileStore(
 	db *sql.DB,
 	store *Store,
 	osRoot *os.Root,
+	opener *rootFileOpener,
 	req Query,
 	extractor DeclarationExtractor,
 	parserVersion string,
@@ -346,7 +349,7 @@ func (m *Manager) reconcileStore(
 			}
 		}
 		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
-			ctx, m, store, osRoot, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
+			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
 			req.Boundary, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
 		)
 		filesScanned = scanned
