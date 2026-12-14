@@ -438,25 +438,18 @@ func checkSkillRenderClaims(
 ) {
 	sum.SkillClaims.Rendered = len(renders)
 	for _, sr := range renders {
-		checkSkillParts(s, sr, cache, func(v string) {
+		parts := make([]string, len(sr.Parts))
+		for i, p := range sr.Parts {
+			parts[i] = p.Text
+		}
+		joined := strings.Join(parts, "\n")
+		label := fmt.Sprintf("skill %s as read by %s", sr.Skill.Name, sr.Reader)
+		rKey := hoststate.RenderCacheKey("cskill:"+sr.Skill.Name, s.Catalog.Revision, nil, map[string]any{"body": joined})
+		checkClaimsCached(cache, rKey, sr.Authority.Digest, func(v string) {
 			sum.Violations = append(sum.Violations, v)
 			sum.SkillClaims.Violations = append(sum.SkillClaims.Violations, v)
-		})
-	}
-}
-
-// Each resource is a separate read. A guard or example in another document
-// cannot supply context for this document's tool claims.
-func checkSkillParts(s *Stock, sr SkillRender, cache *hoststate.RenderCache, report func(string)) {
-	auth := sr.Authority
-	if !auth.Reader.Valid() {
-		auth.Reader = sr.State
-	}
-	for _, part := range sr.Parts {
-		label := fmt.Sprintf("skill %s as read by %s", part.Label, sr.Reader)
-		key := hoststate.RenderCacheKey("skillcheck:"+part.Label, s.Catalog.Revision, nil, map[string]any{"body": part.Text})
-		checkClaimsCached(cache, key, auth.Digest, report, func() []string {
-			return checkClaimsOnce(s, label, part.Text, auth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
+		}, func() []string {
+			return checkClaimsOnce(s, label, joined, sr.Authority, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
 		})
 	}
 }

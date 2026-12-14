@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -287,22 +286,10 @@ func closedEditorPromptVars() map[string]any {
 	}
 }
 
-func renderEditorPromptSource(ctx context.Context, ref, source string, vars map[string]any) (string, error) {
-	tmpl, err := pongoplain.Compile(source)
-	if err != nil {
-		return "", fmt.Errorf("compile editor prompt %s: %w", ref, err)
-	}
-	out, err := pongoplain.Execute(ctx, tmpl, vars)
-	if err != nil {
-		return "", fmt.Errorf("execute editor prompt %s: %w", ref, err)
-	}
-	return out, nil
-}
-
 func renderEditorActionPrompts(
 	ctx context.Context,
 	s *Stock,
-	_ *prompts.GuidanceRenderer,
+	gr *prompts.GuidanceRenderer,
 	wReps []workerRep,
 	sum *CartesianSummary,
 ) error {
@@ -310,12 +297,13 @@ func renderEditorActionPrompts(
 	if err != nil {
 		return err
 	}
-	return renderEditorActionsForReps(ctx, s, view.Contributions.EditorActions(), wReps, sum)
+	return renderEditorActionsForReps(ctx, s, gr, view.Contributions.EditorActions(), wReps, sum)
 }
 
 func renderEditorActionsForReps(
 	ctx context.Context,
 	s *Stock,
+	gr *prompts.GuidanceRenderer,
 	actions []*contribution.EditorAction,
 	wReps []workerRep,
 	sum *CartesianSummary,
@@ -327,15 +315,7 @@ func renderEditorActionsForReps(
 		if !ok {
 			return fmt.Errorf("missing editor preset %s", action.Execution.Preset)
 		}
-		unit, ok := s.Catalog.Loaded[action.Execution.PromptRef]
-		if !ok || len(unit.Content) == 0 {
-			return fmt.Errorf("editor prompt %s is not in the effective catalog", action.Execution.PromptRef)
-		}
 		ref := strings.TrimPrefix(action.Execution.PromptRef, "guidance/")
-		text, err := renderEditorPromptSource(ctx, ref, string(unit.Content), occ)
-		if err != nil {
-			return err
-		}
 		matched := false
 		for _, rep := range wReps {
 			if rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
@@ -343,6 +323,10 @@ func renderEditorActionsForReps(
 			}
 			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
 				continue
+			}
+			text, err := gr.RenderWithReader(ctx, rep.auth.Reader, ref, occ)
+			if err != nil {
+				return err
 			}
 			matched = true
 			covered[preset.Writes] = true
