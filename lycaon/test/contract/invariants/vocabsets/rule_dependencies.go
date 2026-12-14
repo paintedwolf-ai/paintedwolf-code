@@ -32,13 +32,17 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 			return result, err
 		}
 		const root = "lycaon/config/packs/painted-wolf"
-		files:=r.Tree(root,".yaml",".yml")
-		steps:=map[string]*oar.NextSteps{}
-		for _,file:=range files {
-			if match,_:=path.Match("*/host/next-steps/*.yaml",file.Rel); !match {continue}
-			catalog,err:=oar.DecodeNextSteps(file.Bytes())
-			if err!=nil {return result,fmt.Errorf("%s: %w",file.Rel,err)}
-			steps[file.Rel]=catalog
+		files := r.Tree(root, ".yaml", ".yml")
+		steps := map[string]*oar.NextSteps{}
+		for _, file := range files {
+			if match, _ := path.Match("*/host/next-steps/*.yaml", file.Rel); !match {
+				continue
+			}
+			catalog, err := oar.DecodeNextSteps(file.Bytes())
+			if err != nil {
+				return result, fmt.Errorf("%s: %w", file.Rel, err)
+			}
+			steps[file.Rel] = catalog
 		}
 		for _, file := range files {
 			if match, _ := path.Match("*/policy/*.yaml", file.Rel); !match {
@@ -57,14 +61,20 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 				result.issues = append(result.issues, fmt.Sprintf("%s: %v", rel, err))
 				continue
 			}
-			if rule == nil { continue }
+			if rule == nil {
+				continue
+			}
 			if rule.Refs[oar.NextStepsFact] {
-				entry:=path.Join(path.Dir(path.Dir(file.Rel)),"host/next-steps",rule.ID+".yaml")
-				if catalog:=steps[entry];catalog!=nil {
-					if err:=collectStepReads(rule,catalog.Steps);err!=nil {return result,fmt.Errorf("%s: %w",entry,err)}
+				entry := path.Join(path.Dir(path.Dir(file.Rel)), "host/next-steps", rule.ID+".yaml")
+				if catalog := steps[entry]; catalog != nil {
+					if err := collectStepReads(rule, catalog.Steps); err != nil {
+						return result, fmt.Errorf("%s: %w", entry, err)
+					}
 				}
 			}
-			if len(rule.RequiresFacts)==0 {continue}
+			if len(rule.RequiresFacts) == 0 {
+				continue
+			}
 			seen := map[string]bool{}
 			complete := true
 			for _, name := range rule.RequiresFacts {
@@ -93,17 +103,23 @@ func policyDependenciesFollowReads(r *invariants.Run) {
 // Bound recovery copy reads these dependencies outside the core rule.
 // A call to recall also depends on the frozen request's reachability fact.
 func collectStepReads(rule *oarcore.Rule, steps []oar.NextStep) error {
-	for _,step:=range steps {
-		refs,err:=step.FactReferences()
-		if err!=nil{return err}
-		if step.Tool=="recall" {refs=append(refs,"paintedwolf.can_recall")}
-		for _,ref:=range refs {
-			if !rule.Refs[ref] && ref!="tool" && !slices.Contains(rule.RequiresFacts,ref){
-				return fmt.Errorf("next step reads undeclared fact %q",ref)
-			}
-			rule.Refs[ref]=true
+	for _, step := range steps {
+		refs, err := step.FactReferences()
+		if err != nil {
+			return err
 		}
-		if err:=collectStepReads(rule,step.Or);err!=nil{return err}
+		if step.Tool == "recall" {
+			refs = append(refs, "paintedwolf.can_recall")
+		}
+		for _, ref := range refs {
+			if !rule.Refs[ref] && ref != "tool" && !slices.Contains(rule.RequiresFacts, ref) {
+				return fmt.Errorf("next step reads undeclared fact %q", ref)
+			}
+			rule.Refs[ref] = true
+		}
+		if err := collectStepReads(rule, step.Or); err != nil {
+			return err
+		}
 	}
 	return nil
 }
