@@ -669,3 +669,109 @@ func TestApplyViewDropsCoveredPreAdoptionNoticesAndPreservesPostViewGaps(t *test
 		}
 	})
 }
+
+func TestApplyViewSplitsPostViewOmissionsAroundRetainedRow(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	cfg := boundaryTestConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 60000
+	cfg.TargetTokens = 20000
+
+	for _, placement := range []string{"tail", "beforeIntent", "opener"} {
+		t.Run(placement, func(t *testing.T) {
+			svc, sqlStore, sess := newTurnSession(t, cfg)
+			rows := make([]api.Message, 0, 120)
+			for ord := 1; ord <= 120; ord++ {
+				msg := api.Message{ID: fmt.Sprintf("m-%03d", ord), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("msg %d", ord)}
+				switch {
+				case placement == "tail" && ord == 2:
+					msg = api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "task"}
+				case placement == "beforeIntent" && ord == 100:
+					msg = api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "task"}
+				case placement == "opener" && ord == 80:
+					msg = api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "task"}
+				}
+				rows = append(rows, msg)
+			}
+			canonical := seedBoundaryRows(t, sqlStore, sess.ID, rows)
+
+			// Pre-adoption history retains ord 80 and suffix 100..120 (with an unrelated gap at 105..107),
+			// plus a straddling pre-adoption omission notice covering [1..99].
+			preHistory := make([]api.Message, 0, 25)
+			if placement == "tail" {
+				preHistory = append(preHistory, canonical[1]) // opener at ord 2
+			}
+			preHistory = append(preHistory, canonical[79]) // retained row at ord 80
+			for i := 99; i < len(canonical); i++ {
+				if canonical[i].Ord >= 105 && canonical[i].Ord <= 107 {
+					continue // unrelated canonical gap must not be inferred as an omission
+				}
+				preHistory = append(preHistory, canonical[i])
+			}
+			notice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 1, 99)
+			testutil.FailErr(t, "render pre-adoption notice", err)
+			preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
+
+			// Summary-only view covering 1..60.
+			testutil.FailErr(t, "put view covering 1..60", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
+				Generation: 1, CoveredThroughOrd: canonical[59].Ord, CoveredThroughID: canonical[59].ID, SourceSeq: canonical[len(canonical)-1].Seq,
+				Messages: []api.Message{{
+					ID: "sum-1-60", Role: api.MessageRoleAssistant, Content: "Summary 1..60",
+					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary 1..60"}},
+				}},
+			}))
+			sess.CompactionGeneration = 0
+
+			adopted := svc.ApplyView(t.Context(), sess, preHistory)
+			var signals []string
+			for _, m := range adopted {
+				if messageview.IsHistoryCoverageNotice(m) {
+					signals = append(signals, m.HostSignalID)
+				}
+			}
+			want := []string{formatOmissionSignal(61, 79), formatOmissionSignal(81, 99)}
+			if len(signals) != 2 || signals[0] != want[0] || signals[1] != want[1] {
+				t.Fatalf("%s: post-view omission signals = %v, want %v", placement, signals, want)
+			}
+		})
+	}
+}
+
+func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	t.Cleanup(func() { guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t)) })
+	cfg := boundaryTestConfig()
+	svc, sqlStore, sess := newTurnSession(t, cfg)
+	canonical := seedTurn(t, sqlStore, sess.ID, 60, "body") // ord 1..122
+
+	// Pre-adoption history has straddling notice [1..99] and tail 100+.
+	notice, err := omissionNoticeForRecall(t.Context(), false, historyCoverageNoticeID, 1, 99)
+	testutil.FailErr(t, "render pre-adoption notice", err)
+	preHistory := append([]api.Message{canonical[1]}, canonical[99:]...)
+	preHistory = insertHistoryCoverageNotices(preHistory, []api.Message{*notice}, 100)
+
+	// Summary-only view covering 1..60 (Continuation == nil so notice rendering is the failing step).
+	testutil.FailErr(t, "put view covering 1..60", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
+		Generation: 1, CoveredThroughOrd: canonical[59].Ord, CoveredThroughID: canonical[59].ID, SourceSeq: canonical[len(canonical)-1].Seq,
+		Messages: []api.Message{{
+			ID: "sum-1-60", Role: api.MessageRoleAssistant, Content: "Summary 1..60",
+			ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary 1..60"}},
+		}},
+	}))
+	sess.CompactionGeneration = 0
+
+	// Force omission-notice rendering to fail.
+	guidance.SetGuidanceRenderer(nil)
+	got := svc.ApplyView(t.Context(), sess, preHistory)
+	if sess.CompactionGeneration != 0 {
+		t.Fatalf("CompactionGeneration mutated to %d on notice render failure, want 0", sess.CompactionGeneration)
+	}
+	if len(got) != len(preHistory) {
+		t.Fatalf("expected authoritative preHistory (len=%d), got len=%d", len(preHistory), len(got))
+	}
+	for i := range preHistory {
+		if got[i].ID != preHistory[i].ID || got[i].HostSignalID != preHistory[i].HostSignalID {
+			t.Fatalf("mismatch at %d: got=(%s,%s) want=(%s,%s)", i, got[i].ID, got[i].HostSignalID, preHistory[i].ID, preHistory[i].HostSignalID)
+		}
+	}
+}
