@@ -198,6 +198,7 @@ type pc11StreamResidency struct {
 type pc11ReferenceTierBounds struct {
 	minStandingNeed int
 	minHistoryNeed  int
+	authorizedCut   bool
 }
 
 func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
@@ -276,7 +277,11 @@ func extractPC11TierHits(
 		minEligible := profile.Bounds.MinEligible
 		standingMin := pc11AlignAutomaticRead(bounds.minStandingNeed, minEligible, blockSize)
 		wireStandingNeed := pc11AlignAutomaticRead(wireStandingEnd, minEligible, blockSize)
-		if standingMin > 0 && readPrefixEnd >= standingMin && readPrefixEnd >= wireStandingNeed {
+		// On an authorized cut, request_fit.go may insert a role=system history
+		// omission notice right after standing (expanding wireStandingEnd past the
+		// true standing prefix); require readPrefixEnd >= standingMin on cut steps
+		// and full wireStandingNeed on all warm non-cut steps.
+		if standingMin > 0 && readPrefixEnd >= standingMin && (bounds.authorizedCut || readPrefixEnd >= wireStandingNeed) {
 			hits["standing"] = true
 		}
 		// Separate actual history coverage (readPrefixEnd > wireStandingEnd) from
@@ -2298,12 +2303,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepPerSendOverhead := stepVolatile + framingAllowance
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
-		frameInput := stepStandingDriver + stepPerSendOverhead
-		budgetEst := frameInput + curHistDriver + stepNewCap
-		// In-memory token calibration (compaction_token_observation.go:21) is empty
-		// on Boot 1 step 1 and on Boot 2 step 151 immediately after host restart.
-		calibratedActive := step > 1 && !(workload == "restart_mid_session" && step == 151)
-		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(calibratedActive, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual)
+		// Foreground fit measures standing + volatile tail (request_fit.go:131-133)
+		// without wire framing overhead; because UnitCounter is already on the
+		// exact char/4 wire scale (where observed*1.10 cancels the ~0.90 char/4-to-
+		// tokenest ratio in request_fit.go:101-107), do not double-inflate by +10%.
+		fitFrameInput := stepStandingDriver + stepVolatile
+		budgetEst := stepStandingDriver + stepPerSendOverhead + curHistDriver + stepNewCap
+		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(false, fitFrameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual)
 		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
 			curRows, curRows+stepRows, maxLiveRows, compPolicy,
@@ -2664,6 +2670,7 @@ func buildPC11ReferenceStepsFromPlan(
 		tierBoundsByLID[item.logicalID] = pc11ReferenceTierBounds{
 			minStandingNeed: eligibleStandingMin,
 			minHistoryNeed:  eligibleHistoryMin,
+			authorizedCut:   s.authorizedCut,
 		}
 	}
 
@@ -3678,6 +3685,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				targetTokens := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
 				wsAllocRows, wsAllocTokens := pc11ActiveWorkingSetAlloc(man32k.Window.EffectiveLiveBudgetTokens, hardCeiling, targetTokens)
 				perSendBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
+				fitFrameBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens
 				expectedFirstCut := 0
 				var simTurns []pc11HistTurn
 				accHist := 0
@@ -3687,14 +3695,11 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if ps.producer != modelcall.ProducerCoordinator {
 						continue
 					}
-					stepRows := 2
-					if ps.occurrenceIndex == 1 {
-						stepRows = 1
-					}
+					stepRows := pc11ScriptedStepInputRows("implementation_long", ps.occurrenceIndex)
 					if len(simTurns) > 1 {
 						wsStart = pc11AdvanceWorkingSetStart(simTurns, wsStart, wsAllocRows, wsAllocTokens)
 					}
-					fgFit, _ := pc11ForegroundFitTrigger(ps.occurrenceIndex > 1, perSendBase, accHist, ps.newHistoryCapTokens, hardCeiling, plan.inputs.PhysicalResidualTokens)
+					fgFit, _ := pc11ForegroundFitTrigger(false, fitFrameBase, accHist, ps.newHistoryCapTokens, hardCeiling, plan.inputs.PhysicalResidualTokens)
 					budgetEst := perSendBase + accHist + ps.newHistoryCapTokens
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
