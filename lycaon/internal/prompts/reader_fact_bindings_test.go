@@ -2,6 +2,7 @@ package prompts
 
 import (
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -431,8 +432,11 @@ func TestHostReaderBindingsCompleteCoverageAndRoleIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForSource(worker): %v", err)
 	}
-	if err := PublishReaderScalar(workerSrc, ReaderFactWriteGlobs, []string{"**"}); err == nil || !strings.Contains(err.Error(), "cannot publish fact bound to") {
+	if err := PublishReaderScalar(workerSrc, ReaderFactWriteGlobs, []string{"**"}); err == nil {
 		t.Fatalf("coordinator role must reject worker source publishing write_globs, got %v", err)
+	}
+	if value, present := coordPub.Project()[ReaderFactWriteGlobs.Name]; present {
+		t.Fatalf("rejected publication leaked %q: %v", ReaderFactWriteGlobs.Name, value)
 	}
 
 	// Worker publisher cannot impersonate coordinator source for role-disjoint facts.
@@ -444,8 +448,11 @@ func TestHostReaderBindingsCompleteCoverageAndRoleIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForSource(coordinator): %v", err)
 	}
-	if err := PublishReaderScalar(coordSrc, ReaderFactSurfaceCardLabel, "spoof"); err == nil || !strings.Contains(err.Error(), "cannot publish fact bound to") {
+	if err := PublishReaderScalar(coordSrc, ReaderFactSurfaceCardLabel, "spoof"); err == nil {
 		t.Fatalf("worker role must reject coordinator source publishing surface_card_label, got %v", err)
+	}
+	if value, present := workerPub.Project()[ReaderFactSurfaceCardLabel.Name]; present {
+		t.Fatalf("rejected publication leaked %q: %v", ReaderFactSurfaceCardLabel.Name, value)
 	}
 }
 
