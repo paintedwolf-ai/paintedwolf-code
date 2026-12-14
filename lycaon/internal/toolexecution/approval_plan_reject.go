@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -67,6 +65,5 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		RejectData: denyRejectData(eval, approval), BlockReason: approval.DenyCode,
 		Approval: approval,
 	}
-	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolprofiles.PolicyBlockReject(decision, tool, tc.Identity.Agent))
+	return e.rejectPolicyBlock(ctx, eval, decision)
 }

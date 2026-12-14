@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 
@@ -322,9 +321,8 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	if decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
@@ -378,9 +376,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if decision.Blocked {
-			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+			return nil, err
 		}
 	}
 	return args, nil
