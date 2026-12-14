@@ -36,7 +36,7 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	if err != nil && base.ID == "" {
 		return sourceview.Text{}, err
 	}
-	if !base.ReadWhole && !toolcontract.IsClass(tool, toolcontract.ClassPartialFileChange) {
+	if !base.ReadWhole && tool != toolcontract.ToolEdit && tool != toolcontract.ToolReplaceLines {
 		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
 	}
 	return sourceview.Text{Content: base.Text, Editor: &base}, nil
