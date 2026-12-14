@@ -91,26 +91,6 @@ func OptionalPostInvokeCeiling(code string) int {
 	return MaxOptionalPostInvokeWarnBytes
 }
 
-// OptionalPostInvokeWarnInventory returns the sorted inventory of stock
-// optional tool.post_invoke warn policy codes.
-func OptionalPostInvokeWarnInventory() []string {
-	return []string{
-		"COMMAND_SETTLED_PROCESSES",
-		"EDITORCONFIG_MISMATCH",
-		"GIT_NO_REPOSITORY_ON_WRITE_LEG",
-		"GREP_STOPPED_FILES",
-		"HTTP_REQUEST_LOOPBACK_OTHER_SESSION",
-		"HTTP_REQUEST_WEB_PAGE",
-		"OPTIONAL_PROTECTED_READ_WITHHELD",
-		"SECRET_REFERENCE_NOT_RESOLVED",
-		"SOURCE_ANALYSIS_UNAVAILABLE",
-		"SOURCE_AREA_CONTEXT",
-		"SOURCE_READ_CONTEXT",
-		"SOURCE_WRITE_CALLS",
-		"SYNTAX_CHECK_OVERRIDDEN",
-	}
-}
-
 // AdvisoryBudget tracks combined UTF-8 bytes across optional inline
 // tool.post_invoke warnings for one tool result.
 type AdvisoryBudget struct {
