@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -16,7 +17,7 @@ import (
 // ran unobserved.
 func TestLaunchStoppedDuringTheOpenReportsNoWindowFact(t *testing.T) {
 	entered := make(chan struct{})
-	window := &programWindow{due: true, clock: commandprogram.SystemClock(), ready: make(chan struct{}), open: func(ctx context.Context) commandWindow {
+	window := &programWindow{due: true, clock: commandprogram.SystemClock(), ready: make(chan struct{}), open: func(ctx context.Context, _ []sourceledger.OutsideRootSpec) commandWindow {
 		close(entered)
 		<-ctx.Done()
 		return commandWindow{unobserved: []api.CommandFolderCoverage{{Folder: "/work", Coverage: "not_observed", Reason: "baseline_incomplete"}}}
