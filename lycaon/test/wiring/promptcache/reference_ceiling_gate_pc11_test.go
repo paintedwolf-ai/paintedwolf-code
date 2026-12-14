@@ -557,14 +557,9 @@ func pc11CountProjectedToolSchemas(
 			unresolved = append(unresolved, name)
 			continue
 		}
-		if meta.Name == "skills_read" {
-			// worker_tool_plan.go:119: tools.HideSkillsReadWhenEmpty omits
-			// skills_read when SkillCount == 0 (true in all 48 fixture workspaces).
-			continue
-		}
 		if askMode && (!tools.AllowedInAsk(tools.ToolMeta{Name: meta.Name}) || meta.Name == "ask_user") {
 			// clampAskMode drops non-Ask tools (e.g. update_progress) and headless
-			// Ask sessions omit ask_user.
+			// Ask sessions omit ask_user, yielding the exact 11 projected Ask tools.
 			continue
 		}
 		desc := meta.Description
@@ -6866,6 +6861,32 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	buildCmdWire, buildCmdFit := buildWire-progWire, buildFit-progFit
 	if buildCmdWire <= askWire || buildCmdFit <= askFit {
 		t.Fatalf("expected build command projection (%d/%d) > ask (%d/%d)", buildCmdWire, buildCmdFit, askWire, askFit)
+	}
+	// 1b. Tool-identity verification (20261214T180712Z): bundled skills are
+	//     discovered so skills_read stays offered on observe_investigate and
+	//     implement_investigate, while implement_park omits it by surface floor.
+	askList, buildList, parkList, _, err := pc11LoadActiveToolLists()
+	testutil.FailErr(t, "pc11LoadActiveToolLists", err)
+	if !slices.Contains(askList, "skills_read") || !slices.Contains(buildList, "skills_read") {
+		t.Fatalf("expected skills_read in observe_investigate and implement_investigate floors")
+	}
+	if slices.Contains(parkList, "skills_read") {
+		t.Fatalf("expected implement_park floor to omit skills_read")
+	}
+	skillsWire, skillsFit, _, err := pc11CountProjectedToolSchemas(catalog, counter, []string{"skills_read"}, false)
+	testutil.FailErr(t, "project skills_read", err)
+	if skillsWire <= 0 || skillsFit <= 0 {
+		t.Fatalf("expected skills_read to be counted (not hidden), got wire=%d fit=%d", skillsWire, skillsFit)
+	}
+	// Verify tools.ProjectProviderToolMeta compacts update_progress.objective.
+	progMeta, ok := catalog.ToolMeta("update_progress")
+	if !ok {
+		t.Fatal("bundled catalog missing update_progress")
+	}
+	rawProgArgs, err := json.Marshal(toolschema.ProjectToolArgsSchema("update_progress", progMeta.ArgsSchema, toolschema.ProjectOptions{}))
+	testutil.FailErr(t, "marshal raw update_progress args", err)
+	if progFit >= tokenest.EstimateDefault(progMeta.Name)+tokenest.EstimateDefault(progMeta.Description)+16+tokenest.EstimateDefault(string(rawProgArgs)) {
+		t.Fatalf("expected ProjectProviderToolMeta to compact update_progress.objective, got progFit=%d", progFit)
 	}
 
 	// 2. Conditional source metadata on receipts (decoded JSON, not substring matching):
