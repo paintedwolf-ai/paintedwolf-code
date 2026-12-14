@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import { draftLimits, type WatchDraft } from "../../watches/watch-draft.ts";
 import { formatNanoUsdShort } from "../../watches/watch-format.ts";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
 import { DenField } from "../primitives/DenField.tsx";
@@ -89,7 +90,10 @@ export function WatchRunFields(props: Props) {
       </fieldset>
       <DenButton type="button" variant="ghost" class="den-stage-activity-heading" aria-expanded={props.expanded}
         aria-controls={id("settings")} onClick={props.toggle}>
-        <span>{props.expanded ? "▾" : "▸"} Run settings</span>
+        <span class="inline-flex items-center gap-den-1">
+          <ThemeIcon slot="chevron-down" size={12} class={props.expanded ? "" : "-rotate-90"} />
+          Run settings
+        </span>
         <span class="den-stage-activity-hint">{summary()}</span>
       </DenButton>
       <div id={id("settings")} hidden={!props.expanded}>

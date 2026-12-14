@@ -5,6 +5,7 @@ import { formatBackgroundTerminationReason } from "../../project/background-term
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
 import { formatRelativeTime } from "../../time/time-copy.ts";
 import { formatWatchRunStatus } from "../../watches/watch-format.ts";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 
@@ -47,6 +48,7 @@ export function ActivityEndedSection(props: Props) {
           data-testid="project-running-ended-toggle"
           onClick={props.onToggle}
         >
+          <ThemeIcon slot="chevron-down" size={12} class={props.expanded ? "" : "-rotate-90"} />
           <span>Recently ended ({totalCount()})</span>
         </button>
 
