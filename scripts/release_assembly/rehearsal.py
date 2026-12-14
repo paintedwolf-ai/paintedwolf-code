@@ -29,6 +29,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from linux_release.support_matrix import package_extensions
 import feed_signing  # noqa: E402
+from update_keys import ReleaseBinding, UpdaterFragment  # noqa: E402
 from release_assembly.disposable import disposable_key  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402
 from release_distribution_contract.platforms import detached_signatures, load_platforms  # noqa: E402
@@ -92,8 +93,7 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
     directory.mkdir(parents=True)
     (directory / "opengrep").mkdir()
     bindings = json.loads(run([sys.executable, str(ROOT / "scripts/release-metadata.py")]).stdout)
-    keys = {field: bindings[field] for field in ("signing_generation", "embedded_generation",
-                                                 "signing_key_fingerprint", "embedded_key_fingerprint")}
+    keys = ReleaseBinding(**{field: bindings[field] for field in ReleaseBinding.__annotations__})
     for row in load_platforms(CATALOG).values():
         if row["publication"] != "public":
             continue
@@ -118,7 +118,7 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
         signature = key.sign(artifact, release)
         (directory / f"{artifact.name}.sig").write_text(signature)
         (directory / f"fragment-{row['updater_key']}.json").write_text(json.dumps(
-            {"platform": row["updater_key"], "signature": signature, "updater_artifact": artifact.name, "update_keys": keys}))
+            UpdaterFragment(platform=row["updater_key"], signature=signature, updater_artifact=artifact.name, update_keys=keys)))
     return directory
 
 
