@@ -1,8 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -107,6 +112,58 @@ func TestToScreamingSnake(t *testing.T) {
 	for in, want := range cases {
 		if got := toScreamingSnake(in); got != want {
 			t.Fatalf("toScreamingSnake(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDenVocabCoversAllRepositoryDeclarations(t *testing.T) {
+	t.Parallel()
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	testutil.FailErr(t, "resolve repo root", err)
+
+	openapiRaw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "openapi.yaml"))
+	testutil.FailErr(t, "read openapi.yaml", err)
+
+	vocabs, err := loadDenVocabSchemas(openapiRaw)
+	testutil.FailErr(t, "load Den vocab schemas", err)
+	if len(vocabs) == 0 {
+		t.Fatal("expected OpenAPI string enum schemas")
+	}
+
+	bySchema := make(map[string][]string, len(vocabs))
+	for _, v := range vocabs {
+		vals := make([]string, len(v.Members))
+		for i, m := range v.Members {
+			vals[i] = m.Value
+		}
+		bySchema[v.SchemaName] = vals
+	}
+
+	vocabFiles, err := filepath.Glob(filepath.Join(repoRoot, "docs", "openapi", "vocab", "*.yaml"))
+	testutil.FailErr(t, "glob vocab declarations", err)
+	if len(vocabFiles) == 0 {
+		t.Fatal("expected docs/openapi/vocab/*.yaml declarations")
+	}
+	for _, path := range vocabFiles {
+		raw, err := os.ReadFile(path)
+		testutil.FailErr(t, "read "+filepath.Base(path), err)
+		var decl struct {
+			Name   string `yaml:"name"`
+			Values []struct {
+				ID string `yaml:"id"`
+			} `yaml:"values"`
+		}
+		testutil.FailErr(t, "parse "+filepath.Base(path), yaml.Unmarshal(raw, &decl))
+		want := make([]string, len(decl.Values))
+		for i, v := range decl.Values {
+			want[i] = v.ID
+		}
+		got, ok := bySchema[decl.Name]
+		if !ok {
+			t.Fatalf("vocab declaration %s missing from Den vocab schemas", decl.Name)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("vocab declaration %s members = %v, want %v", decl.Name, got, want)
 		}
 	}
 }
