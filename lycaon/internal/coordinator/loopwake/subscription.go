@@ -244,7 +244,7 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 		}
 		return false
 	default:
-		return true
+		return false
 	}
 }
 

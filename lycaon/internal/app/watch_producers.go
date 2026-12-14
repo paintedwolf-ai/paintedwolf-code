@@ -151,14 +151,16 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := awaitstore.OutcomeSatisfied
+		var outcome awaitstore.Outcome
 		switch api.WorkerSummaryStatus(status) {
 		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
-			// These summaries impose no additional wait outcome.
+			outcome = awaitstore.OutcomeSatisfied
 		case api.WorkerSummaryStatusFailed:
 			outcome = awaitstore.OutcomeFailed
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
+		default:
+			return false
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{

@@ -308,11 +308,7 @@ func capBackgroundOutput(out *commandOutput, maxBytes int) {
 		return
 	}
 	out.Truncated = true
-	stream := out.Chunks[0].Stream
-	if stream == "" {
-		stream = "stdout"
-	}
 	out.Chunks = []bgprocess.OutputChunk{
-		{Cursor: out.Chunks[0].Cursor, Stream: stream, Text: capped},
+		{Cursor: out.Chunks[0].Cursor, Stream: out.Chunks[0].Stream, Text: capped},
 	}
 }

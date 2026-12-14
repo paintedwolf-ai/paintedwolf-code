@@ -260,12 +260,14 @@ const (
 // AdmitsSession reports whether this contract runs in a session of the given shape.
 func (c Contract) AdmitsSession(workerChild bool) bool {
 	switch c.SessionScope {
+	case SessionScopeAny:
+		return true
 	case SessionScopeWorkerChild:
 		return workerChild
 	case SessionScopeAddressed:
 		return !workerChild
 	default:
-		return true
+		return false
 	}
 }
 
@@ -297,8 +299,10 @@ func (c Contract) MutatesWorld() bool {
 	switch c.Lifecycle {
 	case LifecycleDBTransaction, LifecycleJournaledMutation, LifecycleDurableJob, LifecycleEffectAttempt:
 		return true
-	default:
+	case LifecycleReadOnly, LifecycleEphemeralControl:
 		return false
+	default:
+		return true
 	}
 }
 
@@ -346,8 +350,10 @@ func (c Contract) Evidence() EvidencePolicy {
 		return EvidenceAttempt
 	case LifecycleEphemeralControl:
 		return EvidenceControl
-	default:
+	case LifecycleReadOnly:
 		return EvidenceResult
+	default:
+		return EvidenceAttempt
 	}
 }
 
@@ -364,8 +370,10 @@ func (c Contract) Recovery() RecoveryPolicy {
 		return RecoveryAbandon
 	case LifecycleEphemeralControl:
 		return RecoveryAbandon
-	default:
+	case LifecycleReadOnly:
 		return RecoveryNone
+	default:
+		return RecoveryAbandon
 	}
 }
 

@@ -22,7 +22,7 @@ func TestGrantCoversRequiresAnActualLease(t *testing.T) {
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
 			Tool: "network",
-			Args: map[string]any{"host": "example.org", "transport": "http-connect"},
+			Args: map[string]any{"host": "example.org", "transport": "http_request"},
 		},
 		Scope: hitl.ActionScope{
 			ProjectID: "proj-1",

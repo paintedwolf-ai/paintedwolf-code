@@ -1759,6 +1759,26 @@ type CatastrophicDetail struct {
 	ObservedAt string `json:"observed_at,omitempty"`
 }
 
+// ChangedPathGroup
+type ChangedPathGroup struct {
+	Segment string `json:"segment"`
+	Files   int    `json:"files"`
+	InScope int    `json:"in_scope"`
+}
+
+// ChangedPathSummary
+type ChangedPathSummary struct {
+	Files              int                `json:"files"`
+	Deleted            int                `json:"deleted"`
+	Directories        int                `json:"directories"`
+	Groups             []ChangedPathGroup `json:"groups,omitempty"`
+	GroupsOmitted      int                `json:"groups_omitted,omitempty"`
+	GroupsOmittedFiles int                `json:"groups_omitted_files,omitempty"`
+	Sample             []string           `json:"sample,omitempty"`
+	Omitted            int                `json:"omitted,omitempty"`
+	PathsRef           string             `json:"paths_ref,omitempty"`
+}
+
 // ChatComparisonSource
 type ChatComparisonSource struct {
 	Kind                 string            `json:"kind"`
@@ -12864,12 +12884,13 @@ type WebResearchWarmActivity struct {
 
 // WorkerChangeReport
 type WorkerChangeReport struct {
-	ChangedPaths   []string         `json:"changed_paths,omitempty"`
-	WorkspaceDirty bool             `json:"workspace_dirty,omitempty"`
-	MutationTools  []string         `json:"mutation_tools,omitempty"`
-	SurveyTools    []string         `json:"survey_tools,omitempty"`
-	ReceiptCount   int              `json:"receipt_count,omitempty"`
-	DiffStat       []WorkerDiffStat `json:"diff_stat,omitempty"`
+	ChangedPaths   []string            `json:"changed_paths,omitempty"`
+	Changed        *ChangedPathSummary `json:"changed,omitempty"`
+	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
+	MutationTools  []string            `json:"mutation_tools,omitempty"`
+	SurveyTools    []string            `json:"survey_tools,omitempty"`
+	ReceiptCount   int                 `json:"receipt_count,omitempty"`
+	DiffStat       []WorkerDiffStat    `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding

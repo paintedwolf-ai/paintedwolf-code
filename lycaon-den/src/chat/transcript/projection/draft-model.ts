@@ -2,13 +2,12 @@ import type { DraftStatus, Message } from "../../../api/types.ts";
 import {
   isDraftStatus,
   isDraftStatusOpen,
-  isDraftStatusSettled,
 } from "../../../api/vocab-groups.generated.ts";
-import { MESSAGE_KIND, MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
+import { DRAFT_STATUS, MESSAGE_KIND, MESSAGE_ROLE } from "../../../api/vocab.generated.ts";
 
 /** The host stamps coordinator draft rows with kind=draft. */
 export function isCoordinatorDraftMessage(msg: { kind?: string }): boolean {
-  return msg.kind === "draft";
+  return msg.kind === MESSAGE_KIND.DRAFT;
 }
 
 /**
@@ -27,13 +26,11 @@ export function isCoordinatorDraftWire(
   return msg.draft_status === undefined && isCoordinatorDraftMessage(msg);
 }
 
-/** True when a committed mid-run step is a host-stamped draft rail row (prose + tools). */
+/** The host stamps a mid-run step when it commits an assistant tool call. */
 export function isCoordinatorIntermediateStep(
-  msg: Pick<Message, "kind" | "draft_status" | "tool_calls">,
+  msg: Pick<Message, "draft_status">,
 ): boolean {
-  if (!isDraftStatusSettled(msg.draft_status)) return false;
-  if ((msg.tool_calls?.length ?? 0) === 0) return false;
-  return msg.kind === MESSAGE_KIND.DRAFT;
+  return msg.draft_status === DRAFT_STATUS.STEP;
 }
 
 /** First-line plain-text preview for a collapsed draft. */

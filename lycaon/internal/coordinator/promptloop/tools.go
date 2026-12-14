@@ -188,9 +188,7 @@ func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.
 }
 
 func rejectionFailure(code, class, ownerRef string, details ...map[string]any) *api.InvocationFailure {
-	if strings.TrimSpace(code) == "" {
-		code = "TOOL_REJECTED"
-	}
+	code = strings.TrimSpace(code)
 	var data map[string]any
 	if len(details) > 0 {
 		data = details[0]

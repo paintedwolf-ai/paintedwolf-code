@@ -210,25 +210,38 @@ func mergeApprovalRules(base, overlay []ApprovalRule) []ApprovalRule {
 	})
 }
 
-// mergeProjectApprovalRules preserves the stricter effect on key collisions.
+// mergeProjectApprovalRules preserves the stricter effect on key collisions
+// and refuses invalid project rule effects before selection.
 func mergeProjectApprovalRules(base, projectRules []ApprovalRule) []ApprovalRule {
-	return mergeRulesWith(base, projectRules, func(existing, incoming ApprovalRule) ApprovalRule {
-		if approvalEffectRank(incoming.Effect) > approvalEffectRank(existing.Effect) {
+	valid := make([]ApprovalRule, 0, len(projectRules))
+	for _, r := range projectRules {
+		if _, ok := approvalEffectRank(r.Effect); !ok {
+			continue
+		}
+		valid = append(valid, r)
+	}
+	return mergeRulesWith(base, valid, func(existing, incoming ApprovalRule) ApprovalRule {
+		inRank, inOK := approvalEffectRank(incoming.Effect)
+		if !inOK {
+			return existing
+		}
+		exRank, exOK := approvalEffectRank(existing.Effect)
+		if !exOK || inRank > exRank {
 			return incoming
 		}
 		return existing
 	})
 }
 
-// approvalEffectRank orders policy effects from less to more restrictive.
-func approvalEffectRank(e ApprovalEffect) int {
+// approvalEffectRank orders declared policy effects from less to more restrictive.
+func approvalEffectRank(e ApprovalEffect) (int, bool) {
 	switch e {
 	case ApprovalEffectDeny:
-		return 2
+		return 2, true
 	case ApprovalEffectAsk:
-		return 1
+		return 1, true
 	default:
-		return 0
+		return 0, false
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -346,7 +345,7 @@ func ApplyEnqueueDefaults(task *api.WorkerTask, scope project.ProjectScope, cfg 
 		return fmt.Errorf("project_id required")
 	}
 	if strings.TrimSpace(task.AgentType) == "" {
-		task.AgentType = orchestration.ProfileImplementer
+		return fmt.Errorf("agent_type required")
 	}
 	if strings.TrimSpace(task.ProjectID) == "" {
 		task.ProjectID = scope.ProjectID

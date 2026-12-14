@@ -5,6 +5,7 @@ from portable_command.artifacts import project_hashes
 from portable_command.contracts import bytes_value
 from portable_command.case_oracles import extra_case_facts
 from portable_command.db_audit import ELIGIBLE_WRAPPER_OPS, query_db_audit, receipt_rows as _receipt_rows
+from portable_command.profile_session import readonly_postures
 from portable_command.reporting import (
     FACT_OWNERS,
     extract_recovery as _extract_recovery,
@@ -203,7 +204,7 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         'no_whole_program_retry': len(cmd_receipts) == len(turn_records) and not unexpected_cmd,
         'missing_progress_owner_code': bool(recovery and 'progress' in (recovery.get('owner_code') or '').lower()),
         'reachable_frozen_remedy': bool(had_focused_help or (recovery and recovery['remedy'] == 'explicit_fresh_command')),
-        'readonly_profile': eff_posture in {'vet', 'spec'},
+        'readonly_profile': eff_posture in readonly_postures(),
         'reachable_readonly_remedy': bool(recovery and recovery['remedy']),
     }
     if digested_outputs:

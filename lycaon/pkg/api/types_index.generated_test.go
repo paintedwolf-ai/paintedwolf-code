@@ -117,6 +117,8 @@ var generatedDTOs = map[string]any{
 	"CacheSavings":                          api.CacheSavings{},
 	"CancelWatchResponse":                   api.CancelWatchResponse{},
 	"CatastrophicDetail":                    api.CatastrophicDetail{},
+	"ChangedPathGroup":                      api.ChangedPathGroup{},
+	"ChangedPathSummary":                    api.ChangedPathSummary{},
 	"ChatComparisonSource":                  api.ChatComparisonSource{},
 	"ChatContentMatch":                      api.ChatContentMatch{},
 	"ChatContentPage":                       api.ChatContentPage{},

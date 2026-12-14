@@ -181,10 +181,7 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"progress":                eval.PlanProgress.ProgressChecklist,
 		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
 	}}
-	profile := sess.AgentType
-	if profile == "" {
-		profile = "coordinator"
-	}
+	profile := strings.TrimSpace(sess.AgentType)
 	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
 	if err == nil {
 		err = toolrejection.RenderReject(tr, nil)

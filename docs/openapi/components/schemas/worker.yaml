@@ -199,6 +199,46 @@ components:
           type: array
           items: { type: string }
         reason: { type: string }
+    ChangedPathGroup:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [segment, files, in_scope]
+      properties:
+        segment:
+          type: string
+        files:
+          type: integer
+        in_scope:
+          type: integer
+    ChangedPathSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required: [files, deleted, directories]
+      properties:
+        files:
+          type: integer
+        deleted:
+          type: integer
+        directories:
+          type: integer
+        groups:
+          type: array
+          items:
+            $ref: worker.yaml#/components/schemas/ChangedPathGroup
+        groups_omitted:
+          type: integer
+        groups_omitted_files:
+          type: integer
+        sample:
+          type: array
+          items:
+            type: string
+        omitted:
+          type: integer
+        paths_ref:
+          type: string
     WorkerChangeReport:
       x-go-generate: true
       type: object
@@ -208,6 +248,9 @@ components:
           type: array
           items:
             type: string
+        changed:
+          x-go-pointer: true
+          $ref: worker.yaml#/components/schemas/ChangedPathSummary
         workspace_dirty:
           type: boolean
         mutation_tools:

@@ -764,6 +764,7 @@ export type DraftStatusGroup = "discarded" | "open" | "settled";
 export const DRAFT_STATUS_GROUPS = {
   live: ["open"],
   committed: ["settled"],
+  step: ["settled"],
   withdrawn: ["discarded"],
   rejected: ["discarded"],
 } as const satisfies Record<DraftStatus, readonly DraftStatusGroup[]>;

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -195,16 +196,11 @@ func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string
 	if surfaceID == spawn.SurfaceImplementSynthesis {
 		return "agents/coordinator-surface-synthesis.md"
 	}
-	switch posture {
-	case api.SessionPostureOrchestrate:
-		return "agents/coordinator-surface-orchestrate.md"
-	case api.SessionPostureSpec:
-		return "agents/coordinator-surface-spec.md"
-	case api.SessionPostureVet:
-		return "agents/coordinator-surface-vet.md"
-	default:
-		return "agents/coordinator-surface-build.md"
+	tmpl, err := sessionposture.SurfaceTemplate(posture)
+	if err != nil {
+		return ""
 	}
+	return tmpl
 }
 
 func resolveSurfaceTemplate(surfaceID string, runCtx api.CoordinatorRunContext, posture api.SessionPosture) string {

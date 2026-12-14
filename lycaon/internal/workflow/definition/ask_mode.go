@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/evidence"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -21,10 +22,14 @@ func (m Manifest) PhaseRequiresAgent(phaseID string) bool {
 	}
 	if def.BlueprintWrite || def.ReviewLoop != nil || def.HumanApproval != nil ||
 		def.ContentReview != nil || len(def.TouchPaths) > 0 || def.InvokeWorkflow != nil || def.MayHostHold() ||
-		def.ParallelTask != nil && def.ParallelTask.MaxWriteWorkers > 0 ||
-		api.SessionPosture(def.OnEnter.SetPosture) == api.SessionPostureVet ||
-		api.SessionPosture(def.OnEnter.SetPosture) == api.SessionPostureSpec {
+		def.ParallelTask != nil && def.ParallelTask.MaxWriteWorkers > 0 {
 		return true
+	}
+	if def.OnEnter.SetPosture != "" {
+		requiresAgent, err := sessionposture.RequiresAgent(api.SessionPosture(def.OnEnter.SetPosture))
+		if err != nil || requiresAgent {
+			return true
+		}
 	}
 	if slices.Contains(PhaseEvidenceRequirements(m, phaseID), string(evidence.GateTypeVerify)) {
 		return true

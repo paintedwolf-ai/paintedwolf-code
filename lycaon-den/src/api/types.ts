@@ -8548,7 +8548,7 @@ export interface components {
          */
         ActionResultOutcome: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "cancellation_requested" | "canceled";
         /** @enum {string} */
-        DraftStatus: "live" | "committed" | "withdrawn" | "rejected";
+        DraftStatus: "live" | "committed" | "step" | "withdrawn" | "rejected";
         /**
          * @description Lifecycle state of one command program receipt.
          * @enum {string}
@@ -13412,6 +13412,22 @@ export interface components {
              */
             base_overlay_id?: string;
         };
+        ChangedPathGroup: {
+            segment: string;
+            files: number;
+            in_scope: number;
+        };
+        ChangedPathSummary: {
+            files: number;
+            deleted: number;
+            directories: number;
+            groups?: components["schemas"]["ChangedPathGroup"][];
+            groups_omitted?: number;
+            groups_omitted_files?: number;
+            sample?: string[];
+            omitted?: number;
+            paths_ref?: string;
+        };
         WorkerDiffStat: {
             path: string;
             insertions: number;
@@ -13419,6 +13435,7 @@ export interface components {
         };
         WorkerChangeReport: {
             changed_paths?: string[];
+            changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
             mutation_tools?: string[];
             survey_tools?: string[];
@@ -35035,6 +35052,8 @@ export type WorkspaceNotClonableReason = components["schemas"]["WorkspaceNotClon
 export type WorkspacePreparation = components["schemas"]["WorkspacePreparation"];
 export type TaskScopeMode = components["schemas"]["TaskScopeMode"];
 export type TaskScope = components["schemas"]["TaskScope"];
+export type ChangedPathGroup = components["schemas"]["ChangedPathGroup"];
+export type ChangedPathSummary = components["schemas"]["ChangedPathSummary"];
 export type WorkerDiffStat = components["schemas"]["WorkerDiffStat"];
 export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];

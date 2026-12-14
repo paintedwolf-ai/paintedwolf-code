@@ -7,7 +7,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ValidSessionPosture reports whether s is a known SessionPosture value.
+// Valid reports whether p is a known SessionPosture value.
+func Valid(p api.SessionPosture) bool {
+	return slices.Contains(api.AllSessionPostureValues(), p)
+}
+
+// ValidSessionPosture reports whether s is a known SessionPosture value after
+// trimming surrounding whitespace.
 func ValidSessionPosture(s string) bool {
-	return slices.Contains(api.AllSessionPostureValues(), api.SessionPosture(strings.TrimSpace(s)))
+	return Valid(api.SessionPosture(strings.TrimSpace(s)))
 }
