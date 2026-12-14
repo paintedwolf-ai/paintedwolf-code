@@ -8,17 +8,13 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type workspaceReceiptBinder interface {
-	BindVerificationReceipt(jobID, childSessionID, workspacePath, branchRoot, checkID, checkpointID string, scopeRoots []string) (observation.VerificationBinding, bool)
-}
 
 // Verify uses the ordinary confined verifier and evidence recorder
 // while the deterministic runner owns the worker's claim.
@@ -26,6 +22,7 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 	if !configdir.IsHarnessChannel() {
 		return nil, fmt.Errorf("worker preparation requires an isolated harness")
 	}
+	ctx = workercontext.WithJob(ctx, job.ID)
 	profile, err := m.Profiles.PromptToolProfile(ctx, child)
 	if err != nil {
 		return nil, err
@@ -117,11 +114,6 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 		return nil, fmt.Errorf("worker verification did not produce a source-bound terminal receipt")
 	}
 	m.Verification.RecordSourceRunEvidence(ctx, child.ID, child, "verify", *run)
-	if run.Verdict == api.SourceVerdictPassed {
-		if binder, ok := m.Workspaces.(workspaceReceiptBinder); ok {
-			binder.BindVerificationReceipt(job.ID, child.ID, job.WorkspacePath, tctx.Source.WorkerBranchRoot, run.CheckID, run.SourceRevision, nil)
-		}
-	}
 	if err := m.verifyPreparedWorkerEvidence(ctx, child, job, run); err != nil {
 		return nil, err
 	}
@@ -154,13 +146,10 @@ func (m *Service) verifyPreparedWorkerEvidence(ctx context.Context, child *api.S
 	if !retained {
 		return fmt.Errorf("worker validation was not retained by the evidence store")
 	}
-	if proof.Changed == nil || proof.Changed.Empty() {
-		return nil
-	}
 	status, reason, _ := workercompletion.SourceEvidenceView(proof)
-	expected := workercompletion.EvidenceStatusUnmet
-	if run.Verdict == api.SourceVerdictPassed {
-		expected = workercompletion.EvidenceStatusSatisfied
+	expected := workercompletion.EvidenceStatusSatisfied
+	if proof.Changed != nil && !proof.Changed.Empty() && run.Verdict != api.SourceVerdictPassed {
+		expected = workercompletion.EvidenceStatusUnmet
 	}
 	if status != expected {
 		return fmt.Errorf("prepared overlay validation is %s: %s", status, reason)
