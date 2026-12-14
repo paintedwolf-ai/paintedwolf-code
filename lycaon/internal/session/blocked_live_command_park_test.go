@@ -312,9 +312,25 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	}
 	assertSeedIntact("after failure")
 
-	// Add enough new transcript volume after the failed pass to cross the
-	// window-derived compaction watermark again, then retry with a working summarizer.
+	// Phase 2: immediate retry with no extra seed succeeds using the published
+	// recovery view without lowering the durable compaction threshold.
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "validated continuation"}))
+	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "retry")
+	testutil.FailErr(t, "immediate retry prompt", err)
+	mgr.Runner.History.Wait()
+	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
+	testutil.FailErr(t, "get session after immediate retry", err)
+	if got.CompactionGeneration < failedView.Generation {
+		t.Fatalf("immediate retry lost recovery generation: got %d, failed %d", got.CompactionGeneration, failedView.Generation)
+	}
+	if _, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID); viewErr != nil || !ok {
+		t.Fatalf("immediate retry lost compaction view: ok=%v err=%v", ok, viewErr)
+	}
+	assertSeedIntact("after immediate retry")
+
+	// Phase 3: later transcript pressure crosses the window-derived watermark
+	// again and enriches the continuation over the new source range while
+	// keeping both original and appended canonical messages intact.
 	retrySeed := []api.Message{
 		{ID: "retry-seed-0", Role: api.MessageRoleUser, Content: block},
 		{ID: "retry-seed-1", Role: api.MessageRoleAssistant, Content: block},
@@ -323,20 +339,20 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	}
 	testutil.FailErr(t, "append retry pressure", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, retrySeed...))
 	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
-	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "retry")
-	testutil.FailErr(t, "retry prompt", err)
+	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "enrich")
+	testutil.FailErr(t, "enrichment prompt", err)
 	mgr.Runner.History.Wait()
 	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
-	testutil.FailErr(t, "get session after retry", err)
+	testutil.FailErr(t, "get session after enrichment", err)
 	if got.CompactionGeneration <= failedView.Generation {
-		t.Fatalf("successful retry did not advance compaction generation: got %d, failed %d", got.CompactionGeneration, failedView.Generation)
+		t.Fatalf("enrichment did not advance compaction generation: got %d, failed %d", got.CompactionGeneration, failedView.Generation)
 	}
 	retryView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
 	if viewErr != nil || !ok || retryView.Continuation == nil {
-		t.Fatalf("successful retry view: ok=%v err=%v", ok, viewErr)
+		t.Fatalf("enrichment view: ok=%v err=%v", ok, viewErr)
 	}
-	if retryView.Continuation.Reason == "references_only" || retryView.Continuation.SummaryThroughOrd == 0 {
-		t.Fatalf("successful retry did not enrich continuation: reason=%q summary_through_ord=%d", retryView.Continuation.Reason, retryView.Continuation.SummaryThroughOrd)
+	if retryView.Continuation.Reason == "references_only" || retryView.Continuation.SummaryThroughOrd <= failedView.CoveredThroughOrd {
+		t.Fatalf("enrichment did not summarize past failed baseline: reason=%q summary_through_ord=%d failed_covered=%d", retryView.Continuation.Reason, retryView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd)
 	}
 	hasSummary := false
 	for _, fact := range retryView.Continuation.Summary.Facts {
@@ -346,9 +362,21 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		}
 	}
 	if !hasSummary {
-		t.Fatalf("successful retry continuation facts = %+v, want validated continuation", retryView.Continuation.Summary.Facts)
+		t.Fatalf("enrichment continuation facts = %+v, want validated continuation", retryView.Continuation.Summary.Facts)
 	}
-	assertSeedIntact("after retry")
+	assertSeedIntact("after enrichment")
+	allCanonical, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "list canonical history for retry additions", err)
+	byID := make(map[string]api.Message, len(allCanonical))
+	for _, msg := range allCanonical {
+		byID[msg.ID] = msg
+	}
+	for _, added := range retrySeed {
+		gotMsg, exists := byID[added.ID]
+		if !exists || gotMsg.Role != added.Role || gotMsg.Content != added.Content {
+			t.Fatalf("canonical retry addition %q mutated or missing: exists=%v role=%q len=%d", added.ID, exists, gotMsg.Role, len(gotMsg.Content))
+		}
+	}
 }
 
 func TestWorkerChildProjectDirIsDelegationNotOverlay(t *testing.T) {
