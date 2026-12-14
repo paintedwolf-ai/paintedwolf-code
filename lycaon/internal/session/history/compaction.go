@@ -200,7 +200,7 @@ func (m *Service) loadCompactionPage(ctx context.Context, sess *api.Session) ([]
 	}
 	if missing := firstGroupUnansweredCalls(suffix); len(missing) > 0 {
 		var stillInFlight bool
-		suffix, hasMore, stillInFlight, err = m.completeFirstToolGroup(ctx, sess.ID, suffix, missing, hasMore, bounds)
+		suffix, hasMore, stillInFlight, err = completeFirstToolGroup(ctx, m.transcriptStore, sess.ID, suffix, missing, hasMore, bounds)
 		if err != nil {
 			return nil, 0, "", 0, false, err
 		}
