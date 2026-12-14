@@ -298,26 +298,35 @@ export async function resumeChatSession(
 
   if (cached) {
     if (!shouldApply()) return;
-    appStore.actions.restoreSessionChatSnapshot(cached);
-    // Cached data retains the requested session identity.
-    if (appStore.state.currentSession?.id?.trim() === sid) {
-      if (recents) registerRecentTitle(recents, cached.session);
-      const reconciled = await reconcileActiveScope(appStore, client, projects, {
-        resumeVisible: true,
-        fromSessionSwitch: true,
-        shouldApply,
-        signal: opts?.signal,
-      });
-      if (reconciled === undefined || !shouldApply()) return;
-      if (scope) rememberSessionChatFromStore(appStore, scope);
-      return;
+    if (opts?.projectId?.trim() && cached.session.project_id?.trim() !== opts.projectId.trim()) {
+      if (scope) dropSessionChatCache(scope);
+    } else {
+      appStore.actions.restoreSessionChatSnapshot(cached);
+      // Cached data retains the requested session identity.
+      if (appStore.state.currentSession?.id?.trim() === sid) {
+        if (recents) registerRecentTitle(recents, cached.session);
+        const reconciled = await reconcileActiveScope(appStore, client, projects, {
+          resumeVisible: true,
+          fromSessionSwitch: true,
+          shouldApply,
+          signal: opts?.signal,
+        });
+        if (reconciled === undefined || !shouldApply()) return;
+        if (scope) rememberSessionChatFromStore(appStore, scope);
+        return;
+      }
+      if (scope) dropSessionChatCache(scope);
     }
-    if (scope) dropSessionChatCache(scope);
   }
 
   const bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
   const { session, transcript } = bootstrap;
   if (!shouldApply()) return;
+  const expectedProjectId = opts?.projectId?.trim();
+  const actualProjectId = session.project_id?.trim();
+  if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {
+    throw new Error(`session ${sid} belongs to project ${actualProjectId}, expected ${expectedProjectId}`);
+  }
   const projectDir = session.workspace_path?.trim() ?? "";
   installSessionBootstrapChrome(appStore, bootstrap);
   resumeProjectEventsAfter(bootstrap.event_cursor);

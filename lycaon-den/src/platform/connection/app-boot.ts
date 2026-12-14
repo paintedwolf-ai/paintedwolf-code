@@ -37,7 +37,13 @@ import {
   type SessionSwitchDeps,
 } from "../../chat/session/session-switch.ts";
 import { prepareProjectScope } from "../../chat/session/prepare-project.ts";
-import { dropSessionChatCache, rememberSessionChatFromStore, restoreCachedSessionChat } from "../../chat/session/session-chat-cache.ts";
+import {
+  cacheSessionChatFromStore,
+  dropSessionChatCache,
+  restoreCachedSessionChat,
+} from "../../chat/session/session-chat-cache.ts";
+import { isSessionNotFoundError } from "../../chat/session/session-not-found.ts";
+import { SESSION_CREATE_PENDING_ID } from "../../chat/session/session-scope.ts";
 import {
   clearPersistedLastSessionSnapshot,
   parsePersistedSessionSnapshot,
@@ -82,7 +88,7 @@ function bootSessionSwitchDeps(
   projects: ProjectsStore,
 ): SessionSwitchDeps {
   return {
-    returnToHome: () => shell.clearToHome(),
+    returnToHome: () => shell.clearToHome({ preservePersistedSelection: true }),
     clearChatForSessionSwitch: (lock) =>
       appStore.actions.clearChatForSessionSwitch(lock),
     beginSessionResumeSwitch: (lock) =>
@@ -99,7 +105,7 @@ function bootSessionSwitchDeps(
     setConnected: () => shell.setConnection("connected"),
     prepareProject: (projectId) =>
       prepareProjectScope(appStore, projects, projectId),
-    snapshotSessionChat: () => rememberSessionChatFromStore(appStore),
+    snapshotSessionChat: () => cacheSessionChatFromStore(appStore),
     restoreCachedSessionChat: (scope) =>
       restoreCachedSessionChat(appStore, {
         projectId: scope.projectId,
@@ -125,24 +131,41 @@ async function abandonPersistedBootScope(stores: AppBootStores, signal?: AbortSi
   if (signal?.aborted) return;
   await persistAppState({
     lastActiveProjectId: undefined,
+    lastActiveSessionId: undefined,
     cachedProjects: undefined,
   });
   if (signal?.aborted) return;
   stores.appStore.actions.resetChatForSessionSwitch();
-  stores.shell.clearToHome();
+  stores.shell.clearToHome({ preservePersistedSelection: true });
+}
+
+function resetTransientBootScope(stores: AppBootStores): void {
+  stores.appStore.actions.resetChatForSessionSwitch();
+  stores.shell.clearToHome({ preservePersistedSelection: true });
 }
 
 /** Paint last session from disk before the sidecar connects. */
 function applyPersistedBootScope(stores: AppBootStores): boolean {
-  const projectId = getAppStateSnapshot().lastActiveProjectId?.trim();
+  const state = getAppStateSnapshot();
+  const projectId = state.lastActiveProjectId?.trim();
   if (!projectId) return false;
   if (!stores.projects.byId(projectId)) return false;
 
-  const persisted = parsePersistedSessionSnapshot(
-    getAppStateSnapshot().lastSessionSnapshot,
-  );
+  const persisted = parsePersistedSessionSnapshot(state.lastSessionSnapshot);
   if (!persisted) return false;
   if (persisted.scope.projectId !== projectId) return false;
+  const snapProjectId = persisted.session?.project_id?.trim();
+  if (snapProjectId && snapProjectId !== projectId) return false;
+
+  const rawSelectedSessionId = state.lastActiveSessionId?.trim();
+  const selectedSessionId =
+    rawSelectedSessionId && rawSelectedSessionId !== SESSION_CREATE_PENDING_ID
+      ? rawSelectedSessionId
+      : undefined;
+  // Never paint a cached transcript that belongs to a different session than the committed selection.
+  if (selectedSessionId && persisted.scope.sessionId !== selectedSessionId) {
+    return false;
+  }
 
   stores.appStore.actions.restoreSessionChatSnapshot(
     toSessionChatSnapshot(persisted),
@@ -173,7 +196,13 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
     const session = stores.appStore.state.currentSession;
     const sessionId = session?.id?.trim();
     const projectDir = session?.workspace_path?.trim();
-    if (!sessionId || !projectDir || sessionId !== fg.sessionId) {
+    const sessionProjectId = session?.project_id?.trim();
+    if (
+      !sessionId ||
+      !projectDir ||
+      sessionId !== fg.sessionId ||
+      (sessionProjectId && sessionProjectId !== projectId)
+    ) {
       throw new Error("boot reconcile: incomplete persisted session");
     }
     await reconcileActiveScope(
@@ -182,40 +211,73 @@ async function reconcileBootScope(stores: AppBootStores, signal?: AbortSignal): 
       stores.projects.state.projects,
       { resumeVisible: true, shouldApply: () => !signal?.aborted },
     );
-  } catch {
-    await abandonPersistedBootScope(stores, signal);
+  } catch (err) {
+    if (isSessionNotFoundError(err)) {
+      const missing = { projectId, sessionId: fg.sessionId };
+      handleSessionGone(missing);
+      await clearPersistedLastSessionSnapshot();
+      if (signal?.aborted) return;
+      await persistAppState({ lastActiveSessionId: undefined });
+      if (signal?.aborted) return;
+      stores.appStore.actions.resetChatForSessionSwitch();
+      stores.shell.evictConversation(projectId, fg.sessionId);
+      return;
+    }
+    if (!stores.projects.byId(projectId)) {
+      await abandonPersistedBootScope(stores, signal);
+      return;
+    }
+    resetTransientBootScope(stores);
   }
 }
 
 async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSignal): Promise<void> {
-  const projectId = getAppStateSnapshot().lastActiveProjectId?.trim();
+  const state = getAppStateSnapshot();
+  const projectId = state.lastActiveProjectId?.trim();
   if (!projectId) return;
 
   const client = getLycaonClient();
   if (!client) return;
 
   if (!stores.projects.byId(projectId)) {
-    await persistAppState({ lastActiveProjectId: undefined });
+    await persistAppState({
+      lastActiveProjectId: undefined,
+      lastActiveSessionId: undefined,
+      lastSessionSnapshot: undefined,
+    });
     if (signal?.aborted) return;
-    stores.shell.clearToHome();
+    stores.shell.clearToHome({ preservePersistedSelection: true });
     return;
   }
 
   stores.shell.beginStageSwitch({ projectId, kind: "cross-project" });
 
+  const rawSavedSessionId = state.lastActiveSessionId?.trim();
+  const savedSessionId =
+    rawSavedSessionId && rawSavedSessionId !== SESSION_CREATE_PENDING_ID
+      ? rawSavedSessionId
+      : undefined;
   const recent = stores.recents.state.recents.find(
     (row) => row.projectId === projectId,
   );
+  const targetSessionId = savedSessionId ?? recent?.sessionId;
   const deps = bootSessionSwitchDeps(stores.shell, stores.appStore, stores.projects);
 
-  if (recent) {
-    const scope = { projectId: recent.projectId, sessionId: recent.sessionId };
+  if (targetSessionId) {
+    const scope = { projectId, sessionId: targetSessionId };
     await runResumeSession({
       generation: shellSessionSwitchGeneration,
       scope,
       kind: "cross-project",
       deps,
       hasClient: true,
+      onSessionNotFound: async (missing) => {
+        handleSessionGone(missing);
+        await persistAppState({
+          lastActiveSessionId: undefined,
+          lastSessionSnapshot: undefined,
+        });
+      },
       hydrate: async ({ shouldApply }) => {
         await resumeChatSession(
           stores.appStore,
@@ -377,7 +439,7 @@ async function bootstrapAppBackend(
   const client = getLycaonClient();
   if (!client || !connected) {
     if (scopeFromDisk) {
-      await abandonPersistedBootScope(stores, signal);
+      resetTransientBootScope(stores);
     }
     return;
   }
@@ -396,7 +458,7 @@ async function bootstrapAppBackend(
     }
   } catch {
     if (scopeFromDisk) {
-      await abandonPersistedBootScope(stores, signal);
+      resetTransientBootScope(stores);
     }
   }
 

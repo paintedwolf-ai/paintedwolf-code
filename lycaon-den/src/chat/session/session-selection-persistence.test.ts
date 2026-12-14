@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DenAppStateV1 } from "../../../shared/app-state-types.ts";
 import { EMPTY_APP_STATE_V1 } from "../../../shared/app-state-types.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import type { Session } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import {
   flushAppState,
@@ -10,17 +12,22 @@ import {
 } from "../../store/app-state-snapshot.ts";
 import { createRecentsStore } from "../../store/recents-store.ts";
 import { createShellStore } from "../../store/shell-store.ts";
+import { parseAppState } from "../../platform/persistence/app-state-parse.ts";
 import {
+  cacheSessionChatFromStore,
   clearSessionChatCacheForTests,
   putSessionChatCache,
   rememberSessionChatFromStore,
   restoreCachedSessionChat,
 } from "./session-chat-cache.ts";
-import { parsePersistedSessionSnapshot } from "./session-chat-persist.ts";
+import {
+  forgetPersistedLastSessionSnapshot,
+  parsePersistedSessionSnapshot,
+} from "./session-chat-persist.ts";
 import { resumeChatSession } from "./session-lifecycle.ts";
+import { SESSION_CREATE_PENDING_ID } from "./session-scope.ts";
 import { createSessionSwitchGeneration, runResumeSession } from "./session-switch.ts";
 import { withBootstrap } from "./session-lifecycle-test-fixture.ts";
-import type { Session } from "../../api/types.ts";
 import { emptyProjects } from "../../test/projects-fixture.ts";
 
 let durableDoc: DenAppStateV1 = { ...EMPTY_APP_STATE_V1 };
@@ -52,7 +59,7 @@ function makeSession(projectId: string, sessionId: string, title: string): Sessi
     id: sessionId,
     owner_person_id: "00000000-0000-4000-8000-000000000002",
     project_id: projectId,
-    workspace_path: "/tmp/proj-1",
+    workspace_path: `/tmp/${projectId}`,
     posture: "build",
     status: "idle",
     title,
@@ -88,7 +95,23 @@ function seedCache(projectId: string, sessionId: string, title: string) {
   });
 }
 
-describe("session selection persistence across switches and cold boot", () => {
+function makeDeps(appStore: ReturnType<typeof createAppStore>, shell: ReturnType<typeof createShellStore>) {
+  return {
+    returnToHome: () => shell.clearToHome(),
+    clearChatForSessionSwitch: (lock?: string) => appStore.actions.clearChatForSessionSwitch(lock),
+    beginSessionResumeSwitch: (lock?: string) => appStore.actions.beginSessionResumeSwitch(lock),
+    completeChatSessionHydration: () => appStore.actions.completeChatSessionHydration(),
+    resetChat: () => appStore.actions.resetChatForSessionSwitch(),
+    reportError: vi.fn(),
+    openSession: (scope: { projectId: string; sessionId: string }) => shell.commitStageScope(scope),
+    setConnected: () => shell.setConnection("connected"),
+    snapshotSessionChat: () => cacheSessionChatFromStore(appStore),
+    restoreCachedSessionChat: (scope: { projectId: string; sessionId: string }) =>
+      restoreCachedSessionChat(appStore, scope),
+  };
+}
+
+describe("session selection persistence across switches and lifecycle", () => {
   afterEach(() => {
     durableDoc = { ...EMPTY_APP_STATE_V1 };
     resetAppStateSnapshotForTests();
@@ -96,7 +119,7 @@ describe("session selection persistence across switches and cold boot", () => {
     vi.clearAllMocks();
   });
 
-  it("same-project A -> B -> A with delayed reconciliation preserves A on flush before reconciliation completes", async () => {
+  it("same-project A -> B -> A (cached) with delayed reconciliation preserves A on flush before reconciliation completes", async () => {
     const projectId = "proj-1";
     const appStore = createAppStore();
     const shell = createShellStore("connected");
@@ -117,7 +140,7 @@ describe("session selection persistence across switches and cold boot", () => {
     rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-b" });
     await flushAppState();
 
-    // Controlled deferred reconciliation for switching B -> A (no sleeps).
+    // Controlled deferred reconciliation for switching B -> A (zero sleeps).
     let releaseBootstrap!: () => void;
     const bootstrapGate = new Promise<void>((resolve) => {
       releaseBootstrap = resolve;
@@ -139,26 +162,11 @@ describe("session selection persistence across switches and cold boot", () => {
       }),
     };
 
-    const deps = {
-      returnToHome: () => shell.clearToHome(),
-      clearChatForSessionSwitch: (lock?: string) => appStore.actions.clearChatForSessionSwitch(lock),
-      beginSessionResumeSwitch: (lock?: string) => appStore.actions.beginSessionResumeSwitch(lock),
-      completeChatSessionHydration: () => appStore.actions.completeChatSessionHydration(),
-      resetChat: () => appStore.actions.resetChatForSessionSwitch(),
-      reportError: vi.fn(),
-      openSession: (scope: { projectId: string; sessionId: string }) => shell.commitStageScope(scope),
-      setConnected: () => shell.setConnection("connected"),
-      snapshotSessionChat: () => rememberSessionChatFromStore(appStore),
-      restoreCachedSessionChat: (scope: { projectId: string; sessionId: string }) =>
-        restoreCachedSessionChat(appStore, scope),
-    };
-
-    // Initiate switch B -> A; foreground commits synchronously while reconciliation stays pending.
     const switchPromise = runResumeSession({
       generation,
       kind: "same-project",
       scope: { projectId, sessionId: "sess-a" },
-      deps,
+      deps: makeDeps(appStore, shell),
       hasClient: true,
       hydrate: async ({ shouldApply, signal }) => {
         await resumeChatSession(appStore, gatedClient, "sess-a", emptyProjects, recents, {
@@ -170,32 +178,201 @@ describe("session selection persistence across switches and cold boot", () => {
     });
 
     expect(shell.state.foreground).toEqual({ projectId, sessionId: "sess-a" });
-
-    // Flush durable app state BEFORE reconciliation finishes (simulates window close / restart).
     await flushAppState();
-
-    // Inspect durable persisted selection before reconciliation finishes.
-    const persistedSnap = parsePersistedSessionSnapshot(durableDoc.lastSessionSnapshot);
-    const durableSelectedSession =
-      (durableDoc as DenAppStateV1 & { lastActiveSessionId?: string }).lastActiveSessionId ??
-      persistedSnap?.scope.sessionId;
-    const inMemorySnap = parsePersistedSessionSnapshot(getAppStateSnapshot().lastSessionSnapshot);
 
     try {
       expect(durableDoc.lastActiveProjectId).toBe(projectId);
-      expect(durableSelectedSession).toBe("sess-a");
-      // Outgoing B must not overwrite persisted snapshot with B while A is foreground.
-      if (persistedSnap) {
-        expect(persistedSnap.scope.sessionId).toBe("sess-a");
-      }
-      if (inMemorySnap) {
-        expect(inMemorySnap.scope.sessionId).toBe("sess-a");
-      }
-      // Deliberate recents ordering remains untouched.
+      expect(durableDoc.lastActiveSessionId).toBe("sess-a");
       expect(recents.state.recents.map((r) => r.sessionId)).toEqual(["sess-b", "sess-a"]);
     } finally {
       releaseBootstrap();
       await switchPromise;
     }
+  });
+
+  it("uncached switch B -> C preserves C atomically on flush before bootstrap completes", async () => {
+    const projectId = "proj-1";
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+    const recents = createRecentsStore();
+    const generation = createSessionSwitchGeneration();
+
+    seedCache(projectId, "sess-b", "Session B");
+    restoreCachedSessionChat(appStore, { projectId, sessionId: "sess-b" });
+    shell.commitStageScope({ projectId, sessionId: "sess-b" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-b" });
+    await flushAppState();
+
+    let releaseBootstrap!: () => void;
+    const bootstrapGate = new Promise<void>((resolve) => {
+      releaseBootstrap = resolve;
+    });
+    const baseClient = withBootstrap({
+      getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+      listWorkers: vi.fn(async () => []),
+      listWorkflowRuns: vi.fn(async () => []),
+      listWorkflowCatalog: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+      listCheckpoints: vi.fn(async () => []),
+    });
+    const gatedClient = {
+      ...baseClient,
+      getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
+        if (sid === "sess-c") await bootstrapGate;
+        return baseClient.getSessionBootstrap(sid, opts);
+      }),
+    };
+
+    const switchPromise = runResumeSession({
+      generation,
+      kind: "same-project",
+      scope: { projectId, sessionId: "sess-c" },
+      deps: makeDeps(appStore, shell),
+      hasClient: true,
+      hydrate: async ({ shouldApply, signal }) => {
+        await resumeChatSession(appStore, gatedClient, "sess-c", emptyProjects, recents, {
+          projectId,
+          shouldApply,
+          signal,
+        });
+      },
+    });
+
+    await flushAppState();
+    try {
+      expect(durableDoc.lastActiveProjectId).toBe(projectId);
+      expect(durableDoc.lastActiveSessionId).toBe("sess-c");
+    } finally {
+      releaseBootstrap();
+      await switchPromise;
+    }
+  });
+
+  it("pending session creation never overwrites persisted selection until the real session commits", async () => {
+    const shell = createShellStore("connected");
+    shell.commitStageScope({ projectId: "proj-1", sessionId: "sess-a" });
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBe("proj-1");
+    expect(durableDoc.lastActiveSessionId).toBe("sess-a");
+
+    shell.commitStageScope({ projectId: "proj-2", sessionId: SESSION_CREATE_PENDING_ID });
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBe("proj-1");
+    expect(durableDoc.lastActiveSessionId).toBe("sess-a");
+
+    shell.commitStageScope({ projectId: "proj-2", sessionId: "sess-real" });
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBe("proj-2");
+    expect(durableDoc.lastActiveSessionId).toBe("sess-real");
+
+    // Parser also rejects any persisted pending placeholder.
+    const parsed = parseAppState({
+      version: 1,
+      recents: [],
+      lastActiveProjectId: "proj-2",
+      lastActiveSessionId: SESSION_CREATE_PENDING_ID,
+    });
+    expect(parsed.lastActiveProjectId).toBe("proj-2");
+    expect(parsed.lastActiveSessionId).toBeUndefined();
+  });
+
+  it("rapid switch A -> B -> C prevents stale B snapshot persistence from overwriting C", async () => {
+    const projectId = "proj-1";
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+
+    seedCache(projectId, "sess-b", "Session B");
+    seedCache(projectId, "sess-c", "Session C");
+
+    restoreCachedSessionChat(appStore, { projectId, sessionId: "sess-c" });
+    shell.commitStageScope({ projectId, sessionId: "sess-c" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-c" });
+    await flushAppState();
+
+    // Simulate a stale async completion attempting to persist B while C is selected.
+    const staleStore = createAppStore();
+    restoreCachedSessionChat(staleStore, { projectId, sessionId: "sess-b" });
+    rememberSessionChatFromStore(staleStore, { projectId, sessionId: "sess-b" });
+    await flushAppState();
+
+    expect(durableDoc.lastActiveProjectId).toBe(projectId);
+    expect(durableDoc.lastActiveSessionId).toBe("sess-c");
+    const persistedSnap = parsePersistedSessionSnapshot(durableDoc.lastSessionSnapshot);
+    expect(persistedSnap?.scope.sessionId).toBe("sess-c");
+  });
+
+  it("explicit Home and session retirement clear persisted selection and snapshot atomically", async () => {
+    const projectId = "proj-1";
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+
+    seedCache(projectId, "sess-a", "Session A");
+    restoreCachedSessionChat(appStore, { projectId, sessionId: "sess-a" });
+    shell.commitStageScope({ projectId, sessionId: "sess-a" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-a" });
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBe(projectId);
+    expect(durableDoc.lastActiveSessionId).toBe("sess-a");
+    expect(durableDoc.lastSessionSnapshot).toBeDefined();
+
+    // Explicit Home clears all three so no stale snapshot fallback can occur.
+    shell.clearToHome();
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBeUndefined();
+    expect(durableDoc.lastActiveSessionId).toBeUndefined();
+    expect(durableDoc.lastSessionSnapshot).toBeUndefined();
+
+    // Re-select and retire: retirement clears both lastActiveSessionId and lastSessionSnapshot.
+    shell.commitStageScope({ projectId, sessionId: "sess-a" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-a" });
+    await flushAppState();
+    await forgetPersistedLastSessionSnapshot({ projectId, sessionId: "sess-a" });
+    await flushAppState();
+    expect(durableDoc.lastActiveProjectId).toBe(projectId);
+    expect(durableDoc.lastActiveSessionId).toBeUndefined();
+    expect(durableDoc.lastSessionSnapshot).toBeUndefined();
+    expect(getAppStateSnapshot().lastActiveSessionId).toBeUndefined();
+  });
+
+  it("refuses to display a session owned by a different project", async () => {
+    const appStore = createAppStore();
+    const recents = createRecentsStore();
+    const client = withBootstrap({
+      getSession: vi.fn(async () => makeSession("proj-other", "sess-foreign", "Foreign")),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+      listWorkers: vi.fn(async () => []),
+      listWorkflowRuns: vi.fn(async () => []),
+      listWorkflowCatalog: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+      listCheckpoints: vi.fn(async () => []),
+    });
+
+    await expect(
+      resumeChatSession(appStore, client, "sess-foreign", emptyProjects, recents, {
+        projectId: "proj-1",
+      }),
+    ).rejects.toThrow(/belongs to project proj-other, expected proj-1/);
+    expect(appStore.state.currentSession).toBeNull();
+  });
+
+  it("evictConversation clears persisted session selection when permanent removal occurs", async () => {
+    const shell = createShellStore("connected");
+    const appStore = createAppStore();
+    seedCache("proj-1", "sess-gone", "Gone");
+    restoreCachedSessionChat(appStore, { projectId: "proj-1", sessionId: "sess-gone" });
+    shell.commitStageScope({ projectId: "proj-1", sessionId: "sess-gone" });
+    rememberSessionChatFromStore(appStore, { projectId: "proj-1", sessionId: "sess-gone" });
+    await flushAppState();
+
+    // Simulate permanent session removal handling.
+    const err = new LycaonApiError("not found", 404, "session_not_found");
+    expect(err.code).toBe("session_not_found");
+    shell.evictConversation("proj-1", "sess-gone");
+    await flushAppState();
+
+    expect(shell.state.foreground).toBeNull();
+    expect(durableDoc.lastActiveSessionId).toBeUndefined();
+    expect(durableDoc.lastSessionSnapshot).toBeUndefined();
   });
 });

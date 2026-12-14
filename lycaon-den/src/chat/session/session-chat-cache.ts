@@ -6,6 +6,7 @@ import type {
   SessionChatScope,
   SessionChatSnapshot,
 } from "./session-chat-snapshot.ts";
+import { getAppStateSnapshot } from "../../store/app-state-snapshot.ts";
 import { persistLastSessionSnapshot } from "./session-chat-persist.ts";
 import { flushTranscriptRowHeightsToDisk } from "../transcript/layout/transcript-row-heights-persist.ts";
 import { materializeTranscriptWindow } from "../transcript/layout/transcript-window.ts";
@@ -153,6 +154,28 @@ export function captureSessionChatFromStore(
   };
 }
 
+function isPersistedSelectionScope(scope: SessionChatScope): boolean {
+  const state = getAppStateSnapshot();
+  return (
+    state.lastActiveProjectId?.trim() === scope.projectId &&
+    state.lastActiveSessionId?.trim() === scope.sessionId
+  );
+}
+
+/** Cache the outgoing or active chat in memory without altering persisted cold-boot selection. */
+export function cacheSessionChatFromStore(
+  appStore: AppStore,
+  scope?: SessionChatScope,
+): void {
+  const resolved = scope ?? foregroundScope(appStore);
+  if (!resolved) return;
+  const snap = captureSessionChatFromStore(appStore, resolved);
+  if (snap) {
+    putSessionChatCache(snap);
+    void flushTranscriptRowHeightsToDisk().catch(() => undefined);
+  }
+}
+
 export function rememberSessionChatFromStore(
   appStore: AppStore,
   scope?: SessionChatScope,
@@ -162,7 +185,9 @@ export function rememberSessionChatFromStore(
   const snap = captureSessionChatFromStore(appStore, resolved);
   if (snap) {
     putSessionChatCache(snap);
-    void persistLastSessionSnapshot(snap).catch(() => undefined);
+    if (isPersistedSelectionScope(snap.scope)) {
+      void persistLastSessionSnapshot(snap).catch(() => undefined);
+    }
     void flushTranscriptRowHeightsToDisk().catch(() => undefined);
   }
 }

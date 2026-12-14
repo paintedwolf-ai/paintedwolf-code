@@ -219,12 +219,20 @@ export async function clearPersistedLastSessionSnapshot(): Promise<void> {
   await persistAppState({ lastSessionSnapshot: undefined });
 }
 
-/** Drops the cold-boot snapshot only when it belongs to the retired chat. */
+/** Drops the cold-boot snapshot and persisted selection only when they belong to the retired chat. */
 export async function forgetPersistedLastSessionSnapshot(scope: SessionChatScope): Promise<void> {
-  const raw = getAppStateSnapshot().lastSessionSnapshot;
+  const state = getAppStateSnapshot();
+  const raw = state.lastSessionSnapshot;
   const saved = isRecord(raw) ? parseScope(raw.scope) : null;
-  if (saved?.projectId !== scope.projectId || saved.sessionId !== scope.sessionId) return;
-  await clearPersistedLastSessionSnapshot();
+  const matchesSnap = saved?.projectId === scope.projectId && saved?.sessionId === scope.sessionId;
+  const matchesSelection =
+    state.lastActiveProjectId?.trim() === scope.projectId &&
+    state.lastActiveSessionId?.trim() === scope.sessionId;
+  if (!matchesSnap && !matchesSelection) return;
+  await persistAppState({
+    ...(matchesSnap ? { lastSessionSnapshot: undefined } : {}),
+    ...(matchesSelection ? { lastActiveSessionId: undefined } : {}),
+  });
 }
 
 export function seedSessionChatCacheFromPersisted(): SessionChatScope | null {

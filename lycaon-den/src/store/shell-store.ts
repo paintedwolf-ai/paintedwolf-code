@@ -1,6 +1,8 @@
 import { createStore } from "solid-js";
+import { SESSION_CREATE_PENDING_ID } from "../chat/session/session-scope.ts";
 import type { SidecarConnectionStatus } from "../platform/connection/backend.ts";
 import { persistAppStateInBackground } from "./app-state-background-write.ts";
+import { getAppStateSnapshot } from "./app-state-snapshot.ts";
 
 export type DraftTarget =
   | { kind: "new-project" }
@@ -39,8 +41,38 @@ export type ShellStoreState = {
   opening: WorkspaceOpening | null;
 };
 
-function persistLastActiveProject(projectId: string | undefined): void {
-  void persistAppStateInBackground({ lastActiveProjectId: projectId });
+function persistSelectedScope(scope: { projectId: string; sessionId: string }): void {
+  const projectId = scope.projectId.trim();
+  const sessionId = scope.sessionId.trim();
+  if (!projectId || !sessionId || sessionId === SESSION_CREATE_PENDING_ID) return;
+  void persistAppStateInBackground({
+    lastActiveProjectId: projectId,
+    lastActiveSessionId: sessionId,
+  });
+}
+
+function clearPersistedSelection(): void {
+  void persistAppStateInBackground({
+    lastActiveProjectId: undefined,
+    lastActiveSessionId: undefined,
+    lastSessionSnapshot: undefined,
+  });
+}
+
+function clearPersistedSessionIfSelected(projectId: string, sessionId: string): void {
+  const state = getAppStateSnapshot();
+  const matchesSelected =
+    state.lastActiveProjectId?.trim() === projectId &&
+    state.lastActiveSessionId?.trim() === sessionId;
+  const rawSnap = state.lastSessionSnapshot as { scope?: { projectId?: string; sessionId?: string } } | undefined;
+  const matchesSnap =
+    rawSnap?.scope?.projectId?.trim() === projectId &&
+    rawSnap?.scope?.sessionId?.trim() === sessionId;
+  if (!matchesSelected && !matchesSnap) return;
+  void persistAppStateInBackground({
+    ...(matchesSelected ? { lastActiveSessionId: undefined } : {}),
+    ...(matchesSnap ? { lastSessionSnapshot: undefined } : {}),
+  });
 }
 
 export function createShellStore(initialConnection: SidecarConnectionStatus) {
@@ -91,14 +123,16 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
     return sessionId === undefined || bound.sessionId === sessionId ? current.launch : null;
   }
 
-  function clearToHome() {
+  function clearToHome(opts?: { preservePersistedSelection?: boolean }) {
     setState({
       activeProjectId: null,
       foreground: null,
       launch: null,
       opening: null,
     });
-    persistLastActiveProject(undefined);
+    if (!opts?.preservePersistedSelection) {
+      clearPersistedSelection();
+    }
   }
 
   return {
@@ -175,7 +209,7 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
         launch: launchInto(opts.projectId, opts.sessionId),
         opening: null,
       });
-      persistLastActiveProject(opts.projectId);
+      persistSelectedScope({ projectId: opts.projectId, sessionId: opts.sessionId });
     },
     clearToHome,
     evictConversation(projectId: string, sessionId: string) {
@@ -183,6 +217,7 @@ export function createShellStore(initialConnection: SidecarConnectionStatus) {
       if (fg?.projectId === projectId && fg.sessionId === sessionId) {
         setState({ foreground: null });
       }
+      clearPersistedSessionIfSelected(projectId.trim(), sessionId.trim());
     },
     evictProjectConversations(projectId: string) {
       if (current.activeProjectId === projectId) {

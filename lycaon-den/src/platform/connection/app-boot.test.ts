@@ -403,7 +403,11 @@ describe("startAppBoot", () => {
     await vi.waitFor(() => expect(projects.hydrate).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(resetChatForSessionSwitch).toHaveBeenCalledOnce());
     expect(shell.state.activeProjectId).toBeNull();
-    expect(persistAppState).toHaveBeenCalledWith({ lastActiveProjectId: undefined });
+    expect(persistAppState).toHaveBeenCalledWith({
+      lastActiveProjectId: undefined,
+      lastActiveSessionId: undefined,
+      cachedProjects: undefined,
+    });
     expect(clearPersistedLastSessionSnapshot).toHaveBeenCalled();
   });
 
@@ -514,5 +518,187 @@ describe("startAppBoot", () => {
 
     expect(applyBootAppStateSnapshot).toHaveBeenCalledOnce();
     expect(subscribeAppStateBroadcast).toHaveBeenCalledOnce();
+  });
+
+  it("never paints a mismatched snapshot and restores lastActiveSessionId over recents[0]", async () => {
+    const bootState = {
+      version: 1 as const,
+      recents: [
+        { projectId: "proj-1", sessionId: "sess-b", title: "B" },
+        { projectId: "proj-1", sessionId: "sess-a", title: "A" },
+      ],
+      lastActiveProjectId: "proj-1",
+      lastActiveSessionId: "sess-a",
+      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-b" } },
+    };
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValue({
+      scope: { projectId: "proj-1", sessionId: "sess-b" },
+      session: { id: "sess-b", project_id: "proj-1", workspace_path: "/tmp/proj-1" },
+    } as never);
+    const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
+      deps.openSession(scope);
+    });
+    const restoreSessionChatSnapshot = vi.fn();
+    const shell = createShellStore("offline");
+
+    await startAppBoot({
+      appStore: {
+        actions: {
+          setSidecarStatus: vi.fn(),
+          restoreSessionChatSnapshot,
+          resetChatForSessionSwitch: vi.fn(),
+        },
+      } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: {
+        load: vi.fn().mockResolvedValue(undefined),
+        state: { recents: bootState.recents },
+      } as never,
+      shell,
+    }, new AbortController().signal);
+
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce());
+    expect(restoreSessionChatSnapshot).not.toHaveBeenCalled();
+    expect(resume.mock.calls[0]?.[0].scope).toEqual({ projectId: "proj-1", sessionId: "sess-a" });
+    expect(shell.state.foreground).toEqual({ projectId: "proj-1", sessionId: "sess-a" });
+  });
+
+  it("preserves lastActiveSessionId across a host revision change instead of falling back to recents[0]", async () => {
+    const bootState = {
+      version: 1 as const,
+      recents: [
+        { projectId: "proj-1", sessionId: "sess-b", title: "B" },
+        { projectId: "proj-1", sessionId: "sess-a", title: "A" },
+      ],
+      lastActiveProjectId: "proj-1",
+      lastActiveSessionId: "sess-a",
+      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-a" } },
+    };
+    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce({
+      scope: { projectId: "proj-1", sessionId: "sess-a" },
+      session: { id: "sess-a", project_id: "proj-1", workspace_path: "/tmp/proj-1" },
+    } as never);
+    vi.mocked(persistedSnapshotMatchesRevision).mockReturnValue(false);
+    const resume = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementation(async ({ scope, deps }) => {
+      deps.openSession(scope);
+    });
+    const shell = createShellStore("offline");
+
+    await startAppBoot({
+      appStore: {
+        actions: {
+          setSidecarStatus: vi.fn(),
+          restoreSessionChatSnapshot: vi.fn(),
+          resetChatForSessionSwitch: vi.fn(),
+        },
+      } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: {
+        load: vi.fn().mockResolvedValue(undefined),
+        state: { recents: bootState.recents },
+      } as never,
+      shell,
+    }, new AbortController().signal);
+
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce());
+    expect(resume.mock.calls[0]?.[0].scope).toEqual({ projectId: "proj-1", sessionId: "sess-a" });
+    expect(clearPersistedLastSessionSnapshot).toHaveBeenCalled();
+  });
+
+  it("transient offline boot clears the live stage without wiping persisted selection", async () => {
+    vi.mocked(connectAppBackend).mockRejectedValueOnce(new Error("transient offline"));
+    const bootState = {
+      version: 1 as const,
+      recents: [],
+      lastActiveProjectId: "proj-1",
+      lastActiveSessionId: "sess-a",
+      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-a" } },
+    };
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce({
+      scope: { projectId: "proj-1", sessionId: "sess-a" },
+      session: { id: "sess-a", project_id: "proj-1", workspace_path: "/tmp/proj-1" },
+    } as never);
+    const shell = createShellStore("offline");
+    const resetChatForSessionSwitch = vi.fn();
+
+    await startAppBoot({
+      appStore: {
+        actions: {
+          setSidecarStatus: vi.fn(),
+          restoreSessionChatSnapshot: vi.fn(),
+          resetChatForSessionSwitch,
+        },
+      } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        hydrate: vi.fn().mockResolvedValue(undefined),
+        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
+        state: { registry: unloaded(), projects: [{ id: "proj-1" }] },
+      } as never,
+      recents: {
+        load: vi.fn().mockResolvedValue(undefined),
+        state: { recents: [] },
+      } as never,
+      shell,
+    }, new AbortController().signal);
+
+    await vi.waitFor(() => expect(resetChatForSessionSwitch).toHaveBeenCalledOnce());
+    expect(shell.state.activeProjectId).toBeNull();
+    expect(persistAppState).not.toHaveBeenCalledWith(
+      expect.objectContaining({ lastActiveProjectId: undefined }),
+    );
+    expect(clearPersistedLastSessionSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("refuses to paint a boot snapshot whose session project_id disagrees with lastActiveProjectId", async () => {
+    const bootState = {
+      version: 1 as const,
+      recents: [],
+      lastActiveProjectId: "proj-1",
+      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-foreign" } },
+    };
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce({
+      scope: { projectId: "proj-1", sessionId: "sess-foreign" },
+      session: { id: "sess-foreign", project_id: "proj-other", workspace_path: "/tmp/proj-other" },
+    } as never);
+    const restoreSessionChatSnapshot = vi.fn();
+    const shell = createShellStore("offline");
+
+    await startAppBoot({
+      appStore: {
+        actions: {
+          setSidecarStatus: vi.fn(),
+          restoreSessionChatSnapshot,
+          resetChatForSessionSwitch: vi.fn(),
+        },
+      } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: {
+        load: vi.fn().mockResolvedValue(undefined),
+        state: { recents: [] },
+      } as never,
+      shell,
+    }, new AbortController().signal);
+
+    expect(restoreSessionChatSnapshot).not.toHaveBeenCalled();
   });
 });

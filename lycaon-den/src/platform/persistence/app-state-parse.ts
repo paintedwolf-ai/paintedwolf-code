@@ -619,6 +619,7 @@ function capState(state: DenAppStateV1): DenAppStateV1 {
     version: APP_STATE_VERSION,
     recents: state.recents.slice(0, RECENTS_CAP),
     lastActiveProjectId: state.lastActiveProjectId,
+    lastActiveSessionId: state.lastActiveSessionId,
     cachedProjects: state.cachedProjects?.slice(0, CACHED_PROJECTS_CAP),
     lastSessionSnapshot: state.lastSessionSnapshot,
     transcriptRowHeights: state.transcriptRowHeights?.slice(
@@ -702,11 +703,20 @@ function parseCurrentAppState(doc: AppStateDoc): DenAppStateV1 {
     typeof doc.lastActiveProjectId === "string" && doc.lastActiveProjectId.trim()
       ? doc.lastActiveProjectId
       : undefined;
+  const rawLastActiveSessionId =
+    typeof doc.lastActiveSessionId === "string" ? doc.lastActiveSessionId.trim() : "";
+  const lastActiveSessionId =
+    rawLastActiveSessionId && rawLastActiveSessionId !== "__creating__"
+      ? rawLastActiveSessionId
+      : undefined;
 
   return capState({
     version: APP_STATE_VERSION,
     recents,
     ...(lastActiveProjectId !== undefined ? { lastActiveProjectId } : {}),
+    ...(lastActiveProjectId !== undefined && lastActiveSessionId !== undefined
+      ? { lastActiveSessionId }
+      : {}),
     ...(cachedProjects !== undefined ? { cachedProjects } : {}),
     ...(doc.lastSessionSnapshot !== undefined
       ? { lastSessionSnapshot: doc.lastSessionSnapshot }
