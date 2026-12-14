@@ -1,0 +1,187 @@
+package turnsettlement
+
+import (
+	"context"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/batchcontrol"
+	"github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type spyWorkflowPhases struct{ called int }
+
+func (s *spyWorkflowPhases) ReconcileTurnCompletion(context.Context, string) error {
+	s.called++
+	return nil
+}
+
+type spyWorkflowReports struct{ called int }
+
+func (s *spyWorkflowReports) MaybeDeliverTopologyReport(context.Context, string, string) error {
+	s.called++
+	return nil
+}
+
+type spyWorkflowPolicy struct{ assertCalled int }
+
+func (s *spyWorkflowPolicy) AssertSessionCompletion(context.Context, string) error {
+	s.assertCalled++
+	return nil
+}
+func (*spyWorkflowPolicy) CurrentPhase(context.Context, string) string { return "execute" }
+
+func TestFinishAndSettlePending_SideReplyPreservesAssignmentAndDeferredEligibility(t *testing.T) {
+	sessionStore := storetest.New(t, "proj-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
+
+	status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+	status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	phases := &spyWorkflowPhases{}
+	reports := &spyWorkflowReports{}
+	policy := &spyWorkflowPolicy{}
+
+	svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+	svc.SetRuntime(rt)
+	svc.SetWorkflow(&WorkflowDomains{
+		Phases:  phases,
+		Policy:  policy,
+		Reports: reports,
+	})
+
+	svc.Begin(sess.ID)
+	sideReply := &promptresult.EligibilityDisposition{
+		Status:               promptresult.EligibilityStatusSideReply,
+		WorkerGeneration:     10,
+		ProgressVersion:      3,
+		RunID:                "run-1",
+		IntentID:             "u2",
+		PendingProgressCount: 2,
+		HasActiveWorkers:     true,
+	}
+	svc.NoteEligibility(sess.ID, sideReply)
+	if got := svc.Eligibility(sess.ID); !got.IsSideReply() {
+		t.Fatalf("Eligibility before Finish = %+v, want side_reply", got)
+	}
+
+	testutil.FailErr(t, "finish side reply turn", svc.Finish(t.Context(), sess.ID, false, false, ""))
+	if phases.called != 0 || reports.called != 0 || policy.assertCalled != 0 {
+		t.Fatalf("side reply must not reconcile/deliver/assert workflow completion: phases=%d reports=%d assert=%d",
+			phases.called, reports.called, policy.assertCalled)
+	}
+	// Deferred eligibility remains readable until SettlePending consumes it.
+	if got := svc.Eligibility(sess.ID); !got.IsSideReply() {
+		t.Fatalf("deferred Eligibility after Finish = %+v, want side_reply", got)
+	}
+
+	testutil.FailErr(t, "settle pending side reply turn", svc.SettlePending(t.Context(), sess.ID))
+	if policy.assertCalled != 0 {
+		t.Fatalf("SettlePending for side reply must not call AssertSessionCompletion, got %d", policy.assertCalled)
+	}
+	if got := svc.Eligibility(sess.ID); got != nil {
+		t.Fatalf("Eligibility after SettlePending must be cleared, got %+v", got)
+	}
+}
+
+func TestFinish_OnTurnCompleteObservesEligibilityForOrdinaryAndSideReply(t *testing.T) {
+	cases := []struct {
+		name        string
+		hostTurn    bool
+		workersIdle bool
+		disp        *promptresult.EligibilityDisposition
+		wantStatus  promptresult.EligibilityStatus
+		wantPending bool
+	}{
+		{
+			name:        "ordinary eligible host closeout visible during OnTurnComplete",
+			hostTurn:    true,
+			workersIdle: true,
+			disp: &promptresult.EligibilityDisposition{
+				Status:           promptresult.EligibilityStatusEligible,
+				WorkerGeneration: 14,
+				ProgressVersion:  5,
+				RunID:            "run-1",
+				IntentID:         "u1",
+			},
+			wantStatus:  promptresult.EligibilityStatusEligible,
+			wantPending: true,
+		},
+		{
+			name:        "side reply visible during OnTurnComplete while preserving continuation",
+			hostTurn:    true,
+			workersIdle: false,
+			disp: &promptresult.EligibilityDisposition{
+				Status:               promptresult.EligibilityStatusSideReply,
+				WorkerGeneration:     15,
+				ProgressVersion:      5,
+				RunID:                "run-1",
+				IntentID:             "u2",
+				PendingProgressCount: 2,
+				HasActiveWorkers:     true,
+			},
+			wantStatus:  promptresult.EligibilityStatusSideReply,
+			wantPending: false, // OnTurnComplete returns UserTurnContinues when workers are not idle.
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionStore := storetest.New(t, "proj-1")
+			sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
+
+			status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+			status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+			svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+			svc.SetRuntime(rt)
+
+			var observedInOnTurnComplete *promptresult.EligibilityDisposition
+			rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
+				GetSession: func(context.Context, string) (*api.Session, error) {
+					return sess, nil
+				},
+				WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) {
+					observedInOnTurnComplete = svc.Eligibility(sess.ID)
+					return tc.workersIdle, nil
+				},
+			})
+
+			svc.Begin(sess.ID)
+			svc.NoteEligibility(sess.ID, tc.disp)
+			testutil.FailErr(t, "finish turn", svc.Finish(t.Context(), sess.ID, false, tc.hostTurn, ""))
+
+			if observedInOnTurnComplete == nil || observedInOnTurnComplete.Status != tc.wantStatus {
+				t.Fatalf("OnTurnComplete observed eligibility = %+v, want status %q", observedInOnTurnComplete, tc.wantStatus)
+			}
+			if observedInOnTurnComplete.WorkerGeneration != tc.disp.WorkerGeneration || observedInOnTurnComplete.ProgressVersion != tc.disp.ProgressVersion {
+				t.Fatalf("OnTurnComplete observed versions = (%d, %d), want (%d, %d)",
+					observedInOnTurnComplete.WorkerGeneration, observedInOnTurnComplete.ProgressVersion,
+					tc.disp.WorkerGeneration, tc.disp.ProgressVersion)
+			}
+			if gotPending := svc.Pending(sess.ID); gotPending != tc.wantPending {
+				t.Fatalf("Pending = %v, want %v", gotPending, tc.wantPending)
+			}
+			if !tc.wantPending {
+				if got := svc.Eligibility(sess.ID); got != nil {
+					t.Fatalf("continuing turn must clear transient eligibility after Finish, got %+v", got)
+				}
+			} else {
+				if got := svc.Eligibility(sess.ID); got == nil || got.Status != tc.wantStatus {
+					t.Fatalf("deferred eligibility after Finish = %+v, want %q", got, tc.wantStatus)
+				}
+			}
+		})
+	}
+}

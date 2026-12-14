@@ -3,8 +3,8 @@ id: COORDINATOR_HOST_TURN_REQUIRES_WAIT
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.batch_closed, paintedwolf.is_host_cycle_turn, paintedwolf.last_assistant, paintedwolf.pending_overlay_promote, paintedwolf.progress_has_open_steps, paintedwolf.surface_may_finish, paintedwolf.turn_tools, paintedwolf.workers_idle]
-when: '!paintedwolf.batch_closed && paintedwolf.is_host_cycle_turn && size(paintedwolf.turn_tools) == 0 && paintedwolf.last_assistant != "" && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish))'
+requires_facts: [paintedwolf.batch_closed, paintedwolf.is_host_cycle_turn, paintedwolf.last_assistant, paintedwolf.pending_overlay_promote, paintedwolf.progress_has_open_steps, paintedwolf.surface_may_finish, paintedwolf.workers_idle]
+when: '!paintedwolf.batch_closed && paintedwolf.is_host_cycle_turn && paintedwolf.last_assistant != "" && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish))'
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator

@@ -156,7 +156,7 @@ func TestBeforeFinishSkipsHostNoToolTurnWhenInvokeDisallowed(t *testing.T) {
 	}
 }
 
-func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T) {
+func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "..", "schemas"))
 	testutil.FailErr(t, "oar.NewLoader", err)
@@ -195,33 +195,45 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 		if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
 			t.Fatalf("attempt %d: got blocked=%v reject=%v, want %s", i+1, blocked, reject, progressOpenBeforeCloseoutCode)
 		}
+		if errors.Is(reject, guidance.ErrCloseoutStopped) {
+			t.Fatalf("attempt %d: expected normal corrective decision before exhaustion", i+1)
+		}
 	}
+	// Label rewrite alone cannot reset the unchanged blocked state allowance.
+	progressStore.snap = progress.Snapshot{
+		Rows: []progress.Row{
+			{ID: "p1", State: progress.ProgressStateDone, Label: "Done"},
+			{ID: "p2", State: progress.ProgressStatePending, Label: "Rewritten label only"},
+		},
+	}.WithDocumentVersion(2)
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, history, "Final summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if blocked || reject != nil {
-		t.Fatalf("after %d retries: got blocked=%v reject=%v, want waiver", synthesisDelayMaxPerPrompt, blocked, reject)
+	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("after %d retries on unchanged pending row: got blocked=%v reject=%v, want ErrCloseoutStopped (no waiver)", synthesisDelayMaxPerPrompt, blocked, reject)
 	}
 
-	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{Text: "next user prompt"})
-	reject, blocked = svc.BeforeFinish(
-		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
-	)
-	if blocked || reject != nil {
-		t.Fatalf("unchanged waived checklist on subsequent prompt: got blocked=%v reject=%v, want waiver preserved", blocked, reject)
-	}
-
+	// A substantive change (different pending row ID) starts a fresh allowance.
 	progressStore.snap = progress.Snapshot{
 		Rows: []progress.Row{
 			{ID: "p1", State: progress.ProgressStateDone, Label: "Done"},
 			{ID: "p3", State: progress.ProgressStatePending, Label: "Newly added item"},
 		},
-	}.WithDocumentVersion(2)
+	}.WithDocumentVersion(3)
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
-		t.Fatalf("updated checklist after waiver: got blocked=%v reject=%v, want %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("substantive checklist change: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	}
+
+	// A new user intent resets the cycle allowance.
+	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{Text: "next user prompt"})
+	reject, blocked = svc.BeforeFinish(
+		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
+	)
+	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("new user intent: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, progressOpenBeforeCloseoutCode)
 	}
 }
 
