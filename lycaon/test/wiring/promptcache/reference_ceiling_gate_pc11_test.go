@@ -529,19 +529,36 @@ func host48RestartBoot2CheckpointAndPrompt() (checkpointReply, boot2Prompt strin
 		"Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001."
 }
 
-// pc11ProfileWatchConditions reads profileID's declared watch_conditions from
-// the shipped tool profiles (executor_tool_metadata.go:121-126).
-func pc11ProfileWatchConditions(profiles []sandbox.ToolProfile, profileID string) []string {
+// pc11ConstrainSessionProfiles applies the host's session posture and mode
+// command_effects narrowing (internal/session/profiles/command_effects.go:54-73):
+// in Ask mode every profile's CommandEffects is intersected with read_only.
+func pc11ConstrainSessionProfiles(profiles []sandbox.ToolProfile, askMode bool) ([]sandbox.ToolProfile, error) {
+	out := slices.Clone(profiles)
+	if !askMode {
+		return out, nil
+	}
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	if err != nil {
+		return nil, fmt.Errorf("construct read-only command effects: %w", err)
+	}
+	for i := range out {
+		out[i].CommandEffects &= readOnly
+	}
+	return out, nil
+}
+
+// pc11ProfileByID looks up profileID in the shipped tool profiles.
+func pc11ProfileByID(profiles []sandbox.ToolProfile, profileID string) (sandbox.ToolProfile, bool) {
 	for _, p := range profiles {
 		if p.ID == profileID {
-			return slices.Clone(p.WatchConditions)
+			return p, true
 		}
 	}
-	return nil
+	return sandbox.ToolProfile{}, false
 }
 
 // pc11ProjectToolMetas applies host Ask/Build tool clamping and profile-specific
-// schema projection (ask_tool_plan.go:42, executor_tool_metadata.go:121-192,
+// schema projection (ask_tool_plan.go:42, executor_tool_metadata.go:108-205,
 // toolschema/projection.go:96-125, tools.ProjectProviderToolMeta) and returns
 // both the ordered provider ToolMetas and the ProjectedSchemas map for
 // prompts.TurnProjection (preparation.go:29-52).
@@ -552,19 +569,18 @@ func pc11ProjectToolMetas(
 	names []string,
 	askMode bool,
 ) ([]tools.ToolMeta, map[string]map[string]any, error) {
-	watchConditions := pc11ProfileWatchConditions(profiles, profileID)
+	constrained, err := pc11ConstrainSessionProfiles(profiles, askMode)
+	if err != nil {
+		return nil, nil, err
+	}
+	prof, _ := pc11ProfileByID(constrained, profileID)
+	watchConditions := slices.Clone(prof.WatchConditions)
+	waitConditions := slices.Clone(prof.WaitConditions)
 	hasWait := slices.Contains(names, "wait")
 	hasProgress := !askMode && slices.Contains(names, "update_progress")
-	buildEffects, err := toolcontract.NewCommandEffects(
-		toolcontract.CommandMutation,
-		toolcontract.CommandExternalExec,
-		toolcontract.CommandNetworkEgress,
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("construct build command effects: %w", err)
-	}
+	canPark := toolschema.CanParkCommand(profileID, hasWait, waitConditions)
 	opts := toolschema.ProjectOptions{
-		CommandReadOnly:     askMode,
+		CommandReadOnly:     askMode || !prof.CommandEffects.Allows(toolcontract.CommandExternalExec),
 		CommandHideProgress: !hasProgress,
 		AskMode:             askMode,
 	}
@@ -584,22 +600,24 @@ func pc11ProjectToolMetas(
 		rawArgs := meta.ArgsSchema
 		switch meta.Name {
 		case "command":
-			effects := buildEffects
-			externalHidden := false
-			if askMode {
-				effects = 0
-				externalHidden = true
-			}
+			// BuildForTestAt never calls SetCommandExternalHidden(true).
 			projectedMeta := toolexecution.ProjectCommandMeta(tools.ToolMeta{
 				Name:               meta.Name,
 				Description:        meta.Description,
 				DescriptionEffects: meta.DescriptionEffects,
 				ArgsSchema:         meta.ArgsSchema,
-			}, effects, externalHidden)
+			}, prof.CommandEffects, false)
 			desc = projectedMeta.Description
 			rawArgs = projectedMeta.ArgsSchema
-			if !hasWait {
+			if !canPark {
 				rawArgs = toolschema.PruneCommandParkSchema(rawArgs)
+			}
+		case "wait":
+			if len(waitConditions) > 0 {
+				rawArgs = toolschema.NarrowToolSchema("wait", rawArgs, toolschema.ProjectOptions{
+					PruneWaitConditions: true,
+					WaitConditions:      waitConditions,
+				})
 			}
 		case "watch":
 			if len(watchConditions) > 0 {
@@ -613,6 +631,15 @@ func pc11ProjectToolMetas(
 						delivery["enum"] = []any{"collect"}
 					}
 					delete(properties, "standing")
+				}
+			}
+		case "watch_control":
+			// executor_tool_metadata.go:194-205 (pruneWatchControlSchema).
+			if profileID != prompts.CoordinatorProfileID {
+				if properties, ok := rawArgs["properties"].(map[string]any); ok {
+					if delivery, ok := properties["delivery"].(map[string]any); ok {
+						delivery["enum"] = []any{"collect"}
+					}
 				}
 			}
 		}
@@ -2456,26 +2483,33 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 		declaredAgents = prompts.ReadOnlyAgents(declaredAgents)
 	}
 	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+	constrainedProfiles, err := pc11ConstrainSessionProfiles(toolProfiles, askMode)
+	if err != nil {
+		return prompts.Reader{}, fmt.Errorf("constrain tool profiles %s: %w", surfaceID, err)
+	}
 	offered := plan.ImmediateNames()
-	_, projectedSchemas, err := pc11ProjectToolMetas(schemas, toolProfiles, prompts.CoordinatorProfileID, offered, askMode)
+	metas, projectedSchemas, err := pc11ProjectToolMetas(schemas, constrainedProfiles, prompts.CoordinatorProfileID, offered, askMode)
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("project tool schemas %s: %w", surfaceID, err)
 	}
+	projectedOffered := make([]string, 0, len(metas))
+	for _, m := range metas {
+		projectedOffered = append(projectedOffered, m.Name)
+	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		SessionMode:           string(mode),
-		Profiles:              toolProfiles,
-		Schemas:               schemas,
-		RootCount:             1,
-		WebSearch:             true,
-		PythonSession:         toolcontract.PythonSession{HasProject: true, AskMode: askMode},
-		CommandExternalHidden: askMode,
-		SessionScratchDir:     "/tmp/pc11-scratch",
-		SpawnAllowlist:        roster.Effective,
+		SessionMode:       string(mode),
+		Profiles:          constrainedProfiles,
+		Schemas:           schemas,
+		RootCount:         1,
+		WebSearch:         true,
+		PythonSession:     toolcontract.PythonSession{HasProject: true, AskMode: askMode},
+		SessionScratchDir: "/tmp/pc11-scratch",
+		SpawnAllowlist:    roster.Effective,
 	}, prompts.TurnProjection{
 		ProfileID:        prompts.CoordinatorProfileID,
 		SurfaceID:        surfaceID,
 		Plan:             plan,
-		Offered:          offered,
+		Offered:          projectedOffered,
 		ProjectedSchemas: projectedSchemas,
 	})
 	if err != nil {
@@ -2559,8 +2593,10 @@ func pc11RenderCoordinatorStandingPrompt(
 		}
 		prompts.MergeUnitVars(varsNoProc, blocksNoProc)
 	}
-	total := 0
-	for _, tpl := range []string{"agents/coordinator-core.md", surfaceTpl, modeTpl} {
+	// standing_prompt.go:162-191 joins CoordinatorCoreTemplate, ModeRefs, and
+	// SurfaceTemplate with "\n\n" into one standing system prompt message.
+	var parts []string
+	for _, tpl := range []string{"agents/coordinator-core.md", modeTpl, surfaceTpl} {
 		rendered, rErr := engine.Render(context.Background(), tpl, vars)
 		if rErr != nil {
 			return 0, fmt.Errorf("render %s (%s): %w", tpl, surfaceID, rErr)
@@ -2572,11 +2608,13 @@ func pc11RenderCoordinatorStandingPrompt(
 		if rendered != renderedNoProc {
 			return 0, fmt.Errorf("standing template %s (%s) consumed units.procedures (would double-count RenderToolProceduresBlock)", tpl, surfaceID)
 		}
-		n, cErr := counter.Count(rendered)
-		if cErr != nil {
-			return 0, fmt.Errorf("count %s (%s): %w", tpl, surfaceID, cErr)
+		if trimmed := strings.TrimSpace(rendered); trimmed != "" {
+			parts = append(parts, trimmed)
 		}
-		total += n
+	}
+	total, cErr := counter.Count(strings.Join(parts, "\n\n"))
+	if cErr != nil {
+		return 0, fmt.Errorf("count standing prompt (%s): %w", surfaceID, cErr)
 	}
 	procBlock, pErr := inject.RenderToolProceduresBlock(context.Background(), renderer, synthSessionID, reader)
 	if pErr != nil {
@@ -2744,25 +2782,32 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 			declaredAgents = prompts.ReadOnlyAgents(declaredAgents)
 		}
 		roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
-		_, projectedSchemas, pErr := pc11ProjectToolMetas(schemas, toolProfiles, prompts.CoordinatorProfileID, offered, askMode)
+		constrainedProfiles, cErr := pc11ConstrainSessionProfiles(toolProfiles, askMode)
+		if cErr != nil {
+			return "", fmt.Errorf("constrain tool profiles for board %s: %w", surfaceID, cErr)
+		}
+		metas, projectedSchemas, pErr := pc11ProjectToolMetas(schemas, constrainedProfiles, prompts.CoordinatorProfileID, offered, askMode)
 		if pErr != nil {
 			return "", fmt.Errorf("project tool schemas for board %s: %w", surfaceID, pErr)
 		}
+		projectedOffered := make([]string, 0, len(metas))
+		for _, m := range metas {
+			projectedOffered = append(projectedOffered, m.Name)
+		}
 		reader, err = prompts.NewReader(prompts.HostFacts{
-			SessionMode:           string(mode),
-			Profiles:              toolProfiles,
-			Schemas:               schemas,
-			RootCount:             1,
-			WebSearch:             true,
-			PythonSession:         toolcontract.PythonSession{HasProject: true, AskMode: askMode},
-			CommandExternalHidden: askMode,
-			SessionScratchDir:     "/tmp/pc11-scratch",
-			SpawnAllowlist:        roster.Effective,
+			SessionMode:       string(mode),
+			Profiles:          constrainedProfiles,
+			Schemas:           schemas,
+			RootCount:         1,
+			WebSearch:         true,
+			PythonSession:     toolcontract.PythonSession{HasProject: true, AskMode: askMode},
+			SessionScratchDir: "/tmp/pc11-scratch",
+			SpawnAllowlist:    roster.Effective,
 		}, prompts.TurnProjection{
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        surfaceID,
 			Plan:             plan,
-			Offered:          offered,
+			Offered:          projectedOffered,
 			ProjectedSchemas: projectedSchemas,
 		})
 	}
@@ -2927,7 +2972,7 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 	buildPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
-		counter, "implement_investigate", "agents/coordinator-surface-build.md", "agents/coordinator-mode-implement-investigate.md",
+		counter, "implement_investigate", "agents/coordinator-surface-investigate.md", "agents/coordinator-mode-implement-investigate.md",
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -3154,7 +3199,7 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 	fitBuildPrompt, err := pc11RenderCoordinatorStandingPrompt(
-		hostEst, "implement_investigate", "agents/coordinator-surface-build.md", "agents/coordinator-mode-implement-investigate.md",
+		hostEst, "implement_investigate", "agents/coordinator-surface-investigate.md", "agents/coordinator-mode-implement-investigate.md",
 	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -7701,8 +7746,17 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if _, hasStanding := coordWatchProps["standing"]; !hasStanding {
 		t.Fatalf("coordinator watch schema should retain standing property")
 	}
-	_, workerProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, "explore_readonly", []string{"watch"}, false)
-	testutil.FailErr(t, "pc11ProjectToolMetas explore_readonly watch", err)
+	_, workerProjected, err := pc11ProjectToolMetas(catalog, toolProfiles, "explore_readonly", []string{"command", "watch"}, false)
+	testutil.FailErr(t, "pc11ProjectToolMetas explore_readonly command+watch", err)
+	workerCmdProps, ok := workerProjected["command"]["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("explore_readonly command schema missing properties map")
+	}
+	for _, pruned := range toolschema.CommandReadOnlyPrunedFields() {
+		if _, stillPresent := workerCmdProps[pruned]; stillPresent {
+			t.Fatalf("explore_readonly command schema must prune %q (profile command_effects=[read_only])", pruned)
+		}
+	}
 	workerWatchProps, ok := workerProjected["watch"]["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("worker watch schema missing properties map")
@@ -7717,6 +7771,26 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	deliveryEnum, ok := deliveryProp["enum"].([]any)
 	if !ok || len(deliveryEnum) != 1 || deliveryEnum[0] != "collect" {
 		t.Fatalf("non-coordinator watch delivery enum = %#v, want [collect]", deliveryProp["enum"])
+	}
+	// Ask-mode ConstrainSessionProfiles control: observe_investigate must narrow
+	// profile command effects to read_only while implement_investigate retains
+	// mutation/external_exec.
+	askRdr, err := pc11CompileSurfaceToolPlan("observe_investigate")
+	testutil.FailErr(t, "pc11CompileSurfaceToolPlan observe_investigate", err)
+	buildRdr, err := pc11CompileSurfaceToolPlan("implement_investigate")
+	testutil.FailErr(t, "pc11CompileSurfaceToolPlan implement_investigate", err)
+	askVars, err := prompts.Vars(askRdr, nil)
+	testutil.FailErr(t, "prompts.Vars observe_investigate", err)
+	buildVars, err := prompts.Vars(buildRdr, nil)
+	testutil.FailErr(t, "prompts.Vars implement_investigate", err)
+	if mut, _ := askVars["profile_command_mutation"].(bool); mut {
+		t.Fatalf("observe_investigate (Ask mode) must constrain profile_command_mutation=false")
+	}
+	if ext, _ := askVars["profile_command_external_exec"].(bool); ext {
+		t.Fatalf("observe_investigate (Ask mode) must constrain profile_command_external_exec=false")
+	}
+	if mut, _ := buildVars["profile_command_mutation"].(bool); !mut {
+		t.Fatalf("implement_investigate (Build mode) must retain profile_command_mutation=true")
 	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
