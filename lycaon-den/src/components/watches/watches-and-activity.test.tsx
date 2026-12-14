@@ -26,6 +26,8 @@ import {
   resetProjectBackgroundForTests,
 } from "../../project/project-background-store.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
+import { createPrimaryRootLookup, PrimaryRootContext } from "../shell/shell-scope.ts";
+import { createProjectsStore } from "../../store/projects-store.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { seedFromExistingStandingWatch, buildEditorSeedFromAgentWatch } from "../../watches/watch-schedule-preview.ts";
@@ -239,6 +241,64 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     });
   });
 
+  it("uses settled project folders for proposals and lets a timer move to an existing chat without a root", async () => {
+    const watch = makeAgentWatch({ standing_draft: { name: "Review", prompt: "Review changes" } });
+    const existing = makeStandingWatch({ model_id: "" });
+    const updateStandingWatch = vi.fn(async () => ({ ...existing, revision: 2,
+      target: { kind: "existing_chat", session_id: SESS_ID } }));
+    const client = stubClient({
+      listWatches: async () => ({ watches: [watch] }),
+      listProjectWatches: async () => ({
+        watches: [{ watch_id: existing.watch_id, owner_kind: "person", project_id: PROJ_ID,
+          revision: existing.revision, standing_watch: existing }],
+        sequence: 1, runs: [], enabled_standing_total: 1,
+        daily_spend_cap_nano_usd: 16_000_000_000, has_unpriced_standing_watch: false,
+      }),
+      listWorkflows: async () => [], updateStandingWatch,
+    });
+    const projects = createProjectsStore(() => client, { onProjectEvent: () => () => undefined });
+    await refreshSessionWatches(client, SESS_ID);
+    await refreshProjectWatches(client, PROJ_ID);
+    const saved = vi.fn();
+    render(() => {
+      const primary = createPrimaryRootLookup(projects);
+      const slot = createWatchProposalSlot({ client: () => client, projectId: () => PROJ_ID,
+        sessionId: () => SESS_ID, announceLive: () => false });
+      return <PrimaryRootContext value={primary}>
+        {slot.children()}
+        <StandingWatchEditor projectId={PROJ_ID} seed={seedFromExistingStandingWatch(existing)}
+          existingWatch={existing} client={() => client} canSave onSaved={saved} onCancel={vi.fn()}
+          onDiscard={vi.fn()} onReload={vi.fn()} />
+      </PrimaryRootContext>;
+    });
+    const project = { id: PROJ_ID, name: "Notes", roots: [], outside_root_id: "", roots_generation: 1,
+      session_count: 1, starred: false, is_draft: false, promotion: null,
+      last_opened_at: watch.created_at, created_at: watch.created_at };
+    await screen.findByTestId("watch-proposal-keep-watch-1");
+    projects.load([project]);
+    await screen.findByTestId("watch-proposal-review-watch-1");
+    const form = screen.getByTestId("standing-watch-editor");
+    fireEvent.submit(form);
+    const target = screen.getByLabelText("Target");
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    expect(updateStandingWatch).not.toHaveBeenCalled();
+    expect(target.getAttribute("aria-describedby")).toBe(screen.getByTestId("standing-watch-editor-error").id);
+    fireEvent.click(target);
+    flush();
+    fireEvent.click(screen.getByRole("option", { name: "Existing chat" }));
+    flush();
+    fireEvent.input(screen.getByLabelText("Session ID"), { target: { value: SESS_ID } });
+    flush();
+    fireEvent.submit(form);
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(updateStandingWatch).toHaveBeenCalledWith(PROJ_ID, existing.watch_id, {
+      revision: existing.revision, target: { kind: "existing_chat", session_id: SESS_ID },
+    });
+    projects.upsert({ ...project, roots: [{ id: "attached", is_primary: true, path: "/notes", label: "Notes",
+      added_at: watch.created_at, kind: "attached" }] });
+    await screen.findByTestId("watch-proposal-keep-watch-1");
+  });
+
   it("blocks a detached gate without remapping it, then clears it explicitly", async () => {
     const gate = { kind: "file_change" as const, root_id: "b", path: "src", glob: "*.ts" };
     const existing = makeStandingWatch({ gate, allow_unpriced: true, revision: 7 });
@@ -290,7 +350,7 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const draft = draftFromSeed(seed);
     draft.timeZone = "America/Los_Angeles";
     draft.conditions[1]!.every_minutes = "45";
-    expect(normalizeDraft(draft, [], ["default"], now)).toMatchObject({
+    expect(normalizeDraft(draft, [], ["default"], true, now)).toMatchObject({
       conditions: [{ at: "2027-11-07T09:30:00Z" }, { every_minutes: 45 }],
     });
     const keepWatch = vi.fn();

@@ -15,7 +15,7 @@ import {
   createShellWorkspacePresentation,
   createWorkspaceIdentity,
 } from "./shell-workspace-presentation.ts";
-import { type ShellScope, type ShellProps } from "./shell-scope.ts";
+import { createPrimaryRootLookup, PrimaryRootContext, type ShellScope, type ShellProps } from "./shell-scope.ts";
 import { createShellChatActions } from "./shell-chat-actions.ts";
 import { createShellPeerWindows } from "./shell-peer-windows.ts";
 import { createShellContributions } from "./shell-contributions.ts";
@@ -75,6 +75,7 @@ import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();
+  const hasPrimaryRoot = createPrimaryRootLookup(props.projects);
   const { activeProject, activeChat, stageScope, readyChat, presentedChat, chatPresence, homeSummaries } =
     createWorkspaceIdentity(props);
   /** App-scoped reporter for shell conditions that name no project or chat. */
@@ -544,6 +545,7 @@ export function Shell(props: ShellProps) {
         presentedSplitLive={presentedSplitLive} layoutTriggerRef={(el) => (layoutTriggerEl = el)}
       />
       {/* Home alone uses the stage wash. */}
+      <PrimaryRootContext value={hasPrimaryRoot}>
       <StageSplitHost
         splitLive={presentedSplitLive()}
         stageColumnOccupied={showStageColumn()}
@@ -652,6 +654,7 @@ export function Shell(props: ShellProps) {
           </ShellChatColumn>
         }
       />
+      </PrimaryRootContext>
       <Show when={workspaceVeilKey()} keyed>
         <WorkspaceOpeningVeil visible={!workspaceRevealed()}>
           <ProjectLoadingStage

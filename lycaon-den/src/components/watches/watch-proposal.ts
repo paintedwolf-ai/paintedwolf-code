@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, untrack } from "solid-js";
+import { createMemo, createSignal, onCleanup, untrack, useContext } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode } from "../../api/http.ts";
 import type { AgentWatch, StandingWatch } from "../../api/types.ts";
@@ -7,6 +7,8 @@ import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { formatHostWatchError, formatNanoUsdShort, formatWatchConditionsSummary } from "../../watches/watch-format.ts";
 import { lookupStandingWatch } from "../../watches/watch-lookup.ts";
 import { buildEditorSeedFromAgentWatch, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
+import { PrimaryRootContext } from "../shell/shell-scope.ts";
+import { targetProblem } from "../../watches/watch-draft.ts";
 import { keepProposal } from "../../watches/watch-submission.ts";
 import { projectWatchesFor, refreshProjectWatches } from "../../watches/watches-store.ts";
 
@@ -27,6 +29,8 @@ export function createWatchProposal(
   const watch = untrack(source);
   const id = watch.standing_draft?.replaces;
   const projectId = watch.project_id;
+  const primary = useContext(PrimaryRootContext);
+  const hasPrimaryRoot = () => primary(projectId);
   const project = () => projectWatchesFor(projectId);
   const current = () => id ? listed().get(id) : undefined;
   const [error, setError] = createSignal<string>();
@@ -58,7 +62,11 @@ export function createWatchProposal(
   const pending = () => Boolean(id && !current() && (!project().hydrated || project().loading ||
     lookup.loading() || lookup.value() === undefined));
   const unavailable = () => expired() || Boolean(!pending() && (!intent() || (id && !current() && !lookup.value())));
-  const review = () => Boolean(repair() || stale() || basis()?.state === "disabled" || !intent()?.timeZone ||
+  const targetIssue = () => {
+    const seed = intent();
+    return seed && targetProblem(seed.targetKind, hasPrimaryRoot());
+  };
+  const review = () => Boolean(targetIssue() || repair() || stale() || basis()?.state === "disabled" || !intent()?.timeZone ||
     (intent()?.gate && intent()?.conditions.some(c => c.kind !== "timer")));
   const failed = () => id && !current() && (lookup.error() || project().error);
   const disabled = () => !backend() || busy() || expired() || (!stale() && (pending() || unavailable()));
@@ -69,7 +77,7 @@ export function createWatchProposal(
     const seed = intent();
     if (!seed || unavailable()) return "This standing watch is unavailable.";
     if (!seed.timeZone) return "Choose one time zone for the proposed timers.";
-    return summary(seed, watch.repeat);
+    return [summary(seed, watch.repeat), targetIssue()?.reason].filter(Boolean).join(" · ");
   };
 
   const keep = async () => {
@@ -80,7 +88,7 @@ export function createWatchProposal(
     setBusy(true);
     setError(undefined);
     try {
-      const problem = await keepProposal(client, watch, seed, () =>
+      const problem = await keepProposal(client, watch, seed, hasPrimaryRoot, () =>
         !retired && client === backend() && !stale() && !expired() && !unavailable());
       if (problem && !retired) {
         setRepair(true);

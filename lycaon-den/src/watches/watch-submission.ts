@@ -50,7 +50,7 @@ export async function saveStandingDraft(
 }
 
 export async function keepProposal(
-  client: LycaonClient, watch: AgentWatch, seed: StandingWatchEditorSeed, current: () => boolean,
+  client: LycaonClient, watch: AgentWatch, seed: StandingWatchEditorSeed, hasPrimaryRoot: () => boolean | undefined, current: () => boolean,
 ): Promise<FieldProblem | undefined> {
   const draft = draftFromSeed(seed);
   const projectId = watch.project_id;
@@ -58,7 +58,7 @@ export async function keepProposal(
   const workflows = ["default"];
   if (draft.workflowId !== "default") workflows.push(...(await client.listWorkflows({ projectId })).map(row => row.id));
   if (!current()) return;
-  const value = normalizeDraft(draft, folders, workflows, Date.now());
+  const value = normalizeDraft(draft, folders, workflows, hasPrimaryRoot(), Date.now());
   if ("field" in value) return value;
   await saveStandingDraft(client, projectId, seed, value, false);
 }
