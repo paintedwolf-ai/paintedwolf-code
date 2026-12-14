@@ -103,7 +103,10 @@ func tailOmissionNotices(ctx context.Context, recallAvailable func(context.Conte
 }
 
 func omissionNoticesForRecallInRange(ctx context.Context, recall bool, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
-	intervals := omittedIntervalsInRange(covered, oldest, retained)
+	return renderOmissionNoticesForIntervals(ctx, recall, omittedIntervalsInRange(covered, oldest, retained))
+}
+
+func renderOmissionNoticesForIntervals(ctx context.Context, recall bool, intervals []modelcall.HistoryOmissionInterval) ([]api.Message, error) {
 	if len(intervals) == 0 {
 		return nil, nil
 	}
@@ -119,6 +122,78 @@ func omissionNoticesForRecallInRange(ctx context.Context, recall bool, covered, 
 		}
 	}
 	return out, nil
+}
+
+// parseCoverageNoticeInterval extracts the inclusive [from, through] ordinal
+// interval from a history coverage notice's HostSignalID or bounded ID.
+func parseCoverageNoticeInterval(msg api.Message) (int64, int64, bool) {
+	if from, through, ok := parseOmissionSignal(msg.HostSignalID); ok {
+		return from, through, true
+	}
+	rest, ok := strings.CutPrefix(msg.ID, historyCoverageNoticeID+":")
+	if !ok {
+		return 0, 0, false
+	}
+	fromStr, throughStr, ok := strings.Cut(rest, ":")
+	if !ok {
+		return 0, 0, false
+	}
+	from, err1 := strconv.ParseInt(fromStr, 10, 64)
+	through, err2 := strconv.ParseInt(throughStr, 10, 64)
+	if err1 != nil || err2 != nil || from <= 0 || through < from {
+		return 0, 0, false
+	}
+	return from, through, true
+}
+
+// postViewOmissionIntervals clips pre-adoption omission notice intervals to
+// strictly above covered and splits them around retained rows in combined.
+// Returns ok=false if any pre-adoption notice lacks a parseable interval.
+func postViewOmissionIntervals(notices []api.Message, covered int64, combined []api.Message) ([]modelcall.HistoryOmissionInterval, bool) {
+	var raw []modelcall.HistoryOmissionInterval
+	for _, n := range notices {
+		from, through, ok := parseCoverageNoticeInterval(n)
+		if !ok {
+			return nil, false
+		}
+		if from <= covered {
+			from = covered + 1
+		}
+		if from > through {
+			continue
+		}
+		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
+	}
+	if len(raw) <= 1 {
+		return raw, true
+	}
+	slices.SortFunc(raw, func(a, b modelcall.HistoryOmissionInterval) int {
+		if a.From != b.From {
+			if a.From < b.From {
+				return -1
+			}
+			return 1
+		}
+		if a.Through < b.Through {
+			return -1
+		}
+		if a.Through > b.Through {
+			return 1
+		}
+		return 0
+	})
+	merged := raw[:1]
+	for _, iv := range raw[1:] {
+		last := &merged[len(merged)-1]
+		if iv.From <= last.Through+1 {
+			if iv.Through > last.Through {
+				last.Through = iv.Through
+			}
+			continue
+		}
+		merged = append(merged, iv)
+	}
+	return merged, true
 }
 
 // insertHistoryCoverageNotices places each omission notice immediately before
