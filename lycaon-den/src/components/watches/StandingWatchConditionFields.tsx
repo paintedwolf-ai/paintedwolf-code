@@ -3,6 +3,7 @@ import type { WatchGate } from "../../api/types.ts";
 import type { ConditionDraft, Day } from "../../watches/watch-conditions.ts";
 import { isValidTimeZone } from "../../watches/watch-format.ts";
 import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
+import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
@@ -72,7 +73,7 @@ export function StandingWatchConditionFields(props: Props) {
       <Show when={multiple()}><p class="den-stage-activity-hint">Any condition can trigger a run.</p></Show>
       <For each={props.conditions.map(row => row.id)}>
         {(id, index) => (
-          <Show when={props.conditions.find(item => item.id === id)}>
+          <ShowLatest when={props.conditions.find(item => item.id === id)}>
             {row => {
               const update = (next: ConditionDraft) =>
                 props.onChange(props.conditions.map(item => item.id === id ? next : item));
@@ -163,7 +164,7 @@ export function StandingWatchConditionFields(props: Props) {
                 </div>
               );
             }}
-          </Show>
+          </ShowLatest>
         )}
       </For>
     </fieldset>
