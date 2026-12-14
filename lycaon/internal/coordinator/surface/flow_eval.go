@@ -10,7 +10,11 @@ import (
 func EvaluateFlow(table FlowTable, facts SurfaceFacts) (FlowEvaluation, error) {
 	vars := facts.AsMap()
 	for i, rule := range table.Rules {
-		if !ruleWhenHolds(rule.When, vars) {
+		holds, err := ruleWhenHolds(rule.When, vars)
+		if err != nil {
+			return FlowEvaluation{}, fmt.Errorf("coordinator flow: rule %d: %w", i, err)
+		}
+		if !holds {
 			continue
 		}
 		surfaceID, err := resolveFlowOutput(rule.Out, vars)
@@ -42,26 +46,34 @@ func EvaluateFlow(table FlowTable, facts SurfaceFacts) (FlowEvaluation, error) {
 	}, nil
 }
 
-func ruleWhenHolds(conds []FlowCondition, vars map[string]any) bool {
+func ruleWhenHolds(conds []FlowCondition, vars map[string]any) (bool, error) {
 	for _, cond := range conds {
-		if !flowConditionHolds(cond, vars) {
-			return false
+		holds, err := flowConditionHolds(cond, vars)
+		if err != nil {
+			return false, err
+		}
+		if !holds {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
-func flowConditionHolds(cond FlowCondition, vars map[string]any) bool {
+func flowConditionHolds(cond FlowCondition, vars map[string]any) (bool, error) {
 	switch cond.Comparator {
 	case FlowCmpGt0:
 		n, ok := flowFactInt(vars, cond.Fact)
-		return ok && n > 0
+		return ok && n > 0, nil
 	case FlowCmpPresent:
 		return flowFactPresent(vars, cond.Fact)
 	case FlowCmpAbsent:
-		return !flowFactPresent(vars, cond.Fact)
+		present, err := flowFactPresent(vars, cond.Fact)
+		if err != nil {
+			return false, err
+		}
+		return !present, nil
 	default:
-		return flowFactEq(vars, cond.Fact, cond.EqBool, cond.EqString)
+		return flowFactEq(vars, cond.Fact, cond.EqBool, cond.EqString), nil
 	}
 }
 
@@ -81,28 +93,28 @@ func flowFactEq(vars map[string]any, fact string, wantBool bool, wantString stri
 	return ok && b == wantBool
 }
 
-func flowFactPresent(vars map[string]any, fact string) bool {
+func flowFactPresent(vars map[string]any, fact string) (bool, error) {
 	v, ok := vars[fact]
 	if !ok {
-		return false
+		return false, nil
 	}
 	switch t := v.(type) {
 	case nil:
-		return false
+		return false, nil
 	case string:
-		return strings.TrimSpace(t) != ""
+		return strings.TrimSpace(t) != "", nil
 	case bool:
-		return t
+		return t, nil
 	case int:
-		return t != 0
+		return t != 0, nil
 	case int64:
-		return t != 0
+		return t != 0, nil
 	case float64:
-		return t != 0
+		return t != 0, nil
 	case []string:
-		return len(t) > 0
+		return len(t) > 0, nil
 	default:
-		panic(fmt.Sprintf("surface: unsupported flow fact type %T", v))
+		return false, fmt.Errorf("surface: unsupported flow fact type %T", v)
 	}
 }
 

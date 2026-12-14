@@ -206,7 +206,7 @@ func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string
 	case api.SessionPostureVet:
 		return "agents/coordinator-surface-vet.md"
 	default:
-		panic(fmt.Sprintf("surface: unknown session posture %q", posture))
+		return ""
 	}
 }
 

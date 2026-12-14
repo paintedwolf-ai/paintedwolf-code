@@ -185,9 +185,6 @@ func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.
 
 func rejectionFailure(code, class, ownerRef string, details ...map[string]any) *api.InvocationFailure {
 	code = strings.TrimSpace(code)
-	if code == "" {
-		panic("promptloop: rejectionFailure requires non-empty code")
-	}
 	var data map[string]any
 	if len(details) > 0 {
 		data = details[0]

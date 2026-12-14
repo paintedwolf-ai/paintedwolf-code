@@ -26,7 +26,7 @@ func secretDestinationKind(kind secretmatch.DestinationKind) api.ApprovalSecretD
 	case secretmatch.DestinationService:
 		return api.ApprovalSecretDestinationService
 	default:
-		panic(fmt.Sprintf("hitl: unknown secret destination kind %q", kind))
+		return ""
 	}
 }
 

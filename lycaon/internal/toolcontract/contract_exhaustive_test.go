@@ -19,9 +19,12 @@ func TestAdmitsSessionAndLifecycleRefuseUnknown(t *testing.T) {
 		_ = c.AdmitsSession(true)
 	}
 
-	assertPanics(t, "AdmitsSession unknown", func() {
-		_ = (toolcontract.Contract{SessionScope: toolcontract.SessionScope("unknown_scope")}).AdmitsSession(false)
-	})
+	if (toolcontract.Contract{SessionScope: toolcontract.SessionScope("unknown_scope")}).AdmitsSession(false) {
+		t.Fatal("AdmitsSession(unknown_scope) = true, want false")
+	}
+	if (toolcontract.Contract{SessionScope: toolcontract.SessionScope("unknown_scope")}).AdmitsSession(true) {
+		t.Fatal("AdmitsSession(unknown_scope, child=true) = true, want false")
+	}
 
 	for _, lc := range []toolcontract.Lifecycle{
 		toolcontract.LifecycleReadOnly,
@@ -38,17 +41,13 @@ func TestAdmitsSessionAndLifecycleRefuseUnknown(t *testing.T) {
 	}
 
 	unknownLC := toolcontract.Contract{Lifecycle: toolcontract.Lifecycle(99)}
-	assertPanics(t, "MutatesWorld unknown", func() { _ = unknownLC.MutatesWorld() })
-	assertPanics(t, "Evidence unknown", func() { _ = unknownLC.Evidence() })
-	assertPanics(t, "Recovery unknown", func() { _ = unknownLC.Recovery() })
-}
-
-func assertPanics(t *testing.T, label string, fn func()) {
-	t.Helper()
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatalf("%s: expected panic, got none", label)
-		}
-	}()
-	fn()
+	if !unknownLC.MutatesWorld() {
+		t.Fatal("MutatesWorld(unknown) = false, want true (fail closed)")
+	}
+	if got := unknownLC.Evidence(); got != toolcontract.EvidenceAttempt {
+		t.Fatalf("Evidence(unknown) = %v, want EvidenceAttempt", got)
+	}
+	if got := unknownLC.Recovery(); got != toolcontract.RecoveryAbandon {
+		t.Fatalf("Recovery(unknown) = %v, want RecoveryAbandon", got)
+	}
 }

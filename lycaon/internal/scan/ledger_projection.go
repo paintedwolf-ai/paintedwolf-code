@@ -96,6 +96,11 @@ func projectFixed(ctx context.Context, qtx *db.Queries, scan *api.CodeScan, find
 	if fingerprint == "" {
 		return nil
 	}
+	switch scan.CoverageStatus {
+	case "", api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable:
+	default:
+		return fmt.Errorf("scan ledger: unknown coverage status %q", scan.CoverageStatus)
+	}
 	return qtx.MarkScanFindingLedgerFixed(ctx, db.MarkScanFindingLedgerFixedParams{
 		ObservedAt:     observedAt,
 		ScanID:         scan.ID,

@@ -7,18 +7,18 @@ import (
 )
 
 // aggregateFanOutResults merges subtask leg outputs per the configured mode.
-func aggregateFanOutResults(mode AggregationMode, outputs []string) string {
+func aggregateFanOutResults(mode AggregationMode, outputs []string) (string, error) {
 	switch mode {
 	case AggregationUnion:
-		return aggregateUnion(outputs)
+		return aggregateUnion(outputs), nil
 	case AggregationIntersect:
-		return aggregateIntersect(outputs)
+		return aggregateIntersect(outputs), nil
 	case AggregationVote:
-		return aggregateVote(outputs)
+		return aggregateVote(outputs), nil
 	case AggregationMerge:
-		return aggregateMerge(outputs)
+		return aggregateMerge(outputs), nil
 	default:
-		panic(fmt.Sprintf("orchestration: unknown aggregation mode %q", mode))
+		return "", fmt.Errorf("orchestration: unknown aggregation mode %q", mode)
 	}
 }
 

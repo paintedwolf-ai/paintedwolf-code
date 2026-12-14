@@ -42,7 +42,7 @@ func (t Transport) Opaque() bool {
 	case TransportHTTPRequest:
 		return false
 	default:
-		panic(fmt.Sprintf("egressproxy: unknown transport %q", t))
+		return true
 	}
 }
 

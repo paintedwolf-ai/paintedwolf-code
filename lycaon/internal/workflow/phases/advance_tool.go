@@ -191,7 +191,7 @@ func publishAdvanceToolOutcome(out *tools.ToolInvocationOut, result AdvanceToolR
 			out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "advanced", ResourceKind: "workflow_run", ResourceID: strings.TrimSpace(result.Run.ID)}
 		}
 	default:
-		panic(fmt.Sprintf("phases: unknown advance tool error %q", result.Error))
+		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "failed"}
 	}
 }
 

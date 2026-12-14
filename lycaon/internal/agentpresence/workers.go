@@ -1,7 +1,6 @@
 package agentpresence
 
 import (
-	"fmt"
 	"context"
 	"encoding/json"
 	"slices"
@@ -115,7 +114,7 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 			t.workerSettled(ctx, chat, job)
 		}
 	default:
-		panic(fmt.Sprintf("agentpresence: unknown worker merge status %q", ev.MergeStatus))
+		return
 	}
 }
 

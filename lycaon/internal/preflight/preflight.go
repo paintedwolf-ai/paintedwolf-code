@@ -2,7 +2,6 @@
 package preflight
 
 import (
-	"fmt"
 	"context"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"time"
@@ -34,7 +33,7 @@ func severity(s Status) int {
 	case StatusOK:
 		return 0
 	default:
-		panic(fmt.Sprintf("preflight: unknown status %q", s))
+		return 3
 	}
 }
 

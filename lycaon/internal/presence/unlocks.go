@@ -1,7 +1,6 @@
 package presence
 
 import (
-	"fmt"
 	"context"
 	"sync"
 	"time"
@@ -37,7 +36,7 @@ func IsLockReason(reason EndReason) bool {
 	case EndIdle, EndCeiling, EndRenewed, EndRestart:
 		return false
 	default:
-		panic(fmt.Sprintf("presence: unknown end reason %q", reason))
+		return false
 	}
 }
 

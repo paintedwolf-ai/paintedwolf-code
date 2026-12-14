@@ -1,7 +1,6 @@
 package authzcontext
 
 import (
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -147,7 +146,6 @@ func deriveModes(endpoints []api.ExternalAccessEndpoint, sockets []api.ExternalA
 		case api.ExternalAccessTransportHTTPConnect, api.ExternalAccessTransportHTTPRequest:
 			add(api.ExternalAccessModeMediatedHTTP)
 		default:
-			panic(fmt.Sprintf("authzcontext: unknown external access transport %q", ep.Transport))
 		}
 	}
 	if len(sockets) > 0 {

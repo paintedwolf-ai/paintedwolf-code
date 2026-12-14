@@ -4406,7 +4406,11 @@ CREATE TABLE IF NOT EXISTS scan_finding_ledger (
     -- Coverage and execution identity of the scan that stopped reporting the
     -- finding; read-time state derivation uses both.
     left_target_kind TEXT NOT NULL DEFAULT '',
-    left_coverage TEXT NOT NULL DEFAULT '',
+    left_coverage TEXT NOT NULL DEFAULT '' CHECK (left_coverage = '' OR left_coverage IN (
+        -- codegen:ScanCoverageStatus:start
+        'complete', 'bounded', 'partial', 'unavailable'
+        -- codegen:ScanCoverageStatus:end
+    )),
     left_execution TEXT NOT NULL DEFAULT '',
     -- Cached ignore match, re-applied when the ignore file's digest changes.
     -- ignore_expires is a calendar day compared at read time.
@@ -4508,17 +4512,33 @@ SELECT
     series.last_completed_at AS series_completed_at,
     series.last_covered_execution_fingerprint AS series_execution,
     CAST(CASE
-        WHEN ledger.state IN ('open', 'reopened') AND ledger.ignore_entry_id != ''
+        WHEN ledger.state IN (
+            -- codegen:FindingLedgerState.present:start
+            'open', 'reopened'
+            -- codegen:FindingLedgerState.present:end
+        ) AND ledger.ignore_entry_id != ''
              AND (ledger.ignore_expires = '' OR ledger.ignore_expires > date('now')) THEN 'ignored'
-        WHEN ledger.state IN ('open', 'reopened') THEN ledger.state
+        WHEN ledger.state IN (
+            -- codegen:FindingLedgerState.present:start
+            'open', 'reopened'
+            -- codegen:FindingLedgerState.present:end
+        ) THEN ledger.state
         WHEN ledger.left_execution != ''
              AND series.last_covered_execution_fingerprint != ''
              AND ledger.left_execution != series.last_covered_execution_fingerprint THEN 'unverified'
         WHEN ledger.left_target_kind = 'paths'
-             AND ledger.left_coverage IN ('complete', 'bounded') THEN 'fixed'
+             AND ledger.left_coverage IN (
+                 -- codegen:ScanCoverageStatus.establishes_absence:start
+                 'complete', 'bounded'
+                 -- codegen:ScanCoverageStatus.establishes_absence:end
+             ) THEN 'fixed'
         WHEN ledger.left_coverage = 'complete' THEN 'fixed'
-        WHEN ledger.left_coverage IN ('bounded', 'partial') THEN 'not_observed'
-        WHEN ledger.left_coverage IN ('', 'unavailable') THEN 'unverified'
+        WHEN ledger.left_coverage IN (
+                 -- codegen:ScanCoverageStatus.incomplete_observation:start
+                 'bounded', 'partial'
+                 -- codegen:ScanCoverageStatus.incomplete_observation:end
+             ) THEN 'not_observed'
+        WHEN ledger.left_coverage = '' OR ledger.left_coverage = 'unavailable' THEN 'unverified'
     END AS TEXT) AS ledger_state
 FROM scan_finding_ledger AS ledger
 JOIN scan_series AS series

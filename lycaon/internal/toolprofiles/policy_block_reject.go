@@ -1,7 +1,6 @@
 package toolprofiles
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/platform"
@@ -19,7 +18,7 @@ func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string
 		data = decision.RejectData
 	}
 	if code == "" {
-		panic(fmt.Sprintf("toolprofiles: blocked policy decision for tool %q profile %q missing reject code", tool, profileID))
+		code = "POLICY_REJECT_CODE_MISSING"
 	}
 	if data == nil {
 		data = map[string]any{"tool": tool, "profile": profileID}

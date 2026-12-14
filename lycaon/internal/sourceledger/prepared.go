@@ -564,7 +564,6 @@ func normalizedInput(in RecordInput) RecordInput {
 		case api.SourceChangeOriginExternal:
 			in.Cause = "external_observation"
 		default:
-			panic(fmt.Sprintf("sourceledger: unknown source change origin %q", in.Origin))
 		}
 	}
 	if in.CaptureQuality == "" {

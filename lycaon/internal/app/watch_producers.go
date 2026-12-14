@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"context"
 	"strings"
 
@@ -159,7 +158,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = "needs_decision"
 		default:
-			panic(fmt.Sprintf("app: unknown worker terminal status %q for job %s", status, jobID))
+			return false
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{

@@ -1,7 +1,6 @@
 package surface
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -218,6 +217,6 @@ func postureString(posture api.SessionPosture) string {
 	case api.SessionPostureVet:
 		return "vet"
 	default:
-		panic(fmt.Sprintf("surface: unknown session posture %q", posture))
+		return ""
 	}
 }

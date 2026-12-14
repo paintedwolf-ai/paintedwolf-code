@@ -252,7 +252,7 @@ func cleanChangedEntries(entries []ChangedEntry) []ChangedEntry {
 		switch e.Kind {
 		case ChangedEntryKindFile, ChangedEntryKindDirectory, ChangedEntryKindSymlink:
 		default:
-			panic(fmt.Sprintf("workercompletion: unknown changed entry kind %q for %q", e.Kind, p))
+			continue
 		}
 		out = append(out, ChangedEntry{
 			Path:    p,

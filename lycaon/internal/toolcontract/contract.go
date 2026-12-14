@@ -2,7 +2,6 @@
 package toolcontract
 
 import (
-	"fmt"
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
@@ -238,7 +237,7 @@ func (c Contract) AdmitsSession(workerChild bool) bool {
 	case SessionScopeAddressed:
 		return !workerChild
 	default:
-		panic(fmt.Sprintf("toolcontract: unknown session scope %q", c.SessionScope))
+		return false
 	}
 }
 
@@ -273,7 +272,7 @@ func (c Contract) MutatesWorld() bool {
 	case LifecycleReadOnly, LifecycleEphemeralControl:
 		return false
 	default:
-		panic(fmt.Sprintf("toolcontract: unknown lifecycle %q", c.Lifecycle))
+		return true
 	}
 }
 
@@ -324,7 +323,7 @@ func (c Contract) Evidence() EvidencePolicy {
 	case LifecycleReadOnly:
 		return EvidenceResult
 	default:
-		panic(fmt.Sprintf("toolcontract: unknown lifecycle %q", c.Lifecycle))
+		return EvidenceAttempt
 	}
 }
 
@@ -344,7 +343,7 @@ func (c Contract) Recovery() RecoveryPolicy {
 	case LifecycleReadOnly:
 		return RecoveryNone
 	default:
-		panic(fmt.Sprintf("toolcontract: unknown lifecycle %q", c.Lifecycle))
+		return RecoveryAbandon
 	}
 }
 

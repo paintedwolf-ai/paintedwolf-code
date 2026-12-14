@@ -447,6 +447,19 @@ func (s ChangedPathSummary) Clone() *ChangedPathSummary {
 	return &cp
 }
 
+// ValidateWorkerMergeStatus refuses unrecognized non-empty merge statuses
+// while preserving empty status for read-only workers.
+func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
+	switch status {
+	case "",
+		WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing,
+		WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
+		return nil
+	default:
+		return fmt.Errorf("unknown worker merge status %q", status)
+	}
+}
+
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete {
@@ -458,7 +471,7 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	case "", WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
 		return false
 	default:
-		panic(fmt.Sprintf("api: unknown worker merge status %q", task.MergeStatus))
+		return false
 	}
 }
 

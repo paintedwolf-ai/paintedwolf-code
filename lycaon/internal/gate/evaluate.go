@@ -1,7 +1,6 @@
 package gate
 
 import (
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -101,7 +100,7 @@ func shapeRank(s ReuseShape) int {
 	case ReusePredicate:
 		return 2
 	default:
-		panic(fmt.Sprintf("gate: unknown reuse shape %q", s))
+		return -1
 	}
 }
 
@@ -116,7 +115,7 @@ func scopeRank(s Scope) int {
 	case ScopeDevice:
 		return 3
 	default:
-		panic(fmt.Sprintf("gate: unknown scope %q", s))
+		return -1
 	}
 }
 

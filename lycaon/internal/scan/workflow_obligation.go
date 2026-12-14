@@ -238,7 +238,11 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 				warming = true
 			}
 		default:
-			panic(fmt.Sprintf("scan: unknown code scan status %q for %s", s.Status, s.ID))
+			terminal++
+			failed = true
+			if errMsg == "" {
+				errMsg = fmt.Sprintf("unknown code scan status %q for %s", s.Status, s.ID)
+			}
 		}
 	}
 	if len(missingScanners) > 0 {

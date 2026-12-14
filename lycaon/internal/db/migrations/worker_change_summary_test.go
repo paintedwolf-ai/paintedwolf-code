@@ -83,7 +83,7 @@ func TestWorkerChangeSummaryMigrationBackfillsCarriers(t *testing.T) {
 	}
 }
 
-func TestScanFindingLedgerViewExplicitCoverageAndUnknownNull(t *testing.T) {
+func TestScanFindingLedgerViewConstrainsCoverageAndNoNull(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -98,7 +98,7 @@ func TestScanFindingLedgerViewExplicitCoverageAndUnknownNull(t *testing.T) {
 			canonical_path TEXT, scanner_id TEXT, fingerprint TEXT, state TEXT, level TEXT, level_rank INT,
 			kind TEXT, rule_id TEXT, message TEXT, uri TEXT, start_line INT, advisory_ids TEXT, hint_code TEXT,
 			first_seen_at TEXT, first_scan_id TEXT, first_snapshot_id TEXT, last_event_at TEXT, last_scan_id TEXT,
-			observations INT, left_target_kind TEXT, left_coverage TEXT, left_execution TEXT, finding_json TEXT,
+			observations INT, left_target_kind TEXT NOT NULL DEFAULT '', left_coverage TEXT NOT NULL DEFAULT '', left_execution TEXT NOT NULL DEFAULT '', finding_json TEXT,
 			ignore_entry_id TEXT, ignore_reason TEXT, ignore_matched_on TEXT, ignore_justification TEXT, ignore_expires TEXT
 		)`,
 		`INSERT INTO scan_series VALUES ('/repo', 'sast', '2026-01-01T00:00:00Z', 'fp1')`,
@@ -117,21 +117,22 @@ func TestScanFindingLedgerViewExplicitCoverageAndUnknownNull(t *testing.T) {
 	if err := part.Apply(ctx, tx); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
+	if err := part.Validate(ctx, tx); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 
 	cases := []struct {
-		cov      string
-		wantNull bool
-		want     string
+		cov  string
+		want string
 	}{
-		{string(api.ScanCoverageComplete), false, "fixed"},
-		{string(api.ScanCoverageBounded), false, "not_observed"},
-		{string(api.ScanCoveragePartial), false, "not_observed"},
-		{string(api.ScanCoverageUnavailable), false, "unverified"},
-		{"", false, "unverified"},
-		{"future_unknown_coverage", true, ""},
+		{string(api.ScanCoverageComplete), "fixed"},
+		{string(api.ScanCoverageBounded), "not_observed"},
+		{string(api.ScanCoveragePartial), "not_observed"},
+		{string(api.ScanCoverageUnavailable), "unverified"},
+		{"", "unverified"},
 	}
 	for i, tc := range cases {
 		fp := "fp-" + tc.cov
@@ -141,16 +142,69 @@ func TestScanFindingLedgerViewExplicitCoverageAndUnknownNull(t *testing.T) {
 		)`, fp, tc.cov); err != nil {
 			t.Fatalf("insert case %d: %v", i, err)
 		}
-		var state sql.NullString
+		var state string
 		if err := db.QueryRowContext(ctx, `SELECT ledger_state FROM scan_finding_ledger_view WHERE fingerprint = ?`, fp).Scan(&state); err != nil {
 			t.Fatalf("query case %q: %v", tc.cov, err)
 		}
-		if tc.wantNull {
-			if state.Valid {
-				t.Fatalf("coverage %q: got %q, want NULL", tc.cov, state.String)
-			}
-		} else if !state.Valid || state.String != tc.want {
-			t.Fatalf("coverage %q: got (%v, %q), want %q", tc.cov, state.Valid, state.String, tc.want)
+		if state != tc.want {
+			t.Fatalf("coverage %q: got %q, want %q", tc.cov, state, tc.want)
 		}
+	}
+
+	if _, err := db.ExecContext(ctx, `INSERT INTO scan_finding_ledger VALUES (
+		'/repo', 'sast', 'fp-unknown', 'fixed', 'high', 1, '', '', '', '', 0, '', '', '', '', '', '', '', 1,
+		'full', 'future_unknown_coverage', 'fp1', '{}', '', '', '', '', ''
+	)`); err == nil {
+		t.Fatal("expected CHECK constraint to reject unknown left_coverage")
+	}
+}
+
+func TestScanFindingLedgerViewRefusesUnknownExistingCoverage(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	setup := []string{
+		`CREATE TABLE scan_series (canonical_path TEXT, scanner_id TEXT, last_completed_at TEXT, last_covered_execution_fingerprint TEXT)`,
+		`CREATE TABLE scan_finding_ledger (
+			canonical_path TEXT, scanner_id TEXT, fingerprint TEXT, state TEXT, level TEXT, level_rank INT,
+			kind TEXT, rule_id TEXT, message TEXT, uri TEXT, start_line INT, advisory_ids TEXT, hint_code TEXT,
+			first_seen_at TEXT, first_scan_id TEXT, first_snapshot_id TEXT, last_event_at TEXT, last_scan_id TEXT,
+			observations INT, left_target_kind TEXT NOT NULL DEFAULT '', left_coverage TEXT NOT NULL DEFAULT '', left_execution TEXT NOT NULL DEFAULT '', finding_json TEXT,
+			ignore_entry_id TEXT, ignore_reason TEXT, ignore_matched_on TEXT, ignore_justification TEXT, ignore_expires TEXT
+		)`,
+		`INSERT INTO scan_series VALUES ('/repo', 'sast', '2026-01-01T00:00:00Z', 'fp1')`,
+		`INSERT INTO scan_finding_ledger VALUES (
+			'/repo', 'sast', 'fp-bad', 'fixed', 'high', 1, '', '', '', '', 0, '', '', '', '', '', '', '', 1,
+			'full', 'future_unknown_coverage', 'fp1', '{}', '', '', '', '', ''
+		)`,
+	}
+	for _, s := range setup {
+		if _, err := db.ExecContext(ctx, s); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+	}
+
+	part := migrations.ScanFindingLedgerView()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	if err := part.Apply(ctx, tx); err == nil {
+		_ = tx.Rollback()
+		t.Fatal("expected Apply to refuse unknown pre-existing left_coverage")
+	}
+	_ = tx.Rollback()
+
+	var cov string
+	if err := db.QueryRowContext(ctx, `SELECT left_coverage FROM scan_finding_ledger WHERE fingerprint = 'fp-bad'`).Scan(&cov); err != nil {
+		t.Fatalf("verify older row preserved: %v", err)
+	}
+	if cov != "future_unknown_coverage" {
+		t.Fatalf("older row mutated: got %q", cov)
 	}
 }

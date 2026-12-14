@@ -20,6 +20,9 @@ func TestWorkerTaskOverlayOpenExhaustiveAndRefusesUnknown(t *testing.T) {
 		api.WorkerMergeStatusAborted,
 	}
 	for _, status := range statuses {
+		if err := api.ValidateWorkerMergeStatus(status); err != nil {
+			t.Fatalf("ValidateWorkerMergeStatus(%q) = %v, want nil", status, err)
+		}
 		want := status == api.WorkerMergeStatusPending ||
 			status == api.WorkerMergeStatusApplying ||
 			status == api.WorkerMergeStatusRebasing
@@ -32,15 +35,16 @@ func TestWorkerTaskOverlayOpenExhaustiveAndRefusesUnknown(t *testing.T) {
 		}
 	}
 
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("WorkerTaskOverlayOpen accepted unknown merge status; expected panic")
-		}
-	}()
-	_ = api.WorkerTaskOverlayOpen(&api.WorkerTask{
+	unknown := api.WorkerMergeStatus("unknown_merge_status")
+	if err := api.ValidateWorkerMergeStatus(unknown); err == nil {
+		t.Fatal("ValidateWorkerMergeStatus accepted unknown merge status; expected error")
+	}
+	if api.WorkerTaskOverlayOpen(&api.WorkerTask{
 		Status:      api.WorkerStatusComplete,
-		MergeStatus: api.WorkerMergeStatus("unknown_merge_status"),
-	})
+		MergeStatus: unknown,
+	}) {
+		t.Fatal("WorkerTaskOverlayOpen returned true for unknown merge status; expected false")
+	}
 }
 
 func TestChangedPathSummaryEmptyAndClone(t *testing.T) {

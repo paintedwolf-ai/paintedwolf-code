@@ -8,29 +8,21 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"slices"
-	"sort"
 	"strings"
-
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
 //go:embed worker_change_summary.go
 var workerChangeSummaryImplementation []byte
 
-const (
-	migratedMaxChangedPathSample       = 24
-	migratedMaxChangedPathGroups       = 12
-	migratedMaxChangedPathSummaryBytes = 4096
-)
-
 // WorkerChangeSummary backfills bounded ChangedPathSummary objects on stored
 // worker_jobs.result_json change reports, message <proof_json> envelopes, and
 // message tool_result_json change reports that only persisted changed_paths.
 func WorkerChangeSummary() Part {
+	src := make([]byte, 0, len(workerChangeSummaryImplementation)+len(workerChangeSummaryRulesImplementation))
+	src = append(src, workerChangeSummaryImplementation...)
+	src = append(src, workerChangeSummaryRulesImplementation...)
 	return Part{
-		Source:   workerChangeSummaryImplementation,
+		Source:   src,
 		Apply:    migrateWorkerChangeSummary,
 		Validate: validateWorkerChangeSummary,
 		Writes:   workerChangeSummaryWrites,
@@ -115,7 +107,7 @@ func backfillResultJSONChanged(resultJSON, scopeJSON, filesJSON string) (string,
 		return "", false, nil
 	}
 	summary := summarizeMigratedPaths(paths, migratedSuggestedPaths(scopeJSON, filesJSON))
-	if summary.Empty() {
+	if summary.empty() {
 		return "", false, nil
 	}
 	cr["changed"] = summary
@@ -212,7 +204,7 @@ func rewriteProofJSONContent(content string) (string, bool, error) {
 	}
 	if _, hasChanged := obj["changed"]; !hasChanged {
 		paths := stringSliceFromAny(rawPaths)
-		if summary := summarizeMigratedPaths(paths, nil); !summary.Empty() {
+		if summary := summarizeMigratedPaths(paths, nil); !summary.empty() {
 			obj["changed"] = summary
 		}
 	}
@@ -315,124 +307,4 @@ func stringSliceFromAny(v any) []string {
 		}
 	}
 	return out
-}
-
-func summarizeMigratedPaths(paths, suggested []string) api.ChangedPathSummary {
-	seen := make(map[string]struct{}, len(paths))
-	kept := make([]string, 0, len(paths))
-	for _, raw := range paths {
-		p := strings.TrimSpace(raw)
-		for strings.HasPrefix(p, "./") {
-			p = strings.TrimPrefix(p, "./")
-		}
-		p = strings.TrimRight(p, "/")
-		if p == "" || p == "." {
-			continue
-		}
-		if _, dup := seen[p]; dup {
-			continue
-		}
-		seen[p] = struct{}{}
-		kept = append(kept, p)
-	}
-	if len(kept) == 0 {
-		return api.ChangedPathSummary{}
-	}
-	inScopeFlags := make([]bool, len(kept))
-	type groupAcc struct {
-		segment  string
-		files    int
-		inScope  int
-		firstIdx int
-	}
-	groupBySeg := make(map[string]*groupAcc)
-	var groupList []*groupAcc
-	for idx, p := range kept {
-		inScope := false
-		for _, pat := range suggested {
-			if pathglob.Covers(pat, p) {
-				inScope = true
-				break
-			}
-		}
-		inScopeFlags[idx] = inScope
-		seg := "."
-		if i := strings.IndexByte(p, '/'); i > 0 {
-			seg = p[:i]
-		}
-		acc, ok := groupBySeg[seg]
-		if !ok {
-			acc = &groupAcc{segment: seg, firstIdx: idx}
-			groupBySeg[seg] = acc
-			groupList = append(groupList, acc)
-		}
-		acc.files++
-		if inScope {
-			acc.inScope++
-		}
-	}
-	sort.Slice(groupList, func(i, j int) bool {
-		if groupList[i].files != groupList[j].files {
-			return groupList[i].files > groupList[j].files
-		}
-		return groupList[i].firstIdx < groupList[j].firstIdx
-	})
-	summary := api.ChangedPathSummary{
-		Files:              len(kept),
-		GroupsOmitted:      len(groupList),
-		GroupsOmittedFiles: len(kept),
-		Omitted:            len(kept),
-	}
-	groupBudget := migratedMaxChangedPathSummaryBytes / 4
-	for _, acc := range groupList {
-		if len(summary.Groups) >= migratedMaxChangedPathGroups {
-			break
-		}
-		g := api.ChangedPathGroup{Segment: acc.segment, Files: acc.files, InScope: acc.inScope}
-		candGroups := slices.Concat(summary.Groups, []api.ChangedPathGroup{g})
-		if rawGroups, err := json.Marshal(candGroups); err != nil || len(rawGroups) > groupBudget {
-			break
-		}
-		cand := summary
-		cand.Groups = candGroups
-		cand.GroupsOmitted = len(groupList) - len(candGroups)
-		cand.GroupsOmittedFiles -= g.Files
-		if raw, err := json.Marshal(cand); err != nil || len(raw) > migratedMaxChangedPathSummaryBytes {
-			break
-		}
-		summary = cand
-	}
-	candidates := make([]string, 0, len(kept))
-	for i, p := range kept {
-		if inScopeFlags[i] {
-			candidates = append(candidates, p)
-		}
-	}
-	for i, p := range kept {
-		if !inScopeFlags[i] {
-			candidates = append(candidates, p)
-		}
-	}
-	curBytes := 2
-	if curRaw, err := json.Marshal(summary); err == nil {
-		curBytes = len(curRaw)
-	}
-	for _, p := range candidates {
-		if len(summary.Sample) >= migratedMaxChangedPathSample {
-			break
-		}
-		if curBytes+len(p)-24 > migratedMaxChangedPathSummaryBytes {
-			continue
-		}
-		cand := summary
-		cand.Sample = slices.Concat(summary.Sample, []string{p})
-		cand.Omitted = len(kept) - len(cand.Sample)
-		raw, err := json.Marshal(cand)
-		if err != nil || len(raw) > migratedMaxChangedPathSummaryBytes {
-			continue
-		}
-		summary = cand
-		curBytes = len(raw)
-	}
-	return summary
 }

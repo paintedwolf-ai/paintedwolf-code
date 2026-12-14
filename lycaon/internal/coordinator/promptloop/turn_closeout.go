@@ -64,7 +64,7 @@ func TurnCloseoutReasonText(reason TurnCloseoutReason) string {
 	case TurnCloseoutIterationCap:
 		return "the per-turn tool-iteration limit was reached"
 	default:
-		panic(fmt.Sprintf("promptloop: unknown turn closeout reason %q", reason))
+		return ""
 	}
 }
 
