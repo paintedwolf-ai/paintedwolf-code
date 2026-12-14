@@ -135,7 +135,9 @@ func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
 
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 	t.Helper()
-	wantWatcherEventCtx(t, t.Context(), w, target)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	wantWatcherEventCtx(t, ctx, w, target)
 }
 
 func wantWatcherEventCtx(t *testing.T, ctx context.Context, w platformWatcher, target string) {

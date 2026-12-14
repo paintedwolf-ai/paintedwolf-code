@@ -97,11 +97,8 @@ func startFSEventStream(path string, start func(*fsevents.EventStream) error) (*
 }
 
 func startFSEventStreamPaths(paths []string, start func(*fsevents.EventStream) error) (*fsevents.EventStream, error) {
-	// Use a live since-now subscription (Resume: false, EventID: 0) rather than
-	// historical journal replay (Resume: true + LatestEventID). Under stressed
-	// macOS fseventsd, historical-resume streams can emit HistoryDone and stall
-	// before transitioning to live delivery. Callers reconcile the registration
-	// window via opening and extended-stream resync notifications.
+	// Subscribe from now (Resume: false, EventID: 0); callers reconcile the
+	// registration window via opening and extended-stream resync signals.
 	stream := &fsevents.EventStream{
 		Paths: paths, Events: make(chan []fsevents.Event, 128),
 		Flags:   fsevents.FileEvents | fsevents.NoDefer | fsevents.WatchRoot,
@@ -160,10 +157,10 @@ func (w *fseventsPlatformWatcher) Add(path string) error {
 	w.pumps = append(w.pumps, sp)
 	w.wg.Add(1)
 	w.mu.Unlock()
-	go w.pump(sp)
-	// A newly attached extended since-now stream cannot replay changes that
-	// landed before Start; emit a resync so observers reconcile this tree.
+	// Queue the registration resync before starting the pump so observers
+	// reconcile any pre-Start changes ahead of live events on this stream.
 	w.enqueue(fseventsDelivery{resync: true})
+	go w.pump(sp)
 	return nil
 }
 

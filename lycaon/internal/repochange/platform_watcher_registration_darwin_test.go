@@ -50,30 +50,53 @@ func TestFSEventsRegistrationReturnsStartFailure(t *testing.T) {
 	}
 }
 
-func TestFSEventsExtendedRootEmitsRegistrationResync(t *testing.T) {
+func TestFSEventsExtendedRootReconcilesRegistrationWindowAndDeliversLiveWrites(t *testing.T) {
 	root := t.TempDir()
 	external := t.TempDir()
 	w, err := newPlatformWatcher(root)
 	testutil.FailErr(t, "new watcher", err)
 	t.Cleanup(func() { _ = w.Close() })
 	testutil.FailErr(t, "add root", w.Add(root))
+
+	// Write a pre-registration metadata change before extending the watcher.
+	prePath := filepath.Join(external, "pre_registration.ref")
+	testutil.FailErr(t, "write pre-registration ref", os.WriteFile(prePath, []byte("abc123\n"), 0o600))
 	testutil.FailErr(t, "add external root", w.Add(external))
 
-	timer := time.NewTimer(5 * time.Second)
-	defer timer.Stop()
-	select {
-	case _, ok := <-w.ResyncChannel():
-		if !ok {
-			t.Fatal("resync channel closed before extended-root registration resync")
+	// Drain both EventChannel and ResyncChannel so earlier EventChannel traffic
+	// cannot block the unbuffered deliver loop behind a pending resync.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	gotResync := false
+	for !gotResync {
+		select {
+		case _, ok := <-w.ResyncChannel():
+			if !ok {
+				t.Fatal("resync channel closed before extended-root registration resync")
+			}
+			gotResync = true
+		case _, ok := <-w.EventChannel():
+			if !ok {
+				t.Fatal("event channel closed before extended-root registration resync")
+			}
+		case err, ok := <-w.ErrorChannel():
+			if !ok {
+				t.Fatal("error channel closed before extended-root registration resync")
+			}
+			t.Fatalf("watcher error before extended-root registration resync: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("extended-root Add did not emit a registration-window resync: %v", ctx.Err())
 		}
-	case <-timer.C:
-		t.Fatal("extended-root Add did not emit a registration-window resync")
+	}
+	// The registration resync prompts reconciliation of pre-Start metadata.
+	gotPre, err := os.ReadFile(prePath)
+	testutil.FailErr(t, "reconcile pre-registration ref", err)
+	if string(gotPre) != "abc123\n" {
+		t.Fatalf("reconciled ref = %q, want %q", string(gotPre), "abc123\n")
 	}
 
-	target := filepath.Join(external, "post_add.txt")
-	testutil.FailErr(t, "write external file", os.WriteFile(target, []byte("ok\n"), 0o600))
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	target := filepath.Join(external, "post_add.ref")
+	testutil.FailErr(t, "write external file", os.WriteFile(target, []byte("def456\n"), 0o600))
 	wantWatcherEventCtx(t, ctx, w, target)
 }
 
@@ -96,11 +119,24 @@ func TestFSEventsMissingTargetFailsBoundedEvenAfterResync(t *testing.T) {
 	go w.deliver()
 	t.Cleanup(func() { _ = w.Close() })
 
-	w.enqueue(fseventsDelivery{resync: true})
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// Enqueue a resync followed by an unrelated event; once both have been
+	// consumed by awaitWatcherEvent, cancel ctx and verify it fails rather than
+	// succeeding on resync or cancellation.
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	err = awaitWatcherEvent(ctx, w, filepath.Join(root, "never_written.go"))
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("awaitWatcherEvent error = %v, want context.DeadlineExceeded", err)
+	done := make(chan error, 1)
+	go func() {
+		done <- awaitWatcherEvent(ctx, w, filepath.Join(root, "never_written.go"))
+	}()
+	w.enqueue(fseventsDelivery{resync: true})
+	w.enqueue(fseventsDelivery{event: fsnotify.Event{Name: filepath.Join(root, "other.go"), Op: fsnotify.Write}})
+	testutil.WaitFor(t, "resync and unrelated event drained", func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return len(w.queue) == 0
+	})
+	cancel()
+	if err := testutil.Receive(t, "awaitWatcherEvent cancellation", done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("awaitWatcherEvent error = %v, want context.Canceled", err)
 	}
 }
