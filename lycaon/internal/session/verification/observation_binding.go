@@ -120,10 +120,11 @@ func autoBindPassingRun(m *Service, ctx context.Context, sess *api.Session, chec
 	if ckpt == "" {
 		ckpt = strings.TrimSpace(revision)
 	}
-	binding := tracker.BindVerificationReceipt(checkID, ckpt, nil)
-	m.RegisterCheckBinding(checkID, binding)
-	if m.workspaceTrackers != nil {
-		root := m.SourceEvidenceRoot(ctx, sess)
-		m.workspaceTrackers.BindVerificationReceipt(workercontext.Job(ctx), sess.ID, sess.WorkspacePath, root, checkID, ckpt, nil)
+	// Both readers must assess the same snapshot even if a change arrives
+	// while the terminal result is being recorded.
+	root := m.SourceEvidenceRoot(ctx, sess)
+	binding, ok := m.workspaceTrackers.BindVerificationReceipt(workercontext.Job(ctx), sess.ID, sess.WorkspacePath, root, checkID, ckpt, nil)
+	if ok {
+		m.RegisterCheckBinding(checkID, binding)
 	}
 }
