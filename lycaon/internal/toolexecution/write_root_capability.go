@@ -32,8 +32,7 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 		return nil
 	}
 	for _, root := range request.WriteRoots {
-		dirHint := slices.Contains(request.DirectoryWriteRoots, root)
-		subject, err := e.preflightWriteRootTarget(ctx, tool, args, tc, root, dirHint)
+		subject, err := e.preflightWriteRootTarget(ctx, tool, args, tc, root)
 		if err != nil {
 			return err
 		}
@@ -48,11 +47,11 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 }
 
 func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
-	_, err := e.preflightWriteRootTarget(ctx, tool, args, tc, root, false)
+	_, err := e.preflightWriteRootTarget(ctx, tool, args, tc, root)
 	return err
 }
 
-func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string, directoryHint bool) (*pathgrant.Subject, error) {
+func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (*pathgrant.Subject, error) {
 	if _, policy := confine.AgentPolicyPath(root, tools.ConfineRootsForAction(*tc)...); policy {
 		if tc.Invocation.Contract.Owner == "terminals" {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: "POLICY_WRITE_REQUIRES_COMMAND", Data: map[string]any{"path": root}})
@@ -66,20 +65,11 @@ func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, ar
 	if err != nil {
 		return nil, err
 	}
-	if res.ValidatedSubject != nil {
-		subject := *res.ValidatedSubject
-		return &subject, nil
+	if res.ValidatedSubject == nil {
+		return nil, nil
 	}
-	// When a synthetic test stub omits ValidatedSubject, derive the subject via
-	// the authoritative pathgrant builder without re-stating after review.
-	entry := root
-	if directoryHint && !strings.HasSuffix(entry, "/") {
-		entry += "/"
-	}
-	if built, buildErr := pathgrant.CapabilityRequestSubject(entry, pathgrant.AccessWrite); buildErr == nil {
-		return &built, nil
-	}
-	return &pathgrant.Subject{Path: canonicalExplicitTargetPath(root), Folder: directoryHint, Access: pathgrant.AccessWrite}, nil
+	subject := *res.ValidatedSubject
+	return &subject, nil
 }
 
 func canonicalExplicitTargetPath(rawPath string) string {

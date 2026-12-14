@@ -159,9 +159,18 @@ func TestPreflightWriteRootCapturesExplicitTargetsAndClearsAcrossInvocations(t *
 	absentFile := filepath.Join(base, "absent.log")
 
 	e := NewExecutor(nil, nil, "")
-	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
-		// Ambiently writable targets return Authorized: true with nil FileAccess.
-		return PathPreflightResult{Authorized: true}, nil
+	e.Boundary.SetWriteRootPreflight(func(_ context.Context, _ string, _ map[string]any, _ tools.ToolContext, root string) (PathPreflightResult, error) {
+		entry := root
+		if root == absentDir {
+			entry += "/"
+		}
+		subj, err := pathgrant.CapabilityRequestSubject(entry, pathgrant.AccessWrite)
+		if err != nil {
+			return PathPreflightResult{}, err
+		}
+		// Ambiently writable targets return Authorized: true with nil FileAccess
+		// and a populated ValidatedSubject.
+		return PathPreflightResult{Authorized: true, ValidatedSubject: &subj}, nil
 	})
 	tc := tools.ToolContext{}
 	tc.Invocation.Contract.Capabilities = toolcontract.CapabilityWriteRoot
@@ -197,6 +206,17 @@ func TestPreflightWriteRootCapturesExplicitTargetsAndClearsAcrossInvocations(t *
 	tc.BeginInvocation()
 	if len(tc.Files.ExplicitWriteTargets) != 0 {
 		t.Fatalf("ExplicitWriteTargets leaked after BeginInvocation: %+v", tc.Files.ExplicitWriteTargets)
+	}
+
+	// Missing ValidatedSubject must never synthesize an ExplicitWriteTarget from raw input.
+	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
+		return PathPreflightResult{Authorized: true}, nil
+	})
+	testutil.FailErr(t, "preflightWriteRoot missing subject", e.Boundary.preflightWriteRoot(t.Context(), "command", map[string]any{
+		"capability_request": map[string]any{"write_root": existingDir},
+	}, &tc))
+	if len(tc.Files.ExplicitWriteTargets) != 0 {
+		t.Fatalf("missing ValidatedSubject synthesized ExplicitWriteTargets: %+v", tc.Files.ExplicitWriteTargets)
 	}
 
 	// Denied preflight must not record ExplicitWriteTargets.
