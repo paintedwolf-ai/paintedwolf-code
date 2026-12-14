@@ -10,14 +10,15 @@ import struct
 import sys
 import tempfile
 
-_BENCH_DIR = str(Path(__file__).resolve().parent / "coordinator-benchmark")
-if _BENCH_DIR not in sys.path:
-    sys.path.insert(0, _BENCH_DIR)
-import vocab_catalog
+_BIALY_DIR = str(Path(__file__).resolve().parent / "bialy")
+if _BIALY_DIR not in sys.path:
+    sys.path.insert(0, _BIALY_DIR)
+import decision_head_contract
 
-REQUIRED = set(vocab_catalog.decision_head_names())
-PRELOAD_HEAD = vocab_catalog.decision_head_names()[0]
-ALLOWED = REQUIRED | {"web-rank"}
+REQUIRED = decision_head_contract.required_release_heads()
+OPTIONAL = decision_head_contract.optional_release_heads()
+ALLOWED = decision_head_contract.allowed_release_heads()
+PRELOAD_HEAD = decision_head_contract.preload_head_name()
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -48,7 +49,7 @@ def metadata(path):
 def stage(manifest_path, source, destination):
     manifest = json.loads(manifest_path.read_text())
     heads = manifest.get("heads", {})
-    if manifest.get("version") != 1 or not REQUIRED <= heads.keys() <= ALLOWED:
+    if manifest.get("version") != 1 or not isinstance(heads, dict) or not REQUIRED <= heads.keys() <= ALLOWED:
         raise ValueError("manifest must pin turn-load, unit-rank and code-rank; web-rank is optional")
     if not manifest.get("release") or not manifest.get("backbone", {}).get("model"):
         raise ValueError("manifest must identify the release and backbone model")
@@ -82,7 +83,7 @@ def stage(manifest_path, source, destination):
             header = metadata(copied)
             if header.get("format") != "pw-decide-head/1" or header.get("model") != manifest["backbone"]["model"]:
                 raise ValueError(f"{name}: head format or backbone differs from the release")
-            if name == PRELOAD_HEAD or "corpus" in header:
+            if decision_head_contract.is_preload_head(name):
                 if header.get("corpus") != preload["catalog_revision"]:
                     raise ValueError(f"{name}: training corpus differs from the release vocabulary")
                 if header.get("tool_encoding", "joint") != preload["encoding"] or header.get("max_len") != str(preload["max_len"]) or header.get("head_max_len") != str(preload["head_tokens"]):

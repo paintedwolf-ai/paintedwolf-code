@@ -55,10 +55,10 @@ SELECT provider_id, model, caller, status, SUM(calls), no_charge,
 FROM receipts GROUP BY provider_id, model, caller, status, no_charge, pricing_source, priced_as_of, usage_source, rate_snapshot
 ORDER BY provider_id, model, caller, status, no_charge, pricing_source, priced_as_of, usage_source, rate_snapshot`
 
-// ReadCost reads the entire isolated capture, including unattributed utility calls.
-func ReadCost(ctx context.Context, capture string) (CostLedger, error) {
+// ReadCost reads the entire isolated ledger, including unattributed utility calls.
+func ReadCost(ctx context.Context, ledger string) (CostLedger, error) {
 	result := CostLedger{Version: 1, Buckets: []CostBucket{}}
-	database, err := openCapture(ctx, capture)
+	database, err := openLedger(ctx, ledger)
 	if err != nil {
 		return result, err
 	}

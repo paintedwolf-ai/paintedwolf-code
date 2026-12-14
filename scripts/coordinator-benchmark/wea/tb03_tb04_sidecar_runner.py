@@ -32,6 +32,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from vocab_catalog import worker_unsuccessful
 from wea.observers import (
     WorkersObserver,
     diff_tree_hashes,
@@ -414,7 +415,7 @@ def _wait_child_sid(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: st
         row = _ro_one(db_path, "SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,))
         if not row:
             return None
-        if row["status"] in {"failed", "canceled", "aborted"}:
+        if worker_unsuccessful(row["status"]):
             raise RuntimeError(f"worker job {job_id} ended early in {row['status']}: {row['error']!r}")
         return str(row["child_session_id"]) if row["child_session_id"] else None
 
@@ -459,7 +460,7 @@ def _settle_child_leg(
             return False
         if row["status"] in want:
             return True
-        if row["status"] in {"failed", "canceled", "aborted"} and row["status"] not in want:
+        if worker_unsuccessful(row["status"]) and row["status"] not in want:
             raise RuntimeError(f"worker job {job_id} ended in {row['status']}: {row['error']!r}")
         return False
 

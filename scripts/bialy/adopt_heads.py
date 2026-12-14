@@ -18,13 +18,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "coordinator-benchmark"))
+import decision_head_contract  # noqa: E402
 import headfile  # noqa: E402
 import preload  # noqa: E402
-import vocab_catalog  # noqa: E402
 
-HEADS = vocab_catalog.decision_head_names()
-PRELOAD_HEAD = HEADS[0]
+HEADS = decision_head_contract.required_release_head_names()
+PRELOAD_HEAD = decision_head_contract.preload_head_name()
 HOST = Path(__file__).resolve().parents[2] / "lycaon/config/packs/painted-wolf/platform/host"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -48,7 +47,7 @@ def head_pins(policy, heads_dir):
         if not path.is_file() or sha256(path) != policy["heads"][head]["sha256"]:
             raise AdoptionError("%s does not match the policy's digest" % path)
         metadata = headfile.read_metadata(path)[0]
-        if (head == PRELOAD_HEAD or "corpus" in metadata) and preload.head_faults(policy["preload"], metadata):
+        if decision_head_contract.is_preload_head(head) and preload.head_faults(policy["preload"], metadata):
             raise AdoptionError("; ".join(preload.head_faults(policy["preload"], metadata)))
         pins[head] = {"sha256": policy["heads"][head]["sha256"], "label": metadata["label"]}
     return pins

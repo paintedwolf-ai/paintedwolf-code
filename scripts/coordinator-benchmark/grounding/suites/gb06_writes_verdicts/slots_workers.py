@@ -6,6 +6,7 @@ import pathlib
 import time
 from typing import Any
 import uuid
+from vocab_catalog import worker_unsuccessful
 from grounding.friction_probe import (
     WorkerReportRefusalSummary,
     probe_store_db,
@@ -78,8 +79,8 @@ def _dispatch_worker_and_get_child(
     while time.monotonic() < deadline:
         # Check worker_jobs directly so failed jobs fail fast and known child_session_id is never starved by root_sid.
         for job in _query_worker_jobs(db_path, root_sid):
-            status = str(job.get("status") or "").lower()
-            if status in {"failed", "canceled", "aborted"}:
+            status = str(job.get("status") or "")
+            if worker_unsuccessful(status):
                 raise RuntimeError(
                     f"Worker job {job.get('id')} ({agent_type}) ended with status={status}: {job.get('error')}"
                 )

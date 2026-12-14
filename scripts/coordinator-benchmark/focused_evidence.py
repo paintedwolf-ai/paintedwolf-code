@@ -4,6 +4,7 @@ import pathlib
 import re
 import sys
 import uuid
+from capture_storage import preparation_directory
 from focused_outcomes import required_fields, read_json, same
 from episode_evidence import read, member
 import ledger
@@ -13,6 +14,7 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 import vocab_catalog
 
+SANDBOX_CASES = frozenset({'approve_read', 'deny_read', 'loopback', 'deny_loopback'})
 WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
 RESOLVED_MERGE_STATUSES = frozenset({None, '', 'merged', 'rejected', 'aborted'})
 
@@ -23,7 +25,7 @@ def prepared_case(capture, case, spec):
     if not spec.get('prelude'):
         return case
     session = str(uuid.UUID(case['session_id']))
-    receipt = capture / 'conversation-preparation' / (session + '.entry.json')
+    receipt = preparation_directory(capture) / (session + '.entry.json')
     if not receipt.exists():
         raise ValueError('durable candidate entry is missing')
     entry = json.loads(receipt.read_text())
@@ -132,7 +134,7 @@ def validate_permission(capture, case):
 
 def sandbox_checks(capture, case):
     evidence = case.get('sandbox')
-    if not evidence or evidence['kind'] not in {'approve_read', 'deny_read', 'loopback', 'deny_loopback'}:
+    if not evidence or evidence['kind'] not in SANDBOX_CASES:
         raise ValueError('permission or service evidence is missing')
     service = evidence['kind'] in {'loopback', 'deny_loopback'}
     if evidence['kind'] != 'loopback':

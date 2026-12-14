@@ -36,6 +36,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
@@ -360,7 +361,7 @@ def run_product_episode(
                     row = db.execute("SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
                 if not row:
                     return None
-                if row[1] in {"failed", "canceled", "aborted"}:
+                if worker_unsuccessful(row[1]):
                     raise RuntimeError(f"worker {job_id} failed: {row[2]}")
                 return str(row[0]) if row[0] else None
 
@@ -433,7 +434,7 @@ def run_product_episode(
                     row = db.execute("SELECT status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
                 if not row:
                     return False
-                if row[0] in {"failed", "canceled", "aborted"}:
+                if worker_unsuccessful(row[0]):
                     raise RuntimeError(f"worker {job_id} failed: {row[1]}")
                 return row[0] == "complete"
 
@@ -929,7 +930,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         token=args.token,
         variant_ids=selected,
     )
-    print(json.dumps(manifest, indent=2, sort_keys=True))
+    # Keep variant evidence and provenance in the receipt directory.
+    print("TB10 passed" if manifest["all_passed"] else "TB10 failed", "(see tb10-manifest.json)")
     return 0 if manifest["all_passed"] else 1
 
 

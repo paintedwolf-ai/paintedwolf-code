@@ -11,13 +11,23 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
+_BIALY_DIR = str(Path(__file__).resolve().parents[1] / "bialy")
+if _BIALY_DIR not in sys.path:
+    sys.path.insert(0, _BIALY_DIR)
+import decision_head_contract  # noqa: E402
+
 
 def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
+
+
+def host_catalog_directory() -> Path:
+    return repo_root() / "lycaon/config/packs/painted-wolf/platform/host"
 
 
 def _strip_yaml_scalar(raw: str) -> str:
@@ -175,16 +185,7 @@ def load_workflow_vocabulary() -> tuple[dict, ...]:
 @lru_cache(maxsize=1)
 def load_providers_catalog() -> tuple[dict[str, object], ...]:
     """Parse ``providers:`` entries from the host providers catalog YAML."""
-    path = (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "providers.yaml"
-    )
+    path = host_catalog_directory() / "providers.yaml"
     if not path.is_file():
         raise FileNotFoundError(f"providers catalog not found: {path}")
     entries: list[dict[str, object]] = []
@@ -258,16 +259,7 @@ def cloud_provider_kinds() -> frozenset[str]:
 
 @lru_cache(maxsize=1)
 def load_decision_release() -> dict:
-    path = (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "decision-release.json"
-    )
+    path = host_catalog_directory() / "decision-release.json"
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -280,53 +272,9 @@ def decision_head_names() -> tuple[str, ...]:
     return tuple(str(k) for k in heads.keys())
 
 
-@lru_cache(maxsize=1)
 def decision_kind_names() -> tuple[str, ...]:
-    """Return declared turn decision kind options from ``decisions.yaml``."""
-    path = (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "decisions.yaml"
-    )
-    if not path.is_file():
-        raise FileNotFoundError(f"decisions catalog not found: {path}")
-    kinds: list[str] = []
-    in_turn = False
-    in_kind = False
-    in_options = False
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 0:
-            in_turn = stripped == "turn:"
-            in_kind = False
-            in_options = False
-            continue
-        if not in_turn:
-            continue
-        if indent == 2:
-            in_kind = stripped == "kind:"
-            in_options = False
-            continue
-        if not in_kind:
-            continue
-        if indent == 4:
-            in_options = stripped == "options:"
-            continue
-        if indent == 6 and in_options and ":" in stripped:
-            key = stripped.split(":", 1)[0].strip()
-            if key and key not in kinds:
-                kinds.append(key)
-    if not kinds:
-        raise ValueError(f"no turn.kind.options declared in {path}")
-    return tuple(kinds)
+    """Return declared turn decision kind names from the structured release-role contract."""
+    return decision_head_contract.turn_kind_names()
 
 
 @lru_cache(maxsize=1)
@@ -386,6 +334,12 @@ def nativegen_tier_short_names() -> tuple[str, ...]:
 def worker_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
     """Terminal ``WorkerStatus`` group from the generated wire vocabulary catalog."""
     return load_wire_enum_group("WorkerStatus", "terminal", catalog_path=catalog_path)
+
+
+def worker_unsuccessful(status: str) -> bool:
+    """Pollers must not accept a child session from an unknown or failed job."""
+    require_declared_members("WorkerStatus", (status,))
+    return status in load_wire_enum_group("WorkerStatus", "unsuccessful")
 
 
 def worker_canceled_status(*, catalog_path: Path | None = None) -> str:

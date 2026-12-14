@@ -12,8 +12,7 @@ import time
 from typing import Any, Mapping
 import uuid
 
-
-_STRUCTURED_CODE_RE = re.compile(r"^Code:\s*([A-Z][A-Z0-9_]+)\s*$", re.MULTILINE)
+from grounding.sidecar_codes import extract_codes_from_blob
 
 
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -128,32 +127,6 @@ def _init_git_workspace(workspace: pathlib.Path, *, init_git: bool = True) -> No
         subprocess.run(cmd, cwd=workspace, check=True)
 
 
-def _extract_codes_from_blob(blob: str | None) -> list[str]:
-    if not blob:
-        return []
-    codes: set[str] = set()
-    for m in _STRUCTURED_CODE_RE.finditer(blob):
-        codes.add(m.group(1))
-    try:
-        parsed = json.loads(blob)
-    except (TypeError, ValueError):
-        return sorted(codes)
-
-    def _walk(obj: Any) -> None:
-        if isinstance(obj, Mapping):
-            for k, v in obj.items():
-                if k in {"code", "hint_code", "rejection_code"} and isinstance(v, str) and v.strip():
-                    codes.add(v.strip())
-                else:
-                    _walk(v)
-        elif isinstance(obj, list):
-            for item in obj:
-                _walk(item)
-
-    _walk(parsed)
-    return sorted(codes)
-
-
 def _query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[str, Any]]:
     if not db_path.is_file():
         return []
@@ -230,10 +203,10 @@ def _query_tool_results(
                         if isinstance(item, Mapping) and isinstance(item.get("code"), str)
                     )
             else:
-                codes = set(_extract_codes_from_blob(tr_raw))
+                codes = set(extract_codes_from_blob(tr_raw))
                 for col in ("content", "content_parts_json", "workflow_feedback_json"):
                     if col in cols and r[col]:
-                        codes.update(_extract_codes_from_blob(str(r[col])))
+                        codes.update(extract_codes_from_blob(str(r[col])))
             out.append(
                 {
                     "tool_call_id": cid,

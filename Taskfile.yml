@@ -1525,26 +1525,30 @@ tasks:
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 
   codegen:host-markers:
-    desc: Generate Den bindings for host transcript markers and worker leg statuses
+    desc: Generate Den bindings for host transcript markers, worker leg statuses, and overlay directory metadata
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-host-markers/**/*
       - internal/hostmarker/**/*
       - internal/session/workercompletion/leg_status.go
+      - internal/settingsoverlay/basenames.go
     generates:
       - ../lycaon-den/src/chat/host-markers.generated.ts
+      - config/runtime/scanners/overlay-dir.generated.yaml
     cmds:
       - >-
         go run ./cmd/codegen-host-markers
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
+        --out-overlay-dir config/runtime/scanners/overlay-dir.generated.yaml
 
   codegen:host-markers:check:
-    desc: Fail if the Den host-marker bindings are stale
+    desc: Fail if the generated host-marker or overlay-directory bindings are stale
     dir: '{{.GO_DIR}}'
     cmds:
       - >-
         go run ./cmd/codegen-host-markers --check
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
+        --out-overlay-dir config/runtime/scanners/overlay-dir.generated.yaml
 
   codegen:credential-names:
     desc: Generate the credential-name table from security/host/credential-names.yaml

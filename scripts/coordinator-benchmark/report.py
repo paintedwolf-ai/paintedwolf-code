@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from capture import verify_capture_files
+from capture_storage import ledger_path, outcomes_directory, preparation_directory, projects_directory
 import math
 import pathlib
 import subprocess
@@ -10,11 +11,11 @@ import sys
 from orchestration_evidence import worker_checks, planned_dispatch_checks, decision_checks, question_checks
 import episode_evidence
 from episode_evidence import verify_execution, closeout_checks, progress_checks, method_checks, cited_finding_checks, verify_allowance, allowance_checks
-from focused_evidence import prepared_case, preparation_checks, returned_worker_checks, sandbox_checks
+from focused_evidence import SANDBOX_CASES, prepared_case, preparation_checks, returned_worker_checks, sandbox_checks
 from candidate_tests import changed_test_paths
 from verification_evidence import verification_checks, capability_checks, workflow_checks
 from artifacts import retain_project, retain_outside, InvalidCandidate
-from grading_identity import grading_hash, report_id, verify_grader, retain_grader, report_lease, measure
+from grading_identity import GRADE_BY_PASS, grading_hash, report_id, verify_grader, retain_grader, report_lease, measure
 from grade import grade, IMAGE, GradingUnavailable
 from progress import save
 from built_runtime import verify_application
@@ -130,7 +131,7 @@ def observed_controls(case, rows):
     return [controls[key] for key in sorted(controls)]
 
 
-def orchestration_checks(capture, case, spec, operation, outside=None):
+def orchestration_checks(capture, case, spec, operation, outside=None, source=ROOT):
     """Tier-2 obligations, each declared on the manifest operation and read from host facts."""
     checks = []
     if (spec.get('setup') or {}).get('dispatches'):
@@ -142,7 +143,7 @@ def orchestration_checks(capture, case, spec, operation, outside=None):
     if operation.get('capability'):
         checks.extend(capability_checks(capture, case, operation['capability']))
     if operation.get('closeout_method'):
-        checks.extend(method_checks(capture, case, operation['closeout_method']))
+        checks.extend(method_checks(capture, case, operation['closeout_method'], source=source))
     if operation.get('cited_findings'):
         checks.extend(cited_finding_checks(capture, case, operation['cited_findings']))
     if spec.get('sandbox') == 'write_root':
@@ -168,7 +169,7 @@ def evaluate_case(case, config, rows, capture, spec, source):
     if not any(c['role'] == 'coordinator' for c in controls):
         return unmeasured(case['id'], 'Application request controls could not be verified.')
     checks = outcome_checks(capture, case, spec, source, workers)
-    result = {'id': case['id'], 'request_controls': controls, 'outcome': 'passed' if all(c['passed'] for c in checks) else 'failed',
+    result = {'id': case['id'], 'request_controls': controls, 'outcome': GRADE_BY_PASS[all(c['passed'] for c in checks)],
               'checks_passed': sum(c['passed'] for c in checks), 'checks_total': len(checks),
               'failed_checks': [c['id'] for c in checks if not c['passed']]}
     if OPERATIONS[case['id']].get('tier', 'gate') == 'orchestration':
@@ -208,7 +209,7 @@ def outcome_checks(capture, case, spec, source, workers=(), outside=None):
                                     changed_test_paths(pathlib.Path(case['project_dir']), baseline)))
     if spec.get('setup'):
         checks.extend(returned_worker_checks(capture, case, spec, OPERATIONS[case['id']].get('overlay_outcomes')))
-    if spec.get('sandbox') in {'approve_read', 'deny_read', 'loopback', 'deny_loopback'} and not case.get('invalid_artifact'):
+    if spec.get('sandbox') in SANDBOX_CASES and not case.get('invalid_artifact'):
         checks.extend(sandbox_checks(capture, case))
     if not case.get('invalid_artifact') and OPERATIONS[case['id']]['verification']:
         checks.extend(verification_checks(capture, case, source))
@@ -218,7 +219,7 @@ def outcome_checks(capture, case, spec, source, workers=(), outside=None):
     if operation.get('progress'):
         checks.extend(progress_checks(capture, case, operation['progress']))
     if not case.get('invalid_artifact'):
-        checks.extend(orchestration_checks(capture, case, spec, operation, outside))
+        checks.extend(orchestration_checks(capture, case, spec, operation, outside, source=source))
     ids = [check['id'] for check in checks]
     duplicates = sorted({name for name in ids if ids.count(name) > 1})
     if duplicates:
@@ -286,13 +287,13 @@ def captured_trial(record, item, config, suite, seen, source):
 
 def measurement_inputs(capture):
     evidence = [capture / name for name in ['report.json', 'configuration.json', 'suite.json', 'llm-requests.jsonl']]
-    evidence.extend(p for p in [capture / 'store.db', capture / 'runtime-verified.json'] if p.exists())
+    evidence.extend(p for p in [ledger_path(capture), capture / 'runtime-verified.json'] if p.exists())
     evidence.extend(sorted((capture / 'episode-evidence').glob('*.json')))
-    evidence.extend(sorted((capture / 'conversation-preparation').glob('*.json')))
+    evidence.extend(sorted(preparation_directory(capture).glob('*.json')))
     evidence.extend(p for p in (capture / 'graded-project').rglob('*') if p.is_file())
     evidence.extend(p for p in (capture / 'graded-outside').rglob('*') if p.is_file())
-    evidence.extend(sorted((capture / 'worker-scripts' / 'outcomes').glob('*.json')))
-    evidence.extend(sorted((capture / 'projects').glob('*/evidence/*/tests/verify.jsonl')))
+    evidence.extend(sorted(outcomes_directory(capture).glob('*.json')))
+    evidence.extend(sorted(projects_directory(capture).glob('*/evidence/*/tests/verify.jsonl')))
     return evidence
 
 
@@ -352,7 +353,7 @@ def build(run, regrade=False, status_path=None):
                     trial = unmeasured(case_id, 'Capture integrity or independent grading could not be verified.')
                 unmeasured_count += trial['outcome'] == 'unmeasured'
                 trials.append(trial)
-            measured = sum(t['outcome'] in {'passed', 'failed'} for t in trials)
+            measured = sum(t['outcome'] in GRADE_BY_PASS.values() for t in trials)
             passed = sum(t['outcome'] == 'passed' for t in trials)
             cases.append({'id': case_id, 'title': title, 'scenario': OPERATIONS[case_id]['scenario'], 'family': OPERATIONS[case_id]['family'], 'role': OPERATIONS[case_id]['role'], 'tier': OPERATIONS[case_id].get('tier', 'gate'), 'passed': passed, 'measured': measured,
                           'cost': cost_evidence.case_cost(run, [item for item in plan['episodes'] if item['model'] == model['id'] and item['case'] == case_id]),

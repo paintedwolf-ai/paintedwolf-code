@@ -225,6 +225,12 @@ def make_modified_lgpl_wheels(
     return mod_lock_path, mod_cache
 
 
+def copy_image_inputs(scripts_out: Path) -> None:
+    shutil.copytree(SCRIPT_DIR / "rpds_wasi", scripts_out / "rpds_wasi",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime/wasi-imports.json", scripts_out)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build Portable Python LGPL-3.0 compliance pack")
     ap.add_argument("--lock", type=Path, default=SCRIPT_DIR / "lock.json")
@@ -274,6 +280,7 @@ def main() -> None:
         src = SCRIPT_DIR / name
         if src.is_file():
             shutil.copy2(src, scripts_out / name)
+    copy_image_inputs(scripts_out)
     if args.bundled_manifest.is_file():
         shutil.copy2(args.bundled_manifest, scripts_out / "bundled-manifest.yaml")
 
