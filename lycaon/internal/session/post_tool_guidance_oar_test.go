@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -186,7 +186,7 @@ func TestRemotePackageDestinationBannerGivesNonWideningRecovery(t *testing.T) {
 	if strings.Contains(out, "Fix:") || strings.Contains(out, "Next:") {
 		t.Fatalf("destination denial invented a widening or retry recipe: %s", out)
 	}
-	if !facts.HasCode(isolation.CodeRemotePackageDestinationDenied) {
+	if !facts.HasCode(policycode.RemotePackageExecutionDestinationDenied) {
 		t.Fatalf("facts = %+v", facts)
 	}
 	if strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
@@ -210,7 +210,7 @@ func TestVerifyUnverifiableBannerFiresOnConfineStop(t *testing.T) {
 	if !strings.Contains(out, "blocked.test") || strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
 		t.Fatalf("verify did not carry the boundary refusal in its one decision:\n%s", out)
 	}
-	if !facts.HasCode("VERIFY_UNVERIFIABLE") {
+	if !facts.HasCode(policycode.VerifyUnverifiable) {
 		t.Fatalf("OAR must state VERIFY_UNVERIFIABLE on facts: %#v", facts)
 	}
 }
@@ -235,7 +235,7 @@ func TestSandboxBoundaryRefusedBannerFiresOnBrokerDenial(t *testing.T) {
 			if !strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
 				t.Fatalf("broker denial carried no boundary banner:\n%s", out)
 			}
-			if !facts.HasCode("SANDBOX_BOUNDARY_REFUSED") {
+			if !facts.HasCode(policycode.SandboxBoundaryRefused) {
 				t.Fatalf("OAR must state the broker refusal code on facts: %#v", facts)
 			}
 		})
@@ -251,7 +251,7 @@ func TestPrintedBoundaryDenialDoesNotProduceGuidance(t *testing.T) {
 	if out != output {
 		t.Fatalf("diagnostic output acquired host guidance: %q", out)
 	}
-	for _, code := range []string{isolation.CodeBoundaryRefused, isolation.CodeRemotePackageDestinationDenied, toolrejection.VerifyUnverifiableCode} {
+	for _, code := range []policycode.Code{policycode.SandboxBoundaryRefused, policycode.RemotePackageExecutionDestinationDenied, policycode.VerifyUnverifiable} {
 		if facts.HasCode(code) {
 			t.Fatalf("diagnostic output acquired host code %q: %#v", code, facts)
 		}
@@ -265,16 +265,16 @@ func TestLoopbackHandlerGuidanceRequiresTypedRejection(t *testing.T) {
 			mgr.ToolPolicy.Pipeline.EnableAnchor(oar.AnchorToolRejected)
 			gc := oar.NewGuardContext()
 			gc.Invocation.Tool = tool
-			gc.PutRejectData(isolation.CodeTryLoopbackConnect, map[string]any{"port": "8080"})
+			gc.PutRejectData(policycode.SandboxTryLoopbackConnect.String(), map[string]any{"port": "8080"})
 			result, err := mgr.ToolPolicy.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate without loopback rejection", err)
-			if result.Decision != nil && result.Decision.Code == isolation.CodeTryLoopbackConnect {
+			if result.Decision != nil && result.Decision.Code.String() == policycode.SandboxTryLoopbackConnect.String() {
 				t.Fatal("port alone asserted a loopback rejection")
 			}
-			gc.ObservedRejectCode = isolation.CodeTryLoopbackConnect
+			gc.ObservedRejectCode = policycode.SandboxTryLoopbackConnect
 			result, err = mgr.ToolPolicy.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate typed loopback rejection", err)
-			if !result.Enforced || result.Decision == nil || result.Decision.Code != isolation.CodeTryLoopbackConnect {
+			if !result.Enforced || result.Decision == nil || result.Decision.Code.String() != policycode.SandboxTryLoopbackConnect.String() {
 				t.Fatalf("typed loopback rejection = %#v", result)
 			}
 			if result.Decision.Data["port"] != "8080" {
@@ -309,7 +309,7 @@ func TestWeakSecretMintBannerFiresOnHtpasswd(t *testing.T) {
 	if !strings.Contains(out, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("mint command carried no banner:\n%s", out)
 	}
-	if !facts.HasCode("WEAK_CREDENTIAL_LITERAL") {
+	if !facts.HasCode(policycode.WeakCredentialLiteral) {
 		t.Fatalf("OAR must state the code on facts: %#v", facts)
 	}
 }
@@ -360,7 +360,7 @@ func TestWeakSecretMintBannerFiresOnComposeWrite(t *testing.T) {
 	if !strings.Contains(out, "Code: WEAK_CREDENTIAL_LITERAL") {
 		t.Fatalf("compose write mint carried no banner:\n%s", out)
 	}
-	if !facts.HasCode("WEAK_CREDENTIAL_LITERAL") {
+	if !facts.HasCode(policycode.WeakCredentialLiteral) {
 		t.Fatalf("OAR must state the code on facts: %#v", facts)
 	}
 }
@@ -427,7 +427,7 @@ func TestWeakSecretPolicyOwnsMeasurementThresholds(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.value, func(t *testing.T) {
 			output, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: tc.value}, "write", map[string]any{"content": "MYSQL_PASSWORD=" + tc.value + "\n"}, "written", 1, guidance.ToolResultFacts{})
-			if facts.HasCode("WEAK_CREDENTIAL_LITERAL") != tc.warn {
+			if facts.HasCode(policycode.WeakCredentialLiteral) != tc.warn {
 				t.Fatalf("threshold for %q: warn=%v output=%s", tc.value, tc.warn, output)
 			}
 		})
@@ -482,7 +482,7 @@ func TestTemporaryAndOtherWriteRefusalsShareRecovery(t *testing.T) {
 		{Operation: "file-write-create", Target: "/outside/file", Layer: confine.FloorOutsideWriteRoots, Grant: "/outside", Recovery: confine.RecoverWriteRoot},
 	}}}
 	_, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: "chat"}, "command", map[string]any{"command": "build"}, "output", 1, guidance.ToolResultFacts{Confine: obs})
-	if !facts.HasCode("SANDBOX_TRY_WRITE_ROOT") || !facts.Succeeded() {
+	if !facts.HasCode(policycode.SandboxTryWriteRoot) || !facts.Succeeded() {
 		t.Fatalf("temporary and outside path recovery did not preserve the tool outcome: %+v", facts)
 	}
 }
@@ -496,7 +496,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 0}},
 	)
-	if zeroFacts.HasCode("COMMAND_SETTLED_PROCESSES") {
+	if zeroFacts.HasCode(policycode.CommandSettledProcesses) {
 		t.Fatalf("count 0 selected COMMAND_SETTLED_PROCESSES: %+v", zeroFacts)
 	}
 	if zeroOut != baseOutput {
@@ -507,7 +507,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 1}},
 	)
-	if !oneFacts.HasCode("COMMAND_SETTLED_PROCESSES") || !oneFacts.Succeeded() {
+	if !oneFacts.HasCode(policycode.CommandSettledProcesses) || !oneFacts.Succeeded() {
 		t.Fatalf("count 1 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", oneFacts)
 	}
 	if oneOut == baseOutput {
@@ -518,7 +518,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, SettledProcesses: 2}},
 	)
-	if !twoFacts.HasCode("COMMAND_SETTLED_PROCESSES") || !twoFacts.Succeeded() {
+	if !twoFacts.HasCode(policycode.CommandSettledProcesses) || !twoFacts.Succeeded() {
 		t.Fatalf("count 2 did not select COMMAND_SETTLED_PROCESSES while preserving outcome: %+v", twoFacts)
 	}
 
@@ -526,7 +526,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command_output", map[string]any{"handle": "cmd-1"}, `{"running":true}`, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: true, Running: true, SettledProcesses: 0}},
 	)
-	if runningFacts.HasCode("COMMAND_SETTLED_PROCESSES") || runningOut != `{"running":true}` {
+	if runningFacts.HasCode(policycode.CommandSettledProcesses) || runningOut != `{"running":true}` {
 		t.Fatalf("running background job selected COMMAND_SETTLED_PROCESSES: %+v", runningFacts)
 	}
 
@@ -534,7 +534,7 @@ func TestCommandSettledProcessesGuidanceSelectsOnlyAboveZero(t *testing.T) {
 		t.Context(), sess, "command", map[string]any{"command": "run"}, baseOutput, 0,
 		guidance.ToolResultFacts{Confine: confine.Observation{Applied: false, SettledProcesses: 1}},
 	)
-	if unconfinedFacts.HasCode("COMMAND_SETTLED_PROCESSES") || unconfinedOut != baseOutput {
+	if unconfinedFacts.HasCode(policycode.CommandSettledProcesses) || unconfinedOut != baseOutput {
 		t.Fatalf("unconfined observation selected COMMAND_SETTLED_PROCESSES: %+v", unconfinedFacts)
 	}
 	t.Logf("RENDER_COUNT_0:\n%s\nRENDER_COUNT_1:\n%s\nRENDER_COUNT_2:\n%s", zeroOut, oneOut, twoOut)

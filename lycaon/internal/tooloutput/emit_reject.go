@@ -1,6 +1,7 @@
 package tooloutput
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"strings"
 )
 
@@ -13,14 +14,14 @@ const (
 )
 
 // ClassifyEmitReject classifies oversized payloads without truncation receipts.
-func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpillBytes int) (code string, data map[string]any) {
+func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpillBytes int) (code policycode.Code, data map[string]any) {
 	cap := EffectiveMaxSpillFileBytes(maxSpillBytes)
 	n := len(content)
 	if n <= cap {
-		return "", nil
+		return policycode.Code{}, nil
 	}
 	if HasTruncationReceipt(content) {
-		return "", nil
+		return policycode.Code{}, nil
 	}
 	tool = strings.TrimSpace(strings.ToLower(tool))
 	reason := EmitReasonOpaqueOverflow
@@ -48,7 +49,7 @@ func ClassifyEmitReject(tool string, args map[string]any, content string, maxSpi
 			data["missing_args"] = strings.Join(missing, ", ")
 		}
 	}
-	return ToolResultTooLargeCode, data
+	return policycode.ToolResultTooLarge, data
 }
 
 // EnrichSpillCapReject adds spill-cap reject context for commit-time backstops.

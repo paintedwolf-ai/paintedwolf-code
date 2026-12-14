@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -373,7 +374,7 @@ func TestWEATB03_W01_02_DispatchTypedRefusalsAndScopeEnforcement(t *testing.T) {
 		"scope":      map[string]any{"mode": "read"},
 		"brief":      tb03Brief("duplicate name"),
 	}, false)
-	tb03AssertRejectCode(t, err, TaskWorkerNameTakenCode)
+	tb03AssertRejectCode(t, err, policycode.TaskWorkerNameTaken.String())
 	if f.countJobs(t) != 1 {
 		t.Fatalf("duplicate worker name enqueued extra job: count=%d", f.countJobs(t))
 	}
@@ -629,7 +630,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 
 	// Answering before any decision is raised -> DecisionNotFoundCode.
 	_, _, err = f.runTool(t, "answer_decision", "w07-early-ans", map[string]any{"worker": "decider", "answer": "A"}, false)
-	tb03AssertRejectCode(t, err, DecisionNotFoundCode)
+	tb03AssertRejectCode(t, err, policycode.DecisionNotFound.String())
 
 	claimed := tb03ClaimNext(t, f.queue)
 	testutil.FailErr(t, "put decision", f.decisions.Put(t.Context(), api.WorkerDecisionRequest{
@@ -681,7 +682,7 @@ func TestWEATB03_W07_01_DecisionRequestHoldAnswerAndStaleRefusal(t *testing.T) {
 
 	// Second answer_decision when no longer asking -> DecisionNotFoundCode.
 	_, _, err = f.runTool(t, "answer_decision", "w07-dup-ans", map[string]any{"worker": "decider", "answer": "CBOR"}, false)
-	tb03AssertRejectCode(t, err, DecisionNotFoundCode)
+	tb03AssertRejectCode(t, err, policycode.DecisionNotFound.String())
 
 	// Re-claim and complete the resumed job, then verify stale/changed resolution fails.
 	claimed2 := tb03ClaimNext(t, f.queue)
@@ -818,7 +819,7 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 		"review_of": noChangesHandle,
 		"brief":     tb03Brief("review empty round"),
 	}, false)
-	tb03AssertRejectCode(t, err, ReviewOfNoChangesCode)
+	tb03AssertRejectCode(t, err, policycode.ReviewOfNoChanges.String())
 
 	// Round 2 delivers checkpoint cp-w08-2.
 	changedHandle := admitAndSettle("w08-job-changed", "cp-w08-2")
@@ -906,7 +907,7 @@ func TestWEATB03_W08_01_ReviewWorkerBindsSealedSnapshotAndRefusals(t *testing.T)
 		"review_of": changedHandle,
 		"brief":     tb03Brief("review rejected"),
 	}, false)
-	tb03AssertRejectCode(t, err, ReviewOfNotAdmittedCode)
+	tb03AssertRejectCode(t, err, policycode.ReviewOfNotAdmitted.String())
 }
 
 // ---------------------------------------------------------------------------

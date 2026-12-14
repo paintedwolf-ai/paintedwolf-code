@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -16,7 +17,7 @@ import (
 
 func editReadRequired(path, docID string) error {
 	return &toolrejection.ToolReject{
-		Code: "EDITOR_DOCUMENT_READ_REQUIRED",
+		Code: policycode.EditorDocumentReadRequired,
 		Data: map[string]any{"path": path, "document_id": docID},
 	}
 }
@@ -59,7 +60,7 @@ func runEdit(inv *invocation) error {
 				return "", false, native.EditMiss(inv.ctx, inv.tc, resolved.DisplayPath, resolved.Abs, source, oldString, newString)
 			}
 			if occurrences > 1 && !replaceAll {
-				return "", false, &toolrejection.ToolReject{Code: "EDIT_OLD_STRING_AMBIGUOUS", Data: map[string]any{"path": resolved.DisplayPath, "occurrences": occurrences}}
+				return "", false, &toolrejection.ToolReject{Code: policycode.EditOldStringAmbiguous, Data: map[string]any{"path": resolved.DisplayPath, "occurrences": occurrences}}
 			}
 			if editor != nil && !editor.ReadWhole {
 				return "", false, editReadRequired(resolved.DisplayPath, editor.ID)

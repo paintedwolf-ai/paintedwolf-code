@@ -13,7 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -117,11 +118,11 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		if !errors.As(err, &reject) || reject == nil {
 			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
 		}
-		if reject.Code != wantCode {
+		if reject.Code.String() != wantCode {
 			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
 		}
 		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
+			Code:     reject.Code.String(),
 			Decision: decision,
 		})
 	}
@@ -193,7 +194,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"socket_capability missing runtime authorization",
 		err,
-		isolation.CodeSocketPathChanged,
+		policycode.SandboxSocketPathChanged.String(),
 		"github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
 	)
 
@@ -230,7 +231,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"sandbox_ask_broker prepared read_path did not install authority",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalSubject.Kind",
 	)
 
@@ -239,7 +240,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"sandbox_ask_broker reviewed capabilities changed before execution",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/session.sandboxAskRequest.BuildCard",
 	)
 
@@ -261,7 +262,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"control_plane_review approved without installed permit",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"(*github.com/lycaon/lycaon/internal/session/approvalstate.SandboxPathGrantRuntime).ControlPlaneAccess",
 	)
 
@@ -307,13 +308,13 @@ func TestBatch9SessionAndSocketRefusalWitnessGateDetectsUnwitnessedSite(t *testi
 	}{
 		{
 			name:     "drop socket_capability GrantAuthorized witness",
-			code:     isolation.CodeSocketPathChanged,
+			code:     policycode.SandboxSocketPathChanged.String(),
 			decision: "github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
 			wantFile: "internal/toolexecution/socket_capability.go",
 		},
 		{
 			name:     "drop control_plane_review ControlPlaneAccess witness",
-			code:     isolation.CodeApprovalUnavailable,
+			code:     policycode.SandboxApprovalUnavailable.String(),
 			decision: "(*github.com/lycaon/lycaon/internal/session/approvalstate.SandboxPathGrantRuntime).ControlPlaneAccess",
 			wantFile: "internal/session/control_plane_review.go",
 		},

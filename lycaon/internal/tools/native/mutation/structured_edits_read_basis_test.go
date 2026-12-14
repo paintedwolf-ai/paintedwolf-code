@@ -191,7 +191,7 @@ func wireRealEditorDocs(t *testing.T, h *harness) (*editordoc.Service, *sourcele
 func requireRejectCode(t *testing.T, r run, want string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != want {
+	if reject == nil || reject.Code.String() != want {
 		t.Fatalf("got err=%v result=%+v, want rejection code %s", r.err, r.result, want)
 	}
 }

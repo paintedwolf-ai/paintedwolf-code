@@ -1,6 +1,10 @@
 package guidance
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/hintregistry"
+)
 
 // StripHostBlocks removes host-emitted guidance blocks from a prompt: the markers
 // this package writes, and the code line naming a spec or coordinator code.
@@ -32,5 +36,5 @@ func isHostBlockLine(trim string) bool {
 		return false
 	}
 	code := strings.TrimSpace(strings.TrimPrefix(trim, codeLinePrefix))
-	return codeFamilyIs(code, codeFamilySpec, codeFamilyCoordinator)
+	return hintregistry.InFamily(code, hintregistry.FamilyHostBlock)
 }

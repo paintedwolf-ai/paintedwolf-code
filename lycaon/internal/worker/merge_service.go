@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
@@ -20,18 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Overlay promote reject codes map to structured guidance.
-const (
-	OverlayPromoteNotFoundCode            = "OVERLAY_PROMOTE_NOT_FOUND"
-	OverlayPromoteSessionMismatchCode     = "OVERLAY_PROMOTE_SESSION_MISMATCH"
-	OverlayPromoteNotPendingCode          = "OVERLAY_PROMOTE_NOT_PENDING"
-	OverlayPromoteNoPathsCode             = "OVERLAY_PROMOTE_NO_PATHS"
-	OverlayPromoteConflictCode            = "OVERLAY_PROMOTE_CONFLICT"
-	OverlayPromoteResolutionsRequiredCode = "OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED"
-	OverlayPromoteSyntaxUnhealthyCode     = "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY"
-	OverlayRejectWorkerWorkingCode        = "OVERLAY_REJECT_WORKER_WORKING"
 )
 
 // mergeHostPurpose names the Git a merge operation runs: the coordinator
@@ -149,7 +138,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok || task == nil {
-		return api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": jobID})
+		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
 	}
 	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
 	if err != nil {
@@ -158,16 +147,16 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	defer lock.release()
 	task, ok = s.Queue.Get(jobID)
 	if !ok || task == nil {
-		return api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": jobID})
+		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteSessionMismatchCode, map[string]any{"job_id": jobID})
+		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) == "" && session.CheckpointStoreDirForTask(task) == "" {
-		return api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
+		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
 	}
 	if task.MergeStatus != api.WorkerMergeStatusPending {
-		return api.WorkerMergeResult{}, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
+		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id":       jobID,
 			"merge_status": string(task.MergeStatus),
 		})
@@ -230,7 +219,7 @@ func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID strin
 	}
 	if len(mergePaths) == 0 {
 		sample, _ := BoundRejectPathList(changed)
-		return nil, s.reject(ctx, OverlayPromoteNoPathsCode, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
+		return nil, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
 	}
 	return mergePaths, nil
 }
@@ -321,7 +310,7 @@ func (s *MergeService) reports() ChangeReportDeps {
 	return s.Reports
 }
 
-func (s *MergeService) reject(ctx context.Context, code string, data map[string]any) error {
+func (s *MergeService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
 	if s != nil {

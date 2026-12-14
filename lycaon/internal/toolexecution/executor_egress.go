@@ -19,9 +19,9 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -75,7 +75,7 @@ func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand,
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
-			Tool:     networkEgressTool,
+			Tool:     hitl.NetworkEgressTool,
 			Args:     subject.Args,
 			ActionID: cmd.EffectActionID(),
 		},
@@ -494,7 +494,7 @@ func preRunEgressDenial(tool string, args map[string]any, tc tools.ToolContext, 
 		}})
 	}
 	return &toolrejection.ToolReject{
-		Code: isolation.CodeRemotePackageCapabilityDenied,
+		Code: policycode.RemotePackageExecutionCapabilityDenied,
 		Data: map[string]any{"command": commandsurface.PrimaryCommandLine(args, nil), "reason": decision.Reason},
 	}
 }

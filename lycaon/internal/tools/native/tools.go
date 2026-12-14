@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -106,23 +107,23 @@ func verifyTextWriteBase(target fseffect.Target, fullPath, baseSHA256 string) er
 		} else if err != nil {
 			return fmt.Errorf("stat write base: %w", err)
 		}
-		return &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": fullPath, "text_base_changed": true}}
+		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath, "text_base_changed": true}}
 	}
 	currentFile, err := target.Open()
 	if err != nil {
-		return &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": fullPath}}
+		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath}}
 	}
 	defer func() { _ = currentFile.Close() }()
 	info, err := currentFile.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > readcaps.MaxMutationBytes {
-		return &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": fullPath}}
+		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath}}
 	}
 	current, err := io.ReadAll(io.LimitReader(currentFile, readcaps.MaxMutationBytes+1))
 	if err != nil {
-		return &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": fullPath}}
+		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath}}
 	}
 	if textfile.SHA256(current) != baseSHA256 {
-		return &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": fullPath, "text_base_changed": true}}
+		return &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": fullPath, "text_base_changed": true}}
 	}
 	return nil
 }

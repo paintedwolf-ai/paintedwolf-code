@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -64,10 +65,10 @@ func retainDiffHunks(ctx context.Context, hostDir string, file *git.DiffToolEntr
 }
 
 func gitSpillReject(out tooloutput.WireSpillOutcome) *toolrejection.ToolReject {
-	if out.RejectCode != "" {
+	if !out.RejectCode.IsZero() {
 		return &toolrejection.ToolReject{Code: out.RejectCode, Data: out.RejectData}
 	}
-	return &toolrejection.ToolReject{Code: tooloutput.ToolOutputSpillUnavailableCode, Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.ToolOutputSpillUnavailable, Data: map[string]any{
 		"tool": "git_diff", "bytes": out.OriginalBytes, "reason": "spill_unavailable",
 	}}
 }

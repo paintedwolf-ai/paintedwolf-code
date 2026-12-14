@@ -1,10 +1,10 @@
 package toolfeedback
 
 import (
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -49,7 +49,7 @@ func TestRejectFromObservationInterpolatesPathAndID(t *testing.T) {
 	bp := stockBlockPlane(t)
 
 	pathErr := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "read", "implement", nil, &toolrejection.ToolReject{
-		Code: "READ_PATH_NOT_FOUND",
+		Code: policycode.ReadPathNotFound,
 		Data: map[string]any{"path": "weather_cli/cli.py"},
 	})
 	if pathErr == nil {
@@ -64,7 +64,7 @@ func TestRejectFromObservationInterpolatesPathAndID(t *testing.T) {
 	}
 
 	idErr := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "terminal_send", "implement", nil, &toolrejection.ToolReject{
-		Code: "TERMINAL_NOT_RUNNING",
+		Code: policycode.TerminalNotRunning,
 		Data: map[string]any{"id": "65b7e1ff-ae67-46e9-b5b8-db7e5b42ef37", "reason": "not_running"},
 	})
 	if idErr == nil {
@@ -83,8 +83,9 @@ func TestRejectFromObservationMCPDeclaredCodeUsesMCPCallFailed(t *testing.T) {
 	bp := stockBlockPlane(t)
 
 	err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "mcp_fixture_fail_coded", "coordinator", nil, &toolrejection.ToolReject{
-		Code: "MCP_SERVER_FIXTURE_MCP_DENIED",
-		Data: map[string]any{"detail": "fixture denied", "provider": "fixture", "tool": "fail_coded"},
+		Code:          policycode.McpToolError,
+		MCPServerCode: "MCP_SERVER_FIXTURE_MCP_DENIED",
+		Data:          map[string]any{"detail": "fixture denied", "provider": "fixture", "tool": "fail_coded"},
 	})
 	if err == nil {
 		t.Fatal("expected MCP_CALL_FAILED reject")
@@ -95,7 +96,7 @@ func TestRejectFromObservationMCPDeclaredCodeUsesMCPCallFailed(t *testing.T) {
 	}
 
 	err = bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "mcp_fixture_fail_plain", "coordinator", nil, &toolrejection.ToolReject{
-		Code: "MCP_TOOL_ERROR",
+		Code: policycode.McpToolError,
 		Data: map[string]any{"detail": "plain failure"},
 	})
 	if err == nil {
@@ -110,7 +111,7 @@ func TestRejectFromObservationFallbackPreservesTypedCause(t *testing.T) {
 	bp := stockBlockPlane(t)
 	bp.Renderer = nil
 	reject := &toolrejection.ToolReject{
-		Code: "HTTP_REQUEST_FAILED", FailureClass: api.FailureClassOwnerError, Retryable: true,
+		Code: policycode.HttpRequestFailed, FailureClass: api.FailureClassOwnerError, Retryable: true,
 		Data: map[string]any{"reason": "remote ended the response"},
 	}
 	err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "http_request", "implement", nil, reject)
@@ -127,7 +128,7 @@ func TestHTTPRejectCopyPreservesReasonAndRetryDecision(t *testing.T) {
 	recoveries := map[bool]string{}
 	for _, retryable := range []bool{false, true} {
 		for _, reason := range []string{"remote ended the response", "fixture permanently unavailable"} {
-			reject := &toolrejection.ToolReject{Code: "HTTP_REQUEST_FAILED", Retryable: retryable, Data: map[string]any{"reason": reason, "retryable": retryable}}
+			reject := &toolrejection.ToolReject{Code: policycode.HttpRequestFailed, Retryable: retryable, Data: map[string]any{"reason": reason, "retryable": retryable}}
 			err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "http_request", "implement", nil, reject)
 			if err == nil || !strings.Contains(err.Error(), reason) || toolrejection.AsToolReject(err) != reject {
 				t.Fatalf("lost failure facts: %v", err)
@@ -142,7 +143,7 @@ func TestHTTPRejectCopyPreservesReasonAndRetryDecision(t *testing.T) {
 	if recoveries[false] == "" || recoveries[true] == "" || recoveries[false] == recoveries[true] {
 		t.Fatalf("typed retryability did not select distinct recovery: %v", recoveries)
 	}
-	reject := &toolrejection.ToolReject{Code: "HTTP_REQUEST_HOST_DENIED", Data: map[string]any{"reason": "loopback address was not authorized"}}
+	reject := &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"reason": "loopback address was not authorized"}}
 	err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "http_request", "implement", nil, reject)
 	if err == nil || !strings.Contains(err.Error(), "loopback address was not authorized") || toolrejection.AsToolReject(err) != reject {
 		t.Fatalf("lost destination denial reason: %v", err)
@@ -153,7 +154,7 @@ func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tool := range []string{"read", "edit", "write", "replace_lines", "code_rewrite", "diff"} {
 		t.Run(tool+"/missing path", func(t *testing.T) {
-			reject := &toolrejection.ToolReject{Code: "READ_PATH_NOT_FOUND", Data: map[string]any{"path": "src/missing.py"}}
+			reject := &toolrejection.ToolReject{Code: policycode.ReadPathNotFound, Data: map[string]any{"path": "src/missing.py"}}
 			err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, tool, "implement", nil, reject)
 			if err == nil {
 				t.Fatal("missing path must produce actionable feedback")
@@ -167,7 +168,7 @@ func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 		})
 	}
 	t.Run("edit/missing substring", func(t *testing.T) {
-		reject := &toolrejection.ToolReject{Code: "EDIT_OLD_STRING_NOT_FOUND", Data: map[string]any{
+		reject := &toolrejection.ToolReject{Code: policycode.EditOldStringNotFound, Data: map[string]any{
 			"path": "src/existing.py", "old_string_chars": 42, "total_lines": 120,
 		}}
 		err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "edit", "implement", nil, reject)
@@ -192,10 +193,10 @@ func TestArgumentCheckFactsExcludeOperationalFailures(t *testing.T) {
 	}
 	gc := oar.NewGuardContext()
 	ApplyToolRejectObservations(gc, invalid)
-	if len(gc.Invocation.ArgValidationErrors) != 1 || gc.Invocation.ArgValidationErrors[0] != invalid.Code || gc.Invocation.ArgValidationReason == "" {
+	if len(gc.Invocation.ArgValidationErrors) != 1 || gc.Invocation.ArgValidationErrors[0] != invalid.Code.String() || gc.Invocation.ArgValidationReason == "" {
 		t.Fatalf("[OAR-FACT-10] lost observed argument check: %#v", gc)
 	}
-	operational := &toolrejection.ToolReject{Code: "HTTP_REQUEST_FAILED", Data: map[string]any{
+	operational := &toolrejection.ToolReject{Code: policycode.HttpRequestFailed, Data: map[string]any{
 		"reason": "response transfer interrupted", "field": "response",
 		"arg_validation_reason": "untrusted metadata", "arg_validation_errors": []string{"invented"},
 	}}
@@ -212,14 +213,20 @@ func TestArgumentCheckFactsExcludeOperationalFailures(t *testing.T) {
 
 func TestRecallRejectionsRenderRecoveryForTheActualField(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, tc := range []struct{ name, code, field, want, absent string }{
-		{"time", "RECALL_QUERY_INVALID", "after", "time filter", "Correct the reported field"},
-		{"unknown query", "RECALL_QUERY_INVALID", "mystery", "current filter fields", "is a time filter"},
-		{"history bounds", "RECALL_HISTORY_INVALID", "history.after_ord", "no ordinal bound is needed", "time filter"},
-		{"body identity", "RECALL_HISTORY_INVALID", "history.message_id", "returned message_id", "Use a positive through_ord"},
-		{"mixed scope", "RECALL_HISTORY_INVALID", "history", "omit query and widen", "widen: project"},
-		{"literal search", "RECALL_HISTORY_INVALID", "history.search", "at most eight literal terms", "time filter"},
-		{"fallback", "RECALL_HISTORY_INVALID", "", "rejected history arguments", "Correct  using"},
+	for _, tc := range []struct {
+		name   string
+		code   policycode.Code
+		field  string
+		want   string
+		absent string
+	}{
+		{"time", policycode.RecallQueryInvalid, "after", "time filter", "Correct the reported field"},
+		{"unknown query", policycode.RecallQueryInvalid, "mystery", "current filter fields", "is a time filter"},
+		{"history bounds", policycode.RecallHistoryInvalid, "history.after_ord", "no ordinal bound is needed", "time filter"},
+		{"body identity", policycode.RecallHistoryInvalid, "history.message_id", "returned message_id", "Use a positive through_ord"},
+		{"mixed scope", policycode.RecallHistoryInvalid, "history", "omit query and widen", "widen: project"},
+		{"literal search", policycode.RecallHistoryInvalid, "history.search", "at most eight literal terms", "time filter"},
+		{"fallback", policycode.RecallHistoryInvalid, "", "rejected history arguments", "Correct  using"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			facts := map[string]any{"field": tc.field, "reason": "invalid request", "recall_allowed_fields": []string{"after", "handle", "path"}}
@@ -232,7 +239,7 @@ func TestRecallRejectionsRenderRecoveryForTheActualField(t *testing.T) {
 				t.Fatal("recall rejection was lost")
 			}
 			text := reject.Error()
-			if !strings.Contains(text, tc.want) || strings.Contains(text, tc.absent) || !strings.Contains(text, "Code: "+tc.code) {
+			if !strings.Contains(text, tc.want) || strings.Contains(text, tc.absent) || !strings.Contains(text, "Code: "+tc.code.String()) {
 				t.Fatalf("incorrect contextual recovery: %s", text)
 			}
 		})

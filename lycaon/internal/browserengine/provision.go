@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/httpclient"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -107,7 +108,7 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 	// The shipped app carries its own tree, so a miss there is a broken install
 	// and gets a distinct code from a failed provision.
 	if !opts.AllowDownload {
-		return ResolvedBrowser{}, Reject("BROWSER_ENGINE_UNAVAILABLE", map[string]any{
+		return ResolvedBrowser{}, Reject(policycode.BrowserEngineUnavailable, map[string]any{
 			"reason": "no_bundled_browser",
 		})
 	}
@@ -116,7 +117,7 @@ func EnsureBinary(ctx context.Context, opts ResolveOptions) (ResolvedBrowser, er
 	if provisionErr != nil {
 		reason = "provision_failed"
 	}
-	return ResolvedBrowser{}, Reject("BROWSER_UNAVAILABLE", map[string]any{
+	return ResolvedBrowser{}, Reject(policycode.BrowserUnavailable, map[string]any{
 		"reason": reason,
 	})
 }

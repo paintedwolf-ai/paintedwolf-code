@@ -1,25 +1,23 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"maps"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // applyPreInvokeBoundary prepares and reviews confinement.
@@ -97,7 +95,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	ctx = secretcap.WithResolution(ctx, secrets)
 	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != "jq_edit" && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-			Code: "SECRET_REFERENCE_VALUE_UNSAFE",
+			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
 		})
 	}
@@ -322,9 +320,8 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	if decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision, tool, profileID, args); err != nil {
+		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
@@ -378,9 +375,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if decision.Blocked {
-			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision, tool, profileID, args); err != nil {
+			return nil, err
 		}
 	}
 	return args, nil

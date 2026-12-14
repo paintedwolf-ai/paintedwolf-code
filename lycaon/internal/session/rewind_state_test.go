@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -195,7 +196,7 @@ func TestRewindClearsTheProgressChecklist(t *testing.T) {
 	var rejected *progress.MutationRejection
 	if _, err := store.Apply(ctx, sessionID, progress.Mutation{
 		Update: []progress.UpdateRowSpec{{ID: "p1", State: &done}},
-	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != "PROGRESS_ITEM_NOT_FOUND" {
+	}, progress.ApplyOptions{}); !errors.As(err, &rejected) || rejected.Code != policycode.ProgressItemNotFound {
 		t.Fatalf("pre-rewind p1 update err = %v, want PROGRESS_ITEM_NOT_FOUND", err)
 	}
 }

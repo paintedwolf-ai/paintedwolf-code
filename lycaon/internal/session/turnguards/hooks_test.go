@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
-	"github.com/lycaon/lycaon/internal/coordinator/guard"
+
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
@@ -66,7 +67,7 @@ func (stubFeedback) RenderResult(_ context.Context, _ string, res *oar.PipelineR
 	if res == nil || res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		return nil, false, nil
 	}
-	return guidance.NewRefusal(res.Decision.Code, res.Decision.Code), true, nil
+	return guidance.NewRefusal(res.Decision.Code, res.Decision.Code.String()), true, nil
 }
 
 func (stubFeedback) DeliverPostToolResult(_ context.Context, _ string, output string, _ *oar.PipelineResult) (string, guidance.ToolResultFacts) {
@@ -99,8 +100,8 @@ func TestBeforeToolObservesWaitVisibility(t *testing.T) {
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"wait"}))
 	_, _, err = svc.BeforeTool(ctx, sess, history, "wait", map[string]any{"timeout_ms": 60000})
 	refusal, rejected := guidance.RefusalFromError(err)
-	if !rejected || refusal.Code() != guard.WaitHiddenTextCode {
-		t.Fatalf("expected %s refusal, got %v", guard.WaitHiddenTextCode, err)
+	if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
+		t.Fatalf("expected %s refusal, got %v", policycode.WaitHiddenText, err)
 	}
 }
 
@@ -192,8 +193,8 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 		reject, blocked := svc.BeforeFinish(
 			t.Context(), sess, history, "Final summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 		)
-		if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
-			t.Fatalf("attempt %d: got blocked=%v reject=%v, want %s", i+1, blocked, reject, progressOpenBeforeCloseoutCode)
+		if !blocked || reject == nil || reject.Code().String() != policycode.ProgressOpenBeforeCloseout.String() {
+			t.Fatalf("attempt %d: got blocked=%v reject=%v, want %s", i+1, blocked, reject, policycode.ProgressOpenBeforeCloseout)
 		}
 	}
 	reject, blocked := svc.BeforeFinish(
@@ -220,8 +221,8 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
-		t.Fatalf("updated checklist after waiver: got blocked=%v reject=%v, want %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	if !blocked || reject == nil || reject.Code().String() != policycode.ProgressOpenBeforeCloseout.String() {
+		t.Fatalf("updated checklist after waiver: got blocked=%v reject=%v, want %s", blocked, reject, policycode.ProgressOpenBeforeCloseout)
 	}
 }
 
@@ -266,7 +267,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	testutil.FailErr(t, "assert completion ok", svc.AssertCompletion(t.Context(), sess))
 
 	svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{
-		Code:     workerplan.CodeCriteriaUnmet,
+		Code:     policycode.CoordinatorCriteriaUnmet.String(),
 		Gap:      workerplan.GapCriteriaUnmet,
 		Worker:   "api-builder",
 		LegID:    "leg-1",
@@ -275,7 +276,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 		Outcomes: []workerrecords.CriterionOutcome{{Criterion: "test:pass:go test ./...", Detail: "run_missing"}},
 	}})
 	reject, blocked := svc.PlanCloseout(t.Context(), sess, true, false)
-	if !blocked || reject == nil || reject.Code() != workerplan.CodeCriteriaUnmet || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+	if !blocked || reject == nil || reject.Code().String() != policycode.CoordinatorCriteriaUnmet.String() || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("unmet criteria was not blocked: blocked=%v reject=%v", blocked, reject)
 	}
 	if err := svc.AssertCompletion(t.Context(), sess); err == nil {

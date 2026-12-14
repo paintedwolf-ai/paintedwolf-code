@@ -1,10 +1,10 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"sort"
@@ -12,7 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -35,7 +35,7 @@ func (e *Boundary) preflightPackageExecution(
 		input, _ := args["input"].(string)
 		if execution, matched := e.packageExecution.ClassifyTerminalInput(input); matched {
 			return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-				Code: isolation.CodeRemotePackageRequiresFreshBoundary,
+				Code: policycode.RemotePackageExecutionRequiresFreshBoundary,
 				Data: map[string]any{
 					"manager": execution.Manager,
 					"command": strings.TrimSpace(strings.ReplaceAll(input, "{Enter}", "")),
@@ -91,7 +91,7 @@ func (e *Boundary) rejectPackageBoundaryWidening(
 		return nil
 	}
 	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-		Code: isolation.CodeRemotePackageCapabilityDenied,
+		Code: policycode.RemotePackageExecutionCapabilityDenied,
 		Data: map[string]any{
 			"manager":      tc.Files.PackageExecution.Manager,
 			"command":      commandsurface.PrimaryCommandLine(args, nil),

@@ -70,6 +70,8 @@ type EngineDeclaration struct {
 
 	ExpressionNodesMax int  `yaml:"expression_nodes_max" json:"expression_nodes_max"`
 	SupportsChunk      bool `yaml:"supports_chunk" json:"supports_chunk"`
+
+	bindingCache *hostBindingsInit
 }
 
 // AnchorProfileMap is the published anchor profile map
@@ -84,9 +86,11 @@ type AnchorProfileMap struct {
 // HostFactDecl is one host-tier observation, published under this host's
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
-	Name        string `yaml:"name" json:"name"`
-	Type        string `yaml:"type" json:"type"`
-	Observation string `yaml:"observation,omitempty" json:"observation,omitempty"`
+	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
+	ToolProperty string `yaml:"tool_property,omitempty" json:"-"`
+	Name         string `yaml:"name" json:"name"`
+	Type         string `yaml:"type" json:"type"`
+	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
 }
 
 // ParseEngineDeclaration decodes and validates a declaration, including that
@@ -119,6 +123,7 @@ func ParseEngineDeclarationShape(raw []byte) (*EngineDeclaration, error) {
 	if _, err := d.Environment(); err != nil {
 		return nil, err
 	}
+	d.attachBindingCache()
 	return &d, nil
 }
 
@@ -154,7 +159,21 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 		return nil, err
 	}
 	facts := make(map[string]string, len(d.HostFacts))
+	details := make(map[string]bool)
+	toolProps := make(map[string]bool)
 	for _, f := range d.HostFacts {
+		if f.ReviewDetail != "" {
+			if details[f.ReviewDetail] {
+				return nil, fmt.Errorf("duplicate review detail %q", f.ReviewDetail)
+			}
+			details[f.ReviewDetail] = true
+		}
+		if f.ToolProperty != "" {
+			if toolProps[f.ToolProperty] {
+				return nil, fmt.Errorf("duplicate tool property %q", f.ToolProperty)
+			}
+			toolProps[f.ToolProperty] = true
+		}
 		if _, dup := facts[f.Name]; dup {
 			return nil, fmt.Errorf("[OAR-FACT-19] host fact %s is declared twice", f.Name)
 		}
@@ -226,9 +245,21 @@ func (d *EngineDeclaration) UnsupportedCoreAnchors() []string {
 
 var installedDeclaration atomic.Pointer[EngineDeclaration]
 
-// InstallEngineDeclaration publishes the process declaration.
-func InstallEngineDeclaration(d *EngineDeclaration) {
+// InstallEngineDeclaration validates d's closed environment and host bindings
+// before publishing d as the process declaration. On error, the previously
+// installed declaration remains untouched.
+func InstallEngineDeclaration(d *EngineDeclaration) error {
+	if d == nil {
+		return fmt.Errorf("oar engine declaration: nil declaration")
+	}
+	if _, err := d.Environment(); err != nil {
+		return err
+	}
+	if err := d.requireHostBindings(); err != nil {
+		return err
+	}
 	installedDeclaration.Store(d)
+	return nil
 }
 
 // InstalledEngineDeclaration returns the installed or bundled declaration.
@@ -243,6 +274,9 @@ func InstalledEngineDeclaration() *EngineDeclaration {
 		}
 		d, err := ParseEngineDeclaration(raw)
 		if err != nil {
+			return
+		}
+		if err := d.requireHostBindings(); err != nil {
 			return
 		}
 		installedDeclaration.CompareAndSwap(nil, d)
@@ -318,8 +352,7 @@ func installDeclarationRaw(schemaDir string, raw []byte) error {
 	if err := d.requireHostAdapters(); err != nil {
 		return err
 	}
-	InstallEngineDeclaration(d)
-	return nil
+	return InstallEngineDeclaration(d)
 }
 
 // requireProfilesMatchCatalogue checks claimed profiles against the facts the

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -52,7 +53,7 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 	}
 	if settlement := resp.Settlement; settlement != nil {
 		completedEffects += len(settlement.Published)
-		if stop.Code == pythonruntime.StopRevisionConflict && len(settlement.Conflicts) > 0 {
+		if stop.Code == policycode.CommandRevisionConflict && len(settlement.Conflicts) > 0 {
 			conflict := settlement.Conflicts[0]
 			data["stopped_operation"] = "workspace publication"
 			data["path"] = conflict.Target.RelPath
@@ -62,11 +63,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 		}
 	}
 	data["prior_completed_effects"] = completedEffects
-	code := string(stop.Code)
-	if stop.Code == pythonruntime.StopEffectNotAllowed &&
+	code := stop.Code
+	if stop.Code == policycode.CommandEffectNotAllowed &&
 		tc.ProfileID() == toolcontract.CoordinatorProfileID &&
 		surface.ExecutionModeFamily(tc.Turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
-		code = "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+		code = policycode.CoordinatorOrchestrateWriteDenied
 		data["profile"] = tc.ProfileID()
 		data["turn_surface"] = strings.TrimSpace(tc.Turn.TurnSurfaceID)
 		data["workers_in_flight"] = tc.Turn.WorkersInFlight

@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -175,10 +176,12 @@ func (s Streams) hasWriter(fd int) bool {
 // RefusalReport carries owner facts to the host's existing rejection renderer.
 // Diagnostic text is never a permission or effect discriminator.
 type RefusalReport struct {
-	Operation, Operand, Code string
-	Expected                 string
-	Span                     toolcontract.SourceSpan
-	Cause                    error
+	Operation string
+	Operand   string
+	Code      policycode.Code
+	Expected  string
+	Span      toolcontract.SourceSpan
+	Cause     error
 }
 
 type RefusalWriter func(io.Writer, RefusalReport)

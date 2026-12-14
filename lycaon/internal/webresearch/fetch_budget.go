@@ -2,6 +2,7 @@ package webresearch
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"math"
 	"net"
@@ -140,7 +141,7 @@ func (b *FetchBudget) reserveSession(sessionID string) (*fetchReservation, error
 			}
 		}
 		return nil, &toolrejection.ToolReject{
-			Code: "FETCH_URL_BUDGET_EXCEEDED",
+			Code: policycode.FetchUrlBudgetExceeded,
 			Data: map[string]any{
 				"kind":                             "session",
 				"fetch_budget_used":                len(w.reservations),

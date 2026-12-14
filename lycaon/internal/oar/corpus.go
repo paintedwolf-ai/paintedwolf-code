@@ -498,7 +498,9 @@ func corpusActual(res *PipelineResult, store *CounterStore, session string) map[
 	actual["counters"] = counters
 	if d := res.Decision; d != nil {
 		actual["decision"] = string(d.Effect)
-		actual["code"] = d.Code
+		// The standard's decision code is the winning rule's id, which a
+		// corpus rule need not declare in the policy catalog.
+		actual["code"] = d.Rule[strings.LastIndex(d.Rule, "/")+1:]
 		var onFire []string
 		for _, a := range d.OnFire {
 			onFire = append(onFire, string(a))

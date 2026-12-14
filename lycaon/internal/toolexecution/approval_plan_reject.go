@@ -1,16 +1,16 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/platform"
 )
 
@@ -32,9 +32,9 @@ func (e *Approvals) rejectApprovalErr(
 	return err
 }
 
-func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
+func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.CheckpointResponse) *toolrejection.ToolReject {
 	if final == nil {
-		return &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 			"reason": "capability approval returned no decision",
 		}}
 	}
@@ -45,9 +45,43 @@ func isolationCheckpointReject(deniedCode string, final *hitl.CheckpointResponse
 		}
 		return reject
 	}
-	return &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{
 		"reason": "capability approval ended with status " + string(final.Status),
 	}}
+}
+
+// checkPolicyDecision requires an installed policy engine to return a non-nil
+// decision and validates any blocked refusal before denial audit or rendering.
+func (e *Approvals) checkPolicyDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+	tool, profileID string,
+	args map[string]any,
+) error {
+	if decision == nil {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: tool, ProfileID: profileID}
+	}
+	if decision.Blocked {
+		return e.rejectBlockedDecision(ctx, eval, decision, decision.Approval, tool, profileID, args)
+	}
+	return nil
+}
+
+func (e *Approvals) rejectBlockedDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+	approval *hitl.ApprovalResult,
+	tool, profileID string,
+	args map[string]any,
+) error {
+	reject, err := toolprofiles.PolicyBlockReject(decision, tool, profileID)
+	if err != nil {
+		return err
+	}
+	e.recordToolDenied(ctx, eval, decision, approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 }
 
 func (e *Approvals) rejectBoundaryPolicyDeny(
@@ -62,11 +96,9 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 	}
-	decision := &platform.PolicyDecision{
-		Blocked: true, RejectCode: approval.DenyCode,
-		RejectData: denyRejectData(eval, approval), BlockReason: approval.DenyCode,
-		Approval: approval,
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
 	}
-	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolprofiles.PolicyBlockReject(decision, tool, tc.Identity.Agent))
+	return e.rejectBlockedDecision(ctx, eval, decision, approval, tool, tc.Identity.Agent, args)
 }
