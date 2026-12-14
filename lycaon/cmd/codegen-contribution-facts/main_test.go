@@ -20,6 +20,7 @@ func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 	for _, list := range [][]string{
 		vocabulary.Views, vocabulary.FocusRegions, vocabulary.WorkspaceKinds, vocabulary.LineLayouts,
 		vocabulary.ContextFeatures, vocabulary.SettingsSections, vocabulary.NavigateDestinations,
+		vocabulary.CommandScopes, vocabulary.ChordModifiers,
 	} {
 		var literal strings.Builder
 		for _, value := range list {

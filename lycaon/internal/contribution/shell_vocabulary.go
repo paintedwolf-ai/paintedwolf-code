@@ -4,13 +4,15 @@ package contribution
 // conditions and navigate actions may name. codegen-contribution-facts
 // generates Den's typed shell state from it
 // (lycaon-den/shared/shell-vocabulary.generated.ts), so Den cannot hold a name
-// the host refuses. Lists keep Den's display and cycling order.
+// the host refuses. Lists keep their display, cycling or dispatch order.
 type ShellVocabulary struct {
 	Views                []string
 	FocusRegions         []string
 	WorkspaceKinds       []string
 	LineLayouts          []string
 	ContextFeatures      []string
+	CommandScopes        []string
+	ChordModifiers       []string
 	SettingsSections     []string
 	NavigateDestinations []string
 }
@@ -18,10 +20,12 @@ type ShellVocabulary struct {
 // Shell returns the shell vocabulary.
 func Shell() ShellVocabulary {
 	return ShellVocabulary{
-		Views:          []string{"chat", "files", "context", "settings", "welcome"},
-		FocusRegions:   []string{"sidebar", "chat", "context", "composer", "filesTree", "filesTabs", "files", "find", "settings"},
-		WorkspaceKinds: []string{"main", "session", "file", "context"},
-		LineLayouts:    []string{"off", "wrap", "pretty"},
+		Views:           []string{"chat", "files", "context", "settings", "welcome"},
+		FocusRegions:    []string{"sidebar", "chat", "context", "composer", "filesTree", "filesTabs", "files", "find", "settings"},
+		WorkspaceKinds:  []string{"main", "session", "file", "context"},
+		LineLayouts:     []string{"off", "wrap", "pretty"},
+		CommandScopes:   []string{"global", "files", "composer", "overlay"},
+		ChordModifiers:  []string{"Mod", "Ctrl", "Alt", "Shift", "Super"},
 		ContextFeatures: []string{
 			"files", "search", "security", "cost", "artifacts", "blueprints", "extensions", "running",
 		},
@@ -47,6 +51,7 @@ var (
 	focusRegions              = nameSet(shellVocabulary.FocusRegions)
 	workspaceKinds            = nameSet(shellVocabulary.WorkspaceKinds)
 	lineLayouts               = nameSet(shellVocabulary.LineLayouts)
+	commandScopes             = nameSet(shellVocabulary.CommandScopes)
 	contextFeatures           = nameSet(shellVocabulary.ContextFeatures)
 	settingsSections          = nameSet(shellVocabulary.SettingsSections)
 	navigateFixedDestinations = nameSet(shellVocabulary.NavigateDestinations)

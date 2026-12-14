@@ -148,6 +148,8 @@ func renderShellVocabulary(vocabulary contribution.ShellVocabulary) ([]byte, err
 		{"Workspace kinds a window can show.", "WorkspaceKind", "WORKSPACE_KINDS", vocabulary.WorkspaceKinds},
 		{"Off, Wrap or Pretty; Pretty wraps text it cannot lay out.", "EditorLineLayout", "EDITOR_LINE_LAYOUTS", vocabulary.LineLayouts},
 		{"Context surfaces, in default Context order.", "ContextNavItemId", "CONTEXT_NAV_CATALOG", vocabulary.ContextFeatures},
+		{"Command scopes, from lowest to highest dispatch priority.", "CommandScope", "COMMAND_SCOPES", vocabulary.CommandScopes},
+		{"Chord modifiers, in canonical binding order.", "ChordModifier", "CHORD_MODIFIERS", vocabulary.ChordModifiers},
 		{"Settings sections.", "SettingsSection", "SETTINGS_SECTIONS", vocabulary.SettingsSections},
 		{"Navigate destinations that take no operand.", "NavigateDestination", "NAVIGATE_DESTINATIONS", vocabulary.NavigateDestinations},
 	}
