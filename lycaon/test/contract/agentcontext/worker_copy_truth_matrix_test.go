@@ -257,7 +257,7 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	}
 	rec, err := svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-idle"}, workerops.Instruction{Worker: "w-live", Instructions: "next round"}, enqueue)
 	contractcheck.FailErr(t, "instruct admitted on idle worker", err)
-	if rec.Outcome != workerops.OutcomeStarted {
+	if rec.Outcome != api.WorkerInstructOutcomeStarted {
 		t.Fatalf("outcome = %q, want started", rec.Outcome)
 	}
 	_ = sandbox.ToolProfile{}

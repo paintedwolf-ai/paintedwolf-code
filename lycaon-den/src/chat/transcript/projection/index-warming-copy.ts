@@ -47,15 +47,15 @@ export function indexWarmingTopicNote(topic: string, trigger: string): string {
   }
 }
 
+const INDEX_WARMING_TIER_DETAIL = {
+  crawl: "Known and linked hosts only — no Summarizer seed.",
+  "crawl+seed": "Also asked Summarizer for new publisher names to cache.",
+} as const satisfies Record<NonNullable<IndexWarmingMeta["tier"]>, string>;
+
+/** A tier this version does not know has no detail line. */
 export function indexWarmingTierDetail(tier?: string): string | null {
-  if (!tier) return null;
-  if (tier.includes("seed")) {
-    return "Also asked Summarizer for new publisher names to cache.";
-  }
-  if (tier === "crawl") {
-    return "Known and linked hosts only — no Summarizer seed.";
-  }
-  return null;
+  if (!tier || !Object.hasOwn(INDEX_WARMING_TIER_DETAIL, tier)) return null;
+  return INDEX_WARMING_TIER_DETAIL[tier as keyof typeof INDEX_WARMING_TIER_DETAIL];
 }
 
 export function indexWarmingStatsLine(meta: IndexWarmingMeta): string | null {

@@ -58,7 +58,7 @@ func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandP
 			state = api.CommandActivityStateFailed
 		}
 		outcome := activityOutcome(state, program.StatusCode)
-		activities = []api.CommandActivity{{ID: program.ID, Group: "Running commands", Phase: api.CommandActivityPhaseExecute, Label: "Run command", Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
+		activities = []api.CommandActivity{{ID: program.ID, Group: groupRunningCommands.name, HeadlineTier: groupRunningCommands.headlineTier, Phase: api.CommandActivityPhaseExecute, Label: "Run command", Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
 	}
 	return activities, nil
 }

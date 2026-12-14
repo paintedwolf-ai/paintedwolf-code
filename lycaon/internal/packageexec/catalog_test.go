@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestCatalogCoversHighRiskPackageActions(t *testing.T) {
@@ -117,7 +118,7 @@ func TestCampaignStyleUnclaimedInstallStillGetsTheBoundary(t *testing.T) {
 		if execution == nil {
 			t.Fatalf("%q boundary = %#v", command, execution)
 		}
-		if len(execution.Packages) != 1 || execution.Packages[0].Status != IdentityUnavailable {
+		if len(execution.Packages) != 1 || execution.Packages[0].Status != api.PackageIdentityUnavailable {
 			t.Fatalf("%q identity = %#v", command, execution.Packages)
 		}
 	}
@@ -172,7 +173,7 @@ func TestRegistryPreflightCarriesAgeSourceAndAttestation(t *testing.T) {
 	execution, err := service.Preflight(context.Background(), map[string]any{"command": "npx create-vite@6.1.0 demo"}, "")
 	testutil.FailErr(t, "preflight resolved package", err)
 	pkg := execution.Packages[0]
-	if pkg.Status != IdentityResolved || pkg.ResolvedVersion != "6.1.0" || pkg.AgeDays == nil || *pkg.AgeDays != 7 {
+	if pkg.Status != api.PackageIdentityResolved || pkg.ResolvedVersion != "6.1.0" || pkg.AgeDays == nil || *pkg.AgeDays != 7 {
 		t.Fatalf("package identity = %#v", pkg)
 	}
 	if pkg.SourceRepository == "" || !pkg.VerifiedAttestation {
@@ -198,7 +199,7 @@ func TestRegistryPreflightDistinguishesNotFoundFromUnavailable(t *testing.T) {
 		t.Context(), map[string]any{"command": "npm install unclaimed-company-tool"}, "",
 	)
 	testutil.FailErr(t, "preflight not-found package", preflightErr)
-	if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Status != IdentityNotFound {
+	if execution == nil || len(execution.Packages) != 1 || execution.Packages[0].Status != api.PackageIdentityNotFound {
 		t.Fatalf("not-found identity = %#v", execution)
 	}
 }

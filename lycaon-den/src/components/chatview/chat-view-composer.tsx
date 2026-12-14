@@ -4,6 +4,7 @@ import { composerAttachFocusPulse } from "../../chat/composer/add-to-chat.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { pendingCheckpointsForSession } from "../../chat/actions/chat-actions.ts";
 import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/checkpoint-actions.ts";
+import { checkpointKindKnown } from "../../chat/checkpoint/checkpoint-model.ts";
 import { dockVisibleCheckpointId, lastFocusedCheckpointId, pickRedirectTarget } from "../../chat/checkpoint/redirect-target.ts";
 import { getLycaonClient, type noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { QueuePopover } from "./QueuePopover.tsx";
@@ -195,6 +196,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
       if (!direction && !payload.secrets?.length) return false;
       const client = getLycaonClient();
       if (!client) return false;
+      if (!checkpointKindKnown(approval.kind)) return false;
       const denyWithDirection = (): Promise<void> => {
         switch (approval.kind) {
           case "content_apply":
@@ -202,7 +204,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
               guidance: direction,
               secrets: payload.secrets,
             });
-          default:
+          case "tool_approval":
             return resolveToolApproval(client, approval, "reject", {
               guidance: direction,
               secrets: payload.secrets,

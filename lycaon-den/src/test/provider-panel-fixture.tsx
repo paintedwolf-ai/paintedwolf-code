@@ -14,6 +14,7 @@ export const providers: ProviderMeta[] = [
     configured: true,
     ready_to_assign: true,
     credential_present: true,
+    credential_source: "stored",
     requires_api_key: true,
     features: {
       tool_calls: true,
@@ -30,6 +31,7 @@ export const providers: ProviderMeta[] = [
     configured: false,
     ready_to_assign: false,
     credential_present: false,
+    credential_source: "none",
     requires_api_key: true,
     features: {
       tool_calls: true,
@@ -46,6 +48,7 @@ export const providers: ProviderMeta[] = [
     configured: true,
     ready_to_assign: true,
     credential_present: false,
+    credential_source: "none",
     requires_api_key: false,
     features: {
       tool_calls: true,
@@ -112,6 +115,7 @@ export function bedrockProvider(overrides: Partial<ProviderMeta> = {}): Provider
     configured: true,
     ready_to_assign: true,
     credential_present: true,
+    credential_source: "stored",
     requires_api_key: true,
     ambient_auth: "aws-sdk-chain",
     features: {

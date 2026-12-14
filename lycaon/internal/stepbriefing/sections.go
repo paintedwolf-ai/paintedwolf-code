@@ -100,9 +100,9 @@ func (p *Profile) changeSection(ctx context.Context, projectID string, s step) (
 	}
 	vars := map[string]any{}
 	var items []briefing.Item
-	add := func(key string, role briefing.Role, kind, ref, text string, truncated bool) {
+	add := func(key string, role briefing.Role, kind, ref, text string, truncated bool, form wire.BriefingTextForm) {
 		text = observability.RedactCaptureText(strings.TrimSpace(text))
-		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: ref, Audience: s.session}
+		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: ref, TextForm: form, Audience: s.session}
 		switch {
 		case text == "":
 			item.Inclusion, item.Reason = briefing.Unavailable, "absent"
@@ -115,13 +115,13 @@ func (p *Profile) changeSection(ctx context.Context, projectID string, s step) (
 		}
 		items = append(items, item)
 	}
-	add("diffs", briefing.RoleObservation, "source_diff", s.target.TargetKey, diffs, cut)
+	add("diffs", briefing.RoleObservation, "source_diff", s.target.TargetKey, diffs, cut, wire.BriefingTextFormDiffs)
 	if s.git != nil {
 		add("movement", briefing.RoleObservation, "git_movement", s.git.ID, fmt.Sprintf("%s from %s to %s\n%s", s.git.Kind,
-			firstNonEmpty(s.git.FromRef, s.git.FromCommit), firstNonEmpty(s.git.ToRef, s.git.ToCommit), s.git.Detail), false)
+			firstNonEmpty(s.git.FromRef, s.git.FromCommit), firstNonEmpty(s.git.ToRef, s.git.ToCommit), s.git.Detail), false, wire.BriefingTextFormLiteral)
 	}
 	if s.window != nil {
-		add("command", briefing.RoleAction, "command_window", s.window.ID, s.window.CommandLine+"\nstate: "+string(s.window.State), false)
+		add("command", briefing.RoleAction, "command_window", s.window.ID, s.window.CommandLine+"\nstate: "+string(s.window.State), false, wire.BriefingTextFormLiteral)
 	}
 	if len(vars) == 0 {
 		return briefing.SectionPlan{}, false, nil
@@ -173,7 +173,7 @@ func readable(side sourceledger.ComparisonSide) bool {
 
 func outcomeSection(s step) briefing.SectionPlan {
 	text := outcomeText(s)
-	items := []briefing.Item{{Key: "effects", Role: briefing.RoleObservation, SourceKind: "source_effects", Ref: s.target.TargetKey,
+	items := []briefing.Item{{Key: "effects", Role: briefing.RoleObservation, SourceKind: "source_effects", Ref: s.target.TargetKey, TextForm: wire.BriefingTextFormProse,
 		Inclusion: briefing.IncludedWhole, Text: text, Audience: s.session}}
 	manifest := briefing.Manifest{ProfileID: ProfileID, ProfileVersion: profileVersion, SectionID: "outcome",
 		Template: briefing.Template{ID: "step_outcome", Version: "1"}, Contract: briefing.OneSentence, Items: items}.Sealed()

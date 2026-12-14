@@ -208,7 +208,7 @@ export function CostSourcesPanel(props: Props) {
                     const hint = () =>
                       fetching() && meta().status === "offline"
                         ? C.fetching
-                        : (C.statusHint[badge().tone] ?? C.statusHint.offline);
+                        : C.statusHint[badge().tone];
                     return (
                       <div
                         class={["den-settings-pref-row den-cost-source-card", {

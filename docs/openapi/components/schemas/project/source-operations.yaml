@@ -26,8 +26,7 @@ components:
         state:
           $ref: ../source-operation-state.generated.yaml#/components/schemas/SourceOperationState
         phase:
-          type: string
-          description: Current work phase. Progress counts describe that phase and may reset on phase changes.
+          $ref: '../source-operation-phase.generated.yaml#/components/schemas/SourceOperationPhase'
         operation:
           type: string
           enum:
