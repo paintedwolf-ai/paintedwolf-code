@@ -21,10 +21,10 @@ const MaxCompactionRows = 4096
 
 // Continuation covers canonical observations independently of summary quality.
 type Continuation struct {
-	Level               string               `json:"level"`
-	Format              int                  `json:"format"`
-	SummaryThroughOrd   int64                `json:"summary_through_ord"`
-	ThroughOrd          int64                `json:"through_ord"`
+	Level             string               `json:"level"`
+	Format            int                  `json:"format"`
+	SummaryThroughOrd int64                `json:"summary_through_ord"`
+	ThroughOrd        int64                `json:"through_ord"`
 	NextSummaryPageID uint64               `json:"next_summary_page_id,omitempty"`
 	RemovedRows       int                  `json:"removed_rows"`
 	Summary           ContinuationSummary  `json:"summary"`
