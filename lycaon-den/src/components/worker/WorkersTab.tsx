@@ -22,6 +22,7 @@ import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { WorkerTurnsChip } from "./WorkerTurnsChip.tsx";
 import { WorkerToolCallsChip } from "./WorkerToolCallsChip.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
+import { WORKER_STATE, WORKER_STATE_REASON } from "../../api/vocab.generated.ts";
 
 type Props = {
   workers: WorkerTask[];
@@ -64,11 +65,11 @@ export function WorkersTab(props: Props) {
     const bw = boardWorkerForTask(props.board, live);
     if (!bw && !live.parked_reason) return undefined;
     if (
-      bw?.state === "asking" ||
-      bw?.reason === "parked" ||
+      bw?.state === WORKER_STATE.ASKING ||
+      bw?.reason === WORKER_STATE_REASON.PARKED ||
       Boolean(live.parked_reason) ||
-      bw?.state === "recovering" ||
-      bw?.state === "failed"
+      bw?.state === WORKER_STATE.RECOVERING ||
+      bw?.state === WORKER_STATE.FAILED
     ) {
       return workerFactActivityLine(live, bw) ?? workerStateBadgeLabel(live, bw);
     }

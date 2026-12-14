@@ -43,6 +43,7 @@ import { stopFactsLine } from "../platform/stop-facts.ts";
 import { WindowHost } from "./shell/WindowHost.tsx";
 import { DenButton } from "./primitives/DenButton.tsx";
 import { backupProgressMessage, type BackupTransferProgress } from "../platform/persistence/backup-transfer.ts";
+import { API_ERROR_CODE } from "../api/vocab.generated.ts";
 
 export type CriticalStopHandle = {
   spec: Accessor<CriticalStopSpec | undefined>;
@@ -188,12 +189,12 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
         .restoreRecoverySnapshot()
         .then(() => restartStagedOperation(storeIncompatibleRestartCriticalStop()))
         .catch((err: unknown) => {
-          if (err instanceof LycaonApiError && err.code === "backup_incompatible") {
+          if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.BACKUP_INCOMPATIBLE) {
             setRestoreOutcome(storeIncompatibleSnapshotIncompatibleCriticalStop());
             done();
             return;
           }
-          if (err instanceof LycaonApiError && err.code === "backup_restore_pending") {
+          if (err instanceof LycaonApiError && err.code === API_ERROR_CODE.BACKUP_RESTORE_PENDING) {
             // An existing pending marker means the snapshot is already staged.
             void restartStagedOperation(storeIncompatibleRestartCriticalStop());
             return;
@@ -275,7 +276,7 @@ export function createCriticalStop(appStore: AppStore): CriticalStopHandle {
         if (
           !(
             err instanceof LycaonApiError &&
-            err.code === "backup_restore_pending"
+            err.code === API_ERROR_CODE.BACKUP_RESTORE_PENDING
           )
         ) {
           throw err;
