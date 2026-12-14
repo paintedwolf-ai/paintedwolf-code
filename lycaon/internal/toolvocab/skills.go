@@ -518,7 +518,9 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		}
 	}
 	if sk.RequiresBundledPython() {
-		if avail, _ := vars["bundled_python_available"].(bool); !avail {
+		avail, _ := vars["bundled_python_available"].(bool)
+		cmdSchema := reader.ProjectedSchema(toolreach.ProgramTool)
+		if !avail || (cmdSchema != nil && !toolschema.SchemaAcceptsEnumValue(cmdSchema, "python_runtime", "bundled")) {
 			if memoKey != "" {
 				skillOfferedForReaderCache.Store(memoKey, false)
 			}
