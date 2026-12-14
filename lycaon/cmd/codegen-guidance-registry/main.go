@@ -28,6 +28,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	hostFactsDocPath := filepath.Join(filepath.Dir(moduleRoot), "docs", "generated", "host-facts.md")
 
 	catalog, err := validateStockPolicy(moduleRoot)
 	if err != nil {
