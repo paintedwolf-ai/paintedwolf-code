@@ -399,10 +399,14 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		}
 	}
 
-	// Emitted scan_ids cases (pending, incomplete coverage, complete with findings) via ResultViews.Summary.
+	// Emitted scan_ids pack cases (pending, incomplete coverage, complete with findings) via ResultViews.Summary.
 	_, handlers, _, store, projectA, _ := setupScanRecallParityHarness(t, nil)
 	canonA, err := scanbase.CanonicalPath(projectA)
 	testutil.FailErr(t, "canonA", err)
+	companionID := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: projectA,
+		findings:   []wire.SecurityFinding{findingstest.Finding("R-comp", wire.FindingLevelLow, "", "comp.go", 1)},
+	})
 	pendingID := "scan-pending-reach"
 	testutil.FailErr(t, "insert pending scan", store.Runs.Insert(t.Context(), wire.CodeScan{
 		ID:            pendingID,
@@ -434,16 +438,16 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 
 	for _, tc := range []struct {
 		name     string
-		scanID   string
+		scanIDs  []any
 		wantView string
 	}{
-		{name: "pending scan_ids", scanID: pendingID, wantView: "scan.summary"},
-		{name: "incomplete coverage scan_ids", scanID: incompleteID, wantView: "scan.summary"},
-		{name: "complete findings scan_ids", scanID: completeID, wantView: "scan.findings"},
+		{name: "pending scan_ids", scanIDs: []any{pendingID, companionID}, wantView: "scan.summary"},
+		{name: "incomplete coverage scan_ids", scanIDs: []any{incompleteID, companionID}, wantView: "scan.summary"},
+		{name: "complete findings scan_ids", scanIDs: []any{completeID, companionID}, wantView: "scan.findings"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tctxAuth := recallToolContext("sess-scan-auth", projectA, []string{"scan.summary", "scan.findings"}, "recall")
-			authRaw, err := handlers.Summary(toolreach.WithRequest(t.Context(), tools.TurnReach(tctxAuth)), map[string]any{"scan_ids": []any{tc.scanID}}, tctxAuth)
+			authRaw, err := handlers.Summary(toolreach.WithRequest(t.Context(), tools.TurnReach(tctxAuth)), map[string]any{"scan_ids": tc.scanIDs}, tctxAuth)
 			testutil.FailErr(t, tc.name+" authorized", err)
 			var authOut scantoolapi.ScanPackToolResult
 			testutil.FailErr(t, tc.name+" decode authorized", json.Unmarshal([]byte(authRaw), &authOut))
@@ -456,7 +460,7 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 
 			tctxDeny := recallToolContext("sess-scan-deny", projectA, []string{"scan.summary", "scan.findings"}, "recall")
 			tctxDeny.Turn.RecallViewDenies = map[string]bool{"scan.summary": true, "scan.findings": true}
-			denyRaw, err := handlers.Summary(toolreach.WithRequest(t.Context(), tools.TurnReach(tctxDeny)), map[string]any{"scan_ids": []any{tc.scanID}}, tctxDeny)
+			denyRaw, err := handlers.Summary(toolreach.WithRequest(t.Context(), tools.TurnReach(tctxDeny)), map[string]any{"scan_ids": tc.scanIDs}, tctxDeny)
 			testutil.FailErr(t, tc.name+" denied", err)
 			var denyOut scantoolapi.ScanPackToolResult
 			testutil.FailErr(t, tc.name+" decode denied", json.Unmarshal([]byte(denyRaw), &denyOut))
