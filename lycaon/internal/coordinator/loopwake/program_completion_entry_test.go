@@ -135,7 +135,7 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 	<-done
 
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
-	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
+	ended := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session)
 	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != toolrejection.ToolOwnerInterruptedCode {
 		t.Fatalf("ended waits %+v", ended)
 	}
@@ -143,7 +143,7 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 	if outcome.State != "interrupted" || outcome.Status != 130 || outcome.Stdout != "started\n" {
 		t.Fatalf("unexpected interrupted outcome %+v", outcome)
 	}
-	if again := f.loop.Deliveries.TakeEndedWaits(f.Session); len(again) != 0 {
+	if again := f.loop.Deliveries.TakeEndedWaits(t.Context(), f.Session); len(again) != 0 {
 		t.Fatalf("interrupted outcome delivered twice: %+v", again)
 	}
 }

@@ -25,10 +25,35 @@ type checkpointWaitObserver interface {
 	ObserveCheckpointWait(ctx context.Context, checkpointID string) (end func())
 }
 
+type checkpointExecutionKey struct{}
+
+// WithCheckpointExecution brackets a blocked execution with release and resume
+// of its capacity. A resolved answer cannot reach the caller until resume wins.
+func WithCheckpointExecution(ctx context.Context, wait func(context.Context, string) (func(context.Context) error, error)) context.Context {
+	return context.WithValue(ctx, checkpointExecutionKey{}, wait)
+}
+
 // WaitForCheckpoint polls until the checkpoint leaves pending, on WaitContext.
 // A poller that observes waits sees the whole blocked interval.
-func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointID string) (*CheckpointResponse, error) {
+func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointID string) (result *CheckpointResponse, err error) {
 	defer beginHumanWait(ctx)()
+	if wait, ok := ctx.Value(checkpointExecutionKey{}).(func(context.Context, string) (func(context.Context) error, error)); ok {
+		resume, waitErr := wait(ctx, checkpointID)
+		if waitErr != nil {
+			return nil, waitErr
+		}
+		defer func() {
+			if ctx.Err() != nil {
+				result = nil
+				err = ctx.Err()
+				return
+			}
+			if resumeErr := resume(ctx); resumeErr != nil {
+				result = nil
+				err = resumeErr
+			}
+		}()
+	}
 	if notify, _ := ctx.Value(checkpointWaitNotificationKey{}).(func(context.Context, string)); notify != nil {
 		notify(ctx, checkpointID)
 	}

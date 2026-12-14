@@ -17,7 +17,7 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 	if b == nil || watchStore == nil {
 		return
 	}
-	watchStore.SetAuthorityChecker(func(ctx context.Context, reg watch.Registration) (bool, string) {
+	watchStore.SetAuthorityChecker(func(ctx context.Context, reg watch.Registration) (bool, string, error) {
 		return checkWatchAuthority(b, ctx, reg)
 	})
 	watchStore.SetCoordinatorStateLookup(func(ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
@@ -172,23 +172,6 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 }
 
-func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, string) {
-	if reg.Owner.Kind == watch.OwnerPerson {
-		return true, ""
-	}
-	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return true, ""
-	}
-	sess, err := b.storage.Sessions.Sessions.Get(ctx, reg.Owner.SessionID)
-	if err != nil || sess == nil {
-		return false, "SESSION_UNAVAILABLE"
-	}
-	if reg.Owner.ProjectID != "" && sess.ProjectID != "" && sess.ProjectID != reg.Owner.ProjectID {
-		return false, "PROJECT_MISMATCH"
-	}
-	return true, ""
-}
-
 func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID string) (watch.WorkerWatchStateSnapshot, error) {
 	var snap watch.WorkerWatchStateSnapshot
 	idle, overlay := coordinatorLevelFacts(b, ctx, sessionID)
@@ -197,51 +180,58 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 
 	if b.storage.Database != nil {
 		jobs, err := queryCoordinatorWorkerJobs(ctx, b, sessionID)
-		if err == nil {
-			snap.HasWorkerCycle = len(jobs) > 0
-			for _, j := range jobs {
-				_, workerName := resolveWorkerParentAndName(b, ctx, j.id, j.child)
-				if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
-					if dec, ok, dErr := b.sessions.Decisions.Get(ctx, j.child); dErr == nil && ok && dec.WorkerID == j.id {
-						snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
-							WorkerHandle: workerName,
-							JobID:        j.id,
-							Request:      dec,
-						})
-					}
+		if err != nil {
+			return snap, err
+		}
+		snap.HasWorkerCycle = len(jobs) > 0
+		for _, j := range jobs {
+			_, workerName := resolveWorkerParentAndName(b, ctx, j.id, j.child)
+			if j.child != "" && b.sessions != nil && b.sessions.Decisions != nil {
+				dec, ok, err := b.sessions.Decisions.Get(ctx, j.child)
+				if err != nil {
+					return snap, err
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
-					}
-					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+				if ok && dec.WorkerID == j.id {
+					snap.OpenDecisions = append(snap.OpenDecisions, watch.OpenWorkerDecisionFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       st,
+						Request:      dec,
 					})
 				}
+			}
+			switch j.status {
+			case "completed", "complete", "failed", "partial":
+				st := j.status
+				if st == "completed" {
+					st = "complete"
+				}
+				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
+					WorkerHandle: workerName,
+					JobID:        j.id,
+					Status:       st,
+				})
 			}
 		}
 	}
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
-		if scans, sErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID); sErr == nil {
-			for _, sc := range scans {
-				if sc.Status != "" && sc.Status != api.CodeScanStatusPending && sc.Status != api.CodeScanStatusRunning {
-					var cats []string
-					for _, c := range sc.Categories {
-						if s := strings.TrimSpace(string(c)); s != "" {
-							cats = append(cats, s)
-						}
+		scans, err := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID)
+		if err != nil {
+			return snap, err
+		}
+		for _, sc := range scans {
+			if sc.Status != "" && sc.Status != api.CodeScanStatusPending && sc.Status != api.CodeScanStatusRunning {
+				var cats []string
+				for _, c := range sc.Categories {
+					if s := strings.TrimSpace(string(c)); s != "" {
+						cats = append(cats, s)
 					}
-					snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{
-						ScanID:        sc.ID,
-						Status:        string(sc.Status),
-						Categories:    strings.Join(cats, ", "),
-						FindingsCount: sc.FindingsCount,
-					})
 				}
+				snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{
+					ScanID:        sc.ID,
+					Status:        string(sc.Status),
+					Categories:    strings.Join(cats, ", "),
+					FindingsCount: sc.FindingsCount,
+				})
 			}
 		}
 	}
@@ -263,9 +253,10 @@ func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID 
 	var jobs []coordinatorWorkerJobRow
 	for rows.Next() {
 		var r coordinatorWorkerJobRow
-		if err := rows.Scan(&r.id, &r.child, &r.status); err == nil {
-			jobs = append(jobs, r)
+		if err := rows.Scan(&r.id, &r.child, &r.status); err != nil {
+			return nil, err
 		}
+		jobs = append(jobs, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

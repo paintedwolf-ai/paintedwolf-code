@@ -359,7 +359,11 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
 	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
-	defer beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)()
+	closeReceipt, receiptErr := beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)
+	if receiptErr != nil {
+		return nil, nil, receiptErr
+	}
+	defer closeReceipt()
 	proseFinish := st.proseTurn(sess, iterIndex, maxIter)
 	progressIterIndex := currentModelIteration(st, iterIndex) - 1
 	loopProgress := func() *api.CoordinatorLoopProgress {
@@ -511,24 +515,21 @@ func (l *modelTurn) streamCallFailedFunc(
 	}
 }
 
-func beginTurnCallLedger(ctx context.Context, costDep any, sess *api.Session, llmCallID, callProvider, callModel string) func() {
-	ledger, ok := costDep.(cost.CallLedger)
-	if !ok {
-		return func() {}
-	}
-	if beginErr := ledger.BeginCall(ctx, cost.UsageEvent{
+func beginTurnCallLedger(ctx context.Context, costDep any, sess *api.Session, llmCallID, callProvider, callModel string) (func(), error) {
+	id, err := cost.OpenReceipt(ctx, costDep, cost.UsageEvent{
 		ID: llmCallID, SessionID: sess.ID, ParentSessionID: strings.TrimSpace(sess.ParentSessionID),
 		ProjectID: sess.ProjectID, ProviderID: callProvider, Model: callModel,
 		Caller: promptLoopUsageCaller(sess), StartedAt: time.Now().UTC(),
-	}); beginErr != nil {
-		slog.WarnContext(ctx, "open llm call receipt", "call_id", llmCallID, "error", beginErr)
-		return func() {}
+	})
+	ledger, ok := costDep.(cost.CallLedger)
+	if id == "" || !ok {
+		return func() {}, err
 	}
 	return func() {
 		if unknownErr := ledger.MarkCallUnknown(context.WithoutCancel(ctx), llmCallID); unknownErr != nil {
 			slog.WarnContext(context.WithoutCancel(ctx), "mark interrupted llm call unknown", "call_id", llmCallID, "error", unknownErr)
 		}
-	}
+	}, nil
 }
 
 func attachStreamObservers(
