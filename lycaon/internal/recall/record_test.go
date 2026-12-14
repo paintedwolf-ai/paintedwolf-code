@@ -365,15 +365,46 @@ func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
 func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 	reg := recall.NewStockRecordRegistry()
 
-	// Stock CT06 output view produces a valid canonical next_request.
+	// Stock CT06 output view produces a valid canonical next_request and rejects unknown fields.
 	stockNext, err := reg.CanonicalNextRequest("job.output", map[string]any{
-		"handle":    "job-1",
-		"cursor":    int64(128),
-		"max_bytes": int64(4096),
+		"handle": "job-1",
+		"cursor": int64(128),
 	})
 	testutil.FailErr(t, "canonical stock job.output next request", err)
 	if stockNext.Record.View != "job.output" {
 		t.Fatalf("unexpected stock next request: %+v", stockNext)
+	}
+	stockRaw, err := json.Marshal(stockNext)
+	testutil.FailErr(t, "marshal stock job.output next request", err)
+	stockDecoded, stockTrunc, stockMalformed, _ := providerwire.DecodeToolCallArguments(string(stockRaw), false, true)
+	if stockTrunc || stockMalformed {
+		t.Fatalf("decode stock job.output next request: truncated=%v malformed=%v", stockTrunc, stockMalformed)
+	}
+	stockParsed, err := recall.ParseAndValidateRecordArgs(stockDecoded)
+	testutil.FailErr(t, "parse stock job.output next request", err)
+	testutil.FailErr(t, "validate stock job.output next request", reg.ValidateRequest(*stockParsed))
+	if err := reg.ValidateRequest(recall.RecordRequest{
+		View:   "job.output",
+		Params: map[string]any{"handle": "job-1", "cursor": int64(0), "max_bytes": int64(4096)},
+	}); err == nil {
+		t.Fatal("expected unknown max_bytes field on job.output to be rejected")
+	}
+
+	// Keep terminal.output canonical parameter bounds separate from job.output.
+	termNext, err := reg.CanonicalNextRequest("terminal.output", map[string]any{
+		"id":         "term-1",
+		"idle_ms":    int64(150),
+		"timeout_ms": int64(5000),
+	})
+	testutil.FailErr(t, "canonical stock terminal.output next request", err)
+	if termNext.Record.View != "terminal.output" {
+		t.Fatalf("unexpected terminal.output next request: %+v", termNext)
+	}
+	if err := reg.ValidateRequest(recall.RecordRequest{
+		View:   "terminal.output",
+		Params: map[string]any{"id": "term-1", "cursor": int64(0)},
+	}); err == nil {
+		t.Fatal("expected unknown cursor field on terminal.output to be rejected")
 	}
 
 	// Register a distinct synthetic extensible view through the same declarative contract.
