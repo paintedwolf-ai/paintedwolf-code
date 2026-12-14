@@ -76,7 +76,7 @@ func RemoveReachOutput(outputDir, hostID string) error {
 	if err != nil {
 		return err
 	}
-	err = fseffect.RemoveGuarded(fseffect.Location{Root: outputDir, Rel: rel}, identity)
+	err = fseffect.RemoveTreeGuarded(fseffect.Location{Root: outputDir, Rel: rel}, identity)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
