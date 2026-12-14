@@ -48,12 +48,12 @@ type EnumDef struct {
 	Groups map[string]string `yaml:"groups"`
 	// Ranks names orderings over the values, each with what it orders. Every
 	// value declares its position in every rank.
-	Ranks         map[string]string `yaml:"ranks"`
-	SQLCheck      *SQLCheck         `yaml:"sql_check"`
-	Values        []EnumValue       `yaml:"values"`
+	Ranks    map[string]string `yaml:"ranks"`
+	SQLCheck *SQLCheck         `yaml:"sql_check"`
+	Values   []EnumValue       `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
-	PolicyFamily  string            `yaml:"policy_family"`
+	PolicyFamily  string `yaml:"policy_family"`
 	sourcePath    string
 	goPackageName string
 }
