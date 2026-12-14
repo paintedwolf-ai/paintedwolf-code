@@ -3863,13 +3863,24 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	if drops, adopt := pc11EvaluateBackgroundAdoption(tinyTurns, 1500, 200, 50000, true, policy); !adopt || drops != 80 {
 		t.Fatalf("expected rowTriggered page growth from 80->160 rows when first page fails savings, got drops=%d adopt=%v", drops, adopt)
 	}
-	// Percentage floor boundary: 680 tokens -> 680-512=168 < 256 (fails absolute);
-	// 1024 tokens -> 1024-512=512 >= max(256, 256) (passes both).
-	if pc11MeetsCompactionSavingsFloor(680, policy) {
-		t.Fatal("expected 680 tokens to fail savings floor")
+	// Percentage-only failure (40% dominates 256 absolute minimum):
+	// 800 input - 512 summary = 288 saved (>= 256 absolute, but < ceil(800*40/100)=320).
+	pct40 := policy
+	pct40.minSavingsPct = 40
+	if pc11MeetsCompactionSavingsFloor(800, pct40) {
+		t.Fatal("expected 800 tokens (288 saved) to fail 40% savings floor despite meeting 256 absolute minimum")
 	}
-	if !pc11MeetsCompactionSavingsFloor(1024, policy) {
-		t.Fatal("expected 1024 tokens to pass absolute+25% savings floor")
+	// Estimated 25% lower bound dominates low absolute minimum (64) and lower configured pct (10%):
+	// 680 - 512 = 168 saved (>= 64 absolute and >= 10%, but < ceil(680*25/100)=170 -> fails);
+	// 684 - 512 = 172 saved (>= ceil(684*25/100)=171 -> passes).
+	est25 := policy
+	est25.sessionMinSavingsTokens = 64
+	est25.minSavingsPct = 10
+	if pc11MeetsCompactionSavingsFloor(680, est25) {
+		t.Fatal("expected 680 tokens (168 saved) to fail estimated 25% floor despite meeting 64 absolute minimum")
+	}
+	if !pc11MeetsCompactionSavingsFloor(684, est25) {
+		t.Fatal("expected 684 tokens (172 saved) to pass estimated 25% floor")
 	}
 
 	// Negative control: premature / extra history cut on warm step 15 where no cut
