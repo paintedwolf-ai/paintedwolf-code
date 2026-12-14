@@ -258,7 +258,7 @@ type parkProjectionPolicy struct {
 
 func (p parkProjectionPolicy) Evaluate(_ context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if eval.ToolName == "wait" && !p.allowWait {
-		return &platform.PolicyDecision{Blocked: true}, nil
+		return &platform.PolicyDecision{Blocked: true, RejectCode: "TOOL_PROFILE_DENIED"}, nil
 	}
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
