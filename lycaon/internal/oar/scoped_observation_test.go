@@ -127,3 +127,37 @@ func TestScopedRuleObservationKeepsConcurrentWitnessesSeparate(t *testing.T) {
 			a.Effect, a.Code, got.steps[0].Resolutions[0].Outcome, len(got.recorder.Hits), len(got.recorder.Conditions))
 	}
 }
+
+func TestStepObservationKeepsTheOccurrenceDeclaration(t *testing.T) {
+	installed := InstalledEngineDeclaration()
+	reloaded := *installed
+	reloaded.HostFacts = nil
+	for _, fact := range installed.HostFacts {
+		if fact.Name != "paintedwolf.worker_leg" {
+			reloaded.HostFacts = append(reloaded.HostFacts, fact)
+		}
+	}
+	testutil.FailErr(t, "reload declaration without worker fact", InstallEngineDeclaration(&reloaded))
+	t.Cleanup(func() { testutil.FailErr(t, "restore worker declaration", InstallEngineDeclaration(installed)) })
+	recorder := &RuleBranchRecorder{ObserveConditions: true}
+	previous := ActiveRuleBranchRecorder.Swap(recorder)
+	t.Cleanup(func() { ActiveRuleBranchRecorder.Store(previous) })
+
+	rule := &Rule{ID: "REACH", NextSteps: &NextSteps{Steps: []NextStep{{
+		When: "paintedwolf.worker_leg", Tool: "recall", Say: "{{ call }}",
+	}}}}
+	for _, worker := range []bool{true, false} {
+		gc := reachContext(toolreach.Offered([]string{"recall"}))
+		gc.CaptureDeclaration(installed)
+		gc.Session.WorkerLeg = worker
+		result := ResolveNextSteps(t.Context(), rule, gc)
+		testutil.FailErr(t, "resolve step with captured declaration", result.Err)
+		if (len(result.Calls)>0) != worker {
+			t.Fatalf("worker=%t resolved %+v",worker,result)
+		}
+	}
+	hit := recorder.Conditions["REACH#steps[0].when"]
+	if hit == nil || len(hit.Vectors) != 2 || !hit.Vectors[0].Recomposes || !hit.Vectors[1].Recomposes || !hit.Vectors[0].Decision || hit.Vectors[1].Decision {
+		t.Fatalf("step observations diverged from captured reach decisions: %+v", hit)
+	}
+}
