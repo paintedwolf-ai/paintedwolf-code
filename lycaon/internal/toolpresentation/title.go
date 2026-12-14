@@ -39,6 +39,18 @@ func Title(tool string, args map[string]any) string {
 	return argLine(args["description"])
 }
 
+// TitleForKeys returns the first bounded nonblank line among keys, reusing
+// Title's line-bounding logic for historical transcripts whose tools are no
+// longer in the active catalog.
+func TitleForKeys(args map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if text := argLine(args[key]); text != "" {
+			return shortLine(text)
+		}
+	}
+	return ""
+}
+
 var waitConditionPriority = []string{
 	"process_done",
 	"http_ready",
