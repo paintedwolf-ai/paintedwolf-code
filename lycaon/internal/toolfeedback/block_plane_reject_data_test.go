@@ -151,7 +151,7 @@ func TestHTTPRejectCopyPreservesReasonAndRetryDecision(t *testing.T) {
 
 func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, tool := range []string{"read", "edit", "write", "replace_lines", "code_rewrite", "diff"} {
+	for _, tool := range []string{"read", "write", "diff"} {
 		t.Run(tool+"/missing path", func(t *testing.T) {
 			reject := &toolrejection.ToolReject{Code: "READ_PATH_NOT_FOUND", Data: map[string]any{"path": "src/missing.py"}}
 			err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, tool, "implement", nil, reject)

@@ -436,7 +436,7 @@ func TestValidateSkillsSkipsUnofferedSkills(t *testing.T) {
 	// A skill the reader is not offered (its unguarded mutating invocation
 	// names tools the profile cannot supply) is skipped, matching the runtime
 	// and contract matrix, which never render it for that reader.
-	unoffered := skills.Skill{Name: "fixer", Body: "Run `edit --path FILE --old-string OLD --new-string NEW` to apply the change."}
+	unoffered := skills.Skill{Name: "fixer", Body: "Run `mkdir -p build` to apply the change."}
 	if err := validateWith(t, catalog, "explore_readonly", unoffered); err != nil {
 		t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestSkillRejectsUnknownProfileHasIdentifier(t *testing.T) {
 	}
 	alias := skills.Skill{
 		Name: "writer",
-		Body: "{% if profile_has_write_tools %}Apply the change with `edit`.{% endif %}",
+		Body: "{% if profile_has_write_tools %}Apply the change with `write`.{% endif %}",
 	}
 	if err := validateWith(t, catalog, "explore_readonly", alias); err != nil {
 		t.Fatalf("write_tools alias was rejected: %v", err)
