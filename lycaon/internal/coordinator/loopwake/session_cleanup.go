@@ -43,7 +43,7 @@ func (l *LoopEngine) releaseSession(ctx context.Context, sessionID string, stopp
 	l.Admission.ForgetSession(sessionID)
 	l.Observations.ForgetSession(sessionID)
 	l.Deliveries.closeWinner(ctx, sessionID, api.WakeReasonSessionClosed)
-	l.Deliveries.TakeEndedWaits(sessionID)
+	l.Deliveries.TakeEndedWaits(ctx, sessionID)
 	if stopped {
 		l.Outcomes.Stop(sessionID)
 	} else {

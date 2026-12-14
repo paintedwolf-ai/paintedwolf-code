@@ -44,6 +44,9 @@ func enqueueWatchOutboxTx(
 	revision int, sequence int64,
 ) error {
 	projectID = strings.TrimSpace(projectID)
+	if sequence < 1 {
+		return fmt.Errorf("invalid watch event sequence %d", sequence)
+	}
 	if outbox == nil || tx == nil || uuid.Validate(projectID) != nil {
 		return fmt.Errorf("invalid watch event destination")
 	}
