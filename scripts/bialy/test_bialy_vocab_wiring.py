@@ -72,7 +72,7 @@ def _sample_example(kind_label: str = "answer_only") -> dict:
         "receipt": "r1",
         "offered": {"loadable": ["command"]},
         "state": {"user": "explain this concept"},
-        "labels": {"kind": kind_label, "tools": {"command": 0}},
+        "labels": {"kind": kind_label, "tools": [], "requested_names": []},
     }
 
 

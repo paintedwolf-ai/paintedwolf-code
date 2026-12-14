@@ -12,8 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 import re
 
-_HEAD_CONST_RE = re.compile(r'^\s*(Head[A-Za-z0-9]+)\s+Head\s*=\s*"([^"]+)"', re.M)
-_KIND_CONST_RE = re.compile(r'^\s*(Kind[A-Za-z0-9]+)\s*=\s*"([^"]+)"', re.M)
+_HEAD_CONST_RE = re.compile(r'^\s*(?:const\s+)?(Head[A-Za-z0-9]+)\s+Head\s*=\s*"([^"]+)"', re.M)
+_KIND_CONST_RE = re.compile(r'^\s*(?:const\s+)?(Kind[A-Za-z0-9]+)\s*=\s*"([^"]+)"', re.M)
 
 _PRELOAD_HEAD_SYMBOL = "HeadTurnLoad"
 _REQUIRED_RELEASE_HEAD_SYMBOLS = ("HeadTurnLoad", "HeadUnitRank", "HeadCodeRank")
