@@ -4,11 +4,9 @@
 # workflow stays dormant while GitHub CodeQL default setup remains active,
 # avoiding competing SARIF uploads or suppression of existing scans.
 #
-# Current Go coverage remains blocked by an upstream CodeQL Go evaluator failure
-# in `BadRedirectCheck.ql` (CWE-601). Activation requires separate owner
-# approval, proof of successful qualification on supported hosts (Linux and
-# macOS), and a documented rollback plan before disabling default setup and
-# setting `PW_CODEQL_ADVANCED_ENABLED=true`.
+# Activation requires separate owner approval, qualification on supported hosts
+# (Linux and macOS), and a documented rollback plan before disabling default
+# setup and setting `PW_CODEQL_ADVANCED_ENABLED=true`.
 name: CodeQL Advanced
 
 on:
