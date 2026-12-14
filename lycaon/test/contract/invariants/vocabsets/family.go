@@ -75,14 +75,24 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 			continue
 		}
 		joined := strings.Join(s.Members, ",")
-		for _, v := range matches {
-			if v.IsAuthoritative(s.File) {
+		// An exhaustive TypeScript Record<Vocab, T> covering every active
+		// member of any matching wire vocabulary is compiler-enforced by tsc
+		// rather than a hand-copied subset (even when another vocabulary is a
+		// superset of that enum).
+		if s.Shape == "typed-record" {
+			exhaustive := false
+			for _, v := range matches {
+				if len(s.Members) == len(v.Values) {
+					exhaustive = true
+					break
+				}
+			}
+			if exhaustive {
 				continue
 			}
-			// An exhaustive TypeScript Record<Vocab, T> covering every active
-			// member of a wire vocabulary is compiler-enforced by tsc rather
-			// than a hand-copied subset.
-			if s.Shape == "typed-record" && len(s.Members) == len(v.Values) {
+		}
+		for _, v := range matches {
+			if v.IsAuthoritative(s.File) {
 				continue
 			}
 			key := s.File + ":" + v.Name + ":" + joined
