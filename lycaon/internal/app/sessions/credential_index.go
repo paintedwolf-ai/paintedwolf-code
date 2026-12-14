@@ -138,6 +138,7 @@ type credentialIndex struct {
 	onScan           func(rootPath, path string)
 	onAnchoredHook   func(stage, rel string)
 	onSampleCurrent  func(rootID string)
+	onWorkUnit       func(projectID, rootID string, jobSeq, units uint64)
 	onStep           func(credentialStepRecord)
 	onWait           func(rootID, waitMode string)
 	onPubWait        func(stream string)

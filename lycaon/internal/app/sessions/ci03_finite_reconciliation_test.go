@@ -829,7 +829,21 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		}
 		testutil.FailErr(t, "write big/.env", os.WriteFile(filepath.Join(bigDir, ".env"), []byte("TOKEN=streamed-big-dir-5555\n"), 0o600))
 
+		var workUnits atomic.Uint64
+		var sawJobSeq atomic.Uint64
+		files.index.onWorkUnit = func(projectID, rootID string, jobSeq, units uint64) {
+			if projectID == "proj-1" && rootID == "r1" {
+				workUnits.Add(units)
+				if jobSeq != 0 {
+					sawJobSeq.Store(jobSeq)
+				}
+			}
+		}
+
 		testutil.FailErr(t, "stream large dir", awaitCredentials(t.Context(), files))
+		if workUnits.Load() < 3 || sawJobSeq.Load() == 0 {
+			t.Fatalf("streaming work units = %d jobSeq = %d, want >=3 units with non-zero jobSeq", workUnits.Load(), sawJobSeq.Load())
+		}
 		var found bool
 		for _, v := range files.harvest.FileValues("proj-1") {
 			if v.Secret() == "streamed-big-dir-5555" && !v.Retired {
