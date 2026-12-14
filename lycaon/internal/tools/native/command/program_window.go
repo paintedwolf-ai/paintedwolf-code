@@ -45,7 +45,7 @@ type programWindow struct {
 }
 
 func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandprogram.Clock) *programWindow {
-	initialOutside := outsideRootSpecs(tc)
+	initialOutside := outsideSpecsForWorkspace(tc, outsideRootSpecs(tc))
 	due, outsideOnly := commandWindowDue(tc, initialOutside)
 	workerEligible := tc.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker &&
 		tc.Source.Commands != nil && tc.Identity.ProjectID != ""
@@ -54,16 +54,18 @@ func newProgramWindow(tc tools.ToolContext, commandLine string, clock commandpro
 		workerOutsideEligible: workerEligible,
 		gitRoots:              attachedGitRoots(tc),
 		open: func(ctx context.Context, launchOutside []sourceledger.OutsideRootSpec) commandWindow {
-			if len(launchOutside) == 0 {
-				launchOutside = outsideRootSpecs(tc)
+			specs := outsideSpecsForWorkspace(tc, launchOutside)
+			if len(specs) == 0 {
+				specs = outsideSpecsForWorkspace(tc, outsideRootSpecs(tc))
 			}
-			return openCommandWindowWithOutside(ctx, tc, "command", commandLine, launchOutside)
+			return openCommandWindowWithOutside(ctx, tc, "command", commandLine, specs)
 		},
 		unobservedFolders: func(launchOutside []sourceledger.OutsideRootSpec) []api.CommandFolderCoverage {
-			if len(launchOutside) == 0 {
-				launchOutside = outsideRootSpecs(tc)
+			specs := outsideSpecsForWorkspace(tc, launchOutside)
+			if len(specs) == 0 {
+				specs = outsideSpecsForWorkspace(tc, outsideRootSpecs(tc))
 			}
-			return unobservedFolders(tc, launchOutside, outsideOnly || workerEligible)
+			return unobservedFolders(tc, specs, outsideOnly || workerEligible)
 		},
 		clock: clock,
 		ready: make(chan struct{}),
@@ -81,7 +83,7 @@ func (w *programWindow) enter(ctx context.Context, launch tools.ToolContext, bou
 	if w == nil {
 		return func() {}, nil
 	}
-	launchOutside := outsideRootSpecs(launch)
+	launchOutside := outsideSpecsForWorkspace(launch, outsideRootSpecs(launch))
 	w.mu.Lock()
 	w.launchedOutside = append(w.launchedOutside, outsidePaths(launchOutside)...)
 	w.launchedOutsideSpec = append(w.launchedOutsideSpec, launchOutside...)
@@ -109,7 +111,7 @@ func (w *programWindow) enter(ctx context.Context, launch tools.ToolContext, bou
 	if w.window.open == nil {
 		return w.unobserved(ctx)
 	}
-	if err := w.window.open.AddOutsideRoots(waitCtx, outsideRootSpecs(launch)); err != nil {
+	if err := w.window.open.AddOutsideRoots(waitCtx, launchOutside); err != nil {
 		return w.unobserved(ctx)
 	}
 	w.window.noteBoundary(boundary)

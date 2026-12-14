@@ -38,3 +38,61 @@ func TestLaunchStoppedDuringTheOpenReportsNoWindowFact(t *testing.T) {
 		t.Fatalf("fact = %+v, want none", fact)
 	}
 }
+
+// A worker program with populated scratch and shared-temp gap input opens no
+// window for an untargeted stage, and still opens an outside-only window when a
+// later stage carries an explicit target.
+func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testing.T) {
+	scratchDir := t.TempDir()
+	explicitDir := t.TempDir()
+	var openedSpecs []sourceledger.OutsideRootSpec
+	openCount := 0
+	window := &programWindow{
+		workerOutsideEligible: true,
+		clock:                 commandprogram.SystemClock(),
+		ready:                 make(chan struct{}),
+		open: func(_ context.Context, specs []sourceledger.OutsideRootSpec) commandWindow {
+			openCount++
+			openedSpecs = append([]sourceledger.OutsideRootSpec(nil), specs...)
+			return commandWindow{}
+		},
+		unobservedFolders: func(specs []sourceledger.OutsideRootSpec) []api.CommandFolderCoverage {
+			return unobservedFolders(tools.ToolContext{}, specs, true)
+		},
+	}
+
+	// Stage 1: untargeted worker launch with populated session scratch (implicit)
+	// and a shared-temp grant -> must NOT open any window.
+	untargeted := tools.ToolContext{
+		Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker},
+		Host:   tools.InvocationHost{SessionScratchDir: scratchDir},
+		Files:  tools.InvocationFiles{GrantedWriteRoots: []string{"/tmp"}},
+	}
+	release1, err := window.enter(t.Context(), untargeted, confine.Boundary{Applied: true})
+	testutil.FailErr(t, "enter untargeted worker stage", err)
+	release1()
+	if openCount != 0 {
+		t.Fatalf("untargeted worker stage with scratch opened %d windows, want 0", openCount)
+	}
+
+	// Stage 2: later worker launch carrying an explicit target alongside scratch ->
+	// MUST open the window with ONLY the explicit target (no scratch, no gap).
+	targeted := tools.ToolContext{
+		Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker},
+		Host:   tools.InvocationHost{SessionScratchDir: scratchDir},
+		Files: tools.InvocationFiles{
+			GrantedWriteRoots:    []string{explicitDir, "/tmp"},
+			ExplicitWriteTargets: []tools.ExplicitWriteTarget{{Path: explicitDir, Kind: tools.ExplicitWriteTargetDirectory}},
+		},
+	}
+	release2, err := window.enter(t.Context(), targeted, confine.Boundary{Applied: true})
+	testutil.FailErr(t, "enter targeted worker stage", err)
+	release2()
+	window.settle(t.Context())
+	if openCount != 1 {
+		t.Fatalf("late targeted worker stage opened %d windows, want 1", openCount)
+	}
+	if len(openedSpecs) != 1 || !openedSpecs[0].Explicit || openedSpecs[0].Gap != "" {
+		t.Fatalf("opened specs = %+v, want only 1 explicit non-gap target", openedSpecs)
+	}
+}

@@ -40,6 +40,7 @@ func openCommandWindow(ctx context.Context, tctx tools.ToolContext, toolName, co
 }
 
 func openCommandWindowWithOutside(ctx context.Context, tctx tools.ToolContext, toolName, commandLine string, outside []sourceledger.OutsideRootSpec) commandWindow {
+	outside = outsideSpecsForWorkspace(tctx, outside)
 	fallback := commandWindow{
 		fallbackGitRoots: attachedGitRoots(tctx),
 		fallbackOutside:  outsidePaths(outside),
@@ -126,6 +127,23 @@ func (w commandWindow) noteBoundary(boundary confine.Boundary) {
 	}
 }
 
+// outsideSpecsForWorkspace filters worker outside observation strictly to
+// explicit non-gap targets so implicit session scratch and shared-temp gap
+// entries never trigger or join a worker outside-only window. Primary-tree
+// commands keep their full outside spec list unchanged.
+func outsideSpecsForWorkspace(tctx tools.ToolContext, specs []sourceledger.OutsideRootSpec) []sourceledger.OutsideRootSpec {
+	if tctx.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker {
+		return specs
+	}
+	var filtered []sourceledger.OutsideRootSpec
+	for _, spec := range specs {
+		if spec.Explicit && spec.Gap == "" {
+			filtered = append(filtered, spec)
+		}
+	}
+	return filtered
+}
+
 // commandWindowDue reports whether commands in this context are observed and
 // whether observation is limited to outside write roots (isolated workers).
 func commandWindowDue(tctx tools.ToolContext, outside []sourceledger.OutsideRootSpec) (due bool, outsideOnly bool) {
@@ -133,7 +151,7 @@ func commandWindowDue(tctx tools.ToolContext, outside []sourceledger.OutsideRoot
 		return false, false
 	}
 	if tctx.Source.SourceWorkspaceKind == api.SourceWorkspaceKindWorker {
-		return len(outside) > 0, true
+		return len(outsideSpecsForWorkspace(tctx, outside)) > 0, true
 	}
 	if len(tctx.Source.Roots) == 0 {
 		return false, false

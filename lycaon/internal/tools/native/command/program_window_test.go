@@ -309,11 +309,13 @@ until [ -e server.txt ]; do sleep 0.01; done`)
 
 func TestProgramWindowACCW04WorkerBranchOpensNone(t *testing.T) {
 	f := newWindowFixture(t, sourceledger.Timing{})
+	scratchDir := fspath.CanonicalPath(t.TempDir())
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, "job-1"
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = f.Dir, validBranchWorkspace{}
+		tc.Host.SessionScratchDir = scratchDir
 	}
 	outcome := f.run(t, `external -- /bin/sh -c 'echo ran'`)
 	if outcome.Status != 0 || outcome.SourceWindow != nil || outcome.Stdout != "ran\n" {
@@ -1043,11 +1045,21 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 
+	outsideID, err := db.New(f.ledger.LedgerDB()).GetProjectOutsideRootID(t.Context(), testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "read outside root id", err)
 	workerSess := "worker-sess-1"
 	testdbseed.InsertChildSession(t, f.Database, workerSess, f.Session)
+	scratchDir := fspath.CanonicalPath(t.TempDir())
 	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
 	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
 
+	f.Runtime.Executor.Boundary.SetWriteRootPreflight(func(_ context.Context, _ string, _ map[string]any, _ tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
+		subj, err := pathgrant.CapabilityRequestSubject(root, pathgrant.AccessWrite)
+		if err != nil {
+			return toolexecution.PathPreflightResult{}, err
+		}
+		return toolexecution.PathPreflightResult{Authorized: true, ValidatedSubject: &subj}, nil
+	})
 	configure := f.Configure
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
@@ -1055,46 +1067,62 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 		tc.Identity.ParentSessionID = f.Session
 		tc.Identity.RootSessionID = f.Session
 		tc.Identity.WorkerJobID = "job-worker-explicit"
+		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 		tc.Source.WorkerBranchRoot = f.Dir
 		tc.Source.BranchWorkspace = validBranchWorkspace{}
-		tc.Files.ExplicitWriteTargets = append(tc.Files.ExplicitWriteTargets, target)
+		tc.Host.SessionScratchDir = scratchDir
 	}
 
 	outFile := filepath.Join(target, "worker-out.txt")
 	overlayFile := filepath.Join(f.Dir, "overlay-only.txt")
-	script := fmt.Sprintf(`external -- /bin/sh -c 'echo from-worker > %q; echo overlay > %q'`, outFile, overlayFile)
-	outcome := f.run(t, script)
+	scratchFile := filepath.Join(scratchDir, "scratch-only.txt")
+	script := fmt.Sprintf(
+		`external -- /bin/sh -c 'echo from-worker > %q; echo overlay > %q; echo scratch > %q'`,
+		outFile, overlayFile, scratchFile,
+	)
+	raw, err := f.CallArgs(t, t.Context(), map[string]any{
+		"command":            script,
+		"capability_request": map[string]any{"write_root": target},
+	})
+	testutil.FailErr(t, "worker call with explicit write_root", err)
+	outcome := decodeOutcome(t, raw)
 	if outcome.Status != 0 || outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" {
 		t.Fatalf("worker outside-only outcome = %+v, want status 0 and settled window", outcome)
 	}
 	assertDiskFileContains(t, outFile, "from-worker")
 	assertDiskFileContains(t, overlayFile, "overlay")
+	assertDiskFileContains(t, scratchFile, "scratch")
 
-	// Coverage must only name the outside target, not the worker's attached overlay root.
+	// Coverage must only name the explicit outside target, never the overlay root or scratch.
 	for _, cov := range outcome.SourceWindow.Coverage {
-		if cov.Folder == f.Dir {
-			t.Fatalf("worker outside-only window unexpectedly covered overlay root %q: %+v", f.Dir, outcome.SourceWindow.Coverage)
+		if cov.Folder == f.Dir || cov.Folder == scratchDir {
+			t.Fatalf("worker outside-only window unexpectedly covered %q: %+v", cov.Folder, outcome.SourceWindow.Coverage)
 		}
 	}
-	var jobID, recordedPath string
+	var sessID, jobID, fileID, recordedPath string
 	testutil.FailErr(t, "query worker window effect", f.Database.QueryRowContext(t.Context(),
-		`SELECT o.job_id, f.path
+		`SELECT o.session_id, o.job_id, e.file_id, f.path
 		 FROM source_effects e
 		 JOIN source_operations o ON o.id = e.operation_id
 		 JOIN source_files f ON f.id = e.file_id
-		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&jobID, &recordedPath))
+		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&sessID, &jobID, &fileID, &recordedPath))
 	wantRel, _ := projectroot.OutsideRel(outFile)
-	if jobID != "job-worker-explicit" || recordedPath != wantRel {
-		t.Fatalf("worker effect = (job=%q, path=%q), want (job-worker-explicit, %q)", jobID, recordedPath, wantRel)
+	if sessID != workerSess || jobID != "job-worker-explicit" || fileID == "" || recordedPath != wantRel {
+		t.Fatalf("worker effect = (sess=%q, job=%q, file_id=%q, path=%q), want (%q, job-worker-explicit, non-empty, %q)",
+			sessID, jobID, fileID, recordedPath, workerSess, wantRel)
 	}
-	var overlayCount int
-	testutil.FailErr(t, "count overlay effects", f.Database.QueryRowContext(t.Context(),
+	var totalEffects int
+	testutil.FailErr(t, "count worker window effects", f.Database.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM source_effects e
 		 JOIN source_operations o ON o.id = e.operation_id
-		 JOIN source_files f ON f.id = e.file_id
-		 WHERE o.command_window_id = ? AND f.path = 'overlay-only.txt'`, outcome.SourceWindow.ID).Scan(&overlayCount))
-	if overlayCount != 0 {
-		t.Fatalf("worker outside-only window recorded %d overlay effects, want 0", overlayCount)
+		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&totalEffects))
+	if totalEffects != 1 {
+		t.Fatalf("worker outside-only window recorded %d effects (expected only explicit target, no overlay or scratch)", totalEffects)
+	}
+	rootRefs, err := db.New(f.ledger.LedgerDB()).ListSourceChatFiles(t.Context(), f.Session)
+	testutil.FailErr(t, "list parent root chat files", err)
+	if len(rootRefs) != 1 || rootRefs[0].FileID != fileID {
+		t.Fatalf("parent chat references = %+v, want 1 reference for file_id %q", rootRefs, fileID)
 	}
 }
