@@ -412,7 +412,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
 			}
 		}
-		if hasCmd || slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
+		if slices.Contains(cell.Auth.Offered, "python") || hasCmd || cell.IsBoundary {
 			_ = h.takeAdvisories()
 			outsideFacts := guidance.ToolResultFacts{}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{
@@ -424,9 +424,15 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				},
 				FolderVars: []string{"repo"},
 			})
-			_, _ = h.Policy.AfterTool(cctx, sess, "python", map[string]any{"code": "open('/etc/hosts')"}, "ok", 1, outsideFacts)
-			h.EvalCount++
-			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python") || hasCmd)
+			if slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
+				_, _ = h.Policy.AfterTool(cctx, sess, "python", map[string]any{"code": "open('/etc/hosts')"}, "ok", 1, outsideFacts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/python_outside_paths", cell, slices.Contains(cell.Auth.Offered, "python"))
+			} else {
+				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "python3 -c \"open('/etc/hosts')\""}, "ok", 1, outsideFacts)
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/command_python_outside_paths", cell, hasCmd)
+			}
 		}
 	}
 	return out
