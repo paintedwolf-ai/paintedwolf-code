@@ -13,18 +13,18 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// A stored review rule names a mutating tool. Each command form reaches the review
-// under its own identity, so a rule for it holds the change and a rule for another
-// tool does not.
+// A stored review rule names a mutating tool. Each live command form that
+// publishes file content reaches review under the write identity, so a rule
+// scoped to write holds the change and a rule for another tool does not.
 func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
-	forms := []struct{ tool, other, file, seed, command string }{
-		{"edit", "replace_lines", "a.txt", "old\n", "edit --path a.txt --old-string old --new-string new"},
-		{"replace_lines", "edit", "a.txt", "old\n", "replace-lines --path a.txt --start 1 --end 1 --content new"},
-		{"code_rewrite", "jq_edit", "a.go", "package a\n\nfunc Old() {}\n", "code-rewrite --pattern Old --rewrite New --path a.go"},
-		{"jq_edit", "code_rewrite", "a.json", "{\"a\":1}\n", "jq-edit --path a.json --query '.a = 2'"},
+	forms := []struct{ name, tool, other, file, seed, command string }{
+		{"tee", "write", "content_apply", "a.txt", "old\n", "printf 'new\\n' | tee a.txt"},
+		{"sed_in_place", "write", "content_apply", "a.txt", "old\n", "sed -i 's/old/new/' a.txt"},
+		{"yq_in_place", "write", "content_apply", "a.json", "{\"a\":1}\n", "yq -i '.a = 2' a.json"},
+		{"patch", "write", "content_apply", "a.txt", "old\n", "printf -- '--- a.txt\\n+++ a.txt\\n@@ -1 +1 @@\\n-old\\n+new\\n' | patch -p0"},
 	}
 	for _, form := range forms {
-		t.Run(form.tool+"/held", func(t *testing.T) {
+		t.Run(form.name+"/held", func(t *testing.T) {
 			run := newReviewScopeRun(t, form.tool, form.file, form.seed, form.command)
 			done := make(chan error, 1)
 			go func() {
@@ -32,21 +32,7 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 				done <- err
 			}()
 			kind := wire.CheckpointKindContentApply
-			var card string
-			testutil.WaitFor(t, "the content apply card is pending", func() bool {
-				select {
-				case err := <-done:
-					testutil.FailErr(t, "prompt", err)
-					t.Fatal("the turn ended without a content_apply card")
-				default:
-				}
-				pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, &kind)
-				if err != nil || len(pending) == 0 {
-					return false
-				}
-				card = pending[0].ID
-				return true
-			})
+			card := awaitContentApplyCard(t, run.h, run.session, done)
 			if got := run.read(t); got != form.seed {
 				t.Fatalf("file changed before the decision: %q", got)
 			}
@@ -59,12 +45,12 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 				t.Fatalf("rejected change landed: %q", got)
 			}
 		})
-		t.Run(form.tool+"/other_tool_rule", func(t *testing.T) {
+		t.Run(form.name+"/other_tool_rule", func(t *testing.T) {
 			run := newReviewScopeRun(t, form.other, form.file, form.seed, form.command)
 			_, err := run.h.Sessions.Manager.Submissions.Prompt(t.Context(), run.session, "change it")
 			testutil.FailErr(t, "prompt", err)
 			if got := run.read(t); got == form.seed {
-				t.Fatalf("a rule for %s held %s", form.other, form.tool)
+				t.Fatalf("a rule for %s held %s (%s)", form.other, form.name, form.tool)
 			}
 		})
 	}
@@ -80,21 +66,7 @@ func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 		done <- err
 	}()
 	kind := wire.CheckpointKindContentApply
-	var card string
-	testutil.WaitFor(t, "the content apply card is pending", func() bool {
-		select {
-		case err := <-done:
-			testutil.FailErr(t, "prompt", err)
-			t.Fatal("the turn ended without a content_apply card")
-		default:
-		}
-		pending, err := run.h.Sessions.Checkpoints.ListPending(t.Context(), run.session, &kind)
-		if err != nil || len(pending) == 0 {
-			return false
-		}
-		card = pending[0].ID
-		return true
-	})
+	card := awaitContentApplyCard(t, run.h, run.session, done)
 	_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, t.Context()), run.session, card, kind, nil, &hitl.ContentApplyResolve{
 		Decision: wire.ContentApplyReject,
 	})
@@ -103,6 +75,32 @@ func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 	if got := run.read(t); got != "a: 1\n" {
 		t.Fatalf("rejected change landed: %q", got)
 	}
+}
+
+func awaitContentApplyCard(t *testing.T, h *wiring.Harness, session string, done <-chan error) string {
+	t.Helper()
+	var card string
+	testutil.WaitFor(t, "the content apply card is pending", func() bool {
+		select {
+		case err := <-done:
+			testutil.FailErr(t, "prompt", err)
+			t.Fatal("the turn ended without a content_apply card")
+		default:
+		}
+		allPending, err := h.Sessions.Checkpoints.ListPending(t.Context(), session, nil)
+		if err != nil || len(allPending) == 0 {
+			return false
+		}
+		for _, cp := range allPending {
+			if cp.Kind == wire.CheckpointKindContentApply {
+				card = cp.ID
+				return true
+			}
+		}
+		t.Fatalf("unexpected pending checkpoint(s) instead of content_apply: %+v", allPending)
+		return false
+	})
+	return card
 }
 
 type reviewScopeRun struct {
