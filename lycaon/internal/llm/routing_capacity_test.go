@@ -327,47 +327,34 @@ func (p *transportProvider) Stream(ctx context.Context, req modelcall.Completion
 }
 
 func TestRoutingSharesDeliveredRetryBudget(t *testing.T) {
-	for _, success := range []bool{true, false} {
-		p := &transportProvider{scriptedStreamProvider: scriptedStreamProvider{id: "test"}}
-		client := testRoutingWithProvider(t, p, NewCapacityGate(testCapacityPolicy()))
-		synctest.Test(t, func(t *testing.T) {
-			writes := 0
-			p.send = func(ctx context.Context) (*http.Response, error) {
-				writes++
-				httptrace.ContextClientTrace(ctx).WroteRequest(httptrace.WroteRequestInfo{})
-				time.Sleep(time.Second)
-				if success && writes == 2 {
-					return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
-				}
-				return nil, context.DeadlineExceeded
-			}
-			var events []providerretry.RetryAttempt
-			ctx := providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) { events = append(events, a) })
-			req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}}
-			stream, _, err := client.openWithCapacity(ctx, &ModelSelection{ProviderID: p.ID(), Model: "m"}, req)
-			if writes != 2 || p.calls != 1 || len(events) != 1 || events[0].Reason != providerretry.RetryReasonSilent || events[0].Delivery.Writes != 1 || events[0].Delivery.Elapsed != time.Second {
-				t.Fatalf("writes=%d dispatches=%d events=%+v", writes, p.calls, events)
-			}
-			if success {
-				if stream != nil {
-					for range stream {
-					}
-				}
-				testutil.FailErr(t, "open provider with the shared delivery budget", err)
-				return
-			}
-			e, ok := failure.AsProviderSilent(err)
-			if !ok || e.Attempts != 2 || e.Writes != 2 || e.Elapsed != 2*time.Second+time.Millisecond {
-				t.Fatalf("silent error = %+v", e)
-			}
-			canceled, cancel := context.WithCancel(ctx)
-			cancel()
-			_, _, err = client.openWithCapacity(canceled, &ModelSelection{ProviderID: p.ID(), Model: "m"}, req)
-			if !errors.Is(err, context.Canceled) || writes != 2 {
-				t.Fatalf("cooldown cancellation: err=%v writes=%d", err, writes)
-			}
-		})
-	}
+	p := &transportProvider{scriptedStreamProvider: scriptedStreamProvider{id: "test"}}
+	client := testRoutingWithProvider(t, p, NewCapacityGate(testCapacityPolicy()))
+	synctest.Test(t, func(t *testing.T) {
+		writes := 0
+		p.send = func(ctx context.Context) (*http.Response, error) {
+			writes++
+			httptrace.ContextClientTrace(ctx).WroteRequest(httptrace.WroteRequestInfo{})
+			time.Sleep(time.Second)
+			return nil, context.DeadlineExceeded
+		}
+		var events []providerretry.RetryAttempt
+		ctx := providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) { events = append(events, a) })
+		req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}}
+		_, _, err := client.openWithCapacity(ctx, &ModelSelection{ProviderID: p.ID(), Model: "m"}, req)
+		if writes != 1 || p.calls != 1 || len(events) != 0 {
+			t.Fatalf("writes=%d dispatches=%d events=%+v; written silence must terminate with zero replay", writes, p.calls, events)
+		}
+		e, ok := failure.AsProviderSilent(err)
+		if !ok || e.Attempts != 1 || e.Writes != 1 || !e.Uncertain() || e.Elapsed != time.Second {
+			t.Fatalf("silent error = %+v", e)
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, err = client.openWithCapacity(canceled, &ModelSelection{ProviderID: p.ID(), Model: "m"}, req)
+		if !errors.Is(err, context.Canceled) || writes != 1 {
+			t.Fatalf("cooldown cancellation: err=%v writes=%d", err, writes)
+		}
+	})
 }
 
 type routingFakeClock struct {
@@ -814,6 +801,46 @@ func TestRoutingBlockedInitialLaneRespectsCapacityDeadlineAndKeepsAdmittedStream
 				t.Fatalf("content = %q, want after-capacity-expiry", comp.Content)
 			}
 		})
+	})
+
+	t.Run("pre-attached empty DeliveryBudget preserves short capacity policy initial-lane bound", func(t *testing.T) {
+		sched := providerretry.CapacityRetrySchedule{WindowMs: 50, InitialBackoffMs: 10, MaxBackoffMs: 20}
+		gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 20})
+		gate.NoteFailure("prebudget-p", "m", &failure.ProviderOverloadedError{Status: 503})
+
+		plane := NewUtilityPlane()
+		var writes atomic.Int32
+		p := &attemptTestProvider{
+			id:           "prebudget-p",
+			singleFlight: true,
+			policy: providerretry.ProviderHTTPRetry{
+				Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{http.StatusServiceUnavailable}},
+			}.BindCapacitySchedule(sched).BindCapacityCoordinator(gate),
+			send: func(ctx context.Context) (*http.Response, error) {
+				writes.Add(1)
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody}, nil
+			},
+		}
+		client := testRoutingWithProvider(t, p, gate)
+		client.plane = plane
+		client.registry.SetUtilityPlane(plane)
+
+		relHolder, err := plane.acquireForeground(t.Context(), p)
+		testutil.FailErr(t, "acquire foreground holder", err)
+		defer relHolder()
+
+		// Mirror collectPromptStream pre-attaching an unconfigured DeliveryBudget.
+		ctx := providerretry.WithDeliveryBudget(t.Context())
+		_, err = client.Complete(ctx, modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		if _, ok := failure.AsProviderOverloaded(err); !ok {
+			t.Fatalf("err = %v, want ProviderOverloadedError on short policy with pre-attached DeliveryBudget", err)
+		}
+		if writes.Load() != 0 {
+			t.Fatalf("writes = %d, want 0", writes.Load())
+		}
+		if providerretry.RequestDeliveryBudget(ctx, nil).HasUnansweredWrite() {
+			t.Fatal("blocked initial lane with zero writes must not mark unanswered write")
+		}
 	})
 }
 

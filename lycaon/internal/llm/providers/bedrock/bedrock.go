@@ -132,7 +132,7 @@ func (p *Provider) ensureClient(ctx context.Context) (*bedrockruntime.Client, er
 // observed request.
 func (p *Provider) runtimeOptions() []func(*bedrockruntime.Options) {
 	return append(providerauth.BedrockRuntimeOptions(p.apiKey), func(o *bedrockruntime.Options) {
-		o.HTTPClient = providerhttp.NewStreamingClient(p.profile.CompleteResponseHeaderTimeout)
+		o.HTTPClient = providerhttp.NewCompleteClient(p.profile.CompleteResponseHeaderTimeout)
 		o.Retryer = aws.NopRetryer{}
 	})
 }
@@ -177,7 +177,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		out, err := client.Converse(obsCtx, input)
 		obs := readObs()
 		if err == nil {
-			budget.ObserveAttempt(obs.Delivered())
+			budget.ObserveAttemptOutcome(obs.Delivered(), true)
 			if err := admission.Succeeded(ctx); err != nil {
 				return nil, err
 			}
@@ -201,20 +201,23 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		}
 		lastErr = err
 		if refusal := bedrockModelRefusal(p.id, model, err); refusal != nil {
+			budget.ObserveAttemptOutcome(obs.Delivered(), true)
 			return nil, refusal
 		}
 		if bedrockInterruptedResponse(err) {
+			budget.ObserveAttemptOutcome(obs.Delivered(), true)
 			return nil, failure.InterruptedResponse(ctx, p.id, model, err)
 		}
 		var sent bool
 		fault, sent = classifyConverse(ctx, obs, time.Since(started), err)
 		if fault.Kind == providerretry.FaultCanceled {
+			budget.ObserveAttemptOutcome(obs.Delivered(), bedrockAnswered(err))
 			return nil, fault.Err
 		}
 		if !sent {
 			return nil, fmt.Errorf("bedrock: converse: %w", err)
 		}
-		fault.Delivery = budget.ObserveAttempt(obs.Delivered())
+		fault.Delivery = budget.ObserveAttemptOutcome(obs.Delivered(), bedrockAnswered(err))
 		if fault.Kind == providerretry.FaultRateLimited && admission != nil {
 			if err := admission.Limited(ctx, fault.Header, p.httpRetry); err != nil {
 				return nil, err

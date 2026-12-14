@@ -183,6 +183,16 @@ func (l *modelTurn) voidCostReceipt(ctx context.Context, callID string) {
 	}
 }
 
+func (l *modelTurn) markCostReceiptUnknown(ctx context.Context, callID string) {
+	ledger, ok := l.Deps.Cost.(cost.CallLedger)
+	if !ok || strings.TrimSpace(callID) == "" {
+		return
+	}
+	if err := ledger.MarkCallUnknown(ctx, callID); err != nil {
+		slog.WarnContext(ctx, "mark uncertain llm call unknown", "call_id", callID, "error", err)
+	}
+}
+
 // publishLLMCallError reports a failed coordinator call, even after cancellation.
 func (l *modelTurn) publishLLMCallError(
 	ctx context.Context,

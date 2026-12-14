@@ -66,7 +66,9 @@ func (p ProviderHTTPRetry) TransportPolicy() ProviderTransportRetry {
 
 func (t ProviderTransportRetry) Covers(kind FaultKind) bool {
 	if len(t.Faults) == 0 {
-		return kind == FaultUnreachable || kind == FaultSilent || kind == FaultEmptyCompletion || kind == FaultInterrupted
+		// FaultSilent (a written request that expired before response headers) has
+		// uncertain delivery outcome and never auto-replays by default.
+		return kind == FaultUnreachable || kind == FaultEmptyCompletion || kind == FaultInterrupted
 	}
 	for _, f := range t.Faults {
 		if f == kind {
@@ -249,6 +251,11 @@ func ShouldRetry(policy ProviderHTTPRetry, attempt int, status int) bool {
 
 // ShouldRetryFault checks the matching retry budget.
 func ShouldRetryFault(policy ProviderHTTPRetry, attempt int, fault Fault) bool {
+	// A written request that expires before response headers has uncertain
+	// delivery outcome and terminates automatic replay under every policy.
+	if fault.Kind == FaultSilent && fault.Delivery.Writes > 0 {
+		return false
+	}
 	if policy.waitsForAvailability(fault) {
 		return true
 	}
@@ -261,9 +268,6 @@ func ShouldRetryFault(policy ProviderHTTPRetry, attempt int, fault Fault) bool {
 		t := policy.TransportPolicy()
 		if !t.Covers(fault.Kind) {
 			return false
-		}
-		if fault.Kind == FaultSilent && fault.Delivery.Writes > 0 {
-			return fault.Delivery.Writes <= t.MaxRetries
 		}
 		return attempt < t.MaxRetries
 	default:

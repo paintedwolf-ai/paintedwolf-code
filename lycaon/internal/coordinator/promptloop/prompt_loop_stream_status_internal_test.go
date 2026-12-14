@@ -7,10 +7,13 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -270,4 +273,86 @@ func TestCompleteStreamPublishesLLMForCoordinatorTurns(t *testing.T) {
 	if !ev.CoordinatorLoop.Guarded {
 		t.Fatalf("host coordinator_loop guarded = false want true")
 	}
+}
+
+type recordingCostLedger struct {
+	cost.CostTracker
+	voided  []string
+	unknown []string
+}
+
+func (r *recordingCostLedger) BeginCall(context.Context, cost.UsageEvent) error { return nil }
+func (r *recordingCostLedger) VoidCall(_ context.Context, callID string) error {
+	r.voided = append(r.voided, callID)
+	return nil
+}
+func (r *recordingCostLedger) MarkCallUnknown(_ context.Context, callID string) error {
+	r.unknown = append(r.unknown, callID)
+	return nil
+}
+
+type scriptedStreamClient struct {
+	fn func(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error)
+}
+
+func (c scriptedStreamClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	return nil, errors.New("unused")
+}
+
+func (c scriptedStreamClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	return c.fn(ctx, req)
+}
+
+func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *testing.T) {
+	sess := &api.Session{ID: "s1", ProjectID: "p1"}
+
+	t.Run("definite answered 503 voids receipt", func(t *testing.T) {
+		ledger := &recordingCostLedger{}
+		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}, Context: &promptContext{}}
+		client := scriptedStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			providerretry.RequestDeliveryBudget(ctx, nil).ObserveAttemptOutcome(true, true)
+			return nil, &failure.ProviderOverloadedError{ProviderID: "p", Model: "m", Status: 503}
+		}}
+		_, err := turn.collectPromptStream(t.Context(), sess, client, modelcall.CompletionRequest{}, nil, "call-503", "p", "m")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if len(ledger.voided) != 1 || ledger.voided[0] != "call-503" || len(ledger.unknown) != 0 {
+			t.Fatalf("voided=%v unknown=%v, want voided=[call-503] unknown=[]", ledger.voided, ledger.unknown)
+		}
+	})
+
+	t.Run("written silent expiry marks receipt unknown", func(t *testing.T) {
+		ledger := &recordingCostLedger{}
+		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}, Context: &promptContext{}}
+		client := scriptedStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			providerretry.RequestDeliveryBudget(ctx, nil).ObserveAttemptOutcome(true, false)
+			return nil, &failure.ProviderSilentError{ProviderID: "p", Model: "m", Attempts: 1, Writes: 1, UncertainDelivery: true}
+		}}
+		_, err := turn.collectPromptStream(t.Context(), sess, client, modelcall.CompletionRequest{}, nil, "call-silent", "p", "m")
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if len(ledger.unknown) != 1 || ledger.unknown[0] != "call-silent" || len(ledger.voided) != 0 {
+			t.Fatalf("voided=%v unknown=%v, want voided=[] unknown=[call-silent]", ledger.voided, ledger.unknown)
+		}
+	})
+
+	t.Run("cancellation after observed write preserves uncertainty even when cause replaces error", func(t *testing.T) {
+		ledger := &recordingCostLedger{}
+		turn := &modelTurn{Deps: ModelDeps{Cost: ledger}, Context: &promptContext{}}
+		ctx, cancel := context.WithCancel(t.Context())
+		client := scriptedStreamClient{fn: func(streamCtx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+			providerretry.RequestDeliveryBudget(streamCtx, nil).ObserveAttemptOutcome(true, false)
+			cancel()
+			return nil, streamCtx.Err()
+		}}
+		_, err := turn.collectPromptStream(ctx, sess, client, modelcall.CompletionRequest{}, nil, "call-cancel-after-write", "p", "m")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if len(ledger.unknown) != 1 || ledger.unknown[0] != "call-cancel-after-write" || len(ledger.voided) != 0 {
+			t.Fatalf("voided=%v unknown=%v, want voided=[] unknown=[call-cancel-after-write]", ledger.voided, ledger.unknown)
+		}
+	})
 }

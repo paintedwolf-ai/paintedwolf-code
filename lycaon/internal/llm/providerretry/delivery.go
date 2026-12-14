@@ -27,6 +27,7 @@ type DeliveryBudget struct {
 	sawCapacityFault bool
 	lastCapFault     Fault
 	lastCapRetryWait time.Duration
+	unansweredWrite  bool
 	progress         DeliveryProgress
 }
 
@@ -73,7 +74,29 @@ func WithCallerLimit(limit time.Duration) DeliveryBudgetOption {
 // shared cooldown wait begins), so human approval time does not consume the
 // capacity window.
 func WithDeliveryBudget(ctx context.Context, opts ...DeliveryBudgetOption) context.Context {
-	if _, ok := ctx.Value(deliveryBudgetKey{}).(*DeliveryBudget); ok {
+	if existing, ok := ctx.Value(deliveryBudgetKey{}).(*DeliveryBudget); ok && existing != nil {
+		if len(opts) > 0 {
+			tmp := &DeliveryBudget{}
+			for _, opt := range opts {
+				if opt != nil {
+					opt(tmp)
+				}
+			}
+			existing.mu.Lock()
+			if existing.start.IsZero() {
+				if tmp.now != nil {
+					existing.now = tmp.now
+				}
+				if existing.capacityWindow <= 0 && tmp.capacityWindow > 0 {
+					existing.capacityWindow = tmp.capacityWindow
+				}
+			}
+			// Preserve an existing anchor/window, but fill in a missing callerLimit if absent.
+			if existing.callerLimit <= 0 && tmp.callerLimit > 0 {
+				existing.callerLimit = tmp.callerLimit
+			}
+			existing.mu.Unlock()
+		}
 		return ctx
 	}
 	b := &DeliveryBudget{now: time.Now}
@@ -92,13 +115,17 @@ func (b *DeliveryBudget) Anchor(now time.Time) {
 	if b == nil {
 		return
 	}
-	if now.IsZero() {
-		now = b.now()
-	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.start.IsZero() {
 		return
+	}
+	if now.IsZero() {
+		if b.now != nil {
+			now = b.now()
+		} else {
+			now = time.Now()
+		}
 	}
 	b.start = now
 	if b.capacityWindow > 0 {
@@ -108,8 +135,14 @@ func (b *DeliveryBudget) Anchor(now time.Time) {
 
 // Now returns the current instant on the budget's clock.
 func (b *DeliveryBudget) Now() time.Time {
-	if b != nil && b.now != nil {
-		return b.now()
+	if b == nil {
+		return time.Now()
+	}
+	b.mu.Lock()
+	clock := b.now
+	b.mu.Unlock()
+	if clock != nil {
+		return clock()
 	}
 	return time.Now()
 }
@@ -153,13 +186,25 @@ func RequestDeliveryBudget(ctx context.Context, now func() time.Time) *DeliveryB
 	return &DeliveryBudget{now: now, start: now()}
 }
 
-// ObserveAttempt records one completed transport attempt and whether a request
-// write was observed on the wire.
-func (b *DeliveryBudget) ObserveAttempt(delivered bool) DeliveryProgress {
-	return b.observeAt(delivered, b.now())
+// ObserveAttemptOutcome records one transport attempt with explicit delivery
+// and answer state so answered rejections (e.g. 503/401) are distinguished from
+// an unanswered write (header timeout or cancellation after write).
+func (b *DeliveryBudget) ObserveAttemptOutcome(delivered, answered bool) DeliveryProgress {
+	return b.observeOutcomeAt(delivered, answered, b.Now())
 }
 
-func (b *DeliveryBudget) observeAt(delivered bool, now time.Time) DeliveryProgress {
+// HasUnansweredWrite reports whether the latest transport attempt wrote a
+// request on the wire without receiving response headers.
+func (b *DeliveryBudget) HasUnansweredWrite() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.unansweredWrite
+}
+
+func (b *DeliveryBudget) observeOutcomeAt(delivered, answered bool, now time.Time) DeliveryProgress {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.start.IsZero() {
@@ -172,6 +217,7 @@ func (b *DeliveryBudget) observeAt(delivered bool, now time.Time) DeliveryProgre
 	if delivered {
 		b.progress.Writes++
 	}
+	b.unansweredWrite = delivered && !answered
 	b.progress.Elapsed = now.Sub(b.start)
 	return b.progress
 }
