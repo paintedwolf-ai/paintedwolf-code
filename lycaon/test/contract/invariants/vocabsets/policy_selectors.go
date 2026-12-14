@@ -25,7 +25,7 @@ func policySelectors(r *invariants.Run) selectorProof {
 		var native struct {
 			Native      map[string][]string `yaml:"native"`
 			ToolClasses map[string][]string `yaml:"tool_classes"`
-			Families map[string][]string `yaml:"families"`
+			Families    map[string][]string `yaml:"families"`
 		}
 		if err := yaml.Unmarshal(r.Bytes(tools+"native-tools.yaml"), &native); err != nil {
 			return result, err
@@ -36,22 +36,28 @@ func policySelectors(r *invariants.Run) selectorProof {
 		}
 		// Output and transport effects can arrive with either the program
 		// invocation or its later output. A terminal has its own call family.
-		classes:=native.ToolClasses
-		results:=slices.Clone(classes["program_execution"])
-		for _, control:=range native.Families["command_job"]{
-			if slices.Contains(classes["polls_work"],control){results=append(results,control)}
+		classes := native.ToolClasses
+		results := slices.Clone(classes["program_execution"])
+		for _, control := range native.Families["command_job"] {
+			if slices.Contains(classes["polls_work"], control) {
+				results = append(results, control)
+			}
 		}
-		inputs:=slices.Clone(classes["command_surface"])
-		for _, control:=range native.Families["terminal"]{
-			entry,ok:=schemas.Tools[control]
-			if !ok {return result,fmt.Errorf("missing terminal control %q",control)}
-			props,_:=entry.Schema["properties"].(map[string]any)
-			if props["input"]!=nil {inputs=append(inputs,control)}
+		inputs := slices.Clone(classes["command_surface"])
+		for _, control := range native.Families["terminal"] {
+			entry, ok := schemas.Tools[control]
+			if !ok {
+				return result, fmt.Errorf("missing terminal control %q", control)
+			}
+			props, _ := entry.Schema["properties"].(map[string]any)
+			if props["input"] != nil {
+				inputs = append(inputs, control)
+			}
 		}
-		roles:=map[string][]string{
-			"command_result":results,
-			"command_or_terminal_result":slices.Concat(results,native.Native["terminal"]),
-			"command_or_terminal_input":inputs,
+		roles := map[string][]string{
+			"command_result":             results,
+			"command_or_terminal_result": slices.Concat(results, native.Native["terminal"]),
+			"command_or_terminal_input":  inputs,
 		}
 		for _, spec := range []struct {
 			pack, group, arg, anchor string
@@ -61,11 +67,11 @@ func policySelectors(r *invariants.Run) selectorProof {
 			{"security", "overlay_promote", "", "tool.rejected", false, []string{"OVERLAY_PROMOTE_NOT_PENDING"}},
 			{"security", "command_or_terminal_result", "", "tool.post_invoke", false, []string{"REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED", "SANDBOX_BOUNDARY_REFUSED"}},
 			{"security", "command_or_terminal_input", "", "tool.rejected", false, []string{"SECRET_USE_SERVICE_INVALID", "SECRET_USE_WITHOUT_REFERENCE"}},
-			{"platform", "command_surface", "", "tool.rejected", false, []string{"COMMAND_REDIRECTION_UNSUPPORTED","CWD_NOT_DIRECTORY","CWD_OUT_OF_SCOPE","CWD_SCRATCH_NOT_VERIFICATION","REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED"}},
+			{"platform", "command_surface", "", "tool.rejected", false, []string{"COMMAND_REDIRECTION_UNSUPPORTED", "CWD_NOT_DIRECTORY", "CWD_OUT_OF_SCOPE", "CWD_SCRATCH_NOT_VERIFICATION", "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED"}},
 			{"security", "command_surface", "", "tool.rejected", false, []string{"HOST_RESOURCE_POLICY_DENIED"}},
 			{"platform", "command_result", "", "tool.rejected", false, []string{"COMMAND_OUTPUT_SCREEN_LIMIT"}},
-			{"platform", "command_result", "", "tool.post_invoke", false, []string{"COMMAND_SETTLED_PROCESSES","GIT_SSH_TRANSPORT_DENIED","GIT_SSH_TRANSPORT_DIAL_FAILED","GIT_SSH_TRANSPORT_LEASE_ENDED","GIT_SSH_TRANSPORT_SETUP_FAILED"}},
-			{"security", "command_result", "", "tool.post_invoke", false, []string{"SANDBOX_TERMINAL_PATH_REFUSED","SSH_AGENT_UNAVAILABLE","SSH_HOST_KEY_CHANGED","SSH_HOST_KEY_UNVERIFIED","SSH_REMOTE_AUTH_REJECTED"}},
+			{"platform", "command_result", "", "tool.post_invoke", false, []string{"COMMAND_SETTLED_PROCESSES", "GIT_SSH_TRANSPORT_DENIED", "GIT_SSH_TRANSPORT_DIAL_FAILED", "GIT_SSH_TRANSPORT_LEASE_ENDED", "GIT_SSH_TRANSPORT_SETUP_FAILED"}},
+			{"security", "command_result", "", "tool.post_invoke", false, []string{"SANDBOX_TERMINAL_PATH_REFUSED", "SSH_AGENT_UNAVAILABLE", "SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_UNVERIFIED", "SSH_REMOTE_AUTH_REJECTED"}},
 			{"browser", "terminal", "id", "tool.rejected", true, []string{"TERMINAL_ID_REQUIRED"}},
 			{"browser", "terminal", "id", "tool.rejected", false, []string{"TERMINAL_NOT_FOUND"}},
 			{"browser", "visual", "id", "tool.rejected", true, []string{"PAGE_ID_REQUIRED"}},
@@ -79,13 +85,15 @@ func policySelectors(r *invariants.Run) selectorProof {
 		} {
 			var want []string
 			group := native.Native[spec.group]
-			if role, ok:=roles[spec.group]; ok {
-				group=role
-			} else if class,ok:=classes[spec.group]; ok {
-				group=class
+			if role, ok := roles[spec.group]; ok {
+				group = role
+			} else if class, ok := classes[spec.group]; ok {
+				group = class
 			}
 			for _, name := range group {
-				if _,ok:=schemas.Tools[name]; !ok { result.issues=append(result.issues,fmt.Sprintf("missing tool schema for %s member %s",spec.group,name)) }
+				if _, ok := schemas.Tools[name]; !ok {
+					result.issues = append(result.issues, fmt.Sprintf("missing tool schema for %s member %s", spec.group, name))
+				}
 			}
 			for tool, entry := range schemas.Tools {
 				if spec.group != "" && !slices.Contains(group, tool) {

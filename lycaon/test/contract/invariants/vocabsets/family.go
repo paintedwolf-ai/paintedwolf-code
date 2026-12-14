@@ -170,6 +170,10 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	checkCatalogTables(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
+	for _, issue := range detectionPairs(r, sets) {
+		r.Report("%s", issue)
+	}
+
 	type site struct {
 		file string
 		line int

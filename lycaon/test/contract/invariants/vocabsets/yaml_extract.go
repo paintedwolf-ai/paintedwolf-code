@@ -24,7 +24,12 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 		}
 		walkYAMLNode(&doc, rel, "", "", &out)
 	}
+	assessmentFields(r, out)
+	conditionProfiles(r, out)
 	for i, set := range out {
+		if detectorMetadata(set) {
+			out[i].NonSet = "rule provenance or annotation"
+		}
 		if set.Location == "/selector/tools" && selectors.verified[set.File] {
 			out[i].NonSet = "schema-checked tool selector"
 		}
