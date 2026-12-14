@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/responserecovery"
@@ -344,8 +345,8 @@ func (c *selectedProviderClient) Stream(ctx context.Context, req modelcall.Compl
 func TestLoopAnthropicOmittedThinkingMultiTurnToolContinuation(t *testing.T) {
 	catalog, err := llm.LoadProviderConfig()
 	testutil.FailErr(t, "load provider catalog", err)
-	modelinfo.SetThinkingRules(catalog.ModelThinking)
-	t.Cleanup(func() { modelinfo.SetThinkingRules(nil) })
+	providerprofile.PublishCatalogRules(nil, catalog.ModelThinking, nil, nil)
+	t.Cleanup(func() { providerprofile.PublishCatalogRules(nil, nil, nil, nil) })
 
 	var turnCount atomic.Int32
 	var sawReplayedThinking atomic.Bool
