@@ -743,6 +743,7 @@ var (
 	KeyTokenJarName                             = NewFactKey[string]("paintedwolf.token_jar_name", oarcore.TypeString)
 	KeyTool                                     = NewFactKey[string]("tool", oarcore.TypeString)
 	KeyToolArgs                                 = NewFactKey[map[string]any]("tool_args", oarcore.TypeMap)
+	KeyToolChangesFiles                         = NewFactKey[bool]("paintedwolf.tool_changes_files", oarcore.TypeBool)
 	KeyToolCommandForms                         = NewFactKey[[]string]("paintedwolf.tool_command_forms", oarcore.TypeListString)
 	KeyToolDiscoveryAvailable                   = NewFactKey[bool]("paintedwolf.tool_discovery_available", oarcore.TypeBool)
 	KeyToolDiscoveryHasMore                     = NewFactKey[bool]("paintedwolf.tool_discovery_has_more", oarcore.TypeBool)
@@ -830,6 +831,7 @@ type generatedToolPropertyFactSpec struct {
 }
 
 var generatedToolPropertyFacts = []generatedToolPropertyFactSpec{
+	{Property: "changes_files", Key: KeyToolChangesFiles},
 	{Property: "delegation", Key: KeyToolIsDelegation},
 	{Property: "handoff", Key: KeyToolIsHandoff},
 	{Property: "program", Key: KeyToolIsProgram},
