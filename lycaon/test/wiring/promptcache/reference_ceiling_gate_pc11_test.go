@@ -2392,8 +2392,10 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 		return prompts.Reader{}, fmt.Errorf("compile surface tool plan %s: %w", surfaceID, err)
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles,
-		RootCount: 1,
+		SessionMode:           string(mode),
+		Profiles:              toolProfiles,
+		RootCount:             1,
+		CommandExternalHidden: mode == api.SessionModeAsk,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: surfaceID,
@@ -2657,8 +2659,10 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 			return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, pErr)
 		}
 		reader, err = prompts.NewReader(prompts.HostFacts{
-			Profiles:  toolProfiles,
-			RootCount: 1,
+			SessionMode:           string(mode),
+			Profiles:              toolProfiles,
+			RootCount:             1,
+			CommandExternalHidden: mode == api.SessionModeAsk,
 		}, prompts.TurnProjection{
 			ProfileID: prompts.CoordinatorProfileID,
 			SurfaceID: surfaceID,
@@ -3900,18 +3904,43 @@ func pc11ForegroundFitTriggerCalibrated(
 ) (triggered bool, fgBudget, fgReserve int) {
 	return pc11ForegroundFitTriggerCalibratedWithWindow(
 		calibratedActive, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual,
-		0, 0, 0, prevReportedPrompt, prevTranscriptEst, toolsTokens,
+		0, 0, 0, prevReportedPrompt, prevTranscriptEst, toolsTokens, 0, 0,
 	)
 }
 
-// pc11ForegroundFitTriggerCalibratedWithWindow models request_fit.go:101-108,123-162
-// including the MaxTokens <= 0 output-reserve shrinkage (lines 143-147:
-// reserve = max(128, min(reserve, (window - headroom - frameBudgetInput)/4))).
+// pc11EstimateRequestToolCallDelta computes the exact modelcall.EstimateRequestInput
+// (request_budget.go:44-60) tool-call JSON overhead over compaction.EstimateMessagesTokens
+// (compaction/tokens.go:148-160) for one scripted tool call.
+func pc11EstimateRequestToolCallDelta(hostCallID, wireCallID, toolName string, args map[string]any) int {
+	tc := []api.ToolCall{{
+		ID:     hostCallID,
+		WireID: wireCallID,
+		Name:   toolName,
+		Args:   args,
+	}}
+	rawTC, err := json.Marshal(tc)
+	if err != nil {
+		return 0
+	}
+	rawArgs, err := json.Marshal(args)
+	if err != nil {
+		return 0
+	}
+	return max(0, tokenest.EstimateDefault(string(rawTC))-(tokenest.EstimateDefault(toolName)+tokenest.EstimateDefault(string(rawArgs))))
+}
+
+// pc11ForegroundFitTriggerCalibratedWithWindow models request_fit.go:95-108,123-162
+// including both:
+//   - modelcall.EstimateRequestInput (request_budget.go:44-60) per-message +16
+//     and marshaled ToolCalls overhead (budget.Input = max(estInputRaw, observed*1.1)),
+//   - MaxTokens <= 0 output-reserve shrinkage (lines 143-147:
+//     reserve = max(128, min(reserve, (window - headroom - frameBudgetInput)/4))).
 func pc11ForegroundFitTriggerCalibratedWithWindow(
 	calibratedActive bool,
 	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
 	physicalWindow, headroom, outputReserve int,
 	prevReportedPrompt, prevTranscriptEst, toolsTokens int,
+	frameEstOverhead, histEstOverhead int,
 ) (triggered bool, fgBudget, fgReserve int) {
 	scale := func(x int) int {
 		if !calibratedActive || prevReportedPrompt <= 0 || prevTranscriptEst <= 0 {
@@ -3923,11 +3952,12 @@ func pc11ForegroundFitTriggerCalibratedWithWindow(
 		}
 		return int(int64(x) * int64(prevReportedPrompt) / int64(denom))
 	}
-	frameBudgetInput := frameInput
+	estFrameRaw := frameInput + max(0, frameEstOverhead)
+	frameBudgetInput := estFrameRaw
 	if calibratedActive {
-		// request_fit.go:101-108,133,137 measures frame through the same calibrated estimator.
+		// request_fit.go:101-108,133,137: max(EstimateRequestInput(frame), observed*1.1).
 		sFrame := scale(frameInput)
-		frameBudgetInput = sFrame + (sFrame+9)/10
+		frameBudgetInput = max(estFrameRaw, sFrame+(sFrame+9)/10)
 	}
 	inputLimit := hardCeiling
 	if hardCeiling > 0 {
@@ -3950,10 +3980,11 @@ func pc11ForegroundFitTriggerCalibratedWithWindow(
 		ceiling = physicalResidual
 	}
 	rawInput := frameInput + curHistDriver + stepNewCap
-	calibrated := rawInput
+	estInputRaw := rawInput + max(0, frameEstOverhead) + max(0, histEstOverhead)
+	calibrated := estInputRaw
 	if calibratedActive {
 		sRaw := scale(rawInput)
-		calibrated = sRaw + (sRaw+9)/10
+		calibrated = max(estInputRaw, sRaw+(sRaw+9)/10)
 	}
 	if ceiling > 0 && calibrated > ceiling {
 		// request_fit.go:162: capacity = max(1, (ceiling - frameBudget) * fullHistory / max(1, budgetInput - frameBudget)).
@@ -4597,10 +4628,45 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		if omErr != nil {
 			return pc11ScriptedWorkloadPlan{}, omErr
 		}
+		// Compute exact modelcall.EstimateRequestInput (request_budget.go:44-60)
+		// per-message (+16) and marshaled ToolCalls overhead over
+		// compaction.EstimateMessagesTokens so request_fit.go:107
+		// (max(EstimateRequestInput, observed*1.1)) fires identically on both routes.
+		frameMsgCount := 3 // standingPrompt + toolProcedures + coordBoard
+		if src.fitPreHistoryAgentsMD > 0 {
+			frameMsgCount += 2 // agentsMDIndex + preHistoryAgentsMD
+		}
+		if workload == "implementation_long" || workload == "worker_fanout" {
+			frameMsgCount++ // activeWorkflow
+		}
+		if fitStepTurnState > 0 {
+			frameMsgCount++ // turnState
+		}
+		if workload == "worker_fanout" && step >= 2 {
+			frameMsgCount++ // implementSpawn
+		}
+		// Each frame message has ToolCalls==nil -> json.Marshal(nil)=="null" (+1 token).
+		frameEstOverhead := frameMsgCount * 17
+		readTCDelta := pc11EstimateRequestToolCallDelta(
+			"call_00000002", "call_h48_002", "command",
+			map[string]any{"command": "cat pkg/mod002.go"},
+		)
+		visMsgCount := visRows + len(omissionIntervals) + stepRows
+		visToolCallMsgs := 0
+		for _, vt := range visTurns {
+			if vt.oaiToolExtra > 0 {
+				visToolCallMsgs++
+			}
+		}
+		if stepOAIToolExtra > 0 {
+			visToolCallMsgs++
+		}
+		histEstOverhead := visMsgCount*16 + (visMsgCount - visToolCallMsgs) + visToolCallMsgs*readTCDelta
 		fgFit, fgBudget, fgReserve := pc11ForegroundFitTriggerCalibratedWithWindow(
 			calibratedActive, fitFrameInput, visFitDriver+omissionBindTok, stepNewFitBinding, hardCeiling, physicalResidual,
 			manifest.Window.PhysicalWindowTokens, manifest.Window.ExpectedHeadroom, manifest.Window.ExpectedOutputReserve,
 			prevReportedPrompt, prevTranscriptEst, src.coordFitToolsOnly,
+			frameEstOverhead, histEstOverhead,
 		)
 		if fgFit {
 			targetRows := maxLiveRows - stepRows
@@ -6082,10 +6148,21 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if stepFitBind <= 0 {
 						stepFitBind = stepBind
 					}
+					frameMsgCnt := 6 // standing + procedures + agentsMDIndex + preHistoryAgentsMD + board + activeWorkflow
+					if src32k.fitTurnStatePending > 0 {
+						frameMsgCnt++
+					}
+					readTCDelta := pc11EstimateRequestToolCallDelta(
+						"call_00000002", "call_h48_002", "command",
+						map[string]any{"command": "cat pkg/mod002.go"},
+					)
+					totalMsgs := accRows + stepRows
+					toolCallMsgs := max(0, ps.occurrenceIndex-1)
+					histOver := totalMsgs*16 + (totalMsgs - toolCallMsgs) + toolCallMsgs*readTCDelta
 					fgFit, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 						calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens,
 						man32k.Window.PhysicalWindowTokens, man32k.Window.ExpectedHeadroom, man32k.Window.ExpectedOutputReserve,
-						prevRep, prevTrans, src32k.coordFitToolsOnly,
+						prevRep, prevTrans, src32k.coordFitToolsOnly, frameMsgCnt*17, histOver,
 					)
 					workingTok := accHist + stepBind
 					workingRowCnt := accRows + stepRows
@@ -6666,6 +6743,22 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	}
 	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15000, 7000, 342, 24576, 24576); !trig || targetRoom <= 0 {
 		t.Fatalf("expected calibrated 24577 > ceiling to trigger foreground fit with positive targetRoom, got trig=%v targetRoom=%d", trig, targetRoom)
+	}
+	//    (a2) request_fit.go:107 max(EstimateRequestInput, observed*1.1): when
+	//         observed*1.1 stays below ceiling (17943*1.1=19738 <= 20889) while
+	//         EstimateRequestInput per-message +16 and marshaled ToolCalls overhead
+	//         pushes estInputRaw above ceiling (17943+3001=20944 > 20889), fit triggers.
+	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
+		true, 7443, 10325, 175, 20889, 27648, 32768, 1024, 4096,
+		17700, 14000, 3690, 0, 0,
+	); trig {
+		t.Fatalf("without EstimateRequestInput message overhead, 19738 <= 20889 must not trigger fit")
+	}
+	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
+		true, 7443, 10325, 175, 20889, 27648, 32768, 1024, 4096,
+		17700, 14000, 3690, 51, 2950,
+	); !trig {
+		t.Fatalf("with EstimateRequestInput message+tool_call overhead (20944 > 20889), request_fit.go:107 max must trigger fit")
 	}
 	//    (b) Expanded inputLimit with MaxTokens <= 0 (request_fit.go:137-142):
 	//        frame=19000, history=1200, new=100, hard=20000, residual=30000 ->
