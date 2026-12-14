@@ -309,19 +309,22 @@ func TestOverlayCacheDistinguishesSameNameReplacements(t *testing.T) {
 		}
 	}
 
-	// Negative control: sharing the same catalog revision across two different same-name bodies collides.
-	sharedRevCache := hoststate.NewRenderCache()
-	partsA, err := renderSkillCached(t.Context(), sharedRevCache, "same-rev", skA, vars)
-	contractcheck.FailErr(t, "render shared rev A", err)
-	partsB, err := renderSkillCached(t.Context(), sharedRevCache, "same-rev", skB, vars)
-	contractcheck.FailErr(t, "render shared rev B", err)
-	if partsA[0].Text != partsB[0].Text {
-		t.Fatalf("expected shared revision cache key to collide for negative control, got %q vs %q", partsA[0].Text, partsB[0].Text)
-	}
-
-	// Description-only replacement must produce a distinct skillsKey.
+	// Description, body, Project, and UserProvided replacements must each produce a distinct skillsKey.
 	skDescB := makeSkill(skA.Body, "Resource A {% if has_git %}git{% endif %}", "Desc B")
 	if skillsKey([]skills.Skill{skA}) == skillsKey([]skills.Skill{skDescB}) {
 		t.Fatal("description-only replacement produced identical skillsKey")
+	}
+	if skillsKey([]skills.Skill{skA}) == skillsKey([]skills.Skill{skB}) {
+		t.Fatal("body-only replacement produced identical skillsKey")
+	}
+	skUser := skA
+	skUser.UserProvided = true
+	if skillsKey([]skills.Skill{skA}) == skillsKey([]skills.Skill{skUser}) {
+		t.Fatal("UserProvided change produced identical skillsKey")
+	}
+	skProj := skA
+	skProj.Project = true
+	if skillsKey([]skills.Skill{skA}) == skillsKey([]skills.Skill{skProj}) {
+		t.Fatal("Project change produced identical skillsKey")
 	}
 }

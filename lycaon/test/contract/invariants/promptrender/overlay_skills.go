@@ -35,9 +35,8 @@ func overlaySkills(s *Stock, overlay hoststate.PackOverlay) ([]skills.Skill, err
 	return loaded, nil
 }
 
-// skillsKey identifies a skill roster for memo keys, covering identity,
-// description, declared resources, and admission metadata without hashing full
-// procedure bodies on every recipient lookup.
+// skillsKey identifies a skill roster for memo keys, covering every field
+// consumed by admission filtering and persona/vars projection.
 func skillsKey(list []skills.Skill) string {
 	h := sha256.New()
 	for _, sk := range list {
@@ -49,6 +48,13 @@ func skillsKey(list []skills.Skill) string {
 		h.Write([]byte{0})
 		h.Write([]byte(sk.UnitID))
 		h.Write([]byte{0})
+		if sk.UserProvided {
+			h.Write([]byte("U"))
+		}
+		if sk.Project {
+			h.Write([]byte("P"))
+		}
+		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["host_resources"]))
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
@@ -59,6 +65,8 @@ func skillsKey(list []skills.Skill) string {
 			h.Write([]byte(res))
 			h.Write([]byte{0})
 		}
+		h.Write([]byte{0})
+		h.Write([]byte(sk.Body))
 		h.Write([]byte{1})
 	}
 	return hex.EncodeToString(h.Sum(nil))
