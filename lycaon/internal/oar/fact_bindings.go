@@ -294,7 +294,7 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", evalCtx.SessionRole)
 	}
-	capHint := len(s.facts)
+	capHint := min(len(s.facts), 256)
 	return &FactPublisher{
 		set: s,
 		evalCtx: EvaluationContext{
@@ -322,7 +322,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
 	}
-	capHint := len(s.facts)
+	capHint := min(len(s.facts), 256)
 	return &FactPublisher{
 		set: s,
 		evalCtx: EvaluationContext{

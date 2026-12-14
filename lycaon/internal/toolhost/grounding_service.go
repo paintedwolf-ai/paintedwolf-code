@@ -42,7 +42,7 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 		return nil
 	}
 	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.Blocks() {
-		return s.formatReject(policycode.FindingUngrounded, map[string]any{"reason": "grounding_escalated"})
+		return findingReject(policycode.FindingUngrounded, true, map[string]any{"reason": "grounding_escalated"})
 	}
 	if s.Ledger == nil {
 		return nil
@@ -69,11 +69,12 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 			s.Config.CircuitBreaker.Blocks(),
 		)
 		s.State.Set(sessionID, state)
-		if state.Escalated || mode == grounding.ModeBlock {
-			return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
+		blocked := state.Escalated && s.Config.CircuitBreaker.Blocks()
+		if blocked || mode == grounding.ModeBlock {
+			return findingReject(eval.Code, blocked, guidance.GroundingHintData(eval.Offenders, ev))
 		}
 	} else if mode == grounding.ModeBlock {
-		return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
+		return findingReject(eval.Code, false, guidance.GroundingHintData(eval.Offenders, ev))
 	}
 	if s.Nudger != nil {
 		s.Nudger.QueueNudge(ctx, sessionID, eval.Code.String(), guidance.OffenderHintData(eval.Offenders))
@@ -81,6 +82,6 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 	return nil
 }
 
-func (s *GroundingService) formatReject(code policycode.Code, data map[string]any) error {
-	return &toolrejection.ToolReject{Code: code, Data: data}
+func findingReject(code policycode.Code, blocked bool, data map[string]any) error {
+	return &toolrejection.ToolReject{Code: code, Data: data, FindingBreakerBlocked: blocked}
 }

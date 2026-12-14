@@ -486,11 +486,11 @@ func (sr stepResolver) resolve(ctx context.Context, branchPrefix string, stepInd
 		return "", nil
 	}
 	hasGuard := strings.TrimSpace(step.When) != ""
-	applies, err := EvaluateCondition(step.When, gc)
+	applies, inputs, err := evalCondition(newEvalHolder(gc, nil, nil), step.When, gc, nil, false)
 	switch {
 	case hasGuard && err == nil:
 		recordRuleBranch(sr.recorder, ruleID, branchPrefix+".when", stepIndex, gc, applies)
-		observeRuleCondition(sr.recorder, ruleID, branchPrefix+".when", step.When, nil, newEvalHolder(gc, nil, nil), gc, applies)
+		observeRuleCondition(sr.recorder, ruleID, branchPrefix+".when", step.When, inputs, gc, applies)
 	case hasGuard:
 		observeRuleError(sr.recorder, ruleID, branchPrefix+".when", step.When, false, gc, err)
 	}
