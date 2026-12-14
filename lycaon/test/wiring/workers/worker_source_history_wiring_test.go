@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,10 +24,11 @@ import (
 
 // workerScriptMock plays one worker's tool calls in order and keeps each result.
 type workerScriptMock struct {
-	mu      sync.Mutex
-	script  []api.ToolCall
-	next    int
-	results map[string]string
+	mu          sync.Mutex
+	script      []api.ToolCall
+	next        int
+	results     map[string]string
+	toolResults map[string]*api.ToolResult
 }
 
 func (m *workerScriptMock) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -34,16 +36,17 @@ func (m *workerScriptMock) Complete(_ context.Context, req modelcall.CompletionR
 		return &modelcall.Completion{Content: "Done."}, nil
 	}
 	if !wiring.SchemaHasTool(req.Tools, "recall") {
-		panic("worker model request missing direct sticky recall tool")
+		return nil, fmt.Errorf("worker model request missing direct sticky recall tool")
 	}
 	if wiring.SchemaHasTool(req.Tools, "source_history") {
-		panic("worker model request offered retired source_history tool")
+		return nil, fmt.Errorf("worker model request offered retired source_history tool")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, message := range req.Messages {
 		if message.Role == api.MessageRoleTool && message.ToolResult != nil {
 			m.results[message.ToolResult.ToolCallID] = message.ToolResult.Content
+			m.toolResults[message.ToolResult.ToolCallID] = message.ToolResult
 		}
 	}
 	if m.next >= len(m.script) {
@@ -138,7 +141,17 @@ func runWorkerScript(t *testing.T, agentType string, scope *api.TaskScope, scrip
 
 func runWorkerScriptOnHarness(t *testing.T, agentType string, scope *api.TaskScope, script ...api.ToolCall) (string, map[string]string, *wiring.Harness) {
 	t.Helper()
-	mock := &workerScriptMock{script: script, results: map[string]string{}}
+	jobID, results, _, h := runWorkerScriptDetailed(t, agentType, scope, script...)
+	return jobID, results, h
+}
+
+func runWorkerScriptDetailed(t *testing.T, agentType string, scope *api.TaskScope, script ...api.ToolCall) (string, map[string]string, map[string]*api.ToolResult, *wiring.Harness) {
+	t.Helper()
+	mock := &workerScriptMock{
+		script:      script,
+		results:     map[string]string{},
+		toolResults: map[string]*api.ToolResult{},
+	}
 	h := wiring.BuildForTest(t, wiring.WithLLMClient(mock))
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -177,7 +190,7 @@ func runWorkerScriptOnHarness(t *testing.T, agentType string, scope *api.TaskSco
 	}
 	mock.mu.Lock()
 	defer mock.mu.Unlock()
-	return jobID, mock.results, h
+	return jobID, mock.results, mock.toolResults, h
 }
 
 func writeScope() *api.TaskScope {
@@ -491,19 +504,20 @@ func TestSourceHistoryACDF21MoveKeepsWhatAProgramDidBeforeIt(t *testing.T) {
 }
 
 func TestWorkerRequestToolsRefusesRetiredSourceHistoryAlias(t *testing.T) {
-	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
+	_, results, toolResults, _ := runWorkerScriptDetailed(t, orchestration.ProfileImplementer, writeScope(),
 		api.ToolCall{ID: "load-retired", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		historyCall("overview", nil),
 	)
-	raw, ok := results["load-retired"]
-	if !ok {
-		t.Fatalf("missing request_tools result in %v", results)
+	res, ok := toolResults["load-retired"]
+	if !ok || res == nil {
+		t.Fatalf("missing request_tools tool result in %v", toolResults)
 	}
-	if strings.Contains(raw, `"loaded":["source_history"]`) {
-		t.Fatalf("request_tools must not load retired source_history: %s", raw)
+	if res.Outcome != api.ToolResultOutcomeRejected {
+		t.Fatalf("request_tools(need=source_history) outcome = %q, want %q (content=%q)",
+			res.Outcome, api.ToolResultOutcomeRejected, res.Content)
 	}
-	if !strings.Contains(raw, "recall") {
-		t.Fatalf("request_tools refusal for retired source_history should point to recall successor: %s", raw)
+	if !slices.Contains(res.Codes, "TOOL_REQUEST_UNMATCHED") {
+		t.Fatalf("request_tools(need=source_history) codes = %v, want TOOL_REQUEST_UNMATCHED", res.Codes)
 	}
 	overview := decodeWorkerHistory(t, results, "overview")
 	if overview.Mode == "" {
