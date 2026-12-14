@@ -2,11 +2,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loaded, unloaded } from "../../store/load-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import {
   attachKnownBackend,
   connectAppBackend,
   disconnectAppBackend,
   followEngineState,
+  handleSessionGone,
 } from "./app-connection.ts";
 import { readSidecarInfo } from "./backend.ts";
 import { dismissBootFallback } from "./boot-fallback.ts";
@@ -18,8 +20,10 @@ import { loadSharedAppState, getAppStateSnapshot, persistAppState } from "../../
 import {
   parsePersistedSessionSnapshot,
   clearPersistedLastSessionSnapshot,
+  forgetPersistedLastSessionSnapshot,
   persistedSnapshotMatchesRevision,
 } from "../../chat/session/session-chat-persist.ts";
+import * as sessionReconcile from "../../chat/session/session-reconcile.ts";
 import * as sessionSwitch from "../../chat/session/session-switch.ts";
 import * as sessionCache from "../../chat/session/session-chat-cache.ts";
 import { cachedToProject } from "../../store/boot-cache-model.ts";
@@ -36,6 +40,7 @@ vi.mock("./app-connection.ts", () => ({
   getLycaonClient: vi.fn().mockReturnValue({}),
   attachKnownBackend: vi.fn(),
   handleSessionGone: vi.fn(),
+  subscribeProjectEvents: vi.fn(),
 }));
 
 vi.mock("./backend.ts", () => ({
@@ -860,5 +865,145 @@ describe("startAppBoot", () => {
     await vi.waitFor(() => expect(resumeA).toHaveBeenCalledOnce());
     expect(restoreSnapB).not.toHaveBeenCalled();
     expect(resumeA.mock.calls[0]?.[0].scope).toEqual({ projectId: "proj-1", sessionId: "sess-a" });
+  });
+
+  it("reconcileBootScope separates permanent session_not_found from transient errors", async () => {
+    const scope = { projectId: "proj-1", sessionId: "sess-a" };
+    const bootState = {
+      version: 1 as const,
+      recents: [],
+      lastActiveProjectId: scope.projectId,
+      lastActiveSessionId: scope.sessionId,
+      lastSessionSnapshot: { scope },
+    };
+    const persisted = {
+      scope,
+      session: { id: scope.sessionId, project_id: scope.projectId, workspace_path: "/tmp/proj-1" },
+    };
+
+    // Case 1: Permanent session_not_found invokes handleSessionGone + scope-aware forget and evicts.
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce(persisted as never);
+    const reconcileSpy = vi.spyOn(sessionReconcile, "reconcileActiveScope").mockRejectedValueOnce(
+      new LycaonApiError("gone", 404, "session_not_found"),
+    );
+    const shellGone = createShellStore("offline");
+    const resetGone = vi.fn();
+    await startAppBoot({
+      appStore: {
+        state: { currentSession: persisted.session },
+        actions: {
+          setSidecarStatus: vi.fn(),
+          restoreSessionChatSnapshot: vi.fn(),
+          beginSessionResumeSwitch: vi.fn(),
+          resetChatForSessionSwitch: resetGone,
+        },
+      } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: (id: string) => (id === scope.projectId ? { id } : undefined),
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: { load: vi.fn().mockResolvedValue(undefined), state: { recents: [] } } as never,
+      shell: shellGone,
+    }, new AbortController().signal);
+    await vi.waitFor(() => expect(resetGone).toHaveBeenCalledOnce());
+    expect(handleSessionGone).toHaveBeenCalledWith(scope);
+    expect(forgetPersistedLastSessionSnapshot).toHaveBeenCalledWith(scope);
+    expect(shellGone.state.foreground).toBeNull();
+
+    // Case 2: Transient reconcile error resets live stage without erasing persisted selection.
+    vi.mocked(handleSessionGone).mockClear();
+    vi.mocked(forgetPersistedLastSessionSnapshot).mockClear();
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce(persisted as never);
+    reconcileSpy.mockRejectedValueOnce(new Error("transient timeout"));
+    const shellTransient = createShellStore("offline");
+    const resetTransient = vi.fn();
+    await startAppBoot({
+      appStore: {
+        state: { currentSession: persisted.session },
+        actions: {
+          setSidecarStatus: vi.fn(),
+          restoreSessionChatSnapshot: vi.fn(),
+          beginSessionResumeSwitch: vi.fn(),
+          resetChatForSessionSwitch: resetTransient,
+        },
+      } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: (id: string) => (id === scope.projectId ? { id } : undefined),
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: { load: vi.fn().mockResolvedValue(undefined), state: { recents: [] } } as never,
+      shell: shellTransient,
+    }, new AbortController().signal);
+    await vi.waitFor(() => expect(resetTransient).toHaveBeenCalledOnce());
+    expect(handleSessionGone).not.toHaveBeenCalled();
+    expect(forgetPersistedLastSessionSnapshot).not.toHaveBeenCalled();
+    expect(shellTransient.state.activeProjectId).toBeNull();
+  });
+
+  it("restoreLastActiveProject clears missing project atomically and invokes scope-aware onSessionNotFound", async () => {
+    // Missing project clears all persisted boot selection slices atomically.
+    const goneState = {
+      version: 1 as const,
+      recents: [],
+      lastActiveProjectId: "gone-proj",
+      lastActiveSessionId: "sess-x",
+    };
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(goneState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(goneState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce(null);
+    const shellGone = createShellStore("offline");
+    await startAppBoot({
+      appStore: { actions: { setSidecarStatus: vi.fn() } } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: () => undefined,
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: { load: vi.fn().mockResolvedValue(undefined), state: { recents: [] } } as never,
+      shell: shellGone,
+    }, new AbortController().signal);
+    await vi.waitFor(() =>
+      expect(persistAppState).toHaveBeenCalledWith({
+        lastActiveProjectId: undefined,
+        lastActiveSessionId: undefined,
+        lastSessionSnapshot: undefined,
+      }),
+    );
+
+    // Existing project with missing saved session invokes onSessionNotFound cleanly.
+    vi.mocked(handleSessionGone).mockClear();
+    vi.mocked(forgetPersistedLastSessionSnapshot).mockClear();
+    const savedState = {
+      version: 1 as const,
+      recents: [],
+      lastActiveProjectId: "proj-1",
+      lastActiveSessionId: "sess-missing",
+    };
+    vi.mocked(loadSharedAppState).mockResolvedValueOnce(savedState as never);
+    vi.mocked(getAppStateSnapshot).mockReturnValue(savedState as never);
+    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce(null);
+    const resumeSpy = vi.spyOn(sessionSwitch, "runResumeSession").mockImplementationOnce(async ({ scope, onSessionNotFound }) => {
+      await onSessionNotFound?.(scope);
+    });
+    const shellMissing = createShellStore("offline");
+    await startAppBoot({
+      appStore: { actions: { setSidecarStatus: vi.fn() } } as never,
+      projects: {
+        seedFromSnapshot: vi.fn(),
+        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
+        state: { registry: loaded(null), projects: [] },
+      } as never,
+      recents: { load: vi.fn().mockResolvedValue(undefined), state: { recents: [] } } as never,
+      shell: shellMissing,
+    }, new AbortController().signal);
+    await vi.waitFor(() => expect(resumeSpy).toHaveBeenCalledOnce());
+    expect(handleSessionGone).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-missing" });
+    expect(forgetPersistedLastSessionSnapshot).toHaveBeenCalledWith({ projectId: "proj-1", sessionId: "sess-missing" });
   });
 });
