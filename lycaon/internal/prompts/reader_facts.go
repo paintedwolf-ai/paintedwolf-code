@@ -233,6 +233,8 @@ func buildReaderFacts(
 	}
 	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, command.externalExec, sessionMode == "ask")
 	explicitProjected := turn.ProjectedSchemas != nil
+	addAdmittedRecallViewMarks(reachHeld, offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount)
+	addAdmittedRecallViewMarks(loadableHeld, loadableToolSet, profile, effectiveSchemas, explicitProjected, host.RootCount)
 
 	toolViews := make([]AgentToolArgView, 0, len(offered))
 	for _, name := range offered {
@@ -389,6 +391,24 @@ func recallQueryAdmitted(
 		return toolschema.SchemaAcceptsField(proj, "query")
 	}
 	return profile.RecallGeneralAllowed()
+}
+
+func addAdmittedRecallViewMarks(
+	held map[string]bool,
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+	rootCount int,
+) {
+	if !offeredSet["recall"] {
+		return
+	}
+	for _, c := range toolcontract.BuiltinRecallViewContracts() {
+		if recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, c.Name) {
+			held[toolcontract.RecallViewReachKey(c.Name)] = true
+		}
+	}
 }
 
 func recallViewAdmitted(

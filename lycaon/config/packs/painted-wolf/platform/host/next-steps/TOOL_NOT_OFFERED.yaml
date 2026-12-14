@@ -2,7 +2,7 @@ steps:
   - when: "paintedwolf.tool_retired_to_recall"
     tool: "recall"
     say: "Use view `{{ paintedwolf.tool_recall_view }}` through {% if load %}{{ load }}, then {% endif %}{{ call }}: `{{ paintedwolf.tool_recall_call }}`. Do not call `{{ tool }}` again."
-    otherwise: "This request cannot read `{{ paintedwolf.tool_recall_view }}` through `recall`; use an offered tool or report the missing capability."
+    otherwise: "This request cannot read `{{ paintedwolf.tool_recall_view }}` on this turn; use an offered tool or report the missing capability."
   - when: "paintedwolf.tool_retired_to_command && size(paintedwolf.tool_command_forms) > 0"
     tool: "command"
     say: "Use the native forms {{ paintedwolf.tool_command_forms }} through {% if load %}{{ load }}, then {% endif %}{{ call }}. Native `--help` lists supported options. Do not call `{{ tool }}` again."

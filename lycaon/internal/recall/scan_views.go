@@ -3,115 +3,50 @@ package recall
 import (
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func scanViewSpecs() []ViewSpec {
+	paramsFor := func(view string) map[string]any {
+		c, ok := toolcontract.LookupBuiltinRecallViewContract(view)
+		if !ok {
+			panic("missing builtin recall view contract: " + view)
+		}
+		return c.ParamsSchema
+	}
 	return []ViewSpec{
 		{
-			Name:        "scan.list",
-			Operation:   "scan_list",
-			Description: "List recent code scans for the active host-bound project root.",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"limit": map[string]any{
-						"type":        "integer",
-						"minimum":     1,
-						"maximum":     100,
-						"description": "Maximum scans to return (default 20, max 100).",
-					},
-				},
-				"additionalProperties": false,
-			},
+			Name:             "scan.list",
+			Operation:        "scan_list",
+			Description:      "List recent code scans for the active host-bound project root.",
+			ParamsSchema:     paramsFor("scan.list"),
 			CanonicalExample: map[string]any{"limit": 20},
 			Validate:         validateScanListParams,
 		},
 		{
-			Name:        "scan.summary",
-			Operation:   "scan_summary",
-			Description: "Read status, counts, and guidance for one scan, an exact scan_pack id list, or a full pass_id.",
-			Modes:       []string{"summary", "full"},
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"scan_ids": map[string]any{
-						"type":        "array",
-						"minItems":    1,
-						"uniqueItems": true,
-						"items":       map[string]any{"type": "string", "minLength": 1},
-					},
-					"pass_id": map[string]any{"type": "string", "minLength": 1},
-					"view":    map[string]any{"type": "string", "enum": []any{"summary", "full"}},
-				},
-				"additionalProperties": false,
-			},
+			Name:             "scan.summary",
+			Operation:        "scan_summary",
+			Description:      "Read status, counts, and guidance for one scan, an exact scan_pack id list, or a full pass_id.",
+			Modes:            []string{"summary", "full"},
+			ParamsSchema:     paramsFor("scan.summary"),
 			CanonicalExample: map[string]any{"scan_ids": []any{"<scan-id>"}, "view": "summary"},
 			Validate:         validateScanSummaryParams,
 		},
 		{
-			Name:        "scan.findings",
-			Operation:   "scan_query",
-			Description: "Page scan findings, rule/advisory groups, coverage diagnostics, or workflow inventory accounting.",
-			Modes:       []string{"findings", "groups", "coverage", "accounting"},
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"scan_ids": map[string]any{
-						"type":        "array",
-						"minItems":    1,
-						"uniqueItems": true,
-						"items":       map[string]any{"type": "string", "minLength": 1},
-					},
-					"selector": map[string]any{
-						"type":                 "object",
-						"additionalProperties": false,
-						"required":             []any{"scanner", "paths"},
-						"properties": map[string]any{
-							"scanner": map[string]any{"type": "string", "minLength": 1},
-							"paths": map[string]any{
-								"type":     "array",
-								"minItems": 1,
-								"items":    map[string]any{"type": "string", "minLength": 1},
-							},
-						},
-					},
-					"inventory_revision": map[string]any{"type": "string"},
-					"rule_id":            map[string]any{"type": "string"},
-					"path":               map[string]any{"type": "string"},
-					"code":               map[string]any{"type": "string"},
-					"level":              map[string]any{"type": "string", "enum": []any{"critical", "high", "medium", "low", "info", "unknown"}},
-					"cursor":             map[string]any{"type": "string", "minLength": 1},
-					"offset":             map[string]any{"type": "integer", "minimum": 0},
-					"kind":               map[string]any{"type": "string"},
-					"advisory_id":        map[string]any{"type": "string"},
-					"fingerprint":        map[string]any{"type": "string"},
-					"view":               map[string]any{"type": "string", "enum": []any{"findings", "groups", "coverage", "accounting"}},
-					"warning_kind":       map[string]any{"type": "string"},
-					"construct":          map[string]any{"type": "string"},
-					"limit":              map[string]any{"type": "integer", "minimum": 1},
-					"dedupe":             map[string]any{"type": "boolean"},
-					"introduced_since":   map[string]any{"type": "string"},
-					"fixed_since":        map[string]any{"type": "string"},
-				},
-				"required":             []any{"scan_ids"},
-				"additionalProperties": false,
-			},
+			Name:             "scan.findings",
+			Operation:        "scan_query",
+			Description:      "Page scan findings, rule/advisory groups, coverage diagnostics, or workflow inventory accounting.",
+			Modes:            []string{"findings", "groups", "coverage", "accounting"},
+			ParamsSchema:     paramsFor("scan.findings"),
 			CanonicalExample: map[string]any{"scan_ids": []any{"<scan-id>"}, "view": "findings"},
 			Validate:         validateScanFindingsParams,
 		},
 		{
-			Name:        "scan.compare",
-			Operation:   "scan_compare",
-			Description: "Compare a completed scan against an explicit or host-resolved preceding comparable baseline scan.",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"old_scan_id": map[string]any{"type": "string", "minLength": 1},
-					"new_scan_id": map[string]any{"type": "string", "minLength": 1},
-				},
-				"required":             []any{"new_scan_id"},
-				"additionalProperties": false,
-			},
+			Name:             "scan.compare",
+			Operation:        "scan_compare",
+			Description:      "Compare a completed scan against an explicit or host-resolved preceding comparable baseline scan.",
+			ParamsSchema:     paramsFor("scan.compare"),
 			CanonicalExample: map[string]any{"new_scan_id": "<scan-id>"},
 			Validate:         validateScanCompareParams,
 		},
