@@ -326,7 +326,7 @@ var (
 	ReaderFamilyProfileHas        = ReaderFamilyKey[bool]{Pattern: "profile_has_{tool}", Prefix: "profile_has_", Nested: false, Over: "tools", Type: "bool"}
 	ReaderFamilyProfileCanRequest = ReaderFamilyKey[bool]{Pattern: "profile_can_request.{tool}", Prefix: "profile_can_request", Nested: true, Over: "tools", Type: "bool"}
 	ReaderFamilyMints             = ReaderFamilyKey[bool]{Pattern: "mints.{kind}", Prefix: "mints", Nested: true, Over: "evidence_kinds", Type: "bool"}
-	ReaderFamilyReceiptKind       = ReaderFamilyKey[string]{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "tools", Type: "string"}
+	ReaderFamilyReceiptKind       = ReaderFamilyKey[string]{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string"}
 	ReaderFamilyAgentHasSkill     = ReaderFamilyKey[bool]{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool"}
 	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
 )
