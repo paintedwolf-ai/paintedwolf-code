@@ -98,6 +98,7 @@ func (d fixedDetector) Inspect(*GuardContext) ([]Finding, error) {
 func TestDetectorFactsAreRuleLocal(t *testing.T) {
 	first := &Rule{ID: "A_FIRST", Kind: KindDetector, Anchor: AnchorContentOutput, Effect: oarcore.EffectWarn, Enforcement: "enforce", Detector: &DetectorRef{Ref: "detector://high"}, When: "jailbreak_score > 0.5"}
 	second := &Rule{ID: "B_SECOND", Kind: KindDetector, Anchor: AnchorContentOutput, Effect: oarcore.EffectWarn, Enforcement: "enforce", Detector: &DetectorRef{Ref: "detector://none"}, When: "jailbreak_score > 0.5"}
+	third := &Rule{ID: "C_THIRD", Kind: KindPolicy, Anchor: AnchorContentOutput, Effect: oarcore.EffectWarn, Enforcement: "enforce", When: "paintedwolf.worker_leg"}
 	registry := NewDetectorRegistry()
 	registry.Register(fixedDetector{name: "high", findings: []Finding{{Fact: "jailbreak_score", Score: 0.9}}})
 	registry.Register(fixedDetector{name: "none"})
@@ -105,7 +106,7 @@ func TestDetectorFactsAreRuleLocal(t *testing.T) {
 	testutil.FailErr(t, "detector loader", err)
 	first = loadDetectorTestRule(t, loader, registry, first, "jailbreak_score")
 	second = loadDetectorTestRule(t, loader, registry, second, "jailbreak_score")
-	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{first, second}), loader, nil)
+	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{first, second, third}), loader, nil)
 	pipeline.SetDetectors(registry)
 	pipeline.EnableAnchor(AnchorContentOutput)
 	recorder := &RuleBranchRecorder{ObserveConditions: true}
@@ -116,13 +117,20 @@ func TestDetectorFactsAreRuleLocal(t *testing.T) {
 	if res.Decision == nil || res.Decision.Rule != "A_FIRST" {
 		t.Fatalf("decision = %#v, want A_FIRST", res.Decision)
 	}
-	if len(res.Trace.Entries) != 2 || res.Trace.Entries[1].Outcome != TracePassed {
-		t.Fatalf("trace = %#v, want second detector passed", res.Trace.Entries)
+	if len(res.Trace.Entries) != 3 {
+		t.Fatalf("trace = %#v, want three trace entries", res.Trace.Entries)
 	}
-	for rule, expected := range map[*Rule]bool{first: true, second: false} {
+	outcomes := make(map[string]TraceOutcome, len(res.Trace.Entries))
+	for _, entry := range res.Trace.Entries {
+		outcomes[entry.Rule] = entry.Outcome
+	}
+	if outcomes["A_FIRST"] != TraceFired || outcomes["B_SECOND"] != TracePassed || outcomes["C_THIRD"] != TracePassed {
+		t.Fatalf("trace = %#v, want A_FIRST fired and B_SECOND/C_THIRD passed", res.Trace.Entries)
+	}
+	for rule, expected := range map[*Rule]bool{first: true, second: false, third: false} {
 		hit := recorder.Conditions[rule.Qualified()+"#when"]
 		if hit == nil || len(hit.Vectors) != 1 || !hit.Vectors[0].Recomposes || hit.Vectors[0].Decision != expected {
-			t.Fatalf("detector %s observed facts disagree with the decision: %+v", rule.ID, hit)
+			t.Fatalf("rule %s observed facts disagree with the decision: %+v", rule.ID, hit)
 		}
 	}
 }

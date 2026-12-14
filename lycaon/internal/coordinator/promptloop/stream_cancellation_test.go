@@ -268,10 +268,12 @@ func TestOARContentTrustTierTrustsOnlyDeclaredTrust(t *testing.T) {
 		{"", api.ContentTrustTierUntrusted},
 		{"verified", api.ContentTrustTierUntrusted},
 	} {
+		seg := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tc.tier, "")
+		if seg.TrustTier != tc.tier {
+			t.Errorf("tier %q: raw segment trust tier = %q, want %q", tc.tier, seg.TrustTier, tc.tier)
+		}
 		gc := oar.NewGuardContext()
-		gc.SetContentSegments([]oar.ContentSegment{
-			oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tc.tier, ""),
-		})
+		gc.SetContentSegments([]oar.ContentSegment{seg})
 		got := gc.Content.ContentTrustTiers
 		if len(got) != 1 || got[0] != string(tc.want) || gc.Content.ContentContainsUntrusted != (tc.want != api.ContentTrustTierTrusted) {
 			t.Errorf("tier %q: %q, untrusted=%t, want %q", tc.tier, got, gc.Content.ContentContainsUntrusted, tc.want)
