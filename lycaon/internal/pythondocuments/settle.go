@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"sort"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -13,13 +14,15 @@ import (
 type survivingMutation struct {
 	key              CanonicalKey
 	seq              uint64
-	op               string // "create", "write", "delete", "move", "mkdir"
+	op               string // "create", "write", "delete", "move", "mkdir", "set_times"
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
 	data             []byte
 	hasModifiedBytes bool
 	mode             fs.FileMode
 	isDir            bool
+	accessTime       *time.Time
+	modifyTime       *time.Time
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
 	flushCloseFrame  *pythonruntime.DeclaredFrame
@@ -144,7 +147,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		a.mu.Lock()
 		delete(a.overlay, m.key)
 		if m.source != nil {
-			delete(a.overlay, CanonicalKeyOf(*m.source))
+			delete(a.overlay, a.canonicalKey(*m.source))
 		}
 		a.mu.Unlock()
 	}
@@ -158,7 +161,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	subsumedSources := make(map[CanonicalKey]bool)
 	for _, n := range a.overlay {
 		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[CanonicalKeyOf(*n.originTarget)] = true
+			subsumedSources[a.canonicalKey(*n.originTarget)] = true
 		}
 	}
 
@@ -175,10 +178,28 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		origin := n.originTarget
 		modified := n.contentModified
 		seq := n.mutationSeq
+		metaMod := n.metadataModified
+		metaSeq := n.metadataSeq
+		var explicitAt, explicitMt *time.Time
+		if n.atimeExplicit {
+			t := n.accessTime
+			explicitAt = &t
+		}
+		if n.mtimeExplicit {
+			t := n.modTime
+			explicitMt = &t
+		}
 		parentOpID := n.parentOpID
+		metaParentOpID := n.metadataParentOpID
+		if metaParentOpID == "" {
+			metaParentOpID = parentOpID
+		}
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
+
+		var dirTimePost []survivingMutation
+		_ = dirTimePost
 
 		switch kind {
 		case nodeTombstone:
@@ -210,9 +231,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
-				continue
-			}
-			if n.createdInOverlay {
+			} else if n.createdInOverlay {
 				out = append(out, survivingMutation{
 					key:              k,
 					seq:              seq,
@@ -221,6 +240,20 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					mode:             mode,
 					isDir:            true,
 					parentOpID:       parentOpID,
+					writeOriginFrame: wFrame,
+					flushCloseFrame:  fcFrame,
+				})
+			}
+			if metaMod && (explicitAt != nil || explicitMt != nil) {
+				out = append(out, survivingMutation{
+					key:              k,
+					seq:              metaSeq + 1_000_000_000, // Apply directory times after children.
+					op:               "set_times",
+					target:           target,
+					isDir:            true,
+					accessTime:       explicitAt,
+					modifyTime:       explicitMt,
+					parentOpID:       metaParentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
@@ -241,27 +274,41 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
-				continue
+			} else if modified || n.createdInOverlay {
+				op := "write"
+				if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
+					op = "create"
+				}
+				out = append(out, survivingMutation{
+					key:              k,
+					seq:              seq,
+					op:               op,
+					target:           target,
+					data:             data,
+					hasModifiedBytes: true,
+					mode:             mode,
+					parentOpID:       parentOpID,
+					writeOriginFrame: wFrame,
+					flushCloseFrame:  fcFrame,
+				})
 			}
-			if !modified && !n.createdInOverlay {
-				continue
+			if metaMod && (explicitAt != nil || explicitMt != nil) {
+				tSeq := metaSeq
+				if tSeq <= seq {
+					tSeq = seq + 1
+				}
+				out = append(out, survivingMutation{
+					key:              k,
+					seq:              tSeq,
+					op:               "set_times",
+					target:           target,
+					accessTime:       explicitAt,
+					modifyTime:       explicitMt,
+					parentOpID:       metaParentOpID,
+					writeOriginFrame: wFrame,
+					flushCloseFrame:  fcFrame,
+				})
 			}
-			op := "write"
-			if pin, ok := a.pins.Get(target); ok && pin.BaseRevision.Absent {
-				op = "create"
-			}
-			out = append(out, survivingMutation{
-				key:              k,
-				seq:              seq,
-				op:               op,
-				target:           target,
-				data:             data,
-				hasModifiedBytes: true,
-				mode:             mode,
-				parentOpID:       parentOpID,
-				writeOriginFrame: wFrame,
-				flushCloseFrame:  fcFrame,
-			})
 		}
 	}
 
@@ -297,6 +344,15 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 		res, err := a.store.PublishDelete(ctx, PublishDeleteRequest{
 			Target:       m.target,
 			BaseRevision: baseRev,
+			IsDir:        m.isDir,
+		})
+		return res, baseRev, err
+	case "set_times":
+		res, err := a.store.PublishSetTimes(ctx, PublishSetTimesRequest{
+			Target:       m.target,
+			BaseRevision: baseRev,
+			Access:       m.accessTime,
+			Modify:       m.modifyTime,
 			IsDir:        m.isDir,
 		})
 		return res, baseRev, err

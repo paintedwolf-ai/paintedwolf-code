@@ -5,68 +5,48 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget, RootSpec, pythonruntime.Errno) {
-	raw = strings.TrimSpace(raw)
+	// Preserve exact filename bytes (including leading/trailing whitespace and
+	// literal "@" names).
 	if raw == "" {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
 	}
 	if raw == "/dev/null" {
 		return pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceNullDevice}, RootSpec{}, pythonruntime.ErrnoSuccess
 	}
-	if target, root, ok, errno := a.resolveSpecialPrefix(raw); ok || errno != pythonruntime.ErrnoSuccess {
-		return target, root, errno
-	}
 
-	// Attached root addressing: @label/sub or /@label/sub
-	trimmed := strings.TrimPrefix(raw, "/")
-	if strings.HasPrefix(trimmed, "@") {
-		rest := strings.TrimPrefix(trimmed, "@")
-		label, sub, _ := strings.Cut(rest, "/")
-		root, ok := a.rootsByLbl[label]
-		if !ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoENOENT
-		}
-		cleaned, ok := cleanConfinedRel(sub)
-		if !ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
-		}
-		return pythonruntime.CanonicalTarget{
-			Namespace: pythonruntime.NamespaceWorkspace,
-			RootID:    root.ID,
-			Branch:    root.Branch,
-			RelPath:   cleaned,
-		}, root, pythonruntime.ErrnoSuccess
-	}
-
-	// Default workspace root via /workspace/... or relative path against CWD.
-	if raw == "/workspace" || strings.HasPrefix(raw, "/workspace/") {
-		rel := strings.TrimPrefix(strings.TrimPrefix(raw, "/workspace"), "/")
-		cleaned, ok := cleanConfinedRel(rel)
-		if !ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
-		}
-		return pythonruntime.CanonicalTarget{
-			Namespace: pythonruntime.NamespaceWorkspace,
-			RootID:    a.defaultRoot.ID,
-			Branch:    a.defaultRoot.Branch,
-			RelPath:   cleaned,
-		}, a.defaultRoot, pythonruntime.ErrnoSuccess
-	}
-
+	// Host-spelled absolute paths match the most specific mounted RootSpec
+	// (rejecting reserved subtrees, blocked collisions, and shared temp).
 	if strings.HasPrefix(raw, "/") {
+		if target, root, matched, errno := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, raw); matched {
+			return target, root, errno
+		}
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
 	}
 
-	// Paths arriving from WASI (WorkspaceSysFS) are already resolved relative to
-	// the /workspace mount root by WASI + guest os.chdir(cwd), so do not prepend
-	// a.cwd a second time.
+	// Relative path against the default root (used by direct OverlayAdapter
+	// callers without a RootAdapter wrapper).
 	cleaned, ok := cleanConfinedRel(raw)
 	if !ok {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
+	}
+	if a.defaultRoot.GuestPath != "" {
+		joined := a.defaultRoot.GuestPath
+		if cleaned != "" {
+			if joined == "/" {
+				joined = "/" + cleaned
+			} else {
+				joined = joined + "/" + cleaned
+			}
+		}
+		if target, root, matched, errno := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, joined); matched {
+			return target, root, errno
+		}
 	}
 	return pythonruntime.CanonicalTarget{
 		Namespace: pythonruntime.NamespaceWorkspace,
@@ -74,34 +54,6 @@ func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget,
 		Branch:    a.defaultRoot.Branch,
 		RelPath:   cleaned,
 	}, a.defaultRoot, pythonruntime.ErrnoSuccess
-}
-
-func (a *OverlayAdapter) resolveSpecialPrefix(raw string) (pythonruntime.CanonicalTarget, RootSpec, bool, pythonruntime.Errno) {
-	specs := []struct {
-		prefix string
-		ns     pythonruntime.Namespace
-		id     string
-		ro     bool
-	}{
-		{"/scratch", pythonruntime.NamespaceScratch, "scratch", false},
-		{"/runtime", pythonruntime.NamespaceRuntime, "runtime", true},
-		{"/packages", pythonruntime.NamespacePackages, "packages", true},
-	}
-	for _, sp := range specs {
-		if raw == sp.prefix || strings.HasPrefix(raw, sp.prefix+"/") {
-			rel := strings.TrimPrefix(strings.TrimPrefix(raw, sp.prefix), "/")
-			cleaned, ok := cleanConfinedRel(rel)
-			if !ok {
-				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
-			}
-			return pythonruntime.CanonicalTarget{
-				Namespace: sp.ns,
-				RootID:    sp.id,
-				RelPath:   cleaned,
-			}, RootSpec{ID: sp.id, Label: sp.id, ReadOnly: sp.ro}, true, pythonruntime.ErrnoSuccess
-		}
-	}
-	return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
 }
 
 func cleanConfinedRel(rel string) (string, bool) {
@@ -151,16 +103,29 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 			if !isLink {
 				continue
 			}
-			var base string
 			if strings.HasPrefix(linkTarget, "/") {
-				base = strings.TrimPrefix(linkTarget, "/")
-			} else {
-				parent := path.Dir(prefix)
-				if parent == "." {
-					base = linkTarget
-				} else {
-					base = parent + "/" + linkTarget
+				full := linkTarget
+				if i+1 < len(parts) {
+					remaining := strings.Join(parts[i+1:], "/")
+					full = path.Join(full, remaining)
 				}
+				nextTarget, _, matched, matchErr := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, full)
+				if !matched {
+					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
+				}
+				if matchErr != pythonruntime.ErrnoSuccess {
+					return pythonruntime.CanonicalTarget{}, matchErr
+				}
+				cur = nextTarget
+				followed = true
+				break
+			}
+			var base string
+			parent := path.Dir(prefix)
+			if parent == "." {
+				base = linkTarget
+			} else {
+				base = parent + "/" + linkTarget
 			}
 			if i+1 < len(parts) {
 				remaining := strings.Join(parts[i+1:], "/")
@@ -175,6 +140,19 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 				return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 			}
 			cur.RelPath = cleaned
+			// Re-run unified mount selection after every followed relative link
+			// so nested read-only outputs, restricted children, blocked paths,
+			// or shared temp directories cannot be bypassed via a parent root.
+			if fullGuest, hasGuest := a.guestPathForTarget(cur); hasGuest {
+				nextTarget, _, matched, matchErr := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, fullGuest)
+				if !matched {
+					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
+				}
+				if matchErr != pythonruntime.ErrnoSuccess {
+					return pythonruntime.CanonicalTarget{}, matchErr
+				}
+				cur = nextTarget
+			}
 			followed = true
 			break
 		}
@@ -186,7 +164,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 }
 
 func (a *OverlayAdapter) readlinkSingleLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (string, bool, pythonruntime.Errno) {
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		n, ok := a.scratch[k]
 		if !ok || n.kind == nodeTombstone {
@@ -279,6 +257,13 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 	}
 
 	if target.RelPath == "" {
+		if a.store != nil {
+			snap, errno := a.store.StatDocument(ctx, target)
+			if errno != pythonruntime.ErrnoSuccess {
+				return pythonruntime.StatInfo{}, errno
+			}
+			return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, a.canonicalKey(target)), pythonruntime.ErrnoSuccess
+		}
 		return pythonruntime.StatInfo{
 			Target:  target,
 			Name:    target.RootID,
@@ -288,11 +273,12 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			Inode:   1,
 		}, pythonruntime.ErrnoSuccess
 	}
-	if n, ok := a.overlay[CanonicalKeyOf(target)]; ok {
+	k := a.canonicalKey(target)
+	if n, ok := a.overlay[k]; ok {
 		if n.kind == nodeTombstone {
 			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 		}
-		return nodeStatInfo(n), pythonruntime.ErrnoSuccess
+		return applyOverlayDirModTime(nodeStatInfo(n), a.dirModTime, k), pythonruntime.ErrnoSuccess
 	}
 	if a.store == nil {
 		return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
@@ -301,7 +287,83 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 	if errno != pythonruntime.ErrnoSuccess {
 		return pythonruntime.StatInfo{}, errno
 	}
-	return snapshotStatInfo(snap), pythonruntime.ErrnoSuccess
+	return applyOverlayDirModTime(snapshotStatInfo(snap), a.dirModTime, k), pythonruntime.ErrnoSuccess
+}
+
+func touchOverlayParentDir(ctx context.Context, a *OverlayAdapter, target pythonruntime.CanonicalTarget, now time.Time) {
+	if target.Namespace != pythonruntime.NamespaceWorkspace || target.RelPath == "" {
+		return
+	}
+	parentRel := path.Dir(cleanRelPath(target.RelPath))
+	if parentRel == "." {
+		parentRel = ""
+	}
+	parent := target
+	parent.RelPath = parentRel
+	parent.DocumentID = ""
+	parent.EntryID = ""
+	pk := a.canonicalKey(parent)
+	effective := a.dirModTime[pk]
+	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
+		n.mu.Lock()
+		if n.modTime.After(effective) {
+			effective = n.modTime
+		}
+		n.mu.Unlock()
+	}
+	if n, ok := a.readObjects[pk]; ok && n.kind == nodeDir && !n.unlinked {
+		n.mu.Lock()
+		if n.modTime.After(effective) {
+			effective = n.modTime
+		}
+		n.mu.Unlock()
+	}
+	if effective.IsZero() && a.store != nil {
+		if snap, errno := a.store.StatDocument(ctx, parent); errno == pythonruntime.ErrnoSuccess {
+			effective = snap.ModTime
+		}
+	}
+	next := now
+	if !effective.IsZero() && next.Sub(effective) < time.Millisecond {
+		next = effective.Add(time.Millisecond)
+	}
+	a.dirModTime[pk] = next
+	if n, ok := a.overlay[pk]; ok && n.kind == nodeDir {
+		n.mu.Lock()
+		n.modTime = next
+		n.mu.Unlock()
+	}
+	if n, ok := a.readObjects[pk]; ok && n.kind == nodeDir && !n.unlinked {
+		n.mu.Lock()
+		n.modTime = next
+		n.mu.Unlock()
+	}
+}
+
+func applyOverlayDirModTime(info pythonruntime.StatInfo, dirModTime map[CanonicalKey]time.Time, key CanonicalKey) pythonruntime.StatInfo {
+	if !info.IsDir {
+		return info
+	}
+	if mt, ok := dirModTime[key]; ok {
+		info.ModTime = mt
+	}
+	return info
+}
+
+func hydrateOverlayDirModTime(dirModTime map[CanonicalKey]time.Time, key CanonicalKey, node *overlayNode) {
+	if node.kind == nodeDir {
+		if mt, ok := dirModTime[key]; ok {
+			node.modTime = mt
+		}
+	}
+}
+
+func moveOverlayDirModTime(dirModTime map[CanonicalKey]time.Time, oldKey, newKey CanonicalKey) {
+	delete(dirModTime, newKey)
+	if mt, ok := dirModTime[oldKey]; ok {
+		delete(dirModTime, oldKey)
+		dirModTime[newKey] = mt
+	}
 }
 
 func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
@@ -311,15 +373,21 @@ func nodeStatInfo(n *overlayNode) pythonruntime.StatInfo {
 	if n.target.RelPath == "" {
 		name = n.target.RootID
 	}
+	at := n.accessTime
+	if at.IsZero() {
+		at = n.modTime
+	}
 	return pythonruntime.StatInfo{
-		Target:    n.target,
-		Name:      name,
-		Size:      int64(len(n.data)),
-		Mode:      n.mode,
-		ModTime:   n.modTime,
-		IsDir:     n.kind == nodeDir,
-		IsSymlink: n.kind == nodeSymlink,
-		Inode:     n.inode,
+		Target:     n.target,
+		Name:       name,
+		Size:       int64(len(n.data)),
+		Mode:       n.mode,
+		AccessTime: at,
+		ModTime:    n.modTime,
+		IsDir:      n.kind == nodeDir,
+		IsSymlink:  n.kind == nodeSymlink,
+		Dev:        n.dev,
+		Inode:      n.inode,
 	}
 }
 
@@ -328,14 +396,20 @@ func snapshotStatInfo(snap DocumentSnapshot) pythonruntime.StatInfo {
 	if snap.Target.RelPath == "" {
 		name = snap.Target.RootID
 	}
+	at := snap.AccessTime
+	if at.IsZero() {
+		at = snap.ModTime
+	}
 	return pythonruntime.StatInfo{
-		Target:    snap.Target,
-		Name:      name,
-		Size:      int64(len(snap.Bytes)),
-		Mode:      snap.Mode,
-		ModTime:   snap.ModTime,
-		IsDir:     snap.IsDir,
-		IsSymlink: snap.IsSymlink,
-		Inode:     snap.Inode,
+		Target:     snap.Target,
+		Name:       name,
+		Size:       int64(len(snap.Bytes)),
+		Mode:       snap.Mode,
+		AccessTime: at,
+		ModTime:    snap.ModTime,
+		IsDir:      snap.IsDir,
+		IsSymlink:  snap.IsSymlink,
+		Dev:        snap.Dev,
+		Inode:      snap.Inode,
 	}
 }

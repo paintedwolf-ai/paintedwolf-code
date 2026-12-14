@@ -355,7 +355,7 @@ func (e *Executor) applyPreInvokePolicy(
 			return nil, fmt.Errorf("tool approval checkpoints not configured")
 		}
 		reviewedApproval := decision.Approval
-		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, *tc, reviewedApproval, confReq)
+		runArgs, err := e.Approvals.awaitApproval(ctx, tool, args, tc, reviewedApproval, confReq)
 		if err != nil {
 			return nil, err
 		}

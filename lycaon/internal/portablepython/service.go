@@ -467,16 +467,20 @@ type ToolRequest struct {
 	ReadOnly           bool
 	ManagedRequestHelp bool
 
-	Mode         pythonruntime.ExecutionMode
-	Code         string
-	Script       string
-	Module       string
-	CLI          string
-	consoleEntry string
-	CWD          string
-	Args         []string
-	Env          map[string]string
-	Stdin        io.Reader
+	Mode            pythonruntime.ExecutionMode
+	Code            string
+	Script          string
+	SubmittedScript string
+	Module          string
+	CLI             string
+	consoleEntry    string
+	CWD             string
+	Args            []string
+	Env             map[string]string
+	Stdin           io.Reader
+
+	// Host-spelled layout constraints and shared untracked temp configuration.
+	TempLayout TempLayoutConfig
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -495,6 +499,13 @@ type ToolRequest struct {
 
 	Limits            pythonruntime.ResourceLimits
 	InlineBudgetBytes int
+}
+
+// TempLayoutConfig configures host-spelled layout exclusions and shared untracked temp.
+type TempLayoutConfig struct {
+	BlockedPaths    []string
+	SharedTempDir   string
+	AllowSharedTemp bool
 }
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
@@ -611,12 +622,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-		ExecutionID: execID,
-		Store:       store,
-		Roots:       rootSpecs,
-		CWD:         req.CWD,
-		Evidence:    docEvidence,
-		Now:         s.clock.Now,
+		ExecutionID:    execID,
+		Store:          store,
+		Roots:          rootSpecs,
+		CWD:            req.CWD,
+		BlockedPaths:   req.TempLayout.BlockedPaths,
+		SharedTempPath: req.TempLayout.SharedTempDir,
+		Evidence:       docEvidence,
+		Now:            s.clock.Now,
 	})
 
 	execCtx, cancel := context.WithCancel(ctx)
@@ -664,37 +677,54 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
-	guestCWD := pythonruntime.DefaultGuestWorkspaceMount
-	if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
-		guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
+	guestCWD := resolveGuestCWD(req.CWD, rootSpecs)
+	mounts := buildWorkspaceMounts(overlay, rootSpecs)
+
+	var (
+		tempGuestPath string
+		tempHostFS    *pythonruntime.ConfinedTempFS
+	)
+	if req.TempLayout.AllowSharedTemp && req.TempLayout.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
+		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.TempLayout.SharedTempDir))
+		if openErr != nil {
+			return nil, fmt.Errorf("open shared temp directory: %w", openErr)
+		}
+		tempHostFS = ctfs
+		tempGuestPath = req.TempLayout.SharedTempDir
+		defer cleanupSharedTemp()
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	inv := pythonruntime.Invocation{
-		ExecutionID:  execID,
-		Actor:        req.Actor,
-		View:         req.View,
-		Surface:      req.Surface,
-		Mode:         req.Mode,
-		Code:         req.Code,
-		Script:       req.Script,
-		Module:       req.Module,
-		CLI:          req.CLI,
-		ConsoleEntry: req.consoleEntry,
-		CWD:          guestCWD,
-		Args:         req.Args,
-		Env:          req.Env,
-		Stdin:        req.Stdin,
-		Stdout:       &stdoutBuf,
-		Stderr:       &stderrBuf,
-		Limits:       limits,
-		Workspace:    overlay,
-		Observer:     observer,
-		StopLatch:    stopLatch,
+		ExecutionID:   execID,
+		Actor:         req.Actor,
+		View:          req.View,
+		Surface:       req.Surface,
+		Mode:          req.Mode,
+		Code:          req.Code,
+		Script:        req.Script,
+		Module:        req.Module,
+		CLI:           req.CLI,
+		ConsoleEntry:  req.consoleEntry,
+		CWD:           guestCWD,
+		Args:          req.Args,
+		Env:           req.Env,
+		Stdin:         req.Stdin,
+		Stdout:        &stdoutBuf,
+		Stderr:        &stderrBuf,
+		Limits:        limits,
+		Workspace:     overlay,
+		Mounts:        mounts,
+		TempGuestPath: tempGuestPath,
+		Observer:      observer,
+		StopLatch:     stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
+	}
+	if tempHostFS != nil {
+		inv.TempHostFS = tempHostFS
 	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
@@ -729,192 +759,55 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	return resp, nil
 }
 
-func (s *Service) executePreview(
-	ctx context.Context,
-	req ToolRequest,
-	execID string,
-	overlay *pythondocuments.OverlayAdapter,
-	observer *pythonadmission.AdmissionObserver,
-	stopLatch *pythonruntime.StopLatch,
-	admEvidence pythonadmission.EvidenceSink,
-	memAdm *pythonadmission.MemoryEvidenceStore,
-	memDoc *pythondocuments.EvidenceLog,
-) (*ToolResponse, error) {
-	jobReg := req.Admission.JobRegistry
-	if jobReg == nil {
-		jobReg = s.jobRegistry
-	}
-	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-		ExecutionID: execID,
-		CallID:      req.CallID,
-		CWD:         req.CWD,
-		Args:        req.Args,
-		Workspace:   overlay,
-		Observer:    observer,
-		JobRegistry: jobReg,
-		StopLatch:   stopLatch,
-		Clock:       s.clock,
-		Evidence:    admEvidence,
-	})
-	if err != nil {
-		return &ToolResponse{
-			ExecutionID:       execID,
-			ExitCode:          1,
-			CleanCompletion:   false,
-			Stderr:            err.Error() + "\n",
-			Stop:              stopLatch.Stop(),
-			AdmissionEvidence: memAdm,
-			DocumentEvidence:  memDoc,
-		}, err
-	}
-	rec := pl.Record()
-	s.previewMu.Lock()
-	if s.activePreviews == nil {
-		s.activePreviews = make(map[string]*pythonadmission.PreviewListener)
-	}
-	s.activePreviews[rec.JobID] = pl
-	s.previewMu.Unlock()
-	resp := &ToolResponse{
-		ExecutionID:       execID,
-		ExitCode:          0,
-		CleanCompletion:   true,
-		Stdout:            fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory),
-		Preview:           pl,
-		PreviewRecord:     &rec,
-		AdmissionEvidence: memAdm,
-		DocumentEvidence:  memDoc,
-	}
-	return resp, nil
-}
-
 func (s *Service) newDurableExecutionID() string {
 	return uuid.NewString()
 }
 
-func applyDefaultLimits(in pythonruntime.ResourceLimits) pythonruntime.ResourceLimits {
-	out := in
-	if out.Timeout <= 0 {
-		out.Timeout = defaultExecutionTimeout
+func resolveGuestCWD(reqCWD string, rootSpecs []pythondocuments.RootSpec) string {
+	if strings.HasPrefix(reqCWD, "/") {
+		return reqCWD
 	}
-	if out.MaxMemoryPages == 0 {
-		out.MaxMemoryPages = DefaultMaxMemoryPages
-	}
-	if out.MaxGuestWork == 0 {
-		out.MaxGuestWork = DefaultMaxGuestWork
-	}
-	if out.MaxHostWork == 0 {
-		out.MaxHostWork = DefaultMaxHostWork
-	}
-	if out.MaxOutputBytes <= 0 {
-		out.MaxOutputBytes = DefaultMaxOutputBytes
-	}
-	if out.MaxStagedBytes <= 0 {
-		out.MaxStagedBytes = DefaultMaxStagedBytes
-	}
-	return out
-}
-
-func mergeProtectedPaths(defaults, extra []string) []string {
-	seen := make(map[string]struct{}, len(defaults)+len(extra))
-	out := make([]string, 0, len(defaults)+len(extra))
-	for _, p := range defaults {
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
+	var defaultGuestPath string
+	for _, rs := range rootSpecs {
+		if rs.Default && strings.HasPrefix(rs.GuestPath, "/") {
+			defaultGuestPath = rs.GuestPath
+			break
 		}
 	}
-	for _, p := range extra {
-		if p == "" {
-			continue
-		}
-		if _, ok := seen[p]; !ok {
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-func (s *Service) executePipModule(execID string, args []string, managedRequestHelp bool) (*ToolResponse, error) {
-	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
-		return &ToolResponse{
-			ExecutionID:     execID,
-			ExitCode:        0,
-			CleanCompletion: true,
-			Stdout:          s.PackageHelp(),
-		}, nil
-	}
-	pipRes, err := pythoncatalog.ExecuteReadOnlyPip(s.catalogManifest, args, managedRequestHelp)
-	if err != nil {
-		return nil, err
-	}
-	return &ToolResponse{
-		ExecutionID:     execID,
-		ExitCode:        pipRes.ExitStatus,
-		CleanCompletion: pipRes.ExitStatus == 0,
-		Stdout:          pipRes.Stdout,
-		Stderr:          pipRes.Stderr,
-		Diagnostic:      pipRes.Diagnostic,
-	}, nil
-}
-
-func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pythondocuments.RootSpec) {
-	if req.Store != nil {
-		return req.Store, req.RootSpecs
-	}
-	if len(req.Roots) == 0 {
-		mem := pythondocuments.NewMemoryDocumentStore()
-		specs := req.RootSpecs
-		if len(specs) == 0 {
-			specs = []pythondocuments.RootSpec{{
-				ID:       "default",
-				Label:    "workspace",
-				Default:  true,
-				ReadOnly: req.ReadOnly,
-			}}
-		}
-		return mem, specs
-	}
-	// Fail closed: never construct a parallel disk/fseffect write path here.
-	// Callers must inject Painted Wolf's single apply-and-record MutationDoor
-	// (e.g. native.NewPythonMutationDoor). When MutationDoor is nil,
-	// HostDocumentStore allows reads and rejects any workspace write with
-	// pythondocuments.ErrMutationDoorUnavailable.
-	store := pythondocuments.NewHostDocumentStore(req.Roots, req.Editor, req.MutationDoor)
-	specs := req.RootSpecs
-	if len(specs) == 0 {
-		specs = make([]pythondocuments.RootSpec, 0, len(req.Roots))
-		for i, r := range req.Roots {
-			id := r.ID
-			if id == "" {
-				id = "default"
+	if defaultGuestPath == "" {
+		for _, rs := range rootSpecs {
+			if strings.HasPrefix(rs.GuestPath, "/") {
+				defaultGuestPath = rs.GuestPath
+				break
 			}
-			specs = append(specs, pythondocuments.RootSpec{
-				ID:       id,
-				Label:    id,
-				Branch:   r.Branch,
-				Default:  i == 0,
-				ReadOnly: r.ReadOnly,
+		}
+	}
+	if defaultGuestPath == "" {
+		return ""
+	}
+	relCWD := strings.Trim(strings.TrimSpace(reqCWD), "/")
+	if relCWD == "" || relCWD == "." {
+		return defaultGuestPath
+	}
+	if defaultGuestPath == "/" {
+		return "/" + relCWD
+	}
+	return defaultGuestPath + "/" + relCWD
+}
+
+func buildWorkspaceMounts(overlay *pythondocuments.OverlayAdapter, rootSpecs []pythondocuments.RootSpec) []pythonruntime.MountSpec {
+	var mounts []pythonruntime.MountSpec
+	for _, rs := range rootSpecs {
+		if strings.HasPrefix(rs.GuestPath, "/") {
+			mounts = append(mounts, pythonruntime.MountSpec{
+				GuestPath: rs.GuestPath,
+				Namespace: pythonruntime.NamespaceWorkspace,
+				RootID:    rs.ID,
+				Branch:    rs.Branch,
+				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:  rs.ReadOnly,
 			})
 		}
 	}
-	return store, specs
-}
-
-func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.ExecutionMode {
-	switch m {
-	case pythoncatalog.ModeCode:
-		return pythonruntime.ModeCode
-	case pythoncatalog.ModeScript:
-		return pythonruntime.ModeScript
-	case pythoncatalog.ModeModule:
-		return pythonruntime.ModeModule
-	case pythoncatalog.ModeStdin:
-		return pythonruntime.ModeStdin
-	default:
-		return pythonruntime.ExecutionMode(m)
-	}
+	return mounts
 }

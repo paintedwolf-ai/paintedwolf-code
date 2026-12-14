@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -170,10 +171,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 	if ent == nil {
 		ent = CryptoEntropy{}
 	}
-	wsMount := cfg.WorkspaceMount
-	if strings.TrimSpace(wsMount) == "" {
-		wsMount = DefaultGuestWorkspaceMount
-	}
+	wsMount := strings.TrimSpace(cfg.WorkspaceMount)
 	if strings.TrimSpace(cfg.ScratchRoot) != "" {
 		if err := os.MkdirAll(cfg.ScratchRoot, 0o700); err != nil {
 			lib.Close()
@@ -368,17 +366,38 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		})
 	}
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
+	gate := resolveInvocationViewGate(r.useTrustedBootstrap, inv)
+	accounting := NewExecutionAccounting()
 
-	argv, err := r.nativeInvocationArgs(inv)
+	var (
+		invScratch    string
+		privateTempFS *ConfinedTempFS
+		tempGuestPath = strings.TrimSpace(inv.TempGuestPath)
+	)
+	if inv.TempHostFS == nil {
+		lease, leaseErr := createLeasedScratchDir(r.scratchRoot, r.entropy)
+		if leaseErr != nil {
+			return nil, leaseErr
+		}
+		invScratch = lease.Dir()
+		privateTempFS, err = NewConfinedTempFS(invScratch, false, nil)
+		if err != nil {
+			lease.Release()
+			return nil, fmt.Errorf("open confined per-invocation scratch dir: %w", err)
+		}
+		defer func() {
+			_ = privateTempFS.Close()
+			lease.Release()
+		}()
+		if tempGuestPath == "" {
+			tempGuestPath = filepath.ToSlash(invScratch)
+		}
+	}
+
+	argv, err := r.nativeInvocationArgs(inv, tempGuestPath)
 	if err != nil {
 		return nil, err
 	}
-
-	invScratch, err := os.MkdirTemp(r.scratchRoot, "pw-py-scratch-*")
-	if err != nil {
-		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(invScratch) }()
 
 	var stderrCapture bytes.Buffer
 	stderrTarget := io.Writer(&stderrCapture)
@@ -388,7 +407,10 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
-	preopens, wsFS := r.buildPreopens(execCtx, inv, latch, meter, invScratch)
+	preopens, err := r.buildPreopens(execCtx, inv, gate, accounting, latch, meter, privateTempFS, tempGuestPath)
+	if err != nil {
+		return nil, err
+	}
 	wasiHost := newNativeWASIHost(
 		execCtx,
 		argv,
@@ -433,10 +455,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	stopWatcher()
 
 	// Capture open write descriptor count BEFORE closing host FDs.
-	var unclosedWriteDescs int64
-	if wsFS != nil {
-		unclosedWriteDescs = wsFS.OpenWriteDescriptors()
-	}
+	unclosedWriteDescs := accounting.OpenWriteDescriptors()
 
 	// Deterministic exactly-once guest teardown after run returns.
 	inst.Free()
@@ -479,7 +498,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	return res, nil
 }
 
-func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, error) {
+func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation, tempGuestPath string) ([]string, error) {
 	if !r.useTrustedBootstrap {
 		return BuildArgv(inv)
 	}
@@ -490,10 +509,11 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 		Module:         inv.Module,
 		CLI:            inv.CLI,
 		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            normalizeGuestCWD(r.workspaceMount, inv.CWD),
+		CWD:            resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD),
 		Args:           inv.Args,
 		PackagesMount:  DefaultGuestPackagesMount,
-		ScratchMount:   DefaultGuestScratchMount,
+		ScratchMount:   tempGuestPath,
+		ActivatePath:   GuestActivatePath,
 		HTTPBridgePath: inv.HTTPBridgePath,
 	})
 }
@@ -580,10 +600,17 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 func (r *NativeEngineRuntime) buildPreopens(
 	execCtx context.Context,
 	inv Invocation,
+	gate *ViewGate,
+	accounting *ExecutionAccounting,
 	latch *StopLatch,
 	meter *WorkMeter,
-	invScratch string,
-) ([]nativePreopen, *WorkspaceSysFS) {
+	privateTempFS *ConfinedTempFS,
+	tempGuestPath string,
+) ([]nativePreopen, error) {
+	docMounts, err := buildDocumentSysMounts(execCtx, inv, r.workspaceMount, gate, accounting, latch, meter)
+	if err != nil {
+		return nil, err
+	}
 	var out []nativePreopen
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
@@ -596,25 +623,27 @@ func (r *NativeEngineRuntime) buildPreopens(
 			}
 		}
 	}
-	if invScratch != "" {
-		out = append(out, nativePreopen{guestPath: DefaultGuestScratchMount, fs: newHostDirSysFS(invScratch, false)})
+	if inv.TempHostFS != nil && tempGuestPath != "" {
+		out = append(out, nativePreopen{guestPath: tempGuestPath, fs: inv.TempHostFS})
+	} else if privateTempFS != nil && tempGuestPath != "" {
+		out = append(out, nativePreopen{guestPath: tempGuestPath, fs: privateTempFS})
 	}
-	var wsFS *WorkspaceSysFS
-	if inv.Workspace != nil {
-		wsFS = NewWorkspaceSysFS(WorkspaceSysFSConfig{
-			Context:     execCtx,
-			ExecutionID: inv.ExecutionID,
-			Namespace:   NamespaceWorkspace,
-			Adapter:     inv.Workspace,
-			Observer:    inv.Observer,
-			Latch:       latch,
-			Meter:       meter,
+	for _, dm := range docMounts {
+		out = append(out, nativePreopen{guestPath: dm.guestPath, fs: dm.fs})
+	}
+	var httpBridgeFS = inv.ExtraSysMounts[GuestControlBridgeMount]
+	if gate != nil || httpBridgeFS != nil {
+		out = append(out, nativePreopen{
+			guestPath: GuestControlBridgeMount,
+			fs:        newControlBridgeFS(gate, httpBridgeFS, latch),
 		})
-		out = append(out, nativePreopen{guestPath: r.workspaceMount, fs: wsFS})
 	}
 	if len(inv.ExtraSysMounts) > 0 {
 		mounts := make([]string, 0, len(inv.ExtraSysMounts))
 		for k := range inv.ExtraSysMounts {
+			if k == GuestControlBridgeMount {
+				continue
+			}
 			mounts = append(mounts, k)
 		}
 		sort.Strings(mounts)
@@ -624,7 +653,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 			}
 		}
 	}
-	return out, wsFS
+	return out, nil
 }
 
 // contextEndedStop is the stop a run records when its context ends.
