@@ -2,6 +2,7 @@ package history
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -226,11 +227,12 @@ type viewSplice struct {
 	openerFirst     bool
 }
 
-// planViewSplice replaces only intent < ord <= min(covered, workingSetStart-1).
+// planViewSplice replaces only intent < ord <= min(effectiveCovered, workingSetStart-1).
 // A summary range spanning the boundary is never clipped: the canonical suffix
 // starts after it, so summarized exchanges are not presented twice.
 func planViewSplice(history []api.Message, view *store.CompactionView, start int64) viewSplice {
-	plan := viewSplice{intentIdx: -1, replacedThrough: view.CoveredThroughOrd}
+	covered := viewEffectiveCoveredThrough(view, history)
+	plan := viewSplice{intentIdx: -1, replacedThrough: covered}
 	idx := api.UserIntentBoundary(history) - 1
 	if idx < 0 || history[idx].Ord <= 0 {
 		return plan
@@ -244,9 +246,117 @@ func planViewSplice(history []api.Message, view *store.CompactionView, start int
 		start = firstExchangeAfter(after, summarized)
 	}
 	plan.intentIdx, plan.intentOrd = idx, history[idx].Ord
-	plan.replacedThrough = min(view.CoveredThroughOrd, start-1)
+	plan.replacedThrough = min(covered, start-1)
 	plan.openerFirst = summarized > plan.intentOrd
 	return plan
+}
+
+// viewEffectiveCoveredThrough returns the highest canonical ordinal safely
+// covered by view without exposing a tail shortfall or an uncompacted gap
+// between view.Continuation.ThroughOrd and view.CoveredThroughOrd.
+func viewEffectiveCoveredThrough(view *store.CompactionView, canonical []api.Message) int64 {
+	if view == nil || view.CoveredThroughOrd <= 0 {
+		return 0
+	}
+	covered := view.CoveredThroughOrd
+	summarized := int64(0)
+	if view.Continuation != nil {
+		summarized = view.Continuation.ThroughOrd
+	}
+	var maxViewOrd int64
+	viewByOrd := make(map[int64]api.Message, len(view.Messages))
+	viewByID := make(map[string]api.Message, len(view.Messages))
+	calls := make(map[string]bool)
+	drafts := make(map[string]bool)
+	for _, msg := range view.Messages {
+		if msg.Ord > maxViewOrd {
+			maxViewOrd = msg.Ord
+		}
+		if msg.Ord > 0 {
+			viewByOrd[msg.Ord] = msg
+		}
+		if msg.ID != "" {
+			viewByID[msg.ID] = msg
+		}
+		if msg.Role == api.MessageRoleAssistant {
+			if msg.ID != "" {
+				drafts[msg.ID] = true
+			}
+			for _, tc := range msg.ToolCalls {
+				if id := strings.TrimSpace(tc.ID); id != "" {
+					calls[id] = true
+				}
+			}
+		}
+	}
+	if tailCap := max(summarized, maxViewOrd); tailCap < covered {
+		covered = tailCap
+	}
+	prevOrd := summarized
+	for _, msg := range view.Messages {
+		if msg.Ord <= summarized || msg.Ord > covered {
+			continue
+		}
+		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
+			if id := strings.TrimSpace(msg.ToolResult.ToolCallID); id != "" && !calls[id] {
+				capOrd := prevOrd
+				if asst, ok := viewByID[msg.ToolResult.AssistantMessageID]; ok && asst.Ord > 0 {
+					capOrd = min(capOrd, asst.Ord-1)
+				}
+				covered = min(covered, max(summarized, capOrd))
+				break
+			}
+		}
+		if target := api.DraftRecoveryTarget(msg); target != "" && !drafts[target] {
+			covered = min(covered, max(summarized, prevOrd))
+			break
+		}
+		if msg.Ord > prevOrd {
+			prevOrd = msg.Ord
+		}
+	}
+	if len(canonical) == 0 || covered <= summarized {
+		return covered
+	}
+	intentOrd := int64(0)
+	if idx := api.UserIntentBoundary(canonical) - 1; idx >= 0 && canonical[idx].Ord > 0 {
+		intentOrd = canonical[idx].Ord
+	}
+	minCheckOrd := summarized
+	if minCheckOrd == 0 && intentOrd > 0 {
+		minCheckOrd = intentOrd
+	}
+	promptCanonical := api.DropDerivedMidTurnNotes(api.FilterPromptHistory(canonical))
+	callOwnerOrd := make(map[string]int64)
+	for _, row := range promptCanonical {
+		if row.Role == api.MessageRoleAssistant && row.Ord > 0 {
+			for _, tc := range row.ToolCalls {
+				if id := strings.TrimSpace(tc.ID); id != "" {
+					callOwnerOrd[id] = row.Ord
+				}
+			}
+		}
+	}
+	for _, row := range promptCanonical {
+		if row.Ord <= minCheckOrd || row.Ord > covered || (intentOrd > 0 && row.Ord == intentOrd) {
+			continue
+		}
+		viewMsg, ok := viewByID[row.ID]
+		if !ok {
+			viewMsg, ok = viewByOrd[row.Ord]
+		}
+		if !ok || (row.Role == api.MessageRoleAssistant && len(row.ToolCalls) > len(viewMsg.ToolCalls)) {
+			gapOrd := row.Ord
+			if row.Role == api.MessageRoleTool && row.ToolResult != nil {
+				if ownerOrd, hasOwner := callOwnerOrd[strings.TrimSpace(row.ToolResult.ToolCallID)]; hasOwner && ownerOrd > 0 && ownerOrd < gapOrd {
+					gapOrd = ownerOrd
+				}
+			}
+			covered = min(covered, max(summarized, gapOrd-1))
+			break
+		}
+	}
+	return covered
 }
 
 func firstExchangeAfter(rows []api.Message, ord int64) int64 {
