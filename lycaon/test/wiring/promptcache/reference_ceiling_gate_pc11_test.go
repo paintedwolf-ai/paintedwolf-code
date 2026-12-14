@@ -7349,8 +7349,8 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	//     spawn guidance when task is offered.
 	askPlan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "observe_investigate", SessionMode: api.SessionModeAsk}, 1)
 	testutil.FailErr(t, "CompileToolPlan observe_investigate Ask", err)
-	if askPlan.Addressable("task") {
-		t.Fatalf("observe_investigate in Ask mode must clamp deferred task via applyAskCatalogCeiling")
+	if askPlan.Addressable("update_progress") || askPlan.Addressable("ask_user") {
+		t.Fatalf("observe_investigate in Ask mode without active workflow must omit update_progress and ask_user")
 	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
