@@ -111,7 +111,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 		}
 	}
 	for i, cond := range reg.Conditions {
-		satisfied := false
+		var satisfied bool
 		switch cond.Kind {
 		case "all_workers_idle":
 			satisfied = snap.HasWorkerCycle && snap.AllWorkersIdle
