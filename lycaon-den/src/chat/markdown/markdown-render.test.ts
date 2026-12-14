@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { createMemo, createRoot } from "solid-js";
+import { createMemo, createRoot, flush } from "solid-js";
 import { marked } from "marked";
 import {
   recordChatLocations,
@@ -733,7 +733,7 @@ describe("project-scoped location cache invalidation", () => {
       expect(runsB).toBe(1);
       const parsesAfterInitial = parseSpy.mock.calls.length;
 
-      refreshChatLocations(projectA);
+      flush(() => refreshChatLocations(projectA));
       expect(htmlA()).toContain(`data-tip="/${outPath}"`);
       expect(htmlB()).toContain(`data-tip="/${outPath}"`);
       expect(runsA).toBe(1);
@@ -751,7 +751,7 @@ describe("project-scoped location cache invalidation", () => {
         hidden: false,
         available: true,
       };
-      recordChatLocations(projectA, [locationA]);
+      flush(() => recordChatLocations(projectA, [locationA]));
       expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
       expect(runsA).toBe(2);
       expect(runsB).toBe(1);
@@ -766,7 +766,7 @@ describe("project-scoped location cache invalidation", () => {
       expect(cachedB).toContain(`data-tip="/${outPath}"`);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
 
-      recordChatLocations(projectA, [{ ...locationA }]);
+      flush(() => recordChatLocations(projectA, [{ ...locationA }]));
       expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
       expect(runsA).toBe(2);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
