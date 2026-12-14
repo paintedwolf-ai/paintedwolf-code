@@ -499,7 +499,7 @@ func TestOneLiveConfigBoundsEveryRequestAC_KV_09(t *testing.T) {
 
 func TestRestoredCoverageNeverClipsSummaryProse(t *testing.T) {
 	prior := &messageview.Continuation{ThroughOrd: 80, SummaryThroughOrd: 60, Reason: "summarized", RecordedRows: 3,
-		Summary: messageview.ContinuationSummary{Facts: []string{"fact"}},
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "fact", StartOrd: 1, EndOrd: 60}}},
 		Sources: []messageview.ContinuationSource{{MessageID: "kept", Ord: 40, Command: "go test ./inventory"}, {MessageID: "restored", Ord: 70, Conclusion: "Inventory checks passed."}}}
 	for _, tc := range []struct {
 		name      string

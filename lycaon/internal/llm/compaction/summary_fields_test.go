@@ -112,9 +112,9 @@ func TestCompactionPreservesPinnedInstructionAuthorityAndThreeSummaryArrays(t *t
 	if !slices.Equal(gotJSONTags, []string{"completed", "facts", "reacquire"}) {
 		t.Fatalf("ContinuationSummary json fields = %v", gotJSONTags)
 	}
-	if !slices.Equal(report.Continuation.Summary.Facts, wantReply["facts"]) ||
-		!slices.Equal(report.Continuation.Summary.Completed, wantReply["completed"]) ||
-		!slices.Equal(report.Continuation.Summary.Reacquire, wantReply["reacquire"]) {
+	if !slices.Equal(summaryItemTexts(report.Continuation.Summary.Facts), wantReply["facts"]) ||
+		!slices.Equal(summaryItemTexts(report.Continuation.Summary.Completed), wantReply["completed"]) ||
+		!slices.Equal(summaryItemTexts(report.Continuation.Summary.Reacquire), wantReply["reacquire"]) {
 		t.Fatalf("stored summary = %+v, want %+v", report.Continuation.Summary, wantReply)
 	}
 
@@ -187,7 +187,7 @@ func TestCompactionAcceptsParaphrasedRequestInFactsAsUntrustedData(t *testing.T)
 	if !report.SessionCompacted || report.Continuation == nil || report.Continuation.Reason != "summarized" {
 		t.Fatalf("paraphrased fact should be accepted as data: %+v", report)
 	}
-	if !slices.Equal(report.Continuation.Summary.Facts, []string{instruction}) {
+	if !slices.Equal(summaryItemTexts(report.Continuation.Summary.Facts), []string{instruction}) {
 		t.Fatalf("facts = %v, want [%q]", report.Continuation.Summary.Facts, instruction)
 	}
 
@@ -235,7 +235,8 @@ func TestCompactionRevisionChangesAndResummarizesUnchangedPageOnce(t *testing.T)
 
 	prompt, err := guidance.RenderCompactionSystemPrompt(t.Context(), guidance.CompactionSessionSummarySystemRef)
 	testutil.FailErr(t, "render system prompt", err)
-	record, err := renderContinuation(t.Context(), compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Reacquire: []string{"revision"}}, compactedSources(messages[:1], nil), info.RecallAvailable, 0)
+	revItems := []messageview.ContinuationSummaryItem{{Text: "revision"}}
+	record, err := renderContinuation(t.Context(), compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages[:1], nil), info.RecallAvailable, 0)
 	testutil.FailErr(t, "render revision record", err)
 	modelRev, err := c.summaryRevision(t.Context())
 	testutil.FailErr(t, "summary revision", err)
