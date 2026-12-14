@@ -489,7 +489,7 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["host_resources"]))
 		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["any_of_tools"]))
+		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Body))
 		memoKey = string(h.Sum(nil))
@@ -612,7 +612,7 @@ func evalSkillRenderedReach(
 		return true
 	}
 	for _, tool := range anyOf {
-		if offered[tool] {
+		if reachable[tool] {
 			return true
 		}
 	}
