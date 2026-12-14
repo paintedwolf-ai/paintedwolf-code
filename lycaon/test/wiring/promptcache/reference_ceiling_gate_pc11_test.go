@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -47,22 +50,24 @@ type PC11ReferenceCheckpointCost struct {
 // inputs used to drive the independent reference oracle (zero dependence on
 // observed candidate usage or historical baseline cost).
 type PC11ReferenceDerivationInputs struct {
-	Workload                   string `json:"workload"`
-	WindowMode                 string `json:"window_mode"`
-	Route                      string `json:"route"`
-	Model                      string `json:"model"`
-	TariffName                 string `json:"tariff_name"`
-	PhysicalWindowTokens       int    `json:"physical_window_tokens"`
-	EffectiveLiveBudgetTokens  int    `json:"effective_live_budget_tokens"`
-	MaxForegroundInputTokens   int    `json:"max_foreground_input_tokens"`
-	PhysicalResidualTokens     int    `json:"physical_residual_tokens"`
-	FramingAllowanceTokens     int    `json:"framing_allowance_tokens"`
-	ScriptedStandingTokens     int    `json:"scripted_standing_tokens"`
-	ScriptedVolatileTailTokens int    `json:"scripted_volatile_tail_tokens"`
-	MinEligiblePrefixTokens    int    `json:"min_eligible_prefix_tokens"`
-	ExpectedCoordCalls         int    `json:"expected_coord_calls"`
-	ExpectedWorkerCalls        int    `json:"expected_worker_calls"`
-	ExpectedMinUtilityCalls    int    `json:"expected_min_utility_calls"`
+	Workload                     string `json:"workload"`
+	WindowMode                   string `json:"window_mode"`
+	Route                        string `json:"route"`
+	Model                        string `json:"model"`
+	TariffName                   string `json:"tariff_name"`
+	PhysicalWindowTokens         int    `json:"physical_window_tokens"`
+	EffectiveLiveBudgetTokens    int    `json:"effective_live_budget_tokens"`
+	MaxForegroundInputTokens     int    `json:"max_foreground_input_tokens"`
+	PhysicalResidualTokens       int    `json:"physical_residual_tokens"`
+	FramingAllowanceTokens       int    `json:"framing_allowance_tokens"`
+	ScriptedStandingTokens       int    `json:"scripted_standing_tokens"`
+	ScriptedStandingDriverTokens int    `json:"scripted_standing_driver_tokens"`
+	ScriptedVolatileTailTokens   int    `json:"scripted_volatile_tail_tokens"`
+	MaxLiveHistoryRows           int    `json:"max_live_history_rows"`
+	MinEligiblePrefixTokens      int    `json:"min_eligible_prefix_tokens"`
+	ExpectedCoordCalls           int    `json:"expected_coord_calls"`
+	ExpectedWorkerCalls          int    `json:"expected_worker_calls"`
+	ExpectedMinUtilityCalls      int    `json:"expected_min_utility_calls"`
 }
 
 // PC11ReferenceObserved summarizes simulator-replayed metrics for one cell.
@@ -468,7 +473,21 @@ func measurePC11ScriptedOccurrences(
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
 ) (pc11ScriptedOccurrenceSizes, error) {
-	firstTok, err := counter.Count(host48FirstPrompt(workload))
+	fixedTime := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+
+	// Session-start messages[0] context: pre-history AGENTS.md policy delivery
+	// (appended after the 1h standing prefixIdx and covered by the 5m history
+	// breakpoint in assembly/engine.go:295-303) + first user prompt.
+	preHistoryAgentsMD := ""
+	if workload == "review_short" || workload == "implementation_long" {
+		agentsInjectHeader, err := config.Read(config.Rel("packs/painted-wolf/platform/host/bindings/inject-agents-md.yaml"))
+		if err != nil {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("read inject-agents-md.yaml: %w", err)
+		}
+		preHistoryAgentsMD = string(agentsInjectHeader) + "\n" +
+			strings.Repeat("Review policy rule. ", 200) + "\nNested docs policy.\n"
+	}
+	firstTok, err := pc11CountPair(counter, preHistoryAgentsMD, host48FirstPrompt(workload))
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -479,27 +498,29 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	reqTaskBody := `{"loaded":["task"],"status":"ok","tools":[{"name":"task","description":"Dispatch bounded parallel worker legs for focused research or implementation."}]}`
 	reqTaskTok, err := pc11CountPair(counter,
-		`{"id":"call_wf_load_task","name":"request_tools","arguments":{"need":"task"}}`,
-		`{"role":"tool","tool_call_id":"call_wf_load_task","content":{"loaded":["task"]}}`,
+		`{"type":"tool_use","id":"call_wf_load_task","name":"request_tools","input":{"need":"task"}}`,
+		datamark.Frame("tool:request_tools", reqTaskBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	fanoutBody := `{"dispatched":[{"job_id":"job_a","name":"worker-a","profile":"repo-researcher","status":"running"},{"job_id":"job_b","name":"worker-b","profile":"repo-researcher","status":"running"},{"job_id":"job_c","name":"worker-c","profile":"repo-researcher","status":"running"}]}`
 	fanoutTok, err := pc11CountPair(counter,
-		`[{"id":"call_wf_a","name":"task","arguments":{"profile":"repo-researcher","name":"worker-a","prompt":"Inspect worker_a.go and report WorkerAnchorA."}},`+
-			`{"id":"call_wf_b","name":"task","arguments":{"profile":"repo-researcher","name":"worker-b","prompt":"Inspect worker_b.go and report WorkerAnchorB."}},`+
-			`{"id":"call_wf_c","name":"task","arguments":{"profile":"repo-researcher","name":"worker-c","prompt":"Inspect worker_c.go and report WorkerAnchorC."}}]`,
-		`{"worker_a":{"status":"started"},"worker_b":{"status":"started"},"worker_c":{"status":"started"}}`,
+		`[{"type":"tool_use","id":"call_wf_a","name":"task","input":{"profile":"repo-researcher","name":"worker-a","prompt":"Inspect worker_a.go and report WorkerAnchorA."}},`+
+			`{"type":"tool_use","id":"call_wf_b","name":"task","input":{"profile":"repo-researcher","name":"worker-b","prompt":"Inspect worker_b.go and report WorkerAnchorB."}},`+
+			`{"type":"tool_use","id":"call_wf_c","name":"task","input":{"profile":"repo-researcher","name":"worker-c","prompt":"Inspect worker_c.go and report WorkerAnchorC."}}]`,
+		datamark.Frame("tool:task", fanoutBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	updProgTok, err := pc11CountPair(counter,
-		`{"id":"call_wf_progress_done","name":"update_progress","arguments":{"update":[{"id":"p1","state":"done"}]}}`,
-		`{"role":"tool","tool_call_id":"call_wf_progress_done","content":{"ok":true,"items":[{"id":"p1","state":"done"}]}}`,
+		`{"type":"tool_use","id":"call_wf_progress_done","name":"update_progress","input":{"update":[{"id":"p1","state":"done"}]}}`,
+		datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -514,8 +535,9 @@ func measurePC11ScriptedOccurrences(
 		}
 	}
 	modFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\n%s", filler)
-	modCall := `{"id":"call_h48_001","type":"function","function":{"name":"command","arguments":"{\"command\":\"cat pkg/mod001.go\"}"}}`
-	modEnv := `{"role":"tool","tool_call_id":"call_h48_001","content":{"exit_code":0,"stdout":"","stderr":"","source_ref":"transcript:1:1"}}`
+	modCall := `{"type":"tool_use","id":"call_h48_001","name":"command","input":{"command":"cat pkg/mod001.go"}}`
+	modReceipt := fmt.Sprintf(`{"command":"cat pkg/mod001.go","cwd":"/workspace","exit_code":0,"duration_ms":2,"stdout":%q,"stderr":"","source_ref":"transcript:1:1","truncated":false}`, modFile)
+	modFramed := datamark.Frame("tool:command", modReceipt, fixedTime)
 	modFileTok, err := counter.Count(modFile)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -524,46 +546,50 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modEnvTok, err := counter.Count(modEnv)
+	modFramedTok, err := counter.Count(modFramed)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	writeImplReceipt := fmt.Sprintf(`{"command":"printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go","cwd":"/workspace","exit_code":0,"duration_ms":2,"stdout":"","stderr":"","source_ref":"transcript:296:1"}`, windowMode)
 	writeImplTok, err := pc11CountPair(counter,
-		fmt.Sprintf(`{"id":"call_h48_write_296","name":"command","arguments":{"command":"printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go"}}`, windowMode),
-		`{"role":"tool","tool_call_id":"call_h48_write_296","content":{"exit_code":0,"stdout":"","stderr":""}}`,
+		fmt.Sprintf(`{"type":"tool_use","id":"call_h48_write_296","name":"command","input":{"command":"printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go"}}`, windowMode),
+		datamark.Frame("tool:command", writeImplReceipt, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	recIdxBody := `{"through_ord":900,"search":"H48Anchor001","matches":[{"message_id":"msg-h48-001","ord":2,"source_seq":1,"role":"tool","tool_name":"command","snippet":"func H48Anchor001() string { return \"v-001\" }"}]}`
 	recIdxTok, err := pc11CountPair(counter,
-		`{"id":"call_h48_rec_idx","name":"recall","arguments":{"history":{"through_ord":900,"search":"H48Anchor001"}}}`,
-		`{"role":"tool","tool_call_id":"call_h48_rec_idx","content":{"matches":[{"message_id":"msg-1","source_seq":1,"snippet":"func H48Anchor001() string"}]}}`,
+		`{"type":"tool_use","id":"call_h48_rec_idx","name":"recall","input":{"history":{"through_ord":900,"search":"H48Anchor001"}}}`,
+		datamark.Frame("tool:recall", recIdxBody, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	recBodyPayload := fmt.Sprintf(`{"through_ord":900,"message_id":"msg-h48-001","source_seq":1,"format":"record","body_runes":4096,"record":{"role":"tool","tool_name":"command","content":%q}}`, modFramed)
 	recBodyTok, err := pc11CountPair(counter,
-		`{"id":"call_h48_rec_body","name":"recall","arguments":{"history":{"through_ord":900,"message_id":"msg-1","source_seq":1,"format":"record","body_runes":4096}}}`,
-		fmt.Sprintf(`{"role":"tool","tool_call_id":"call_h48_rec_body","content":{"message_id":"msg-1","source_seq":1,"body":%q}}`, modFile),
+		`{"type":"tool_use","id":"call_h48_rec_body","name":"recall","input":{"history":{"through_ord":900,"message_id":"msg-h48-001","source_seq":1,"format":"record","body_runes":4096}}}`,
+		datamark.Frame("tool:recall", recBodyPayload, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
+	workerReceipt := `{"command":"cat worker_a.go","cwd":"/workspace","exit_code":0,"duration_ms":2,"stdout":"package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n","stderr":"","source_ref":"transcript:1:1"}`
 	workerReadTok, err := pc11CountPair(counter,
-		`{"id":"call_w_a_1","name":"command","arguments":{"command":"cat worker_a.go"}}`,
-		"package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n",
+		`{"type":"tool_use","id":"call_w_a_1","name":"command","input":{"command":"cat worker_a.go"}}`,
+		datamark.Frame("tool:command", workerReceipt, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 
 	workerCompTok, err := pc11CountPair(counter,
-		`{"id":"call_w_a_2","name":"complete_leg","arguments":{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}}`,
-		`{"role":"tool","tool_call_id":"call_w_a_2","content":{"ok":true}}`,
+		`{"type":"tool_use","id":"call_w_a_2","name":"complete_leg","input":{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}}`,
+		datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime),
 	)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -575,7 +601,7 @@ func measurePC11ScriptedOccurrences(
 		fanoutDispatch3:    min(chunkThreshold, fanoutTok),
 		updateProgress:     min(chunkThreshold, updProgTok),
 		catModTurnMin:      modFileTok + modCallTok,
-		catModTurnCap:      min(chunkThreshold, modFileTok+modCallTok+modEnvTok),
+		catModTurnCap:      min(chunkThreshold, modCallTok+modFramedTok),
 		writeImplTurn:      min(chunkThreshold, writeImplTok),
 		restartBoot2Turn:   min(chunkThreshold, restartBoot2Tok),
 		recallIndexTurn:    min(chunkThreshold, recIdxTok),
@@ -674,19 +700,6 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
-	agentsMDTokens := 0
-	if workload == "review_short" || workload == "implementation_long" {
-		rootMD, err := counter.Count(strings.Repeat("Review policy rule. ", 200))
-		if err != nil {
-			return pc11ExecutableSourceCounts{}, err
-		}
-		nestedMD, err := counter.Count("Nested docs policy.\n")
-		if err != nil {
-			return pc11ExecutableSourceCounts{}, err
-		}
-		agentsMDTokens = rootMD + nestedMD
-	}
-
 	occ, err := measurePC11ScriptedOccurrences(workload, windowMode, cfg.ChunkTokenThreshold, counter)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -720,6 +733,9 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
+	// Standing prefix (1h breakpoint) ends BEFORE pre-history AGENTS.md
+	// (assembly/engine.go:290-303), so AGENTS.md is counted strictly in step 1
+	// history (messages[0]) and never double-counted in standing.
 	minEligible := profile.Bounds.MinEligible
 	isBuild := workload == "implementation_long" || workload == "worker_fanout"
 	coordPrompt := askPromptTokens
@@ -731,16 +747,16 @@ func measurePC11ExecutableScriptedSources(
 		volatileBase = execStateTok + spawnInjectTok
 	}
 
-	coordDriver := coordPrompt + agentsMDTokens + coordTools
-	coordMin := max(minEligible, coordPrompt+agentsMDTokens)
+	coordDriver := coordPrompt + coordTools
+	coordMin := max(minEligible, coordPrompt)
 	workerMin := max(minEligible, workerPromptTokens+workerToolTok)
 
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:    coordMin,
 		coordStandingDriver: coordDriver,
-		fanoutPhase2Driver:  buildPromptTokens + agentsMDTokens + buildPlusTaskTok,
-		fanoutPhase3Driver:  parkPromptTokens + agentsMDTokens + parkToolTok,
-		fanoutPhase3Min:     max(minEligible, parkPromptTokens+agentsMDTokens),
+		fanoutPhase2Driver:  buildPromptTokens + buildPlusTaskTok,
+		fanoutPhase3Driver:  parkPromptTokens + parkToolTok,
+		fanoutPhase3Min:     max(minEligible, parkPromptTokens),
 		workerStandingMin:   workerMin,
 		occ:                 occ,
 		volatileTailBase:    volatileBase,
@@ -827,6 +843,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	framingAllowance := max(64, coordAllow.FramingAllowanceTokens)
 	hardCeiling := min(manifest.Window.EffectiveLiveBudgetTokens, maxForeground)
 	fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
+	// Row-count compaction bound from canonicalTailBounds (canonical_window.go:21):
+	// min(MaxCompactionRows, max(UncompactedLimit, effectiveLiveBudget/512)).
+	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.EffectiveLiveBudgetTokens/512))
+	rowReserve := min(history.PrefixGridRowStep, maxLiveRows/2)
 
 	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, cfg, profile, counter)
 	if err != nil {
@@ -842,22 +862,24 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	titleCap := min(1024, physicalResidual)
 
 	inputs := PC11ReferenceDerivationInputs{
-		Workload:                   workload,
-		WindowMode:                 winSpec.ID,
-		Route:                      routeKind,
-		Model:                      modelID,
-		TariffName:                 sched.Name,
-		PhysicalWindowTokens:       manifest.Window.PhysicalWindowTokens,
-		EffectiveLiveBudgetTokens:  manifest.Window.EffectiveLiveBudgetTokens,
-		MaxForegroundInputTokens:   maxForeground,
-		PhysicalResidualTokens:     physicalResidual,
-		FramingAllowanceTokens:     framingAllowance,
-		ScriptedStandingTokens:     coordStandingDriver,
-		ScriptedVolatileTailTokens: src.volatileTailBase,
-		MinEligiblePrefixTokens:    profile.Bounds.MinEligible,
-		ExpectedCoordCalls:         wSpec.coordCalls,
-		ExpectedWorkerCalls:        wSpec.workerCalls,
-		ExpectedMinUtilityCalls:    wSpec.minUtilityCalls,
+		Workload:                     workload,
+		WindowMode:                   winSpec.ID,
+		Route:                        routeKind,
+		Model:                        modelID,
+		TariffName:                   sched.Name,
+		PhysicalWindowTokens:         manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens:    manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:     maxForeground,
+		PhysicalResidualTokens:       physicalResidual,
+		FramingAllowanceTokens:       framingAllowance,
+		ScriptedStandingTokens:       coordStandingDriver,
+		ScriptedStandingDriverTokens: coordStandingDriver,
+		ScriptedVolatileTailTokens:   src.volatileTailBase,
+		MaxLiveHistoryRows:           maxLiveRows,
+		MinEligiblePrefixTokens:      profile.Bounds.MinEligible,
+		ExpectedCoordCalls:           wSpec.coordCalls,
+		ExpectedWorkerCalls:          wSpec.workerCalls,
+		ExpectedMinUtilityCalls:      wSpec.minUtilityCalls,
 	}
 
 	steps := make([]pc11ScriptedStepSpec, 0, wSpec.coordCalls+wSpec.workerCalls+wSpec.minUtilityCalls)
@@ -872,11 +894,16 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	curHistDriver := 0
 	curHistCap := 0
 	curHistMin := 0
+	curRows := 0
 	cutCount := 0
 	firstCutStep := 0
 
 	for step := 1; step <= wSpec.coordCalls; step++ {
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
+		stepRows := 2 // assistant tool_use + user tool_result
+		if step == 1 {
+			stepRows = 1 // opening user prompt
+		}
 		stepStandingDriver := coordStandingDriver
 		stepStandingMin := coordStandingMin
 		stepVolatile := src.volatileTailBase
@@ -894,16 +921,28 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepPerSendOverhead := stepVolatile + framingAllowance
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
+		tokenOverflow := stepStandingDriver+curHistDriver+stepNewCap+stepPerSendOverhead > hardCeiling
+		rowOverflow := curRows+stepRows > maxLiveRows
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if stepStandingDriver+curHistDriver+stepNewCap+stepPerSendOverhead > hardCeiling {
+		if tokenOverflow || rowOverflow {
 			authorizedCut = true
 			cutCount++
 			if firstCutStep == 0 {
 				firstCutStep = step
 			}
+			const protectedTailRows = 8 // compaction.yaml: prune_protect_tail_messages
 			targetRoom := max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead)
+			if rowOverflow && curRows > 0 {
+				targetRows := max(protectedTailRows, maxLiveRows-rowReserve-stepRows)
+				rowScaledRoom := (curHistDriver * min(curRows, targetRows)) / curRows
+				targetRoom = min(targetRoom, rowScaledRoom)
+				curRows = min(curRows, targetRows)
+			} else if curHistDriver > 0 {
+				keptRows := (curRows * min(curHistDriver, targetRoom)) / curHistDriver
+				curRows = min(curRows, max(protectedTailRows, keptRows))
+			}
 			retDriver := min(curHistDriver, targetRoom)
 			retCap = min(curHistCap, targetRoom)
 			retMin = min(curHistMin, retCap)
@@ -911,10 +950,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			curHistCap = retCap
 			curHistMin = retMin
 		}
-		// Accrue ONLY actual scripted history tokens (never volatile tail or framing overhead).
+		// Accrue ONLY actual scripted history tokens & rows (never volatile tail or framing overhead).
 		curHistDriver += stepNewCap
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
+		curRows += stepRows
 
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                     modelcall.ProducerCoordinator,
@@ -1773,22 +1813,24 @@ func buildPC11SyntheticReviewShortPlan(
 	coordAllow, _ := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
 	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
 	inputs := PC11ReferenceDerivationInputs{
-		Workload:                   "review_short",
-		WindowMode:                 winSpec.ID,
-		Route:                      routeKind,
-		Model:                      modelID,
-		TariffName:                 sched.Name,
-		PhysicalWindowTokens:       manifest.Window.PhysicalWindowTokens,
-		EffectiveLiveBudgetTokens:  manifest.Window.EffectiveLiveBudgetTokens,
-		MaxForegroundInputTokens:   coordAllow.MaxInputTokensPerSend,
-		PhysicalResidualTokens:     physicalResidual,
-		FramingAllowanceTokens:     0,
-		ScriptedStandingTokens:     pc11SyntheticStandingTokens,
-		ScriptedVolatileTailTokens: pc11SyntheticTailTokens,
-		MinEligiblePrefixTokens:    profile.Bounds.MinEligible,
-		ExpectedCoordCalls:         40,
-		ExpectedWorkerCalls:        0,
-		ExpectedMinUtilityCalls:    1,
+		Workload:                     "review_short",
+		WindowMode:                   winSpec.ID,
+		Route:                        routeKind,
+		Model:                        modelID,
+		TariffName:                   sched.Name,
+		PhysicalWindowTokens:         manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens:    manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:     coordAllow.MaxInputTokensPerSend,
+		PhysicalResidualTokens:       physicalResidual,
+		FramingAllowanceTokens:       0,
+		ScriptedStandingTokens:       pc11SyntheticStandingTokens,
+		ScriptedStandingDriverTokens: pc11SyntheticStandingTokens,
+		ScriptedVolatileTailTokens:   pc11SyntheticTailTokens,
+		MaxLiveHistoryRows:           history.UncompactedLimit,
+		MinEligiblePrefixTokens:      profile.Bounds.MinEligible,
+		ExpectedCoordCalls:           40,
+		ExpectedWorkerCalls:          0,
+		ExpectedMinUtilityCalls:      1,
 	}
 	steps := make([]pc11ScriptedStepSpec, 0, 41)
 	for step := 1; step <= 40; step++ {
@@ -2195,20 +2237,26 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				)
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest 32k_auto", planErr)
 
-				// Derive expected first overflow strictly from scripted fit math.
+				// Derive expected first overflow strictly from scripted token & row fit math.
 				hardCeiling := min(man32k.Window.EffectiveLiveBudgetTokens, plan.inputs.MaxForegroundInputTokens)
-				perSendBase := plan.inputs.ScriptedStandingTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
+				perSendBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
 				expectedFirstCut := 0
 				accHist := 0
+				accRows := 0
 				for _, ps := range plan.steps {
 					if ps.producer != modelcall.ProducerCoordinator {
 						continue
 					}
-					if perSendBase+accHist+ps.newHistoryCapTokens > hardCeiling {
+					stepRows := 2
+					if ps.occurrenceIndex == 1 {
+						stepRows = 1
+					}
+					if perSendBase+accHist+ps.newHistoryCapTokens > hardCeiling || accRows+stepRows > plan.inputs.MaxLiveHistoryRows {
 						expectedFirstCut = ps.occurrenceIndex
 						break
 					}
 					accHist += ps.newHistoryCapTokens
+					accRows += stepRows
 				}
 				if expectedFirstCut <= 2 || plan.firstAuthorizedCutStep != expectedFirstCut {
 					t.Fatalf("implementation_long/32k_auto first_authorized_cut_step = %d, want scripted overflow step %d (>2)",
