@@ -154,15 +154,28 @@ func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *te
 		armed <- struct{}{}
 		return ch
 	}
-	fireTicks := func() {
-		tickMu.Lock()
-		batch := waiters
-		waiters = nil
-		tickMu.Unlock()
-		now := time.Now()
-		for _, ch := range batch {
-			ch <- now
+	awaitArmed := func(desc string) {
+		t.Helper()
+		select {
+		case <-armed:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for timer arm: %s", desc)
 		}
+	}
+	// Fire only the most recently armed timer so an already-shown waiter never
+	// receives a stray tick after release().
+	fireLatestTick := func() {
+		t.Helper()
+		tickMu.Lock()
+		n := len(waiters)
+		if n == 0 {
+			tickMu.Unlock()
+			t.Fatal("no armed timer to fire")
+		}
+		ch := waiters[n-1]
+		waiters = waiters[:n-1]
+		tickMu.Unlock()
+		ch <- time.Now()
 	}
 
 	coordCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -183,10 +196,10 @@ func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *te
 	go func() {
 		coordDone <- files.Await(coordCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
 	}()
-	<-armed
-	fireTicks()
+	awaitArmed("coordinator initial timer")
+	fireLatestTick()
 	coordActive := recorder.next(t)
-	<-armed
+	awaitArmed("coordinator re-arm")
 
 	if coordActive.TurnID != "turn-1" || coordActive.AttemptID != "attempt-1" || coordActive.CallID != "call-coord-1" ||
 		coordActive.Role != api.ActivityCallRoleCoordinator || coordActive.LocalPhase != api.ActivityLocalPhaseCredentialWait {
@@ -200,10 +213,10 @@ func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *te
 	go func() {
 		utilDone <- files.Await(utilCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
 	}()
-	<-armed
-	fireTicks()
+	awaitArmed("utility initial timer")
+	fireLatestTick()
 	utilActive := recorder.next(t)
-	<-armed
+	awaitArmed("utility re-arm")
 	if utilActive.Role != api.ActivityCallRoleUtility || utilActive.CallID != "call-title-1" || utilActive.ActivityID == coordActive.ActivityID {
 		t.Fatalf("utility wait attribution mismatch: %+v", utilActive)
 	}
