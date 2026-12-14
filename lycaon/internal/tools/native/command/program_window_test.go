@@ -1052,7 +1052,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	testdbseed.InsertChildSession(t, f.Database, workerSess, rootSess)
 	f.Session = workerSess
 	workerBranch := fspath.CanonicalPath(t.TempDir())
-	scratchDir := fspath.CanonicalPath(t.TempDir())
+	scratchDir := fspath.CanonicalPath(f.ScratchDir)
 	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
 	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
 
@@ -1075,14 +1075,12 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 		tc.Identity.WorkerJobID = "job-worker-explicit"
 		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: workerBranch}}
 		tc.Source.WorkerBranchRoot = workerBranch
 		tc.Source.WorkerSourceRoots = []string{f.Dir}
 		tc.Source.WorkerViewBoundary = func() confine.ViewBoundary {
 			return confine.ViewBoundary{ReopenedPaths: []string{workerBranch}}
 		}
 		tc.Source.BranchWorkspace = validBranchWorkspace{}
-		tc.Host.SessionScratchDir = scratchDir
 	}
 
 	outFile := filepath.Join(target, "worker-out.txt")
