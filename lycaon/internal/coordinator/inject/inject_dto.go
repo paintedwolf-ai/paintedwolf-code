@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -147,7 +148,7 @@ type ActiveWorkflowInjectData struct {
 	FanoutPlan            string
 	FailedLeaves          []string
 	UnsatisfiedGateLeaves []string
-	GateObligations       []GateObligationView
+	GateObligations       []prompts.GateObligation
 	// AllowedAgents is the effective dispatchable roster.
 	// ExcludedAgents includes each dispatch rejection code.
 	AllowedAgents     []string
@@ -163,15 +164,6 @@ type ActiveWorkflowInjectData struct {
 	CurrentGates      []WorkflowGateState
 	PhaseExit         *PhaseExitView
 	BlueprintApproval *BlueprintApprovalView
-}
-
-// GateObligationView is one unsatisfied leaf's compact gate-feedback projection.
-type GateObligationView struct {
-	ID       string
-	Purpose  string
-	Satisfy  []string
-	Missing  []string
-	Required []string
 }
 
 // UnsatisfiedGateIDs returns current-phase gate ids that are not yet satisfied.
@@ -340,15 +332,9 @@ func AttachGateObligations(ctx context.Context, data ActiveWorkflowInjectData, c
 	if len(rows) == 0 {
 		return data
 	}
-	data.GateObligations = make([]GateObligationView, len(rows))
+	data.GateObligations = make([]prompts.GateObligation, len(rows))
 	for i, row := range rows {
-		data.GateObligations[i] = GateObligationView{
-			ID:       row.ID,
-			Purpose:  row.Purpose,
-			Satisfy:  append([]string(nil), row.Satisfy...),
-			Missing:  append([]string(nil), row.Missing...),
-			Required: append([]string(nil), row.Required...),
-		}
+		data.GateObligations[i] = prompts.GateObligation(row).Clone()
 	}
 	return data
 }
@@ -367,16 +353,6 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 	for i, g := range data.CurrentGates {
 		gateRows[i] = map[string]any{"id": g.ID, "satisfied": g.Satisfied}
 	}
-	obligationRows := make([]map[string]any, len(data.GateObligations))
-	for i, o := range data.GateObligations {
-		obligationRows[i] = map[string]any{
-			"id":       o.ID,
-			"purpose":  o.Purpose,
-			"satisfy":  append([]string(nil), o.Satisfy...),
-			"missing":  append([]string(nil), o.Missing...),
-			"required": append([]string(nil), o.Required...),
-		}
-	}
 	m := map[string]any{
 		"workflow_id":             data.WorkflowID,
 		"workflow_version":        data.WorkflowVersion,
@@ -394,7 +370,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 		"fanout_plan":             data.FanoutPlan,
 		"failed_leaves":           data.FailedLeaves,
 		"unsatisfied_gate_leaves": data.UnsatisfiedGateLeaves,
-		"gate_obligations":        obligationRows,
+		"gate_obligations":        prompts.GateObligationRows(data.GateObligations),
 		"allowed_agents":          data.AllowedAgents,
 		"excluded_agents":         ExcludedAgentRows(data.ExcludedAgents),
 		"feedback_phases":         data.FeedbackPhases,
