@@ -38,6 +38,31 @@ type ToolResultFacts struct {
 	IndexWatch indexwatch.Snapshot
 	// SourceNav carries typed source read/write/area observations by invocation identity.
 	SourceNav SourceNavObservation
+	// ReplacedFeedback records trusted host delivery identities whose raw raised
+	// feedback entry was superseded by screened/bounded post-tool advisory delivery.
+	ReplacedFeedback []FeedbackReplacement `json:"-"`
+}
+
+// FeedbackReplacement identifies one raised feedback occurrence (code + original
+// subject) replaced by post-tool advisory delivery.
+type FeedbackReplacement struct {
+	Code    string
+	Subject *api.FeedbackSubject
+}
+
+// WithReplacedFeedback records that a post-tool delivery superseded the raw
+// raised feedback entry matching (code, subject).
+func (f ToolResultFacts) WithReplacedFeedback(code string, subject *api.FeedbackSubject) ToolResultFacts {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return f
+	}
+	next := f
+	next.ReplacedFeedback = append(slices.Clone(f.ReplacedFeedback), FeedbackReplacement{
+		Code:    code,
+		Subject: cloneFeedbackSubject(subject),
+	})
+	return next
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -178,6 +203,9 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	for _, code := range other.Rendered {
 		next = next.WithRendered(code)
+	}
+	for _, rep := range other.ReplacedFeedback {
+		next = next.WithReplacedFeedback(rep.Code, rep.Subject)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next.Confine = f.Confine.Merge(other.Confine)

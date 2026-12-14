@@ -4,7 +4,6 @@ description: >
   `coordinator_profile`.
 command_effects: [read_only]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
@@ -14,21 +13,13 @@ tools:
   view_video: sticky
   record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
-  source_history: sticky
   wait: sticky
   watch: sticky
   watch_control: true
-  held_result: true
   held_stop: true
 deny_tools:
   - secret_*
   - write
-  - edit
-  - replace_lines
-  - code_rewrite
-  - jq_edit
   - chmod
   - delete
   - chown
@@ -42,3 +33,8 @@ deny_tools:
   - handoff_*
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
+recall_views:
+  - shared.findings
+  - workflow.review
+  - source.history
+  - held.call

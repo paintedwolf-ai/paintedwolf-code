@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -57,12 +58,14 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered          []string
+	plan             toolsurface.Plan
+	programs         Programs
+	programModes     ProgramModes
+	schemas          map[string]map[string]any
+	recallViews      map[string]bool
+	recallViewsKnown bool
+	known            bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -101,6 +104,33 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 func (r Request) WithSchemas(schemas map[string]map[string]any) Request {
 	r.schemas = schemas
 	return r
+}
+
+// WithRecallViews attaches the frozen per-view recall authority map to the request.
+func (r Request) WithRecallViews(allowed map[string]bool) Request {
+	if allowed == nil {
+		r.recallViews = nil
+		r.recallViewsKnown = true
+		return r
+	}
+	cp := make(map[string]bool, len(allowed))
+	for view, ok := range allowed {
+		if ok {
+			cp[strings.TrimSpace(view)] = true
+		}
+	}
+	r.recallViews = cp
+	r.recallViewsKnown = true
+	return r
+}
+
+// RecallViewAllowed reports whether view is permitted by the frozen recall view map.
+// When no view map was attached, it reports false.
+func (r Request) RecallViewAllowed(view string) bool {
+	if !r.recallViewsKnown {
+		return false
+	}
+	return r.recallViews[strings.TrimSpace(view)]
 }
 
 // ToolSchema returns the projected argument schema recorded for tool.
@@ -521,9 +551,17 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 		}
 	}
 	_, hasSchema := r.ToolSchema(call.Tool)
+	canonArgs := canonicalMap(call.Args)
+	if call.Tool == "recall" {
+		if rawRec, hasRec := canonArgs["record"]; hasRec {
+			if !recallRecordArgsAdmitted(r, rawRec, hasSchema, !call.Partial) {
+				return nil, false
+			}
+		}
+	}
 	switch r.Status(call.Tool) {
 	case Callable:
-		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
+		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonArgs) {
 			return nil, false
 		}
 		return []Call{call}, true
@@ -533,7 +571,7 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 			return []Call{load, call}, true
 		}
 		if hasSchema {
-			if !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
+			if !callArgsAdmitted(r, "", call.Tool, canonArgs) {
 				return nil, false
 			}
 			return []Call{load, call}, true
@@ -549,6 +587,10 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 
 func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool {
 	for key, val := range args {
+		// Sequence already validates recall.record against the view contract and authority.
+		if prefix == "" && tool == "recall" && key == "record" {
+			continue
+		}
 		path := key
 		if prefix != "" {
 			path = prefix + "." + key
@@ -586,4 +628,64 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 		}
 	}
 	return true
+}
+
+func recallRecordArgsAdmitted(r Request, raw any, checkSchema, complete bool) bool {
+	recMap, ok := raw.(map[string]any)
+	if !ok {
+		return false
+	}
+	if checkSchema && (!r.AcceptsField("recall", "record") || !r.AcceptsField("recall", "record.view")) {
+		return false
+	}
+	for k := range recMap {
+		if k != "view" && k != "params" {
+			return false
+		}
+	}
+	view, _ := recMap["view"].(string)
+	view = strings.TrimSpace(view)
+	spec, ok := toolcontract.LookupBuiltinRecallViewContract(view)
+	if !ok {
+		return false
+	}
+	if checkSchema && !r.AcceptsStringValue("recall", "record.view", spec.Name) {
+		return false
+	}
+	if !r.RecallViewAllowed(spec.Name) {
+		return false
+	}
+	rawParams, hasParams := recMap["params"]
+	var params map[string]any
+	if hasParams && rawParams != nil {
+		if checkSchema && !r.AcceptsField("recall", "record.params") {
+			return false
+		}
+		p, isMap := rawParams.(map[string]any)
+		if !isMap {
+			return false
+		}
+		params = p
+	} else {
+		params = map[string]any{}
+	}
+	schemaObj := spec.ParamsSchema
+	if !complete {
+		relaxed := make(map[string]any, len(schemaObj))
+		for k, v := range schemaObj {
+			if k != "required" {
+				relaxed[k] = v
+			}
+		}
+		schemaObj = relaxed
+	}
+	schemaBytes, err := json.Marshal(schemaObj)
+	if err != nil {
+		return false
+	}
+	argBytes, err := json.Marshal(params)
+	if err != nil {
+		return false
+	}
+	return toolcontract.ValidateArgumentInstance(schemaBytes, argBytes) == nil
 }

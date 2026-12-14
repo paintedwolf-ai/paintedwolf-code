@@ -1,7 +1,10 @@
 steps:
-  - tool: "read_review"
+  - tool: "recall"
     args:
-      view: "summary"
+      record:
+        view: "workflow.review"
+        params:
+          view: "summary"
     complete: true
     say: "{% if load %}Call {{ load }}, then read{% else %}Read{% endif %} {{ call }} and reconcile the changed inputs before using its revision."
     otherwise: "Refresh the current review state and reconcile the changed inputs before submitting a verdict."
