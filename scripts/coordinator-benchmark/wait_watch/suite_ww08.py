@@ -64,6 +64,7 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     optional_file_sha256,
 )
+from harness_requests import tool_call
 
 SIDECAR_SLOTS = (
     "C28-api-sse-reconnect",
@@ -591,11 +592,9 @@ def run_slot_c31_ceilings(
             {
                 "id": idle_req["id"],
                 "tool_calls": [
-                    {
-                        "id": w1_id,
-                        "name": "watch",
-                        "args": {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
-                    }
+                    tool_call(
+                        w1_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
+                    )
                 ],
             },
         )
@@ -609,11 +608,9 @@ def run_slot_c31_ceilings(
         # Register the remaining watches in two batches and vary the timers so
         # repeat-call protection cannot silently collapse the burst fixtures.
         calls = [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "watch",
-                "args": {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
-            }
+            tool_call(
+                str(uuid.uuid4()), "watch", {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
+            )
             for delay in (180_000, 190_000, 200_000, 210_000, 220_000, 1_000, 1_200)
         ]
         application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": calls[:4]})
@@ -790,11 +787,9 @@ def run_slot_c31_guidance_parity(
             {
                 "id": idle_req["id"],
                 "tool_calls": [
-                    {
-                        "id": w_call_id,
-                        "name": "watch",
-                        "args": {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
-                    }
+                    tool_call(
+                        w_call_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
+                    )
                 ],
             },
         )

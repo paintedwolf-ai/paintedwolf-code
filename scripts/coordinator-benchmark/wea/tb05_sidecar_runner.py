@@ -58,7 +58,7 @@ from wea.tb05_edits import (
     read_open_document_sha256_ro,
     run_e10_sidecar_restart_slot,
 )
-from harness_requests import open_editor_doc
+from harness_requests import open_editor_doc, tool_call
 
 ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
 ALL_FAMILIES = tuple(build_tb05_slot_catalog())
@@ -128,7 +128,7 @@ def _send_batch_tool_calls(
             load_id = str(uuid.uuid4())
             app.request(
                 "/harness/llm/respond",
-                {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": name}}]},
+                {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": name})]},
             )
             _wait_tool_result(app, session_id, load_id)
             req = _wait_pending(app, session_id)
@@ -138,7 +138,7 @@ def _send_batch_tool_calls(
     for name, args in calls:
         cid = str(uuid.uuid4())
         call_ids.append(cid)
-        payload_calls.append({"id": cid, "name": name, "args": args})
+        payload_calls.append(tool_call(cid, name, args))
     app.request("/harness/llm/respond", {"id": req["id"], "tool_calls": payload_calls})
     results: list[tuple[str, dict[str, Any]]] = []
     for cid in call_ids:

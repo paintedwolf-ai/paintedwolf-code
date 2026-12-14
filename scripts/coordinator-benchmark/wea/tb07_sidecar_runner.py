@@ -55,7 +55,7 @@ from wea.tb07_approvals import (
     build_tool_approval_payload,
     warm_batch_failure,
 )
-from harness_requests import reject_with_guidance
+from harness_requests import reject_with_guidance, tool_call
 from application_environment import sidecar_overrides
 
 # Exact 39-slot TB07 sidecar ledger schedule (matches ledger.md).
@@ -265,7 +265,7 @@ def _call_with_checkpoint_inspect(
     call_id = str(uuid.uuid4())
     app.request(
         "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
+        {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
     db_path = app.directory / "store.db"
     cp_info: dict[str, Any] = {
@@ -1348,14 +1348,12 @@ def _run_warmed_slots(
                     "/harness/llm/respond",
                     {
                         "id": req["id"],
-                        "tool_calls": [{
-                            "id": held_call_id,
-                            "name": "command",
-                            "args": {
+                        "tool_calls": [tool_call(
+                            held_call_id, "command", {
                                 "command": _py_write_cmd(stop_target, "must-not-exist\n"),
                                 "capability_request": {"write_root": str(outside_a04_stop)},
                             },
-                        }],
+                        )],
                     },
                 )
                 cp_held, settled_early = _wait_pending_checkpoint_or_settled(app, a04_sid, held_call_id, timeout_s=20.0)
@@ -1476,14 +1474,12 @@ def _run_a12_restart_slots(
                 "/harness/llm/respond",
                 {
                     "id": req["id"],
-                    "tool_calls": [{
-                        "id": pending_call_id,
-                        "name": "command",
-                        "args": {
+                    "tool_calls": [tool_call(
+                        pending_call_id, "command", {
                             "command": _py_write_cmd(pending_target, "a12-once-after-restart\n"),
                             "capability_request": {"write_root": str(outside_a12_pending)},
                         },
-                    }],
+                    )],
                 },
             )
             cp_before, _settled_before = _wait_pending_checkpoint_or_settled(app1, session_id, pending_call_id, timeout_s=20.0)

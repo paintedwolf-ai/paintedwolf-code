@@ -18,7 +18,7 @@ import uuid
 from ..driver_provenance import collect_run_provenance
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector
-from .cf04_common import CF04SidecarClient, finalize_family_evidence, start_sidecar
+from .cf04_common import CF04SidecarClient, finalize_family_evidence, primary_root, start_sidecar
 
 
 def _scale_layout() -> tuple[int, int, tuple[str, ...]]:
@@ -113,7 +113,7 @@ def _run_k05_tree_instance(
     defects: list[dict[str, object]] = []
     t0 = time.monotonic()
 
-    proj = client.create_project([{"path": str(tree_dir.resolve()), "label": name, "is_primary": True}])
+    proj = client.create_project([primary_root(tree_dir, name)])
     project_id = str(proj["id"])
     root_id = str(proj["roots"][0]["id"])  # type: ignore[index]
 
@@ -395,7 +395,7 @@ def run_k05_suite(
                 if launch_receipt is None:
                     launch_receipt = sidecar.launch_receipt()
                 client = CF04SidecarClient(sidecar.url, sidecar.token)
-                other_proj = client.create_project([{"path": str(other_dir.resolve()), "label": "other", "is_primary": True}])
+                other_proj = client.create_project([primary_root(other_dir, "other")])
                 other_pid = str(other_proj["id"])
                 other_rid = str(other_proj["roots"][0]["id"])  # type: ignore[index]
                 other_ready, _, _ = wait_catalog_settled(client.driver, other_pid, other_rid)

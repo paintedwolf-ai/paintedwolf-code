@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
 
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
 
-__all__ = ("approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc", "secret_create_request")
+__all__ = ("approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc", "secret_create_request", "tool_call")
 
 
 def editor_open_request(*, root_id: str, path: str, client_id: str) -> dict[str, str]:
@@ -26,3 +26,8 @@ def open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, clie
 
 def secret_create_request(*, name: str, purpose: str, secret_value: str) -> dict[str, str]:
     return {"operation_id": str(uuid4()), "name": name, "purpose": purpose, "secret_value": secret_value}
+
+
+def tool_call(call_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Keep the caller's correlation ID, including intentional replays."""
+    return {"id": call_id, "name": name, "args": args}

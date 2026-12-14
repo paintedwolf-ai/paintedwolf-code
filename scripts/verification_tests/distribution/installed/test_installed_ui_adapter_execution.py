@@ -236,7 +236,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                         {'public_heading_read': True, 'fixture_canary_read': False},
                         {'stdout': b'', 'stderr': b''},
                     )) as read_pixels_mock:
-                obs, _ = documents.visual_roundtrip({'install_root': '/opt/painted-wolf-code'}, secret=True)
+                obs, _ = documents.visual_roundtrip({'install_root': '/opt/painted-wolf-code'}, verify_redaction=True)
         gui_turn_cls.assert_called_once()
         approve_ui.assert_called_once_with(app)
         positive_control.assert_called_once()
