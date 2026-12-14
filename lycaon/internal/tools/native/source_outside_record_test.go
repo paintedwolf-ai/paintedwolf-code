@@ -147,16 +147,8 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	}
 	installBundledProtectedPaths(t)
 	ctx := t.Context()
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "find home directory", err)
-	if hostHome := os.Getenv("PW_TEST_HOST_HOME"); hostHome != "" {
-		home = hostHome
-	}
-	base, err := os.MkdirTemp(home, "painted-wolf-ofx02-") //nolint:usetesting // Outside history excludes fixture scratch roots.
-	testutil.FailErr(t, "create outside fixture", err)
-	t.Cleanup(func() { testutil.FailErr(t, "remove outside fixture", os.RemoveAll(base)) })
-	base, err = filepath.EvalSymlinks(base)
-	testutil.FailErr(t, "canonicalize fixture", err)
+	base := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", base)
 
 	inside := filepath.Join(base, "project")
 	outside := filepath.Join(base, "external")
@@ -170,7 +162,7 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	blobDir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	testdbseed.InsertProject(t, sqlDB, "p1")
-	_, err = sqlDB.ExecContext(ctx, `
+	_, err := sqlDB.ExecContext(ctx, `
 		INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at)
 		VALUES ('r1', 'p1', ?, 'root', 1, ?)
 	`, inside, timelayout.Format(time.Now().UTC()))
