@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,9 +67,7 @@ func TestPostureCatalogPropertiesCoverEveryPosture(t *testing.T) {
 
 func TestPostureCatalogFollowsBundledSourceChanges(t *testing.T) {
 	original, err := LoadCatalog()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "load original posture catalog", err)
 	t.Run("mutable source", func(t *testing.T) {
 		file := &fstest.MapFile{Data: []byte("postures: {}\n")}
 		configtest.Use(t, fstest.MapFS{config.SessionPostures.String(): file})

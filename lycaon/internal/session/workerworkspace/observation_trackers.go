@@ -172,7 +172,7 @@ func (r *WorkspaceTrackerRegistry) TrackerForSession(jobID, sessionID, workspace
 	return st.Tracker, st.CheckpointID
 }
 
-// BindingForCheck returns a recorded VerificationBinding for checkID or the workspace's latest binding.
+// BindingForCheck returns only the observation snapshot recorded for this check.
 func (r *WorkspaceTrackerRegistry) BindingForCheck(jobID, sessionID, workspaceRoot, checkID string) (observation.VerificationBinding, bool) {
 	if r == nil {
 		return observation.VerificationBinding{}, false
@@ -183,16 +183,8 @@ func (r *WorkspaceTrackerRegistry) BindingForCheck(jobID, sessionID, workspaceRo
 	if st == nil {
 		return observation.VerificationBinding{}, false
 	}
-	checkID = strings.TrimSpace(checkID)
-	if checkID != "" {
-		if b, ok := st.Bindings[checkID]; ok {
-			return b, true
-		}
-	}
-	if st.HasBinding {
-		return st.LatestBinding, true
-	}
-	return observation.VerificationBinding{}, false
+	binding, ok := st.Bindings[strings.TrimSpace(checkID)]
+	return binding, ok
 }
 
 // LatestBindingFor returns the tracker, latest verification binding, and checkpoint ID for a task/session.
