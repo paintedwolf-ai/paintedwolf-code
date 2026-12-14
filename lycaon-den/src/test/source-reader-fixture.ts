@@ -30,7 +30,7 @@ export function sourceReaderFixture(resolve?: (project: string, source: SourceCo
         kind: change.added ? "insert" : change.removed ? "delete" : "equal", text,
         before_line: change.added ? 0 : beforeLine++, after_line: change.removed ? 0 : afterLine++, changed: [] });
     }
-    const side = (text: string | null) => ({ path, sha256: hash(text ?? ""), lines: (text?.match(/[^\n]*\n|[^\n]+$/g) ?? []).length, availability: text === null ? "absent" : "available" });
+    const side = (text: string | null): SourceComparisonSummary["before"] => ({ path, sha256: hash(text ?? ""), lines: (text?.match(/[^\n]*\n|[^\n]+$/g) ?? []).length, availability: text === null ? "absent" : "available" });
     const summary: SourceComparisonSummary = { change_areas: areas.slice(0, 6), change_area_count: areas.length,
       before: side(before), after: side(after), rows: rows.length,
       added: rows.filter(row => row.kind === "insert").length, removed: rows.filter(row => row.kind === "delete").length };

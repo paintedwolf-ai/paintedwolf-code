@@ -157,7 +157,7 @@ func formatReceipts(executions []wire.CommandExecutionReceipt) (string, bool) {
 	var lines []string
 	for _, execution := range executions[:min(len(executions), receiptLimit)] {
 		raw, err := json.Marshal(receiptFacts{
-			Command: execution.Command, State: execution.State, StatusCode: execution.StatusCode, StopCode: execution.StopCode,
+			Command: execution.Command, State: string(execution.State), StatusCode: execution.StatusCode, StopCode: execution.StopCode,
 			HostStopCode: execution.HostStopCode, EffectCertainty: execution.EffectCertainty, AcceptedRevision: execution.AcceptedRevision,
 			PublishedRevision: execution.PublishedRevision, RevisionConflict: execution.RevisionConflict != nil,
 		})
@@ -231,7 +231,8 @@ func outcomeText(ev evidence) string {
 	}
 	parts := make([]string, 0, len(ev.facts.activities))
 	for _, activity := range ev.facts.activities {
-		part := strings.ToUpper(activity.State[:min(1, len(activity.State))]) + activity.State[min(1, len(activity.State)):]
+		state := string(activity.State)
+		part := strings.ToUpper(state[:min(1, len(state))]) + state[min(1, len(state)):]
 		if activity.StatusCode != nil {
 			part += fmt.Sprintf(", exit %d", *activity.StatusCode)
 		}

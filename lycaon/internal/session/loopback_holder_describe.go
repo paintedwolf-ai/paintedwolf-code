@@ -57,7 +57,7 @@ func DescribePortHolders(port uint16, holders []LoopbackHolder, pub *ContainerPo
 	parts := make([]string, 0, len(holders)+1)
 	hasContainerHolder := false
 	for _, h := range holders {
-		if h.Kind == HolderContainerForwarder {
+		if h.Kind == api.LoopbackHolderKindContainerForwarder {
 			hasContainerHolder = true
 		}
 		parts = append(parts, describeSingleHolder(port, h, multi))
@@ -81,7 +81,7 @@ func describeSingleHolder(port uint16, h LoopbackHolder, includeAddr bool) strin
 		loc = fmt.Sprintf("Port %d (%s)", port, h.Addr.Addr())
 	}
 	switch h.Kind {
-	case HolderOtherSession:
+	case api.LoopbackHolderKindOtherSession:
 		cmdPart := "a process"
 		if h.Command != "" {
 			cmdPart = "`" + h.Command + "`"
@@ -111,7 +111,7 @@ func describeSingleHolder(port uint16, h LoopbackHolder, includeAddr bool) strin
 			projPart = fmt.Sprintf(" in project %s", h.ProjectID)
 		}
 		return fmt.Sprintf("%s is served by %s%s%s%s.", loc, cmdPart, rolePart, chatPart, projPart)
-	case HolderExternalProcess:
+	case api.LoopbackHolderKindExternalProcess:
 		if h.ProcessName != "" && h.PID > 0 {
 			return fmt.Sprintf("%s is held by external process `%s` (PID %d) running outside Painted Wolf Code.", loc, h.ProcessName, h.PID)
 		}
@@ -119,14 +119,14 @@ func describeSingleHolder(port uint16, h LoopbackHolder, includeAddr bool) strin
 			return fmt.Sprintf("%s is held by external process PID %d running outside Painted Wolf Code.", loc, h.PID)
 		}
 		return fmt.Sprintf("%s is held by an external process running outside Painted Wolf Code.", loc)
-	case HolderUnknown:
+	case api.LoopbackHolderKindUnknown:
 		return fmt.Sprintf("%s is held by an uninspectable host process.", loc)
-	case HolderContainerForwarder:
+	case api.LoopbackHolderKindContainerForwarder:
 		if h.ContainerName != "" {
 			return fmt.Sprintf("%s is forwarded for container %s in this chat.", loc, h.ContainerName)
 		}
 		return fmt.Sprintf("%s is forwarded for a container in this chat.", loc)
-	case HolderThisSession:
+	case api.LoopbackHolderKindThisSession:
 		if h.Command != "" {
 			return fmt.Sprintf("%s is served by `%s` in this chat.", loc, h.Command)
 		}
@@ -647,7 +647,7 @@ func wireLoopbackHolder(h LoopbackHolder) api.LoopbackListenerHolder {
 		addr = h.Addr.String()
 	}
 	return api.LoopbackListenerHolder{
-		Kind:          string(h.Kind),
+		Kind:          h.Kind,
 		Address:       addr,
 		PID:           h.PID,
 		ProcessName:   h.ProcessName,

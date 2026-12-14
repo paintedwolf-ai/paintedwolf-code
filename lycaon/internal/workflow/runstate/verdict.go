@@ -33,7 +33,7 @@ type VerdictOperation struct {
 	InputDigest       string
 	EvidenceRecordID  string
 	EvidenceJSON      string
-	Status            string
+	Status            VerdictOperationStatus
 	ResponseJSON      string
 	Error             string
 	// CreatedAt is when the verdict was submitted; recovery replays keep it.

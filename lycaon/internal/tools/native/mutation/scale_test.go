@@ -152,7 +152,7 @@ func TestRecursiveRemoveWithoutPolicyReviewerKeepsNestedInstructions(t *testing.
 	h.tc.Files.FileChangeReview = nil
 	r := h.run("", "rm", "-rf", "tree")
 	var reject *toolrejection.ToolReject
-	if !errors.As(r.err, &reject) || reject.Code != "FILE_CHANGE_APPROVAL_UNAVAILABLE" || r.result.Terminal != toolcontract.ProducerRefused || r.result.EffectCertainty != toolcontract.NoEffect || h.absent("tree") {
+	if !errors.As(r.err, &reject) || reject.Code != "FILE_CHANGE_APPROVAL_UNAVAILABLE" || r.result.Terminal != toolcontract.ProducerRefused || r.result.EffectCertainty != toolcontract.EffectNone || h.absent("tree") {
 		t.Fatalf("nested instructions removed without policy review: result=%+v error=%v", r.result, r.err)
 	}
 	if got := h.read("tree/AGENTS.md"); got != "instructions" {
