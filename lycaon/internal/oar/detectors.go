@@ -2,7 +2,11 @@ package oar
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // Finding is a detector observation evaluated by a rule condition.
@@ -77,20 +81,12 @@ func (r *DetectorRegistry) Dispatch(ref string, gc *GuardContext) ([]Finding, er
 	return d.Inspect(gc)
 }
 
-// ApplyFindings writes detector observation facts onto gc.
+// ApplyFindings writes detector observation facts onto gc's typed Content domain.
 func ApplyFindings(gc *GuardContext, findings []Finding) {
 	if gc == nil {
 		return
 	}
-	if gc.Published == nil {
-		gc.Published = map[string]any{}
-	}
 	for _, f := range findings {
-		raw := f.Value
-		if raw == nil && (f.Fact == "prompt_injection_score" || f.Fact == "jailbreak_score") {
-			raw = f.Score
-		}
-		gc.Published[f.Fact] = raw
 		switch f.Fact {
 		case "prompt_injection_score":
 			gc.Content.PromptInjectionScore = f.Score
@@ -121,30 +117,18 @@ type detectorFactState struct {
 	jailbreakScore       float64
 	piiEntities          []any
 	secretMatches        []any
-	published            map[string]detectorPublishedFact
-}
-
-type detectorPublishedFact struct {
-	value   any
-	present bool
 }
 
 func captureDetectorFacts(gc *GuardContext) detectorFactState {
 	if gc == nil {
 		return detectorFactState{}
 	}
-	state := detectorFactState{
+	return detectorFactState{
 		promptInjectionScore: gc.Content.PromptInjectionScore,
 		jailbreakScore:       gc.Content.JailbreakScore,
 		piiEntities:          append([]any(nil), gc.Content.PIIEntities...),
 		secretMatches:        append([]any(nil), gc.Content.SecretMatches...),
-		published:            make(map[string]detectorPublishedFact, 4),
 	}
-	for _, name := range detectorFactNames {
-		value, present := gc.Published[name]
-		state.published[name] = detectorPublishedFact{value: value, present: present}
-	}
-	return state
 }
 
 func restoreDetectorFacts(gc *GuardContext, state detectorFactState) {
@@ -155,24 +139,27 @@ func restoreDetectorFacts(gc *GuardContext, state detectorFactState) {
 	gc.Content.JailbreakScore = state.jailbreakScore
 	gc.Content.PIIEntities = state.piiEntities
 	gc.Content.SecretMatches = state.secretMatches
-	for _, name := range detectorFactNames {
-		prior := state.published[name]
-		if prior.present {
-			if gc.Published == nil {
-				gc.Published = map[string]any{}
-			}
-			gc.Published[name] = prior.value
-		} else {
-			delete(gc.Published, name)
-		}
-	}
 }
 
-var detectorFactNames = []string{
-	"prompt_injection_score",
-	"jailbreak_score",
-	"pii_entities",
-	"secret_matches",
-	"moderation_categories",
-	"moderation_score",
+var (
+	detectorFactSet   = buildDetectorFactSet()
+	detectorFactNames = buildDetectorFactNames()
+)
+
+func buildDetectorFactSet() map[string]bool {
+	profile := oarcore.StandardProfiles()[oarcopy.ProfileContentSafety]
+	out := make(map[string]bool, len(profile.Facts))
+	for name := range profile.Facts {
+		out[name] = true
+	}
+	return out
+}
+
+func buildDetectorFactNames() []string {
+	out := make([]string, 0, len(detectorFactSet))
+	for name := range detectorFactSet {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }

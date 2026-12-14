@@ -71,7 +71,7 @@ func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts
 	return set, nil
 }
 
-// Environment returns the resolved oarcore.Environment this binding set was validated against.
+// Environment returns the closed OAR environment this BindingSet was validated against.
 func (s *BindingSet) Environment() *oarcore.Environment {
 	if s == nil {
 		return nil
@@ -87,7 +87,7 @@ func (s *BindingSet) Anchors() []string {
 	return slices.Clone(s.sortedAnchors)
 }
 
-// FactBindings returns a copy of the registered bindings for a declared scalar fact name.
+// FactBindings returns a copy of the registered bindings for a declared fact name.
 func (s *BindingSet) FactBindings(name string) []BindingRegistration {
 	if s == nil {
 		return nil
@@ -493,6 +493,15 @@ func selectMatchingBinding(name string, regs []BindingRegistration, evalCtx Eval
 }
 
 func matchesEvaluationContext(app FactApplicability, evalCtx EvaluationContext) bool {
+	if evalCtx.Anchor == "" {
+		if !app.AllApplicableAnchors || len(app.Anchors) > 0 || len(app.EventKinds) > 0 {
+			return false
+		}
+		if len(app.SessionRoles) > 0 {
+			return evalCtx.SessionRole != "" && slices.Contains(app.SessionRoles, evalCtx.SessionRole)
+		}
+		return true
+	}
 	if !app.AllApplicableAnchors && !slices.Contains(app.Anchors, evalCtx.Anchor) {
 		return false
 	}

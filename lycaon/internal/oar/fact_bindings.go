@@ -266,6 +266,14 @@ type SourcePublisher struct {
 	sourceSymbol string
 }
 
+// DiagnosticPublisher is a narrow publication capability fixed at AuthorityDiagnostic.
+// It cannot override AuthorityAuthoritative or AuthorityEngine writes and cannot write
+// facts whose declared authority is AuthorityEngine.
+type DiagnosticPublisher struct {
+	pub          *FactPublisher
+	sourceSymbol string
+}
+
 // NewPublisher creates a scoped publisher for one anchor occurrence.
 func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, error) {
 	if s == nil {
@@ -298,6 +306,32 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 	}, nil
 }
 
+// NewContextFreePublisher creates a publisher for legitimate context-free consumers
+// (for example, standalone condition evaluation without an anchor occurrence). It never
+// infers a default anchor from catalog order: only AllApplicableAnchors bindings without
+// anchor or event restrictions are applicable, and unknown session roles are rejected.
+func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardContext) (*FactPublisher, error) {
+	if s == nil {
+		return nil, fmt.Errorf("oar binding publisher: nil binding set")
+	}
+	role := strings.TrimSpace(sessionRole)
+	if role != "" && !validSessionRoles[role] {
+		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
+	}
+	return &FactPublisher{
+		set: s,
+		evalCtx: EvaluationContext{
+			Anchor:      "",
+			SessionRole: role,
+			Guard:       guard,
+		},
+		values:    make(map[string]any),
+		present:   make(map[string]bool),
+		authority: make(map[string]FactAuthority),
+		writtenBy: make(map[string]string),
+	}, nil
+}
+
 // ForSource returns a narrow publication capability bound to sourceSymbol.
 // Only facts whose selected binding declares sourceSymbol may be written through it.
 func (p *FactPublisher) ForSource(sourceSymbol string) (*SourcePublisher, error) {
@@ -312,6 +346,19 @@ func (p *FactPublisher) ForSource(sourceSymbol string) (*SourcePublisher, error)
 		return nil, fmt.Errorf("oar binding publisher: unregistered source symbol %q", sourceSymbol)
 	}
 	return &SourcePublisher{pub: p, sourceSymbol: sourceSymbol}, nil
+}
+
+// Diagnostic returns a narrow diagnostic-authority capability that can never override
+// authoritative or engine writes and cannot publish engine-authority facts.
+func (p *FactPublisher) Diagnostic(sourceSymbol string) (*DiagnosticPublisher, error) {
+	if p == nil || p.set == nil {
+		return nil, fmt.Errorf("oar binding publisher: uninitialized publisher")
+	}
+	sourceSymbol = strings.TrimSpace(sourceSymbol)
+	if sourceSymbol == "" {
+		return nil, fmt.Errorf("oar binding publisher: diagnostic source symbol is required")
+	}
+	return &DiagnosticPublisher{pub: p, sourceSymbol: sourceSymbol}, nil
 }
 
 // PublishFact writes a typed scalar observation through a source-scoped SourcePublisher.
@@ -346,6 +393,21 @@ func (p *FactPublisher) publishSelectedBinding(reg BindingRegistration, value an
 		return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", reg.Name, value, reg.FactType)
 	}
 	return p.recordWrite(reg.Name, normalized, reg.Authority, reg.Source.Symbol)
+}
+
+func (p *FactPublisher) publishDiagnosticValue(name string, value any, sourceSymbol string) error {
+	reg, err := p.set.selectFactBinding(name, p.evalCtx)
+	if err != nil {
+		return err
+	}
+	if reg.Authority == AuthorityEngine {
+		return fmt.Errorf("oar binding %s: diagnostic source %q cannot write engine-authority fact", name, sourceSymbol)
+	}
+	normalized, ok := normalizeFactValue(reg.FactType, value)
+	if !ok {
+		return fmt.Errorf("oar binding %s: value of type %T does not match declared type %s", name, value, reg.FactType)
+	}
+	return p.recordWrite(name, normalized, AuthorityDiagnostic, sourceSymbol)
 }
 
 func (p *FactPublisher) recordWrite(name string, value any, authority FactAuthority, sourceSymbol string) error {
