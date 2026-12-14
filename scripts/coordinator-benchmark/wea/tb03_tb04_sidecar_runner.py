@@ -34,6 +34,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from vocab_catalog import require_guidance_codes, worker_unsuccessful
 from harness_requests import worker_task, complete_leg_request, tool_call
+from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
@@ -336,18 +337,6 @@ def _finish_session(app: Any, sid: str) -> None:
         pass
 
 
-def _extract_job_id(task_res: dict[str, Any]) -> str:
-    if task_res.get("outcome") != "completed":
-        return ""
-    return str(
-        (task_res.get("dispatch") or {}).get("worker_id")
-        or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-        or (task_res.get("dispatch") or {}).get("job_id")
-        or task_res.get("job_id")
-        or ""
-    )
-
-
 def _dispatch_task(
     app: Any,
     sid: str,
@@ -373,7 +362,7 @@ def _dispatch_task(
     if extra:
         args.update(extra)
     _, res, _ = _call_tool(app, sid, "task", args)
-    return _extract_job_id(res), res, _extract_refusal_code(res)
+    return dispatched_job(res), res, _extract_refusal_code(res)
 
 
 def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms: int = 60000) -> str:
@@ -463,13 +452,13 @@ def _run_write_worker_edit(
         extra=extra_task_args,
     )
     if not job_id:
-        return {"job_id": "", "task_res": task_res, "task_code": task_code}
+        return undispatched_run(task_res, task_code)
     wait_id = _park_wait(app, parent_sid)
     child_sid = wait_child_session(app, db_path, job_id, parent_sid)
     cmd_results: list[dict[str, Any]] = []
     for cmd in commands:
         _, cres, _ = _call_tool(app, child_sid, "command", {"command": cmd})
-        cmd_results.append({"command": cmd, "outcome": cres.get("outcome"), "code": _extract_refusal_code(cres), "result": cres})
+        cmd_results.append(command_observation(cmd, cres, _extract_refusal_code(cres)))
     leg_res = _settle_child_leg(
         app,
         db_path,
@@ -482,15 +471,11 @@ def _run_write_worker_edit(
     _wait_tool_result(app, parent_sid, wait_id)
     handle = _lookup_result_handle(db_path, job_id)
     wrow = _ro_one(db_path, "SELECT name FROM workers WHERE child_session_id=?", (child_sid,))
-    return {
-        "job_id": job_id,
-        "child_sid": child_sid,
-        "worker_name": str(wrow["name"]) if wrow and wrow.get("name") else (worker_name or ""),
-        "result_handle": handle,
-        "task_res": task_res,
-        "cmd_results": cmd_results,
-        "leg_res": leg_res,
-    }
+    return settled_run(
+        job_id=job_id, child_sid=child_sid,
+        worker_name=str(wrow["name"]) if wrow and wrow.get("name") else (worker_name or ""),
+        result_handle=handle, task_res=task_res, cmd_results=cmd_results, leg_res=leg_res,
+    )
 
 
 def _lookup_result_handle(db_path: pathlib.Path, job_id: str) -> str:
@@ -626,7 +611,7 @@ def _slot_w01_04_instruct_worker_reuses_identity(ctx: SlotContext) -> dict[str, 
             ctx.app, sid, "instruct_worker",
             {"worker": "w01-multi", "instructions": "Update round.txt to r2."},
         )
-        job2 = _extract_job_id(inst_res)
+        job2 = dispatched_job(inst_res)
         if job2:
             wait_id = _park_wait(ctx.app, sid)
             csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
@@ -1288,7 +1273,9 @@ def _slot_w08_02_reviewer_isolated_from_later_producer_round(ctx: SlotContext) -
             review_of=prod["result_handle"],
         )
         _, inst_res, _ = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w08-prod2", "instructions": "Update snap.txt to r2."})
-        prod_job2 = _extract_job_id(inst_res)
+        prod_job2 = dispatched_job(inst_res)
+        if not prod_job2 or not rev_job:
+            raise RuntimeError("expected both reviewer and next producer dispatches")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
         prod_csid2 = wait_child_session(ctx.app, ctx.db_path, prod_job2, sid)
         rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
@@ -1613,7 +1600,7 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
         run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d4.txt", scope_paths=["d4.txt"], worker_name="w03-sh", commands=['cat d4.txt', 'edit --path d4.txt --old-string "v0" --new-string "v1"'])
         _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _, inst_res, inst_code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-sh", "instructions": "Update d4.txt to v2."})
-        job2 = _extract_job_id(inst_res)
+        job2 = dispatched_job(inst_res)
         if job2:
             wait_id = _park_wait(ctx.app, sid)
             csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)

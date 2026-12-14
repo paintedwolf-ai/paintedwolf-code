@@ -41,6 +41,7 @@ from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
+from wea.worker_runs import dispatched_job
 from wea.observers import (
     AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file,
@@ -324,13 +325,9 @@ def run_product_episode(
                     done_when="worker_target.txt updated", mode="write", paths=["worker_target.txt"],
                 ),
             )
-            job_id = str(
-                (task_res.get("dispatch") or {}).get("worker_id")
-                or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-                or ((task_res.get("invocation") or {}).get("evidence") or {}).get("ref")
-                or (task_res.get("dispatch") or {}).get("job_id")
-                or ""
-            )
+            job_id = dispatched_job(task_res)
+            if not job_id:
+                raise RuntimeError("task did not start a worker round")
             parent_req = _wait_pending(app, session_id)
             if "wait" not in (parent_req.get("tools") or ()) and "request_tools" in (parent_req.get("tools") or ()):
                 load_id = str(uuid.uuid4())

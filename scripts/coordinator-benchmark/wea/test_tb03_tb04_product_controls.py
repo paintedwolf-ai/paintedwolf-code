@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from wea import tb03_tb04_sidecar_runner as workers
+from wea import tb03_tb04_sidecar_runner as workers, tb06_sidecar_runner as edits
 
 
 class TestWorkerSidecarProductControls(unittest.TestCase):
@@ -34,15 +34,25 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                 self.assertEqual(app.request.call_args.args[0], "/v1/sessions/sid/prompts")
                 self.assertEqual(app.request.call_args.args[1]["text"], "dispatch")
 
-    def test_refused_dispatch_never_uses_a_job_or_generic_owner_from_the_result(self):
-        for receipt, identity in (
-            ({"outcome": "rejected", "dispatch": {"worker_id": "stale"}, "invocation": {"evidence": {"owner_ref": "workers"}}}, ""),
-            ({"dispatch": {"worker_id": "untyped"}}, ""),
-            ({"outcome": "completed", "dispatch": {"worker_id": "selected"}}, "selected"),
-            ({"outcome": "completed", "invocation": {"evidence": {"owner_ref": "job-receipt"}}}, "job-receipt"),
+    def test_only_dispatched_rounds_admit_child_commands_and_waits(self):
+        for result in (
+            {"outcome": "rejected", "dispatch": {"worker_id": "stale"}},
+            {"dispatch": {"worker_id": "untyped"}},
+            {"outcome": "completed", "invocation": {"evidence": {"owner_ref": "job", "ref": "old"}}},
+            {"outcome": "completed", "job_id": "stale", "dispatch": {"job_id": "old"}},
+            {"outcome": "completed", "dispatch": "bad"},
+            *({"outcome": "completed", "dispatch": {"worker_id": bad}} for bad in (None, 7, True, "", " ", " job", {})),
         ):
-            with self.subTest(receipt=receipt):
-                self.assertEqual(workers._extract_job_id(receipt), identity)
+            for driver in (workers, edits):
+                with self.subTest(driver=driver, result=result), patch.object(
+                        driver, "_send_tool_call", return_value=("id", result, {})) as calls, patch.object(
+                        driver, "_park_wait") as park:
+                    run = driver._run_write_worker_edit(Mock(), Path("store"), "parent", goal="edit",
+                                                        scope_paths=["a"], commands=["edit a"], worker_name="worker")
+                    self.assertEqual(run["job_id"], "")
+                    self.assertIs(run["task_res"], result)
+                    calls.assert_called_once()
+                    park.assert_not_called()
 
     def test_identity_binds_job_and_worker_to_the_same_child_and_requires_real_edit_witnesses(self):
         for defect in (None, "wrong job", "missing handle", "read only", "parent used", "child result copied to parent"):

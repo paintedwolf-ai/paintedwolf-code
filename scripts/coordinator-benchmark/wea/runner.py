@@ -30,6 +30,7 @@ from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
+from wea.worker_runs import dispatched_job
 from wea.observers import (
     wait_child_session,
     AuthorityObserver, EditsObserver, WorkersObserver,
@@ -732,16 +733,9 @@ def _ctrl_workers(
                 done_when="worker_target.txt contains the landed line.", mode="write", paths=["worker_target.txt"],
             ),
         )
-        job_id = str(
-            (task_res.get("dispatch") or {}).get("worker_id")
-            or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-            or (task_res.get("dispatch") or {}).get("job_id")
-            or task_res.get("job_id")
-            or ""
-        )
+        job_id = dispatched_job(task_res)
         if not job_id:
-            raise RuntimeError(f"task did not return a job_id: {task_res}")
-
+            raise RuntimeError("task did not start a worker round")
         # 2. Park the parent coordinator on `wait` (non-blocking) so `/harness/llm/pending` FIFO
         # yields to `child_sid` instead of deadlocking behind the parent's next turn.
         parent_req = _wait_pending(app, session_id)

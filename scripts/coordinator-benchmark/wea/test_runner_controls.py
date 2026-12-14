@@ -254,7 +254,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
         self.assertEqual(runner._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
 
     def test_worker_control_requires_admitted_progress_and_observes_real_promotion_bytes(self):
-        for defect in (None, "no progress", "no landed bytes"):
+        for defect in (None, "no progress", "refused", "no dispatch", "no landed bytes"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 out = root / "evidence"
@@ -287,6 +287,10 @@ class TestRunnerCustodyControls(unittest.TestCase):
                             return "progress", {"outcome": "rejected", "codes": ["PROGRESS_MISSING"]}, {}
                     elif name == "task":
                         self.assertEqual(sid, "coordinator")
+                        if defect == "refused":
+                            return "task", {"outcome": "rejected", "dispatch": {"worker_id": "job"}}, {}
+                        if defect == "no dispatch":
+                            return "task", {"outcome": "completed", "invocation": {"evidence": {"owner_ref": "job"}}}, {}
                         worker_file.write_bytes(target.read_bytes())
                         return "task", {"dispatch": {"worker_id": "job"}, "outcome": "completed"}, {}
                     elif name == "command":
@@ -320,6 +324,11 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "PROGRESS_MISSING"):
                             runner.run_track_control("workers", out)
                         calls.assert_called_once()
+                    elif defect in ("refused", "no dispatch"):
+                        with self.assertRaises(RuntimeError):
+                            runner.run_track_control("workers", out)
+                        self.assertEqual([call.args[2] for call in calls.call_args_list], ["update_progress", "task"])
+                        export.assert_not_called()
                     else:
                         receipt = runner.run_track_control("workers", out, export_dir=root / "replay")
                         self.assertEqual(receipt["checker"]["verdict"], "pass" if defect is None else "fail", receipt["checker"])
