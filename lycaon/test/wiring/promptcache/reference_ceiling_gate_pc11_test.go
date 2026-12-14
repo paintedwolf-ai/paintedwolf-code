@@ -2145,6 +2145,10 @@ func pc11SliceBackgroundPage(
 	slicedRows := 0
 	for drops < len(histTurns) {
 		d := histTurns[drops]
+		if d.isProtectedIntent {
+			// Never consume an interior protected user-intent row in a compaction page.
+			return drops, simRows, droppedNewTokens, droppedNewRows, true
+		}
 		if simRows-d.rows < minRetainedRows {
 			return drops, simRows, droppedNewTokens, droppedNewRows, true
 		}
@@ -2166,6 +2170,38 @@ func pc11SliceBackgroundPage(
 		drops++
 	}
 	return drops, simRows, droppedNewTokens, droppedNewRows, true
+}
+
+// pc11DropForegroundFitTurns drops oldest non-protected turns while over
+// fgTargetRoom or targetRows, preserving every isProtectedIntent turn and at
+// least one trailing turn. Returns droppedCount == 0 when only protected turns
+// remain (no rewrite authorized).
+func pc11DropForegroundFitTurns(
+	histTurns []pc11HistTurn,
+	curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, targetRows, minTailRows int,
+) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount int) {
+	kept = make([]pc11HistTurn, 0, len(histTurns))
+	newDriver, newCap, newMin, newRows = curHistDriver, curHistCap, curHistMin, curRows
+	remaining := len(histTurns)
+	for i, turn := range histTurns {
+		overTokens := newDriver > fgTargetRoom
+		overRows := newRows > targetRows && newRows-turn.rows >= minTailRows
+		if !turn.isProtectedIntent && remaining > 1 && (overTokens || overRows) {
+			newDriver -= turn.capTokens
+			newCap -= turn.capTokens
+			newMin -= turn.minTokens
+			newRows -= turn.rows
+			remaining--
+			droppedCount++
+			continue
+		}
+		kept = append(kept, turn)
+		if !overTokens && !overRows {
+			kept = append(kept, histTurns[i+1:]...)
+			break
+		}
+	}
+	return kept, newDriver, newCap, newMin, newRows, droppedCount
 }
 
 // pc11ScriptedStepInputRows returns the number of canonical transcript rows
@@ -2294,7 +2330,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepRows := pc11ScriptedStepInputRows(workload, step)
 		if workload == "restart_mid_session" && step == 151 {
-			// Boot 2 starts a new human submission, closing Boot 1's active working set.
+			// Boot 2 starts a new human submission: retire Boot 1's protected
+			// intent and close Boot 1's active working set.
+			for i := range histTurns {
+				histTurns[i].isProtectedIntent = false
+			}
 			wsStart = len(histTurns)
 		} else if len(histTurns) > 1 {
 			wsStart = pc11AdvanceWorkingSetStart(histTurns, wsStart, wsAllocRows, wsAllocTokens)
@@ -2341,22 +2381,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			retMin = curHistMin
 		} else if fgFit {
 			targetRows := maxLiveRows - stepRows
-			droppedCount := 0
-			for len(histTurns) > 1 {
-				overTokens := curHistDriver > fgTargetRoom
-				overRows := curRows > targetRows && curRows-histTurns[0].rows >= compPolicy.pruneProtectTailMessages
-				if !overTokens && !overRows {
-					break
-				}
-				dropped := histTurns[0]
-				histTurns = histTurns[1:]
-				curHistDriver -= dropped.capTokens
-				curHistCap -= dropped.capTokens
-				curHistMin -= dropped.minTokens
-				curRows -= dropped.rows
-				droppedCount++
-			}
-			// Require actual drop progress before authorizing a foreground cut.
+			var droppedCount int
+			histTurns, curHistDriver, curHistCap, curHistMin, curRows, droppedCount = pc11DropForegroundFitTurns(
+				histTurns, curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, targetRows, compPolicy.pruneProtectTailMessages,
+			)
+			// Require actual drop progress (never dropping protected intent) before authorizing a cut.
 			if droppedCount > 0 {
 				authorizedCut = true
 				cutCount++
@@ -2411,12 +2440,25 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
-		histTurns = append(histTurns, pc11HistTurn{
-			capTokens:         stepNewCap,
-			minTokens:         stepNewMin,
-			rows:              stepRows,
-			isProtectedIntent: step == 1,
-		})
+		// On restart_mid_session step 151, store Boot 1's checkpoint assistant reply (unprotected,
+		// 1 row) separately from Boot 2's new human user prompt (isProtectedIntent=true, 1 row).
+		if workload == "restart_mid_session" && step == 151 {
+			ckptCap := stepNewCap / 2
+			boot2Cap := stepNewCap - ckptCap
+			ckptMin := stepNewMin / 2
+			boot2Min := stepNewMin - ckptMin
+			histTurns = append(histTurns,
+				pc11HistTurn{capTokens: ckptCap, minTokens: ckptMin, rows: 1, isProtectedIntent: false},
+				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Min, rows: 1, isProtectedIntent: true},
+			)
+		} else {
+			histTurns = append(histTurns, pc11HistTurn{
+				capTokens:         stepNewCap,
+				minTokens:         stepNewMin,
+				rows:              stepRows,
+				isProtectedIntent: step == 1,
+			})
+		}
 		curHistDriver += stepNewCap
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
@@ -4292,7 +4334,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	//        re-evaluating the fitted turn itself AND on the next turn after
 	//        accruing the prior exchange into history (histReserve headroom).
 	const stepTok = 380
-	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15733, 4000, stepTok, 20889, 24576); !trig {
+	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15733, 4800, stepTok, 20889, 24576); !trig {
 		t.Fatal("expected calibrated overage to trigger foreground fit")
 	} else {
 		if sameTurnTrig, _ := pc11ForegroundFitTrigger(true, 15733, targetRoom, stepTok, 20889, 24576); sameTurnTrig {
@@ -4301,6 +4343,37 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		if nextTurnTrig, _ := pc11ForegroundFitTrigger(true, 15733, targetRoom+stepTok, stepTok, 20889, 24576); nextTurnTrig {
 			t.Fatalf("post-fit targetRoom=%d+%d triggered foreground fit immediately on next turn (insufficient reserve headroom)", targetRoom, stepTok)
 		}
+	}
+	//    (e) Protected-intent preservation in BOTH foreground fit and compaction pages:
+	//        - Foreground fit with ONLY protected turns drops 0 (no rewrite authorized).
+	//        - Foreground fit with protected opener + non-protected turns preserves opener.
+	//        - Interior protected intent (Boot 2 user prompt after unprotected checkpoint)
+	//          stops compaction page slicing so it is never consumed in a later page.
+	onlyProtected := []pc11HistTurn{
+		{capTokens: 2000, rows: 1, isProtectedIntent: true},
+		{capTokens: 2000, rows: 1, isProtectedIntent: true},
+	}
+	if _, _, _, _, _, dropped := pc11DropForegroundFitTurns(onlyProtected, 4000, 4000, 4000, 2, 100, 256, 8); dropped != 0 {
+		t.Fatalf("foreground fit dropped %d of protected-only turns, want 0", dropped)
+	}
+	openerPlusWork := []pc11HistTurn{
+		{capTokens: 1056, rows: 1, isProtectedIntent: true},
+		{capTokens: 500, rows: 2},
+		{capTokens: 500, rows: 2},
+	}
+	keptFG, _, _, _, _, droppedFG := pc11DropForegroundFitTurns(openerPlusWork, 2056, 2056, 2056, 5, 1600, 256, 8)
+	if droppedFG != 1 || len(keptFG) != 2 || !keptFG[0].isProtectedIntent {
+		t.Fatalf("foreground fit must preserve protected opener while dropping oldest non-protected turn: dropped=%d kept=%+v", droppedFG, keptFG)
+	}
+	interiorProtected := []pc11HistTurn{
+		{capTokens: 600, rows: 2},                          // retired Boot 1 turn
+		{capTokens: 400, rows: 1},                          // Boot 1 checkpoint reply (unprotected)
+		{capTokens: 400, rows: 1, isProtectedIntent: true}, // Boot 2 user prompt (protected!)
+		{capTokens: 600, rows: 16},                         // Boot 2 recent tail
+	}
+	dropsInt, _, _, _, _ := pc11SliceBackgroundPage(interiorProtected, 2000, 20, 100, 16, 80, 16)
+	if dropsInt != 2 {
+		t.Fatalf("interior protected Boot 2 prompt must stop compaction page at index 2, got drops=%d", dropsInt)
 	}
 
 	// 3. Canonical input-boundary row accounting:
