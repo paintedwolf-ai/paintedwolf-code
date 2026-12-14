@@ -744,6 +744,24 @@ host_facts:
    type: int
  - name: paintedwolf.secret_unresolved_places_display
    type: string
+ - name: paintedwolf.python_outside_attempts
+   type: int
+   observation: Saturating 32-bit count of post-activation filesystem operations refused by Portable Python's catch-all root mount in this tool call.
+ - name: paintedwolf.python_outside_paths_display
+   type: string
+   observation: Bounded, screened, quoted and control-escaped display of up to eight first-seen refused outside paths within 128 UTF-8 bytes.
+ - name: paintedwolf.python_folders_display
+   type: string
+   observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or its mounted folders when none apply.
+ - name: paintedwolf.python_outside_read_route
+   type: string
+   observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.
+ - name: paintedwolf.python_outside_route_command
+   type: bool
+   observation: True when paintedwolf.python_outside_read_route selects command with native cat.
+ - name: paintedwolf.python_outside_route_read
+   type: bool
+   observation: True when paintedwolf.python_outside_read_route selects the read tool.
  - name: paintedwolf.secret_variables
    type: list<string>
  - name: paintedwolf.secret_variables_omitted

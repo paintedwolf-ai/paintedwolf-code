@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
 var reservedGuestSubtrees = [...]string{
@@ -145,4 +147,18 @@ func resolveBootstrapCWD(fallbackMount, tempGuestPath, rawCWD string) string {
 		return normalizeGuestCWD(fallbackMount, rawCWD)
 	}
 	return tempGuestPath
+}
+
+func hasSlashMount(docMounts []resolvedDocMount, extra map[string]experimentalsys.FS) bool {
+	for _, dm := range docMounts {
+		if dm.guestPath == "/" {
+			return true
+		}
+	}
+	for k, fsys := range extra {
+		if fsys != nil && cleanAbsGuestPath(k) == "/" {
+			return true
+		}
+	}
+	return false
 }

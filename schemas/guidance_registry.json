@@ -2083,6 +2083,11 @@
       "emit": "guard:python_runtime_stop",
       "summary": "The Python execution stopped at its output limit."
     },
+    "PYTHON_PATH_OUTSIDE_FOLDERS": {
+      "category": "advisory",
+      "emit": "guard:python",
+      "summary": "Refused paths include {{ paintedwolf.python_outside_paths_display }}."
+    },
     "PYTHON_WORK_LIMIT_EXCEEDED": {
       "category": "recoverable",
       "emit": "guard:python_runtime_stop",

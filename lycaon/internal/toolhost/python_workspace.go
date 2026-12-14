@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -45,6 +46,39 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 		})
 	}
 	return roots, specs
+}
+
+// pythonUsableFolderVars returns the invocation's usable document variables
+// with the active folder first, derived from the invocation's PythonLayout.
+func pythonUsableFolderVars(layout projectpaths.PythonLayout) []string {
+	if len(layout.Usable) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(layout.Usable))
+	seen := make(map[string]struct{}, len(layout.Usable))
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if _, dup := seen[v]; dup {
+			return
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	if layout.DefaultEntry != nil {
+		add(layout.DefaultEntry.Variable)
+	}
+	for _, entry := range layout.Usable {
+		if entry.Active {
+			add(entry.Variable)
+		}
+	}
+	for _, entry := range layout.Usable {
+		add(entry.Variable)
+	}
+	return out
 }
 
 // bindPythonRootPolicy applies the same profile and project boundary as Command.

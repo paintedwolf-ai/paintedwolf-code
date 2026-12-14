@@ -180,16 +180,17 @@ func BuildArgv(inv Invocation) ([]string, error) {
 
 // ExecutionResult captures the trusted host outcome of one guest execution.
 type ExecutionResult struct {
-	ExecutionID     string            `json:"execution_id"`
-	Backend         BackendKind       `json:"backend,omitempty"`
-	EngineTag       string            `json:"engine_tag,omitempty"`
-	ExitCode        int               `json:"exit_code"`
-	CleanCompletion bool              `json:"clean_completion"`
-	Stop            *TerminalStop     `json:"stop,omitempty"`
-	Usage           ResourceUsage     `json:"usage"`
-	Settlement      *SettlementReport `json:"settlement,omitempty"`
-	GuestStderr     string            `json:"guest_stderr,omitempty"`
-	Diagnostics     []string          `json:"diagnostics,omitempty"`
+	ExecutionID     string              `json:"execution_id"`
+	Backend         BackendKind         `json:"backend,omitempty"`
+	EngineTag       string              `json:"engine_tag,omitempty"`
+	ExitCode        int                 `json:"exit_code"`
+	CleanCompletion bool                `json:"clean_completion"`
+	Stop            *TerminalStop       `json:"stop,omitempty"`
+	Usage           ResourceUsage       `json:"usage"`
+	Settlement      *SettlementReport   `json:"settlement,omitempty"`
+	OutsidePaths    *OutsidePathSummary `json:"-"`
+	GuestStderr     string              `json:"guest_stderr,omitempty"`
+	Diagnostics     []string            `json:"diagnostics,omitempty"`
 }
 
 // Runtime executes isolated Portable Python invocations against a compiled

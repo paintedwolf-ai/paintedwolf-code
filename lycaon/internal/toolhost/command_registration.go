@@ -167,6 +167,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", err
 	}
 	recordDirectPythonPlaces(tc.Effects.Out, resp)
+	recordPythonOutsidePaths(tc.Effects.Out, resp, pythonUsableFolderVars(layout))
 	var terminalReject *toolrejection.ToolReject
 	stopCode := ""
 	if resp.Stop != nil {
@@ -281,6 +282,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, err
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
+	recordPythonOutsidePaths(cmdReq.ToolCtx.Effects.Out, resp, pythonUsableFolderVars(layout))
 	out := command.PythonExecutionResponse{
 		ExitCode: resp.ExitCode,
 		Stdout:   resp.Stdout,
@@ -304,6 +306,18 @@ func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython
 	if out != nil && len(resp.UnresolvedPlaces) > 0 {
 		out.Facts = out.Facts.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID, Places: resp.UnresolvedPlaces})
 	}
+}
+
+func recordPythonOutsidePaths(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse, folderVars []string) {
+	if out == nil || resp == nil || resp.OutsidePaths.Empty() {
+		return
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+			Summary:    resp.OutsidePaths,
+			FolderVars: folderVars,
+		})
+	})
 }
 
 func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
