@@ -82,14 +82,14 @@ func TestSourceMutationRecoveryFinishesAppliedWrite(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	row := &sourceMutationRow{memory: testSourceOperationMemory(t), ID: opID, ProjectID: p.ID, Kind: "write", InputDigest: response,
-		Plan: plan, Status: sourceMutationPrepared, CreatedAt: now, UpdatedAt: now}
+		Plan: plan, Status: SourceMutationPrepared, CreatedAt: now, UpdatedAt: now}
 	testutil.FailErr(t, "insert mutation", service.Journal.insert(t.Context(), row))
 	testutil.FailErr(t, "apply file before crash", applyProjectSourceWrite(writePlan))
 	restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
 	testutil.FailErr(t, "recover mutations", restarted.Recover(t.Context()))
 	loaded, found, err := restarted.Journal.load(t.Context(), opID)
 	testutil.FailErr(t, "load recovered mutation", err)
-	if !found || loaded.Status != sourceMutationCommitted {
+	if !found || loaded.Status != SourceMutationCommitted {
 		t.Fatalf("recovered status = %q found=%v", loaded.Status, found)
 	}
 }
@@ -247,9 +247,9 @@ func TestSourceMutationLedgerFailureLeavesOperationRecoverable(t *testing.T) {
 	if !found {
 		t.Fatal("no source_mutations row survived the failed commit")
 	}
-	if row.Status != sourceMutationFileApplied {
+	if row.Status != SourceMutationFileApplied {
 		t.Fatalf("status = %q want %q — the status update outlived the ledger failure",
-			row.Status, sourceMutationFileApplied)
+			row.Status, SourceMutationFileApplied)
 	}
 }
 
@@ -261,7 +261,7 @@ func TestFileAppliedReceiptReprovesAndReappliesLostFilesystemEffect(t *testing.T
 	now := time.Now().UTC()
 	row := &sourceMutationRow{memory: testSourceOperationMemory(t),
 		ID: uuid.NewString(), ProjectID: p.ID, Kind: "write", InputDigest: "digest",
-		Status: sourceMutationFileApplied, CreatedAt: now, UpdatedAt: now,
+		Status: SourceMutationFileApplied, CreatedAt: now, UpdatedAt: now,
 		Plan: sourceMutationPlan{
 			sourceMutationContent:     sourceMutationContent{BaseSHA256: textfile.SHA256(before), AfterSHA: textfile.SHA256(after), Before: before, After: after},
 			sourceMutationAttribution: sourceMutationAttribution{ProjectID: p.ID, WorkspaceID: p.WorkspaceID()},
@@ -279,7 +279,7 @@ func TestFileAppliedReceiptReprovesAndReappliesLostFilesystemEffect(t *testing.T
 	testutil.FailErr(t, "resume file-applied receipt", err)
 	got, err := os.ReadFile(path)
 	testutil.FailErr(t, "read reapplied source", err)
-	if string(got) != string(after) || row.Status != sourceMutationCommitted {
+	if string(got) != string(after) || row.Status != SourceMutationCommitted {
 		t.Fatalf("recovered bytes=%q status=%s, want after/committed", got, row.Status)
 	}
 }
@@ -304,7 +304,7 @@ func TestSourceMutationEventFailureRollsBackAttribution(t *testing.T) {
 	}
 	row, found, err := service.Journal.load(t.Context(), opID)
 	testutil.FailErr(t, "load mutation", err)
-	if !found || row.Status == sourceMutationCommitted {
+	if !found || row.Status == SourceMutationCommitted {
 		t.Fatalf("status = %q found=%v want an uncommitted, recoverable operation", row.Status, found)
 	}
 }

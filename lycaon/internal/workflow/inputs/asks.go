@@ -130,7 +130,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 	if approval := m.Approvals.InheritedApprovalSnapshot(ctx, run); approval != nil {
 		return UserInputHandle{}, askUserReject("ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", map[string]any{
 			"blueprint_status":           approval.Status,
-			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == "approved",
+			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == string(wire.BlueprintStatusApproved),
 			"inherited_parent_run": approval.ParentRunID,
 			"parent_run_id":        approval.ParentRunID,
 		})

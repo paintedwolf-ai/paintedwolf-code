@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func seedActorSessions(t *testing.T, sqlDB *db.Store, rootSessionID string, childSessionIDs ...string) {
@@ -64,7 +65,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 		ActorSessionID: "worker-sess-1",
 		WorkerID:       "worker-1",
 		ActivityID:     "act-create-1",
-		Relation:       worktrees.UsageRelationCreated,
+		Relation:       tools.CheckoutUsageCreated,
 	})
 	testutil.FailErr(t, "record created usage", err)
 	if !first.Recorded || first.Duplicate || first.Checkout.ID == "" {
@@ -82,7 +83,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 		ActorSessionID: "worker-sess-1",
 		WorkerID:       "worker-1",
 		ActivityID:     "act-create-1",
-		Relation:       worktrees.UsageRelationCreated,
+		Relation:       tools.CheckoutUsageCreated,
 	})
 	testutil.FailErr(t, "replay created usage", err)
 	if !replay.Recorded || !replay.Duplicate || replay.Checkout.ID != first.Checkout.ID {
@@ -92,7 +93,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 	receiptCount, err := db.New(sqlDB).CountSourceWorktreeUsageReceipts(t.Context(), db.CountSourceWorktreeUsageReceiptsParams{
 		RootSessionID: "chat-1",
 		WorktreeID:    first.Checkout.ID,
-		Relation:      string(worktrees.UsageRelationCreated),
+		Relation:      string(tools.CheckoutUsageCreated),
 	})
 	testutil.FailErr(t, "count receipts", err)
 	if receiptCount != 1 {
@@ -115,7 +116,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 		ActorSessionID: "worker-sess-2",
 		WorkerID:       "worker-2",
 		ActivityID:     "act-use-2",
-		Relation:       worktrees.UsageRelationUsed,
+		Relation:       tools.CheckoutUsageUsed,
 	})
 	testutil.FailErr(t, "record worker-2 usage", err)
 	if !second.Recorded || second.Checkout.ID == first.Checkout.ID {
@@ -154,7 +155,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 		RootSessionID:  "chat-1",
 		ActorSessionID: "chat-1",
 		ActivityID:     "act-ext-use",
-		Relation:       worktrees.UsageRelationUsed,
+		Relation:       tools.CheckoutUsageUsed,
 	})
 	testutil.FailErr(t, "record later external usage", err)
 	if !later.Recorded || later.Checkout.ID != extCheckout.ID {
@@ -177,7 +178,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 		RootSessionID:  "chat-1",
 		ActorSessionID: "chat-1",
 		ActivityID:     "act-unrelated",
-		Relation:       worktrees.UsageRelationUsed,
+		Relation:       tools.CheckoutUsageUsed,
 	})
 	testutil.FailErr(t, "record unattached repo", err)
 	if unrelOut.Recorded {
@@ -193,7 +194,7 @@ func TestRecordUsageIdempotentReplayRetryAndExecutionBindingIndependence(t *test
 		RootSessionID:  "chat-1",
 		ActorSessionID: "chat-1",
 		ActivityID:     "act-nested",
-		Relation:       worktrees.UsageRelationUsed,
+		Relation:       tools.CheckoutUsageUsed,
 	})
 	testutil.FailErr(t, "record nested repo", err)
 	if nestedOut.Recorded {

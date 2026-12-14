@@ -241,17 +241,17 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 		row.memory = memory
 	}
 	var release func()
-	if err == nil && row.Status != sourceMutationCommitted {
+	if err == nil && row.Status != SourceMutationCommitted {
 		release, err = s.Paths.reserveSourcePlan(row.Plan)
 	}
 	if err != nil {
 		if row != nil && errors.Is(err, ErrSourceBusy) {
-			row.Status, row.Error = sourceMutationFailed, err.Error()
+			row.Status, row.Error = SourceMutationFailed, err.Error()
 			_ = s.Journal.update(context.WithoutCancel(ctx), row)
 		}
 		return nil, err
 	}
-	if row.Status == sourceMutationCommitted {
+	if row.Status == SourceMutationCommitted {
 		return append(json.RawMessage(nil), row.Response...), nil
 	}
 	defer release()
@@ -267,16 +267,16 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 		if row.InputDigest != inputDigest {
 			return nil, fmt.Errorf("%w: operation %s", ErrSourceMutationConflict, operationID)
 		}
-		if row.Status == sourceMutationCommitted {
+		if row.Status == SourceMutationCommitted {
 			return row, nil
 		}
-		if row.Status == sourceMutationFailed {
-			row.Status, row.Error = sourceMutationPrepared, ""
+		if row.Status == SourceMutationFailed {
+			row.Status, row.Error = SourceMutationPrepared, ""
 			if err := s.Journal.update(ctx, row); err != nil {
 				return nil, err
 			}
 		}
-		if row.Status == sourceMutationDiverged {
+		if row.Status == SourceMutationDiverged {
 			return nil, fmt.Errorf("%w: %s", ErrSourceMutationDiverged, row.Error)
 		}
 	} else {
@@ -295,7 +295,7 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 			}
 		}
 		row = &sourceMutationRow{ID: operationID, ProjectID: plan.ProjectID, Kind: plan.Kind,
-			InputDigest: inputDigest, Plan: *plan, Status: sourceMutationPrepared, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+			InputDigest: inputDigest, Plan: *plan, Status: SourceMutationPrepared, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		if err := s.Journal.insert(ctx, row); err != nil {
 			return nil, err
 		}
@@ -305,20 +305,20 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 
 func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationRow) (json.RawMessage, error) {
 	appliedNow := false
-	if row.Status == sourceMutationPrepared {
+	if row.Status == SourceMutationPrepared {
 		if err := s.Effects.prepareSourceContents(ctx, row); err != nil {
 			err = s.finishSourcePreparationFailure(ctx, row, err)
-			row.Status, row.Error = sourceMutationFailed, err.Error()
+			row.Status, row.Error = SourceMutationFailed, err.Error()
 			_ = s.Journal.update(context.WithoutCancel(ctx), row)
 			return nil, err
 		}
 	}
-	if row.Status == sourceMutationPrepared {
+	if row.Status == SourceMutationPrepared {
 		if err := s.Effects.applyMutation(ctx, row); err != nil {
 			var applied *sourceeffect.AppliedError
 			if errors.As(err, &applied) {
 				settled := context.WithoutCancel(ctx)
-				row.Status, row.Error = sourceMutationFileApplied, err.Error()
+				row.Status, row.Error = SourceMutationFileApplied, err.Error()
 				if updateErr := s.Journal.update(settled, row); updateErr != nil {
 					return nil, errors.Join(err, updateErr)
 				}
@@ -326,42 +326,42 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 			}
 			err = s.finishSourcePreparationFailure(ctx, row, err)
 			if row.Plan.CrossVolume && row.Plan.HoldStarted {
-				row.Status, row.Error = sourceMutationFailed, err.Error()
+				row.Status, row.Error = SourceMutationFailed, err.Error()
 				_ = s.Journal.update(context.WithoutCancel(ctx), row)
 				return nil, &SourceMoveIncompleteError{Cause: err, HeldPath: row.Plan.HoldAbs}
 			}
 			if isSourceDivergence(err) {
-				row.Status, row.Error = sourceMutationDiverged, err.Error()
+				row.Status, row.Error = SourceMutationDiverged, err.Error()
 				_ = s.Journal.update(ctx, row)
 				return nil, fmt.Errorf("%w: %w", ErrSourceMutationDiverged, err)
 			}
 			row.Error = err.Error()
 			if row.Plan.Kind == "delete" || sourceFailureLeavesInput(&row.Plan) {
-				row.Status = sourceMutationFailed
+				row.Status = SourceMutationFailed
 			}
 			_ = s.Journal.update(context.WithoutCancel(ctx), row)
 			return nil, err
 		}
 		appliedNow = true
-		row.Status, row.Error = sourceMutationFileApplied, ""
+		row.Status, row.Error = SourceMutationFileApplied, ""
 		if err := s.Journal.update(ctx, row); err != nil {
 			return nil, err
 		}
 	}
 	// Copy and restore carry their stage validation through native publication.
 	needsVerification := !appliedNow || (row.Plan.Kind != "copy" && row.Plan.Kind != "restore")
-	if row.Status == sourceMutationFileApplied && needsVerification {
+	if row.Status == SourceMutationFileApplied && needsVerification {
 		if err := verifySourceMutationApplied(ctx, &row.Plan, row.memory); err != nil {
 			if applyErr := s.Effects.applyMutation(ctx, row); applyErr != nil {
 				if isSourceDivergence(applyErr) {
-					row.Status, row.Error = sourceMutationDiverged, applyErr.Error()
+					row.Status, row.Error = SourceMutationDiverged, applyErr.Error()
 					_ = s.Journal.update(ctx, row)
 					return nil, fmt.Errorf("%w: %w", ErrSourceMutationDiverged, applyErr)
 				}
 				return nil, applyErr
 			}
 			if verifyErr := verifySourceMutationApplied(ctx, &row.Plan, row.memory); verifyErr != nil {
-				row.Status, row.Error = sourceMutationDiverged, verifyErr.Error()
+				row.Status, row.Error = SourceMutationDiverged, verifyErr.Error()
 				_ = s.Journal.update(ctx, row)
 				return nil, fmt.Errorf("%w: %w", ErrSourceMutationDiverged, verifyErr)
 			}

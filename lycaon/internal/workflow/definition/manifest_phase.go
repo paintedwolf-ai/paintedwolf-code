@@ -9,6 +9,13 @@ import (
 
 const maxExtendsDepth = 3
 
+// AssignmentBinding selects how review agents are bound to review work. The
+// empty binding assigns reviewers from coverage.
+type AssignmentBinding string
+
+// AssignmentBindingExplicit binds each reviewer to one declared work item.
+const AssignmentBindingExplicit AssignmentBinding = "explicit"
+
 // UserFeedbackPrompt defines a phase-entry inquiry.
 type UserFeedbackPrompt struct {
 	Prompt       string
@@ -106,7 +113,7 @@ type BlueprintDef struct {
 
 // ReviewLoopDef defines a bounded parallel review cycle.
 type ReviewLoopDef struct {
-	AssignmentBinding         string
+	AssignmentBinding         AssignmentBinding
 	CoverageReviewers         []string
 	FollowupAttempts          int
 	ReconcilesPhase           string

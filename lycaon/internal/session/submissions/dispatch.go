@@ -88,7 +88,7 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 			Handle:    handle,
 			Tool:      "wait",
 			Phase:     "transcript_result_admitted",
-			Outcome:   winner.Outcome,
+			Outcome:   string(winner.Outcome),
 		})
 		loopwake.ObserveProcessWait(sessionID, winner, m.observeProcess)
 		return nil
@@ -116,7 +116,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 		return false, false
 	}
 	if sess.Status != api.SessionStatusIdle {
-		return false, sess.Status == api.SessionStatusBusy || sess.Status == api.SessionStatusPreparing
+		return false, sess.Status.IsWorking()
 	}
 	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
 		return false, false

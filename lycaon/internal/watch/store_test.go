@@ -183,7 +183,7 @@ func TestCrashRecoveryTieBreakingAndLegacyWaitsIntact(t *testing.T) {
 	if len(settled) != 1 || settled[0].lease.ID != parked.Lease.ID {
 		t.Fatalf("expected 1 settled lease, got %+v", settled)
 	}
-	if settled[0].winner.Kind != ConditionWatchMatch || settled[0].winner.Outcome != string(OutcomeExpired) {
+	if settled[0].winner.Kind != ConditionWatchMatch || settled[0].winner.Outcome != awaitstore.OutcomeExpired {
 		t.Fatalf("expected handle expiry to beat timeout, got %+v", settled[0].winner)
 	}
 	if !strings.Contains(settled[0].winner.Report, `"watch-2"`) {

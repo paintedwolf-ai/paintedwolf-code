@@ -30,7 +30,7 @@ func TestRecoveryRetentionSurvivesEveryDeletionSettlementBoundary(t *testing.T) 
 			}()
 			row, found, err := service.Journal.load(t.Context(), removal.Record.OperationID)
 			testutil.FailErr(t, "load interrupted deletion", err)
-			if !found || row.Status != sourceMutationPrepared || row.Plan.NativeTrash == nil {
+			if !found || row.Status != SourceMutationPrepared || row.Plan.NativeTrash == nil {
 				t.Fatalf("deletion lacks durable recovery: %+v", row)
 			}
 			testutil.FailErr(t, "collect prepared recovery", ledger.Retention.SweepBlobs(t.Context()))
@@ -38,7 +38,7 @@ func TestRecoveryRetentionSurvivesEveryDeletionSettlementBoundary(t *testing.T) 
 			if boundary != "prepared" {
 				testutil.FailErr(t, "apply deletion without settlement", service.Effects.applyMutation(t.Context(), row))
 				if boundary == "receipt applied" {
-					row.Status = sourceMutationFileApplied
+					row.Status = SourceMutationFileApplied
 				}
 				testutil.FailErr(t, "persist interrupted receipt", service.Journal.update(t.Context(), row))
 			}
@@ -52,7 +52,7 @@ func TestRecoveryRetentionSurvivesEveryDeletionSettlementBoundary(t *testing.T) 
 			service = recoverWithMaintenance(t, service, ledger)
 			row, found, err = service.Journal.load(t.Context(), removal.Record.OperationID)
 			testutil.FailErr(t, "load settled deletion", err)
-			if !found || row.Status != sourceMutationCommitted {
+			if !found || row.Status != SourceMutationCommitted {
 				t.Fatalf("settled deletion=%+v", row)
 			}
 			var count int

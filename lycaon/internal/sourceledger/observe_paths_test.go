@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitstate"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,7 +50,7 @@ func TestObservePathsRecordsOutsideEditToTrackedFile(t *testing.T) {
 		t.Fatal("no effect recorded for docs/a.md")
 	}
 	if effect.Op != api.SourceChangeOpWrite || effect.Origin != api.SourceChangeOriginExternal ||
-		effect.Cause != CauseFilesystemReconcile || effect.CaptureQuality != CaptureReconciled {
+		effect.Cause != CauseFilesystemReconcile || effect.CaptureQuality != string(sourcesnapshot.CaptureReconciled) {
 		t.Fatalf("effect = %+v", effect)
 	}
 

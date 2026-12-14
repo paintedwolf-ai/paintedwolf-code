@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // EvidenceAnchored reports whether record verdict and artifacts satisfy gate policy.
@@ -54,7 +55,7 @@ func securityScanAnchored(artifacts map[string]any) (bool, string) {
 	if strings.TrimSpace(coverage) == "" {
 		return false, "missing coverage_status anchor"
 	}
-	if coverage != "complete" {
+	if api.ScanCoverageStatus(coverage) != api.ScanCoverageComplete {
 		return false, "security scan coverage is " + coverage
 	}
 	if fingerprint, _ := artifacts["execution_fingerprint"].(string); strings.TrimSpace(fingerprint) == "" {

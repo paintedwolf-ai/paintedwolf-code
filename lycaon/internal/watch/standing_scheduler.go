@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -186,7 +187,7 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) map[string]bool {
 	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running')`)
+	rRows, rErr := s.db.QueryContext(ctx, busyStandingRunProjectsSQL)
 	if rErr != nil {
 		return projects
 	}
@@ -732,13 +733,7 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	var matched int
 	if sessionID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
-			SELECT session_id FROM standing_watch_chat_provenance WHERE watch_id = ? AND session_id = ?
-			UNION ALL
-			SELECT st.id FROM sessions st JOIN standing_watch_chat_provenance p ON p.session_id = st.parent_session_id WHERE p.watch_id = ? AND st.id = ?
-			UNION ALL
-			SELECT r.session_id FROM watch_runs r WHERE r.watch_id = ? AND r.session_id = ? AND r.status IN ('running', 'waiting_for_owner')
-		)`, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
+		err := s.db.QueryRowContext(ctx, standingRunSessionSQL, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
 		if err == nil && matched > 0 {
 			return true
 		}
@@ -753,3 +748,9 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	return false
 }
+
+//go:embed standing_run_session.sql
+var standingRunSessionSQL string
+
+//go:embed busy_standing_run_projects.sql
+var busyStandingRunProjectsSQL string
