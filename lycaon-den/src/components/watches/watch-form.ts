@@ -1,17 +1,21 @@
-import { createMemo, createSignal, createUniqueId } from "solid-js";
+import { createMemo, createSignal, createUniqueId, useContext } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { draftFromSeed, normalizeDraft, usesFolders, type WatchDraft } from "../../watches/watch-draft.ts";
 import { isValidTimeZone } from "../../watches/watch-format.ts";
 import type { StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import { watchFolders, type FieldProblem } from "../../watches/watch-selectors.ts";
+import { PrimaryRootContext } from "../shell/shell-scope.ts";
 import { hasSettings } from "./WatchRunFields.tsx";
 import type { WatchFields } from "./WatchSelectorFields.tsx";
 
 export function createWatchForm(projectId: string, backend: () => LycaonClient | null, seed: StandingWatchEditorSeed) {
+  const primary = useContext(PrimaryRootContext);
+  const hasPrimaryRoot = () => primary(projectId);
   const initial = draftFromSeed(seed);
   const [draft, setDraft] = createSignal(initial);
-  const [problem, setProblem] = createSignal<FieldProblem>();
+  const [reported, setProblem] = createSignal<FieldProblem>();
+  const problem = () => reported()?.field === "target" && hasPrimaryRoot() !== false ? undefined : reported();
   const [settings, setSettings] = createSignal(hasSettings(initial));
   const [zone, setZone] = createSignal(!isValidTimeZone(initial.timeZone));
   const source = () => {
@@ -42,18 +46,18 @@ export function createWatchForm(projectId: string, backend: () => LycaonClient |
     setDraft(previous => ({ ...previous, ...patch }));
   };
   const report = (error: FieldProblem) => {
-    if (/^(gate|session|workflow)/.test(error.field)) setSettings(true);
+    if (/^(gate|session|workflow|target)/.test(error.field)) setSettings(true);
     if (error.field === "zone") setZone(true);
     setProblem(error);
     focus(error.field);
   };
-  const validate = (value: WatchDraft) => normalizeDraft(value, fields.folders ?? [], workflows(), Date.now());
+  const validate = (value: WatchDraft) => normalizeDraft(value, fields.folders ?? [], workflows(), hasPrimaryRoot(), Date.now());
   const revalidate = async (value: WatchDraft, client: LycaonClient) => {
     const folders = await roots.refresh();
-    return normalizeDraft(value, backend() === client && folders ? folders : [], workflows(), Date.now());
+    return normalizeDraft(value, backend() === client && folders ? folders : [], workflows(), hasPrimaryRoot(), Date.now());
   };
   return {
-    draft, fields, change, settings, workflows, zone, problem, validate, revalidate, report,
+    hasPrimaryRoot, draft, fields, change, settings, workflows, zone, problem, validate, revalidate, report,
     dirty: () => JSON.stringify(initial) !== JSON.stringify(draft()),
     toggleSettings: () => setSettings(value => !value),
     editZone() {
