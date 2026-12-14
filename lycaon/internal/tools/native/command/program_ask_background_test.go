@@ -128,8 +128,8 @@ func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float
 	if cursor > 0 {
 		args["cursor"] = cursor
 	}
-	raw, err := f.Invoke(t, t.Context(), "command_output", args, tool.Run)
-	testutil.FailErr(t, "run command_output", err)
+	raw, err := f.Invoke(t, t.Context(), "recall", args, tool.Run)
+	testutil.FailErr(t, "run recall job.output", err)
 	var decoded struct {
 		Chunks  []bgprocess.OutputChunk `json:"chunks"`
 		Running bool                    `json:"running"`
