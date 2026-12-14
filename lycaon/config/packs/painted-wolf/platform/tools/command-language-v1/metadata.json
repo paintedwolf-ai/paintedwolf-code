@@ -407,6 +407,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Find files",
           "phase": "inspect"
         }
@@ -914,6 +915,7 @@
         {
           "when": "otherwise",
           "group": "Comparing files",
+          "headline_tier": 1,
           "label": "Compare files",
           "phase": "inspect"
         }
@@ -1404,6 +1406,7 @@
         {
           "when": "otherwise",
           "group": "Comparing files",
+          "headline_tier": 1,
           "label": "Compare files",
           "phase": "inspect"
         }

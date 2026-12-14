@@ -28,6 +28,22 @@ import { attachAppMenuCommands, invalidateAppMenuProjection, nativeAppMenuProjec
 import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
 import { CONTEXT_NAV_CATALOG, NAVIGATE_DESTINATIONS, type ContextNavItemId, type ShellView } from "../../../shared/shell-vocabulary.generated.ts";
 
+/** The contribution `active_view` each navigation target presents; every target names its view. */
+const CONTRIBUTION_SHELL_VIEW = {
+  projects: "welcome",
+  settings: "settings",
+  chats: "chat",
+  context: "context",
+  files: "files",
+  search: "context",
+  security: "context",
+  cost: "context",
+  artifacts: "context",
+  blueprints: "context",
+  extensions: "context",
+  running: "context",
+} as const satisfies Record<Nav, ShellView>;
+
 export function createShellContributions(options: Pick<ShellScope, "shell" | "appStore" | "activeChat" | "readyChat" | "nav"> & {
   windowNavCollapsed: () => boolean;
   contextHidden: () => boolean;
@@ -86,13 +102,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     }
   };
   // Command availability uses live shell facts; the host revalidates.
-  const contributionShellView = (n: Nav): ShellView => {
-    if (n === "projects") return "welcome";
-    if (n === "settings") return "settings";
-    if (n === "chats") return "chat";
-    if (n === "files") return "files";
-    return "context";
-  };
+  const contributionShellView = (n: Nav): ShellView => CONTRIBUTION_SHELL_VIEW[n];
   const editorCommandTarget = () => {
     const projectId = options.shell.state.activeProjectId;
     const buffer = activeFileBuffer();

@@ -995,6 +995,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Write file",
           "phase": "mutate"
         }
@@ -1224,6 +1225,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Write file",
           "phase": "mutate"
         }
@@ -1559,6 +1561,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Edit file",
           "phase": "mutate"
         }
@@ -1722,6 +1725,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Edit file",
           "phase": "mutate"
         }
@@ -1914,6 +1918,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Rewrite code",
           "phase": "mutate"
         }
@@ -2186,6 +2191,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Edit file",
           "phase": "mutate"
         }
@@ -2337,6 +2343,7 @@
         {
           "when": "mutation",
           "group": "Editing files",
+          "headline_tier": 1,
           "label": "Update data file",
           "phase": "mutate"
         }

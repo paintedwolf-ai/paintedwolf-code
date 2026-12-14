@@ -423,7 +423,7 @@ func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
 	testutil.FailErr(t, "instruct round 2", err)
 	var r2Receipt map[string]any
 	testutil.FailErr(t, "decode r2 receipt", json.Unmarshal([]byte(r2Out), &r2Receipt))
-	if r2Receipt["outcome"] != string(workerops.OutcomeStarted) || r2Receipt["round"] != float64(2) {
+	if r2Receipt["outcome"] != string(api.WorkerInstructOutcomeStarted) || r2Receipt["round"] != float64(2) {
 		t.Fatalf("r2 receipt = %s", r2Out)
 	}
 	if eff2.Dispatch == nil || eff2.Dispatch.ChildSessionID != "tb03-w05-child" || eff2.Dispatch.AgentType != "implementer" {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
@@ -199,8 +200,8 @@ type EditorTarget struct {
 }
 
 type EditorExecution struct {
-	Preset    PresetID `yaml:"preset"`
-	PromptRef string   `yaml:"prompt_ref"`
+	Preset    api.EditorActionPreset `yaml:"preset"`
+	PromptRef string                 `yaml:"prompt_ref"`
 }
 
 // ConfigurationProperty is one namespaced non-secret setting.
@@ -447,14 +448,14 @@ func validateEditorAction(a *EditorAction) error {
 	if !targetKinds[a.Target.Kind] {
 		return fmt.Errorf("unknown target kind %q", a.Target.Kind)
 	}
-	if !presetIDs[a.Execution.Preset] {
+	if !slices.Contains(api.AllEditorActionPresetValues(), a.Execution.Preset) {
 		return fmt.Errorf("unknown preset %q", a.Execution.Preset)
 	}
 	if strings.TrimSpace(a.Execution.PromptRef) == "" {
 		return fmt.Errorf("execution.prompt_ref is required")
 	}
 	// fix_finding requires a recorded finding.
-	if (a.Execution.Preset == PresetFixFinding) != (a.Target.Kind == TargetFinding) {
+	if (a.Execution.Preset == api.EditorActionPresetFixFinding) != (a.Target.Kind == TargetFinding) {
 		return fmt.Errorf("preset %s and target %s do not combine", a.Execution.Preset, a.Target.Kind)
 	}
 	return nil

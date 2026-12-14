@@ -32,6 +32,19 @@ func (c ToolContext) enrichCheckoutTarget(target *api.NavigationTarget, absPath 
 	}
 }
 
+// CheckoutFileLocation names the registered checkout holding absPath, with the
+// attached root that checkout mirrors and the path within that root.
+func (c ToolContext) CheckoutFileLocation(absPath string) (api.FileEditCheckout, bool) {
+	if c.Source.CheckoutUsage == nil || c.Source.WorkerBranchRoot != "" || absPath == "" {
+		return api.FileEditCheckout{}, false
+	}
+	resolved, ok := c.Source.CheckoutUsage.ResolvePathCheckout(c.Identity.ProjectID, absPath)
+	if !ok || resolved.WorktreeID == "" || resolved.RootID == "" || resolved.RootRel == "" || resolved.RootRel == "." {
+		return api.FileEditCheckout{}, false
+	}
+	return api.FileEditCheckout{WorktreeID: resolved.WorktreeID, RootID: resolved.RootID, Path: resolved.RootRel}, true
+}
+
 // RecordSourceIdentity records a location the tool already resolved, so the
 // result carries {RootID, ScopeRel} instead of re-resolving a display string.
 func (c ToolContext) RecordSourceIdentity(rootID, scopeRel string, kind api.NavigationEntryKind) {

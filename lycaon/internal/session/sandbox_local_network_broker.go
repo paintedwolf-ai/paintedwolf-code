@@ -382,22 +382,22 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 	var leads []string
 	seenLeads := map[string]struct{}{}
 	for _, lp := range subjects {
-		details := lp.TargetDetails()
+		target := hitl.ApprovalTarget{
+			Kind:    api.ApprovalTargetKindLocalPort,
+			Label:   lp.TargetLabel(),
+			Details: lp.TargetDetails(),
+		}
 		var holderPorts []uint16
 		if port, ok := lp.Number(); ok {
 			holderPorts = []uint16{port}
 		}
-		if part := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, holderPorts, details); part != "" {
+		if part := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, holderPorts, &target); part != "" {
 			if _, dup := seenLeads[part]; !dup {
 				seenLeads[part] = struct{}{}
 				leads = append(leads, part)
 			}
 		}
-		targets = append(targets, hitl.ApprovalTarget{
-			Kind:    api.ApprovalTargetKindLocalPort,
-			Label:   lp.TargetLabel(),
-			Details: details,
-		})
+		targets = append(targets, target)
 	}
 
 	title, actionLabel, impact, who, ifWrong, allowLine, consequenceCode := localPortCardCopy(in.ListenRequested, in.ConnectRequested)

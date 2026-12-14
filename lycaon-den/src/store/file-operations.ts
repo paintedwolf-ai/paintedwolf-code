@@ -1,27 +1,17 @@
 import type { SourceOperationStatus } from "../api/types.ts";
+import { FILE_OPERATION_PHASE_LABELS } from "./file-operation-phase.generated.ts";
 
-const phases: Record<string, string> = {
-  preparing: "Checking files…",
-  checking: "Checking file contents…",
-  preserving: "Preserving undo data…",
-  copying: "Copying…",
-  restoring: "Restoring…",
-  verifying: "Verifying files…",
-  applying: "Applying changes…",
-  recording: "Recording file history…",
-};
-
-const labels: Record<string, string> = {
+const labels = {
   createProjectSourceEntry: "Create",
   renameProjectSource: "Move",
   copyProjectSource: "Copy",
   deleteProjectSource: "Move to trash",
   undoProjectSourceHistory: "Undo",
   redoProjectSourceHistory: "Redo",
-};
+} as const satisfies Record<SourceOperationStatus["operation"], string>;
 
 export function fileOperationLabel(state: SourceOperationStatus): string {
-  return labels[state.operation] ?? "File operation";
+  return Object.hasOwn(labels, state.operation) ? labels[state.operation] : "Unknown file operation";
 }
 
 export function fileOperationDetail(state: SourceOperationStatus): string {
@@ -35,7 +25,9 @@ export function fileOperationDetail(state: SourceOperationStatus): string {
       return "Could not complete this operation.";
     }
   }
-  const phase = phases[state.phase] ?? "Working…";
+  const phase = Object.hasOwn(FILE_OPERATION_PHASE_LABELS, state.phase)
+    ? FILE_OPERATION_PHASE_LABELS[state.phase]
+    : "Working on an unknown step…";
   const progress: string[] = [];
   if (state.entries_processed > 0) progress.push(`${state.entries_processed.toLocaleString()} entries`);
   if (state.bytes_processed > 0) {

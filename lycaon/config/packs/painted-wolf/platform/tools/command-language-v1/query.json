@@ -364,6 +364,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Query data",
           "phase": "inspect",
           "needs_reads": true,
@@ -838,6 +839,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Query data",
           "phase": "inspect",
           "needs_reads": true,
