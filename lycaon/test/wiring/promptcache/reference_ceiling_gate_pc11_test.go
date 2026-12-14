@@ -3432,36 +3432,56 @@ func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord i
 // modelcall.EstimateRequestInput (request_budget.go:44-60) marshaled ToolCalls
 // JSON overhead over compaction.EstimateMessagesTokens for each scripted
 // coordinator turn's actual tool call(s) and wire call-ID shape.
-func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload string, step, totalCoord, modIdx int) int {
+func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step, totalCoord, modIdx int) int {
 	if step <= 1 || (workload == "restart_mid_session" && step == 151) {
 		return 0
 	}
-	const synthHostCallID = "call_00000001"
+	const (
+		synthHostCallID  = "call_00000001"
+		synthRecallMsgID = "00000000-0000-4000-8000-000000000001"
+	)
+	n := step - 1
 	switch workload {
 	case "worker_fanout":
 		switch step {
 		case 2:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_req_tools", "request_tools", map[string]any{"tools": []string{"task"}})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_load_task", "request_tools", map[string]any{"need": "task"})
 		case 3:
+			taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
+			taskA["name"] = "worker-a"
+			taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
+			taskB["name"] = "worker-b"
+			taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
+			taskC["name"] = "worker-c"
 			calls := []api.ToolCall{
-				{ID: "call_00000001", WireID: "call_wf_task_a", Name: "task", Args: map[string]any{"agent_type": orchestration.ProfileRepoResearcher, "goal": "Inspect worker_a.go and report WorkerAnchorA."}},
-				{ID: "call_00000002", WireID: "call_wf_task_b", Name: "task", Args: map[string]any{"agent_type": orchestration.ProfileRepoResearcher, "goal": "Inspect worker_b.go and report WorkerAnchorB."}},
-				{ID: "call_00000003", WireID: "call_wf_task_c", Name: "task", Args: map[string]any{"agent_type": orchestration.ProfileRepoResearcher, "goal": "Inspect worker_c.go and report WorkerAnchorC."}},
+				{ID: "call_00000001", WireID: "call_wf_a", Name: "task", Args: taskA},
+				{ID: "call_00000002", WireID: "call_wf_b", Name: "task", Args: taskB},
+				{ID: "call_00000003", WireID: "call_wf_c", Name: "task", Args: taskC},
 			}
 			return pc11EstimateRequestToolCallsSliceDelta(calls)
 		default:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_prog", "update_progress", map[string]any{"id": "p1", "state": "done"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_progress_done", "update_progress", map[string]any{
+				"update": []any{map[string]any{"id": "p1", "state": "done"}},
+			})
 		}
 	case "implementation_long":
 		switch step {
 		case totalCoord - 3:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_write", "command", map[string]any{"command": "printf 'package h48pkg\\n' > pkg/impl_out.go"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_write_%03d", n), "command", map[string]any{
+				"command": fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode),
+			})
 		case totalCoord - 2:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_prog", "update_progress", map[string]any{"id": "p1", "state": "done"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_progress_%03d", n), "update_progress", map[string]any{
+				"update": []any{map[string]any{"id": "p1", "state": "done"}},
+			})
 		case totalCoord - 1:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_idx", "recall", map[string]any{"query": "H48Anchor001"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_idx_%03d", n), "recall", map[string]any{
+				"history": map[string]any{"through_ord": 900, "search": "H48Anchor001"},
+			})
 		case totalCoord:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_rec", "recall", map[string]any{"history_id": "00000000-0000-4000-8000-000000000001"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_body_%03d", n), "recall", map[string]any{
+				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(8), "format": "record", "body_runes": 4096},
+			})
 		default:
 			idx := max(1, modIdx)
 			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
@@ -3469,9 +3489,13 @@ func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload string, step, totalCoord,
 	case "restart_mid_session":
 		switch step {
 		case totalCoord - 1:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_rb_recall_idx", "recall", map[string]any{"query": "H48RestartAnchor001"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_rec_idx_%03d", n), "recall", map[string]any{
+				"history": map[string]any{"through_ord": 900, "search": "H48RestartAnchor001"},
+			})
 		case totalCoord:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_rb_recall_rec", "recall", map[string]any{"history_id": "00000000-0000-4000-8000-000000000001"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_rec_body_%03d", n), "recall", map[string]any{
+				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(6), "format": "record", "body_runes": 4096},
+			})
 		default:
 			idx := max(1, modIdx)
 			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
@@ -3479,9 +3503,13 @@ func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload string, step, totalCoord,
 	default:
 		switch step {
 		case totalCoord - 1:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_idx", "recall", map[string]any{"query": "H48Anchor001"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_idx_%03d", n), "recall", map[string]any{
+				"history": map[string]any{"through_ord": 900, "search": "H48Anchor001"},
+			})
 		case totalCoord:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_h48_recall_rec", "recall", map[string]any{"history_id": "00000000-0000-4000-8000-000000000001"})
+			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_body_%03d", n), "recall", map[string]any{
+				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(6), "format": "record", "body_runes": 4096},
+			})
 		default:
 			idx := max(1, modIdx)
 			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
@@ -4718,7 +4746,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// Each frame message has ToolCalls==nil -> json.Marshal(nil)=="null" (+1 token).
 		frameEstOverhead := frameMsgCount * 17
 		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, wSpec.coordCalls, src.occ)
-		stepReqEstTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, step, wSpec.coordCalls, stepModIdx)
+		stepReqEstTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, manifest.Window.WindowMode, step, wSpec.coordCalls, stepModIdx)
 		visMsgCount := visRows + len(omissionIntervals) + stepRows
 		visToolCallMsgs := 0
 		visReqEstTCDelta := 0
@@ -6223,7 +6251,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if src32k.fitTurnStatePending > 0 {
 						frameMsgCnt++
 					}
-					stepTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", ps.occurrenceIndex, plan.inputs.ExpectedCoordCalls, max(1, ps.occurrenceIndex-1))
+					stepTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", ps.occurrenceIndex, plan.inputs.ExpectedCoordCalls, max(1, ps.occurrenceIndex-1))
 					totalMsgs := accRows + stepRows
 					toolCallMsgs := 0
 					histTCDelta := 0
@@ -6839,6 +6867,26 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		17700, 14000, 3690, 51, 2896,
 	); !trig {
 		t.Fatalf("at raw floor boundary+1 (estInputRaw=20890 > 20889, observed*1.1=19738), request_fit.go:107 max must trigger fit")
+	}
+	//    (a3) Per-turn EstimateRequestInput tool-call deltas cover all scripted
+	//         non-read shapes (request_tools, 3-way task fanout, update_progress,
+	//         write command, recall index/record) and return 0 for plain turns.
+	if d := pc11ScriptedCoordinatorTurnReqEstTCDelta("restart_mid_session", "32k_auto", 1, 300, 0); d != 0 {
+		t.Fatalf("step 1 plain opener must have 0 tool-call delta, got %d", d)
+	}
+	if d := pc11ScriptedCoordinatorTurnReqEstTCDelta("restart_mid_session", "32k_auto", 151, 300, 0); d != 0 {
+		t.Fatalf("restart step 151 plain checkpoint/prompt must have 0 tool-call delta, got %d", d)
+	}
+	wfReqTools := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 2, 4, 0)
+	wfFanout3 := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 3, 4, 0)
+	wfProg := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 4, 4, 0)
+	implWrite := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 297, 300, 0)
+	implProg := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 298, 300, 0)
+	implRecIdx := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 299, 300, 0)
+	implRecBody := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 300, 300, 0)
+	if wfReqTools <= 0 || wfFanout3 <= wfReqTools || wfProg <= 0 || implWrite <= 0 || implProg <= 0 || implRecIdx <= 0 || implRecBody <= 0 {
+		t.Fatalf("expected positive per-turn tool-call deltas (fanout3 > single call): reqTools=%d fanout3=%d wfProg=%d write=%d implProg=%d recIdx=%d recBody=%d",
+			wfReqTools, wfFanout3, wfProg, implWrite, implProg, implRecIdx, implRecBody)
 	}
 	//    (b) Expanded inputLimit with MaxTokens <= 0 (request_fit.go:137-142):
 	//        frame=19000, history=1200, new=100, hard=20000, residual=30000 ->
