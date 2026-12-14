@@ -267,6 +267,11 @@ var factDecls = []factDecl{
 	{"reproduced_source_path", oarcore.TypeString, FactTierHost, ""},
 	{"reproduced_source_start_line", oarcore.TypeInt, FactTierHost, ""},
 	{"reproduced_source_end_line", oarcore.TypeInt, FactTierHost, ""},
+	{"source_nav_policy", oarcore.TypeString, FactTierHost, ""},
+	{"source_nav_variant", oarcore.TypeString, FactTierHost, ""},
+	{"source_nav_summary", oarcore.TypeString, FactTierHost, ""},
+	{"source_nav_path", oarcore.TypeString, FactTierHost, ""},
+	{"source_nav_pointer", oarcore.TypeString, FactTierHost, ""},
 }
 
 // observationFn is one parameterized observation function.

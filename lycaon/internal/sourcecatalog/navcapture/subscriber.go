@@ -362,6 +362,7 @@ func isExcludedFile(rootID, rel, excludeRootID, excludePath, excludeSubtree stri
 func snapshotBuildKey(manifest CaptureManifest, family string) string {
 	return strings.Join([]string{
 		manifest.ScopeID,
+		manifest.RootID,
 		manifest.ViewID,
 		strconv.FormatUint(manifest.Revision, 10),
 		family,

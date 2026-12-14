@@ -17,11 +17,14 @@ type optionalReadNotices struct {
 	shown map[string]map[string]struct{}
 }
 
-// ForgetSession releases a chat's optional read observations.
+// ForgetSession releases a chat's optional read and source navigation observations.
 func (m *Service) ForgetSession(sessionID string) {
 	m.optionalReads.mu.Lock()
-	defer m.optionalReads.mu.Unlock()
 	delete(m.optionalReads.shown, sessionID)
+	m.optionalReads.mu.Unlock()
+	if m.sourceNav != nil {
+		m.sourceNav.ClearSession(sessionID)
+	}
 }
 
 func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResultFacts) ([]string, bool) {

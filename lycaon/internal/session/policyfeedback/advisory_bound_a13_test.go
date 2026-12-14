@@ -152,6 +152,9 @@ func TestStockPostInvokeOptionalInventoryCompleteness(t *testing.T) {
 		"OPTIONAL_PROTECTED_READ_WITHHELD",
 		"SECRET_REFERENCE_NOT_RESOLVED",
 		"SOURCE_ANALYSIS_UNAVAILABLE",
+		"SOURCE_AREA_CONTEXT",
+		"SOURCE_READ_CONTEXT",
+		"SOURCE_WRITE_CALLS",
 		"SYNTAX_CHECK_OVERRIDDEN",
 	}
 	var gotOptional []string
@@ -341,10 +344,24 @@ func a13EligibleOverflowDecisions() []*oar.Decision {
 			},
 		},
 		{
+			Effect: oarcore.EffectWarn, Code: "SOURCE_AREA_CONTEXT", Category: "informational",
+			Copy: map[string]string{
+				"message": "Area overview for directory",
+				"what":    "Area pkg/services (" + longBlob + "): 12 files, 3 subdirs; 4 external call files (complete).",
+			},
+		},
+		{
 			Effect: oarcore.EffectWarn, Code: "SOURCE_READ_CONTEXT", Category: "informational",
 			Copy: map[string]string{
 				"message": "Enclosing declaration omitted from slice",
 				"what":    "Enclosing declaration func ProcessAllTheThingsInModule(" + longBlob + ") spans lines 1-95.",
+			},
+		},
+		{
+			Effect: oarcore.EffectWarn, Code: "SOURCE_WRITE_CALLS", Category: "informational",
+			Copy: map[string]string{
+				"message": "Callers of changed declaration",
+				"what":    "Changed signature func UpdateHandler(" + longBlob + "): 5 external call sites in 3 files (complete).",
 			},
 		},
 	}

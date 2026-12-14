@@ -1,0 +1,26 @@
+spec_version: "1.0"
+id: SOURCE_READ_CONTEXT
+kind: invariant
+on: tool.post_invoke
+selector:
+  tools: [command, python]
+requires_facts: [paintedwolf.source_nav_policy, paintedwolf.source_nav_summary]
+when: paintedwolf.source_nav_policy == "SOURCE_READ_CONTEXT" && paintedwolf.source_nav_summary != ""
+effect: warn
+x-paintedwolf-category: informational
+x-paintedwolf-emit: guard:source_nav
+message: enclosing source context
+what: '{{ paintedwolf.source_nav_summary }}'
+x-paintedwolf-scenarios:
+  - id: missing_name
+    vars:
+      tool: command
+      profile: implement
+      source_nav_policy: SOURCE_READ_CONTEXT
+      source_nav_summary: 'Read internal/app/server.go:42-55 is inside method handle (lines 30-78).'
+  - id: missing_boundary
+    vars:
+      tool: command
+      profile: implement
+      source_nav_policy: SOURCE_READ_CONTEXT
+      source_nav_summary: 'Read docs/guide.md:51-57 covers part of section Setup (lines 51-68).'

@@ -9,6 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -44,6 +46,25 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					CommitAdvisoryEvidence: commitEvidence,
 					ScreenText:             screenText,
 				})
+				if b.sessions.Manager.ToolPolicy != nil {
+					var manifests sourcenav.ManifestProvider
+					if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && b.sessions.Manager.Workspace != nil {
+						manifests = workspaceManifestProvider{
+							getSession: b.storage.Sessions.Sessions.Get,
+							getRoots:   b.sessions.Manager.Workspace.Roots,
+						}
+					}
+					publisher := outputReachPublisher{
+						dataDir:     b.storage.Directory,
+						outputViews: outputViews,
+						screenText:  screenText,
+					}
+					b.sessions.Manager.ToolPolicy.SetSourceNav(sourcenav.NewService(
+						sourcecatalog.Process().Captures,
+						manifests,
+						publisher,
+					))
+				}
 			}
 		}
 	}

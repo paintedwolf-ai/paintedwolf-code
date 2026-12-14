@@ -181,7 +181,7 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error)
 				slog.WarnContext(ctx, "delete pending output view binding after materialization failure", "session_id", view.SessionID, "host_id", view.HostID, "error", delErr)
 			}
 			m.deleteCachedStat(view.SessionID, view.RelPath)
-			_ = scratch.RemoveResultOutput(req.OutputDir, view.HostID)
+			_ = m.removeDerivedFiles(view, req.OutputDir)
 		}
 		return View{}, err
 	}
@@ -196,7 +196,7 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error)
 	if affected != 1 {
 		// Binding was evicted or session was deleted concurrently; remove any orphan file.
 		m.deleteCachedStat(view.SessionID, view.RelPath)
-		_ = scratch.RemoveResultOutput(req.OutputDir, view.HostID)
+		_ = m.removeDerivedFiles(view, req.OutputDir)
 		return View{}, ErrOutputViewUnavailable
 	}
 	return view, nil
@@ -239,7 +239,12 @@ func (m *Manager) commitBinding(ctx context.Context, req PublishRequest, ext str
 	}
 
 	hostID := uuid.NewString()
-	relPath, err := (scratch.ResultOutput{HostID: hostID, Extension: ext}).Path()
+	var relPath string
+	if strings.EqualFold(strings.TrimSpace(req.Origin), "reach") {
+		relPath, err = (scratch.ReachOutput{HostID: hostID}).Path()
+	} else {
+		relPath, err = (scratch.ResultOutput{HostID: hostID, Extension: ext}).Path()
+	}
 	if err != nil {
 		return View{}, false, err
 	}

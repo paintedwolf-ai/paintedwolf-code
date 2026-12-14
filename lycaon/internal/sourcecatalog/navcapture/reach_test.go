@@ -222,7 +222,8 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 		t.Fatalf("expected match in b.go only, got %+v", res.Rows)
 	}
 
-	// Bounded MaxParseFiles alone cannot establish complete coverage (splits pending vs skipped).
+	// Bounded MaxParseFiles on cold captures cannot establish complete coverage (splits pending vs skipped).
+	cat.Captures.InvalidateScope(manifest.ScopeID)
 	partialRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "go",

@@ -380,8 +380,11 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 				if sess != nil {
 					projectID = sess.ProjectID
 				}
+				turnID := guidance.TurnIDFromContext(ctx)
 				enrichCtx := guidance.WithAdvisoryDeliveryMeta(ctx, guidance.AdvisoryDeliveryMeta{
 					SessionID:        run.sessionID,
+					TurnID:           turnID,
+					CallerID:         run.sessionID,
 					ProjectID:        projectID,
 					ToolName:         run.call.Name,
 					ToolCallID:       run.call.ID,
