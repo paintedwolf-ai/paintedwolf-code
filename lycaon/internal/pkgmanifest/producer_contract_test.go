@@ -6,9 +6,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
-	"reflect"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -152,21 +152,21 @@ func checkPayloadFieldAdmission(t *testing.T, raw []byte) {
 		extra := maps.Clone(row)
 		extra["extra"] = true
 		reject("unknown field", extra)
-		for i:=0; i<wire.NumField(); i++ {
-			field:=wire.Field(i)
-			key:=field.Tag.Get("json")
-			value,found:=row[key]
-			if !found || (value==nil && field.Type.Kind()!=reflect.Pointer) {
-				t.Fatalf("invalid %s producer value for %s: %v",kind,key,value)
+		for i := 0; i < wire.NumField(); i++ {
+			field := wire.Field(i)
+			key := field.Tag.Get("json")
+			value, found := row[key]
+			if !found || (value == nil && field.Type.Kind() != reflect.Pointer) {
+				t.Fatalf("invalid %s producer value for %s: %v", kind, key, value)
 			}
-			changed:=maps.Clone(row)
-			delete(changed,key)
-			reject("missing "+key,changed)
-			changed[key]=true
-			reject("boolean "+key,changed)
-			if value!=nil {
-				changed[key]=nil
-				reject("null "+key,changed)
+			changed := maps.Clone(row)
+			delete(changed, key)
+			reject("missing "+key, changed)
+			changed[key] = true
+			reject("boolean "+key, changed)
+			if value != nil {
+				changed[key] = nil
+				reject("null "+key, changed)
 			}
 		}
 	}
