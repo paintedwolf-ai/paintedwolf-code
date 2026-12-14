@@ -17,6 +17,9 @@ type OpenAPIDocument = {
 type VocabDeclaration = {
   name?: unknown;
   values?: Array<string | { id?: unknown }>;
+  policy_family?: unknown;
+  go_package?: string;
+  openapi?: boolean;
 };
 
 /**
@@ -53,15 +56,25 @@ function loadOpenAPIStringEnums(): Map<string, string[]> {
   return out;
 }
 
-function loadVocabDeclarations(): Map<string, string[]> {
+function loadVocabDeclarations(): Map<string, string[] | null> {
   const vocabDir = join(repoRoot, "docs/openapi/vocab");
   const files = readdirSync(vocabDir)
     .filter((f) => f.endsWith(".yaml"))
     .sort();
-  const out = new Map<string, string[]>();
+  const out = new Map<string, string[] | null>();
   for (const file of files) {
     const decl = parseYAML(readFileSync(join(vocabDir, file), "utf8")) as VocabDeclaration;
-    if (typeof decl?.name !== "string" || !Array.isArray(decl.values)) {
+    if (typeof decl?.name !== "string") {
+      throw new Error(`invalid vocab declaration in docs/openapi/vocab/${file}`);
+    }
+    // Storage vocabularies enter the wire contract only when explicitly projected.
+    if (decl.go_package && decl.openapi !== true) continue;
+    if (typeof decl.policy_family === "string" && decl.policy_family.length > 0 && decl.values === undefined) {
+      // Values come from the stock policy family via codegen-wire-enums.
+      out.set(decl.name, null);
+      continue;
+    }
+    if (!Array.isArray(decl.values)) {
       throw new Error(`invalid vocab declaration in docs/openapi/vocab/${file}`);
     }
     const values = decl.values.map((entry) =>
@@ -82,8 +95,15 @@ describe("generated Den vocab value constants", () => {
     expect(openapiEnums.size).toBeGreaterThan(0);
     expect(vocabDecls.size).toBeGreaterThan(0);
 
-    // Every docs/openapi/vocab/*.yaml declaration must match docs/openapi.yaml.
+    // Every wire declaration must match the OpenAPI bundle.
     for (const [name, declaredValues] of vocabDecls) {
+      if (declaredValues === null) {
+        expect(
+          openapiEnums.get(name)?.length ?? 0,
+          `policy-family vocab declaration ${name} missing or empty in docs/openapi.yaml`,
+        ).toBeGreaterThan(0);
+        continue;
+      }
       expect(
         openapiEnums.get(name),
         `vocab declaration ${name} missing or mismatched in docs/openapi.yaml`,
