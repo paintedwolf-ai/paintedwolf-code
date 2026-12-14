@@ -244,7 +244,9 @@ when: '%s == true'
 what: %s fired
 `, id, fact, fact, id)
 		rule := compileTestRuleYAML(t, loader, id, ruleYAML)
-		return NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(AnchorToolPreInvoke)
+		return pipe
 	}
 
 	// 1. Free ObservationData (both "reason" and direct key) cannot spoof
