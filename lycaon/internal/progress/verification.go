@@ -285,7 +285,6 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	return d
 }
 
-
 // ObjectiveSpec contains only caller-declared subject and expectation.
 type ObjectiveSpec struct {
 	Artifact  VerificationArtifact  `json:"artifact"`
