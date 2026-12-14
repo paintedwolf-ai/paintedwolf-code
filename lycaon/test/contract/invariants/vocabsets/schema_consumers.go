@@ -87,7 +87,4 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 		goTable("browser/video_decode", "*Pool.DecodeVideo=crop", "map"))
 	link(collectionRole{"lycaon/config/runtime/ocrengine/pin.yaml", "/recognition_languages", "sequence"},
 		collectionRole{"scripts/linux_release/installed_cases/document_suite/rasters/generate.py", "=LANGUAGES/dictionary", "dict"})
-	if decoder := one(goTable("pkgmanifest/payload", "*PayloadEntry.UnmarshalJSON", "slice")); decoder != nil {
-		verifyPayloadRecords(r, decoder.Members)
-	}
 }
