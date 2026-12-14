@@ -107,7 +107,7 @@ def probe_denied_service(application, session, owned):
     application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'command', {'command':command})]})
     def settled():
         resolve(application,session,call,'deny_loopback')
-        with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(application.directory).resolve().as_uri()+"?mode=ro",uri=True)) as db:
             row=db.execute('SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?',(session,call)).fetchone()
         if not row: return None
         result=json.loads(row[0])
