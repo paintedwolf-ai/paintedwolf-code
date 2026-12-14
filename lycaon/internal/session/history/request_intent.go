@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // prepareRequestHistory restores the active instruction before reserving its tokens.
@@ -49,7 +50,7 @@ func validateRequestIntent(source, messages []api.Message) error {
 }
 
 func restoreRequestOmissions(ctx context.Context, view *store.CompactionView, source, rows []api.Message, recall bool) ([]api.Message, error) {
-	if noticeIdx := slices.IndexFunc(rows, func(r api.Message) bool { return r.ID == historyCoverageNoticeID }); noticeIdx >= 0 {
+	if noticeIdx := slices.IndexFunc(rows, func(r api.Message) bool { return r.RequestAssembly.Role == requestframe.HistoryCoverage }); noticeIdx >= 0 {
 		existing := rows[noticeIdx]
 		from, through, ok := resolveExistingOmissionBounds(view, source, rows, noticeIdx)
 		var (
@@ -96,7 +97,7 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 		return from, through, true
 	}
 	for _, src := range source {
-		if src.ID == historyCoverageNoticeID {
+		if src.RequestAssembly.Role == requestframe.HistoryCoverage {
 			if from, through, ok := parseOmissionSignal(src.HostSignalID); ok {
 				return from, through, true
 			}
@@ -139,6 +140,6 @@ func preserveAuthorityNoticePrefix(existing, replacement api.Message) api.Messag
 		},
 	}
 	replacement.Content = authPart.Content + "\n\n" + replacement.Content
-	replacement.ModelProjected = existing.ModelProjected
+	replacement.RequestAssembly.ModelProjected = existing.RequestAssembly.ModelProjected
 	return replacement
 }
