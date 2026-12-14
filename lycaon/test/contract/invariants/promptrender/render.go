@@ -14,8 +14,6 @@ import (
 	"github.com/flosch/pongo2/v6"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
-	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -294,7 +292,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			}
 		}
 
-		preloadKey := fmt.Sprintf("%s|%s|%t", profileID, auth.Reader.Fingerprint(), slices.Contains(auth.Offered, "skills_read"))
+		preloadKey := profileID + "|" + auth.Reader.Fingerprint() + "|" + skillsKey(admitted)
 		var preloadInj *prompts.InjectRenderer
 		if !seenPreloadFP[preloadKey] {
 			seenPreloadFP[preloadKey] = true
@@ -308,6 +306,11 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 	if err != nil {
 		return audit, err
 	}
+	partial, err := partialSecretReaders(ctx, coordPairs)
+	if err != nil {
+		return audit, err
+	}
+	coordPairs = slices.Concat(coordPairs, partial)
 	overlaySkillsCache := map[string][]skills.Skill{}
 	effectiveSkillsOf := func(overlay hoststate.PackOverlay) ([]skills.Skill, error) {
 		if overlay.Catalog == nil || overlay.ID == "stock" {
@@ -552,41 +555,7 @@ func verifySkillDiscoveryAndPreloads(
 	if len(admitted) == 0 || injRenderer == nil {
 		return
 	}
-	// Exercise both resource-bearing and resource-free skill preloads and
-	// pointers; assembly names a fitted skill whether or not skills_read is
-	// offered (skillPointerInject).
-	for _, sk := range admitted {
-		if len(sk.Resources) > 0 || sk.Name == admitted[0].Name {
-			bodyText := renderedBody[sk.Name]
-			if bodyText == "" {
-				continue
-			}
-			triggerTool := "command"
-			if len(auth.Offered) > 0 {
-				triggerTool = auth.Offered[0]
-			}
-			procBlock, procErr := inject.RenderSkillProcedureBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillPreload{
-				Name:      sk.Name,
-				Body:      bodyText,
-				Tool:      triggerTool,
-				Resources: sk.Resources,
-			})
-			if procErr != nil {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("%s RenderSkillProcedureBlock(%s): %v", label, sk.Name, procErr))
-			} else if strings.TrimSpace(procBlock) != "" {
-				audit.PreloadProcedureChecks++
-			}
-			ptrBlock, ptrErr := inject.RenderSkillPointerBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{Name: sk.Name})
-			if ptrErr != nil {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("%s RenderSkillPointerBlock(%s): %v", label, sk.Name, ptrErr))
-			} else if strings.TrimSpace(ptrBlock) != "" {
-				audit.PreloadPointerChecks++
-			}
-			if len(sk.Resources) > 0 {
-				break
-			}
-		}
-	}
+	verifySkillInjections(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, audit)
 }
 
 func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
