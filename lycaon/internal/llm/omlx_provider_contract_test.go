@@ -137,8 +137,8 @@ func loadRecallToolMeta(t *testing.T) tools.ToolMeta {
 func newRoundTripRegistry(t *testing.T) *recall.RecordRegistry {
 	t.Helper()
 	reg := recall.NewStockRecordRegistry()
-	testutil.FailErr(t, "register scan.findings", reg.Register(recall.ViewSpec{
-		Name:        "scan.findings",
+	testutil.FailErr(t, "register fixture.compound_filter", reg.Register(recall.ViewSpec{
+		Name:        "fixture.compound_filter",
 		Description: "Compound filter view exercising nested objects, arrays, numbers, and booleans.",
 		ParamsSchema: map[string]any{
 			"type": "object",
@@ -196,9 +196,22 @@ func sampleRecallPayloads() []struct {
 			isRecord: true,
 		},
 		{
-			name: "compound nested scan filter",
+			name: "stock scan.findings query",
 			args: map[string]any{"record": map[string]any{
 				"view": "scan.findings",
+				"params": map[string]any{
+					"scan_ids": []any{"scan-42"},
+					"level":    "high",
+					"limit":    25,
+					"offset":   0,
+				},
+			}},
+			isRecord: true,
+		},
+		{
+			name: "compound nested fixture filter",
+			args: map[string]any{"record": map[string]any{
+				"view": "fixture.compound_filter",
 				"params": map[string]any{
 					"run_id":     "scan-42",
 					"severities": []any{"high", "critical"},
