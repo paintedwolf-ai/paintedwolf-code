@@ -24,8 +24,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/wireschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // EnumKey identifies one string enum value at a dot-joined schema path on a tool.

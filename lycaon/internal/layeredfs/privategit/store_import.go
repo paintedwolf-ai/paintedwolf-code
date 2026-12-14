@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // ImportRepositoryObjects imports loose and packed objects from srcObjectDirs into the
