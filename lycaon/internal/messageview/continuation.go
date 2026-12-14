@@ -11,7 +11,7 @@ func IsCompactionSummary(parts []api.MessageContentPart) bool {
 }
 
 // ContinuationFormat identifies a rebuildable history projection.
-const ContinuationFormat = 3
+const ContinuationFormat = 5
 
 // MaxCompactionRevisionLag bounds source validation before a projection is rebuilt.
 const MaxCompactionRevisionLag int64 = 4096
@@ -25,6 +25,7 @@ type Continuation struct {
 	Format              int                  `json:"format"`
 	SummaryThroughOrd   int64                `json:"summary_through_ord"`
 	ThroughOrd          int64                `json:"through_ord"`
+	NextSummaryPageID   uint64               `json:"next_summary_page_id,omitempty"`
 	RecordedRows        int                  `json:"recorded_rows,omitempty"`
 	RecordedRowsClipped bool                 `json:"-"`
 	RemovedRows         int                  `json:"removed_rows"`
@@ -36,26 +37,35 @@ type Continuation struct {
 	Reason              string               `json:"reason"`
 }
 
+// ContinuationSummaryItem records one model-authored clue and the transcript
+// ordinal range and page identity of the page that produced it.
+type ContinuationSummaryItem struct {
+	Text     string `json:"text"`
+	StartOrd int64  `json:"start_ord"`
+	EndOrd   int64  `json:"end_ord"`
+	PageID   uint64 `json:"page_id,omitempty"`
+}
+
 // ContinuationSummary contains model-authored navigation clues, not host state.
 type ContinuationSummary struct {
-	Facts       []string `json:"facts"`
-	Completed   []string `json:"completed"`
-	Pending     []string `json:"pending"`
-	Reacquire   []string `json:"reacquire"`
-	Constraints []string `json:"constraints"`
+	Facts     []ContinuationSummaryItem `json:"facts"`
+	Completed []ContinuationSummaryItem `json:"completed"`
+	Reacquire []ContinuationSummaryItem `json:"reacquire"`
 }
 
 // ContinuationSource records the disposition of one removed observation.
 type ContinuationSource struct {
-	MessageID   string                 `json:"message_id"`
-	Ord         int64                  `json:"ord"`
-	Command     string                 `json:"command,omitempty"`
-	Conclusion  string                 `json:"conclusion,omitempty"`
-	Tool        string                 `json:"tool,omitempty"`
-	Handles     []string               `json:"handles,omitempty"`
-	Disposition string                 `json:"disposition"`
-	Tokens      int                    `json:"tokens"`
-	Execution   *ContinuationExecution `json:"execution,omitempty"`
+	MessageID       string                 `json:"message_id"`
+	Ord             int64                  `json:"ord"`
+	Command         string                 `json:"command,omitempty"`
+	Conclusion      string                 `json:"conclusion,omitempty"`
+	Tool            string                 `json:"tool,omitempty"`
+	Handles         []string               `json:"handles,omitempty"`
+	Disposition     string                 `json:"disposition"`
+	SummaryPages    []uint64               `json:"summary_pages,omitempty"`
+	SummaryComplete bool                   `json:"summary_complete,omitempty"`
+	Tokens          int                    `json:"tokens"`
+	Execution       *ContinuationExecution `json:"execution,omitempty"`
 }
 
 // HasRecordedDetail identifies a command or report with a recorded observation.
@@ -69,14 +79,13 @@ func CloneContinuation(record *Continuation) *Continuation {
 		return nil
 	}
 	copy := *record
-	copy.Summary.Facts = append([]string(nil), record.Summary.Facts...)
-	copy.Summary.Completed = append([]string(nil), record.Summary.Completed...)
-	copy.Summary.Pending = append([]string(nil), record.Summary.Pending...)
-	copy.Summary.Reacquire = append([]string(nil), record.Summary.Reacquire...)
-	copy.Summary.Constraints = append([]string(nil), record.Summary.Constraints...)
+	copy.Summary.Facts = append([]ContinuationSummaryItem(nil), record.Summary.Facts...)
+	copy.Summary.Completed = append([]ContinuationSummaryItem(nil), record.Summary.Completed...)
+	copy.Summary.Reacquire = append([]ContinuationSummaryItem(nil), record.Summary.Reacquire...)
 	copy.Sources = append([]ContinuationSource(nil), record.Sources...)
 	for i := range copy.Sources {
 		copy.Sources[i].Handles = append([]string(nil), record.Sources[i].Handles...)
+		copy.Sources[i].SummaryPages = append([]uint64(nil), record.Sources[i].SummaryPages...)
 		if record.Sources[i].Execution != nil {
 			execution := *record.Sources[i].Execution
 			if execution.ExitCode != nil {

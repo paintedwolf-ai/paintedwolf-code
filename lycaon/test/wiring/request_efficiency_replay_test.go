@@ -98,13 +98,6 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"Recorded 64 module inspection receipts and program completion records in session transcript.",
 				"Verified idle prefix preparation matches live completion assembly when root policy is active.",
 			},
-			"pending": {
-				"Execute slow verification script in sub with explicit until_complete disposition.",
-				"Confirm zero intermediate model dispatches while verification command waits past inline budget.",
-				"Inspect settled command output together with applicable policy and surviving continuation.",
-				"Close out verification progress checklist item once terminal command output is observed.",
-				"Verify reopen reuse of valid enriched continuation view and recovery from damaged view state.",
-			},
 			"reacquire": {
 				"command#25: recall(query=\"handle:command#25\") for module 26 inspection output details.",
 				"command#30: recall(query=\"handle:command#30\") for module 20 boundary verification notes.",
@@ -114,13 +107,6 @@ func (s *countingReplaySummarizer) Summarize(ctx context.Context, _, _ string, _
 				"command#50: recall(query=\"handle:command#50\") for module 40 wire serialization check.",
 				"command#55: recall(query=\"handle:command#55\") for module 45 store migration verification.",
 				"command#60: recall(query=\"handle:command#60\") for module 50 session recovery verification.",
-			},
-			"constraints": {
-				"Always run verification through ./task rather than raw tool invocations.",
-				"Keep project guidance in a system message with the project origin, developer authority, and trusted tier.",
-				"Preserve exact evidence handles and receipt identifiers across compaction cycles.",
-				"Update checklist items to completed before emitting final build-posture summary.",
-				"Avoid polling background processes when explicit completion disposition is available.",
 			},
 		}
 		raw, err := json.Marshal(payload)
