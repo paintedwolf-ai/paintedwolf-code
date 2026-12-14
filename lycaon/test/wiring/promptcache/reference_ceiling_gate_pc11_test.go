@@ -2968,7 +2968,7 @@ func pc11ForegroundFitWithOmissionRefit(
 	heldFitStart, leadingChromeRows int,
 	visTurns []pc11HistTurn,
 	visFitDriver, visCap, visMin, visRows int,
-	fgBudget, fgReserve, trimNoticeTokens, priorOmissionBindTok, targetRows, minTailRows int,
+	fgBudget, fgReserve, trimNoticeTokens, priorOmissionBindTok, priorOmissionWireTok, targetRows, minTailRows int,
 	counter promptcachesim.UnitCounter,
 ) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount, nextHeld, omBindTok, omWireTok int, err error) {
 	curOmBind := priorOmissionBindTok
@@ -2981,7 +2981,7 @@ func pc11ForegroundFitWithOmissionRefit(
 			visTurns, visFitDriver, visCap, visMin, visRows, passBudget, fgReserve, targetRows, minTailRows,
 		)
 		if dCount == 0 {
-			return visTurns, visFitDriver, visCap, visMin, visRows, 0, heldFitStart, curOmBind, 0, nil
+			return visTurns, visFitDriver, visCap, visMin, visRows, 0, heldFitStart, priorOmissionBindTok, priorOmissionWireTok, nil
 		}
 		candHeld := pc11AdvanceHeldFitStart(canonical, heldFitStart, dCount)
 		intervals := pc11DisjointOmissionIntervals(leadingChromeRows, canonical, candHeld)
@@ -3333,7 +3333,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount, nextHeld, omissionBindTok, omissionWireTok, fitErr = pc11ForegroundFitWithOmissionRefit(
 				histTurns, heldFitStart, workflowBoundaryChromeRows,
 				visTurns, visFitDriver, visCap, visMin, visRows,
-				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, targetRows, compPolicy.keepRecentMessages,
+				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, omissionWireTok, targetRows, compPolicy.keepRecentMessages,
 				counter,
 			)
 			if fitErr != nil {
@@ -5536,12 +5536,29 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	_, _, _, _, _, refitDropped, refitHeld, refitOmBind, _, refitErr := pc11ForegroundFitWithOmissionRefit(
 		refitTurns, 0, 2,
 		refitTurns, 1220, 1220, 1220, 9,
-		920, 0, 0, 0, 256, 2,
+		920, 0, 0, 0, 0, 256, 2,
 		contCounter,
 	)
 	testutil.FailErr(t, "foreground fit omission refit", refitErr)
 	if refitDropped < 2 || refitOmBind <= 0 {
 		t.Fatalf("split omission notice refit must force >=2 drops (got dropped=%d held=%d omBind=%d)", refitDropped, refitHeld, refitOmBind)
+	}
+	// No-progress fit (only protected opener + 1 trailing exchange visible under
+	// a nonempty held cutoff) must preserve BOTH priorOmissionBindTok and priorOmissionWireTok.
+	noProgVis := []pc11HistTurn{
+		{capTokens: 20, fitBindingTokens: 20, startOrd: 3, rows: 1, isProtectedIntent: true},
+		{capTokens: 300, fitBindingTokens: 300, startOrd: 10, rows: 2},
+	}
+	_, _, _, _, _, noProgDrop, noProgHeld, noProgBind, noProgWire, noProgErr := pc11ForegroundFitWithOmissionRefit(
+		refitTurns, 4, 2,
+		noProgVis, 320, 320, 320, 3,
+		100, 0, 0, 148, 152, 256, 2,
+		contCounter,
+	)
+	testutil.FailErr(t, "no-progress fit preserves prior omission notice", noProgErr)
+	if noProgDrop != 0 || noProgHeld != 4 || noProgBind != 148 || noProgWire != 152 {
+		t.Fatalf("no-progress fit must preserve prior omission costs: drop=%d held=%d bind=%d wire=%d, want 0/4/148/152",
+			noProgDrop, noProgHeld, noProgBind, noProgWire)
 	}
 	// Post-adoption (leadingChromeRows=0) must never reintroduce [1..2].
 	postAdoptIvs := pc11DisjointOmissionIntervals(0, refitTurns, refitHeld)
