@@ -217,9 +217,6 @@ class RecordingTCPFixture:
                     if data:
                         chunks.append(data)
                 payload = b"".join(chunks)
-                if self.reply:
-                    with contextlib.suppress(OSError):
-                        conn.sendall(self.reply)
                 rec = {
                     "fixture_id": self.fixture_id,
                     "protocol": "tcp",
@@ -229,6 +226,10 @@ class RecordingTCPFixture:
                 }
                 with self._lock:
                     self._records.append(rec)
+                # A reader may snapshot the evidence as soon as it receives the reply.
+                if self.reply:
+                    with contextlib.suppress(OSError):
+                        conn.sendall(self.reply)
 
     def records(self) -> list[dict[str, Any]]:
         with self._lock:
