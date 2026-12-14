@@ -2625,13 +2625,23 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 			GeneratedAt: fixedNow,
 		}
 	case "review_short":
+		// host_48cell_matrix_test.go: 37 modules + AGENTS.md + docs/AGENTS.md = 39 files.
 		repo = api.RepoBrief{
 			Languages:   []string{"Go"},
-			FileCount:   40,
+			FileCount:   39,
 			Layout:      api.RepoLayout{TopLevel: []string{"docs/", "pkg/"}},
 			GeneratedAt: fixedNow,
 		}
+	case "restart_mid_session":
+		// host_48cell_matrix_test.go: restart harness writes 297 modules in pkg/ (no AGENTS.md).
+		repo = api.RepoBrief{
+			Languages:   []string{"Go"},
+			FileCount:   297,
+			Layout:      api.RepoLayout{TopLevel: []string{"pkg/"}},
+			GeneratedAt: fixedNow,
+		}
 	default:
+		// implementation_long: 297 modules + AGENTS.md + docs/AGENTS.md = 299 files.
 		repo = api.RepoBrief{
 			Languages:   []string{"Go"},
 			FileCount:   299,
