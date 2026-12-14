@@ -13,7 +13,7 @@ import (
 const SessionRoleFactName = oarcopy.HostFactNamespace + ".session_role"
 
 // SessionRoleSourceSymbol is the compiled producer symbol bound to paintedwolf.session_role.
-const SessionRoleSourceSymbol = "github.com/lycaon/lycaon/internal/oar.ObserveSessionRole"
+const SessionRoleSourceSymbol = "github.com/lycaon/lycaon/internal/oar.GuardContext.ObserveSessionRole"
 
 // AllSessionRoles returns a fresh copy of the closed session-role vocabulary.
 func AllSessionRoles() []string {
