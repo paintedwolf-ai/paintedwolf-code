@@ -62,6 +62,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                 spec = workers.select_slots(slot="W01-sidecar-01")[0]
                 ctx = workers.SlotContext("run", spec, root, app, root, None, None, None)
                 child = "parent" if defect == "parent used" else "child"
+                ctx.db_path.parent.mkdir()
                 with closing(sqlite3.connect(ctx.db_path)) as db, db:
                     db.executescript("""
                         CREATE TABLE workers (id TEXT, name TEXT, child_session_id TEXT);
