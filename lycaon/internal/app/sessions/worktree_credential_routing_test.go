@@ -75,39 +75,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	).Scan(&outsideRootID)
 	testutil.FailErr(t, "lookup outside root row", err)
 
-	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x3c}, 32))
-	testutil.FailErr(t, "fingerprinter", err)
-	files := &credentialFiles{
-		harvest:  secretharvest.NewRuntime(fp),
-		fp:       fp,
-		queries:  db.New(f.Database),
-		managed:  func(string) []secretmatch.Remembered { return nil },
-		exposure: func(context.Context, string, string) error { return nil },
-	}
-	files.index = newCredentialIndex(files, nil)
-	var scanMu sync.Mutex
-	var scannedPaths []string
-	files.index.onScan = func(rootPath, path string) {
-		scanMu.Lock()
-		scannedPaths = append(scannedPaths, gitrepo.CanonicalDir(rootPath)+":"+path)
-		scanMu.Unlock()
-	}
-	// All primary fixture writes above must finish while primary is still
-	// unwatched so the live watcher subscribes after setup completes.
-	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != repochange.SettleUnwatched {
-		t.Fatalf("primary watcher active before credential admission: got %v, want %v", got, repochange.SettleUnwatched)
-	}
-	files.startCredentialIndex()
-	t.Cleanup(func() {
-		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
-	})
-	testutil.FailErr(t, "admit primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
-
-	// Escaping paths remain rejected by credential scanning.
-	rootEntry := files.index.roots[testdbseed.DefaultProjectID+"\x00r1"]
-	if err := files.index.scan(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}); err == nil || !strings.Contains(err.Error(), "leaves root") {
-		t.Fatalf("expected escaping path rejection, got %v", err)
-	}
+	files, scanMu, scannedPaths := startPrimaryCredentialIndex(t, f, primary)
 
 	wireSiblingSearchTest(t, f, files, outsideRootID, siblingWT, unrelatedDir)
 
@@ -146,7 +114,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	testutil.FailErr(t, "settle initial primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
 	scanMu.Lock()
-	scannedPaths = nil
+	*scannedPaths = nil
 	scanMu.Unlock()
 
 	var eventsMu sync.Mutex
@@ -176,7 +144,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	testutil.FailErr(t, "recheck primary credentials after sibling edit", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 	scanMu.Lock()
-	gotScans := slices.Clone(scannedPaths)
+	gotScans := slices.Clone(*scannedPaths)
 	scanMu.Unlock()
 	eventsMu.Lock()
 	gotEvents := slices.Clone(primaryEvents)
@@ -208,7 +176,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	testutil.FailErr(t, "recheck primary credentials after external process", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 	scanMu.Lock()
-	gotScans = slices.Clone(scannedPaths)
+	gotScans = slices.Clone(*scannedPaths)
 	scanMu.Unlock()
 	eventsMu.Lock()
 	gotEvents = slices.Clone(primaryEvents)
@@ -237,7 +205,45 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatal("expected outside file effect to be recorded in sourceledger")
 	}
 
-	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
+	assertPrimaryCredentialRefresh(t, f, writeTool, files, scanMu, scannedPaths, primary, unrelatedDir)
+}
+
+func startPrimaryCredentialIndex(t *testing.T, f *programtest.Fixture, primary string) (*credentialFiles, *sync.Mutex, *[]string) {
+	t.Helper()
+	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x3c}, 32))
+	testutil.FailErr(t, "fingerprinter", err)
+	files := &credentialFiles{
+		harvest:  secretharvest.NewRuntime(fp),
+		fp:       fp,
+		queries:  db.New(f.Database),
+		managed:  func(string) []secretmatch.Remembered { return nil },
+		exposure: func(context.Context, string, string) error { return nil },
+	}
+	files.index = newCredentialIndex(files, nil)
+	var scanMu sync.Mutex
+	var scannedPaths []string
+	files.index.onScan = func(rootPath, path string) {
+		scanMu.Lock()
+		scannedPaths = append(scannedPaths, gitrepo.CanonicalDir(rootPath)+":"+path)
+		scanMu.Unlock()
+	}
+	// All primary fixture writes above must finish while primary is still
+	// unwatched so the live watcher subscribes after setup completes.
+	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != repochange.SettleUnwatched {
+		t.Fatalf("primary watcher active before credential admission: got %v, want %v", got, repochange.SettleUnwatched)
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
+	})
+	testutil.FailErr(t, "admit primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
+
+	// Escaping paths remain rejected by credential scanning.
+	rootEntry := files.index.roots[testdbseed.DefaultProjectID+"\x00r1"]
+	if err := files.index.scan(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}); err == nil || !strings.Contains(err.Error(), "leaves root") {
+		t.Fatalf("expected escaping path rejection, got %v", err)
+	}
+	return files, &scanMu, &scannedPaths
 }
 
 func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credentialFiles, outsideRootID, siblingWT, unrelatedDir string) {
