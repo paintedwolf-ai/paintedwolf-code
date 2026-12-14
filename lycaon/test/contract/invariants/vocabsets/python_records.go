@@ -147,6 +147,12 @@ func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, 
 	if slices.Equal(keys, []string{"args", "id", "name"}) && s.toolCall(n, rel) {
 		return "harness response tool call"
 	}
+	if slices.Equal(keys, []string{"stderr", "stdout"}) && s.childBuffers(n) {
+		return "subprocess output buffers"
+	}
+	if s.checkDetail(n, keys, rel) {
+		return "recorded assertion detail"
+	}
 	if s.citedEvidence(n, keys) {
 		return "line-numbered verdict evidence"
 	}
