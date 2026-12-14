@@ -103,6 +103,8 @@ func questionAttempts(tasks []api.WorkerTask, phase, id string) (int, bool) {
 		case api.WorkerStatusComplete:
 			completed++
 		case api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+			active = true
 		default:
 			active = true
 		}

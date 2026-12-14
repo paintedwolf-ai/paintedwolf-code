@@ -32,8 +32,13 @@ func BuildSecurityFinding(opts FindingBuildOpts) api.SecurityFinding {
 		toolName = driverID
 	}
 	kind := opts.Kind
-	if kind == "" {
+	switch kind {
+	case api.FindingKindSAST, api.FindingKindSecret, api.FindingKindSCA,
+		api.FindingKindContainer, api.FindingKindIaC, api.FindingKindLicense,
+		api.FindingKindCustom:
+	case "":
 		kind = api.FindingKindCustom
+	default:
 	}
 	locs := opts.Locations
 	if len(locs) == 0 {
@@ -141,7 +146,7 @@ func NormalizeVendorSeverity(severity string) api.FindingLevel {
 // An unknown or undeclared level reports as an error.
 func LevelToGuidanceSeverity(level api.FindingLevel) api.ScanGuidanceSeverity {
 	switch level {
-	case api.FindingLevelCritical, api.FindingLevelHigh:
+	case api.FindingLevelCritical, api.FindingLevelHigh, api.FindingLevelUnknown:
 		return api.ScanGuidanceSeverityError
 	case api.FindingLevelMedium:
 		return api.ScanGuidanceSeverityWarning

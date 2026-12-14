@@ -245,6 +245,10 @@ func ProjectMessagesWith(rules *providerprofile.CatalogRules, msgs []api.Message
 				}
 			}
 			add("user", result)
+		case api.MessageRoleUser:
+			for _, block := range anthropicUserContentBlocks(m.Content, m.ArtifactIDs, vision, sessionID) {
+				add("user", block)
+			}
 		default:
 			for _, block := range anthropicUserContentBlocks(m.Content, m.ArtifactIDs, vision, sessionID) {
 				add("user", block)
