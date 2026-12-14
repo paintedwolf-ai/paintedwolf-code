@@ -164,22 +164,13 @@ func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, 
 	return err
 }
 
-// MarkPresentationAdmitted marks a queued claim admitted with its receipt ID.
-func MarkPresentationAdmitted(ctx context.Context, s *Store, owner Owner, occurrenceID, receiptID string) error {
-	if !s.Configured() {
-		return nil
-	}
-	return admitPresentation(ctx, s.db, owner, occurrenceID, receiptID)
-}
-func admitPresentation(ctx context.Context, db interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, owner Owner, occurrenceID, receiptID string) error {
+func admitPresentation(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID, receiptID string) error {
 	owner = owner.Normalized()
 	scope := owner.Destination()
 	if owner.WorkerJobID != "" {
 		scope = "job:" + owner.WorkerJobID
 	}
-	_, err := db.ExecContext(ctx, `UPDATE watch_presentation_claims
+	_, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
 		SET state = 'admitted', receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END
 		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
 		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), owner.SessionID, scope, strings.TrimSpace(occurrenceID))

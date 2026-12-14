@@ -18,6 +18,14 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+func (sm *Sampler) subscriberCountLocked() int {
+	total := 0
+	for _, g := range sm.groupsByID {
+		total += len(g.subscribers)
+	}
+	return total
+}
+
 func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 	store, clock, database, owner := openTestWatchStore(t)
 	ctx := t.Context()
