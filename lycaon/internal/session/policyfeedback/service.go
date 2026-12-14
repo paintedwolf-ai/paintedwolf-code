@@ -102,7 +102,7 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 		return output, facts
 	}
 	if guidance.IsOptionalPostInvokeWarn(anchor, string(decision.Effect), decision.Category, decision.Code) {
-		meta := AdvisoryDeliveryMetaFromContext(ctx)
+		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 		needsSep := output != ""
 		bounded := m.boundOptionalPostInvokeWarn(ctx, decision, banner.Body, needsSep, meta)
 		nextFacts := facts.WithFeedback(decision.Code, bounded.details, bounded.subject)

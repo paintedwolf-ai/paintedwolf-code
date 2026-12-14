@@ -9,7 +9,19 @@ import (
 )
 
 func TestIsOptionalPostInvokeWarnClassification(t *testing.T) {
-	for _, code := range guidance.OptionalPostInvokeWarnInventory() {
+	optionalInventory := []string{
+		"COMMAND_SETTLED_PROCESSES",
+		"EDITORCONFIG_MISMATCH",
+		"GIT_NO_REPOSITORY_ON_WRITE_LEG",
+		"GREP_STOPPED_FILES",
+		"HTTP_REQUEST_LOOPBACK_OTHER_SESSION",
+		"HTTP_REQUEST_WEB_PAGE",
+		"OPTIONAL_PROTECTED_READ_WITHHELD",
+		"SECRET_REFERENCE_NOT_RESOLVED",
+		"SOURCE_ANALYSIS_UNAVAILABLE",
+		"SYNTAX_CHECK_OVERRIDDEN",
+	}
+	for _, code := range optionalInventory {
 		if !guidance.IsOptionalPostInvokeWarn("tool.post_invoke", "warn", "informational", code) {
 			t.Fatalf("expected %s to be optional at tool.post_invoke", code)
 		}
