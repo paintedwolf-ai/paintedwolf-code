@@ -3,11 +3,12 @@ package actioncard
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func init() {
-	register(pageResult, "page_act", "page_snapshot", "page_close")
+	register(pageResult, toolcontract.FamilyMembers(toolcontract.FamilyPage)...)
 }
 
 var pageStep = map[string]string{"page_act": "act", "page_snapshot": "snapshot", "page_close": "close"}
