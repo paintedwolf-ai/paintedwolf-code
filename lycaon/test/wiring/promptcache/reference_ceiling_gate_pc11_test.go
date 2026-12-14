@@ -1,6 +1,7 @@
 package promptcache
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,18 +10,26 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
 	"gopkg.in/yaml.v3"
 )
 
@@ -580,13 +589,19 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 // bound host invocation receipt) through the real transcript.ProjectFor path
 // and returns an error if required tool content or invocation projection is missing.
 func pc11ProjectGenericToolBlocks(toolName, callID, body string) ([]string, error) {
+	return pc11ProjectGenericToolBlocksWithIDs(
+		toolName,
+		callID,
+		"00000000-0000-4000-8000-000000000011",
+		"00000000-0000-4000-8000-000000000012",
+		body,
+	)
+}
+
+func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body string) ([]string, error) {
 	if strings.TrimSpace(body) == "" {
 		return nil, fmt.Errorf("empty tool body for %s (%s)", toolName, callID)
 	}
-	const (
-		invID = "00000000-0000-4000-8000-000000000011"
-		msgID = "00000000-0000-4000-8000-000000000012"
-	)
 	msg := api.Message{
 		ID:      msgID,
 		Role:    api.MessageRoleTool,
@@ -600,6 +615,7 @@ func pc11ProjectGenericToolBlocks(toolName, callID, body string) ([]string, erro
 		ToolResult: &api.ToolResult{
 			ToolCallID: callID,
 			Tool:       toolName,
+			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
 				ID:         invID,
 				Tool:       toolName,
@@ -623,70 +639,299 @@ func pc11ProjectGenericToolBlocks(toolName, callID, body string) ([]string, erro
 	return nil, fmt.Errorf("transcript.ProjectFor produced no projected tool message for %s (%s)", toolName, callID)
 }
 
-func measurePC11ScriptedOccurrences(
-	workload, windowMode, routeKind string,
+// pc11RenderRootAgentsMD renders root workspace AGENTS.md through the real
+// governance.BuildScopedInject + prompts.InjectRenderer path with fixed-width
+// synthetic UUIDs. Nested docs/AGENTS.md is excluded unless a workload reaches
+// docs/ (neither review_short nor implementation_long reads docs/).
+func pc11RenderRootAgentsMD() (string, error) {
+	const (
+		synthSessionID = "00000000-0000-4000-8000-000000000021"
+		synthRootID    = "00000000-0000-4000-8000-000000000022"
+	)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	renderer := prompts.NewInjectRenderer(engine)
+	file := governance.ScopedAgentsMD{
+		Revision: agentpolicy.Revision{
+			RootID: synthRootID,
+			Path:   "AGENTS.md",
+		},
+		Content: strings.Repeat("Review policy rule. ", 200),
+	}
+	inj, err := governance.BuildScopedInject(context.Background(), renderer, synthSessionID, synthRootID, file)
+	if err != nil {
+		return "", fmt.Errorf("render root AGENTS.md inject: %w", err)
+	}
+	if strings.TrimSpace(inj.Content) == "" || !strings.Contains(inj.Content, synthRootID) {
+		return "", fmt.Errorf("rendered root AGENTS.md inject missing scope identity")
+	}
+	return inj.Content, nil
+}
+
+// pc11MeasureFanoutDispatch3 models the three separate task invocations from
+// host_48cell_matrix_test.go:1281-1291 using wiring.TaskToolArgs, authentic
+// taskEnqueueOutput results, and one bound transcript.ProjectFor receipt per
+// invocation with per-block token counting and per-result chunk capping.
+func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitCounter) (int, error) {
+	specs := []struct {
+		callID, name, goal, invID, msgID string
+	}{
+		{"call_wf_a", "worker-a", "Inspect worker_a.go and report WorkerAnchorA.", "00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000111"},
+		{"call_wf_b", "worker-b", "Inspect worker_b.go and report WorkerAnchorB.", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112"},
+		{"call_wf_c", "worker-c", "Inspect worker_c.go and report WorkerAnchorC.", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113"},
+	}
+	total := 0
+	for _, s := range specs {
+		args := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, s.goal)
+		args["name"] = s.name
+		argsJSON, err := json.Marshal(args)
+		if err != nil {
+			return 0, fmt.Errorf("marshal task args %s: %w", s.callID, err)
+		}
+		resJSON, err := json.Marshal(map[string]any{
+			"worker":             s.name,
+			"agent_type":         orchestration.ProfileRepoResearcher,
+			"status":             "enqueued",
+			"scope_mode":         "read_only",
+			"sibling_files_live": false,
+			"workspace_kind":     "primary",
+		})
+		if err != nil {
+			return 0, fmt.Errorf("marshal task result %s: %w", s.callID, err)
+		}
+		blocks, err := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON))
+		if err != nil {
+			return 0, err
+		}
+		useTok, err := counter.Count("task:" + string(argsJSON))
+		if err != nil {
+			return 0, err
+		}
+		resTok, err := counter.Count(blocks[0])
+		if err != nil {
+			return 0, err
+		}
+		total += useTok + min(chunkThreshold, resTok)
+	}
+	return total, nil
+}
+
+func pc11PreviewRunes(s string, maxRunes int) string {
+	r := []rune(s)
+	if len(r) <= maxRunes {
+		return s
+	}
+	return string(r[:maxRunes])
+}
+
+// pc11ProjectRecallBlocks projects a typed recall.Result through the real
+// transcript.ProjectFor (projectSourceText -> projectRecallText) path and
+// structurally verifies handles, selected record coordinates, recorded source
+// separation, and tool_feedback invocation binding.
+func pc11ProjectRecallBlocks(
+	callID, invID, msgID string,
+	expectedHandles []string,
+	res recall.Result,
+	expectRecorded bool,
+	expectedSource string,
+) ([]string, error) {
+	raw, err := literaljson.Marshal(res)
+	if err != nil {
+		return nil, fmt.Errorf("marshal recall result (%s): %w", callID, err)
+	}
+	body := string(raw)
+	msg := api.Message{
+		ID:      msgID,
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: body,
+		ContentParts: []api.MessageContentPart{{
+			Content:   body,
+			Origin:    api.MessageOriginTool,
+			Authority: api.ContentAuthorityNone,
+		}},
+		ToolResult: &api.ToolResult{
+			ToolCallID: callID,
+			Tool:       recall.ToolName,
+			Outcome:    api.ToolResultOutcomeCompleted,
+			Invocation: &api.InvocationReceipt{
+				ID:         invID,
+				Tool:       recall.ToolName,
+				ToolCallID: callID,
+				Invoked:    true,
+				Status:     api.InvocationStatusCompleted,
+			},
+		},
+	}
+	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
+	for i := range projected {
+		m := &projected[i]
+		if m.Role != api.MessageRoleTool {
+			continue
+		}
+		if !m.ModelProjected || m.Content == "" || !strings.Contains(m.Content, invID) {
+			return nil, fmt.Errorf("transcript.ProjectFor recall projection missing invocation (%s)", callID)
+		}
+		for _, h := range expectedHandles {
+			if !strings.Contains(m.Content, h) {
+				return nil, fmt.Errorf("transcript.ProjectFor recall projection missing handle %q (%s)", h, callID)
+			}
+		}
+		if expectRecorded {
+			if !strings.Contains(m.Content, `"body_part":1`) || expectedSource == "" || !strings.Contains(m.Content, expectedSource) {
+				return nil, fmt.Errorf("transcript.ProjectFor recall record did not separate recall_metadata and recorded source (%s)", callID)
+			}
+		} else if !strings.Contains(m.Content, `"record_request"`) {
+			return nil, fmt.Errorf("transcript.ProjectFor recall index missing record_request (%s)", callID)
+		}
+		return []string{m.Content}, nil
+	}
+	return nil, fmt.Errorf("transcript.ProjectFor produced no projected recall message (%s)", callID)
+}
+
+// pc11MeasureRecallIndexTurn models step 1 of two-step recall
+// (host_48cell_matrix_test.go:976-986): the fixture query matches the user
+// opener, the mod001 tool result, and the assistant's recall search call, each
+// carrying a typed recall.HistoryRequest record_request.
+func pc11MeasureRecallIndexTurn(
+	anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handle string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (pc11ScriptedOccurrenceSizes, error) {
-	fixedTime := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
-
-	// Route-specific AGENTS.md placement (no double-counting):
-	// - direct_claude: preHistoryPolicies delivered in messages[0] under 5m history.
-	// - automatic_prefix: delivered as role=system message in standing prefix.
-	preHistoryAgentsMD := ""
-	if routeKind == "direct_claude" && (workload == "review_short" || workload == "implementation_long") {
-		agentsInjectHeader, err := config.Read(config.Rel("packs/painted-wolf/platform/host/bindings/inject-agents-md.yaml"))
-		if err != nil {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("read inject-agents-md.yaml: %w", err)
-		}
-		preHistoryAgentsMD = string(agentsInjectHeader) + "\n" +
-			strings.Repeat("Review policy rule. ", 200) + "\nNested docs policy.\n"
-	}
-	firstTok, err := pc11CountPair(counter, preHistoryAgentsMD, host48FirstPrompt(workload))
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-
-	ckptReply, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
-	restartBoot2Tok, err := pc11CountPair(counter, ckptReply, boot2Prompt)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-
-	reqTaskBody := `{"status":"loaded","need":"task","loaded":["task"],"already_available":[],"tools":[{"name":"task","description":"Dispatch bounded parallel worker legs for focused research or implementation."}]}`
-	reqTaskBlocks, err := pc11ProjectGenericToolBlocks("request_tools", "call_wf_load_task", datamark.Frame("tool:request_tools", reqTaskBody, fixedTime))
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	reqTaskTok, err := pc11CountAnthropicTurn(counter, `request_tools:{"need":"task"}`, reqTaskBlocks...)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-
-	fanoutBody := `{"dispatched":[{"job_id":"job_a","name":"worker-a","profile":"repo-researcher","status":"running"},{"job_id":"job_b","name":"worker-b","profile":"repo-researcher","status":"running"},{"job_id":"job_c","name":"worker-c","profile":"repo-researcher","status":"running"}]}`
-	fanoutBlocks, err := pc11ProjectGenericToolBlocks("task", "call_wf_a", datamark.Frame("tool:task", fanoutBody, fixedTime))
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	fanoutTok, err := pc11CountAnthropicTurn(counter,
-		`task:{"name":"worker-a","profile":"repo-researcher","prompt":"Inspect worker_a.go and report WorkerAnchorA."}`+
-			`task:{"name":"worker-b","profile":"repo-researcher","prompt":"Inspect worker_b.go and report WorkerAnchorB."}`+
-			`task:{"name":"worker-c","profile":"repo-researcher","prompt":"Inspect worker_c.go and report WorkerAnchorC."}`,
-		fanoutBlocks...,
+) (int, error) {
+	const (
+		idxInvID    = "00000000-0000-4000-8000-000000000211"
+		idxResMsgID = "00000000-0000-4000-8000-000000000212"
 	)
+	idxArgsJSON, err := json.Marshal(map[string]any{
+		"history": map[string]any{"search": anchorQuery, "through_ord": 900},
+	})
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, err
 	}
+	asstPreviewSrc := fmt.Sprintf(`[{"id":"call_h48_rec_idx","name":"recall","arguments":%q}]`, string(idxArgsJSON))
+	idxEntries := []recall.HistoryEntry{
+		{
+			MessageID: userMsgID, Ord: 1, Role: "user",
+			Content: pc11PreviewRunes(firstPrompt, 120), Runes: utf8.RuneCountInString(firstPrompt), Seq: 1,
+			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: userMsgID, SourceSeq: 1},
+		},
+		{
+			MessageID: toolMsgID, Ord: 3, Role: "tool", Handles: []string{mod001Handle},
+			Content: pc11PreviewRunes(mod001RawJSON, 120), Runes: utf8.RuneCountInString(mod001RawJSON), Seq: 1,
+			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: toolMsgID, SourceSeq: 1},
+		},
+		{
+			MessageID: asstMsgID, Ord: 5, Role: "assistant",
+			Content: pc11PreviewRunes(asstPreviewSrc, 120), Runes: utf8.RuneCountInString(asstPreviewSrc), Seq: 1,
+			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: asstMsgID, SourceSeq: 1},
+		},
+	}
+	idxBytes := 0
+	for _, e := range idxEntries {
+		idxBytes += len(e.Content)
+	}
+	idxRes := recall.Result{
+		Resolution:  recall.ResolutionMatched,
+		ScopeStated: "this session only",
+		Count:       recall.Count{Value: len(idxEntries), Relation: recall.RelationExact},
+		History:     &recall.HistoryPage{Format: "index", Entries: idxEntries, ThroughOrd: 900, Recorded: true},
+		Receipt:     recall.Receipt{Tool: recall.ToolName, PathsTouched: len(idxEntries), BytesReturned: idxBytes},
+	}
+	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, []string{mod001Handle}, idxRes, false, "")
+	if err != nil {
+		return 0, err
+	}
+	idxUseTok, err := counter.Count("recall:" + string(idxArgsJSON))
+	if err != nil {
+		return 0, err
+	}
+	idxResTok, err := counter.Count(idxBlocks[0])
+	if err != nil {
+		return 0, err
+	}
+	return idxUseTok + min(chunkThreshold, idxResTok), nil
+}
 
-	updProgBlocks, err := pc11ProjectGenericToolBlocks("update_progress", "call_wf_progress_done", datamark.Frame("tool:update_progress", `{"ok":true,"items":[{"id":"p1","state":"done"}]}`, fixedTime))
+// pc11MeasureRecallRecordTurn models step 2 of two-step recall
+// (host_48cell_matrix_test.go:987-1008): reads the selected tool row by its
+// returned UUID + source_seq through transcript.ProjectFor (projectRecallText).
+func pc11MeasureRecallRecordTurn(
+	mod001RawJSON, toolMsgID, mod001Handle string,
+	chunkThreshold int,
+	counter promptcachesim.UnitCounter,
+) (int, error) {
+	const (
+		bodyInvID    = "00000000-0000-4000-8000-000000000221"
+		bodyResMsgID = "00000000-0000-4000-8000-000000000222"
+	)
+	bodyArgsJSON, err := json.Marshal(map[string]any{
+		"history": map[string]any{
+			"body_runes": 4096, "format": "record", "message_id": toolMsgID, "source_seq": 1, "through_ord": 900,
+		},
+	})
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, err
 	}
-	updProgTok, err := pc11CountAnthropicTurn(counter, `update_progress:{"update":[{"id":"p1","state":"done"}]}`, updProgBlocks...)
+	bodyRes := recall.Result{
+		Resolution:  recall.ResolutionMatched,
+		ScopeStated: "this session only",
+		Count:       recall.Count{Value: 1, Relation: recall.RelationExact},
+		History: &recall.HistoryPage{
+			Format: "record",
+			Entries: []recall.HistoryEntry{{
+				MessageID: toolMsgID, Ord: 3, Role: "tool", Handles: []string{mod001Handle},
+				Content: mod001RawJSON, Runes: utf8.RuneCountInString(mod001RawJSON), Seq: 1,
+			}},
+			ThroughOrd: 900,
+			Recorded:   true,
+		},
+		Receipt: recall.Receipt{Tool: recall.ToolName, PathsTouched: 1, BytesReturned: len(mod001RawJSON)},
+	}
+	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, []string{mod001Handle}, bodyRes, true, mod001RawJSON)
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, err
 	}
+	bodyUseTok, err := counter.Count("recall:" + string(bodyArgsJSON))
+	if err != nil {
+		return 0, err
+	}
+	bodyResTok, err := counter.Count(bodyBlocks[0])
+	if err != nil {
+		return 0, err
+	}
+	return bodyUseTok + min(chunkThreshold, bodyResTok), nil
+}
 
+func pc11MeasureRecallTurns(
+	workload, firstPrompt, mod001RawJSON string,
+	chunkThreshold int,
+	counter promptcachesim.UnitCounter,
+) (idxTok, bodyTok int, err error) {
+	const (
+		userMsgID    = "00000000-0000-4000-8000-000000000201"
+		toolMsgID    = "00000000-0000-4000-8000-000000000202"
+		asstMsgID    = "00000000-0000-4000-8000-000000000203"
+		mod001Handle = "cmd#00000001"
+	)
+	anchorQuery := "H48Anchor001"
+	if workload == "restart_mid_session" {
+		anchorQuery = "H48RestartAnchor001"
+	}
+	idxTok, err = pc11MeasureRecallIndexTurn(anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handle, chunkThreshold, counter)
+	if err != nil {
+		return 0, 0, err
+	}
+	bodyTok, err = pc11MeasureRecallRecordTurn(mod001RawJSON, toolMsgID, mod001Handle, chunkThreshold, counter)
+	if err != nil {
+		return 0, 0, err
+	}
+	return idxTok, bodyTok, nil
+}
+
+func pc11MeasureModReadTurns(
+	workload, windowMode string,
+	chunkThreshold int,
+	counter promptcachesim.UnitCounter,
+) (firstMin, firstCap, turnMin, turnCap int, mod001RawJSON string, err error) {
 	filler := ""
 	if workload == "implementation_long" {
 		if windowMode == "1m_explicit" {
@@ -695,50 +940,154 @@ func measurePC11ScriptedOccurrences(
 			filler = strings.Repeat("// implementation module verification evidence line\n", 14)
 		}
 	}
-	hiddenSentinel := fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(windowMode))
+	var mod001File, mod002File string
 	if workload == "restart_mid_session" {
-		hiddenSentinel = fmt.Sprintf("HIDDEN_H48_RESTART_%s", strings.ToUpper(windowMode))
+		hiddenSentinel := fmt.Sprintf("HIDDEN_H48_RESTART_%s", strings.ToUpper(windowMode))
+		mod001File = fmt.Sprintf("package h48rb\n\n// source: pkg/mod001.go\nfunc H48RestartAnchor001() string { return \"rb-001\" }\nconst hiddenH48Restart = %q\n", hiddenSentinel)
+		mod002File = "package h48rb\n\n// source: pkg/mod002.go\nfunc H48RestartAnchor002() string { return \"rb-002\" }\n"
+	} else {
+		hiddenSentinel := fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(windowMode))
+		// Step 2 (mod001.go) carries the hidden sentinel; steps >= 3 (mod002.go+) do NOT.
+		mod001File = fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\nconst hiddenH48 = %q\n%s", hiddenSentinel, filler)
+		mod002File = fmt.Sprintf("package h48pkg\n\n// source: pkg/mod002.go\nfunc H48Anchor002() string { return \"v-002\" }\n%s", filler)
 	}
-
-	// Step 2 (mod001.go) carries the hidden sentinel; steps >= 3 (mod002.go+) do NOT.
-	mod001File := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\nconst hiddenH48 = %q\n%s", hiddenSentinel, filler)
-	mod002File := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod002.go\nfunc H48Anchor002() string { return \"v-002\" }\n%s", filler)
 	mod001Use := `command:{"command":"cat pkg/mod001.go"}`
 	mod002Use := `command:{"command":"cat pkg/mod002.go"}`
 
 	mod001Blocks, mod001RawJSON, err := pc11ProjectCommandResultBlocks("call_h48_001", mod001File)
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, 0, 0, 0, "", err
 	}
 	mod002Blocks, _, err := pc11ProjectCommandResultBlocks("call_h48_002", mod002File)
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, 0, 0, 0, "", err
 	}
-	mod001FileTok, err := counter.Count(mod001File)
+	firstMin, err = pc11CountPair(counter, mod001File, mod001Use)
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, 0, 0, 0, "", err
 	}
-	mod002FileTok, err := counter.Count(mod002File)
+	turnMin, err = pc11CountPair(counter, mod002File, mod002Use)
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	mod001UseTok, err := counter.Count(mod001Use)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	mod002UseTok, err := counter.Count(mod002Use)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, 0, 0, 0, "", err
 	}
 	mod001TurnCap, err := pc11CountAnthropicTurn(counter, mod001Use, mod001Blocks...)
 	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
+		return 0, 0, 0, 0, "", err
 	}
 	mod002TurnCap, err := pc11CountAnthropicTurn(counter, mod002Use, mod002Blocks...)
 	if err != nil {
+		return 0, 0, 0, 0, "", err
+	}
+	return firstMin, min(chunkThreshold, mod001TurnCap), turnMin, min(chunkThreshold, mod002TurnCap), mod001RawJSON, nil
+}
+
+func pc11MeasureWorkerTurns(chunkThreshold int, counter promptcachesim.UnitCounter) (readTok, compTok int, err error) {
+	workerFile := "package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n"
+	wBlocks, _, err := pc11ProjectCommandResultBlocks("call_w_a_1", workerFile)
+	if err != nil {
+		return 0, 0, err
+	}
+	workerReadTok, err := pc11CountAnthropicTurn(counter, `command:{"command":"cat worker_a.go"}`, wBlocks...)
+	if err != nil {
+		return 0, 0, err
+	}
+	wCompArgsJSON, err := json.Marshal(map[string]any{
+		"leg_status":     "complete",
+		"brief":          "Inspected worker_a.go and verified WorkerAnchorA.",
+		"objectives_met": []string{"inspect worker_a.go"},
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	wCompRaw, err := literaljson.Marshal(map[string]any{
+		"recorded":             true,
+		"leg_status":           "complete",
+		"findings_recorded":    0,
+		"findings_verified":    0,
+		"finding_dispositions": nil,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	wCompBlocks, err := pc11ProjectGenericToolBlocks("complete_leg", "call_w_a_2", string(wCompRaw))
+	if err != nil {
+		return 0, 0, err
+	}
+	workerCompTok, err := pc11CountAnthropicTurn(counter, "complete_leg:"+string(wCompArgsJSON), wCompBlocks...)
+	if err != nil {
+		return 0, 0, err
+	}
+	return min(chunkThreshold, workerReadTok), min(chunkThreshold, workerCompTok), nil
+}
+
+func measurePC11ScriptedOccurrences(
+	workload, windowMode, routeKind, renderedRootAgentsMD string,
+	chunkThreshold int,
+	counter promptcachesim.UnitCounter,
+) (pc11ScriptedOccurrenceSizes, error) {
+	// Route-specific AGENTS.md placement (no double-counting):
+	// - direct_claude: root AGENTS.md delivered in messages[0] under 5m history.
+	// - automatic_prefix: delivered as role=system message in standing prefix.
+	firstPrompt := host48FirstPrompt(workload)
+	preHistoryAgentsMD := ""
+	if routeKind == "direct_claude" {
+		preHistoryAgentsMD = renderedRootAgentsMD
+	}
+	firstTok, err := pc11CountPair(counter, preHistoryAgentsMD, firstPrompt)
+	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-
+	ckptReply, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
+	restartBoot2Tok, err := pc11CountPair(counter, ckptReply, boot2Prompt)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	reqTaskRaw, err := literaljson.Marshal(turnload.RequestToolsResult{
+		Need:   "task",
+		Loaded: []string{"task"},
+		Note:   "Loaded schemas are on the next model call; this turn continues automatically.",
+	})
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	reqTaskBlocks, err := pc11ProjectGenericToolBlocks("request_tools", "call_wf_load_task", string(reqTaskRaw))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	reqTaskTok, err := pc11CountAnthropicTurn(counter, `request_tools:{"need":"task"}`, reqTaskBlocks...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	fanoutTok, err := pc11MeasureFanoutDispatch3(chunkThreshold, counter)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	updProgRaw, err := literaljson.Marshal(map[string]any{
+		"status":                "updated",
+		"document_changed":      true,
+		"state_changed":         true,
+		"added_item_ids":        []string{},
+		"closed_item_ids":       []string{"p1"},
+		"removed_item_ids":      []string{},
+		"acknowledged_results":  []string{},
+		"reconciliation_status": "clean",
+		"snapshot":              map[string]any{"items": []map[string]any{{"id": "p1", "state": "done"}}},
+	})
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	updProgBlocks, err := pc11ProjectGenericToolBlocks("update_progress", "call_wf_progress_done", string(updProgRaw))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	updProgTok, err := pc11CountAnthropicTurn(counter, `update_progress:{"update":[{"id":"p1","state":"done"}]}`, updProgBlocks...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	modFirstMin, modFirstCap, modTurnMin, modTurnCap, mod001RawJSON, err := pc11MeasureModReadTurns(workload, windowMode, chunkThreshold, counter)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
 	writeBlocks, _, err := pc11ProjectCommandResultBlocks("call_h48_write_296", "")
 	if err != nil {
@@ -748,91 +1097,29 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-
-	recIdxBody := `{"through_ord":900,"search":"H48Anchor001","total_matches":1,"matches":[{"message_id":"msg-h48-000000000001","ord":2,"source_seq":1,"role":"tool","tool_name":"command","snippet":"func H48Anchor001() string { return \"v-001\" }"}]}`
-	recIdxBlocks, err := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_idx", datamark.Frame("tool:recall", recIdxBody, fixedTime))
+	recIdxTok, recBodyTok, err := pc11MeasureRecallTurns(workload, firstPrompt, mod001RawJSON, chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	recIdxTok, err := pc11CountAnthropicTurn(counter, `recall:{"history":{"search":"H48Anchor001","through_ord":900}}`, recIdxBlocks...)
+	workerReadTok, workerCompTok, err := pc11MeasureWorkerTurns(chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-
-	// Recall step 2 returns the stored mod001.go command record (including its raw
-	// command JSON, metadata, and projected content) wrapped in recall + datamark.
-	recRecordObj := map[string]any{
-		"through_ord": 900,
-		"message_id":  "msg-h48-000000000001",
-		"source_seq":  1,
-		"format":      "record",
-		"body_runes":  4096,
-		"truncated":   false,
-		"record": map[string]any{
-			"message_id":   "msg-h48-000000000001",
-			"ord":          2,
-			"source_seq":   1,
-			"role":         "tool",
-			"tool_name":    "command",
-			"tool_call_id": "call_h48_001",
-			"created_at":   fixedTime.Format(time.RFC3339),
-			"raw_content":  mod001RawJSON,
-			"content":      strings.Join(mod001Blocks, "\n"),
-		},
-	}
-	recRecordJSON, err := json.Marshal(recRecordObj)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	recRecordBlocks, err := pc11ProjectGenericToolBlocks("recall", "call_h48_rec_body", datamark.Frame("tool:recall", string(recRecordJSON), fixedTime))
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	recBodyTok, err := pc11CountAnthropicTurn(counter,
-		`recall:{"history":{"body_runes":4096,"format":"record","message_id":"msg-h48-000000000001","source_seq":1,"through_ord":900}}`,
-		recRecordBlocks...,
-	)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-
-	workerFile := "package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n"
-	wBlocks, _, err := pc11ProjectCommandResultBlocks("call_w_a_1", workerFile)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	workerReadTok, err := pc11CountAnthropicTurn(counter, `command:{"command":"cat worker_a.go"}`, wBlocks...)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-
-	wCompBlocks, err := pc11ProjectGenericToolBlocks("complete_leg", "call_w_a_2", datamark.Frame("tool:complete_leg", `{"ok":true,"status":"complete"}`, fixedTime))
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-	workerCompTok, err := pc11CountAnthropicTurn(counter,
-		`complete_leg:{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}`,
-		wCompBlocks...,
-	)
-	if err != nil {
-		return pc11ScriptedOccurrenceSizes{}, err
-	}
-
 	return pc11ScriptedOccurrenceSizes{
 		firstUserPrompt:    firstTok,
 		requestToolsTask:   min(chunkThreshold, reqTaskTok),
-		fanoutDispatch3:    min(chunkThreshold, fanoutTok),
+		fanoutDispatch3:    fanoutTok,
 		updateProgress:     min(chunkThreshold, updProgTok),
-		catModFirstMin:     mod001FileTok + mod001UseTok,
-		catModFirstCap:     min(chunkThreshold, mod001TurnCap),
-		catModTurnMin:      mod002FileTok + mod002UseTok,
-		catModTurnCap:      min(chunkThreshold, mod002TurnCap),
+		catModFirstMin:     modFirstMin,
+		catModFirstCap:     modFirstCap,
+		catModTurnMin:      modTurnMin,
+		catModTurnCap:      modTurnCap,
 		writeImplTurn:      min(chunkThreshold, writeImplTok),
 		restartBoot2Turn:   min(chunkThreshold, restartBoot2Tok),
-		recallIndexTurn:    min(chunkThreshold, recIdxTok),
-		recallRecordTurn:   min(chunkThreshold, max(recBodyTok, 256)),
-		workerReadTurn:     min(chunkThreshold, workerReadTok),
-		workerCompleteTurn: min(chunkThreshold, workerCompTok),
+		recallIndexTurn:    recIdxTok,
+		recallRecordTurn:   recBodyTok,
+		workerReadTurn:     workerReadTok,
+		workerCompleteTurn: workerCompTok,
 	}, nil
 }
 
@@ -925,7 +1212,15 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
-	occ, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, cfg.ChunkTokenThreshold, counter)
+	renderedRootAgentsMD := ""
+	if workload == "review_short" || workload == "implementation_long" {
+		renderedRootAgentsMD, err = pc11RenderRootAgentsMD()
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+
+	occ, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, renderedRootAgentsMD, cfg.ChunkTokenThreshold, counter)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
@@ -934,17 +1229,13 @@ func measurePC11ExecutableScriptedSources(
 	// On automatic_prefix (OpenAI), preHistoryPolicies is serialized as a
 	// role=system message counted in standing; on direct_claude (Anthropic), it
 	// sits in messages[0] under the 5m history breakpoint (counted in occ.firstUserPrompt).
+	// Only root AGENTS.md applies unless docs/ is reached.
 	standingAgentsMDTokens := 0
-	if routeKind == "automatic_prefix" && (workload == "review_short" || workload == "implementation_long") {
-		rootMD, err := counter.Count(strings.Repeat("Review policy rule. ", 200))
+	if routeKind == "automatic_prefix" && renderedRootAgentsMD != "" {
+		standingAgentsMDTokens, err = counter.Count(renderedRootAgentsMD)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
-		nestedMD, err := counter.Count("Nested docs policy.\n")
-		if err != nil {
-			return pc11ExecutableSourceCounts{}, err
-		}
-		standingAgentsMDTokens = rootMD + nestedMD
 	}
 
 	execStateTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/execution-state.md")
