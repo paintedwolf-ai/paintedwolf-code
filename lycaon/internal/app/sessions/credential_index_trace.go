@@ -3,6 +3,7 @@ package sessions
 import (
 	"container/heap"
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -119,6 +120,69 @@ type credentialJobOwner struct {
 	callID string
 	role   string
 	spanID string
+}
+
+var nextCredentialRootLifetime atomic.Uint64
+
+type credentialProgressWaiter struct {
+	jobID string
+	mon   *observability.PrepProgressMonitor
+}
+
+func (r *credentialRoot) joinedJobID(jobSeq uint64) string {
+	if r == nil || jobSeq == 0 {
+		return ""
+	}
+	return fmt.Sprintf("credential:%s:%s:%d:%d", r.projectID, r.id, r.lifetimeID, jobSeq)
+}
+
+func (r *credentialRoot) addProgressWaiter(jobID string, mon *observability.PrepProgressMonitor) func() {
+	if r == nil || mon == nil || jobID == "" {
+		return func() {}
+	}
+	r.waitersMu.Lock()
+	r.nextWaiter++
+	id := r.nextWaiter
+	if r.waiters == nil {
+		r.waiters = make(map[uint64]credentialProgressWaiter)
+	}
+	r.waiters[id] = credentialProgressWaiter{jobID: jobID, mon: mon}
+	r.waitersMu.Unlock()
+	return func() {
+		r.waitersMu.Lock()
+		delete(r.waiters, id)
+		r.waitersMu.Unlock()
+	}
+}
+
+func (r *credentialRoot) notifyWorkUnit(jobSeq uint64, totalCompleted int64) {
+	if r == nil || jobSeq == 0 || totalCompleted <= 0 {
+		return
+	}
+	jobID := r.joinedJobID(jobSeq)
+	r.waitersMu.Lock()
+	if len(r.waiters) == 0 {
+		r.waitersMu.Unlock()
+		return
+	}
+	targets := make([]credentialProgressWaiter, 0, len(r.waiters))
+	for _, w := range r.waiters {
+		if w.jobID == jobID {
+			targets = append(targets, w)
+		}
+	}
+	r.waitersMu.Unlock()
+	for _, w := range targets {
+		w.mon.RecordCumulativeWork(jobID, totalCompleted)
+	}
+}
+
+func waitModeForCall(ctx context.Context, kicked bool, owner credentialJobOwner) string {
+	callerID := observability.CallIdentityFromContext(ctx).CallID
+	if kicked || (callerID != "" && owner.callID == callerID) {
+		return "owner"
+	}
+	return "waiter"
 }
 
 // credentialStepStats holds live counters and timing breakdown for one step.
@@ -332,16 +396,8 @@ func (i *credentialIndex) recordStep(rec credentialStepRecord) {
 	}
 }
 
-func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot, kicked bool) *observability.PhaseSpan {
-	i.mu.Lock()
-	owner := root.owner
-	stepSeq := root.stepSeq
-	i.mu.Unlock()
-	callerID := observability.CallIdentityFromContext(ctx).CallID
-	waitMode := "waiter"
-	if kicked || (callerID != "" && owner.callID == callerID) {
-		waitMode = "owner"
-	}
+func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot, kicked bool, owner credentialJobOwner, stepSeq uint64, joinedJobID string) *observability.PhaseSpan {
+	waitMode := waitModeForCall(ctx, kicked, owner)
 	if i.onWait != nil {
 		i.onWait(root.id, waitMode)
 	}
@@ -352,6 +408,7 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		qSize := len(root.queue)
 		i.mu.Unlock()
 		return []any{
+			"joined_job_id", root.joinedJobID(curOwner.jobSeq),
 			"owner_job_seq", curOwner.jobSeq,
 			"owner_step_seq", curStep,
 			"owner_call_id", curOwner.callID,
@@ -364,6 +421,7 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		"project_id", root.projectID,
 		"root_id", root.id,
 		"wait_mode", waitMode,
+		"joined_job_id", joinedJobID,
 		"initial_owner_job_seq", owner.jobSeq,
 		"initial_owner_call_id", owner.callID,
 		"initial_owner_role", owner.role,
