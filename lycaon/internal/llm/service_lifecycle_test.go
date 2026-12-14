@@ -221,6 +221,7 @@ func TestServiceCloseReleasesIdleDiscoverySocket(t *testing.T) {
 func TestNewServiceUsesSuppliedModelFeed(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	t.Setenv("LYCAON_LLM_MOCK", "")
+	t.Setenv("LYCAON_LLM_MANUAL", "")
 	refreshed := make(chan string, 1)
 	feed, err := modelfeed.New(modelfeed.Options{
 		CacheDir: t.TempDir(),

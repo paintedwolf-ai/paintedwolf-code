@@ -653,6 +653,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	t.Cleanup(observability.CloseLLMDebug)
 
 	t.Setenv("LYCAON_LLM_MOCK", "")
+	t.Setenv("LYCAON_LLM_MANUAL", "")
 	t.Setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
 	t.Setenv("LYCAON_LLM_DEBUG", "1")
 	t.Setenv("LYCAON_LLM_DEBUG_FILE", capturePath)
