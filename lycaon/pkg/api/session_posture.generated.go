@@ -3,7 +3,7 @@
 
 package api
 
-// SessionPosture — Coordinator approval stage for a session.
+// SessionPosture — Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
 type SessionPosture string
 
 const (
