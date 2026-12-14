@@ -11,20 +11,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var (
-	allContentAuthorities = []api.ContentAuthority{
-		api.ContentAuthoritySystem,
-		api.ContentAuthorityDeveloper,
-		api.ContentAuthorityUser,
-		api.ContentAuthorityNone,
-		api.ContentAuthorityUnknown,
-	}
-	allContentAudiences = []transcript.ContentAudience{
-		transcript.AudienceUtility,
-		transcript.AudiencePublisher,
-		transcript.AudiencePrivate,
-	}
-)
+var allContentAudiences = []transcript.ContentAudience{
+	transcript.AudienceUtility,
+	transcript.AudiencePublisher,
+	transcript.AudiencePrivate,
+}
 
 func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 	t.Parallel()
@@ -34,7 +25,7 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 
 	for _, source := range sources {
 		for _, origin := range origins {
-			for _, authority := range allContentAuthorities {
+			for _, authority := range api.AllContentAuthorityValues() {
 				sentinel := fmt.Sprintf("SENTINEL_%s_%s_%s", source, origin, authority)
 				wantVisible := expectedPartVisibility(origin, source)
 
@@ -95,7 +86,7 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 	t.Parallel()
 
 	for _, origin := range api.AllMessageOriginValues() {
-		for _, authority := range allContentAuthorities {
+		for _, authority := range api.AllContentAuthorityValues() {
 			sentinel := fmt.Sprintf("NOPARTS_%s_%s", origin, authority)
 			noParts := api.Message{
 				ID:        "noparts",
@@ -208,7 +199,7 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 	for _, env := range hostEnvelopes {
 		for _, source := range sources {
 			wantVisible := api.HostContentSourceModelVisible(source)
-			for _, authority := range allContentAuthorities {
+			for _, authority := range api.AllContentAuthorityValues() {
 				sentinel := fmt.Sprintf("INHERITED_%s_%s_%s", env.name, source, authority)
 				msg := api.Message{
 					ID:         "inherited-1",

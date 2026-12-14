@@ -410,29 +410,6 @@ const (
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
 )
 
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
-// IsInstruction reports whether the authority grants instruction standing
-// rather than data framing. Matches the ContentAuthority vocab instruction group.
-func (v ContentAuthority) IsInstruction() bool {
-	switch v {
-	case ContentAuthoritySystem, ContentAuthorityDeveloper, ContentAuthorityUser:
-		return true
-	default:
-		return false
-	}
-}
-
 // ContentTrustTier records whether the host trusts the content channel. Trust
 // never grants instruction authority.
 type ContentTrustTier string
