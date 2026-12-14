@@ -270,17 +270,17 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 		}
 	})
 
-	// 4. Unclosed frame prefix must NOT be dropped by unwrapDatamarkFrame, and
+	// 4. Unclosed frame prefix must NOT be dropped by datamark.Unwrap, and
 	//    a well-formed frame with a trailing newline preserves that newline.
 	t.Run("unwrap_datamark_frame_boundaries", func(t *testing.T) {
 		unclosed := "⟪external:deadbeef⟫\nsource: command · retrieved 2026-12-13T00:00:00Z\n" +
 			datamark.UntrustedTeaching + "\n\npartial body without close"
-		if got, ok := unwrapDatamarkFrame(unclosed); ok || got != unclosed {
+		if got, ok := datamark.Unwrap(unclosed); ok || got != unclosed {
 			t.Fatalf("unclosed frame must not drop prefix: ok=%v got=%q", ok, got)
 		}
 		withNL := "line1\nline2\n"
 		framed := datamark.Frame(frameSource, withNL, time.Now().UTC())
-		got, ok := unwrapDatamarkFrame(framed)
+		got, ok := datamark.Unwrap(framed)
 		if !ok || got != withNL {
 			t.Fatalf("well-formed frame with trailing newline: ok=%v got=%q want=%q", ok, got, withNL)
 		}

@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/cost"
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
@@ -1217,17 +1216,13 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			t.Fatal("ledger parity workload did not settle")
 		}
 
-		// Open SQLite and await actual ledger settlement for every captured call ID.
-		sqlDB, err := db.Open(filepath.Join(hostDir, "wiring-test.db"))
-		testutil.FailErr(t, "open wiring-test.db", err)
-		t.Cleanup(func() { _ = sqlDB.Close() })
-
+		// Await actual ledger settlement for every captured call ID via the harness DB handle.
 		type ledgerRowWithScope struct {
 			receipt   LedgerCallReceipt
 			sessionID string
 		}
 		queryLedgerByID := func() map[string]ledgerRowWithScope {
-			rows, qErr := sqlDB.QueryContext(ctx, `
+			rows, qErr := h.DB.QueryContext(ctx, `
 				SELECT id, COALESCE(session_id, ''), caller, status, prompt_tokens, completion_tokens, cache_read_tokens,
 				       cache_write_tokens, cache_write_1h_tokens, COALESCE(estimated_nano_usd, 0),
 				       unpriced, rate_snapshot
@@ -1381,7 +1376,7 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 	})
 
 	t.Run("spend_ceiling_enforced_on_next_dispatch_with_positive_control", func(t *testing.T) {
-		runTwoTurns := func(t *testing.T, ceilingUSD float64) (turn2Err error, totalCalls int64) {
+		runTwoTurns := func(t *testing.T, ceilingUSD float64) (totalCalls int64, turn2Err error) {
 			t.Helper()
 			var callCount atomic.Int64
 			base := llm.NewMockProvider(&llm.MockConfig{
@@ -1411,11 +1406,11 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			}
 
 			_, err2 := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "turn 2")
-			return err2, callCount.Load() - callsAfterTurn1
+			return callCount.Load() - callsAfterTurn1, err2
 		}
 
 		// Negative control: tight $0.0001 ceiling rejects turn 2 with CeilingReached and 0 new LLM calls.
-		errTight, deltaTight := runTwoTurns(t, 0.0001)
+		deltaTight, errTight := runTwoTurns(t, 0.0001)
 		var reached *spendguard.CeilingReached
 		if errTight == nil || !errors.As(errTight, &reached) {
 			t.Fatalf("expected spendguard.CeilingReached on turn 2 under $0.0001 ceiling, got err=%v", errTight)
@@ -1425,7 +1420,7 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		}
 
 		// Positive control: generous $10.00 ceiling allows turn 2 to dispatch and succeed.
-		errWide, deltaWide := runTwoTurns(t, 10.0)
+		deltaWide, errWide := runTwoTurns(t, 10.0)
 		testutil.FailErr(t, "turn 2 under $10.00 ceiling must succeed", errWide)
 		if deltaWide <= 0 {
 			t.Fatalf("positive control expected turn 2 to dispatch LLM call, got delta=%d", deltaWide)
@@ -2263,12 +2258,8 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		t.Fatal("grouped parity workload did not settle after 429 retry")
 	}
 
-	sqlDB, err := db.Open(filepath.Join(hostDir, "wiring-test.db"))
-	testutil.FailErr(t, "open wiring-test.db", err)
-	t.Cleanup(func() { _ = sqlDB.Close() })
-
 	queryLedgerByID := func() map[string]groupedLedgerRow {
-		rows, qErr := sqlDB.QueryContext(ctx, `
+		rows, qErr := h.DB.QueryContext(ctx, `
 			SELECT id, COALESCE(session_id, ''), caller, status, prompt_tokens, completion_tokens, cache_read_tokens,
 			       cache_write_tokens, cache_write_1h_tokens, COALESCE(estimated_nano_usd, 0),
 			       unpriced, rate_snapshot
