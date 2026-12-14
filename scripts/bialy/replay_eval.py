@@ -65,6 +65,11 @@ TURN_LOAD_HEAD = decision_head_contract.preload_head_name()
 VETO_KIND = decision_head_contract.veto_kind_name(declared_kinds=KINDS)
 
 
+def decide_request(state, questions, *, head=TURN_LOAD_HEAD):
+    """Build the engine decision envelope for a selected question head."""
+    return {"method": "decide", "head": head, "state": state, "questions": questions}
+
+
 class Engine:
     def __init__(self, binary):
         self.proc = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -259,7 +264,7 @@ def score(examples, engine, corpus, schema_bytes, preload_at, tool_truth, timed=
         truncated += len(ex["state"].get("user", "")) >= user_chars
         qs = corpus.row_questions(ex)
         started = time.perf_counter()
-        answers = engine.call({"method": "decide", "head": TURN_LOAD_HEAD, "state": ex["state"], "questions": qs})["answers"]
+        answers = engine.call(decide_request(ex["state"], qs))["answers"]
         latencies.append((time.perf_counter() - started) * 1000)
         kind = answers.get("kind", {})
         vetoed = veto and float(kind.get("confidence", 0.0)) >= kind_floor and kind.get("choice") == VETO_KIND
