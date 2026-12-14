@@ -2,6 +2,7 @@ package vocabsets
 
 import (
 	"path"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -13,6 +14,7 @@ type tsImports struct {
 	values      tsConstants
 	tables      map[string]string
 	groupHelper string
+	projections map[string][]string
 }
 
 func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, generated tsConstants, modules tsModules) tsImports {
@@ -28,7 +30,7 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		}
 		module, ok := unquoteJSString(source.Text(src))
 		resolved := path.Join(path.Dir(rel), module)
-		if !ok {
+		if !ok || (!strings.HasPrefix(module, "./") && !strings.HasPrefix(module, "../")) {
 			continue
 		}
 		var visit func(*gotreesitter.Node)
@@ -72,9 +74,8 @@ func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	return imports
 }
 
-// Only a direct module-level declaration is eligible. A nested scope can
-// introduce a different domain or shadow Record, and an assertion or union
-// may accept shapes that do not cover all active keys.
+// An assertion or union may accept shapes that do not cover all active keys.
+// Limit nested records to the direct body of a non-generic module function.
 func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, bool) {
 	parent := node.Parent()
 	if parent == nil {
@@ -109,6 +110,15 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 		return "", false
 	}
 	scope := decl.Parent()
+	var body *gotreesitter.Node
+	if scope != nil && scope.Type(lang) == "statement_block" {
+		body = scope
+		fn := body.Parent()
+		if fn == nil || fn.Type(lang) != "function_declaration" || fn.ChildByFieldName("type_parameters", lang) != nil {
+			return "", false
+		}
+		scope = fn.Parent()
+	}
 	if scope != nil && scope.Type(lang) == "export_statement" {
 		scope = scope.Parent()
 	}
@@ -126,7 +136,12 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 			if args.NamedChildCount() != 2 || args.NamedChild(0).Type(lang) != "type_identifier" {
 				return "", false
 			}
-			return imports.types[args.NamedChild(0).Text(src)], full
+			key := args.NamedChild(0).Text(src)
+			domain := imports.types[key]
+			if domain == "" || shadowsRecord(scope, "", lang, src) || shadowsRecord(body, key, lang, src) {
+				return "", false
+			}
+			return domain, full
 		case "Partial":
 			full = false
 		case "Readonly":
@@ -139,4 +154,53 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 		annotation = args.NamedChild(0)
 	}
 	return "", false
+}
+
+// Type declarations shadow imports throughout their scope, even when the
+// declaration follows the table. Imports may also replace utility types.
+func shadowsRecord(scope *gotreesitter.Node, key string, lang *gotreesitter.Language, src []byte) bool {
+	if scope == nil {
+		return false
+	}
+	for i := 0; i < scope.NamedChildCount(); i++ {
+		stmt := scope.NamedChild(i)
+		if stmt.Type(lang) == "export_statement" {
+			stmt = stmt.ChildByFieldName("declaration", lang)
+			if stmt == nil {
+				continue
+			}
+		}
+		switch stmt.Type(lang) {
+		case "import_statement":
+			if importsRecordUtility(stmt, lang, src) {
+				return true
+			}
+		case "type_alias_declaration", "interface_declaration", "class_declaration", "enum_declaration":
+			name := stmt.ChildByFieldName("name", lang)
+			if name != nil && (name.Text(src) == "Record" || name.Text(src) == "Readonly" || name.Text(src) == key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func importsRecordUtility(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	switch n.Type(lang) {
+	case "import_specifier":
+		if alias := n.ChildByFieldName("alias", lang); alias != nil {
+			n = alias
+		} else {
+			n = n.ChildByFieldName("name", lang)
+		}
+		return n != nil && (n.Text(src) == "Record" || n.Text(src) == "Readonly")
+	case "identifier":
+		return n.Text(src) == "Record" || n.Text(src) == "Readonly"
+	}
+	for i := 0; i < n.NamedChildCount(); i++ {
+		if importsRecordUtility(n.NamedChild(i), lang, src) {
+			return true
+		}
+	}
+	return false
 }
