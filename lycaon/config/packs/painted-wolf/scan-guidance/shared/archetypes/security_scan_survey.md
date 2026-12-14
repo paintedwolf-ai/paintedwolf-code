@@ -15,8 +15,8 @@
 - `complete` with findings: drill down and assess them from source.
 - `complete` with zero findings: report the empty result and its scope; do not invent issues.
 - `pending` / `running`:{% if profile_has_recall_scan_summary %} re-check the same ids with `recall` (`scan.summary`) once, later;{% else %} treat as not yet evidence;{% endif %} do not idle or substitute a repo-wide audit.
-{% elif profile_has_request_tools %}
-The scan reader loads on request: ask `request_tools` to read the assigned scan's findings, then triage what it returns. Treat `pending` or `running` scans as not yet evidence.
+{% elif profile_can_request_recall_scan_findings %}
+The scan reader loads on request: load `recall` with `request_tools`, then query the assigned scan's findings (`scan.findings`) and triage what it returns. Treat `pending` or `running` scans as not yet evidence.
 
 **Branch on scan status:**
 

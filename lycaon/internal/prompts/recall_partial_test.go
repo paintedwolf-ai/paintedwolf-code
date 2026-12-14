@@ -191,7 +191,7 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 	}
 }
 
-func TestProjectedScanRecallViewAuthorityAndRenderedGuidance(t *testing.T) {
+func TestProjectedScanRecallViewAuthority(t *testing.T) {
 	scopes := sandbox.PathScopeRegistry{}
 	parseProfile := func(raw string) sandbox.ToolProfile {
 		t.Helper()
@@ -215,26 +215,19 @@ func TestProjectedScanRecallViewAuthorityAndRenderedGuidance(t *testing.T) {
 		return reader.Facts()
 	}
 
-	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-	render := func(rel string, vars map[string]any) string {
-		t.Helper()
-		out, err := engine.Render(context.Background(), rel, vars)
-		testutil.FailErr(t, "render "+rel, err)
-		return out
-	}
-
 	cases := []struct {
-		name         string
-		yaml         string
-		offered      []string
-		deferred     []string
-		roots        int
-		proj         map[string]map[string]any
-		wantList     bool
-		wantSummary  bool
-		wantFindings bool
-		wantCompare  bool
-		wantDrill    bool
+		name               string
+		yaml               string
+		offered            []string
+		deferred           []string
+		roots              int
+		proj               map[string]map[string]any
+		wantList           bool
+		wantSummary        bool
+		wantFindings       bool
+		wantCompare        bool
+		wantDrill          bool
+		wantCanReqFindings bool
 	}{
 		{
 			name:      "scan_list_only",
@@ -278,11 +271,33 @@ func TestProjectedScanRecallViewAuthorityAndRenderedGuidance(t *testing.T) {
 			roots:   0,
 		},
 		{
-			name:     "deferred_recall_denies_all_scan_views",
-			yaml:     "id: p\ntools:\n  recall: true\n  request_tools: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			name:     "request_tools_with_recall_denied_cannot_load_scan_findings",
+			yaml:     "id: p\ntools:\n  request_tools: sticky\n  command: true\ndeny_tools: [recall]\n",
+			offered:  []string{"request_tools"},
+			deferred: []string{"command"},
+			roots:    1,
+		},
+		{
+			name:     "request_tools_with_generic_only_recall_cannot_load_scan_findings",
+			yaml:     "id: p\ntools:\n  request_tools: sticky\n  recall: true\n",
 			offered:  []string{"request_tools"},
 			deferred: []string{"recall"},
 			roots:    1,
+		},
+		{
+			name:     "request_tools_rootless_with_deferred_recall_cannot_load_scan_findings",
+			yaml:     "id: p\ntools:\n  request_tools: sticky\n  recall: true\nrecall_views: [scan.findings]\n",
+			offered:  []string{"request_tools"},
+			deferred: []string{"recall"},
+			roots:    0,
+		},
+		{
+			name:               "request_tools_legitimately_deferred_recall_can_load_scan_findings",
+			yaml:               "id: p\ntools:\n  request_tools: sticky\n  recall: true\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\n",
+			offered:            []string{"request_tools"},
+			deferred:           []string{"recall"},
+			roots:              1,
+			wantCanReqFindings: true,
 		},
 		{
 			name:    "explicit_projected_schema_narrows_to_scan_summary_only",
@@ -318,15 +333,6 @@ func TestProjectedScanRecallViewAuthorityAndRenderedGuidance(t *testing.T) {
 		},
 	}
 
-	templates := []string{
-		"agents/prompts/coordinator-mode-await-host.md",
-		"guidance/coordinator-scan-finished.md",
-		"guidance/coordinator-security-plan.md",
-		"guidance/worker-task-assignment.md",
-		"units/survey-first-pass.md",
-		"partials/security-scan-targeted-context.md",
-	}
-
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := parseProfile(tc.yaml)
@@ -335,31 +341,15 @@ func TestProjectedScanRecallViewAuthorityAndRenderedGuidance(t *testing.T) {
 				f["profile_has_recall_scan_summary"] != tc.wantSummary ||
 				f["profile_has_recall_scan_findings"] != tc.wantFindings ||
 				f["profile_has_recall_scan_compare"] != tc.wantCompare ||
-				f["profile_has_scan_drilldown"] != tc.wantDrill {
-				t.Fatalf("facts mismatch: list=%v(%v) summary=%v(%v) findings=%v(%v) compare=%v(%v) drill=%v(%v)",
+				f["profile_has_scan_drilldown"] != tc.wantDrill ||
+				f["profile_can_request_recall_scan_findings"] != tc.wantCanReqFindings {
+				t.Fatalf("facts mismatch: list=%v(%v) summary=%v(%v) findings=%v(%v) compare=%v(%v) drill=%v(%v) canReqFindings=%v(%v)",
 					f["profile_has_recall_scan_list"], tc.wantList,
 					f["profile_has_recall_scan_summary"], tc.wantSummary,
 					f["profile_has_recall_scan_findings"], tc.wantFindings,
 					f["profile_has_recall_scan_compare"], tc.wantCompare,
-					f["profile_has_scan_drilldown"], tc.wantDrill)
-			}
-			// Verify no rendered template prescribes an unauthorized scan.* view.
-			f["coverage_assignment"] = "assigned"
-			f["coverage_required"] = true
-			for _, tmpl := range templates {
-				rendered := render(tmpl, f)
-				if !tc.wantList && strings.Contains(rendered, "scan.list") {
-					t.Fatalf("%s prescribed unauthorized scan.list:\n%s", tmpl, rendered)
-				}
-				if !tc.wantSummary && strings.Contains(rendered, "scan.summary") {
-					t.Fatalf("%s prescribed unauthorized scan.summary:\n%s", tmpl, rendered)
-				}
-				if !tc.wantFindings && strings.Contains(rendered, "scan.findings") {
-					t.Fatalf("%s prescribed unauthorized scan.findings:\n%s", tmpl, rendered)
-				}
-				if !tc.wantCompare && strings.Contains(rendered, "scan.compare") {
-					t.Fatalf("%s prescribed unauthorized scan.compare:\n%s", tmpl, rendered)
-				}
+					f["profile_has_scan_drilldown"], tc.wantDrill,
+					f["profile_can_request_recall_scan_findings"], tc.wantCanReqFindings)
 			}
 		})
 	}

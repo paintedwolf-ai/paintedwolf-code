@@ -329,7 +329,7 @@ func buildReaderFacts(
 		WebSearchEnabled:              host.WebSearch,
 	}
 
-	populateRecallReaderFacts(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, &f)
+	populateRecallReaderFacts(offeredSet, rawCanRequest, profile, effectiveSchemas, explicitProjected, host.RootCount, &f)
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
 			return nil, nil, err
@@ -348,6 +348,7 @@ func buildReaderFacts(
 
 func populateRecallReaderFacts(
 	offeredSet map[string]bool,
+	rawCanRequest map[string]bool,
 	profile sandbox.ToolProfile,
 	effectiveSchemas map[string]map[string]any,
 	explicitProjected bool,
@@ -360,6 +361,7 @@ func populateRecallReaderFacts(
 	f.ProfileHasRecallScanSummary = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.summary")
 	f.ProfileHasRecallScanFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.findings")
 	f.ProfileHasRecallScanCompare = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.compare")
+	f.ProfileCanRequestRecallScanFindings = rawCanRequest["recall"] && rootCount > 0 && profile.RecallViewAllowed("scan.findings")
 	f.ProfileHasRecallSharedFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "shared.findings")
 	f.ProfileHasRecallSourceHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "source.history")
 	f.ProfileHasRecallWorkerHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "worker.history")
