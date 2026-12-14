@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -211,6 +212,10 @@ func (l *PromptLoop) publishValidatedMidTurnNoteRepair(
 ) (bool, promptLoopAssistantTurnResult, error) {
 	var out promptLoopAssistantTurnResult
 	repo := l.Closeout.Deps.MidTurnNoteRepairs
+	var areas projectroot.SessionAreas
+	if l.Closeout != nil && l.Closeout.Model != nil && l.Closeout.Model.Deps.SessionAreasFor != nil {
+		areas = l.Closeout.Model.Deps.SessionAreasFor(ctx, sessionID)
+	}
 	note := api.Message{
 		ID:            api.MidTurnNoteID(rec.CarrierID),
 		Role:          api.MessageRoleAssistant,
@@ -220,7 +225,7 @@ func (l *PromptLoop) publishValidatedMidTurnNoteRepair(
 		Content:       val.Content,
 		Grounding:     val.Grounding,
 		ArtifactIDs:   val.ArtifactIDs,
-		SourceContext: sourceref.Mentioned(modelSourceContext(st), val.Content),
+		SourceContext: sourceref.MentionedWithAreas(modelSourceContext(st), val.Content, areas),
 	}
 	var lastTS time.Time
 	stampCommitOrderTS(&note, &lastTS)
