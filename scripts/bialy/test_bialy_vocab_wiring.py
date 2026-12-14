@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import sys
 import tempfile
@@ -10,7 +11,8 @@ import unittest
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent
 SCRIPTS_DIR = THIS_DIR.parent
-for d in (str(THIS_DIR), str(SCRIPTS_DIR)):
+BENCH_DIR = SCRIPTS_DIR / "coordinator-benchmark"
+for d in (str(THIS_DIR), str(SCRIPTS_DIR), str(BENCH_DIR)):
     if d not in sys.path:
         sys.path.insert(0, d)
 
@@ -18,6 +20,7 @@ import adopt_heads
 import corpus
 import decision_head_contract
 import replay_eval
+import vocab_catalog
 
 
 class _FakeCorpus:
@@ -81,7 +84,7 @@ class BialyVocabWiringTests(unittest.TestCase):
         expected_preload = decision_head_contract.preload_head_name()
         expected_required = decision_head_contract.required_release_head_names()
         expected_allowed = decision_head_contract.allowed_release_heads()
-        expected_veto = decision_head_contract.veto_kind_name()
+        expected_veto = decision_head_contract.veto_kind_name(declared_kinds=corpus.KINDS)
 
         self.assertEqual(expected_preload, "turn-load")
         self.assertEqual(expected_veto, "answer_only")
@@ -122,48 +125,52 @@ class BialyVocabWiringTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             reordered_path = pathlib.Path(tmp) / "reordered.yaml"
             reordered_path.write_text(reordered_yaml, encoding="utf-8")
-            self.assertEqual(decision_head_contract.decision_kind_names(decisions_path=reordered_path)[0], "inspect")
-            self.assertEqual(decision_head_contract.veto_kind_name(decisions_path=reordered_path), "answer_only")
+            self.assertEqual(vocab_catalog.decision_kind_names(decisions_path=reordered_path)[0], "inspect")
+            self.assertEqual(vocab_catalog.decision_veto_kind_name(decisions_path=reordered_path), "answer_only")
 
             missing_path = pathlib.Path(tmp) / "missing.yaml"
             missing_path.write_text(missing_veto_yaml, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "answer_only"):
-                decision_head_contract.veto_kind_name(decisions_path=missing_path)
+                vocab_catalog.decision_veto_kind_name(decisions_path=missing_path)
 
-    def test_decision_head_contract_fails_closed_on_missing_or_incomplete_sources(self) -> None:
+    def test_structured_release_role_contract_fails_closed(self) -> None:
+        valid = {
+            "version": 1,
+            "required_heads": ["unit-rank", "turn-load", "code-rank"],
+            "optional_heads": ["web-rank"],
+            "preload_head": "turn-load",
+            "veto_kind": "answer_only",
+        }
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            missing = root / "does-not-exist"
             with self.assertRaises(FileNotFoundError):
-                decision_head_contract.declared_head_constants(decide_go_path=missing)
-            with self.assertRaises(FileNotFoundError):
-                decision_head_contract.declared_turn_kind_constants(catalog_go_path=missing)
-            with self.assertRaises(FileNotFoundError):
-                decision_head_contract.decision_kind_names(decisions_path=missing)
+                decision_head_contract.load_contract(contract_path=root / "missing.json")
 
-            empty_go = root / "empty.go"
-            empty_go.write_text("package empty\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                decision_head_contract.declared_head_constants(decide_go_path=empty_go)
-            with self.assertRaises(ValueError):
-                decision_head_contract.declared_turn_kind_constants(catalog_go_path=empty_go)
+            reordered_path = root / "reordered.json"
+            reordered_path.write_text(json.dumps(valid), encoding="utf-8")
+            self.assertTrue(decision_head_contract.is_preload_head("turn-load", contract_path=reordered_path))
+            self.assertFalse(decision_head_contract.is_preload_head("unit-rank", contract_path=reordered_path))
+            self.assertEqual(decision_head_contract.preload_head_name(contract_path=reordered_path), "turn-load")
+            self.assertEqual(
+                decision_head_contract.allowed_release_heads(contract_path=reordered_path),
+                frozenset({"turn-load", "unit-rank", "code-rank", "web-rank"}),
+            )
 
-            partial_decide = root / "partial_decide.go"
-            partial_decide.write_text('package decide\nconst HeadTurnLoad Head = "turn-load"\n', encoding="utf-8")
-            self.assertTrue(decision_head_contract.is_preload_head("turn-load", decide_go_path=partial_decide))
-            self.assertFalse(decision_head_contract.is_preload_head("unit-rank", decide_go_path=partial_decide))
-            with self.assertRaisesRegex(ValueError, "HeadUnitRank"):
-                decision_head_contract.required_release_head_names(decide_go_path=partial_decide)
-
-            partial_catalog = root / "partial_catalog.go"
-            partial_catalog.write_text('package turnload\nconst KindInspect = "inspect"\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "KindAnswerOnly"):
-                decision_head_contract.veto_kind_name(catalog_go_path=partial_catalog)
-
-            empty_yaml = root / "empty.yaml"
-            empty_yaml.write_text("version: 3\nengine:\n  reference_ms: 1000\nturn:\n  tools:\n    load_at: 0.6\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                decision_head_contract.decision_kind_names(decisions_path=empty_yaml)
+            invalid_cases = [
+                ("bad_version", {**valid, "version": 2}),
+                ("empty_required", {**valid, "required_heads": []}),
+                ("blank_head", {**valid, "required_heads": ["turn-load", " "]}),
+                ("duplicate_head", {**valid, "required_heads": ["turn-load", "turn-load"]}),
+                ("overlap", {**valid, "optional_heads": ["unit-rank"]}),
+                ("preload_not_required", {**valid, "preload_head": "web-rank"}),
+                ("empty_veto", {**valid, "veto_kind": ""}),
+            ]
+            for label, payload in invalid_cases:
+                with self.subTest(case=label):
+                    bad_path = root / f"{label}.json"
+                    bad_path.write_text(json.dumps(payload), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        decision_head_contract.load_contract(contract_path=bad_path)
 
     def test_replay_eval_veto_preserved_under_reordered_options_and_governed_by_threshold(self) -> None:
         reordered_options = {

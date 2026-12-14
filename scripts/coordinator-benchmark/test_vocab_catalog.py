@@ -66,6 +66,14 @@ class VocabCatalogTests(unittest.TestCase):
         self.assertEqual(vc.decision_optional_head_names(), ("web-rank",))
         self.assertIn("answer_only", vc.decision_kind_names())
         self.assertEqual(vc.decision_veto_kind_name(), "answer_only")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            with self.assertRaises(FileNotFoundError):
+                vc.decision_kind_names(decisions_path=root / "missing.yaml")
+            empty_yaml = root / "empty.yaml"
+            empty_yaml.write_text("version: 3\nturn: {}\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                vc.decision_kind_names(decisions_path=empty_yaml)
         self.assertEqual(vc.nativegen_tier_short_names(), ("e4b", "12b", "26b"))
         self.assertIn("gemma4-e4b-paintedwolf", vc.nativegen_tier_ids())
         self.assertIn("provider_rate_limited", vc.provider_transient_error_codes())

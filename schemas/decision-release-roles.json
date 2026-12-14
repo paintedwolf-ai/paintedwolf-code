@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "required_heads": [
+    "turn-load",
+    "unit-rank",
+    "code-rank"
+  ],
+  "optional_heads": [
+    "web-rank"
+  ],
+  "preload_head": "turn-load",
+  "veto_kind": "answer_only"
+}

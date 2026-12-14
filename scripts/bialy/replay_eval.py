@@ -60,10 +60,10 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import decision_head_contract  # noqa: E402
 import rows as rowfile  # noqa: E402
-from corpus import Corpus  # noqa: E402
+from corpus import Corpus, KINDS  # noqa: E402
 
 TURN_LOAD_HEAD = decision_head_contract.preload_head_name()
-VETO_KIND = decision_head_contract.veto_kind_name()
+VETO_KIND = decision_head_contract.veto_kind_name(declared_kinds=KINDS)
 
 
 class Engine:
