@@ -1047,8 +1047,10 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 
 	outsideID, err := db.New(f.ledger.LedgerDB()).GetProjectOutsideRootID(t.Context(), testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "read outside root id", err)
+	rootSess := f.Session
 	workerSess := "worker-sess-1"
-	testdbseed.InsertChildSession(t, f.Database, workerSess, f.Session)
+	testdbseed.InsertChildSession(t, f.Database, workerSess, rootSess)
+	f.Session = workerSess
 	scratchDir := fspath.CanonicalPath(t.TempDir())
 	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
 	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
@@ -1064,8 +1066,8 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	f.Configure = func(tc *tools.ToolContext) {
 		configure(tc)
 		tc.Identity.SessionID = workerSess
-		tc.Identity.ParentSessionID = f.Session
-		tc.Identity.RootSessionID = f.Session
+		tc.Identity.ParentSessionID = rootSess
+		tc.Identity.RootSessionID = rootSess
 		tc.Identity.WorkerJobID = "job-worker-explicit"
 		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
 		tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
@@ -1108,9 +1110,9 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 		 JOIN source_command_windows w ON w.id = o.command_window_id
 		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&winSessID, &opSessID, &jobID, &fileID, &recordedPath))
 	wantRel, _ := projectroot.OutsideRel(outFile)
-	if winSessID != workerSess || opSessID != f.Session || jobID != "job-worker-explicit" || fileID == "" || recordedPath != wantRel {
+	if winSessID != workerSess || opSessID != rootSess || jobID != "job-worker-explicit" || fileID == "" || recordedPath != wantRel {
 		t.Fatalf("worker effect = (win_sess=%q, op_sess=%q, job=%q, file_id=%q, path=%q), want (%q, %q, job-worker-explicit, non-empty, %q)",
-			winSessID, opSessID, jobID, fileID, recordedPath, workerSess, f.Session, wantRel)
+			winSessID, opSessID, jobID, fileID, recordedPath, workerSess, rootSess, wantRel)
 	}
 	var totalEffects int
 	testutil.FailErr(t, "count worker window effects", f.Database.QueryRowContext(t.Context(),
@@ -1120,7 +1122,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	if totalEffects != 1 {
 		t.Fatalf("worker outside-only window recorded %d effects (expected only explicit target, no overlay or scratch)", totalEffects)
 	}
-	rootRefs, err := db.New(f.ledger.LedgerDB()).ListSourceChatFiles(t.Context(), f.Session)
+	rootRefs, err := db.New(f.ledger.LedgerDB()).ListSourceChatFiles(t.Context(), rootSess)
 	testutil.FailErr(t, "list parent root chat files", err)
 	if len(rootRefs) != 1 || rootRefs[0].FileID != fileID {
 		t.Fatalf("parent chat references = %+v, want 1 reference for file_id %q", rootRefs, fileID)
