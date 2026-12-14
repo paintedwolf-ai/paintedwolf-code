@@ -125,9 +125,9 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 		if err != nil || reg.Authority != AuthorityDiagnostic || reg.Source.Kind != SourceDiagnostic || reg.Source.Symbol != DiagnosticProjectionSourceSymbol {
 			continue
 		}
-		val, ok := coerceDiagnosticBoundaryValue(reg.KeyType, raw[name])
+		val, ok := coerceDiagnosticBoundaryValue(reg.FactType, raw[name])
 		if !ok {
-			return fmt.Errorf("oar diagnostic binding %s: value of type %T does not match declared type %s", name, raw[name], reg.KeyType)
+			return fmt.Errorf("oar diagnostic binding %s: value of type %T does not match declared type %s", name, raw[name], reg.FactType)
 		}
 		if diagPub == nil {
 			diagPub, err = pub.Diagnostic(DiagnosticProjectionSourceSymbol)
@@ -142,7 +142,7 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	return nil
 }
 
-func coerceDiagnosticBoundaryValue(typ oarcore.KeyType, value any) (any, bool) {
+func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) {
 	switch typ {
 	case oarcore.TypeString:
 		if value == nil {
@@ -316,7 +316,7 @@ func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *Engi
 	return nil
 }
 
-func decodeFixtureFactValue(typ oarcore.KeyType, raw any) any {
+func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
 	switch typ {
 	case oarcore.TypeInt:
 		if f, ok := raw.(float64); ok && f >= -0x1p63 && f < 0x1p63 && math.Trunc(f) == f {

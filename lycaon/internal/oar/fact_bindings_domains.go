@@ -166,14 +166,14 @@ func buildToolPropertyIndexes() (map[string]toolcontract.ToolPropertyBinding, ma
 	byFact := make(map[string]toolcontract.ToolPropertyBinding, len(bindings))
 	for _, b := range bindings {
 		byKey[b.Property] = b
-		byFact[b.KeyName] = b
+		byFact[b.FactName] = b
 	}
 	return byKey, byFact
 }
 
 func bindToolProperty(binding toolcontract.ToolPropertyBinding) domainFactBinding {
 	src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
-	return bindScalar(NewFactKey[bool](binding.KeyName, oarcore.TypeBool), src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+	return bindScalar(NewFactKey[bool](binding.FactName, oarcore.TypeBool), src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 		func(gc *GuardContext) bool {
 			return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
 		})
@@ -195,8 +195,8 @@ func toolPropertyBindingForDecl(f HostFactDecl, env *oarcore.Environment) (domai
 	if !ok {
 		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares unknown tool_property %q", f.Name, prop)
 	}
-	if binding.KeyName != f.Name {
-		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares tool_property %q, which belongs to %s", f.Name, prop, binding.KeyName)
+	if binding.FactName != f.Name {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares tool_property %q, which belongs to %s", f.Name, prop, binding.FactName)
 	}
 	if factDecl, ok := env.Facts[f.Name]; !ok || factDecl.Type != oarcore.TypeBool {
 		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: tool_property fact %s has type %s, want %s", f.Name, factDecl.Type, oarcore.TypeBool)

@@ -469,7 +469,7 @@ func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Env
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
 			Name:          f.Name,
-			KeyType:       factDecl.Type,
+			FactType:       factDecl.Type,
 			Source:        FactSource{Symbol: DiagnosticProjectionSourceSymbol, Kind: SourceDiagnostic},
 			Applicability: allAnchorsApp,
 			Capture:       CaptureOccurrence,
@@ -490,7 +490,7 @@ func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Env
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
 			Name:          "paintedwolf.assignment",
-			KeyType:       oarcore.TypeString,
+			FactType:       oarcore.TypeString,
 			Source:        FactSource{Symbol: DiagnosticProjectionSourceSymbol, Kind: SourceDiagnostic},
 			Applicability: FactApplicability{Anchors: nonCredAnchors},
 			Capture:       CaptureOccurrence,
