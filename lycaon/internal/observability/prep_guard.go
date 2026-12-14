@@ -183,15 +183,9 @@ type PrepProgressMonitor struct {
 	stopOnce sync.Once
 }
 
-// BeginPrepProgressMonitor creates a cancelable child context governed by the
-// 30s stalled and 90s no-progress local cancellation contract. Any shorter
-// existing deadline on ctx is preserved.
-func BeginPrepProgressMonitor(ctx context.Context, rootPhase string) (context.Context, *PrepProgressMonitor) {
-	return BeginPrepProgressMonitorWithClock(ctx, rootPhase, PhaseClock{})
-}
-
 // BeginPrepProgressMonitorWithClock creates a cancelable preparation monitor
-// using an explicit per-monitor PhaseClock (defaulting to stdlib time).
+// using an explicit per-monitor PhaseClock (defaulting to stdlib time). Any
+// shorter existing deadline on ctx is preserved.
 func BeginPrepProgressMonitorWithClock(ctx context.Context, rootPhase string, clock PhaseClock) (context.Context, *PrepProgressMonitor) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -459,17 +453,6 @@ func (m *PrepProgressMonitor) RecordCumulativeWork(jobID string, totalCompleted 
 	}
 	m.signalWake()
 	return true
-}
-
-// RecordPrepCumulativeWork records a cumulative completed-unit count on the
-// context's active preparation monitor when the caller owns the monitor and
-// jobID matches an active joined required job.
-func RecordPrepCumulativeWork(ctx context.Context, jobID string, totalCompleted int64) bool {
-	mon := PrepProgressMonitorFromContext(ctx)
-	if mon == nil || !mon.ownsContext(ctx) {
-		return false
-	}
-	return mon.RecordCumulativeWork(jobID, totalCompleted)
 }
 
 // Stop halts the monitor goroutine and invalidates any stale stall callbacks.
