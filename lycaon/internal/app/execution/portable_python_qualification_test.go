@@ -365,7 +365,14 @@ func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
 		t.Skip("unix background command fixture")
 	}
 	ctx := t.Context()
-	rt, _ := buildInstalledExecutionRuntime(t)
+	cfgDir := t.TempDir()
+	t.Setenv(configdir.EnvConfigDir, cfgDir)
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(cfgDir, "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	testutil.FailErr(t, "configure posture", approvalStore.PutGlobal(settings.ApprovalConfig{Posture: gate.PostureBalanced}))
+	catalog := extpackstest.StockCatalog(t)
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	testutil.FailErr(t, "execution.Build runtime", err)
 	fixture := bindInstalledCommandFixture(t, rt)
 	wsDir := fixture.Dir
 	scratchDir := fixture.ScratchDir
