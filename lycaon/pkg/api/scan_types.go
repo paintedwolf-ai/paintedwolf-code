@@ -95,6 +95,7 @@ const (
 )
 
 // FindingLevelRank returns lower values for more severe normalized levels.
+// Empty and undeclared values share the unknown bucket.
 func FindingLevelRank(level FindingLevel) int {
 	switch level {
 	case FindingLevelCritical:
@@ -110,16 +111,21 @@ func FindingLevelRank(level FindingLevel) int {
 	case FindingLevelUnknown:
 		return 5
 	default:
-		return 4
+		return 5
 	}
 }
 
-// FindingLevelAtOrAbove reports whether level meets the configured gate floor.
+// FindingLevelAtOrAbove reports whether level meets a valid configured gate floor.
+// Empty, unknown, and undeclared floors fail closed.
 func FindingLevelAtOrAbove(level, floor FindingLevel) bool {
-	if floor == "" {
+	switch floor {
+	case FindingLevelCritical, FindingLevelHigh, FindingLevelMedium, FindingLevelLow, FindingLevelInfo:
+		return FindingLevelRank(level) <= FindingLevelRank(floor)
+	case FindingLevelUnknown:
+		return false
+	default:
 		return false
 	}
-	return FindingLevelRank(level) <= FindingLevelRank(floor)
 }
 
 // DefaultFindingLevelBucketKeys returns histogram keys for compare response maps.
