@@ -64,3 +64,59 @@ func TestReadtagsProgramEntryConcreteAndProjectTags(t *testing.T) {
 		t.Fatalf("conflict readtags: %+v refusal=%+v", res, res.Refusal)
 	}
 }
+
+func TestReadtagsShellOutputRedirectionEnforcesDestinationAuthority(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	env := newPipeSemanticsEnv(t)
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(env.Dir, "src"), 0o755))
+	testutil.FailErr(t, "write go source", os.WriteFile(filepath.Join(env.Dir, "src", "search.go"), []byte(
+		"package src\n\ntype SearchSource struct{}\n\nfunc SearchHelper() {}\n",
+	), 0o644))
+
+	// 1. Without a progress checklist, shell output redirection on a read-only
+	// readtags command must be refused by write destination authority.
+	testutil.FailErr(t, "clear progress", env.ClearProgress())
+	out, err := env.Call(t, t.Context(), `readtags --project-tags -p -ne - Search > out.txt`)
+	testutil.FailErr(t, "redirect without progress", err)
+	res := decodePipeOutcome(t, out)
+	if res.State != "rejected" || res.Refusal == nil || res.Refusal.Code != "PROGRESS_MISSING" {
+		t.Fatalf("redirect without progress: state=%q refusal=%+v, want rejected PROGRESS_MISSING", res.State, res.Refusal)
+	}
+	if _, statErr := os.Stat(filepath.Join(env.Dir, "out.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("out.txt should not exist after refused redirect, stat err=%v", statErr)
+	}
+
+	// 2. With progress checklist present, outside-root redirection must still be refused.
+	env2 := newPipeSemanticsEnv(t)
+	testutil.FailErr(t, "mkdir src2", os.MkdirAll(filepath.Join(env2.Dir, "src"), 0o755))
+	testutil.FailErr(t, "write go source2", os.WriteFile(filepath.Join(env2.Dir, "src", "search.go"), []byte(
+		"package src\n\ntype SearchSource struct{}\n\nfunc SearchHelper() {}\n",
+	), 0o644))
+	outsidePath := filepath.Join(t.TempDir(), "escape.tags")
+	out, err = env2.Call(t, t.Context(), `readtags --project-tags -p -ne - Search > `+outsidePath)
+	testutil.FailErr(t, "redirect outside root", err)
+	res = decodePipeOutcome(t, out)
+	if res.State != "rejected" || res.Refusal == nil {
+		t.Fatalf("redirect outside root: state=%q refusal=%+v, want rejected", res.State, res.Refusal)
+	}
+	if _, statErr := os.Stat(outsidePath); !os.IsNotExist(statErr) {
+		t.Fatalf("outsidePath should not exist after refused redirect, stat err=%v", statErr)
+	}
+
+	// 3. Admitted in-root redirection succeeds and writes the exact generated tags.
+	out, err = env2.Call(t, t.Context(), `readtags --project-tags -p -ne - Search > out.txt`)
+	testutil.FailErr(t, "admitted redirect", err)
+	res = decodePipeOutcome(t, out)
+	if res.Refusal != nil || res.NativeGaps != 0 || res.Status != 0 {
+		t.Fatalf("admitted redirect: %+v refusal=%+v", res, res.Refusal)
+	}
+	data, readErr := os.ReadFile(filepath.Join(env2.Dir, "out.txt"))
+	testutil.FailErr(t, "read redirected output", readErr)
+	want := "SearchHelper\tsrc/search.go\t5;\"\tkind:function\tline:5\nSearchSource\tsrc/search.go\t3;\"\tkind:type\tline:3\n"
+	if string(data) != want {
+		t.Fatalf("redirected output:\ngot:  %q\nwant: %q", string(data), want)
+	}
+}
