@@ -92,7 +92,7 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 				inputBudget = min(inputBudget/2, c.cfg.SummaryRetryInputTokens)
 				continue
 			}
-			next.SourceContext = sourceref.ForResponse(input.Messages, raw)
+			next.SourceContext = sourceref.ForResponseWithAreas(input.Messages, raw, info.SessionAreas, info.AreasForSession)
 			summary = appendSummaryPage(summary, next)
 			acceptSummarySegments(sources, remaining, segments[position:position+input.Consumed])
 			position += input.Consumed

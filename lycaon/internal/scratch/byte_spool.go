@@ -36,6 +36,13 @@ func (s *ByteSpool) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Size returns the number of bytes written to the spool so far.
+func (s *ByteSpool) Size() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.size
+}
+
 // Reader returns an independent snapshot of the bytes written so far. Later
 // appends are not part of the snapshot, even when it has not been read yet.
 func (s *ByteSpool) Reader() (*io.SectionReader, error) {
@@ -45,6 +52,19 @@ func (s *ByteSpool) Reader() (*io.SectionReader, error) {
 		return nil, os.ErrClosed
 	}
 	return io.NewSectionReader(s.file, 0, s.size), nil
+}
+
+// SliceReader returns an independent reader over [offset, offset+length).
+func (s *ByteSpool) SliceReader(offset, length int64) (*io.SectionReader, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.file == nil {
+		return nil, os.ErrClosed
+	}
+	if offset < 0 || length < 0 || offset+length > s.size {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return io.NewSectionReader(s.file, offset, length), nil
 }
 
 func (s *ByteSpool) Close() error {

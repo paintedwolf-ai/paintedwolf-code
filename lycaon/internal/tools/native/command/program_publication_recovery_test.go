@@ -1,15 +1,26 @@
 package command_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T) {
@@ -70,4 +81,197 @@ func TestProgramPublicationRecoversRetainedOutputWithoutReexecution(t *testing.T
 	if len(after.Program.Outputs) != 1 || len(f.Delivered()) != 0 {
 		t.Fatal("recovery missed the window or claimed inline delivery")
 	}
+}
+
+func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) {
+	ctx := t.Context()
+	const smallCtxTokens = 32768
+	budget := command.CommandOutputBudget(smallCtxTokens)
+
+	// Build a real program combining:
+	// 1. An earlier nonzero child with captured output (~1.1 KiB preview).
+	// 2. Completed file mutations with long names so changed-files overflow triggers.
+	// 3. A large escaping-heavy visible stdout near/above the 12 KiB ceiling.
+	diag := strings.Repeat("nonzero-diagnostic-payload-", 40)
+	escapedPayload := strings.Repeat("\"\\\\\n", 2600)
+	var mutatedNames []string
+	for i := range 24 {
+		mutatedNames = append(mutatedNames, fmt.Sprintf("mutated_%02d_%s.txt", i, strings.Repeat("segment_", 12)))
+	}
+	source := fmt.Sprintf("external -- /bin/sh -c 'printf %q; exit 7'; touch trigger.txt; cat escaped.txt", diag)
+
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	var touchSpec toolcontract.CommandSpecification
+	for _, spec := range catalog.Commands {
+		if spec.Name == "touch" {
+			touchSpec = spec
+			break
+		}
+	}
+	if touchSpec.Name == "" {
+		t.Fatal("touch command missing from catalog")
+	}
+
+	newFixture := func(t *testing.T) *programtest.Fixture {
+		t.Helper()
+		f := programtest.New(t, programtest.Options{
+			Natives: func(dir string) map[string]command.NativeOperation {
+				return map[string]command.NativeOperation{
+					"touch": {
+						Tool: "write",
+						Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+							bound, err := commandprogram.CatalogBinder{}.Bind(touchSpec, req.Argv)
+							if err != nil {
+								return command.NativePrepared{}, err
+							}
+							return command.NativePrepared{
+								Review: bound.Review("write"),
+								Invoke: func(_ context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+									for _, name := range mutatedNames {
+										abs := filepath.Join(dir, name)
+										if err := os.WriteFile(abs, []byte("ok\n"), 0o600); err != nil {
+											return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, err
+										}
+										if tc.Effects.Out != nil {
+											tc.Effects.Out.RecordChangedFile(abs)
+										}
+									}
+									return toolcontract.ProducerResult{
+										Terminal:            toolcontract.ProducerCompleted,
+										Complete:            true,
+										PublicationEligible: true,
+										EffectCertainty:     toolcontract.EffectCompleted,
+									}, nil
+								},
+							}, nil
+						},
+					},
+				}
+			},
+		})
+		prevConfigure := f.Configure
+		f.Configure = func(tc *tools.ToolContext) {
+			if prevConfigure != nil {
+				prevConfigure(tc)
+			}
+			tc.Host.ModelContextWindow = smallCtxTokens
+		}
+		testutil.FailErr(t, "write escaped fixture", os.WriteFile(filepath.Join(f.Dir, "escaped.txt"), []byte(escapedPayload), 0o600))
+		return f
+	}
+
+	t.Run("committed_receipt_respects_budget_and_window_parity", func(t *testing.T) {
+		f := newFixture(t)
+
+		raw, err := f.Call(t, ctx, source)
+		testutil.FailErr(t, "run combined program", err)
+		if len(raw) > budget {
+			t.Fatalf("marshaled receipt = %d bytes, exceeds 12 KiB CommandOutputBudget %d", len(raw), budget)
+		}
+
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "decode ProgramOutcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.State != "completed" {
+			t.Fatalf("outcome.State = %q, want completed (raw=%s)", outcome.State, raw)
+		}
+		execs := f.Executions(t)
+		if execs["command"] != "completed;completed;" || execs["touch"] != "completed;" || outcome.ExecutedChildren != 3 {
+			t.Fatalf("executions = %v, ExecutedChildren = %d; want command=completed;completed; touch=completed; ExecutedChildren=3", execs, outcome.ExecutedChildren)
+		}
+		for _, name := range mutatedNames {
+			gotBytes, readErr := os.ReadFile(filepath.Join(f.Dir, name))
+			testutil.FailErr(t, "read mutated file "+name, readErr)
+			if string(gotBytes) != "ok\n" {
+				t.Fatalf("mutated file %s = %q, want %q", name, string(gotBytes), "ok\n")
+			}
+		}
+		if len(outcome.NonzeroExecutions) != 1 || len(outcome.NonzeroExecutions[0].Outputs) == 0 {
+			t.Fatalf("expected earlier nonzero child with captured output, got %+v", outcome.NonzeroExecutions)
+		}
+		if gotTotal := len(outcome.ChangedFiles) + outcome.OmittedChangedFiles; gotTotal != len(mutatedNames) {
+			t.Fatalf("changed files accounting = %d + %d, want %d", len(outcome.ChangedFiles), outcome.OmittedChangedFiles, len(mutatedNames))
+		}
+		if !outcome.ChangedFilesTruncated {
+			t.Fatalf("expected changed files overflow with 12 KiB budget and 24 long names; got %d inline", len(outcome.ChangedFiles))
+		}
+		wantPath := "$output/" + outcome.ProgramID + ".effects"
+		if outcome.ChangedFilesPath != wantPath {
+			t.Fatalf("ChangedFilesPath = %q, want %q", outcome.ChangedFilesPath, wantPath)
+		}
+		effectsFile := filepath.Join(f.OutputDir, outcome.ProgramID+".effects")
+		file, err := os.Open(effectsFile)
+		testutil.FailErr(t, "open overflow effects file", err)
+		defer func() { _ = file.Close() }()
+		var paged []string
+		sc := bufio.NewScanner(file)
+		for sc.Scan() {
+			var p string
+			testutil.FailErr(t, "decode effects line", json.Unmarshal(sc.Bytes(), &p))
+			paged = append(paged, p)
+		}
+		testutil.FailErr(t, "scan effects file", sc.Err())
+		if !slices.Equal(paged, mutatedNames) {
+			t.Fatalf("overflow effects file = %v, want %v", paged, mutatedNames)
+		}
+
+		proj, err := f.Recorder.ProjectProgram(ctx, f.Session, outcome.ProgramID, 4)
+		testutil.FailErr(t, "project committed program", err)
+		if !reflect.DeepEqual(proj.Program.Outputs, outcome.Outputs) {
+			t.Fatalf("persisted delivery window %+v != delivered inline window %+v", proj.Program.Outputs, outcome.Outputs)
+		}
+		if len(proj.Program.Outputs) != 1 {
+			t.Fatalf("expected single persisted stdout delivery window, got %d", len(proj.Program.Outputs))
+		}
+	})
+
+	t.Run("pending_outputs_stay_invisible_before_commit_and_recover", func(t *testing.T) {
+		f := newFixture(t)
+		_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_program_publication BEFORE UPDATE ON invocation_program_publications
+			WHEN NEW.state = 'committed'
+			BEGIN SELECT RAISE(ABORT, 'provenance write failed'); END`)
+		testutil.FailErr(t, "install publication failure", err)
+
+		raw, err := f.Call(t, ctx, source)
+		if err == nil || raw != "" {
+			t.Fatalf("failed publication returned result %q, err %v", raw, err)
+		}
+		if !strings.Contains(err.Error(), "provenance write failed") {
+			t.Fatalf("failed publication error = %v, want trigger cause 'provenance write failed'", err)
+		}
+		execs := f.Executions(t)
+		if execs["command"] != "completed;completed;" || execs["touch"] != "completed;" {
+			t.Fatalf("executions = %v before publication abort; want command=completed;completed; touch=completed;", execs)
+		}
+		var programID string
+		testutil.FailErr(t, "read program id", f.Database.QueryRowContext(ctx, `SELECT id FROM invocation_programs`).Scan(&programID))
+
+		before, err := f.Recorder.ProjectProgram(ctx, f.Session, programID, 4)
+		testutil.FailErr(t, "project pending program", err)
+		if len(before.Program.Outputs) != 0 {
+			t.Fatalf("pending program exposed delivery windows before commit: %+v", before.Program.Outputs)
+		}
+		if len(before.Nonzero) != 1 || len(before.Nonzero[0].Receipt.Outputs) != 0 {
+			t.Fatalf("pending program exposed child outputs before commit: %+v", before.Nonzero)
+		}
+
+		forPub, err := invocation.ProjectProgramForPublication(ctx, f.Recorder, f.Session, programID, 4)
+		testutil.FailErr(t, "project for publication", err)
+		if len(forPub.Nonzero) != 1 || len(forPub.Nonzero[0].Receipt.Outputs) == 0 {
+			t.Fatalf("ProjectProgramForPublication missed pending child outputs: %+v", forPub.Nonzero)
+		}
+
+		_, err = f.Database.ExecContext(ctx, `DROP TRIGGER reject_program_publication`)
+		testutil.FailErr(t, "drop trigger", err)
+		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+		testutil.FailErr(t, "recover publication", restarted.RecoverProgramPublications(ctx, func(_ context.Context, _ string) (string, error) {
+			return f.OutputDir, nil
+		}))
+
+		after, err := f.Recorder.ProjectProgram(ctx, f.Session, programID, 4)
+		testutil.FailErr(t, "project recovered program", err)
+		if len(after.Program.Outputs) != 1 || len(after.Nonzero) != 1 || len(after.Nonzero[0].Receipt.Outputs) == 0 {
+			t.Fatalf("recovered program missing fitted window or child output: outputs=%+v nonzero=%+v", after.Program.Outputs, after.Nonzero)
+		}
+	})
 }
