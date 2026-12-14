@@ -9,7 +9,7 @@ import shlex
 import subprocess
 from typing import TypedDict
 
-from ..support_matrix import support
+from ..support_matrix import native_dispatch, support
 
 
 class CompletedQuery(TypedDict):
@@ -193,9 +193,14 @@ def read_optional(path: Path) -> str | None:
 
 def repository_files(installation: str) -> dict:
     import hashlib
-    roots = {"deb": [Path("/etc/apt/sources.list"), Path("/etc/apt/sources.list.d")],
-             "rpm": [Path("/etc/yum.repos.d")], "pacman": [Path("/etc/pacman.conf"), Path("/etc/pacman.d/mirrorlist")]}
+    roots = native_dispatch(
+        deb=[Path("/etc/apt/sources.list"), Path("/etc/apt/sources.list.d")],
+        rpm=[Path("/etc/yum.repos.d")],
+        pacman=[Path("/etc/pacman.conf"), Path("/etc/pacman.d/mirrorlist")],
+    )
     records = {}
+    if installation not in {row["id"] for row in support()["installations"]}:
+        raise ValueError("unknown installation for repository observation")
     for root in roots.get(installation, [Path("/etc/nix/nix.conf"), Path("/run/current-system")]):
         if root.is_symlink():
             records[str(root)] = {"link_target": str(root.resolve(strict=True))}

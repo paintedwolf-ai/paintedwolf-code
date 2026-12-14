@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 
+from ..support_matrix import native_dispatch
 from ..installed_evidence import ReleaseSnapshot, object_fields
 from ..campaign.environment import CompletedQuery, package_inventory, package_inventory_arguments
 from ..campaign.runtime import bind
@@ -117,9 +118,11 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
             owner_verified = False
             try:
                 # This independent observation precedes the qualification leaf.
-                owner_query = {'deb': ['dpkg-query', '--show', '--showformat=${Package}', PACKAGE],
-                    'rpm': ['rpm', '--query', '--queryformat', '%{NAME}', PACKAGE],
-                    'pacman': ['pacman', '--query', '--quiet', PACKAGE]}[family]
+                owner_query = native_dispatch(
+                    deb=['dpkg-query', '--show', '--showformat=${Package}', PACKAGE],
+                    rpm=['rpm', '--query', '--queryformat', '%{NAME}', PACKAGE],
+                    pacman=['pacman', '--query', '--quiet', PACKAGE],
+                )[family]
                 code, owner = run('installed-owner', owner_query)
                 if code or owner != PACKAGE:
                     raise ValueError('bootstrap selected native ownership changed before removal')
@@ -136,12 +139,13 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
                     # Revalidate sealed bytes after inventory, immediately before destructive removal.
                     bind(final, source, artifact_id, packages, install)
                     observations['selected_payload_revalidated'] = True
-                    versions = {
-                        'deb': (['dpkg-deb', '--field', str(package), 'Version'],
+                    versions = native_dispatch(
+                        deb=(['dpkg-deb', '--field', str(package), 'Version'],
                                 ['dpkg-query', '--show', '--showformat=${Version}', PACKAGE]),
-                        'rpm': (['rpm', '--query', '--package', '--queryformat', '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}', str(package)],
+                        rpm=(['rpm', '--query', '--package', '--queryformat', '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}', str(package)],
                                 ['rpm', '--query', '--queryformat', '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}', PACKAGE]),
-                        'pacman': (['pacman', '--query', '--file', str(package)], ['pacman', '--query', PACKAGE])}
+                        pacman=(['pacman', '--query', '--file', str(package)], ['pacman', '--query', PACKAGE]),
+                    )
                     selected_query, installed_query = versions[family]
                     code, selected_version = run('selected-version', selected_query)
                     actual_code, actual_version = run('installed-version', installed_query)
@@ -186,7 +190,8 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
 
 def verify(root: Path, execution: dict, artifact: dict) -> dict:
     from ..campaign.execution import read
-    from ..installed_evidence import CaseResult, retained_file
+    from ..support_matrix import native_dispatch
+from ..installed_evidence import CaseResult, retained_file
     from .desktop import observed_journal
     report = object_fields(read(root / 'bootstrap.json'), {'format_version', 'execution', 'status',
         'bootstrap_only', 'gui_initialized', 'pristine_operating_system', 'installation', 'snapshot', 'inventory', 'removal',

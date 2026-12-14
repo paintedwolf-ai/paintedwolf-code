@@ -9,7 +9,7 @@ import platform
 import re
 import stat
 
-from ..support_matrix import package_extensions
+from ..support_matrix import native_dispatch, package_extensions
 from ..installed_evidence import artifacts
 from ..campaign.runtime import bind
 from .native_package.native import command, current_package, operations, owner_commands
@@ -42,9 +42,11 @@ def native_lock():
 
 
 def query(family):
-    return {"deb": ["dpkg-query", "--show", "--showformat=${db:Status-Status}", PACKAGE],
-            "rpm": ["rpm", "--query", "--queryformat", "%{NAME}", PACKAGE],
-            "pacman": ["pacman", "--query", PACKAGE]}[family]
+    return native_dispatch(
+        deb=["dpkg-query", "--show", "--showformat=${db:Status-Status}", PACKAGE],
+        rpm=["rpm", "--query", "--queryformat", "%{NAME}", PACKAGE],
+        pacman=["pacman", "--query", PACKAGE],
+    )[family]
 
 
 def prepare_install(final, source, artifact_id, file_root, install_root, case_inputs, output):
@@ -145,10 +147,11 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
                     raise ValueError("native pacman preparation did not complete a full system upgrade")
                 if not absent(entries, "absence-after-system-sync", capture=False):
                     raise CaseUnavailable("native system preparation changed package absence")
-            install = {
-                "deb": ["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "--assume-yes", "--no-install-recommends", "install", "--", str(staged)],
-                "rpm": ["sudo", "-n", "dnf", "--assumeyes", "--setopt=install_weak_deps=False", "install", "--", str(staged)],
-                "pacman": operations(family, staged, PACKAGE)[1]}[family]
+            install = native_dispatch(
+                deb=["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "--assume-yes", "--no-install-recommends", "install", "--", str(staged)],
+                rpm=["sudo", "-n", "dnf", "--assumeyes", "--setopt=install_weak_deps=False", "install", "--", str(staged)],
+                pacman=operations(family, staged, PACKAGE)[1],
+            )[family]
             observations["installation_attempted"] = True
             code, _ = run("install", install)
             if code:

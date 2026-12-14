@@ -74,6 +74,13 @@ def package_families():
     return native_packages(indexed(support()["installations"], "installations"))
 
 
+def native_dispatch(**implementations):
+    """Require an explicit implementation for each and only each supported native family."""
+    if implementations.keys() != package_families().keys():
+        raise ValueError("native package implementations differ from the support matrix")
+    return implementations
+
+
 def setup_packages():
     return [name for name, row in package_families().items() if row["repository_setup"] == "package"]
 
