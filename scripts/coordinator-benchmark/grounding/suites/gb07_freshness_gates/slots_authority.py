@@ -11,6 +11,7 @@ from grounding.friction_probe import (
     probe_store_db,
     probe_worker_report_refusals,
 )
+from grounding.sidecar_results import SidecarResult
 from grounding.sidecar_driver import (
     complete_leg_calls,
     IsolatedSidecarProcess,
@@ -495,17 +496,17 @@ def _run_friction_breaker_slot(
         if ba is None or ba < 1:
             divergences.append(f"shipped_breaker_advisory_not_observed:breaker_advisories={ba}")
 
-    return {
-        "session_id": sid,
-        "child_session_id": None,
-        "passed": len(divergences) == 0,
-        "divergences": divergences,
-        "d10_before": before.to_dict(),
-        "d10_after": after.to_dict(),
-        "d10_delta": delta,
-        "worker_report_refusals": None,
-        "observed_codes": [],
-    }
+    return SidecarResult(
+        session_id=sid,
+        child_session_id=None,
+        passed=len(divergences) == 0,
+        divergences=divergences,
+        d10_before=before.to_dict(),
+        d10_after=after.to_dict(),
+        d10_delta=delta,
+        worker_report_refusals=None,
+        observed_codes=[],
+    )
 
 
 def _run_search_projection_slot(

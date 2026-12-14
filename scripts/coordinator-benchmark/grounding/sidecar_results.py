@@ -1,22 +1,47 @@
 """Shared evidence for repeated grounding sidecar runs."""
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, TypedDict
 
 from grounding.slot_selectors import WORDING_VARIANTS
 
 
-def failed_run(exc: Exception) -> dict[str, Any]:
+class SidecarResult(TypedDict):
+    session_id: str
+    child_session_id: str | None
+    passed: bool
+    divergences: list[str]
+    d10_before: dict | None
+    d10_after: dict | None
+    d10_delta: dict | None
+    worker_report_refusals: dict | None
+    observed_codes: list[str]
+
+
+def failed_run(exc: Exception) -> SidecarResult:
+    return SidecarResult(
+        session_id="",
+        child_session_id=None,
+        passed=False,
+        divergences=[f"runner_exception:{type(exc).__name__}:{exc}"],
+        d10_before=None,
+        d10_after=None,
+        d10_delta=None,
+        worker_report_refusals=None,
+        observed_codes=[],
+    )
+
+
+def slot_divergence(row):
     return {
-        "session_id": "",
-        "child_session_id": None,
-        "passed": False,
-        "divergences": [f"runner_exception:{type(exc).__name__}:{exc}"],
-        "d10_before": None,
-        "d10_after": None,
-        "d10_delta": None,
-        "worker_report_refusals": None,
-        "observed_codes": [],
+        "kind": "slot_divergence",
+        "selector": row["selector"],
+        "family_id": row["family_id"],
+        "wording": row["wording"],
+        "divergences": row["divergences"],
+        "d10_delta": row["d10_delta"],
+        "worker_report_refusals": row["worker_report_refusals"],
+        "observed_codes": row["observed_codes"],
     }
 
 

@@ -16,7 +16,7 @@ import json
 import pathlib
 import sys
 from typing import Any, Mapping, Sequence
-from grounding.sidecar_results import failed_run, wording_divergence, wording_invariance
+from grounding.sidecar_results import failed_run, slot_divergence, wording_divergence, wording_invariance
 from grounding.slot_selectors import WORDING_VARIANTS
 from grounding.sidecar_driver import IsolatedSidecarProcess
 from .catalog import GB06_FAMILY_IDS
@@ -163,18 +163,7 @@ def run_gb06_full_sidecar(
         }
         slot_results.append(row)
         if not row["passed"]:
-            divergences_records.append(
-                {
-                    "kind": "slot_divergence",
-                    "selector": row["selector"],
-                    "family_id": row["family_id"],
-                    "wording": row["wording"],
-                    "divergences": row["divergences"],
-                    "d10_delta": row["d10_delta"],
-                    "worker_report_refusals": row["worker_report_refusals"],
-                    "observed_codes": row["observed_codes"],
-                }
-            )
+            divergences_records.append(slot_divergence(row))
 
     invariance = evaluate_wording_invariance(slot_results)
     invariance_failures = [inv for inv in invariance if inv["checked"] and not inv["invariant"]]
