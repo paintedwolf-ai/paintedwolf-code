@@ -18,7 +18,7 @@ func TestUnknownScanCoverageAndStatusFailClosed(t *testing.T) {
 		t.Context(),
 		nil,
 		&api.CodeScan{ID: "scan-1", CoverageStatus: api.ScanCoverageStatus("future_unknown")},
-		Finding{Fingerprint: "fp-1"},
+		api.SecurityFinding{Fingerprint: "fp-1"},
 		"2026-01-01T00:00:00Z",
 	)
 	if err == nil || !strings.Contains(err.Error(), "unknown coverage status") {
