@@ -212,7 +212,8 @@ func TestWW02GateFailureDoesNotStrandDeadlines(t *testing.T) {
 	}
 	createProgressWatch(t, h, "Probe", nil, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"})
 	h.clock.Advance(15 * time.Minute)
-	for _, delay := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+	for _, seconds := range []int{1, 2, 4, 8, 16, 32, 60, 60} {
+		delay := time.Duration(seconds) * time.Second
 		if err := h.store.AdvanceDue(ctx); err == nil {
 			t.Fatal("expected gate error")
 		}
@@ -222,17 +223,17 @@ func TestWW02GateFailureDoesNotStrandDeadlines(t *testing.T) {
 		}
 		key := DeadlineKey{KindScheduleRun, standingTimerPrefix + broken.WatchID}
 		entry := h.store.heap.byKey[key]
-		if entry == nil || entry.DueAt.Sub(h.clock.Now()) != delay*time.Second {
-			t.Fatalf("retry after %d seconds: %+v", delay, entry)
+		if entry == nil || entry.DueAt.Sub(h.clock.Now()) != delay {
+			t.Fatalf("retry after %s: %+v", delay, entry)
 		}
-		if delay == 1 {
+		if delay == time.Second {
 			view, err := h.store.Inspect(ctx, owner, expiring.Handle)
 			testutil.FailErr(t, "inspect expired", err)
 			if view.Outcome != OutcomeExpired || woke != 1 || h.store.sampler.totalRuns != 1 || len(h.dispatched) != 1 || h.dispatched[0].WatchID != healthy.WatchID {
 				t.Fatalf("expiry=%s lease=%d probes=%d dispatched=%v", view.Outcome, woke, h.store.sampler.totalRuns, h.dispatched)
 			}
 		}
-		h.clock.Advance(delay * time.Second)
+		h.clock.Advance(delay)
 	}
 	testutil.FailErr(t, "repair gate", os.WriteFile(ref, []byte("2222222222222222222222222222222222222222\n"), 0600))
 	testutil.FailErr(t, "retry gate", h.store.AdvanceDue(ctx))
