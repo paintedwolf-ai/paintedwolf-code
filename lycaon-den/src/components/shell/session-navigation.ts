@@ -2,7 +2,7 @@ import { createEffect, createMemo, untrack } from "solid-js";
 import { chatListSortPref } from "../../settings/chat/chat-list-prefs.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { beginSessionSnapshotRead } from "../../api/session-snapshot-refresh.ts";
-import { rememberSessionChatFromStore, restoreCachedSessionChat } from "../../chat/session/session-chat-cache.ts";
+import { cacheSessionChatFromStore, restoreCachedSessionChat } from "../../chat/session/session-chat-cache.ts";
 import { isPendingSessionId, type SessionScope } from "../../chat/session/session-scope.ts";
 import { type SessionSwitchDeps, runResumeSession, shellSessionSwitchGeneration } from "../../chat/session/session-switch.ts";
 import { completeChatHydrationAndReplay } from "../../chat/transcript/projection/message-events.ts";
@@ -93,7 +93,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
         initialPrompt: scope.initialPrompt,
       }),
     setConnected: () => options.shell.setConnection("connected"),
-    snapshotSessionChat: () => rememberSessionChatFromStore(options.appStore),
+    snapshotSessionChat: () => cacheSessionChatFromStore(options.appStore),
     restoreCachedSessionChat: (scope) =>
       restoreCachedSessionChat(options.appStore, {
         projectId: scope.projectId,
@@ -353,7 +353,7 @@ export function createSessionNavigation(options: Pick<ShellScope,
   /** The outgoing chat stays cached until its replacement is addressable. */
   const beginWorkspaceOpening = (label: string): number => {
     if (options.shell.state.activeProjectId) {
-      rememberSessionChatFromStore(options.appStore);
+      cacheSessionChatFromStore(options.appStore);
       options.appStore.actions.clearChatForSessionSwitch("*");
     }
     return options.shell.beginWorkspaceOpening({ label });
