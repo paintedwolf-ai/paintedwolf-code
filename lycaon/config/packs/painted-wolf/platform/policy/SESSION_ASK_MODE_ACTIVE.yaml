@@ -3,7 +3,7 @@ id: SESSION_ASK_MODE_ACTIVE
 kind: policy
 on: session.pre_invoke
 selector: {}
-requires_facts: [paintedwolf.agent_type, paintedwolf.ask_worker_writes, paintedwolf.can_command, paintedwolf.can_task, paintedwolf.command, paintedwolf.missing, paintedwolf.mode_denied, paintedwolf.profile_mutation_capable, paintedwolf.provider, paintedwolf.rejection_field, paintedwolf.rejection_reason, paintedwolf.response_type, paintedwolf.scope_mode, paintedwolf.session_mode, tool]
+requires_facts: [paintedwolf.agent_type, paintedwolf.ask_worker_writes, paintedwolf.can_command, paintedwolf.can_task, paintedwolf.command, paintedwolf.missing, paintedwolf.mode_denied, paintedwolf.profile_mutation_capable, paintedwolf.provider, paintedwolf.rejection_field, paintedwolf.response_type, paintedwolf.scope_mode, paintedwolf.session_mode, tool]
 when: paintedwolf.session_mode == "ask" && paintedwolf.ask_worker_writes
 effect: block
 x-paintedwolf-category: recoverable
