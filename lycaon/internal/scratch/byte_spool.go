@@ -1,6 +1,7 @@
 package scratch
 
 import (
+	"context"
 	"io"
 	"os"
 	"sync"
@@ -26,12 +27,16 @@ func NewByteSpool() (*ByteSpool, error) {
 }
 
 func (s *ByteSpool) Write(p []byte) (int, error) {
+	return s.WriteContext(context.Background(), p)
+}
+
+func (s *ByteSpool) WriteContext(ctx context.Context, p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.file == nil {
 		return 0, os.ErrClosed
 	}
-	n, err := s.file.Write(p)
+	n, err := s.file.WriteContext(ctx, p)
 	s.size += int64(n)
 	return n, err
 }

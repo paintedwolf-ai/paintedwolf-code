@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -90,11 +91,11 @@ func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind
 }
 
 // RecordChangedFile records an observed completed file effect path on the invocation.
-func (c ToolContext) RecordChangedFile(absPath string) {
+func (c ToolContext) RecordChangedFile(ctx context.Context, absPath string) {
 	if c.Effects.Out == nil || absPath == "" {
 		return
 	}
-	c.Effects.Out.RecordChangedFile(absPath)
+	c.Effects.Out.RecordChangedFile(ctx, absPath)
 }
 
 // RecordSourceContext merges a recalled source context into the tool result.

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -18,7 +19,7 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 			},
 		}
 		for i := range MaxChangedFiles + 2 {
-			out.RecordChangedFile(fmt.Sprintf("/ws/open-err-%d.go", i))
+			out.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/open-err-%d.go", i))
 		}
 		if !out.ChangedFiles.Incomplete {
 			t.Fatal("expected ChangedFiles.Incomplete=true after spool open error")
@@ -31,7 +32,7 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		}
 
 		parent := &ToolInvocationOut{}
-		parent.MergeChild(out, MergeStageOK)
+		parent.MergeChild(t.Context(), out, MergeStageOK)
 		if !parent.ChangedFiles.Incomplete || parent.SourceContext == nil || !parent.SourceContext.Truncated {
 			t.Fatalf("MergeChild did not propagate sticky incomplete state: %+v", parent)
 		}
@@ -56,7 +57,7 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 			},
 		}
 		for i := range MaxChangedFiles + 1 {
-			out.RecordChangedFile(fmt.Sprintf("/ws/write-err-%d.go", i))
+			out.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/write-err-%d.go", i))
 		}
 		if !out.ChangedFiles.Incomplete {
 			t.Fatal("expected ChangedFiles.Incomplete=true after spool write error")
@@ -66,7 +67,7 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 	t.Run("child_spool_read_error_and_deterministic_cleanup", func(t *testing.T) {
 		child := &ToolInvocationOut{}
 		for i := range MaxChangedFiles + 3 {
-			child.RecordChangedFile(fmt.Sprintf("/ws/child-%d.go", i))
+			child.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/child-%d.go", i))
 		}
 		if child.ChangedFiles.spool == nil {
 			t.Fatal("expected child spool to be created past MaxChangedFiles")
@@ -76,7 +77,7 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 
 		parent := &ToolInvocationOut{}
 		defer func() { _ = parent.CloseChangedFilesSpool() }()
-		parent.MergeChild(child, MergeStageFailed)
+		parent.MergeChild(t.Context(), child, MergeStageFailed)
 
 		if child.ChangedFiles.spool != nil {
 			t.Fatal("MergeChild did not deterministically clear consumed child spool")
@@ -92,13 +93,13 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 	t.Run("normal_child_spool_closed_on_merge_and_close", func(t *testing.T) {
 		child := &ToolInvocationOut{}
 		for i := range MaxChangedFiles + 2 {
-			child.RecordChangedFile(fmt.Sprintf("/ws/norm-%d.go", i))
+			child.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/norm-%d.go", i))
 		}
 		if child.ChangedFiles.spool == nil {
 			t.Fatal("expected child spool to be non-nil")
 		}
 		parent := &ToolInvocationOut{}
-		parent.MergeChild(child, MergeStageOK)
+		parent.MergeChild(t.Context(), child, MergeStageOK)
 		if child.ChangedFiles.spool != nil {
 			t.Fatal("consumed child spool was not closed and cleared in MergeChild")
 		}
@@ -110,6 +111,49 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		}
 		if parent.ChangedFiles.spool != nil {
 			t.Fatal("CloseChangedFilesSpool did not clear spool reference")
+		}
+	})
+
+	t.Run("canceled_context_marks_incomplete_and_without_cancel_persists_merge", func(t *testing.T) {
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		canceledOut := &ToolInvocationOut{}
+		defer func() { _ = canceledOut.CloseChangedFilesSpool() }()
+		for i := range MaxChangedFiles + 2 {
+			canceledOut.RecordChangedFile(canceledCtx, fmt.Sprintf("/ws/cancel-%d.go", i))
+		}
+		if !canceledOut.ChangedFiles.Incomplete {
+			t.Fatal("expected ChangedFiles.Incomplete=true when overflow spill sees canceled context")
+		}
+		if err := canceledOut.WalkSpilledChangedFiles(func(string) error { return nil }); !errors.Is(err, ErrChangedFilesSpoolIncomplete) {
+			t.Fatalf("WalkSpilledChangedFiles err = %v, want ErrChangedFilesSpoolIncomplete", err)
+		}
+
+		// Committed child effects must survive caller cancellation when merged
+		// with context.WithoutCancel(canceledCtx).
+		child := &ToolInvocationOut{}
+		for i := range MaxChangedFiles + 3 {
+			child.RecordChangedFile(t.Context(), fmt.Sprintf("/ws/committed-%d.go", i))
+		}
+		parent := &ToolInvocationOut{}
+		defer func() { _ = parent.CloseChangedFilesSpool() }()
+		parent.MergeChild(context.WithoutCancel(canceledCtx), child, MergeStageOK)
+		if parent.ChangedFiles.Incomplete {
+			t.Fatal("MergeChild(WithoutCancel) unexpectedly marked parent incomplete")
+		}
+		if len(parent.ChangedFiles.Paths) != MaxChangedFiles || parent.ChangedFiles.Omitted != 3 {
+			t.Fatalf("MergeChild(WithoutCancel) got paths=%d omitted=%d, want %d and 3", len(parent.ChangedFiles.Paths), parent.ChangedFiles.Omitted, MaxChangedFiles)
+		}
+		var spilled []string
+		if err := parent.WalkSpilledChangedFiles(func(p string) error {
+			spilled = append(spilled, p)
+			return nil
+		}); err != nil {
+			t.Fatalf("WalkSpilledChangedFiles after WithoutCancel merge: %v", err)
+		}
+		if len(spilled) != 3 {
+			t.Fatalf("spilled count = %d, want 3", len(spilled))
 		}
 	})
 }

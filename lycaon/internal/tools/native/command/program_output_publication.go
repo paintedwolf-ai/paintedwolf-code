@@ -175,14 +175,14 @@ func (p *packedRuns) close() {
 	}
 }
 
-func (p *packedRuns) appendRun(entries []spilledEntry) error {
+func (p *packedRuns) appendRun(ctx context.Context, entries []spilledEntry) error {
 	start := p.spool.Size()
 	for _, entry := range entries {
 		encoded, err := literaljson.Marshal(entry)
 		if err != nil {
 			return err
 		}
-		if _, err := p.spool.Write(append(encoded, '\n')); err != nil {
+		if _, err := p.spool.WriteContext(ctx, append(encoded, '\n')); err != nil {
 			return err
 		}
 	}
@@ -323,6 +323,7 @@ func mergeSliceGroup(
 // fanIn slices remain, keeping <= 2 live packed spools and <= fanIn live
 // scanners at any point in time.
 func reducePackedRuns(
+	ctx context.Context,
 	in *packedRuns,
 	bySeq, dedup bool,
 	fanIn int,
@@ -341,7 +342,7 @@ func reducePackedRuns(
 				if err != nil {
 					return err
 				}
-				_, err = out.spool.Write(append(encoded, '\n'))
+				_, err = out.spool.WriteContext(ctx, append(encoded, '\n'))
 				return err
 			})
 			if err != nil {
@@ -361,6 +362,7 @@ func reducePackedRuns(
 // merges (<= 2 live packed spools, O(chunkCap + fanIn) memory), canonicalizing
 // each path once and emitting unique paths in exact first-seen order.
 func dedupSpilledChangedFiles(
+	ctx context.Context,
 	walkSpilled func(func(string) error) error,
 	displayFn func(string) string,
 	prefixSeen map[string]struct{},
@@ -407,7 +409,7 @@ func dedupSpilledChangedFiles(
 			}
 		}
 		deduped := sortAndDedupPathChunk(chunk)
-		if err := pathRuns.appendRun(deduped); err != nil {
+		if err := pathRuns.appendRun(ctx, deduped); err != nil {
 			return err
 		}
 		chunk = chunk[:0]
@@ -433,6 +435,9 @@ func dedupSpilledChangedFiles(
 
 	// Single-chunk fast path: dedup and restore first-seen order in memory.
 	if pathRuns == nil {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		if len(chunk) == 0 {
 			return 0, nil
 		}
@@ -452,7 +457,7 @@ func dedupSpilledChangedFiles(
 	// Pass 2: fixed-width multi-level merge by (path, seq), then final merge
 	// into seq-sorted chunks packed into one seqRuns spool.
 	var err error
-	pathRuns, err = reducePackedRuns(pathRuns, false, true, fanIn, openPacked)
+	pathRuns, err = reducePackedRuns(ctx, pathRuns, false, true, fanIn, openPacked)
 	if err != nil {
 		return 0, err
 	}
@@ -469,7 +474,7 @@ func dedupSpilledChangedFiles(
 			}
 		}
 		slices.SortFunc(seqChunk, func(a, b spilledEntry) int { return a.Seq - b.Seq })
-		if err := seqRuns.appendRun(seqChunk); err != nil {
+		if err := seqRuns.appendRun(ctx, seqChunk); err != nil {
 			return err
 		}
 		seqChunk = seqChunk[:0]
@@ -501,7 +506,7 @@ func dedupSpilledChangedFiles(
 	}
 
 	// Pass 3: fixed-width multi-level merge by seq, then emit in exact first-seen order.
-	seqRuns, err = reducePackedRuns(seqRuns, true, false, fanIn, openPacked)
+	seqRuns, err = reducePackedRuns(ctx, seqRuns, true, false, fanIn, openPacked)
 	if err != nil {
 		return 0, err
 	}
@@ -522,7 +527,7 @@ func dedupSpilledChangedFiles(
 // file paths (prefix + spilled) in exact first-seen order as JSONL into
 // $output/<programID>.effects using O(chunkCap + fanIn) memory and <= 2 packed
 // spool FDs.
-func publishChangedFilesOverflowWithChunkCap(tc tools.ToolContext, programID string, prefix []string, hasSpill bool, chunkCap int) (int, error) {
+func publishChangedFilesOverflowWithChunkCap(ctx context.Context, tc tools.ToolContext, programID string, prefix []string, hasSpill bool, chunkCap int) (int, error) {
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" || tc.Effects.Out == nil {
 		return len(prefix), nil
 	}
@@ -557,6 +562,7 @@ func publishChangedFilesOverflowWithChunkCap(tc tools.ToolContext, programID str
 		if err == nil && hasSpill {
 			var spilledUnique int
 			spilledUnique, err = dedupSpilledChangedFiles(
+				ctx,
 				tc.Effects.Out.WalkSpilledChangedFiles,
 				func(absPath string) string { return commandDirDisplay(tc, absPath) },
 				prefixSeen,

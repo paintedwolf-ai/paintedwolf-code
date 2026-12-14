@@ -88,23 +88,17 @@ func TestRenameListsOnlyDestinationInChangedFiles(t *testing.T) {
 //     for bare name, absolute host path, $scratch/..., and legacy @scratch/...
 //  5. Stored metadata persistence round-trip (sourceref.EncodeMetadata ->
 //     sourceref.DecodeMetadata).
-func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testing.T) {
-	ctx := t.Context()
-	_, ledgerTC, inside, outside := outsideNativeFixture(t)
-	scratchAbs := fspath.CanonicalPath(outside)
-	areas := projectroot.SessionAreas{Scratch: scratchAbs}
-
-	testutil.FailErr(t, "create prometheus dir", os.MkdirAll(filepath.Join(outside, "prometheus"), 0o700))
-
-	composePath := filepath.Join(outside, "docker-compose.yml")
-	promPath := filepath.Join(outside, "prometheus", "prometheus.yml")
-	dashPath := filepath.Join(outside, "dashboard.json")
+func newRealScratchCommandFixture(
+	t *testing.T,
+	ledgerTC tools.ToolContext,
+	scratchAbs, composePath, promPath, dashPath string,
+) (*programtest.Fixture, func() *tools.ToolInvocationOut) {
+	t.Helper()
 	approved := []pathgrant.Path{
 		{Path: fspath.CanonicalPath(composePath), Access: pathgrant.AccessWrite},
 		{Path: fspath.CanonicalPath(promPath), Access: pathgrant.AccessWrite},
 		{Path: fspath.CanonicalPath(dashPath), Access: pathgrant.AccessWrite},
 	}
-
 	touchSpec := touchCatalogSpec(t)
 	var capturedOut *tools.ToolInvocationOut
 	f := programtest.New(t, programtest.Options{
@@ -150,6 +144,45 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 		capturedOut = &tools.ToolInvocationOut{}
 		tc.Effects.Out = capturedOut
 	}
+	return f, func() *tools.ToolInvocationOut { return capturedOut }
+}
+
+func fitAndResolveScratchReply(
+	projected []api.Message,
+	proj *project.Project,
+	areas projectroot.SessionAreas,
+	maxTokens int,
+	reply string,
+) ([]api.Message, *api.SourceContext, []api.NavigationReference) {
+	ctxMsgs := make([]compaction.ContextMessage, len(projected))
+	for i, m := range projected {
+		ctxMsgs[i] = compaction.ContextMessageFromAPI(m)
+	}
+	cfg := compaction.CompactionConfig{KeepRecentMessages: 1}
+	fittedCtx := compaction.DeterministicFitWithReserve(cfg, ctxMsgs, maxTokens, 0)
+	fittedAPI := compaction.ContextMessagesToAPI(fittedCtx, projected)
+
+	req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: fittedAPI})
+	capture.WithSessionAreas(areas, nil)
+	req.CaptureSources()
+	completionCtx := capture.ForCompletion(&modelcall.Completion{Content: reply})
+	replyCtx := sourceref.MentionedWithAreas(completionCtx, reply, areas)
+	refs := navigationref.BuildProjectPathReferences(proj, reply, replyCtx, "r1", navigationref.BuildOptions{SessionAreas: areas})
+	return fittedAPI, replyCtx, refs
+}
+
+func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testing.T) {
+	ctx := t.Context()
+	_, ledgerTC, inside, outside := outsideNativeFixture(t)
+	scratchAbs := fspath.CanonicalPath(outside)
+	areas := projectroot.SessionAreas{Scratch: scratchAbs}
+
+	testutil.FailErr(t, "create prometheus dir", os.MkdirAll(filepath.Join(outside, "prometheus"), 0o700))
+
+	composePath := filepath.Join(outside, "docker-compose.yml")
+	promPath := filepath.Join(outside, "prometheus", "prometheus.yml")
+	dashPath := filepath.Join(outside, "dashboard.json")
+	f, getCapturedOut := newRealScratchCommandFixture(t, ledgerTC, scratchAbs, composePath, promPath, dashPath)
 
 	rawOutcome, err := f.Call(t, ctx, "touch docker-compose.yml")
 	testutil.FailErr(t, "execute real command program", err)
@@ -167,6 +200,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	if outcome.OmittedChangedFiles != 0 || outcome.ChangedFilesTruncated || outcome.ChangedFilesPath != "" {
 		t.Fatalf("unexpected overflow fields on 3-file outcome: %+v", outcome)
 	}
+	capturedOut := getCapturedOut()
 	if capturedOut == nil || capturedOut.SourceContext == nil || len(capturedOut.SourceContext.Locations) != 3 {
 		t.Fatalf("expected 3 host-recorded outside locations, got %+v", capturedOut)
 	}
@@ -221,30 +255,12 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 		Outside: project.Root{ID: ledgerTC.Source.OutsideRoot.ID},
 	}
 
-	fitAndRun := func(maxTokens int, reply string) ([]api.Message, *api.SourceContext, []api.NavigationReference) {
-		ctxMsgs := make([]compaction.ContextMessage, len(projected))
-		for i, m := range projected {
-			ctxMsgs[i] = compaction.ContextMessageFromAPI(m)
-		}
-		cfg := compaction.CompactionConfig{KeepRecentMessages: 1}
-		fittedCtx := compaction.DeterministicFitWithReserve(cfg, ctxMsgs, maxTokens, 0)
-		fittedAPI := compaction.ContextMessagesToAPI(fittedCtx, projected)
-
-		req, capture := modelcall.CaptureSourceRequest(modelcall.CompletionRequest{Messages: fittedAPI})
-		capture.WithSessionAreas(areas, nil)
-		req.CaptureSources()
-		completionCtx := capture.ForCompletion(&modelcall.Completion{Content: reply})
-		replyCtx := sourceref.MentionedWithAreas(completionCtx, reply, areas)
-		refs := navigationref.BuildProjectPathReferences(proj, reply, replyCtx, "r1", navigationref.BuildOptions{SessionAreas: areas})
-		return fittedAPI, replyCtx, refs
-	}
-
 	absProm := filepath.Join(scratchAbs, "prometheus", "prometheus.yml")
 	replyCurrent := "Created `docker-compose.yml`, `" + absProm + "`, and `$scratch/dashboard.json`."
 	replyLegacy := "Updated `@scratch/dashboard.json`."
 
 	// Generous budget retains toolMsg -> all current spellings resolve to host FileIDs.
-	fittedFull, replyCtx, refs := fitAndRun(64000, replyCurrent)
+	fittedFull, replyCtx, refs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyCurrent)
 	if len(replyCtx.Locations) != 3 {
 		t.Fatalf("generous budget replyCtx.Locations = %d, want 3 (fitted msgs=%d)", len(replyCtx.Locations), len(fittedFull))
 	}
@@ -278,7 +294,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	}
 
 	// Legacy @scratch spelling in a separate reply resolves to the exact same host FileID.
-	_, legacyCtx, legacyRefs := fitAndRun(64000, replyLegacy)
+	_, legacyCtx, legacyRefs := fitAndResolveScratchReply(projected, proj, areas, 64000, replyLegacy)
 	if len(legacyCtx.Locations) != 1 || legacyCtx.Locations[0].FileID != fileIDByBase["dashboard.json"] {
 		t.Fatalf("legacyCtx = %+v, want dashboard.json FileID %s", legacyCtx, fileIDByBase["dashboard.json"])
 	}
@@ -289,7 +305,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 	// Real budget-driven trimming control: tight budget drops toolMsg from the SAME
 	// conversation -> reply keeps 0 locations and 0 references for both spellings.
 	for _, reply := range []string{replyCurrent, replyLegacy} {
-		fittedTrimmed, trimCtx, trimRefs := fitAndRun(80, reply)
+		fittedTrimmed, trimCtx, trimRefs := fitAndResolveScratchReply(projected, proj, areas, 80, reply)
 		for _, m := range fittedTrimmed {
 			if m.ID == toolMsg.ID {
 				t.Fatalf("tight budget did not trim tool message out: %+v", fittedTrimmed)
