@@ -422,29 +422,47 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
 	}
 
-	// 3. Perform an AUTHORIZED REAL COMMAND READ through the returned @output/reach/ pointer
-	// from a nested working directory alongside an ordinary relative project path.
-	out2 := callDocumentProgram(t, f, "cd pkg && cat target.go && cat "+pointer)
+	// 3. Perform an AUTHORIZED structured read via @output/reach/ AND an AUTHORIZED
+	// REAL COMMAND READ from a nested working directory via $output/reach/ alongside
+	// an ordinary relative project path.
+	ownTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID},
+		Host: tools.InvocationHost{
+			SessionScratchDir:  f.ScratchDir,
+			SessionOutputDir:   f.OutputDir,
+			SessionOutputViews: outputViews,
+		},
+	}
+	resolvedReach, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
+	testutil.FailErr(t, "authorized ResolveRead of "+pointer, err)
+	reachBytes, err := resolvedReach.ReadBounded(1 << 20)
+	testutil.FailErr(t, "ReadBounded of "+pointer, err)
+	if !strings.Contains(string(reachBytes), "caller/use.go") || !strings.Contains(string(reachBytes), "Alpha") {
+		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, string(reachBytes))
+	}
+
+	shellReachPath := "$output/" + strings.TrimPrefix(pointer, "@output/")
+	out2 := callDocumentProgram(t, f, "cd pkg && cat target.go && cat "+shellReachPath)
 	if out2.Status != 0 {
-		t.Fatalf("authorized nested-cwd command read of %s failed: status=%d out=%+v", pointer, out2.Status, out2)
+		t.Fatalf("authorized nested-cwd command read of %s failed: status=%d out=%+v", shellReachPath, out2.Status, out2)
 	}
 	if !strings.Contains(out2.Stdout, "func Alpha() int") {
 		t.Fatalf("nested-cwd relative project read missing target.go content:\n%s", out2.Stdout)
 	}
 	if !strings.Contains(out2.Stdout, "caller/use.go") || !strings.Contains(out2.Stdout, "Alpha") {
-		t.Fatalf("authorized read of %s missing expected external caller evidence:\n%s", pointer, out2.Stdout)
+		t.Fatalf("authorized command read of %s missing expected external caller evidence:\n%s", shellReachPath, out2.Stdout)
 	}
 
-	// 4. Permitted @scratch write + read from a nested working directory.
-	outScratch := callDocumentProgram(t, f, "cd pkg && cat target.go > @scratch/copied.go && cat @scratch/copied.go")
+	// 4. Permitted $scratch write + read from a nested working directory.
+	outScratch := callDocumentProgram(t, f, "cd pkg && cat target.go > $scratch/copied.go && cat $scratch/copied.go")
 	if outScratch.Status != 0 || !strings.Contains(outScratch.Stdout, "func Alpha() int") {
-		t.Fatalf("nested-cwd @scratch write/read failed: status=%d out=%+v", outScratch.Status, outScratch)
+		t.Fatalf("nested-cwd $scratch write/read failed: status=%d out=%+v", outScratch.Status, outScratch)
 	}
 
-	// 5. @output write refusal from a nested working directory (@output stays read-only).
-	if rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > @output/reach/forbidden.txt"); writeErr == nil {
+	// 5. $output write refusal from a nested working directory (@output/$output stays read-only).
+	if rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > $output/reach/forbidden.txt"); writeErr == nil {
 		if !strings.Contains(rawWrite, `"status":1`) && !strings.Contains(rawWrite, `"refusal"`) {
-			t.Fatalf("expected @output write refusal, got raw=%q", rawWrite)
+			t.Fatalf("expected $output write refusal, got raw=%q", rawWrite)
 		}
 	}
 

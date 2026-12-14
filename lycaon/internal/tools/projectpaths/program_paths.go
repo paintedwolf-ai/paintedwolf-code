@@ -221,8 +221,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 			return BoundPath{}, err
 		}
 		_ = held.Close()
-		_, _, isSessionAddr := projectroot.SessionAddress(operand)
-		if !filepath.IsAbs(operand) && !isSessionAddr {
+		if !filepath.IsAbs(operand) {
 			addressed = p.cwd.Resolved.Abs + string(filepath.Separator) + operand
 		}
 	}
