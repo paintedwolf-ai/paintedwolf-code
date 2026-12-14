@@ -11,6 +11,7 @@ import (
 )
 
 func TestProjectedSourceNavPolicySuppressesEmptySummaryAndRendersAllRoutes(t *testing.T) {
+	setupAuthorCheckRenderer(t)
 	moduleRoot := configlayout.FindModuleRoot()
 	repoRoot := filepath.Dir(moduleRoot)
 	schemasDir := filepath.Join(repoRoot, "schemas")
