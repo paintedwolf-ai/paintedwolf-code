@@ -25,7 +25,6 @@ import (
 var declarationPlumbing = map[string]bool{
 	"lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml": true,
 	"lycaon/internal/oar/catalogue.go":                                        true,
-	"lycaon/internal/oar/occurrence_facts.go":                                 true,
 	"lycaon/internal/oar/fact_projection.go":                                  true,
 	"lycaon/internal/oar/facts.go":                                            true,
 	"lycaon/internal/oar/fixture_facts.go":                                    true,

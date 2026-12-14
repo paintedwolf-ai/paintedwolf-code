@@ -78,7 +78,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 			name: "proof with open gates",
 			exit: map[string]any{
 				"kind": "proof", "open_gates": []string{"fanout_planned"},
-				"coordinator_advances": true,
+				"coordinator_advances": true, "advances_on_gates": true,
 			},
 			want: []string{"`fanout_planned`", "workflow_advance"},
 		},
@@ -86,6 +86,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 			name: "proof with dormant gates",
 			exit: map[string]any{
 				"kind": "proof", "dormant_gates": []string{"obligation_settled:scan"},
+				"advances_on_gates": true,
 			},
 			want: []string{"`obligation_settled:scan`"},
 		},

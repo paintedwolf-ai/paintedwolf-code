@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,7 +27,7 @@ func bisectOperands(spec toolcontract.CommandSpecification, bound commandprogram
 			return operandInvalid(spec, spec.Name, "a TERM such as good or bad")
 		}
 		if operands[0] == "replay" {
-			return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": "git bisect", "word": "replay", "expected": "git bisect log as the session record; replay from a file is not supported", "expected_form": spec.Argv}}
+			return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git bisect", "word": "replay", "expected": "git bisect log as the session record; replay from a file is not supported", "expected_form": spec.Argv}}
 		}
 	case "git bisect run":
 		if len(operands) == 0 {
@@ -154,7 +155,7 @@ func (b *bisect) start() (int, error) {
 	for _, entry := range status.Files {
 		if entry.Status != "??" {
 			return 0, &toolrejection.ToolReject{
-				Code: "GIT_BISECT_DIRTY_TREE",
+				Code: policycode.GitBisectDirtyTree,
 				Data: map[string]any{
 					"command":           "git bisect start",
 					"path":              entry.Path,
@@ -437,7 +438,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		return b.settle(b.notBisecting(), nil)
 	}
 	if b.p.nested == nil {
-		return b.settle(0, &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": "git bisect run", "word": "run", "expected": "a program that can dispatch the check command"}})
+		return b.settle(0, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git bisect run", "word": "run", "expected": "a program that can dispatch the check command"}})
 	}
 	if b.state.Bad == "" || len(b.state.Good) == 0 {
 		status, err := b.next()

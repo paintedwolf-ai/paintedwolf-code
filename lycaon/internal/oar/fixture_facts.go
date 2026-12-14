@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // factsToContext places a fixture's facts on a guard context: field-backed
@@ -51,7 +52,9 @@ func factsToContext(facts map[string]any) *GuardContext {
 		gc.Session.SessionID = v
 	}
 	if v, ok := facts["rejection_code"].(string); ok {
-		gc.ObservedRejectCode = v
+		if code, resolved := policycode.Resolve(v); resolved {
+			gc.ObservedRejectCode = code
+		}
 	}
 	if v, ok := facts["principal"].(string); ok {
 		gc.Session.Principal = v

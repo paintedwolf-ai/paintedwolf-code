@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -81,7 +81,7 @@ type GuardContext struct {
 	Anchor             string
 	RejectData         map[string]map[string]any
 	ObservationData    map[string]any
-	ObservedRejectCode string
+	ObservedRejectCode policycode.Code
 	// Reach is the frozen model request this occurrence's reader acts on.
 	Reach        toolreach.Request
 	Published    map[string]any
@@ -208,11 +208,12 @@ func (gc *GuardContext) lazyVersion() uint64 {
 	return gc.lazy.version
 }
 
-// RegisterProvider registers a lazy fact provider by catalogue name.
+// RegisterProvider registers a lazy fact provider by published fact name.
 func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
-	if gc == nil || name == "" || p == nil {
+	if gc == nil || p == nil {
 		return
 	}
+	requireDeclaredProvider(name)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.providers == nil {
@@ -356,19 +357,13 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	if gc == nil {
 		return
 	}
-	t := gc.Invocation.Tool
-	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
-	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
-	if contract, ok := toolcontract.Lookup(t); ok {
-		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"
-		gc.Invocation.ToolIsHandoff = contract.Owner == "handoff"
-		gc.Invocation.ToolPayloadChunkable = contract.ChunkablePayload
-	} else {
-		gc.Invocation.ToolIsState = strings.HasPrefix(t, "state_")
-		gc.Invocation.ToolIsHandoff = strings.HasPrefix(t, "handoff_")
-		gc.Invocation.ToolPayloadChunkable = false
-	}
+	classes := toolcontract.InvocationClassesOf(gc.Invocation.Tool)
+	gc.Invocation.ToolIsTask = classes.Task
+	gc.Invocation.ToolIsDelegation = classes.Delegation
+	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
+	gc.Invocation.ToolIsState = classes.State
+	gc.Invocation.ToolIsHandoff = classes.Handoff
+	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	if gc.Session.PermissionProfile == "" {
 		gc.Session.PermissionProfile = gc.Session.Role
 	}

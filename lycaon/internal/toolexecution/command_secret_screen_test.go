@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -46,8 +47,8 @@ func TestScreenArgvSecretsWithoutAskReportsAHostFaultNotADenial(t *testing.T) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("err = %T (%v), want *ToolReject", err, err)
 	}
-	if reject.Code != toolrejection.OutboundSecretScreenFailedCode {
-		t.Fatalf("Code = %q, want %q", reject.Code, toolrejection.OutboundSecretScreenFailedCode)
+	if reject.Code != policycode.OutboundSecretScreenFailed {
+		t.Fatalf("Code = %q, want %q", reject.Code, policycode.OutboundSecretScreenFailed)
 	}
 	if stage, _ := reject.Data["fault_stage"].(string); stage != secretmatch.FaultStageCheckpointsUnwired {
 		t.Fatalf("stage = %q, want %q", stage, secretmatch.FaultStageCheckpointsUnwired)

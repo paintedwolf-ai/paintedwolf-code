@@ -288,7 +288,7 @@ func nextStepRefs(step NextStep) ([]string, error) {
 			return nil, err
 		}
 		for _, name := range names {
-			if _, fact := publishedFacts[name]; fact {
+			if _, fact := catalogueFacts[name]; fact {
 				refs = append(refs, name)
 			}
 		}

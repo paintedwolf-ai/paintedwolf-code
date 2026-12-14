@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -231,7 +232,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 			}
 			if ctx.Err() != nil {
 				status := j.signalStatus(handle)
-				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}
+				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.NoEffect}
 				j.record(handle, result, ctx.Err())
 				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: "interrupted"}, ctx.Err()
 			}
@@ -242,7 +243,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				if certainty == "" {
 					certainty = toolcontract.EffectUnknown
 				}
-				result = toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: certainty}
+				result = toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: certainty}
 			}
 			j.record(handle, result, err)
 			settled := bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: jobActivityState(result, err)}
@@ -556,7 +557,7 @@ func jobSignal(signal string) (status int, name string, err error) {
 	case "KILL", "9":
 		return 137, "KILL", nil
 	}
-	return 0, "", toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"signal": signal, "expected": "TERM, INT or KILL"})
+	return 0, "", toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"signal": signal, "expected": "TERM, INT or KILL"})
 }
 
 // Signal accepts the catalog's TERM/INT/KILL. A job's signal requests the
@@ -654,11 +655,11 @@ func jobLookupError(err error, handle string) error {
 // unknownJob refuses a reference that names no job of this session; kill,
 // wait and jobs never address host processes.
 func unknownJob(reference string) error {
-	return toolrejection.RejectInvalidArguments("COMMAND_JOB_UNKNOWN", map[string]any{"job": reference, "word": reference, "reason": "not a job of this session; use jobs to list this session's background jobs, then pass %N, %% or $!"})
+	return toolrejection.RejectInvalidArguments(policycode.CommandJobUnknown, map[string]any{"job": reference, "word": reference, "reason": "not a job of this session; use jobs to list this session's background jobs, then pass %N, %% or $!"})
 }
 
 func processNotOwned(command, target string) error {
-	return toolrejection.RejectInvalidArguments("PROCESS_NOT_OWNED", map[string]any{
+	return toolrejection.RejectInvalidArguments(policycode.ProcessNotOwned, map[string]any{
 		"command": command,
 		"job":     target,
 		"word":    target,

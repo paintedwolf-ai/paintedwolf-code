@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -165,7 +166,7 @@ func TestWorkerReportRejectsCoordinateOutsideNumberedDelivery(t *testing.T) {
 				{Evidence: "read#3", Path: path, Line: 3, Excerpt: "line 3 of the file"},
 			}
 			result := EvaluateWorkerCitations(evidence.CitationRoots{}, findings, nil, WorkerNarrativeInput{}, ev)
-			if result.Code != WorkerEvidenceHandleUnknownCode || len(result.Offenders) != 1 ||
+			if result.Code != policycode.WorkerEvidenceHandleUnknown.String() || len(result.Offenders) != 1 ||
 				result.Resolutions[0].Verdict != evidence.VerdictUnverifiable {
 				t.Fatalf("unsupported line was not refused: %+v", result)
 			}

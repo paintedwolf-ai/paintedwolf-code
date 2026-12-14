@@ -1,7 +1,7 @@
 package capabilityrequest
 
 import (
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -25,7 +25,7 @@ func ValidateCapabilityContract(tool string, contract toolcontract.Contract, arg
 		return reject
 	}
 	unsupported := func(name string) *toolrejection.ToolReject {
-		return toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": "capability is not declared by the tool contract", "capability": name,
 		})
 	}

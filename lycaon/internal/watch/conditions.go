@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -41,7 +42,7 @@ var validCalendarWeekdays = map[string]bool{
 }
 
 func invalidField(field, msg string) error {
-	return &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field, Fields: []string{field}, Message: msg}
+	return &ValidationError{Code: policycode.WatchConditionInvalid, Field: field, Fields: []string{field}, Message: msg}
 }
 
 func invalidDraft(msg string, fields ...string) error {
@@ -49,7 +50,7 @@ func invalidDraft(msg string, fields ...string) error {
 	if len(fields) > 0 && fields[0] != "" {
 		primary = fields[0]
 	}
-	return &ValidationError{Code: "WATCH_DRAFT_INVALID", Field: primary, Fields: fields, Message: msg}
+	return &ValidationError{Code: policycode.WatchDraftInvalid, Field: primary, Fields: fields, Message: msg}
 }
 
 func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -48,7 +49,7 @@ func TestBR09OrchestrateWriteScopeRefusalsCarrySingleCodeAndFacts(t *testing.T) 
 			// 2. writePathReject (used by mkdir, delete, move — must NOT fall back to MKDIR_PATH_DENIED).
 			err = writePathReject(t.Context(), nil, tctx, "Books", coordinatorProfileID, "mkdir", scopeErr, func(path string) error {
 				t.Fatalf("%s: deny fallback (MKDIR_PATH_DENIED) must not be reached", surf)
-				return &toolrejection.ToolReject{Code: "MKDIR_PATH_DENIED", Data: map[string]any{"path": path}}
+				return &toolrejection.ToolReject{Code: policycode.MkdirPathDenied, Data: map[string]any{"path": path}}
 			})
 			assertBR09OrchestrateReject(t, "writePathReject/mkdir/"+surf, err, surf, 2, 1, dwr)
 
@@ -151,7 +152,7 @@ func assertBR09OrchestrateReject(t *testing.T, label string, err error, wantSurf
 	if !errors.As(err, &tr) {
 		t.Fatalf("%s: got %T (%v), want *toolrejection.ToolReject", label, err, err)
 	}
-	if tr.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+	if tr.Code != policycode.CoordinatorOrchestrateWriteDenied {
 		t.Fatalf("%s: code = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", label, tr.Code)
 	}
 	if tr.Data["turn_surface"] != wantSurf {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -230,7 +231,7 @@ func (o *AdmissionObserver) RecordOutcome(_ context.Context, opID string, outcom
 	if outcome.HostWorkCharged > 0 {
 		if total := o.hostWork.Add(outcome.HostWorkCharged); o.cfg.MaxHostWork > 0 && total > o.cfg.MaxHostWork {
 			o.latchStop(&pythonruntime.TerminalStop{
-				Code:        pythonruntime.StopWorkLimitExceeded,
+				Code:        policycode.PythonWorkLimitExceeded,
 				Reason:      fmt.Sprintf("host work %d exceeded limit %d", total, o.cfg.MaxHostWork),
 				OperationID: opID,
 				LatchedAt:   o.clock.Now().UTC(),
@@ -314,7 +315,7 @@ func (o *AdmissionObserver) triggerConditionStop(op pythonruntime.ReachedOperati
 			Kind:   pythonruntime.DecisionStop,
 			Reason: reason,
 			Stop: &pythonruntime.TerminalStop{
-				Code:        pythonruntime.StopEffectNotAllowed,
+				Code:        policycode.CommandEffectNotAllowed,
 				Reason:      reason,
 				OperationID: op.OperationID,
 				LatchedAt:   o.clock.Now().UTC(),
@@ -341,7 +342,7 @@ func (o *AdmissionObserver) latchStop(stop *pythonruntime.TerminalStop) {
 }
 
 func (o *AdmissionObserver) recordAdmission(op pythonruntime.ReachedOperation, authTarget pythonruntime.CanonicalTarget, dec pythonruntime.OperationDecision) {
-	var stopCode pythonruntime.StopCode
+	var stopCode policycode.Code
 	if dec.Stop != nil {
 		stopCode = dec.Stop.Code
 	}

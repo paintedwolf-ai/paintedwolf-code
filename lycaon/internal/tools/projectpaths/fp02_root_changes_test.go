@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -64,8 +65,8 @@ func TestFP02MoveRootStaleAbsCommandVsFieldReject(t *testing.T) {
 	}
 	_, err = paths.Bind(ctx, filepath.Join(oldDir, "config.json"), false)
 	var cmdReject *toolrejection.ToolReject
-	if !errors.As(err, &cmdReject) || cmdReject.Code != tools.RootNotAttachedCode {
-		t.Fatalf("command stale abs err = %v; want %s", err, tools.RootNotAttachedCode)
+	if !errors.As(err, &cmdReject) || cmdReject.Code != policycode.RootNotAttached {
+		t.Fatalf("command stale abs err = %v; want %s", err, policycode.RootNotAttached)
 	}
 	if inCmd, _ := cmdReject.Data["address_in_command"].(bool); !inCmd {
 		t.Fatalf("command stale abs address_in_command = %v; want true", cmdReject.Data["address_in_command"])
@@ -78,8 +79,8 @@ func TestFP02MoveRootStaleAbsCommandVsFieldReject(t *testing.T) {
 	// Field-based ResolveRead using stale @web refuses with address_in_command=false.
 	_, err = projectpaths.ResolveRead(ctx, nil, tc, "@web/config.json")
 	var fieldReject *toolrejection.ToolReject
-	if !errors.As(err, &fieldReject) || fieldReject.Code != tools.RootNotAttachedCode {
-		t.Fatalf("field stale @web err = %v; want %s", err, tools.RootNotAttachedCode)
+	if !errors.As(err, &fieldReject) || fieldReject.Code != policycode.RootNotAttached {
+		t.Fatalf("field stale @web err = %v; want %s", err, policycode.RootNotAttached)
 	}
 	if inCmd, _ := fieldReject.Data["address_in_command"].(bool); inCmd {
 		t.Fatalf("field stale @web address_in_command = %v; want false", fieldReject.Data["address_in_command"])

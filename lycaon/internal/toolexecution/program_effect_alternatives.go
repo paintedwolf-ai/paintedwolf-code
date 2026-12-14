@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -35,7 +36,7 @@ var compiledAlternativeSpecs = sync.OnceValues(func() (map[string]toolcontract.C
 // operation-specific read-only alternative to native child-effect refusals.
 func enrichNativeEffectRejection(ctx context.Context, surface ProgramSurface, effect NativeEffect, tc tools.ToolContext, err error) {
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || (rejected.Code != "COMMAND_EFFECT_NOT_ALLOWED" && rejected.Code != "COMMAND_OPERATION_NOT_ALLOWED") {
+	if rejected == nil || (rejected.Code != policycode.CommandEffectNotAllowed && rejected.Code != policycode.CommandOperationNotAllowed) {
 		return
 	}
 	if rejected.Data == nil {

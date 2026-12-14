@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -85,7 +86,7 @@ func TestSchemaRecoveryPreservesOperation(t *testing.T) {
 				}
 				tc := tools.ToolContext{Turn: tools.InvocationTurn{TurnToolPlan: surface.plan, TurnOfferedToolNames: surface.offered}}
 				reject := tools.ValidateCallArguments(tool, map[string]any{}, meta.ArgsSchema, tc)
-				if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+				if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 					t.Fatalf("expected argument rejection for %s: %#v", tool, reject)
 				}
 				if reject.Data["tool"] != tool || reject.Data["argument_schema_tool"] != tool {

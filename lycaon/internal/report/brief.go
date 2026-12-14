@@ -7,6 +7,7 @@ import (
 
 	"github.com/johnfercher/maroto/v2/pkg/consts/fontstyle"
 	"github.com/johnfercher/maroto/v2/pkg/props"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 )
 
@@ -84,13 +85,13 @@ func notAcceptedRows(ms *measurer, input ReportInput) []measuredRow {
 func defectLine(d ReportDefect) string {
 	n := max(d.Count, len(d.Subjects))
 	switch d.Code {
-	case DefectClaimUnreported:
+	case policycode.ReportClaimUnreported.String():
 		return fmt.Sprintf("%d review %s no conclusion in it.", n, noun(n, "result has", "results have"))
-	case DefectInventoryUnaccounted:
+	case policycode.ReportInventoryUnaccounted.String():
 		return fmt.Sprintf("%d automated scan result %s no assessment and no set-aside.", n, noun(n, "group has", "groups have"))
-	case DefectFenceUnreadable:
+	case policycode.ReportFenceUnreadable.String():
 		return "Some of what it wrote was not in the report's format and was left out."
-	case DefectDocumentInvalid:
+	case policycode.ReportDocumentInvalid.String():
 		return "Some of its fields break the report format."
 	default:
 		return ""

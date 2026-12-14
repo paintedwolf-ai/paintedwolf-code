@@ -14,10 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -71,7 +72,7 @@ func TestBB05_M07_ContinuedProgramStopCancellationWitness(t *testing.T) {
 	}
 	snap, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, 0)
 	testutil.FailErr(t, "read continued program output", err)
-	if snap.ProgramStopCode != toolrejection.ToolOwnerInterruptedCode || snap.TerminationReason != bgprocess.TerminationStoppedByAgent {
+	if snap.ProgramStopCode != policycode.ToolOwnerInterrupted.String() || snap.TerminationReason != bgprocess.TerminationStoppedByAgent {
 		t.Fatalf("continued program terminal state = %+v", snap)
 	}
 }
@@ -115,7 +116,7 @@ func TestBB05_M07_ContinuedProgramStopDispatchAndPositiveCounterpart(t *testing.
 							return toolcontract.ProducerResult{
 								Status:          130,
 								Terminal:        toolcontract.ProducerInterrupted,
-								StopCode:        toolrejection.ToolOwnerInterruptedCode,
+								StopCode:        policycode.ToolOwnerInterrupted,
 								EffectCertainty: toolcontract.NoEffect,
 							}, ctx.Err()
 						}
@@ -171,7 +172,7 @@ func TestBB05_M07_ContinuedProgramStopDispatchAndPositiveCounterpart(t *testing.
 			}
 			snap, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, 0)
 			testutil.FailErr(t, "read stopped continuation output", err)
-			if snap.ProgramStopCode != toolrejection.ToolOwnerInterruptedCode || snap.TerminationReason != bgprocess.TerminationStoppedByAgent {
+			if snap.ProgramStopCode != policycode.ToolOwnerInterrupted.String() || snap.TerminationReason != bgprocess.TerminationStoppedByAgent {
 				t.Fatalf("stopped continuation terminal state = %+v", snap)
 			}
 		})
