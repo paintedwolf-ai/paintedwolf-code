@@ -90,6 +90,13 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/decisions/sql.go:Put", Reason: "stores a decision surfaced by worker completion"},
 	{Key: "internal/session/decisions/sql.go:Clear", Reason: "removes a decision after the worker resumes"},
 
+	// Mid-turn note repair targets are internal coordinator state with no wire
+	// event of their own; PublishMidTurnNoteRepairTx announces only the
+	// appended agent_note transcript message.
+	{Key: "internal/session/store/completion_cues.go:CreatePendingMidTurnNoteRepair", Reason: "records an internal pending mid-turn note repair target; no wire event carries repair targets"},
+	{Key: "internal/session/store/completion_cues.go:RetirePendingMidTurnNoteRepair", Reason: "retires an internal pending mid-turn note repair target; no wire event carries repair targets"},
+	{Key: "internal/session/store/completion_cues.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
+
 	// Worker and workflow internal receipts and leases.
 	{Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},

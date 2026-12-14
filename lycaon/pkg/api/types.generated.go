@@ -2581,6 +2581,8 @@ type CompletionReportMeta struct {
 	SetAsides []CompletionReportSetAside `json:"set_asides,omitempty"`
 	// Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
 	Defects []CompletionReportDefect `json:"defects,omitempty"`
+	// Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot.
+	VerificationSummary *CompletionReportVerificationSummary `json:"verification_summary,omitempty"`
 }
 
 // CompletionReportRating The report's own answer to the workflow's rating question, made from all the run's work: one declared level and the reason for it.
@@ -2591,6 +2593,18 @@ type CompletionReportRating struct {
 	Why string `json:"why"`
 }
 
+// CompletionReportRequestedCheck Primary declared verification objective for the closeout.
+type CompletionReportRequestedCheck struct {
+	ObjectiveID string `json:"objective_id"`
+	Subject     string `json:"subject"`
+	Version     string `json:"version,omitempty"`
+	Assertion   string `json:"assertion,omitempty"`
+	Selector    string `json:"selector,omitempty"`
+	Expected    string `json:"expected,omitempty"`
+	Decision    string `json:"decision"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 // CompletionReportSetAside Scanner groups accounted for together: named by id, or selected as every group one scanner reported entirely inside the listed path globs.
 type CompletionReportSetAside struct {
 	ScanGroupIds []string `json:"scan_group_ids,omitempty"`
@@ -2598,6 +2612,46 @@ type CompletionReportSetAside struct {
 	Paths        []string `json:"paths,omitempty"`
 	// Why these groups need no assessment of their own.
 	Reason string `json:"reason"`
+}
+
+// CompletionReportVerificationAttempt One host-observed verification attempt or check observation.
+type CompletionReportVerificationAttempt struct {
+	CheckRef string `json:"check_ref"`
+	// Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
+	ToolCallID         string `json:"tool_call_id,omitempty"`
+	DisplayName        string `json:"display_name"`
+	ObjectiveID        string `json:"objective_id,omitempty"`
+	Subject            string `json:"subject,omitempty"`
+	ObservedVersion    string `json:"observed_version,omitempty"`
+	ObjectiveDecision  string `json:"objective_decision,omitempty"`
+	RunDisposition     string `json:"run_disposition"`
+	ExecutionState     string `json:"execution_state"`
+	ObservedVerdict    string `json:"observed_verdict,omitempty"`
+	ExitCode           *int   `json:"exit_code,omitempty"`
+	AssertionSatisfied *bool  `json:"assertion_satisfied,omitempty"`
+	SourceMatch        string `json:"source_match"`
+	Coverage           string `json:"coverage"`
+	PriorUserIntent    bool   `json:"prior_user_intent,omitempty"`
+	DetailRef          string `json:"detail_ref,omitempty"`
+	StaleReason        string `json:"stale_reason,omitempty"`
+	RefusalCode        string `json:"refusal_code,omitempty"`
+}
+
+// CompletionReportVerificationSummary Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence.
+type CompletionReportVerificationSummary struct {
+	RequestedCheck *CompletionReportRequestedCheck       `json:"requested_check,omitempty"`
+	Attempts       []CompletionReportVerificationAttempt `json:"attempts"`
+	OmittedCount   int                                   `json:"omitted_count"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CompletionReportVerificationSummary) MarshalJSON() ([]byte, error) {
+	type wire CompletionReportVerificationSummary
+	value := wire(v)
+	if value.Attempts == nil {
+		value.Attempts = []CompletionReportVerificationAttempt{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ComposeDecisionPhase

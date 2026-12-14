@@ -454,6 +454,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"offenders_omitted", oarcore.TypeInt, FactTierHost, ""},
 	{"reference_required", oarcore.TypeBool, FactTierHost, ""},
 	{"observed_handles_sample", oarcore.TypeString, FactTierHost, ""},
+	{"mid_turn_repair_token", oarcore.TypeString, FactTierHost, ""},
+	{"mid_turn_repair_reason", oarcore.TypeString, FactTierHost, ""},
 	{"remaining_overlay_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"offenders_sample", oarcore.TypeString, FactTierHost, ""},
 	{"text_action_fenced", oarcore.TypeBool, FactTierHost, ""},

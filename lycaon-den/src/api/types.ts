@@ -12569,6 +12569,52 @@ export interface components {
             /** @description How many subjects there are; larger than the sample when it was capped. */
             count?: number;
         };
+        /** @description Primary declared verification objective for the closeout. */
+        CompletionReportRequestedCheck: {
+            objective_id: string;
+            subject: string;
+            version?: string;
+            assertion?: string;
+            selector?: string;
+            expected?: string;
+            /** @enum {string} */
+            decision: "verified" | "failed" | "unverified" | "skipped";
+            reason?: string;
+        };
+        /** @description One host-observed verification attempt or check observation. */
+        CompletionReportVerificationAttempt: {
+            check_ref: string;
+            /** @description Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise. */
+            tool_call_id?: string;
+            display_name: string;
+            objective_id?: string;
+            subject?: string;
+            observed_version?: string;
+            /** @enum {string} */
+            objective_decision?: "verified" | "failed" | "unverified" | "skipped";
+            /** @enum {string} */
+            run_disposition: "exact" | "related" | "configured_project_check" | "observation";
+            /** @enum {string} */
+            execution_state: "unstarted" | "running" | "executed" | "unknown";
+            /** @enum {string} */
+            observed_verdict?: "passed" | "failed" | "unverifiable" | "skipped";
+            exit_code?: number;
+            assertion_satisfied?: boolean;
+            /** @enum {string} */
+            source_match: "current" | "different_source" | "unknown";
+            /** @enum {string} */
+            coverage: "declared_objective" | "related_attempt" | "project_check" | "undeclared";
+            prior_user_intent?: boolean;
+            detail_ref?: string;
+            stale_reason?: string;
+            refusal_code?: string;
+        };
+        /** @description Host-authored verification summary projected from progress objectives, durable verification settlements, and source-check evidence. */
+        CompletionReportVerificationSummary: {
+            requested_check?: components["schemas"]["CompletionReportRequestedCheck"];
+            attempts: components["schemas"]["CompletionReportVerificationAttempt"][];
+            omitted_count: number;
+        };
         /** @description Identity of a grounded completion report. Present on every message of kind completion_report. Only a run-scoped completion from a workflow with enabled reports can produce a PDF; session and phase completions are ordinary replies without document downloads. */
         CompletionReportMeta: {
             scope: components["schemas"]["CompletionReportScope"];
@@ -12590,6 +12636,8 @@ export interface components {
             set_asides?: components["schemas"]["CompletionReportSetAside"][];
             /** @description Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted. */
             defects?: components["schemas"]["CompletionReportDefect"][];
+            /** @description Host-authored bounded verification summary captured at closeout. Persisted once on the completion message so reload reads the historical snapshot. */
+            verification_summary?: components["schemas"]["CompletionReportVerificationSummary"];
         };
         IndexWarmingMeta: {
             trigger: string;
@@ -34623,6 +34671,9 @@ export type CompletionReportRating = components["schemas"]["CompletionReportRati
 export type CompletionReportSetAside = components["schemas"]["CompletionReportSetAside"];
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
+export type CompletionReportRequestedCheck = components["schemas"]["CompletionReportRequestedCheck"];
+export type CompletionReportVerificationAttempt = components["schemas"]["CompletionReportVerificationAttempt"];
+export type CompletionReportVerificationSummary = components["schemas"]["CompletionReportVerificationSummary"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
