@@ -9,7 +9,7 @@ import threading
 from episode_runtime import execute, assert_execution_quiescence
 from capture_storage import cleanup_private_config
 from application_environment import isolated_command
-from progress import save, timestamp
+from progress import failure_receipt, save, timestamp
 from snapshot import identity
 from vocab_catalog import model_eligibility_roles
 from smoke import Application
@@ -81,8 +81,8 @@ def probe(run, private, model, cancelled):
                        'failure_kind':'harness', 'attempt':str(attempt.relative_to(run))}
             save(final, {**receipt, 'configuration_sha256':binding, 'completed_at':timestamp()})
             return receipt
-        save(attempt/'disposition.json', {'action':'retry', 'retry_at':time.time() + recovery_delay(number), 'failure':{
-            'kind':receipt.get('failure_kind','provider'), 'code':receipt['code'], 'retryable':receipt['retryable']}})
+        save(attempt/'disposition.json', {'action':'retry', 'retry_at':time.time() + recovery_delay(number),
+            'failure': failure_receipt(receipt.get('failure_kind', 'provider'), receipt['code'], retryable=receipt['retryable'])})
         recovery = infrastructure_recovery(root)
         if recovery['exhausted']:
             exhausted = {**receipt, 'retryable':False, 'code':'infrastructure_recovery_exhausted',
@@ -136,8 +136,8 @@ class Admission:
         if not failures:
             return None
         receipt = failures[0]
-        return {'blocked':'provider_preflight', 'failure':{
-            'kind':receipt.get('failure_kind','provider'), 'code':receipt['code'], 'retryable':False},
+        return {'blocked':'provider_preflight', 'failure': failure_receipt(
+            receipt.get('failure_kind', 'provider'), receipt['code'], retryable=False),
             'preflight_failures':failures}
 
 

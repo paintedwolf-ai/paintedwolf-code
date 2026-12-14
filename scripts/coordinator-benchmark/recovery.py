@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import urllib.error
-from progress import save
+from progress import failure_receipt, save
 from grading_identity import report_lease, select_report
 from snapshot import ROOT, file_hash
 
@@ -87,7 +87,7 @@ def report_exit_status(path, returncode):
         return status
     except (OSError, ValueError, KeyError, TypeError):
         return {'phase': 'blocked', 'retryable': False,
-                'failure': {'kind': 'harness', 'code': 'grading_receipt_invalid', 'retryable': False}}
+                'failure': failure_receipt('harness', 'grading_receipt_invalid', retryable=False)}
 
 
 def grade_once(directory):
@@ -101,7 +101,7 @@ def grade_once(directory):
         status = report_exit_status(path, returncode)
     except OSError as error:
         status = {'phase': 'blocked', 'retryable': True, 'failure': {
-            'kind': 'harness', 'code': 'grading_launch_failed', 'retryable': True, 'errno': error.errno}}
+            **failure_receipt('harness', 'grading_launch_failed', retryable=True), 'errno': error.errno}}
     save(path, status)
     code = int(returncode != 0 or status['phase'] == 'blocked')
     save(directory / 'verdict.json', {'returncode': code, 'report_returncode': returncode, 'status': status})
@@ -157,7 +157,7 @@ def grading_attempts(directory, run, progress, cancelled):
         if result['kind'] in {'interrupted', 'worker_failed'} or (
                 report_returncode is not None and report_returncode < 0):
             status = {'phase': 'blocked', 'retryable': True,
-                      'failure': {'kind': 'harness', 'code': 'grading_execution_interrupted', 'retryable': True},
+                      'failure': failure_receipt('harness', 'grading_execution_interrupted', retryable=True),
                       'execution': result}
             if verdict is not None:
                 status['report_returncode'] = verdict['report_returncode']
