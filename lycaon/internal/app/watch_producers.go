@@ -151,7 +151,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
 		var outcome string
 		switch api.WorkerSummaryStatus(status) {
-		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusOpen:
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
 			outcome = "satisfied"
 		case api.WorkerSummaryStatusFailed:
 			outcome = "failed"
@@ -214,14 +214,17 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch api.WorkerSummaryStatus(j.status) {
-				case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusPartial:
+				switch j.status {
+				case "completed", "complete", "failed", "partial":
+					st := j.status
+					if st == "completed" {
+						st = "complete"
+					}
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       j.status,
+						Status:       st,
 					})
-				case api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision:
 				}
 			}
 		}

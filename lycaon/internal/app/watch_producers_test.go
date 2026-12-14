@@ -175,12 +175,21 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 		matched: map[string]bool{},
 	}
 	failure := probe.register(t, awaitstore.Condition{Kind: "worker_failed", Handles: []string{"job-failed"}}, watch.Authority{})
-	for _, st := range []string{"complete", "failed", "needs_decision"} {
+	held := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{"job-held"}}, watch.Authority{})
+	unknown := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{"job-unknown"}}, watch.Authority{})
+	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
 		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
+	}
+	if bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-unknown", "future_unknown", "done") {
+		t.Fatal("unknown summary status must be rejected")
 	}
 
 	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
 	probe.expectMatch(t, failure, "worker_failed")
+	probe.expectMatch(t, held, "held")
+	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown); err != nil || insp.LatestMatch != nil {
+		t.Fatalf("unknown summary status unexpectedly matched: insp=%+v err=%v", insp, err)
+	}
 
 	repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: rootDir})
 	testutil.FailErr(t, "close resources", (&ServeApp{resources: res}).Close())
