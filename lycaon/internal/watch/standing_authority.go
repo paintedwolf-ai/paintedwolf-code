@@ -158,7 +158,25 @@ func (e *StandingEngine) reviewedWatch(ctx context.Context, q db.DBTX, actor, pr
 			return StandingWatch{}, err
 		}
 	}
+	if action == resumeWatch {
+		if err := verifyNewChatRoot(ctx, q, projectID, sw.Target); err != nil {
+			return StandingWatch{}, err
+		}
+	}
 	return sw, nil
+}
+
+// CreateReserved selects exactly the primary project root for a new chat.
+// Existing sessions remain valid after the last folder is detached.
+func verifyNewChatRoot(ctx context.Context, q db.DBTX, projectID string, target StandingTarget) error {
+	if target.Kind != "new_chat" {
+		return nil
+	}
+	_, err := db.New(q).GetPrimaryProjectRoot(ctx, projectID)
+	if db.IsNoRows(err) {
+		return invalidField("target.kind", "Attach a project folder or choose an existing chat before scheduling a new chat.")
+	}
+	return err
 }
 
 func verifyStandingRoots(ctx context.Context, q db.DBTX, projectID string, auth Authority, conditions []awaitstore.Condition, gate *awaitstore.Condition) error {
@@ -179,7 +197,14 @@ func (e *StandingEngine) verifyCapture(ctx context.Context, q db.DBTX, actor str
 	if err := requireActor(ctx, q, in.ProjectID, actor, ""); err != nil {
 		return err
 	}
-	return verifyStandingRoots(ctx, q, in.ProjectID, in.Authority, in.Conditions, in.Gate)
+	return verifyStandingBindings(ctx, q, in)
+}
+
+func verifyStandingBindings(ctx context.Context, q db.DBTX, in preparedStandingInput) error {
+	if err := verifyStandingRoots(ctx, q, in.ProjectID, in.Authority, in.Conditions, in.Gate); err != nil {
+		return err
+	}
+	return verifyNewChatRoot(ctx, q, in.ProjectID, in.Target)
 }
 
 func authorizeStandingUse(ctx context.Context, e *StandingEngine, sw StandingWatch) (bool, error) {
@@ -215,6 +240,12 @@ func standingAccessLoss(ctx context.Context, e *StandingEngine, q db.DBTX, sw St
 	if err := verifyStandingRoots(ctx, q, sw.ProjectID, sw.Authority, sw.Conditions, sw.Gate); err != nil {
 		if errors.As(err, &invalid) {
 			return "source_unavailable", nil
+		}
+		return "", err
+	}
+	if err := verifyNewChatRoot(ctx, q, sw.ProjectID, sw.Target); err != nil {
+		if errors.As(err, &invalid) {
+			return "target_unavailable", nil
 		}
 		return "", err
 	}

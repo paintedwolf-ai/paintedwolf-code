@@ -255,7 +255,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if stopped || liveAgent.Lifecycle.Revision != agentReg.Lifecycle.Revision || liveAgent.Owner != agentReg.Owner {
 		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch changed or ended"}
 	}
-	if err := verifyStandingRoots(ctx, tx, prepared.ProjectID, prepared.Authority, prepared.Conditions, prepared.Gate); err != nil {
+	if err := verifyStandingBindings(ctx, tx, prepared); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	allowed, _, err := checkWatchAuthority(e.store, ctx, liveAgent)
