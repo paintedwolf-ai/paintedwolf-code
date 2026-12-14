@@ -682,3 +682,12 @@ var (
 	WritePathDenied                             = Code{"WRITE_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	WriteScopeDenied                            = Code{"WRITE_SCOPE_DENIED", api.ToolResultUiVisibilityBenign}
 )
+
+// ApprovalOutcomes returns the outcomes declared by the stock approval catalog.
+func ApprovalOutcomes() []Code {
+	return []Code{
+		ApprovalCanceled,
+		ApprovalDenied,
+		ApprovalExpired,
+	}
+}
