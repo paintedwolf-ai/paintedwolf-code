@@ -4,6 +4,7 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileVersionView } from "./file-version.ts";
 import {
+  restoreListedCommit,
   restoreRetainedVersion,
   versionRestoreDisabledReason,
   versionRestoreOffered,
@@ -204,5 +205,102 @@ describe("file version restore", () => {
       undefined,
     );
     expect(result).toMatchObject({ ok: true, undo: { kind: "delete", rootId: buffer.rootId, path: buffer.path } });
+  });
+
+  it("omits fallback undo when buffer encoding is unavailable and uses declared encoding when present", async () => {
+    const baseHistory = {
+      status: "ready" as const,
+      gitStatus: "ready" as const,
+      current: { state: "content" as const, sha256: loadedBuffer().baseSha256 ?? undefined },
+      versions: [],
+      commits: [],
+      arrivals: [],
+      gitHistoryState: "available" as const,
+      trackedSince: null,
+      nextVersionsCursor: null,
+      nextGitCursor: null,
+      loadingMore: false,
+    };
+
+    const noEncodingBuffer = { ...loadedBuffer(), fileId: "file-main", encoding: null };
+    const restoreNoEncoding = vi.fn().mockResolvedValue({
+      version_id: "version-old",
+      file_id: noEncodingBuffer.fileId,
+      root_id: noEncodingBuffer.rootId,
+      path: noEncodingBuffer.path,
+      state: "content",
+      sha256: "older-sha",
+      changed: true,
+    });
+    const noEncodingResult = await restoreRetainedVersion({
+      client: stubClient({ restoreProjectSourceVersion: restoreNoEncoding }),
+      projectId: "project-1",
+      buffer: noEncodingBuffer,
+      history: baseHistory,
+      versionId: "version-old",
+    });
+    expect(noEncodingResult).toMatchObject({ ok: true, undo: undefined });
+
+    const utf8Buffer = { ...loadedBuffer(), fileId: "file-main", encoding: "utf-8" as const };
+    const putResult = await restoreRetainedVersion({
+      client: stubClient({ restoreProjectSourceVersion: restoreNoEncoding }),
+      projectId: "project-1",
+      buffer: utf8Buffer,
+      history: baseHistory,
+      versionId: "version-old",
+    });
+    expect(putResult).toMatchObject({
+      ok: true,
+      undo: { kind: "put", encoding: "utf-8", baseSha256: "older-sha" },
+    });
+
+    const restoreAbsent = vi.fn().mockResolvedValue({
+      version_id: "version-old",
+      file_id: utf8Buffer.fileId,
+      root_id: utf8Buffer.rootId,
+      path: utf8Buffer.path,
+      state: "absent",
+      changed: true,
+    });
+    const createResult = await restoreRetainedVersion({
+      client: stubClient({ restoreProjectSourceVersion: restoreAbsent }),
+      projectId: "project-1",
+      buffer: utf8Buffer,
+      history: baseHistory,
+      versionId: "version-old",
+    });
+    expect(createResult).toMatchObject({
+      ok: true,
+      undo: { kind: "create", encoding: "utf-8" },
+    });
+
+    const restoreProjectSourceCommitState = vi.fn().mockResolvedValue({
+      commit: "abcdef1234567",
+      file_id: noEncodingBuffer.fileId,
+      root_id: noEncodingBuffer.rootId,
+      path: noEncodingBuffer.path,
+      state: "content",
+      sha256: "commit-sha",
+      changed: true,
+    });
+    const commitResult = await restoreListedCommit({
+      client: stubClient({ restoreProjectSourceCommitState }),
+      projectId: "project-1",
+      buffer: noEncodingBuffer,
+      history: baseHistory,
+      entry: {
+        commit: {
+          commit: "abcdef1234567",
+          subject: "Old commit",
+          author_name: "Author",
+          authored_at: "2026-08-23T10:00:00Z",
+          change_kind: "modified",
+          source_path: noEncodingBuffer.path,
+          blob_oid: "blob-123",
+        },
+        previousBlobOid: null,
+      },
+    });
+    expect(commitResult).toMatchObject({ ok: true, undo: undefined });
   });
 });
