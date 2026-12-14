@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ProviderMeta } from "../../api/types.ts";
 import { includedProvider } from "../../test/local-generation-fixture.ts";
 import { groupProvidersByKind, isIncludedProvider, providerPickerGroup, providerStatusLabel } from "./models-editor-model.ts";
 import { localGenerationView } from "./local-generation-model.ts";
@@ -6,13 +7,14 @@ import { localGenerationView } from "./local-generation-model.ts";
 describe("included model readiness", () => {
   it("keeps the bundled provider first in the local group", () => {
     const included = includedProvider();
+    const withPatch = (patch: Partial<ProviderMeta>): ProviderMeta => ({ ...included, ...patch });
     expect(isIncludedProvider(included)).toBe(true);
-    expect(isIncludedProvider({ ...included, id: "custom-local", kind: "custom-local" })).toBe(true);
-    expect(isIncludedProvider({ ...included, local_runtime: undefined })).toBe(true);
-    expect(isIncludedProvider({ ...included, bundled_runtime: false })).toBe(false);
-    expect(isIncludedProvider({ ...included, bundled_runtime: false, local_runtime: undefined })).toBe(false);
-    expect(isIncludedProvider({ ...included, bundled_runtime: undefined })).toBe(false);
-    expect(isIncludedProvider({ ...included, bundled_runtime: undefined, local_runtime: undefined })).toBe(false);
+    expect(isIncludedProvider(withPatch({ id: "custom-local", kind: "custom-local" }))).toBe(true);
+    expect(isIncludedProvider(withPatch({ local_runtime: undefined }))).toBe(true);
+    expect(isIncludedProvider(withPatch({ bundled_runtime: false }))).toBe(false);
+    expect(isIncludedProvider(withPatch({ bundled_runtime: false, local_runtime: undefined }))).toBe(false);
+    expect(isIncludedProvider(withPatch({ bundled_runtime: undefined }))).toBe(false);
+    expect(isIncludedProvider(withPatch({ bundled_runtime: undefined, local_runtime: undefined }))).toBe(false);
     expect(providerPickerGroup(included)).toBe("local");
     expect(groupProvidersByKind([included])[0]?.kind).toBe("nativegen");
   });
