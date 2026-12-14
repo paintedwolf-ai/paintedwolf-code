@@ -143,13 +143,12 @@ func TestTurnReceiptOutcomesDriveWatchChargeLedger(t *testing.T) {
 		client := scriptedTurnStreamClient{fn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 			streamCalls++
 			ch := make(chan modelcall.StreamChunk, 2)
-			ch <- modelcall.StreamChunk{Delta: "Done."}
+			ch <- modelcall.StreamChunk{Content: "Done."}
 			ch <- modelcall.StreamChunk{
 				Done: true,
-				Usage: &modelcall.TokenUsage{
+				Usage: modelcall.TokenUsage{
 					PromptTokens:     100,
 					CompletionTokens: 20,
-					TotalTokens:      120,
 				},
 			}
 			close(ch)
