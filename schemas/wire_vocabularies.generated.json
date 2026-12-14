@@ -1208,6 +1208,28 @@
         "closed"
       ]
     },
+    "CoverageDisposition": {
+      "values": [
+        "satisfied",
+        "covered",
+        "immaterial",
+        "material_open",
+        "essential_open"
+      ],
+      "groups": {
+        "gap": [
+          "covered",
+          "immaterial",
+          "material_open",
+          "essential_open"
+        ],
+        "obligation": [
+          "satisfied",
+          "material_open",
+          "essential_open"
+        ]
+      }
+    },
     "DetectionPackRejectCode": {
       "values": [
         "project_unknown_id",

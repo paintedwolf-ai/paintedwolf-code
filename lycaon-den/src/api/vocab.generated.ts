@@ -79,6 +79,7 @@ import type {
   CoordinatorBatchPhase,
   CostEstimateCoverage,
   CostScope,
+  CoverageDisposition,
   DetectionPackRejectCode,
   DraftStatus,
   EditorActionPreset,
@@ -1312,6 +1313,14 @@ export const COST_SCOPE = {
   SESSION: "session",
   PROJECT: "project",
 } as const satisfies Record<string, CostScope>;
+
+export const COVERAGE_DISPOSITION = {
+  SATISFIED: "satisfied",
+  COVERED: "covered",
+  IMMATERIAL: "immaterial",
+  MATERIAL_OPEN: "material_open",
+  ESSENTIAL_OPEN: "essential_open",
+} as const satisfies Record<string, CoverageDisposition>;
 
 export const DETECTION_PACK_REJECT_CODE = {
   PROJECT_UNKNOWN_ID: "project_unknown_id",

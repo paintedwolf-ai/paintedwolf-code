@@ -12837,6 +12837,11 @@ export interface components {
             reason: string;
             paths?: string[];
         };
+        /**
+         * @description A reviewer's assessment of a coverage obligation or gap.
+         * @enum {string}
+         */
+        CoverageDisposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
         CitationGroundingCitedEvidence: {
             /** @description Host-minted evidence handle resolved from the session ledger. */
             handle?: string;
@@ -12853,8 +12858,7 @@ export interface components {
         };
         CoverageAssessment: {
             id: string;
-            /** @enum {string} */
-            disposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
+            disposition: components["schemas"]["CoverageDisposition"];
             reason: string;
             obligations?: string[];
             cited_evidence: components["schemas"]["CitationGroundingCitedEvidence"][];
@@ -35018,6 +35022,7 @@ export type WorkerInstructReceipt = components["schemas"]["WorkerInstructReceipt
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
+export type CoverageDisposition = components["schemas"]["CoverageDisposition"];
 export type CitationGroundingCitedEvidence = components["schemas"]["CitationGroundingCitedEvidence"];
 export type CoverageAssessment = components["schemas"]["CoverageAssessment"];
 export type CoverageReview = components["schemas"]["CoverageReview"];
