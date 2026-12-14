@@ -51,6 +51,9 @@ func TestPythonLongInlineScriptKeepsTitleAcrossRunningSettledReopen(t *testing.T
 	if call.Action == nil || call.Action.Label != "Generate quarterly PDF" {
 		t.Fatalf("running action label = %+v, want %q", call.Action, "Generate quarterly PDF")
 	}
+	if call.Action.Ran.Text != "x = 1" {
+		t.Fatalf("running action ran = %q, want bounded first line %q", call.Action.Ran.Text, "x = 1")
+	}
 	if _, hasCode := call.Args["code"]; hasCode {
 		t.Fatal("preview should drop oversized code")
 	}
@@ -74,11 +77,56 @@ func TestPythonLongInlineScriptKeepsTitleAcrossRunningSettledReopen(t *testing.T
 		if res.Action == nil || res.Action.Label != "Generate quarterly PDF" {
 			t.Fatalf("%s: settled action label = %+v, want %q", pass, res.Action, "Generate quarterly PDF")
 		}
+		if res.Action.Ran.Text != "x = 1" {
+			t.Fatalf("%s: settled action ran = %q, want bounded first line %q", pass, res.Action.Ran.Text, "x = 1")
+		}
 		if _, hasCode := res.ToolArgs["code"]; hasCode {
 			t.Fatalf("%s: result preview should drop oversized code", pass)
 		}
 		if res.ToolArgs["purpose"] != "Generate quarterly PDF" {
 			t.Fatalf("%s: result preview lost purpose: %+v", pass, res.ToolArgs)
+		}
+	}
+
+	// Long single-line code is bounded identically on running, settled, and reopened messages.
+	longSingleLine := "print('" + strings.Repeat("a", 5000) + "')"
+	singleArgs := map[string]any{"code": longSingleLine, "purpose": "Single line run"}
+	singleAsst := api.Message{
+		ID:        "m-asst-single",
+		Role:      api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: "call-py-single", Name: "python", Args: singleArgs}},
+	}
+	singleRes := api.Message{
+		ID:   "m-res-single",
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			ToolCallID: "call-py-single",
+			Tool:       "python",
+			ToolArgs:   singleArgs,
+			Content:    `{"exit_code":0}`,
+		},
+	}
+	singleRunning := TranscriptMessage(singleAsst).ToolCalls[0]
+	if singleRunning.ArgsRef == nil {
+		t.Fatal("expected ArgsRef for long single-line python code")
+	}
+	if _, hasCode := singleRunning.Args["code"]; hasCode {
+		t.Fatal("single-line preview should drop oversized code")
+	}
+	if singleRunning.Action == nil || len([]rune(singleRunning.Action.Ran.Text)) > 96 || !strings.HasPrefix(singleRunning.Action.Ran.Text, "print('aaa") {
+		t.Fatalf("running single-line action ran = %+v, want bounded prefix (<= 96 runes)", singleRunning.Action)
+	}
+	singleRetained, _, err := RetainedContent(singleAsst, "tool_args", "call-py-single")
+	if err != nil || len(singleRetained) <= InlineArgumentsBytes {
+		t.Fatalf("RetainedContent(single-line) = (len=%d, err=%v), want full code", len(singleRetained), err)
+	}
+	for _, pass := range []string{"settled", "reopened"} {
+		proj := TranscriptMessage(singleRes).ToolResult
+		if proj.ToolArgsRef == nil {
+			t.Fatalf("%s: expected ToolArgsRef for long single-line python code", pass)
+		}
+		if proj.Action == nil || proj.Action.Ran.Text != singleRunning.Action.Ran.Text {
+			t.Fatalf("%s: single-line action ran = %+v, want %q", pass, proj.Action, singleRunning.Action.Ran.Text)
 		}
 	}
 }
