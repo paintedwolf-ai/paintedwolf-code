@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -47,21 +46,12 @@ var strictConfigRows = []strictCheck{
 		label: "tool-profiles",
 		glob:  "packs/painted-wolf/*/tools/profiles/*.yaml",
 		decode: func(raw []byte) error {
-			var v struct {
-				ID              string                            `yaml:"id"`
-				Description     string                            `yaml:"description"`
-				Tools           map[string]sandbox.ToolMode       `yaml:"tools"`
-				DenyTools       []string                          `yaml:"deny_tools"`
-				MCPDeny         []string                          `yaml:"mcp_deny"`
-				ReadScope       string                            `yaml:"read_scope"`
-				WriteScope      string                            `yaml:"write_scope"`
-				ReadScopes      []string                          `yaml:"read_scopes"`
-				WriteScopes     []string                          `yaml:"write_scopes"`
-				WaitConditions  []string                          `yaml:"wait_conditions"`
-				WatchConditions []string                          `yaml:"watch_conditions"`
-				CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+			scopes, err := sandbox.LoadPathScopes()
+			if err != nil {
+				return err
 			}
-			return config.DecodeYAML(raw, &v)
+			_, err = sandbox.ParseToolProfile(raw, scopes)
+			return err
 		},
 	},
 	{

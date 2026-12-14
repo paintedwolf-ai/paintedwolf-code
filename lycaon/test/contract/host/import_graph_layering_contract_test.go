@@ -140,11 +140,18 @@ func layeringRules() []layeringRule {
 			// Contribution compiles against shared language and theme vocabularies
 			// and the declared platform set, a leaf with no internal imports.
 			allowImports: []string{
+				modulePath + "/internal/contributionkind",
 				modulePath + "/internal/filekind",
 				modulePath + "/internal/hostos",
 				modulePath + "/internal/theme",
 			},
 			why: "contribution provides pure parsing/validation and the immutable compiled set; filesystem, resolver, and wire access live in their respective packages",
+		},
+		{
+			name:      "contributionkind remains a vocabulary leaf",
+			fromGlob:  modulePath + "/internal/contributionkind",
+			forbidden: modulePath + "/internal/",
+			why:       "neutral contribution kind identifiers and inventory root mappings are shared by pack resolution and contribution compilation without pulling semantics below resolution",
 		},
 		{
 			name:      "extpacks must not import extensionstate",

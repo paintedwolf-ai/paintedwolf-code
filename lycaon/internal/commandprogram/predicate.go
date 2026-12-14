@@ -62,5 +62,5 @@ func BooleanBuiltin(ctx context.Context, name string, args []string) (toolcontra
 }
 
 func predicateResult(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: status < 2, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: status < 2, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }

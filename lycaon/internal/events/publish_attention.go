@@ -11,12 +11,7 @@ import (
 
 // AttentionLifecycleTopic is true for topics whose delivery changes the attention view.
 func AttentionLifecycleTopic(topic api.EventTopic) bool {
-	switch topic {
-	case api.EventTopicSession, api.EventTopicProject, api.EventTopicCheckpoint, api.EventTopicWorkflow:
-		return true
-	default:
-		return false
-	}
+	return topicTable[topic].attentionLifecycle
 }
 
 // AttentionRebuildWindow coalesces attention rebuilds. Each build walks every

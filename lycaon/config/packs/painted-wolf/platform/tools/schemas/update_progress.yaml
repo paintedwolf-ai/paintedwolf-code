@@ -1,5 +1,6 @@
 description: >-
   Edit progress rows by ID and acknowledge settled worker results.
+path_arguments: []
 schema:
   type: object
   minProperties: 1

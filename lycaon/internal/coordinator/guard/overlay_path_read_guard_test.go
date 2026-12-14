@@ -1,10 +1,14 @@
 package guard_test
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -100,5 +104,34 @@ func TestObserveCoordinatorWorkerBranchPathChecksEveryCandidate(t *testing.T) {
 				t.Fatalf("worker path hidden by earlier primary path: %+v", gc.RejectData)
 			}
 		})
+	}
+}
+
+// A worker-branch path is found in every argument every bundled tool schema
+// declares, at its declared nesting, not only in path-named arguments.
+func TestObserveCoordinatorWorkerBranchPathChecksEveryDeclaredArgument(t *testing.T) {
+	schemas, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/tools/schemas"))
+	testutil.FailErr(t, "load tool schemas", err)
+	for tool := range schemas.Tools {
+		meta, ok := schemas.ToolMeta(tool)
+		if !ok {
+			continue
+		}
+		for _, field := range toolschema.ArgFieldPaths(meta.ArgsSchema) {
+			args := map[string]any{}
+			node := args
+			parts := strings.Split(field, ".")
+			for _, part := range parts[:len(parts)-1] {
+				child := map[string]any{}
+				node[part] = []any{child}
+				node = child
+			}
+			node[parts[len(parts)-1]] = testSandboxReadPath
+			gc := oar.NewGuardContext()
+			guard.ObserveCoordinatorWorkerBranchPath(&api.Session{ID: "parent", AgentType: "coordinator"}, tool, args, gc)
+			if !gc.Workers.PathIsWorkerBranch {
+				t.Errorf("%s argument %s: worker-branch path not observed", tool, field)
+			}
+		}
 	}
 }

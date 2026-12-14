@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,10 +57,10 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	if s == nil || s.Journal.db == nil || s.recorder == nil || effect.Record.ProjectID == "" {
 		return nil, fmt.Errorf("durable source mutation service required")
 	}
-	kind := string(effect.Record.Op)
-	if kind != "create" && kind != "write" && kind != "rename" && kind != "delete" {
-		return nil, fmt.Errorf("unsupported native source effect %q", kind)
+	if !slices.Contains(api.AllSourceChangeOpValues(), effect.Record.Op) {
+		return nil, fmt.Errorf("unsupported native source effect %q", effect.Record.Op)
 	}
+	kind := string(effect.Record.Op)
 	effect.Record.BeforeSize = max(effect.Record.BeforeSize, int64(len(effect.Record.Before)))
 	effect.Record.AfterSize = max(effect.Record.AfterSize, int64(len(effect.Record.After)))
 	if len(effect.Record.Before) > sourceblob.MaxRevisionContentBytes {
@@ -130,15 +131,16 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	effect.Record.OperationID = id
 	effect.Record.TS = now
 	effect.Change.TS = now
+	// Each source change op names the plan kind that records it.
 	plan := sourceMutationPlan{
 		sourceMutationAttribution: sourceMutationAttribution{ProjectID: effect.Record.ProjectID},
-		Kind:                      kind,
+		Kind:                      sourcePlanKind(kind),
 		Changed:                   true,
 		AgentEffect:               &effect,
 		Response:                  json.RawMessage(`{}`),
 	}
 	row := &sourceMutationRow{freshOperation: true, ID: id, ProjectID: plan.ProjectID, Kind: kind,
-		InputDigest: digestHex, Plan: plan, Status: sourceMutationPrepared,
+		InputDigest: digestHex, Plan: plan, Status: SourceMutationPrepared,
 		CreatedAt: now, UpdatedAt: now}
 	retained = true
 	return &agentSourceMutation{service: s, row: row, release: release}, nil
@@ -151,17 +153,17 @@ func (m *agentSourceMutation) Finish(ctx context.Context, effectErr error) error
 		defer func() { m.release = nil }()
 	}
 	ctx = context.WithoutCancel(ctx)
-	if m.row.Status == sourceMutationCommitted {
+	if m.row.Status == SourceMutationCommitted {
 		return effectErr
 	}
 	if effectErr != nil {
 		// Filesystem finalization can fail after the file change takes effect.
 		if err := observeAgentEffect(m.row.Plan.AgentEffect); err != nil {
-			m.row.Status, m.row.Error = sourceMutationDiverged, effectErr.Error()
+			m.row.Status, m.row.Error = SourceMutationDiverged, effectErr.Error()
 			return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
 		}
 	}
-	m.row.Status, m.row.Error = sourceMutationFileApplied, ""
+	m.row.Status, m.row.Error = SourceMutationFileApplied, ""
 	if err := m.service.Journal.update(ctx, m.row); err != nil {
 		return &sourceeffect.AppliedError{OperationID: m.ID(), Cause: errors.Join(effectErr, err)}
 	}
@@ -175,14 +177,14 @@ func (m *agentSourceMutation) Finish(ctx context.Context, effectErr error) error
 }
 
 func (s *SourceMutationService) recoverAgentEffect(ctx context.Context, row *sourceMutationRow) error {
-	if row.Status == sourceMutationPrepared {
+	if row.Status == SourceMutationPrepared {
 		if err := observeAgentEffect(row.Plan.AgentEffect); err != nil {
-			row.Status, row.Error = sourceMutationDiverged, "interrupted file effect could not be confirmed: "+err.Error()
+			row.Status, row.Error = SourceMutationDiverged, "interrupted file effect could not be confirmed: "+err.Error()
 			return s.Journal.update(ctx, row)
 		}
 	}
 	// The applied marker preserves attribution across subsequent file edits.
-	row.Status = sourceMutationFileApplied
+	row.Status = SourceMutationFileApplied
 	if err := s.Journal.update(ctx, row); err != nil {
 		return err
 	}

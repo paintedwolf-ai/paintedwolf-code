@@ -383,11 +383,6 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	if len(out) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathInvalid, map[string]any{
-			"reason": "socket_paths must contain 1 to 8 paths",
-		})
-	}
 	return out, nil
 }
 

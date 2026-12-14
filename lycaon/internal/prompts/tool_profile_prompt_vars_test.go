@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -270,18 +271,30 @@ func TestAgentSurveysProjectTreeByCharacteristic(t *testing.T) {
 	}
 }
 
-func TestAgentIsReadScoutByArchetype(t *testing.T) {
-	if !prompts.AgentIsReadScout("path-explorer") || !prompts.AgentIsReadScout("repo-researcher") {
-		t.Fatal("explore_readonly archetype agents must be read scouts")
+// For every catalog agent: read scouting follows the declared archetype
+// property and web research the declared external capability; an agent the
+// catalog does not know is neither.
+func TestAgentScoutAndResearcherFollowDeclarations(t *testing.T) {
+	contract, err := prompts.LoadPersonaContract()
+	testutil.FailErr(t, "persona contract", err)
+	agents, err := agentdef.LoadEffective()
+	testutil.FailErr(t, "agents", err)
+	type role struct{ scout, external bool }
+	want := map[string]role{"agent-the-catalog-does-not-know": {}}
+	for _, agent := range agents {
+		def := contract.Agents[agent.ID]
+		want[agent.ID] = role{
+			scout:    contract.Archetypes[def.Archetype].SurveyEvidenceRequired,
+			external: slices.Contains(agent.Capabilities, agentdef.CapabilityExternal),
+		}
 	}
-	if prompts.AgentIsReadScout("code-reviewer") {
-		t.Fatal("advisory_gate code-reviewer must not be a read scout")
-	}
-	if prompts.AgentIsReadScout("plan-reviewer") {
-		t.Fatal("plan reviewers must not be read scouts")
-	}
-	if !prompts.AgentIsWebResearcher("web-researcher") {
-		t.Fatal("web-researcher must resolve via web_research profile")
+	for agent, w := range want {
+		if got := prompts.AgentIsReadScout(agent); got != w.scout {
+			t.Errorf("AgentIsReadScout(%q) = %v, archetype declares %v", agent, got, w.scout)
+		}
+		if got := prompts.AgentIsWebResearcher(agent); got != w.external {
+			t.Errorf("AgentIsWebResearcher(%q) = %v, capability declared %v", agent, got, w.external)
+		}
 	}
 }
 

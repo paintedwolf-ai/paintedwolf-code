@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-type SessionPosture string
-
-const (
-	SessionPostureSpec        SessionPosture = "spec"
-	SessionPostureBuild       SessionPosture = "build"
-	SessionPostureOrchestrate SessionPosture = "orchestrate"
-	SessionPostureVet         SessionPosture = "vet"
-)
-
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
 func (s *Session) IsWorkerChild() bool {
 	return s != nil && strings.TrimSpace(s.ParentSessionID) != ""
@@ -319,6 +310,9 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
+	// BlueprintCardPhaseUnknown is a run on a phase that declares no role the
+	// card can show.
+	BlueprintCardPhaseUnknown BlueprintCardPhase = "unknown"
 )
 
 // CompletionReportDefectCode is the rejection code of a document requirement
@@ -406,28 +400,6 @@ const (
 	SourceTreeSectionKindProject SourceTreeSectionKind = "project"
 	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
-)
-
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
-// ContentTrustTier records whether the host trusts the content channel. Trust
-// never grants instruction authority.
-type ContentTrustTier string
-
-const (
-	ContentTrustTierTrusted   ContentTrustTier = "trusted"
-	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
-	ContentTrustTierUnknown   ContentTrustTier = "unknown"
 )
 
 // MessageReferenceKind identifies a retrieval target.
@@ -612,16 +584,6 @@ func (q TranscriptPageQuery) EffectiveLimit() int {
 	return q.Limit
 }
 
-// WorkerSummaryLegSucceeded reports output eligible for synthesis or merge.
-func WorkerSummaryLegSucceeded(status WorkerSummaryStatus) bool {
-	switch status {
-	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
-		return true
-	default:
-		return false
-	}
-}
-
 // CitationVerdict is the three-tier host resolution outcome on citation wire fields.
 type CitationVerdict string
 
@@ -670,17 +632,6 @@ const (
 	ToolResultUiVisibilityBenign ToolResultUiVisibility = "benign"
 )
 
-// InvocationStatus is the durable state of one registered tool call.
-type InvocationStatus string
-
-const (
-	InvocationStatusRunning     InvocationStatus = "running"
-	InvocationStatusCompleted   InvocationStatus = "completed"
-	InvocationStatusRejected    InvocationStatus = "rejected"
-	InvocationStatusError       InvocationStatus = "error"
-	InvocationStatusInterrupted InvocationStatus = "interrupted"
-)
-
 // Failure classes say whose fault an invocation outcome was.
 const (
 	// FailureClassOwnerError reports failure during subsystem execution.
@@ -699,19 +650,28 @@ const (
 	FailureClassHostFault = "host_fault"
 )
 
-// CallerFault reports whether this outcome describes something the caller did.
-// Only these belong in repetition accounting. An outcome with no failure
-// recorded is a plain rejection and counts.
-func (f *InvocationFailure) CallerFault() bool {
-	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
+// failureClassCallerFault declares, for each failure class, whether the
+// outcome describes something the caller did. Only caller faults belong in
+// repetition accounting.
+var failureClassCallerFault = map[string]bool{
+	FailureClassOwnerError:             false,
+	FailureClassHostRejection:          true,
+	FailureClassPolicyRejection:        true,
+	FailureClassContentPolicyRejection: true,
+	FailureClassIsolationRejection:     true,
+	FailureClassHostFault:              false,
 }
 
-// SourceVerdict enumerates the terminal readings of a source run.
-const (
-	SourceVerdictPassed       = "passed"
-	SourceVerdictFailed       = "failed"
-	SourceVerdictUnverifiable = "unverifiable"
-)
+// CallerFault reports whether this outcome describes something the caller did.
+// An outcome with no failure recorded is a plain rejection and counts; so does
+// a class nothing declares, since repetition accounting must not miss it.
+func (f *InvocationFailure) CallerFault() bool {
+	if f == nil {
+		return true
+	}
+	fault, declared := failureClassCallerFault[f.Class]
+	return fault || !declared
+}
 
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string

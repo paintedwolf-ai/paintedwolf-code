@@ -113,6 +113,9 @@ type HintEntryExtensions struct {
 	Successor string `yaml:"x-paintedwolf-successor,omitempty"`
 	// XAudience limits the tool profiles that can receive this rule.
 	XAudience []string `yaml:"x-paintedwolf-audience,omitempty"`
+	// ReviewIdentity names the detail fields that identify one diagnostic of
+	// this code when a review repair is compared with the previous attempt.
+	ReviewIdentity []string `yaml:"x-paintedwolf-review-identity,omitempty"`
 }
 
 // flatUnitMetadata is the host metadata of a copy-only unit, which is not an

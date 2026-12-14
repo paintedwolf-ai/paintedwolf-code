@@ -3,7 +3,9 @@ package hitl
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAuthorityDirectoryCreationNamesAnApprovedWriteRoot(t *testing.T) {
@@ -44,5 +46,44 @@ func TestAuthorityDirectoryCreationNamesAnApprovedWriteRoot(t *testing.T) {
 				t.Fatalf("validate() = %v, want ok=%v", err, tc.ok)
 			}
 		})
+	}
+}
+
+func TestValidateTypedGrantPredicateControlPlaneActionSet(t *testing.T) {
+	readPlan := ApprovalPlan{
+		Subject: ApprovalSubject{
+			Kind:    ApprovalSubjectActionSet,
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindControlPlaneRead, Label: ".paintedwolf/config.yaml"}},
+		},
+	}
+	writePlan := ApprovalPlan{
+		Subject: ApprovalSubject{
+			Kind:    ApprovalSubjectActionSet,
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindControlPlaneWrite, Label: ".paintedwolf/config.yaml"}},
+		},
+	}
+	readPred := ApprovalGrantPredicate{
+		Category: ApprovalGrantCategoryControlPlane,
+		ControlPlane: &ApprovalControlPlaneAccess{
+			Binding: confine.ControlPlaneAccessBinding{Access: confine.AccessRead},
+		},
+	}
+	writePred := ApprovalGrantPredicate{
+		Category: ApprovalGrantCategoryControlPlane,
+		ControlPlane: &ApprovalControlPlaneAccess{
+			Binding: confine.ControlPlaneAccessBinding{Access: confine.AccessWrite},
+		},
+	}
+	if err := readPlan.validateTypedGrantPredicate(readPred); err != nil {
+		t.Fatalf("read plan rejected read predicate: %v", err)
+	}
+	if err := writePlan.validateTypedGrantPredicate(writePred); err != nil {
+		t.Fatalf("write plan rejected write predicate: %v", err)
+	}
+	if err := readPlan.validateTypedGrantPredicate(writePred); err == nil {
+		t.Fatal("read plan accepted write predicate, want mismatch error")
+	}
+	if err := writePlan.validateTypedGrantPredicate(readPred); err == nil {
+		t.Fatal("write plan accepted read predicate, want mismatch error")
 	}
 }

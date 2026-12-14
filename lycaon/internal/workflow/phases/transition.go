@@ -173,11 +173,12 @@ func (m *Service) ChoiceTransitionArmed(ctx context.Context, run *api.WorkflowRu
 		}
 	}
 	ec := conditions.EvalContext{
-		Ctx:           ctx,
-		Vars:          vars,
-		Phase:         run.CurrentPhase,
-		BlueprintPath: strings.TrimSpace(run.BlueprintPath),
-		ProjectDir:    projectDir,
+		Ctx:                        ctx,
+		Vars:                       vars,
+		Phase:                      run.CurrentPhase,
+		PhaseDeclaresHumanApproval: declaresHumanApproval(manifest, run.CurrentPhase),
+		BlueprintPath:              strings.TrimSpace(run.BlueprintPath),
+		ProjectDir:                 projectDir,
 	}
 	ok, err := evaluateReadinessCondition(m.Registry, ec, when)
 	if err != nil {
@@ -199,4 +200,9 @@ func clearChoiceEntryProofs(vars map[string]any, target workflowdef.PhaseDef) ma
 	conditions.DeleteDotPath(vars, "phase_skipped."+target.ID)
 	vars = runstate.SetHostVar(vars, runstate.ReviewLoopAttemptPath(target.ID), "0")
 	return vars
+}
+
+func declaresHumanApproval(manifest workflowdef.Manifest, phaseID string) bool {
+	def, ok := manifest.PhaseByID(phaseID)
+	return ok && def.HumanApproval != nil
 }

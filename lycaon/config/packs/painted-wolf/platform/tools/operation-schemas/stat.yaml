@@ -1,4 +1,5 @@
 description: "File metadata (mode, size, mtime, entry_count for directories)"
+path_arguments: [paths]
 schema:
   type: object
   properties:

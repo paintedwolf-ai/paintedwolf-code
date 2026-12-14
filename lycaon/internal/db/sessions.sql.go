@@ -805,6 +805,38 @@ func (q *Queries) GetWorkerSummaryByToolCallID(ctx context.Context, arg GetWorke
 	return worker_summary_json, err
 }
 
+const hasActiveProjectSessions = `-- name: HasActiveProjectSessions :one
+SELECT EXISTS(
+    SELECT 1 FROM sessions s
+    WHERE s.project_id = ?1
+      AND s.archived_at IS NULL
+      AND (
+        s.status = 'busy'
+        OR s.activity_at > ?2
+        OR EXISTS (
+          SELECT 1 FROM turns t
+          WHERE t.session_id = s.id AND t.status IN (
+              -- codegen:TurnStatus.unpublished:start
+              'running', 'recovering'
+              -- codegen:TurnStatus.unpublished:end
+          )
+        )
+      )
+) AS active
+`
+
+type HasActiveProjectSessionsParams struct {
+	ProjectID   string `json:"project_id"`
+	ActiveSince string `json:"active_since"`
+}
+
+func (q *Queries) HasActiveProjectSessions(ctx context.Context, arg HasActiveProjectSessionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasActiveProjectSessions, arg.ProjectID, arg.ActiveSince)
+	var active int64
+	err := row.Scan(&active)
+	return active, err
+}
+
 const insertCompactionSpillRef = `-- name: InsertCompactionSpillRef :exec
 INSERT INTO compaction_spill_refs (session_id, project_id, rel_path)
 VALUES (?, ?, ?)
@@ -1098,7 +1130,11 @@ const interruptRecoveringHostPromptSubmissions = `-- name: InterruptRecoveringHo
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
     completed_at = ?
-WHERE status IN ('queued', 'running') AND origin != 'user'
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin != 'user'
 `
 
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
@@ -1146,7 +1182,14 @@ func (q *Queries) InvalidateMessageCompactionView(ctx context.Context, arg Inval
 
 const lastAssistantMessageContent = `-- name: LastAssistantMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role = 'assistant' AND visibility = 'transcript'
+WHERE session_id = ? AND role =
+    -- codegen:MessageRole=assistant:start
+    'assistant'
+    -- codegen:MessageRole=assistant:end
+AND visibility =
+    -- codegen:MessageVisibility=transcript:start
+    'transcript'
+    -- codegen:MessageVisibility=transcript:end
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1160,7 +1203,11 @@ func (q *Queries) LastAssistantMessageContent(ctx context.Context, sessionID str
 
 const lastTurnMessageContent = `-- name: LastTurnMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role IN ('user', 'assistant') AND visibility = 'transcript'
+WHERE session_id = ? AND role IN (
+    -- codegen:MessageRole.conversational:start
+    'user', 'assistant'
+    -- codegen:MessageRole.conversational:end
+) AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1184,10 +1231,18 @@ WHERE s.archived_at IS NULL
     SELECT session_id FROM pending_checkpoint_scopes
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NOT NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NOT NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT t.session_id FROM turns t
     JOIN sessions ts ON ts.id = t.session_id
@@ -1732,7 +1787,11 @@ const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecover
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied')
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+)
 ORDER BY created_at, id
 `
 
@@ -1787,7 +1846,11 @@ const listRewindOperationsForRecoverySession = `-- name: ListRewindOperationsFor
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied') AND session_id = ?
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+) AND session_id = ?
 ORDER BY created_at, id
 `
 
@@ -2626,7 +2689,11 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 const listUnsettledUserPromptSubmissionIDs = `-- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
 FROM prompt_submissions
-WHERE session_id = ? AND status IN ('queued', 'running') AND origin = 'user'
+WHERE session_id = ? AND status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user'
 ORDER BY admission_seq
 `
 
@@ -3633,47 +3700,32 @@ func (q *Queries) TouchSessionUpdatedAt(ctx context.Context, arg TouchSessionUpd
 }
 
 const updateMessage = `-- name: UpdateMessage :execrows
-UPDATE messages SET role = ?, content = ?, origin = ?, authority = ?, trust_tier = ?, content_parts_json = ?, host_secret_redaction_json = ?, kind = ?, host_signal_id = ?, tool_calls_json = ?, tool_result_json = ?,
-    worker_summary_json = ?, grounding_json = ?, navigation_refs_json = ?, compacted_chunk_json = ?, workflow_feedback_json = ?, blueprint_json = ?,
-    artifact_ids_json = ?, evidence_handles_json = ?,
-    compaction_checkpoint = ?, visibility = ?, draft_version_count = ?, draft_status = ?, seq = ?, reasoning_json = ?,
-    completion_report_json = ?
+UPDATE messages SET role = ?, content = ?, origin = ?, authority = ?, trust_tier = ?, kind = ?, host_signal_id = ?,
+    navigation_refs_json = ?, compaction_checkpoint = ?, visibility = ?, draft_version_count = ?, draft_status = ?, seq = ?
 WHERE session_id = ? AND id = ?
 `
 
 type UpdateMessageParams struct {
-	Role                    string         `json:"role"`
-	Content                 string         `json:"content"`
-	Origin                  string         `json:"origin"`
-	Authority               string         `json:"authority"`
-	TrustTier               string         `json:"trust_tier"`
-	ContentPartsJson        sql.NullString `json:"content_parts_json"`
-	HostSecretRedactionJson sql.NullString `json:"host_secret_redaction_json"`
-	Kind                    string         `json:"kind"`
-	HostSignalID            string         `json:"host_signal_id"`
-	ToolCallsJson           sql.NullString `json:"tool_calls_json"`
-	ToolResultJson          sql.NullString `json:"tool_result_json"`
-	WorkerSummaryJson       sql.NullString `json:"worker_summary_json"`
-	GroundingJson           sql.NullString `json:"grounding_json"`
-	NavigationRefsJson      sql.NullString `json:"navigation_refs_json"`
-	CompactedChunkJson      sql.NullString `json:"compacted_chunk_json"`
-	WorkflowFeedbackJson    sql.NullString `json:"workflow_feedback_json"`
-	BlueprintJson           sql.NullString `json:"blueprint_json"`
-	ArtifactIdsJson         sql.NullString `json:"artifact_ids_json"`
-	EvidenceHandlesJson     sql.NullString `json:"evidence_handles_json"`
-	CompactionCheckpoint    int64          `json:"compaction_checkpoint"`
-	Visibility              string         `json:"visibility"`
-	DraftVersionCount       int64          `json:"draft_version_count"`
-	DraftStatus             string         `json:"draft_status"`
-	Seq                     int64          `json:"seq"`
-	ReasoningJson           sql.NullString `json:"reasoning_json"`
-	CompletionReportJson    sql.NullString `json:"completion_report_json"`
-	SessionID               string         `json:"session_id"`
-	ID                      string         `json:"id"`
+	Role                 string         `json:"role"`
+	Content              string         `json:"content"`
+	Origin               string         `json:"origin"`
+	Authority            string         `json:"authority"`
+	TrustTier            string         `json:"trust_tier"`
+	Kind                 string         `json:"kind"`
+	HostSignalID         string         `json:"host_signal_id"`
+	NavigationRefsJson   sql.NullString `json:"navigation_refs_json"`
+	CompactionCheckpoint int64          `json:"compaction_checkpoint"`
+	Visibility           string         `json:"visibility"`
+	DraftVersionCount    int64          `json:"draft_version_count"`
+	DraftStatus          string         `json:"draft_status"`
+	Seq                  int64          `json:"seq"`
+	SessionID            string         `json:"session_id"`
+	ID                   string         `json:"id"`
 }
 
 // ord, ts, and author_person_id are creation-time fields and stay out of
-// updates; a settled draft displays when it began.
+// updates; a settled draft displays when it began. The message codec's
+// updatable JSON columns are written in the same transaction from its table.
 func (q *Queries) UpdateMessage(ctx context.Context, arg UpdateMessageParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateMessage,
 		arg.Role,
@@ -3681,27 +3733,14 @@ func (q *Queries) UpdateMessage(ctx context.Context, arg UpdateMessageParams) (i
 		arg.Origin,
 		arg.Authority,
 		arg.TrustTier,
-		arg.ContentPartsJson,
-		arg.HostSecretRedactionJson,
 		arg.Kind,
 		arg.HostSignalID,
-		arg.ToolCallsJson,
-		arg.ToolResultJson,
-		arg.WorkerSummaryJson,
-		arg.GroundingJson,
 		arg.NavigationRefsJson,
-		arg.CompactedChunkJson,
-		arg.WorkflowFeedbackJson,
-		arg.BlueprintJson,
-		arg.ArtifactIdsJson,
-		arg.EvidenceHandlesJson,
 		arg.CompactionCheckpoint,
 		arg.Visibility,
 		arg.DraftVersionCount,
 		arg.DraftStatus,
 		arg.Seq,
-		arg.ReasoningJson,
-		arg.CompletionReportJson,
 		arg.SessionID,
 		arg.ID,
 	)

@@ -3,6 +3,7 @@ paths:
     get:
       tags: [sessions]
       operationId: getChatVault
+      x-control-read: bounded
       summary: Whether a chat is unlocked for values a person stored
       description: >-
         A chat is unlocked when its person verified presence on an approval

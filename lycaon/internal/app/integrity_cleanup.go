@@ -6,10 +6,12 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 )
 
+// cleanupRequiresIntegrity reports a runner's declared afterIntegrity.
 func cleanupRequiresIntegrity(name string) bool {
-	switch name {
-	case "store-coupled-reconcile", "source-blob-gc", "content-blob-gc", "history-retention", "prompt-attachment-maintenance", "content-density", "worker-branch-retention":
-		return true
+	for _, runner := range serveRunners {
+		if runner.name == name {
+			return runner.afterIntegrity
+		}
 	}
 	return false
 }
