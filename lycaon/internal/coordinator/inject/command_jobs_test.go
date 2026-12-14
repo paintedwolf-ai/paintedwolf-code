@@ -51,8 +51,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait")).ImmediateNames(),
+		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "recall", "held_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "recall", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "fullCoord reader", err)
 	workerReader, err := prompts.NewReader(prompts.HostFacts{
@@ -192,8 +192,8 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("held_result", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("held_result", "held_stop", "wait")).ImmediateNames(),
+		Plan:      plans["implement_investigate"].Promote("recall", "held_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("recall", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "withHeld reader", err)
 	withoutHeld, err := prompts.NewReader(prompts.HostFacts{
@@ -211,18 +211,21 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 
 	processDoneWait := projectedWaitSchemaForTest(t, []string{"process_done"})
 	block := inject.RenderCommandJobsBlock(context.Background(), renderer, withHeld, processDoneWait, "sess-inject-test", nil, held, now, "coordinator")
-	for _, want := range []string{"handle=held-1", "mode=held", "tool=find", "held_result", "held_stop", `"kind":"process_done"`} {
+	for _, want := range []string{"handle=held-1", "mode=held", "tool=find", "held.call", "held_stop", `"kind":"process_done"`} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("held ledger missing %q: %q", want, block)
 		}
+	}
+	if strings.Contains(block, "held_result") {
+		t.Fatalf("held ledger still names retired held_result: %q", block)
 	}
 	if strings.Contains(block, "command_output") || strings.Contains(block, "command=") {
 		t.Fatalf("a held-only ledger names command controls: %q", block)
 	}
 
 	neg := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutHeld, nil, "sess-inject-test", nil, held, now, "worker")
-	if strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
-		t.Fatalf("held ledger without held_result/held_stop leaked unoffered controls: %q", neg)
+	if strings.Contains(neg, "held.call") || strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
+		t.Fatalf("held ledger without held.call/held_stop leaked unoffered controls: %q", neg)
 	}
 }
 

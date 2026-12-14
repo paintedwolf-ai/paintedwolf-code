@@ -25,8 +25,8 @@ func allowAllRecallGate(context.Context, recall.Caller, string, string, map[stri
 	return nil
 }
 
-func parityStubDomainHandlers() map[string]DomainReaderFunc {
-	return map[string]DomainReaderFunc{
+func parityStubDomainHandlers() map[string]tools.ToolHandler {
+	return map[string]tools.ToolHandler{
 		"held_result": func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 			if args["handle"] == "missing-handle" {
 				return "", &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Retryable: false, Data: map[string]any{"handle": "missing-handle"}}

@@ -106,8 +106,8 @@ func TestIsolatedImplementerKeepsSourceHistory(t *testing.T) {
 			continue
 		}
 		checked++
-		if !profile.ToolAllowed("source_history") {
-			t.Errorf("%s runs isolated on profile %q without source_history", isolated[profileID], profileID)
+		if !profile.ToolAllowed("recall") || !profile.RecallViewAllowed("source.history") {
+			t.Errorf("%s runs isolated on profile %q without recall source.history view", isolated[profileID], profileID)
 		}
 	}
 	if checked == 0 {

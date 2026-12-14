@@ -34,12 +34,15 @@ func TestCoordinationProtocolInWorkerTaskAssignment(t *testing.T) {
 	testutil.FailErr(t, "RenderWorkerTaskAssignment", err)
 	for _, want := range []string{
 		"record_finding",
-		"read_findings",
+		"shared.findings",
 		"Sibling edits never appear here live.",
 	} {
 		if !strings.Contains(strings.ToLower(out), strings.ToLower(want)) {
 			t.Fatalf("worker assignment missing %q in %q", want, out)
 		}
+	}
+	if strings.Contains(out, "read_findings") {
+		t.Fatalf("worker assignment still names retired read_findings: %s", out)
 	}
 	if strings.Contains(out, "pack_board(finding") {
 		t.Fatalf("worker assignment still teaches pack_board findings: %s", out)

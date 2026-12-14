@@ -27,9 +27,9 @@ func sourceChangesTestReader(t *testing.T, withSourceHistory, mutating bool) pro
 	}
 	plan := plans[surfaceID]
 	if withSourceHistory {
-		plan = plan.Promote("source_history")
+		plan = plan.Promote("recall")
 	} else {
-		plan = plan.Without("source_history")
+		plan = plan.Without("recall")
 	}
 	r, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
@@ -186,8 +186,8 @@ func TestTruncatedLineAndMutationWarningFollowReaderState(t *testing.T) {
 
 	offered := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
 	withheld := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, false, false), "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
-	if !strings.Contains(offered, "source_history()") || strings.Contains(withheld, "source_history") {
-		t.Fatalf("source_history offered/withheld mismatch:\noffered: %s\nwithheld: %s", offered, withheld)
+	if !strings.Contains(offered, `recall(record={view:"source.history"})`) || strings.Contains(withheld, "source.history") {
+		t.Fatalf("source.history offered/withheld mismatch:\noffered: %s\nwithheld: %s", offered, withheld)
 	}
 
 	briefWithFile := inject.SourceChangeBrief{Files: []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1}}}

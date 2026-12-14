@@ -315,7 +315,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 			}
 		}
 	}
-	for _, spec := range recall.BuiltinViewSpecs() {
+	for _, spec := range toolcontract.BuiltinRecallViews() {
 		if name := strings.TrimSpace(spec.Name); name != "" {
 			v.catalogIDs[name] = true
 		}
