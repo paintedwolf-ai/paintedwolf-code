@@ -54,7 +54,7 @@ func identityExprLabel(pkg *invariants.TypedPackage, expr ast.Expr, tainted map[
 func selectorIdentityLabel(info *types.Info, sel *ast.SelectorExpr) (string, bool) {
 	name := sel.Sel.Name
 	t := info.TypeOf(sel)
-	if !isStringLike(t) {
+	if !isStringLike(t) || isWebResearchType(t) {
 		return "", false
 	}
 	if identityFieldNames[name] {
@@ -64,6 +64,19 @@ func selectorIdentityLabel(info *types.Info, sel *ast.SelectorExpr) (string, boo
 		return "Provider.Kind", true
 	}
 	return "", false
+}
+
+func isWebResearchType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	switch u := t.(type) {
+	case *types.Alias:
+		return isWebResearchObj(u.Obj())
+	case *types.Named:
+		return isWebResearchObj(u.Obj())
+	}
+	return false
 }
 
 func callIdentityLabel(pkg *invariants.TypedPackage, call *ast.CallExpr, tainted map[types.Object]string, flow *identityFlow) (string, bool) {
@@ -79,6 +92,12 @@ func callIdentityLabel(pkg *invariants.TypedPackage, call *ast.CallExpr, tainted
 		}
 	}
 	if callee := pkg.Callee(call); callee != nil && flow != nil {
+		if pIdx, ok := flow.passthroughParam[callee]; ok {
+			if pIdx < len(call.Args) {
+				return identityExprLabel(pkg, call.Args[pIdx], tainted, flow)
+			}
+			return "", false
+		}
 		if src := flow.returnSources[callee]; src != "" {
 			return src, true
 		}
@@ -107,11 +126,17 @@ func identityTypeLabel(t types.Type) (string, bool) {
 	for cur := t; cur != nil; {
 		switch u := cur.(type) {
 		case *types.Alias:
+			if isWebResearchObj(u.Obj()) {
+				return "", false
+			}
 			if name := u.Obj().Name(); isIdentityTypeName(name) {
 				return name, true
 			}
 			cur = u.Rhs()
 		case *types.Named:
+			if isWebResearchObj(u.Obj()) {
+				return "", false
+			}
 			if name := u.Obj().Name(); isIdentityTypeName(name) {
 				return name, true
 			}
@@ -123,15 +148,20 @@ func identityTypeLabel(t types.Type) (string, bool) {
 	return "", false
 }
 
+func isWebResearchObj(obj types.Object) bool {
+	return obj != nil && obj.Pkg() != nil && strings.Contains(obj.Pkg().Path(), "/internal/webresearch")
+}
+
 func isIdentityTypeName(name string) bool {
 	lower := strings.ToLower(name)
 	return lower == "providerkind" ||
 		lower == "providerid" ||
 		lower == "modelid" ||
 		lower == "modelname" ||
-		strings.Contains(lower, "providerkind") ||
-		strings.Contains(lower, "modelid") ||
-		strings.Contains(lower, "providerid")
+		strings.HasSuffix(lower, "providerkind") ||
+		strings.HasSuffix(lower, "providerkindalias") ||
+		strings.HasSuffix(lower, "modelid") ||
+		strings.HasSuffix(lower, "providerid")
 }
 
 func isProviderKindType(t types.Type) bool {

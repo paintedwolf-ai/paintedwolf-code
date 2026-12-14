@@ -16,20 +16,23 @@ type funcUnit struct {
 }
 
 type identityFlow struct {
-	module        string
-	paramSources  map[*types.Func]map[int]string
-	returnSources map[*types.Func]string
+	module           string
+	paramSources     map[*types.Func]map[int]string
+	returnSources    map[*types.Func]string
+	passthroughParam map[*types.Func]int
 }
 
 func buildIdentityFlow(module string, units []funcUnit) *identityFlow {
 	flow := &identityFlow{
-		module:        module,
-		paramSources:  map[*types.Func]map[int]string{},
-		returnSources: map[*types.Func]string{},
+		module:           module,
+		paramSources:     map[*types.Func]map[int]string{},
+		returnSources:    map[*types.Func]string{},
+		passthroughParam: map[*types.Func]int{},
 	}
 	for _, u := range units {
 		if u.obj != nil {
 			seedTypedParams(u.pkg.Info, u.decl, u.obj, flow)
+			detectPassthroughParam(u.pkg.Info, u.decl, u.obj, flow)
 		}
 	}
 	for range 4 {
@@ -91,8 +94,69 @@ func (f *identityFlow) addReturn(fn *types.Func, src string) bool {
 	if fn == nil || src == "" || f.returnSources[fn] != "" {
 		return false
 	}
+	if _, isPassthrough := f.passthroughParam[fn]; isPassthrough {
+		return false
+	}
 	f.returnSources[fn] = src
 	return true
+}
+
+// detectPassthroughParam records functions that return one of their own string
+// parameters (such as formatting or default-fallback helpers) so taint flows
+// context-sensitively per call site instead of leaking across unrelated callers.
+func detectPassthroughParam(info *types.Info, fn *ast.FuncDecl, obj *types.Func, flow *identityFlow) {
+	if fn.Type == nil || fn.Type.Params == nil || fn.Body == nil {
+		return
+	}
+	paramIndexByObj := map[types.Object]int{}
+	idx := 0
+	for _, field := range fn.Type.Params.List {
+		if len(field.Names) == 0 {
+			idx++
+			continue
+		}
+		for _, name := range field.Names {
+			if p := info.Defs[name]; p != nil && isStringLike(p.Type()) {
+				paramIndexByObj[p] = idx
+			}
+			idx++
+		}
+	}
+	if len(paramIndexByObj) == 0 {
+		return
+	}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		ret, ok := n.(*ast.ReturnStmt)
+		if !ok || len(ret.Results) == 0 {
+			return true
+		}
+		if pIdx, ok := returnedParamIndex(info, ret.Results[0], paramIndexByObj); ok {
+			flow.passthroughParam[obj] = pIdx
+			return false
+		}
+		return true
+	})
+}
+
+func returnedParamIndex(info *types.Info, expr ast.Expr, params map[types.Object]int) (int, bool) {
+	expr = ast.Unparen(expr)
+	switch e := expr.(type) {
+	case *ast.Ident:
+		if pObj := info.Uses[e]; pObj != nil {
+			if idx, ok := params[pObj]; ok {
+				return idx, true
+			}
+		}
+	case *ast.CallExpr:
+		if len(e.Args) >= 1 {
+			if sel, ok := ast.Unparen(e.Fun).(*ast.SelectorExpr); ok {
+				if fn, ok := info.Uses[sel.Sel].(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "strings" && stringNormalizeFuncs[fn.Name()] {
+					return returnedParamIndex(info, e.Args[0], params)
+				}
+			}
+		}
+	}
+	return 0, false
 }
 
 func propagateUnitFlow(u funcUnit, tainted map[types.Object]string, flow *identityFlow) bool {
