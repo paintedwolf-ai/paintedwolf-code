@@ -278,3 +278,96 @@ func TestPythonOversizedPurposeIsBoundedAndRespectsLateRedaction(t *testing.T) {
 		}
 	})
 }
+
+func TestCommandPythonOversizedInputRedactionAndReopen(t *testing.T) {
+	t.Parallel()
+
+	longCmd := "python3 -c '" + strings.Repeat("x = 1; ", 700) + "print(1)'"
+	args := map[string]any{
+		"command": longCmd,
+		"cwd":     "@repo",
+	}
+	asst := api.Message{
+		ID:        "m-asst-cmd-py",
+		Role:      api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: "call-cmd-py", Name: "command", Args: args}},
+	}
+	zero := 0
+	res := api.Message{
+		ID:   "m-res-cmd-py",
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			ToolCallID: "call-cmd-py",
+			Tool:       "command",
+			ToolArgs:   args,
+			Content:    "1\n",
+			CommandProgram: &api.CommandProgram{
+				Activities: []api.CommandActivity{{
+					ID:           "act-py-1",
+					Label:        "Run Python",
+					State:        "completed",
+					StatusCode:   &zero,
+					ExecutionIDs: []string{"exec-py-1"},
+				}},
+			},
+		},
+	}
+
+	running := TranscriptMessage(asst)
+	if running.ToolCalls[0].ArgsRef == nil {
+		t.Fatal("expected ArgsRef for oversized command python arguments")
+	}
+	if _, kept := running.ToolCalls[0].Args["command"]; kept {
+		t.Fatal("preview should drop oversized command string")
+	}
+	retained, _, err := RetainedContent(asst, "tool_args", "call-cmd-py")
+	if err != nil || !strings.Contains(retained, "python3 -c") {
+		t.Fatalf("RetainedContent(command call) = (len=%d, err=%v), want full python3 command", len(retained), err)
+	}
+
+	for _, pass := range []string{"settled", "reopened"} {
+		settled := TranscriptMessage(res)
+		tr := settled.ToolResult
+		if tr.ToolArgsRef == nil {
+			t.Fatalf("%s: expected ToolArgsRef for oversized command python arguments", pass)
+		}
+		if tr.CommandProgram == nil || len(tr.CommandProgram.Activities) != 1 || tr.CommandProgram.Activities[0].Action == nil {
+			t.Fatalf("%s: missing activity action card: %+v", pass, tr.CommandProgram)
+		}
+		if got := tr.CommandProgram.Activities[0].Action.Status; got != "done" {
+			t.Fatalf("%s: activity status = %q, want %q", pass, got, "done")
+		}
+	}
+
+	lateRedacted := "python3 -c '" + strings.Repeat("a", 5000) + "' # " + secretmatch.RedactedMarker
+	redactedRes := api.Message{
+		ID:   "m-res-cmd-py-redacted",
+		Role: api.MessageRoleTool,
+		ToolResult: &api.ToolResult{
+			ToolCallID: "call-cmd-py-red",
+			Tool:       "command",
+			ToolArgs:   map[string]any{"command": lateRedacted},
+			Content:    "ok\n",
+			CommandProgram: &api.CommandProgram{
+				Activities: []api.CommandActivity{{
+					ID:           "act-py-red",
+					Label:        "Run Python script",
+					State:        "completed",
+					StatusCode:   &zero,
+					ExecutionIDs: []string{"exec-py-red"},
+				}},
+			},
+		},
+		HostSecretRedaction: api.NewHostSecretRedactionMeta([]api.RedactedSpan{{
+			Field:  "tool_result.tool_args.command",
+			Start:  5016,
+			Length: len([]rune(secretmatch.RedactedMarker)),
+			Kind:   api.RedactionKindSecret,
+		}}),
+	}
+	proj := TranscriptMessage(redactedRes)
+	act := proj.ToolResult.CommandProgram.Activities[0].Action
+	if act == nil || act.Ran.Text != "Run Python script" {
+		t.Fatalf("redacted command activity ran = %+v, want fallback label %q", act, "Run Python script")
+	}
+}
