@@ -286,7 +286,11 @@ func TestBundledPythonCommandSurface(t *testing.T) {
 		if !declared || !registered {
 			t.Fatalf("%s declared=%v registered=%v", name, declared, registered)
 		}
-		for source, schema := range map[string]map[string]any{"catalog": entry.Schema, "runtime": meta.ArgsSchema} {
+		for source, schema := range map[string]map[string]any{
+			"catalog":  entry.Schema,
+			"runtime":  meta.ArgsSchema,
+			"provider": tools.ProjectProviderToolMeta(meta).ArgsSchema,
+		} {
 			props, _ := schema["properties"].(map[string]any)
 			selector, _ := props["python_runtime"].(map[string]any)
 			values, _ := selector["enum"].([]any)
