@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -311,5 +312,109 @@ func TestEnsureInventorySkipsSupersededRootsGenerationAndDeletedProject(t *testi
 	testutil.FailErr(t, "state after current generation", err)
 	if !state.Complete || state.CompletedGeneration != 2 {
 		t.Fatalf("current generation state = %+v, want complete at gen 2", state)
+	}
+}
+
+func TestEnsureInventoryPropagatesProjectLookupFailureAndReleasesLock(t *testing.T) {
+	st, ctx := openLedger(t)
+	root := t.TempDir()
+	t.Cleanup(func() { repochange.CloseRoot(root) })
+
+	// Trigger a real SQLite lookup error distinct from sql.ErrNoRows.
+	_, err := st.sqlDB.ExecContext(ctx, `ALTER TABLE projects RENAME TO projects_offline`)
+	testutil.FailErr(t, "rename projects table", err)
+	restored := false
+	t.Cleanup(func() {
+		if !restored {
+			_, _ = st.sqlDB.ExecContext(context.WithoutCancel(ctx), `ALTER TABLE projects_offline RENAME TO projects`)
+		}
+	})
+
+	lookupErr := st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 0,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	})
+	if lookupErr == nil {
+		t.Fatal("EnsureInventory with missing projects table = nil, want error")
+	}
+	if cov := repochange.Coverage(root); cov.Watching {
+		t.Fatalf("failed project lookup opened watcher: %+v", cov)
+	}
+	if !st.Inventory.inventoryMu.TryLock() {
+		t.Fatal("inventoryMu remained locked after project lookup failure")
+	}
+	activeJobs := len(st.Inventory.inventoryJobs)
+	st.Inventory.inventoryMu.Unlock()
+	if activeJobs != 0 {
+		t.Fatalf("failed project lookup admitted %d inventory jobs, want 0", activeJobs)
+	}
+
+	// Restore table and prove inventoryMu was released so a subsequent caller succeeds.
+	_, err = st.sqlDB.ExecContext(ctx, `ALTER TABLE projects_offline RENAME TO projects`)
+	testutil.FailErr(t, "restore projects table", err)
+	restored = true
+
+	testutil.FailErr(t, "subsequent EnsureInventory after lookup failure", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 0,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	}))
+	state, err := st.Inventory.InventoryState(ctx, "p1", "", 0)
+	testutil.FailErr(t, "state after recovery", err)
+	if !state.Complete || state.CompletedGeneration != 0 {
+		t.Fatalf("recovered state = %+v, want complete at gen 0", state)
+	}
+}
+
+func TestEnsureInventoryPreservesNewerCompletedGenerationState(t *testing.T) {
+	st, ctx := openLedger(t)
+	root := t.TempDir()
+	olderRoot := t.TempDir()
+	t.Cleanup(func() {
+		repochange.CloseRoot(root)
+		repochange.CloseRoot(olderRoot)
+	})
+
+	// Complete generation 2 on the default branch while seeded project generation is 0.
+	testutil.FailErr(t, "complete generation 2", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 2,
+		Roots:           []RootSpec{{ID: "r1", Path: root}},
+	}))
+	before, err := st.Inventory.InventoryState(ctx, "p1", "", 2)
+	testutil.FailErr(t, "state after generation 2", err)
+	if !before.Complete || before.Phase != InventoryReady || before.CompletedGeneration != 2 {
+		t.Fatalf("state after gen 2 = %+v, want ready at gen 2", before)
+	}
+	rawBefore, err := st.queries.GetSourceInventoryState(ctx, db.GetSourceInventoryStateParams{ProjectID: "p1", BranchID: ""})
+	testutil.FailErr(t, "raw stored state after generation 2", err)
+	if rawBefore.Phase != string(InventoryReady) {
+		t.Fatalf("raw stored phase after gen 2 = %q, want %q", rawBefore.Phase, InventoryReady)
+	}
+
+	// Issue an older ordinary request (generation 1) on the same branch; it must not
+	// overwrite stored phase/requested_epoch or strand the newer ready state as queued.
+	testutil.FailErr(t, "older generation 1 request", st.Inventory.EnsureInventory(ctx, InventoryRequest{
+		ProjectID:       "p1",
+		RootsGeneration: 1,
+		Roots:           []RootSpec{{ID: "r1", Path: root}, {ID: "r-old", Path: olderRoot}},
+	}))
+	after, err := st.Inventory.InventoryState(ctx, "p1", "", 2)
+	testutil.FailErr(t, "state after older generation 1", err)
+	if !after.Complete || after.Phase != InventoryReady ||
+		after.CompletedGeneration != before.CompletedGeneration ||
+		after.EpochToken != before.EpochToken {
+		t.Fatalf("newer completed state disrupted: got %+v, want phase=%q gen=%d epoch=%q",
+			after, before.Phase, before.CompletedGeneration, before.EpochToken)
+	}
+	rawAfter, err := st.queries.GetSourceInventoryState(ctx, db.GetSourceInventoryStateParams{ProjectID: "p1", BranchID: ""})
+	testutil.FailErr(t, "raw stored state after older generation 1", err)
+	if rawAfter.Phase != rawBefore.Phase ||
+		rawAfter.RequestedEpoch != rawBefore.RequestedEpoch ||
+		rawAfter.CompletedEpoch != rawBefore.CompletedEpoch {
+		t.Fatalf("raw stored row disrupted: got phase=%q req_epoch=%q comp_epoch=%q, want phase=%q req_epoch=%q comp_epoch=%q",
+			rawAfter.Phase, rawAfter.RequestedEpoch, rawAfter.CompletedEpoch,
+			rawBefore.Phase, rawBefore.RequestedEpoch, rawBefore.CompletedEpoch)
 	}
 }
