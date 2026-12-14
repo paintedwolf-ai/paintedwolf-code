@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -295,14 +296,17 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr)
 	loaded, err := mgr.Runner.History.Load(t.Context(), sess)
 	testutil.FailErr(t, "load bounded history", err)
-	if len(loaded) > history.UncompactedLimit+2 || probe.fullReads != 0 {
+	if len(loaded) > history.UncompactedLimit+3 || probe.fullReads != 0 {
 		t.Fatalf("unbounded prompt load: rows=%d full reads=%d", len(loaded), probe.fullReads)
 	}
 	if loaded[1].ID != "active-request" || loaded[1].Content != rows[17].Content || loaded[len(loaded)-1].ID != rows[len(rows)-1].ID {
 		t.Fatal("bounded history lost the active request or newest canonical row")
 	}
-	if loaded[0].ID != "host-history-coverage" || loaded[0].ContextPinned != true {
-		t.Fatal("bounded fallback lost its omission notice")
+	if !messageview.IsHistoryCoverageNotice(loaded[0]) || !loaded[0].ContextPinned {
+		t.Fatalf("bounded fallback lost leading omission notice before active-request: %+v", loaded[0])
+	}
+	if loaded[2].ID != messageview.HistoryCoverageNoticeID || !loaded[2].ContextPinned {
+		t.Fatalf("bounded fallback lost trailing omission notice after active-request: %+v", loaded[2])
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -452,4 +453,154 @@ func messageCarriesStorageSecret(msg api.Message) bool {
 		}
 	}
 	return false
+}
+
+// TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection verifies
+// that when host storage redaction shortens a tool result, post-enrichment
+// handle tagging + transient overlay restoration:
+//  1. keeps the final allowed transient projection strictly <= effectiveMaxBytes
+//     while preserving valid structured JSON, handles, and durable redaction; and
+//  2. never resurrects raw bytes when a delivery is rejected with TOOL_RESULT_TOO_LARGE.
+func TestTransientStorageOverlayRespectsWireCapAndNeverResurrectsRejection(t *testing.T) {
+	sess := &api.Session{ID: "s-transient-cap", ProjectID: "p-transient-cap"}
+	longRawSecret := storageBoundarySecret + strings.Repeat("SECRET_PAD_", 18) // ~220 bytes longer than placeholder
+	redactor := func(_ context.Context, msg api.Message) (api.Message, bool) {
+		out := msg
+		out.Content = strings.ReplaceAll(msg.Content, longRawSecret, "[REDACTED]")
+		if msg.ToolResult != nil {
+			clone := *msg.ToolResult
+			clone.Content = strings.ReplaceAll(msg.ToolResult.Content, longRawSecret, "[REDACTED]")
+			out.ToolResult = &clone
+		}
+		changed := out.Content != msg.Content || (out.ToolResult != nil && msg.ToolResult != nil && out.ToolResult.Content != msg.ToolResult.Content)
+		if changed {
+			out.HostSecretRedaction = api.NewHostSecretRedactionMeta([]api.RedactedSpan{{Field: "content", Start: 0, Length: 10, Kind: api.RedactionKindSecret}})
+		}
+		return out, changed
+	}
+
+	buildTestLoop := func(maxBytes int, appended *[]api.Message) *PromptLoop {
+		return NewPromptLoopForTest(PromptLoopDeps{
+			Context: ContextDeps{
+				Limits: func(context.Context, *api.Session) settings.SessionLimits {
+					return settings.SessionLimits{MaxToolResultBytes: maxBytes, MaxToolSpillBytes: 64 << 10}
+				},
+			},
+			Projection: ProjectionDeps{
+				RedactMessageForStorage: redactor,
+				AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
+					*appended = append(*appended, msgs...)
+					return nil
+				},
+			},
+			Tools: ToolsDeps{
+				CommitEvidenceToolResult: func(_ context.Context, _ string, _ *api.Session, _ string, _ map[string]any, content, _ string) (string, string, error) {
+					return "command#1", content, nil
+				},
+			},
+		})
+	}
+
+	// 1. Near-cap command JSON: redacted stored row fits easily, while raw
+	//    transient row + handle + data header exceeds 380 bytes and must be
+	//    fitted cleanly (valid JSON, <= 380 bytes) while durable storage stays redacted.
+	t.Run("near_cap_transient_fitted_and_durable_redaction_preserved", func(t *testing.T) {
+		const capBytes = 380
+		var appended []api.Message
+		loop := buildTestLoop(capBytes, &appended)
+		rawBody := `{"stdout":"SENTINEL ` + longRawSecret + ` ` + strings.Repeat("tail ", 40) + `","status":0}`
+		rawMsg := api.Message{
+			ID:        "tool-near-cap",
+			Role:      api.MessageRoleTool,
+			Origin:    api.MessageOriginTool,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierUntrusted,
+			Content:   rawBody,
+			ToolResult: &api.ToolResult{
+				Tool:       "command",
+				ToolCallID: "tc-near",
+				Content:    rawBody,
+				Outcome:    api.ToolResultOutcomeCompleted,
+			},
+		}
+		last := time.Time{}
+		st := &promptLoopTurnState{}
+		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
+			toolName:       "command",
+			toolMsg:        rawMsg,
+			handleEligible: true,
+		}, &last, st)
+		testutil.FailErr(t, "persist near-cap command outcome", err)
+		if len(appended) != 1 {
+			t.Fatalf("appended = %d want 1", len(appended))
+		}
+		if strings.Contains(appended[0].Content, longRawSecret) || strings.Contains(appended[0].ToolResult.Content, longRawSecret) {
+			t.Fatalf("durable stored row leaked raw secret: %q", appended[0].Content)
+		}
+		if gotStored := toolWireProjectionBytes(appended[0]); gotStored > capBytes {
+			t.Fatalf("durable stored projected wire bytes = %d exceeds cap %d", gotStored, capBytes)
+		}
+		if len(history) != 1 {
+			t.Fatalf("history = %d want 1", len(history))
+		}
+		if gotTransient := toolWireProjectionBytes(history[0]); gotTransient > capBytes {
+			t.Fatalf("transient projected wire bytes = %d exceeds cap %d", gotTransient, capBytes)
+		}
+		if !strings.Contains(history[0].Content, "SENTINEL") {
+			t.Fatalf("transient projection lost output sentinel: %q", history[0].Content)
+		}
+		if !strings.Contains(history[0].Content, storageBoundarySecret) {
+			t.Fatalf("transient projection should retain raw secret prefix for outbound screening: %q", history[0].Content)
+		}
+	})
+
+	// 2. Rejected delivery: when cap (140 bytes) cannot fit the raw structured
+	//    JSON + handles, stored becomes a bounded TOOL_RESULT_TOO_LARGE refusal
+	//    and applySecretStorageOverlays NEVER resurrects raw secret bytes.
+	t.Run("rejected_delivery_never_resurrected_with_raw_bytes", func(t *testing.T) {
+		const capBytes = 140
+		var appended []api.Message
+		loop := buildTestLoop(capBytes, &appended)
+		// Unshrinkable metadata exceeds capBytes even after stdout shrinking, so
+		// delivery must fail closed as TOOL_RESULT_TOO_LARGE and never resurrect raw bytes.
+		rawBody := `{"stdout":"` + longRawSecret + `","meta":"` + strings.Repeat("m", 140) + `","status":0}`
+		rawMsg := api.Message{
+			ID:        "tool-reject-cap",
+			Role:      api.MessageRoleTool,
+			Origin:    api.MessageOriginTool,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierUntrusted,
+			Content:   rawBody,
+			ToolResult: &api.ToolResult{
+				Tool:       "command",
+				ToolCallID: "tc-rej",
+				Content:    rawBody,
+				Outcome:    api.ToolResultOutcomeCompleted,
+			},
+		}
+		last := time.Time{}
+		st := &promptLoopTurnState{}
+		history, err := loop.Batch.persistClassifiedToolOutcome(context.Background(), sess.ID, sess, nil, toolCallOutcome{
+			toolName:       "command",
+			toolMsg:        rawMsg,
+			handleEligible: true,
+		}, &last, st)
+		testutil.FailErr(t, "persist rejected cap outcome", err)
+		if len(appended) != 1 || appended[0].ToolResult == nil || appended[0].ToolResult.Outcome != api.ToolResultOutcomeRejected {
+			t.Fatalf("expected rejected durable row, got %+v", appended)
+		}
+		if strings.Contains(appended[0].Content, longRawSecret) || strings.Contains(appended[0].Content, storageBoundarySecret) {
+			t.Fatalf("rejected durable row leaked raw secret: %q", appended[0].Content)
+		}
+		reloaded := st.applySecretStorageOverlays(history)
+		if len(reloaded) != 1 || reloaded[0].ToolResult == nil || reloaded[0].ToolResult.Outcome != api.ToolResultOutcomeRejected {
+			t.Fatalf("overlay resurrected rejected delivery: %+v", reloaded)
+		}
+		if strings.Contains(reloaded[0].Content, longRawSecret) || strings.Contains(reloaded[0].Content, storageBoundarySecret) {
+			t.Fatalf("overlay leaked raw secret onto rejected delivery: %q", reloaded[0].Content)
+		}
+		if gotBytes := toolWireProjectionBytes(reloaded[0]); gotBytes > capBytes {
+			t.Fatalf("rejected delivery wire bytes = %d exceeds cap %d", gotBytes, capBytes)
+		}
+	})
 }

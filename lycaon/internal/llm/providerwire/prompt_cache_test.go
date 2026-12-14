@@ -42,8 +42,8 @@ func TestProjectPromptCacheExplicitBreakpointsCarryTierLifetimes(t *testing.T) {
 	if len(proj.Breakpoints) != 2 || proj.Breakpoints[0] != want[0] || proj.Breakpoints[1] != want[1] {
 		t.Fatalf("breakpoints = %+v, want %+v", proj.Breakpoints, want)
 	}
-	if !proj.RequestMarker || proj.RequestLifetime != 5*time.Minute {
-		t.Fatalf("request marker = %v %v", proj.RequestMarker, proj.RequestLifetime)
+	if proj.RequestMarker || proj.RequestLifetime != 0 {
+		t.Fatalf("Decision 001: request marker must be omitted, got %v %v", proj.RequestMarker, proj.RequestLifetime)
 	}
 }
 
@@ -99,7 +99,7 @@ func TestProjectPromptCacheAutomaticFollowsTheModelRule(t *testing.T) {
 	if proj.PromptCacheKey != "sess-or" || proj.SessionAffinityHeader != "x-session-id" || proj.SessionAffinityValue != "sess-or" {
 		t.Fatalf("routing = %+v", proj)
 	}
-	if proj.Marker != providerprofile.PromptCacheMarkerCacheControl || !proj.RequestMarker || len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Lifetime != 0 {
+	if proj.Marker != providerprofile.PromptCacheMarkerCacheControl || proj.RequestMarker || len(proj.Breakpoints) != 2 || proj.Breakpoints[0].Lifetime != 0 {
 		t.Fatalf("markers = %+v", proj)
 	}
 	req.Model = "deepseek/deepseek-v4"

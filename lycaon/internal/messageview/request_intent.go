@@ -16,6 +16,9 @@ func PreserveRequestIntent(rows, source []api.Message) []api.Message {
 	for i, row := range rows {
 		if row.ID == intent.ID {
 			out := slices.Clone(rows)
+			if intent.PromptCacheBreakpoint == api.PromptCacheTierNone {
+				intent.PromptCacheBreakpoint = row.PromptCacheBreakpoint
+			}
 			out[i] = intent
 			return out
 		}
