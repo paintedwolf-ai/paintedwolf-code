@@ -209,7 +209,7 @@ func SocketSetCoalesceKey(action hitl.ProposedAction, grants []confine.SocketGra
 	if key == "" {
 		return ""
 	}
-	return key + "\x00" + confine.SocketPathsDigest(grants)
+	return key.With(confine.SocketPathsDigest(grants)).String()
 }
 
 func SocketGrantPairKey(g confine.SocketGrant) string {
