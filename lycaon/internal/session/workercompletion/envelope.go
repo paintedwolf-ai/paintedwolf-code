@@ -1,6 +1,7 @@
 package workercompletion
 
 import (
+	"bytes"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -116,23 +117,8 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		Digest:      strings.TrimSpace(doc.Digest),
 	}
 	if proofJSON := strings.TrimSpace(doc.ProofJSON); proofJSON != "" {
-		var parsed struct {
-			ParentProof
-			LegacyChangedPaths []string `json:"changed_paths,omitempty"`
-		}
-		if err := json.Unmarshal([]byte(proofJSON), &parsed); err == nil {
-			env.Proof = parsed.ParentProof.Proof()
-			// Preserve explicit modern summaries over legacy changed_paths;
-			// project legacy historical envelopes on read without rewriting stored text.
-			if (env.Proof.Changed == nil || env.Proof.Changed.Empty()) && len(parsed.LegacyChangedPaths) > 0 {
-				entries := make([]ChangedEntry, 0, len(parsed.LegacyChangedPaths))
-				for _, p := range parsed.LegacyChangedPaths {
-					entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-				}
-				if summary := SummarizeChangedEntries(entries, nil); !summary.Empty() {
-					env.Proof.Changed = &summary
-				}
-			}
+		if proof, ok := parseParentProofJSON(proofJSON); ok {
+			env.Proof = proof
 		}
 	}
 	if reportJSON := strings.TrimSpace(doc.ReportJSON); reportJSON != "" {
@@ -150,6 +136,42 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		return WorkerCompletionEnvelope{}, false
 	}
 	return env, true
+}
+
+// parseParentProofJSON decodes a parent proof_json payload while preserving
+// explicit modern summaries (including empty ones) over legacy changed_paths.
+// Legacy changed_paths is only decoded when changed is absent or JSON null,
+// so malformed legacy data cannot discard an otherwise valid modern proof.
+func parseParentProofJSON(proofJSON string) (WorkerCompletionProof, bool) {
+	var modern ParentProof
+	if err := json.Unmarshal([]byte(proofJSON), &modern); err != nil {
+		return WorkerCompletionProof{}, false
+	}
+	proof := modern.Proof()
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(proofJSON), &raw); err != nil {
+		return proof, true
+	}
+	rawChanged := bytes.TrimSpace(raw["changed"])
+	if len(rawChanged) > 0 && !bytes.Equal(rawChanged, []byte("null")) {
+		return proof, true
+	}
+	rawPaths := bytes.TrimSpace(raw["changed_paths"])
+	if len(rawPaths) == 0 || bytes.Equal(rawPaths, []byte("null")) {
+		return proof, true
+	}
+	var legacyPaths []string
+	if err := json.Unmarshal(rawPaths, &legacyPaths); err != nil || len(legacyPaths) == 0 {
+		return proof, true
+	}
+	entries := make([]ChangedEntry, 0, len(legacyPaths))
+	for _, p := range legacyPaths {
+		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+	}
+	if summary := SummarizeChangedEntries(entries, nil); !summary.Empty() {
+		proof.Changed = &summary
+	}
+	return proof, true
 }
 
 func defaultWorkerCompletionSummary(state, agentType string) string {
