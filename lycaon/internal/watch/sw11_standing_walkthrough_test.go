@@ -184,6 +184,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 		t.Fatalf("expected 1 running file_change run, got %+v", fileRuns1)
 	}
 	runSessionID := fileRuns1[0].SessionID
+	watch.BindSourceInvocations(t, h.db, h.projectID, h.ownerID, fileRuns1[0])
 
 	// Run's own write-door edit + formatter command-window edit in runSessionID must NOT schedule a second run.
 	h.clock.Advance(20 * time.Minute)
@@ -193,7 +194,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 		RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
 		Op:             api.SourceChangeOpWrite,
 		Origin:         api.SourceChangeOriginAgent,
-		SessionID:      runSessionID,
+		SessionID:      runSessionID, ToolCallID: "write", ToolName: "write", Turn: 1,
 		Cause:          "agent_edit",
 		CaptureQuality: "exact",
 		Before:         []byte("v2-ext\n"),
@@ -201,18 +202,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 	}))
 	testutil.FailErr(t, "notify own agent edit", restartedStore.NotifyWorkspaceChange(ctx, h.projectID, h.rootDir))
 
-	testutil.FailErr(t, "own formatter edit watched.txt", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v4-own-fmt\n"), 0o644))
-	testutil.FailErr(t, "record own formatter edit", ledger.Record(ctx, sourceledger.RecordInput{
-		ProjectID:      h.projectID,
-		RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op:             api.SourceChangeOpWrite,
-		Origin:         api.SourceChangeOriginExternal,
-		SessionID:      runSessionID,
-		Cause:          sourceledger.CauseCommandWindow,
-		CaptureQuality: "observed",
-		Before:         []byte("v3-own-edit\n"),
-		After:          []byte("v4-own-fmt\n"),
-	}))
+	watch.FormatWatchedFile(t, h.db, ledger, h.projectID, h.rootID, h.rootDir, runSessionID, "v4-own-fmt\n")
 	testutil.FailErr(t, "notify own formatter edit", restartedStore.NotifyWorkspaceChange(ctx, h.projectID, h.rootDir))
 	testutil.FailErr(t, "settle file run 1", restartedEngine.SettleRun(ctx, runSessionID, watch.RunCompleted))
 
