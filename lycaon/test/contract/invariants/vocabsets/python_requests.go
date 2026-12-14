@@ -36,11 +36,11 @@ func (s pySource) requestDestination(body *gotreesitter.Node, members int) strin
 }
 
 type requestObject struct {
-	Type string
+	Type       string
 	Properties map[string]any
-	Required []string
-	Dependent map[string][]string `yaml:"dependentRequired"`
-	Additional *bool `yaml:"additionalProperties"`
+	Required   []string
+	Dependent  map[string][]string `yaml:"dependentRequired"`
+	Additional *bool               `yaml:"additionalProperties"`
 }
 
 // Compare the separately packaged clients with the host document. A
@@ -51,15 +51,17 @@ func verifyRequestFields(r *invariants.Run, sets []LiteralSet) {
 			Post struct {
 				Body struct {
 					Content map[string]struct {
-						Schema struct { Ref string `yaml:"$ref"` }
+						Schema struct {
+							Ref string `yaml:"$ref"`
+						}
 					}
 				} `yaml:"requestBody"`
 			}
 		}
-		Components struct { Schemas map[string]yaml.Node }
+		Components struct{ Schemas map[string]yaml.Node }
 	}
 	r.Must(r.Corpus.OpenAPI().Decode(&api))
-	var edit struct { Schema requestObject }
+	var edit struct{ Schema requestObject }
 	r.Must(yaml.Unmarshal(r.Bytes(platformTools+"operation-schemas/edit.yaml"), &edit))
 	const installed = "scripts/linux_release/installed_cases/workflow.py"
 	const portable = "scripts/portable-python-qual/native-qual/qual_runtime.py"
