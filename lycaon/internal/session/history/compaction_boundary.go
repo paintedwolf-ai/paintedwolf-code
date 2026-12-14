@@ -177,7 +177,7 @@ func hasSettledPromptAfterFirstGroup(suffix []api.Message) bool {
 // call, or a subsequent assistant tool-call group completes within the same
 // aggregate row/byte budget. Unsettled drafts, EOF, or budget exhaustion defer
 // safely without advancing coverage over an incomplete group.
-func (m *Service) completeFirstToolGroup(ctx context.Context, sessionID string, suffix []api.Message, missing map[string]struct{}, hasMore bool, bounds tailWindowBounds) ([]api.Message, bool, bool, error) {
+func completeFirstToolGroup(ctx context.Context, transcriptStore Transcript, sessionID string, suffix []api.Message, missing map[string]struct{}, hasMore bool, bounds tailWindowBounds) ([]api.Message, bool, bool, error) {
 	if len(missing) == 0 {
 		return suffix, hasMore, false, nil
 	}
@@ -195,7 +195,7 @@ func (m *Service) completeFirstToolGroup(ctx context.Context, sessionID string, 
 	var extraRows, extraBytes int
 	cursor := suffix[len(suffix)-1].Ord
 	for len(missing) > 0 {
-		page, err := m.transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
+		page, err := transcriptStore.ReadMessageWindow(ctx, sessionID, messageview.MessageWindow{
 			After:    true,
 			AfterOrd: cursor,
 			Limit:    UncompactedLimit,
