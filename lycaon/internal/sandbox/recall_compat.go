@@ -6,9 +6,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// LegacyRecallReaderViews maps retired/converted standalone reader tool names
+// legacyRecallReaderViews maps retired/converted standalone reader tool names
 // to their successor recall record view names.
-var LegacyRecallReaderViews = map[string]string{
+var legacyRecallReaderViews = map[string]string{
 	"held_result":    "held.call",
 	"source_history": "source.history",
 	"worker_history": "worker.history",
@@ -23,14 +23,14 @@ var LegacyRecallReaderViews = map[string]string{
 // LegacyRecallReaderView returns the successor recall record view name for a
 // legacy standalone reader tool name, if any.
 func LegacyRecallReaderView(toolName string) (string, bool) {
-	view, ok := LegacyRecallReaderViews[strings.TrimSpace(toolName)]
+	view, ok := legacyRecallReaderViews[strings.TrimSpace(toolName)]
 	return view, ok
 }
 
 // IsKnownRecallView reports whether view is a declared recall record view.
 func IsKnownRecallView(view string) bool {
 	view = strings.TrimSpace(view)
-	for _, known := range LegacyRecallReaderViews {
+	for _, known := range legacyRecallReaderViews {
 		if known == view {
 			return true
 		}
@@ -49,7 +49,7 @@ func (p ToolProfile) RecallViewAllowed(view string) bool {
 	if p.RecallViewDenies[view] {
 		return false
 	}
-	for legacy, mapped := range LegacyRecallReaderViews {
+	for legacy, mapped := range legacyRecallReaderViews {
 		if mapped == view && p.ToolDenied(legacy) {
 			return false
 		}
@@ -84,11 +84,11 @@ func isLiveTool(name string) bool {
 }
 
 // KnownRecallViewOperations returns the view -> host operation map derived
-// from LegacyRecallReaderViews (plus non-legacy recall views) without importing
+// from legacyRecallReaderViews (plus non-legacy recall views) without importing
 // internal/recall.
 func KnownRecallViewOperations() map[string]string {
-	out := make(map[string]string, len(LegacyRecallReaderViews)+2)
-	for op, view := range LegacyRecallReaderViews {
+	out := make(map[string]string, len(legacyRecallReaderViews)+2)
+	for op, view := range legacyRecallReaderViews {
 		out[view] = op
 	}
 	out["job.output"] = "command_output"
@@ -171,7 +171,7 @@ func applyLegacyRecallCompatibility(
 				continue
 			}
 		} else if strings.Contains(pattern, "*") {
-			for legacyName, view := range LegacyRecallReaderViews {
+			for legacyName, view := range legacyRecallReaderViews {
 				if matchToolPattern(pattern, legacyName) {
 					if viewDenies == nil {
 						viewDenies = make(map[string]bool)

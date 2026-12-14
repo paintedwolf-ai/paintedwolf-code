@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_REVIEW_REQUIRED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_REVIEW_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable

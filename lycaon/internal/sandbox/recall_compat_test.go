@@ -437,41 +437,43 @@ recall_views:
 	})
 }
 
-func TestShippedProfilesRecallViews(t *testing.T) {
-	profiles, err := LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles", err)
-	byID := make(map[string]ToolProfile, len(profiles))
-	for _, p := range profiles {
-		byID[p.ID] = p
-	}
-	retiredNames := []string{
-		"held_result", "source_history", "worker_history", "read_findings", "read_review",
-		"scan_list", "scan_summary", "scan_query", "scan_compare",
-	}
-	for id, p := range byID {
-		for _, name := range retiredNames {
-			if p.ToolAllowed(name) {
-				t.Fatalf("shipped profile %q still allows retired tool %q", id, name)
+func TestShippedProfilesRecallViewMigration(t *testing.T) {
+	t.Run("shipped stock profiles migrate legacy readers to recall_views without callable retired names", func(t *testing.T) {
+		profiles, err := LoadToolProfiles()
+		testutil.FailErr(t, "LoadToolProfiles", err)
+		byID := make(map[string]ToolProfile, len(profiles))
+		for _, p := range profiles {
+			byID[p.ID] = p
+		}
+		retiredNames := []string{
+			"held_result", "source_history", "worker_history", "read_findings", "read_review",
+			"scan_list", "scan_summary", "scan_query", "scan_compare",
+		}
+		for id, p := range byID {
+			for _, name := range retiredNames {
+				if p.ToolAllowed(name) {
+					t.Fatalf("shipped profile %q still allows retired tool %q", id, name)
+				}
+			}
+			if id != "coordinator" && p.RecallViewAllowed("worker.history") {
+				t.Fatalf("non-coordinator shipped profile %q must not grant worker.history", id)
 			}
 		}
-	}
-	coord := byID["coordinator"]
-	for _, view := range []string{"shared.findings", "workflow.review", "worker.history", "source.history", "held.call", "scan.list", "scan.summary", "scan.findings", "scan.compare"} {
-		if !coord.RecallViewAllowed(view) {
-			t.Fatalf("coordinator profile missing expected recall view %q", view)
+		coord := byID["coordinator"]
+		for _, view := range []string{"shared.findings", "workflow.review", "worker.history", "source.history", "held.call", "scan.list", "scan.summary", "scan.findings", "scan.compare"} {
+			if !coord.RecallViewAllowed(view) {
+				t.Fatalf("coordinator profile missing expected recall view %q", view)
+			}
 		}
-	}
-	worker := byID["worker_readonly"]
-	for _, view := range []string{"shared.findings", "workflow.review", "source.history", "held.call"} {
-		if !worker.RecallViewAllowed(view) {
-			t.Fatalf("worker_readonly profile missing expected recall view %q", view)
+		worker := byID["worker_readonly"]
+		for _, view := range []string{"shared.findings", "workflow.review", "source.history", "held.call"} {
+			if !worker.RecallViewAllowed(view) {
+				t.Fatalf("worker_readonly profile missing expected recall view %q", view)
+			}
 		}
-	}
-	if worker.RecallViewAllowed("worker.history") {
-		t.Fatal("worker_readonly must not grant worker.history")
-	}
-	planWrite := byID["plan_write_only"]
-	if !planWrite.RecallViewAllowed("shared.findings") || !planWrite.RecallViewAllowed("workflow.review") || planWrite.RecallViewAllowed("source.history") {
-		t.Fatalf("plan_write_only unexpected views: grants=%v", planWrite.RecallViewGrants)
-	}
+		planWrite := byID["plan_write_only"]
+		if !planWrite.RecallViewAllowed("shared.findings") || !planWrite.RecallViewAllowed("workflow.review") || planWrite.RecallViewAllowed("source.history") {
+			t.Fatalf("plan_write_only unexpected views: grants=%v", planWrite.RecallViewGrants)
+		}
+	})
 }

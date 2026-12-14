@@ -189,22 +189,6 @@ func (r *RecordRegistry) OperationForView(view string) (string, bool) {
 	return entry.spec.Operation, true
 }
 
-// ViewForOperation returns the registered record view mapped from operation.
-func (r *RecordRegistry) ViewForOperation(operation string) (string, bool) {
-	target := strings.TrimSpace(operation)
-	if target == "" {
-		return "", false
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, name := range r.order {
-		if r.views[name].spec.Operation == target {
-			return name, true
-		}
-	}
-	return "", false
-}
-
 // RegisteredViewOperations returns a snapshot map of view name -> host operation.
 func (r *RecordRegistry) RegisteredViewOperations() map[string]string {
 	r.mu.RLock()
@@ -250,18 +234,6 @@ func (r *RecordRegistry) CanonicalNextRequest(view string, params map[string]any
 		return nil, err
 	}
 	return &RecordContinuation{Record: req}, nil
-}
-
-// Dispatch validates authorization and closed parameter schemas before invoking
-// the registered view handler. Help requests are always side-effect-free.
-func (r *RecordRegistry) Dispatch(ctx context.Context, caller Caller, auth RecordAuthorizer, req RecordRequest) (*RecordResult, error) {
-	return r.DispatchWithGate(ctx, caller, auth, nil, req)
-}
-
-// DispatchWithGate validates authorization, operation-specific admission gates,
-// and closed parameter schemas before invoking the registered view handler.
-func (r *RecordRegistry) DispatchWithGate(ctx context.Context, caller Caller, auth RecordAuthorizer, gate RecordOperationGate, req RecordRequest) (*RecordResult, error) {
-	return r.DispatchWithVisibilityAndGate(ctx, caller, auth, nil, gate, req)
 }
 
 // DispatchWithVisibilityAndGate uses auth and optional side-effect-free
@@ -437,22 +409,6 @@ func mustMarshalSchema(schema map[string]any) []byte {
 		panic(err)
 	}
 	return b
-}
-
-// BuiltinViewSpecs returns the declared stock recall record view specifications.
-func BuiltinViewSpecs() []ViewSpec {
-	return allStockViewSpecs()
-}
-
-// LookupBuiltinViewSpec returns the declared stock specification for view, if any.
-func LookupBuiltinViewSpec(view string) (ViewSpec, bool) {
-	view = strings.TrimSpace(view)
-	for _, spec := range allStockViewSpecs() {
-		if spec.Name == view {
-			return spec, true
-		}
-	}
-	return ViewSpec{}, false
 }
 
 func stockViewSpecs() []ViewSpec {

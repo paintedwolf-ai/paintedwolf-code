@@ -132,31 +132,33 @@ func synthesisIsNotARoutingSuperset(r *invariants.Run) {
 }
 
 // ProfileRow is what one tool profile grants, keeps eager, keeps deferred and
-// denies, and the command effects it allows.
+// denies, its recall views, and the command effects it allows.
 type ProfileRow struct {
-	ID                              string
-	Grants, Eager, Deferred, Denied []string
-	Effects                         []toolcontract.CommandEffectClass
+	ID                                           string
+	Grants, Eager, Deferred, Denied, RecallViews []string
+	Effects                                      []toolcontract.CommandEffectClass
 }
 
 var profiles = []ProfileRow{
 	{
-		ID:       "implement",
-		Grants:   []string{"restore_version", "source_history", "command", "recall", "scan_pack"},
-		Eager:    []string{"command", "command_output", "command_stop", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "source_history"},
-		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "scan_pack", "secret_generate", "secret_list", "secret_revoke", "handoff_reserve"},
-		Denied:   []string{"edit", "replace_lines", "jq_edit", "delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
-		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},
+		ID:          "implement",
+		Grants:      []string{"restore_version", "recall", "command", "scan_pack"},
+		Eager:       []string{"command", "command_output", "command_stop", "verify", "complete_leg", "request_tools", "skills_read", "terminal_open", "terminal_close", "recall"},
+		Deferred:    []string{"page_open", "page_act", "page_close", "capture_page", "scan_pack", "secret_generate", "secret_list", "secret_revoke", "handoff_reserve"},
+		Denied:      []string{"edit", "replace_lines", "jq_edit", "delegate_start", "state_set", "write", "read", "grep", "find", "list_dir", "jq", "http_request"},
+		RecallViews: []string{"source.history", "scan.list", "scan.summary", "scan.findings", "scan.compare"},
+		Effects:     []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress},
 	},
 	{
-		ID:       "explore_readonly",
-		Grants:   []string{"command"},
-		Eager:    []string{"command", "record_finding", "complete_leg", "request_tools", "skills_read"},
-		Deferred: []string{"page_open", "page_act", "page_close", "capture_page", "source_history"},
-		Denied:   []string{"edit", "replace_lines", "code_rewrite", "jq_edit", "write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
-		Effects:  []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
+		ID:          "explore_readonly",
+		Grants:      []string{"command", "recall"},
+		Eager:       []string{"command", "recall", "record_finding", "complete_leg", "request_tools", "skills_read"},
+		Deferred:    []string{"page_open", "page_act", "page_close", "capture_page"},
+		Denied:      []string{"edit", "replace_lines", "code_rewrite", "jq_edit", "write", "git_commit", "secret_generate", "read", "grep", "find", "list_dir", "jq", "git_status", "git_diff", "git_log", "git_show"},
+		RecallViews: []string{"source.history", "scan.list", "scan.summary", "scan.findings", "scan.compare"},
+		Effects:     []toolcontract.CommandEffectClass{toolcontract.CommandReadOnly},
 	},
-	{ID: "coordinator", Grants: []string{"restore_version", "source_history", "command"}},
+	{ID: "coordinator", Grants: []string{"restore_version", "recall", "command"}, RecallViews: []string{"source.history"}},
 	{ID: "worker_readonly", Grants: []string{"command"}},
 	{ID: "plan_review_readonly", Grants: []string{"command"}},
 	{ID: "plan_write_only", Grants: []string{"command"}},
@@ -195,6 +197,11 @@ func Profiles(name string, rows []ProfileRow) invariants.Invariant {
 			for _, tool := range row.Denied {
 				if p.ToolAllowed(tool) {
 					r.Report("%s allows %s", row.ID, tool)
+				}
+			}
+			for _, view := range row.RecallViews {
+				if !p.RecallViewAllowed(view) {
+					r.Report("%s does not grant recall view %s", row.ID, view)
 				}
 			}
 			if row.Effects != nil {
