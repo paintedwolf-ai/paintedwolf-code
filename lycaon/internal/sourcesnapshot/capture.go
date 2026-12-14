@@ -286,7 +286,11 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 
 // applyDelta surveys changed subtrees and removes vanished paths.
 func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, paths []string) error {
-	for _, rel := range collapsePaths(paths) {
+	resolved, resurvey := resolveDeltaPaths(c, paths)
+	if resurvey {
+		return s.resurvey(ctx, req, c, SurveyPhaseResurvey, SurveyOverflow)
+	}
+	for _, rel := range resolved {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -423,6 +427,57 @@ func (s *Store) scopeFor(ctx context.Context, req Request, root Root) *sourcesco
 	provider := s.scopes
 	s.mu.Unlock()
 	return provider.Capture(ctx, root.Path)
+}
+
+// resolveDeltaPaths reconciles incoming delta paths with carried budget boundaries.
+// It returns resurvey=true when the whole root must be resurveyed to preserve
+// parity with direct capture (root or walk_budget boundaries, or hits against a
+// nested budget boundary when subtree or walk budgets can be affected).
+func resolveDeltaPaths(c *rootCandidate, paths []string) ([]string, bool) {
+	collapsed := collapsePaths(paths)
+	if len(collapsed) == 0 {
+		return nil, false
+	}
+	var nestedBudgeted []Boundary
+	for _, b := range c.boundaries {
+		if !b.Budgeted() {
+			continue
+		}
+		if b.Path == "." || b.Reason == string(sandbox.BoundaryWalkBudget) {
+			return nil, true
+		}
+		nestedBudgeted = append(nestedBudgeted, b)
+	}
+	if len(nestedBudgeted) == 0 {
+		return collapsed, false
+	}
+	budgets := c.scope.Budgets()
+	needsRootResurvey := budgets.SubtreeEntries > 0 || budgets.WalkEntries > 0
+	remapped := false
+	out := make([]string, 0, len(collapsed))
+	for _, rel := range collapsed {
+		if rel == "." {
+			return nil, true
+		}
+		mapped := rel
+		for _, b := range nestedBudgeted {
+			if rel != b.Path && !underDir(rel, b.Path) && !underDir(b.Path, rel) {
+				continue
+			}
+			if needsRootResurvey || b.Reason == string(sandbox.BoundarySubtreeCap) {
+				return nil, true
+			}
+			if underDir(rel, b.Path) {
+				mapped = b.Path
+				remapped = true
+			}
+		}
+		out = append(out, mapped)
+	}
+	if remapped {
+		return collapsePaths(out), false
+	}
+	return out, false
 }
 
 // Nested paths share their ancestor subtree observation.
