@@ -781,3 +781,50 @@ describe("project-scoped location cache invalidation", () => {
     }
   });
 });
+
+describe("literal HTML comment handling", () => {
+  it("strips source comments in a single pass while preserving surrounding text, incomplete delimiters, split literals, code, and ordinary markup", () => {
+    const withSurrounding = renderMarkdownHtml(
+      "before <!-- secret --> after",
+      { literalHtml: true },
+    );
+    expect(withSurrounding).toContain("before");
+    expect(withSurrounding).toContain("after");
+    expect(withSurrounding).not.toContain("secret");
+
+    const adjacent = renderMarkdownHtml(
+      "<!-- one --><!-- two -->visible",
+      { literalHtml: true },
+    );
+    expect(adjacent).toContain("visible");
+    expect(adjacent).not.toContain("one");
+    expect(adjacent).not.toContain("two");
+
+    const unclosed = renderMarkdownHtml(
+      "lead <!-- unclosed tail",
+      { literalHtml: true },
+    );
+    expect(unclosed).toContain("&lt;!-- unclosed tail");
+
+    const splitLiteral = renderMarkdownHtml(
+      "<custom-tag>a<!<!---->--keep-->b</custom-tag>",
+      { literalHtml: true },
+    );
+    expect(splitLiteral).toContain("&lt;custom-tag&gt;a&lt;!--keep--&gt;b&lt;/custom-tag&gt;");
+    expect(splitLiteral).not.toContain("<custom-tag>");
+
+    const literalCode = renderMarkdownHtml(
+      "Inline `<!-- in-code -->` and:\n\n```html\n<!-- fenced -->\n```",
+      { literalHtml: true },
+    );
+    expect(literalCode).toContain("<code>&lt;!-- in-code --&gt;</code>");
+    expect(literalCode).toContain("&lt;!-- fenced --&gt;");
+
+    const ordinaryMarkup = renderMarkdownHtml(
+      "<div>ordinary</div> **bold**",
+      { literalHtml: true },
+    );
+    expect(ordinaryMarkup).toContain("&lt;div&gt;ordinary&lt;/div&gt;");
+    expect(ordinaryMarkup).toContain("<strong>bold</strong>");
+  });
+});
