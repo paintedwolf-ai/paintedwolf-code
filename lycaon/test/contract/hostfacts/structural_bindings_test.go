@@ -568,6 +568,8 @@ func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
 	switch over {
 	case "tools":
 		return len(vocab.Tools)
+	case "receipt_tools":
+		return len(vocab.ReceiptTools)
 	case "evidence_kinds":
 		return len(vocab.EvidenceKinds)
 	case "skills":

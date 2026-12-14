@@ -221,30 +221,28 @@ func (v ReaderFactVocabulary) AllowsReference(ref string) bool {
 		if !matched || member == "" {
 			continue
 		}
-		switch fam.Over {
-		case "tools":
-			if v.Tools[member] {
-				return true
-			}
-		case "receipt_tools":
-			if v.ReceiptTools[member] {
-				return true
-			}
-		case "evidence_kinds":
-			if v.EvidenceKinds[member] {
-				return true
-			}
-		case "skills":
-			if v.Skills[member] {
-				return true
-			}
-		case "command_programs":
-			if toolcontract.IsDeclaredCommandProgram(member) {
-				return true
-			}
+		if v.memberInDomain(fam, member) {
+			return true
 		}
 	}
 	return false
+}
+
+func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member string) bool {
+	switch spec.Over {
+	case "tools":
+		return v.Tools[member]
+	case "receipt_tools":
+		return v.ReceiptTools[member]
+	case "evidence_kinds":
+		return v.EvidenceKinds[member]
+	case "skills":
+		return v.Skills[member]
+	case "command_programs":
+		return toolcontract.IsDeclaredCommandProgram(member)
+	default:
+		return false
+	}
 }
 
 // CheckTemplateVocabulary validates reserved-prefix variable references and

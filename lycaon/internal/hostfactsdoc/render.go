@@ -306,11 +306,7 @@ func writeReaderFamiliesSection(
 		if fam.Nested {
 			rep = "nested map"
 		}
-		domainKey := fam.Over
-		if fam.Prefix == "receipt_kind" {
-			domainKey = "receipt_tools"
-		}
-		domainLink := fmt.Sprintf("[`%s`](#domain-%s)", escapeCell(fam.Over), domainKey)
+		domainLink := fmt.Sprintf("[`%s`](#domain-%s)", escapeCell(fam.Over), fam.Over)
 		regs := bindings.FamilyBindings(fam.Pattern)
 		source, roles, captureCol, err := formatReaderBindings(regs, resolver)
 		if err != nil {

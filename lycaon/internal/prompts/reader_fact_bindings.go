@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -648,27 +647,10 @@ func (p *ReaderPublisher) selectFamily(pattern string) (ReaderBindingRegistratio
 }
 
 func (p *ReaderPublisher) memberInDomain(spec readerfactspec.Family, member string) bool {
-	if p.set.memberInDomain(spec, member) {
+	if p.set.vocab.memberInDomain(spec, member) {
 		return true
 	}
 	return spec.Pattern == ReaderFamilyProfileHas.Pattern && p.offeredTools[member]
-}
-
-func (s *ReaderBindingSet) memberInDomain(spec readerfactspec.Family, member string) bool {
-	switch spec.Over {
-	case "tools":
-		return s.vocab.Tools[member]
-	case "receipt_tools":
-		return s.vocab.ReceiptTools[member]
-	case "evidence_kinds":
-		return s.vocab.EvidenceKinds[member]
-	case "skills":
-		return s.vocab.Skills[member]
-	case "command_programs":
-		return toolcontract.IsDeclaredCommandProgram(member)
-	default:
-		return false
-	}
 }
 
 // ApplyTo projects all published scalar and family facts onto out.
