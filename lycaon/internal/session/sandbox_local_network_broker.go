@@ -378,7 +378,6 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 		_, live := b.Authority.AskQuietLive(action.Scope.ChatSession(), key)
 		return live
 	})...)
-
 	targets := make([]hitl.ApprovalTarget, 0, len(subjects))
 	var leads []string
 	seenLeads := map[string]struct{}{}
@@ -395,7 +394,7 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 			}
 		}
 		targets = append(targets, hitl.ApprovalTarget{
-			Kind:    string(hitl.ApprovalSubjectLocalPort),
+			Kind:    api.ApprovalTargetKindLocalPort,
 			Label:   lp.TargetLabel(),
 			Details: details,
 		})

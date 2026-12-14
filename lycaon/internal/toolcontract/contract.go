@@ -127,17 +127,31 @@ const (
 var capabilityRequestFieldTable = [...]struct {
 	field      string
 	capability Capability
+	name       string
 }{
-	{"host_resources", CapabilityHostResource},
-	{"socket_paths", CapabilitySocket},
-	{"process_control", CapabilityProcessControl},
-	{"credential_store", CapabilityCredentialStore},
-	{"host_execution", CapabilityHostExecution},
-	{"direct_ip", CapabilityDirectIP},
-	{"local_listen", CapabilityLocalListen},
-	{"loopback_connect", CapabilityLoopbackConnect},
-	{"write_root", CapabilityWriteRoot},
-	{"read_path", CapabilityReadPath},
+	{"host_resources", CapabilityHostResource, "host_resource"},
+	{"socket_paths", CapabilitySocket, "socket"},
+	{"process_control", CapabilityProcessControl, "process_control"},
+	{"credential_store", CapabilityCredentialStore, "credential_store"},
+	{"host_execution", CapabilityHostExecution, "host_execution"},
+	{"direct_ip", CapabilityDirectIP, "direct_ip"},
+	{"local_listen", CapabilityLocalListen, "local_listen"},
+	{"loopback_connect", CapabilityLoopbackConnect, "loopback_connect"},
+	{"write_root", CapabilityWriteRoot, "write_root"},
+	{"read_path", CapabilityReadPath, "read_path"},
+}
+
+// Name returns the declared capability name for a single capability bit.
+func (c Capability) Name() string {
+	for _, entry := range capabilityRequestFieldTable {
+		if entry.capability == c {
+			return entry.name
+		}
+	}
+	if c == CapabilityTerminalCapture {
+		return "terminal_capture"
+	}
+	return ""
 }
 
 // CapabilityRequestFields returns the structured capability_request keys.

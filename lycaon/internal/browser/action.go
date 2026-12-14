@@ -51,6 +51,9 @@ type ActionOffset struct {
 	Y float64 `json:"y"`
 }
 
+// ActionClick is the click drive step's type.
+const ActionClick = "click"
+
 // CaptureAction is one bounded drive step. Pointer and keyboard steps reach the
 // page as trusted browser input at the point the target actually receives.
 type CaptureAction struct {
@@ -96,7 +99,7 @@ func runAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMes
 
 func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
 	switch act.kind() {
-	case "click":
+	case ActionClick:
 		return clickAction(page, drive, act)
 	case "hover":
 		return hoverAction(page, drive, act)

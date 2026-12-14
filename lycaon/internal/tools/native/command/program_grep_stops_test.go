@@ -18,7 +18,7 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 		t.Fatal("a program with no stops carried the feedback")
 	}
 	stops.Add(tools.GrepSearch{SearchedFiles: 3})
-	stops.Add(tools.GrepSearch{Stopped: []tools.GrepStoppedFile{{Path: "a", Line: 4, RecordBytes: 9, Resource: "evaluation_memory_bytes", LinesEmitted: 2}}, SearchedFiles: 3, MatchedFiles: 1, PatternLiteral: true})
+	stops.Add(tools.GrepSearch{Stopped: []tools.GrepStoppedFile{{Path: "a", Line: 4, RecordBytes: 9, Resource: "evaluation_memory_bytes", Memory: true, LinesEmitted: 2}}, SearchedFiles: 3, MatchedFiles: 1, PatternLiteral: true})
 	stops.Add(tools.GrepSearch{Stopped: []tools.GrepStoppedFile{{Path: "b", Line: 1, Resource: "regex_work_steps"}}, SearchedFiles: 2, MatchedFiles: 2})
 	stateGrepStops(e)
 	details := e.callTC.Effects.Out.Facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details

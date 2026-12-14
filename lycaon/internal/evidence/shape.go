@@ -30,7 +30,8 @@ const (
 	SurfaceSnapshotHandleFieldFrameIndex = "frame_index"
 )
 
-// Trust tiers — open strings; assignment and surfacing are separate concerns.
+// Trust tiers. fidelityTiers (fidelity.go) orders them; any other value is
+// undeclared and ranks below all of them.
 const (
 	FidelityStructured = "structured"
 	FidelityScraped    = "scraped"

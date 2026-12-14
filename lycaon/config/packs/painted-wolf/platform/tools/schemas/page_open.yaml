@@ -4,6 +4,7 @@ description: >-
   which persist until page_close. Up to max_pages stay open per session; re-opening a held
   target reloads it with the given viewport and routes. Prefer capture_page for a single check.
   Bindings match capture_page (project_dir or url).
+path_arguments: [path]
 schema:
   type: object
   properties:
