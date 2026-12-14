@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -89,16 +90,11 @@ type ReaderFactSource struct {
 	Description string
 }
 
-// Reader role vocabulary for conditional Reader applicability.
+// Reader role vocabulary shared with OAR bindings.
 const (
-	ReaderRoleCoordinator = "coordinator"
-	ReaderRoleWorker      = "worker"
+	ReaderRoleCoordinator = hostfact.RoleCoordinator
+	ReaderRoleWorker      = hostfact.RoleWorker
 )
-
-var validReaderRoles = map[string]bool{
-	ReaderRoleCoordinator: true,
-	ReaderRoleWorker:      true,
-}
 
 // ReaderApplicability specifies which Reader roles a binding applies to.
 type ReaderApplicability struct {
@@ -371,7 +367,7 @@ func normalizeReaderRoles(name string, app ReaderApplicability) ([]string, error
 	out := make([]string, 0, len(app.Roles))
 	for _, raw := range app.Roles {
 		role := strings.TrimSpace(raw)
-		if !validReaderRoles[role] {
+		if !hostfact.ValidRole(role) {
 			return nil, fmt.Errorf("reader binding %s: invalid reader role %q", name, raw)
 		}
 		if !seen[role] {
@@ -461,7 +457,7 @@ func checkReaderRolesCovered(kind ReaderBindingKind, name string, regs []ReaderB
 			covered[role] = true
 		}
 	}
-	for _, role := range []string{ReaderRoleCoordinator, ReaderRoleWorker} {
+	for _, role := range hostfact.AllRoles() {
 		if !covered[role] {
 			return fmt.Errorf("reader binding assembly: %s %q has uncovered role %q", kind, name, role)
 		}
@@ -503,7 +499,7 @@ func (s *ReaderBindingSet) NewPublisher(role string) (*ReaderPublisher, error) {
 		return nil, fmt.Errorf("reader publisher: nil binding set")
 	}
 	role = strings.TrimSpace(role)
-	if !validReaderRoles[role] {
+	if !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("reader publisher: invalid role %q", role)
 	}
 	return &ReaderPublisher{
@@ -756,24 +752,5 @@ func matchesReaderType(typ string, value any) bool {
 }
 
 func cloneReaderValue(value any) any {
-	switch v := value.(type) {
-	case []string:
-		if v == nil {
-			return []string(nil)
-		}
-		out := make([]string, len(v))
-		copy(out, v)
-		return out
-	case []map[string]any:
-		if v == nil {
-			return []map[string]any(nil)
-		}
-		out := make([]map[string]any, len(v))
-		for i, item := range v {
-			out[i] = maps.Clone(item)
-		}
-		return out
-	default:
-		return value
-	}
+	return hostfact.CloneValue(value)
 }

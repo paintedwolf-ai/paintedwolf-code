@@ -223,3 +223,136 @@ func TestDiagnosticAndAuthoritativeFactIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestTypedReasonsAndObservationDataSubstitutionRejection(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	loader.SetDeclaration(decl)
+
+	compileBoolRule := func(id, fact string) *GuardPipeline {
+		t.Helper()
+		ruleYAML := fmt.Sprintf(`spec_version: "1.0"
+id: %s
+on: tool.pre_invoke
+kind: policy
+selector: {}
+effect: block
+requires_facts:
+  - %s
+when: '%s == true'
+what: %s fired
+`, id, fact, fact, id)
+		rule := compileTestRuleYAML(t, loader, id, ruleYAML)
+		return NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+	}
+
+	// 1. Free ObservationData (both "reason" and direct key) cannot spoof
+	// grounding_escalated or worker_leg when the authoritative domain leaves them false.
+	groundingPipe := compileBoolRule("GROUNDING_ESC_RULE", "paintedwolf.grounding_escalated")
+	workerLegPipe := compileBoolRule("WORKER_LEG_RULE", "paintedwolf.worker_leg")
+
+	gcSpoof := NewGuardContext()
+	gcSpoof.Anchor = AnchorToolPreInvoke
+	gcSpoof.ObservationData = map[string]any{
+		"reason":              "grounding_escalated",
+		"grounding_escalated": true,
+		"worker_leg":          true,
+	}
+	resG, err := groundingPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcSpoof)
+	testutil.FailErr(t, "evaluate spoofed grounding_escalated", err)
+	if resG.Decision != nil {
+		t.Fatalf("ObservationData spoofed paintedwolf.grounding_escalated: %+v", resG.Decision)
+	}
+	resW, err := workerLegPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcSpoof)
+	testutil.FailErr(t, "evaluate spoofed worker_leg", err)
+	if resW.Decision != nil {
+		t.Fatalf("ObservationData spoofed paintedwolf.worker_leg: %+v", resW.Decision)
+	}
+
+	// Setting the actual typed domain fields fires the rules.
+	gcReal := NewGuardContext()
+	gcReal.Anchor = AnchorToolPreInvoke
+	gcReal.Grounding.GroundingEscalated = true
+	gcReal.Session.WorkerLeg = true
+	resGReal, err := groundingPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcReal)
+	testutil.FailErr(t, "evaluate real grounding_escalated", err)
+	if resGReal.Decision == nil || resGReal.Decision.Rule != "GROUNDING_ESC_RULE" {
+		t.Fatalf("real grounding_escalated did not fire: %+v", resGReal.Decision)
+	}
+	resWReal, err := workerLegPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcReal)
+	testutil.FailErr(t, "evaluate real worker_leg", err)
+	if resWReal.Decision == nil || resWReal.Decision.Rule != "WORKER_LEG_RULE" {
+		t.Fatalf("real worker_leg did not fire: %+v", resWReal.Decision)
+	}
+
+	// 2. Parser JSON diagnostic flags come strictly from typed ContentObservation,
+	// never from free ObservationData ("reason" or direct boolean key), and swap cleanly.
+	newlinePipe := compileBoolRule("JSON_NEWLINE_RULE", "paintedwolf.json_unescaped_newline")
+	endPipe := compileBoolRule("JSON_END_RULE", "paintedwolf.json_unexpected_end")
+	escapePipe := compileBoolRule("JSON_ESCAPE_RULE", "paintedwolf.json_invalid_escape")
+
+	gcParserSpoof := NewGuardContext()
+	gcParserSpoof.Anchor = AnchorToolPreInvoke
+	gcParserSpoof.ObservationData = map[string]any{
+		"reason":                 "unescaped_newline",
+		"json_unescaped_newline": true,
+		"json_unexpected_end":    true,
+		"json_invalid_escape":    true,
+	}
+	for _, tc := range []struct {
+		name string
+		pipe *GuardPipeline
+	}{
+		{"newline", newlinePipe},
+		{"end", endPipe},
+		{"escape", escapePipe},
+	} {
+		res, err := tc.pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcParserSpoof)
+		testutil.FailErr(t, "evaluate spoofed parser "+tc.name, err)
+		if res.Decision != nil {
+			t.Fatalf("ObservationData spoofed parser flag %s: %+v", tc.name, res.Decision)
+		}
+	}
+
+	for _, diag := range []string{"unescaped_newline", "unexpected_end", "invalid_escape", "unescaped_newline trailing", ""} {
+		gcParser := NewGuardContext()
+		gcParser.Anchor = AnchorToolPreInvoke
+		gcParser.SetContentObservation(ContentObservation{ToolCallUnparsed: true, ToolCallDiagnostic: diag})
+		for _, tc := range []struct {
+			wantDiag string
+			pipe     *GuardPipeline
+		}{
+			{"unescaped_newline", newlinePipe},
+			{"unexpected_end", endPipe},
+			{"invalid_escape", escapePipe},
+		} {
+			res, err := tc.pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcParser)
+			testutil.FailErr(t, "evaluate typed parser "+diag+"/"+tc.wantDiag, err)
+			fired := res.Decision != nil
+			if want := (diag == tc.wantDiag); fired != want {
+				t.Fatalf("diagnostic %q -> rule %s fired=%v, want %v", diag, tc.wantDiag, fired, want)
+			}
+		}
+	}
+
+	// 3. Malformed diagnostic boundary values are rejected without lossy coercion.
+	gcMalformed := NewGuardContext()
+	gcMalformed.Anchor = AnchorToolPreInvoke
+	gcMalformed.ObservationData = map[string]any{
+		"native_command": map[string]any{"not": "a string"},
+		"parse_paths":    []any{"ok.go", 42},
+		"source_line":    1.5,
+	}
+	actMalformed, err := activationWithDeclaration(gcMalformed, decl)
+	testutil.FailErr(t, "activationWithDeclaration malformed diagnostic", err)
+	if v, ok := actMalformed["paintedwolf.native_command"]; ok && v != "" {
+		t.Fatalf("malformed non-string native_command coerced to %#v", v)
+	}
+	if v, ok := actMalformed["paintedwolf.parse_paths"]; ok {
+		t.Fatalf("malformed mixed parse_paths lossily coerced to %#v", v)
+	}
+	if v, ok := actMalformed["paintedwolf.source_line"]; ok {
+		t.Fatalf("malformed fractional source_line coerced to %#v", v)
+	}
+}

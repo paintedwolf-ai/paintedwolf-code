@@ -40,7 +40,7 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	put := func(bare string, compute func(*oar.GuardContext) any) {
 		published := "paintedwolf." + bare
 		gc.RegisterProvider(published, func(target *oar.GuardContext) error {
-			target.PublishLazyObservation(oar.RecoveryToolsSourceSymbol, published, compute(target))
+			target.RecoveryFacts().Publish(published, compute(target))
 			return nil
 		})
 	}

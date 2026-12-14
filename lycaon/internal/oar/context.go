@@ -40,6 +40,7 @@ func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	}
 	if observation.ToolCallUnparsed {
 		gc.Rejection.RejectObservation = "provider_tool_call_unparsed"
+		gc.Content.ToolCallDiagnostic = observation.ToolCallDiagnostic
 		gc.setObservationFact("reason", observation.ToolCallDiagnostic)
 	}
 	if len(observation.TextAction.Tools) > 0 {
@@ -165,9 +166,23 @@ func NewGuardContext() *GuardContext {
 	}
 }
 
-// PublishLazyObservation records a lazily computed observation bound to its declared
-// producer source symbol so activation publishes it through the typed FactPublisher.
-func (gc *GuardContext) PublishLazyObservation(sourceSymbol, name string, value any) {
+// RecoveryFactPublisher is a narrow capability bound to the recovery-tools
+// producer symbol so callers cannot select an arbitrary provenance string.
+type RecoveryFactPublisher struct {
+	gc *GuardContext
+}
+
+// RecoveryFacts returns the bound lazy publisher for recovery-tool facts.
+func (gc *GuardContext) RecoveryFacts() RecoveryFactPublisher {
+	return RecoveryFactPublisher{gc: gc}
+}
+
+// Publish records a lazily computed recovery-tool observation under its bound producer.
+func (p RecoveryFactPublisher) Publish(name string, value any) {
+	p.gc.publishLazyObservation(RecoveryToolsSourceSymbol, name, value)
+}
+
+func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value any) {
 	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
 		return
 	}

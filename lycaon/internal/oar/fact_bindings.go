@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -105,16 +106,11 @@ func (a FactAuthority) String() string {
 	}
 }
 
-// Session role vocabulary for conditional fact applicability.
+// Session role vocabulary shared with prompt Reader bindings.
 const (
-	SessionRoleCoordinator = "coordinator"
-	SessionRoleWorker      = "worker"
+	SessionRoleCoordinator = hostfact.RoleCoordinator
+	SessionRoleWorker      = hostfact.RoleWorker
 )
-
-var validSessionRoles = map[string]bool{
-	SessionRoleCoordinator: true,
-	SessionRoleWorker:      true,
-}
 
 // FactApplicability declares the contexts in which a binding applies.
 // Either AllApplicableAnchors is true or Anchors names explicit declared anchors.
@@ -286,7 +282,7 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 		return nil, fmt.Errorf("oar binding publisher: undeclared anchor %q", evalCtx.Anchor)
 	}
 	role := strings.TrimSpace(evalCtx.SessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", evalCtx.SessionRole)
 	}
 	capHint := len(s.facts)
@@ -314,7 +310,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 		return nil, fmt.Errorf("oar binding publisher: nil binding set")
 	}
 	role := strings.TrimSpace(sessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
 	}
 	capHint := len(s.facts)
@@ -399,8 +395,11 @@ func (p *FactPublisher) publishDiagnosticValue(name string, value any, sourceSym
 	if err != nil {
 		return err
 	}
-	if reg.Authority != AuthorityDiagnostic {
-		return fmt.Errorf("oar binding %s: diagnostic source %q cannot write %s-authority fact", name, sourceSymbol, reg.Authority)
+	if reg.Authority != AuthorityDiagnostic || reg.Source.Kind != SourceDiagnostic {
+		return fmt.Errorf("oar binding %s: diagnostic source %q cannot write %s fact", name, sourceSymbol, reg.Authority)
+	}
+	if reg.Source.Symbol != sourceSymbol {
+		return fmt.Errorf("oar binding %s: diagnostic source %q cannot publish fact bound to %q", name, sourceSymbol, reg.Source.Symbol)
 	}
 	normalized, ok := normalizeFactValue(reg.FactType, value)
 	if !ok {

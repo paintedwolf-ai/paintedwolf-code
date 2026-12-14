@@ -8,16 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
-// activation publishes occurrence facts under their rule-visible names.
-// occurrenceIdentityFacts are host facts the occurrence itself establishes —
-// rejection identity, caller, role, profile, posture, anchor, and counters —
-// which occurrence data never replaces.
-var occurrenceIdentityFacts = map[string]bool{
-	"paintedwolf.rejection_code": true, "paintedwolf.principal": true, "paintedwolf.principal_roles": true,
-	"paintedwolf.session_role": true, "paintedwolf.tool_profile": true, "paintedwolf.session_posture": true,
-	"paintedwolf.anchor": true, "paintedwolf.credential_decisions": true,
-}
-
 // ProjectActivation projects gc through the validated FactPublisher for its
 // captured declaration and returns the flat activation map.
 func ProjectActivation(gc *GuardContext) (map[string]any, error) {
@@ -57,9 +47,9 @@ func publishOccurrence(gc *GuardContext, decl *EngineDeclaration) (*FactPublishe
 		return nil, nil, fmt.Errorf("oar activation: %w", err)
 	}
 	reservedReview := reservedReviewFactNames(decl)
-	// Publish diagnostic metadata first at AuthorityDiagnostic so authoritative
-	// domains and engine identity/counters always supersede it.
-	if err := publishDiagnosticMetadata(pub, gc, decl, reservedReview); err != nil {
+	// Publish diagnostic metadata first at AuthorityDiagnostic so only declared
+	// diagnostic bindings applicable to the current anchor receive it.
+	if err := publishDiagnosticMetadata(pub, gc, decl); err != nil {
 		return nil, nil, err
 	}
 	if err := publishTypedDomainBindings(pub, gc, decl); err != nil {

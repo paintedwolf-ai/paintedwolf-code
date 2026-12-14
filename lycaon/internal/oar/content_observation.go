@@ -72,8 +72,8 @@ func (gc *GuardContext) ObserveCommandOperationReach() {
 		need = strings.TrimSpace(need)
 	}
 	if need == "" {
-		gc.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.command_operation_reachable", false)
-		gc.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.admitted_command_forms", []string{})
+		gc.RecoveryFacts().Publish("paintedwolf.command_operation_reachable", false)
+		gc.RecoveryFacts().Publish("paintedwolf.admitted_command_forms", []string{})
 		return
 	}
 	route := RouteTool(gc.Reach, need)
@@ -84,6 +84,6 @@ func (gc *GuardContext) ObserveCommandOperationReach() {
 		}
 	}
 	commandReachable := gc.Reach.Status(toolreach.ProgramTool) != toolreach.Absent
-	gc.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.admitted_command_forms", admitted)
-	gc.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.command_operation_reachable", commandReachable && len(admitted) > 0)
+	gc.RecoveryFacts().Publish("paintedwolf.admitted_command_forms", admitted)
+	gc.RecoveryFacts().Publish("paintedwolf.command_operation_reachable", commandReachable && len(admitted) > 0)
 }

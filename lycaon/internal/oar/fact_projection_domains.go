@@ -1,7 +1,6 @@
 package oar
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -122,7 +121,7 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 	return nil
 }
 
-func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, reservedReview map[string]bool) error {
+func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration) error {
 	if gc == nil || len(gc.ObservationData) == 0 || !isPaintedWolfHost(decl) {
 		return nil
 	}
@@ -134,28 +133,22 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	sort.Strings(names)
 	var diagPub *DiagnosticPublisher
 	for _, name := range names {
-		if !strings.HasPrefix(name, oarcopy.HostFactNamespace+".") || occurrenceIdentityFacts[name] || reservedReview[name] || name == "paintedwolf.command_form" {
+		reg, err := pub.set.selectFactBinding(name, pub.evalCtx)
+		if err != nil || reg.Authority != AuthorityDiagnostic || reg.Source.Kind != SourceDiagnostic || reg.Source.Symbol != DiagnosticProjectionSourceSymbol {
 			continue
 		}
-		factDecl, ok := pub.set.Environment().Facts[name]
-		if !ok {
-			continue
-		}
-		val, ok := coerceDiagnosticBoundaryValue(factDecl.Type, raw[name])
+		val, ok := coerceDiagnosticBoundaryValue(reg.FactType, raw[name])
 		if !ok {
 			continue
 		}
 		if diagPub == nil {
-			var err error
 			diagPub, err = pub.Diagnostic(DiagnosticProjectionSourceSymbol)
 			if err != nil {
 				return err
 			}
 		}
 		if err := pub.publishDiagnosticValue(name, val, diagPub.sourceSymbol); err != nil {
-			// Diagnostic metadata cannot override engine-authority facts or publish into
-			// anchor-inapplicable contexts; opaque diagnostic detail stays non-authoritative.
-			continue
+			return err
 		}
 	}
 	return nil
@@ -167,14 +160,8 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		if value == nil {
 			return "", true
 		}
-		if s, ok := value.(string); ok {
-			return s, true
-		}
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return nil, false
-		}
-		return string(encoded), true
+		s, ok := value.(string)
+		return s, ok
 	case oarcore.TypeInt:
 		switch n := value.(type) {
 		case int:
@@ -197,9 +184,11 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		if list, ok := value.([]any); ok {
 			out := make([]string, 0, len(list))
 			for _, item := range list {
-				if s, ok := item.(string); ok {
-					out = append(out, s)
+				s, ok := item.(string)
+				if !ok {
+					return nil, false
 				}
+				out = append(out, s)
 			}
 			return out, true
 		}
@@ -220,9 +209,12 @@ func publishAuthoritativeDerivations(pub *FactPublisher, gc *GuardContext, decl 
 	oarcopy.PublishInvocationRecovery(invMap, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
 	narrowCapabilityRecoveryByProjectedSchema(invMap, gc.Reach, gc.Invocation.Tool)
 	delete(invMap, "paintedwolf.argument_schema_tool")
+	envFacts := pub.set.Environment().Facts
 	for name := range invMap {
-		if strings.HasPrefix(name, "paintedwolf.supports_") && !declaredSupportsCapabilityFacts[name] {
-			delete(invMap, name)
+		if strings.HasPrefix(name, "paintedwolf.supports_") {
+			if _, declared := envFacts[name]; !declared {
+				delete(invMap, name)
+			}
 		}
 	}
 	if err := publishDerivedMap(pub, InvocationRecoverySourceSymbol, invMap); err != nil {
