@@ -278,7 +278,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		replaced := false
 		for _, root := range roots {
-			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt, wait.ObserveRootWait)
+			withdrawn, err := c.index.await(ctx, root, newCredentialWaitActivity(c.index, wait, root), shownAt, wait.ObserveRootWait)
 			if err != nil {
 				return err
 			}

@@ -29,11 +29,11 @@ type credentialWaitActivity struct {
 	finished bool
 }
 
-func (i *credentialIndex) waitActivity(wait tools.CredentialWait, root *credentialRoot) *credentialWaitActivity {
-	if i.events == nil || wait.SessionID == "" {
+func newCredentialWaitActivity(index *credentialIndex, wait tools.CredentialWait, root *credentialRoot) *credentialWaitActivity {
+	if index == nil || index.events == nil || wait.SessionID == "" {
 		return nil
 	}
-	return &credentialWaitActivity{index: i, wait: wait, root: root}
+	return &credentialWaitActivity{index: index, wait: wait, root: root}
 }
 
 func activityCallRoleFromObservability(role observability.CallRole) api.ActivityCallRole {
@@ -77,7 +77,7 @@ func (a *credentialWaitActivity) show(ctx context.Context) {
 	if a == nil || a.finished {
 		return
 	}
-	progress := a.index.progress(a.root)
+	progress := a.progress()
 	if a.event == nil {
 		id := observability.CallIdentityFromContext(ctx)
 		a.event = &api.ActivityEvent{
@@ -126,23 +126,23 @@ func (a *credentialWaitActivity) finish(ctx context.Context) {
 	a.index.events.PublishActivity(context.WithoutCancel(ctx), a.wait.ProjectID, a.wait.SessionID, *a.event)
 }
 
-func (i *credentialIndex) progress(root *credentialRoot) api.CredentialIndexingProgress {
-	i.mu.Lock()
-	label := root.label
-	stepSeq := int64(root.trace.stepSeq)
-	stepReason := root.activeStepReason
-	if stepReason == "" && !root.ready && root.passes == 0 {
+func (a *credentialWaitActivity) progress() api.CredentialIndexingProgress {
+	a.index.mu.Lock()
+	label := a.root.label
+	stepSeq := int64(a.root.trace.stepSeq)
+	stepReason := a.root.activeStepReason
+	if stepReason == "" && !a.root.ready && a.root.passes == 0 {
 		stepReason = api.CredentialIndexingStepReasonColdAdmit
 	}
-	i.mu.Unlock()
+	a.index.mu.Unlock()
 	return api.CredentialIndexingProgress{
-		RootID:                        root.id,
+		RootID:                        a.root.id,
 		RootLabel:                     label,
-		DirectoriesVisited:            int(root.directories.Load()),
-		CredentialFilesRead:           int(root.credentialFiles.Load()),
+		DirectoriesVisited:            int(a.root.directories.Load()),
+		CredentialFilesRead:           int(a.root.credentialFiles.Load()),
 		StepReason:                    stepReason,
 		StepSequence:                  stepSeq,
-		CumulativeDirectoriesVisited:  root.counts.totalDirectories.Load(),
-		CumulativeCredentialFilesRead: root.counts.totalCandidateOpens.Load(),
+		CumulativeDirectoriesVisited:  a.root.counts.totalDirectories.Load(),
+		CumulativeCredentialFilesRead: a.root.counts.totalCandidateOpens.Load(),
 	}
 }
