@@ -1,11 +1,9 @@
 import { CHORD_MODIFIER, CHORD_MODIFIERS, type ChordModifier } from "../../shared/shell-vocabulary.generated.ts";
-import {
-  detectedPlatform,
-  type TauriPlatform,
-} from "../platform/runtime.ts";
+import { detectedPlatform } from "../platform/runtime.ts";
 import {
   ASSISTIVE_RESERVED_KEYS,
   OS_INTERCEPTED_CHORDS,
+  type TauriPlatform,
 } from "./reserved-chords.generated.ts";
 
 export const TAURI_PLATFORMS = Object.keys(OS_INTERCEPTED_CHORDS) as readonly TauriPlatform[];

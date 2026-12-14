@@ -1,4 +1,4 @@
-import { COMMAND_SCOPE } from "../../../../shared/shell-vocabulary.generated.ts";
+import { COMMAND_SCOPE, type CommandScope } from "../../../../shared/shell-vocabulary.generated.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
 import { liveResolvedKeymap } from "../../../contributions/frame-keymap.ts";
 import {
@@ -16,7 +16,7 @@ import {
   shortcutDisplayEntries,
   type CommandDisplaySection,
 } from "../../../shortcuts/command-display.ts";
-import { NAV_LEADER_ID, type CommandScope } from "../../../shortcuts/keymap.ts";
+import { NAV_LEADER_ID } from "../../../shortcuts/keymap.ts";
 import {
   displayBinding,
   eventToBareKey,

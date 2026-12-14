@@ -1,7 +1,7 @@
-import { COMMAND_SCOPES as COMMAND_SCOPE_ORDER } from "../../shared/shell-vocabulary.generated.ts";
+import { COMMAND_SCOPES as COMMAND_SCOPE_ORDER, type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
-import { isCommandScope, type CommandScope } from "./keymap.ts";
+import { isCommandScope } from "./keymap.ts";
 
 export { COMMAND_SCOPE_ORDER };
 
