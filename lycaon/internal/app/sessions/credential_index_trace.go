@@ -140,6 +140,7 @@ type credentialStepStats struct {
 type credentialStepRecord struct {
 	ProjectID                string
 	RootID                   string
+	Stream                   string
 	JobSeq                   uint64
 	StepNumber               uint64
 	OwnerCallID              string
@@ -180,6 +181,7 @@ func (r credentialStepRecord) slogAttrs() []any {
 	return []any{
 		"project_id", r.ProjectID,
 		"root_id", r.RootID,
+		"stream", r.Stream,
 		"job_seq", r.JobSeq,
 		"step_number", r.StepNumber,
 		"owner_call_id", r.OwnerCallID,
@@ -339,7 +341,7 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		i.mu.Lock()
 		curOwner := root.owner
 		curStep := root.stepSeq
-		qSize := len(root.queue)
+		qSize := len(root.queue) + len(root.credQueue)
 		i.mu.Unlock()
 		return []any{
 			"owner_job_seq", curOwner.jobSeq,
@@ -393,10 +395,38 @@ func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []
 	}
 }
 
+func (root *credentialRoot) makeCredentialStep(credEpoch repochange.Epoch, paths []string, pub <-chan struct{}, cov repochange.CredentialWatchCoverage, cause, reason string, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
+	root.stepSeq++
+	scope, count, maxDepth, rootInc := classifySelectedScope(false, paths, pub != nil)
+	return credentialStep{
+		credEpoch: credEpoch, isCredStream: true, paths: paths, publication: pub,
+		inputEpoch: root.credEpoch, earliestEpoch: earliest, openingEpoch: opening,
+		coverage: cov, coverageCause: cause, producerReason: reason,
+		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
+		queueSize: qSize, oldestAgeMS: oldestMS, discardedPreCut: discardedPreCut,
+		jobSeq: root.owner.jobSeq, stepNumber: root.stepSeq,
+		ownerCallID: root.owner.callID, ownerRole: root.owner.role,
+	}
+}
+
+func (step credentialStep) streamName() string {
+	if step.isCredStream {
+		return "credential"
+	}
+	return "shared"
+}
+
+func (step credentialStep) endEpoch() repochange.Epoch {
+	if step.isCredStream {
+		return step.credEpoch
+	}
+	return step.epoch
+}
+
 func (i *credentialIndex) awaitPublication(ctx context.Context, root *credentialRoot, step credentialStep) {
 	pubStarted := i.now()
 	_, pubSpan := observability.BeginBlockingPhase(ctx, "credential_publication_wait", nil,
-		"project_id", root.projectID, "root_id", root.id,
+		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(),
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
 		"input_epoch", step.inputEpoch.Value, "producer_reason", step.producerReason,
 	)
@@ -413,12 +443,13 @@ func (i *credentialIndex) awaitPublication(ctx context.Context, root *credential
 }
 
 func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepStats, pubMS int64, err error, durMS int64) credentialStepRecord {
+	end := step.endEpoch()
 	rec := credentialStepRecord{
-		ProjectID: root.projectID, RootID: root.id,
+		ProjectID: root.projectID, RootID: root.id, Stream: step.streamName(),
 		JobSeq: step.jobSeq, StepNumber: step.stepNumber,
 		OwnerCallID: step.ownerCallID, OwnerRole: step.ownerRole,
 		InputEpoch: step.inputEpoch.Value, StartEpoch: step.inputEpoch.Value,
-		EndEpoch: step.epoch.Value, EpochBootID: step.epoch.BootID,
+		EndEpoch: end.Value, EpochBootID: end.BootID,
 		Coverage: coverageEnum(step.coverage), CoverageCause: step.coverageCause,
 		ProducerReason: step.producerReason, SelectedScope: step.selectedScope,
 		FullFlag: step.full, EarliestRepresentedEpoch: step.earliestEpoch,
@@ -452,11 +483,11 @@ func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRo
 			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
 		}
 	},
-		"project_id", root.projectID, "root_id", root.id,
+		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(),
 		"job_seq", step.jobSeq, "step_number", step.stepNumber,
 		"owner_call_id", step.ownerCallID, "owner_role", step.ownerRole,
 		"input_epoch", step.inputEpoch.Value, "start_epoch", step.inputEpoch.Value,
-		"end_epoch", step.epoch.Value, "epoch_boot_id", step.epoch.BootID,
+		"end_epoch", step.endEpoch().Value, "epoch_boot_id", step.endEpoch().BootID,
 		"coverage", coverageEnum(step.coverage), "coverage_cause", step.coverageCause,
 		"producer_reason", step.producerReason, "selected_scope", step.selectedScope,
 		"full", step.full, "earliest_represented_epoch", step.earliestEpoch,

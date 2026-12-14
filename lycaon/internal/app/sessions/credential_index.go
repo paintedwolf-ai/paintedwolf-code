@@ -44,7 +44,8 @@ type credentialRoot struct {
 	fullCause                 string
 	queue                     []queuedCredentialEvent
 	queueAge                  credentialQueueAge
-	credQueue                 []repochange.Event
+	credQueue                 []queuedCredentialEvent
+	credQueueAge              credentialQueueAge
 	running                   bool
 	// applying marks a step taken off the queue but not yet settled.
 	applying        bool
@@ -618,8 +619,13 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 				}
 				return drop
 			})
-			root.credQueue = slices.DeleteFunc(root.credQueue, func(event repochange.Event) bool {
-				return eventEpoch(event).BootID == credEpoch.BootID && event.WorktreeEpoch <= credEpoch.Value
+			root.credQueue = slices.DeleteFunc(root.credQueue, func(item queuedCredentialEvent) bool {
+				drop := eventEpoch(item.event).BootID == credEpoch.BootID && item.event.WorktreeEpoch <= credEpoch.Value
+				if drop {
+					root.credQueueAge.remove(item.ageSeq)
+					discarded++
+				}
+				return drop
 			})
 			step := root.makeStep(epoch, true, nil, nil, cov, cause, reason, epoch.Value, 0, qSize, oldestMS, discarded)
 			step.credEpoch = credEpoch
@@ -628,7 +634,7 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 			step.validatedComplete = cov.Complete
 			return step, true
 		}
-		if step, ok, retry := i.nextCredentialStreamStepLocked(root); ok || retry {
+		if step, ok, retry := i.nextCredentialStreamStepLocked(root, cov, now); ok || retry {
 			if retry {
 				continue
 			}
@@ -683,34 +689,46 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 	}
 }
 
-func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot) (credentialStep, bool, bool) {
+func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage, now time.Time) (credentialStep, bool, bool) {
+	discarded := 0
 	for len(root.credQueue) > 0 {
-		event := root.credQueue[0]
+		qSize, oldestMS := len(root.credQueue), root.credQueueAge.oldestAgeMS(now)
+		item := root.credQueue[0]
+		event := item.event
 		epoch := eventEpoch(event)
 		if epoch.BootID == root.credEpoch.BootID && epoch.Value <= root.credEpoch.Value {
+			root.credQueueAge.remove(item.ageSeq)
 			root.credQueue = root.credQueue[1:]
+			discarded++
 			continue
 		}
 		if !event.ContiguousAfter(root.credEpoch) {
 			if publication := repochange.CredentialPublicationAfter(root.path, root.credEpoch); publication != nil {
-				return credentialStep{publication: publication}, true, false
+				return root.makeCredentialStep(root.credEpoch, nil, publication, cov, "gap", reasonEpochGap, root.credEpoch.Value, 0, qSize, oldestMS, discarded), true, false
 			}
+			root.credQueueAge.remove(item.ageSeq)
 			root.credQueue = root.credQueue[1:]
-			root.full = true
+			root.full, root.fullReason, root.fullCause = true, reasonEpochGap, "gap"
 			return credentialStep{}, false, true
 		}
+		root.credQueueAge.remove(item.ageSeq)
 		root.credQueue = root.credQueue[1:]
-		if event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
-			return credentialStep{credEpoch: epoch, paths: event.Paths, isCredStream: true}, true, false
+		earliest := event.FirstWorktreeEpoch
+		if earliest == 0 {
+			earliest = epoch.Value
 		}
-		root.full = true
+		reason := producerReasonForEvent(event)
+		if event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
+			return root.makeCredentialStep(epoch, event.Paths, nil, cov, "credential_delta", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true, false
+		}
+		root.full, root.fullReason, root.fullCause = true, reason, "full_requested"
 		return credentialStep{}, false, true
 	}
 	if !repochange.CredentialEpochCurrent(root.path, root.credEpoch) {
 		if publication := repochange.CredentialPublicationAfter(root.path, root.credEpoch); publication != nil {
-			return credentialStep{publication: publication}, true, false
+			return root.makeCredentialStep(root.credEpoch, nil, publication, cov, "publication_wait", reasonPublicationWait, root.credEpoch.Value, 0, 0, 0, discarded), true, false
 		}
-		root.full = true
+		root.full, root.fullReason, root.fullCause = true, reasonEpochMismatch, "gap"
 		return credentialStep{}, false, true
 	}
 	return credentialStep{}, false, false
@@ -844,10 +862,12 @@ func (i *credentialIndex) credentialChanged(ctx context.Context, event repochang
 		if !root.ready && !root.running || !sameCredentialRootDir(root.path, event.ProjectDir) {
 			continue
 		}
-		at, _ := slices.BinarySearchFunc(root.credQueue, event.WorktreeEpoch, func(queued repochange.Event, value uint64) int {
-			return compareUint(queued.WorktreeEpoch, value)
+		at, _ := slices.BinarySearchFunc(root.credQueue, event.WorktreeEpoch, func(queued queuedCredentialEvent, value uint64) int {
+			return compareUint(queued.event.WorktreeEpoch, value)
 		})
-		root.credQueue = slices.Insert(root.credQueue, at, event)
+		now := i.now()
+		seq := root.credQueueAge.push(now)
+		root.credQueue = slices.Insert(root.credQueue, at, queuedCredentialEvent{event: event, queuedAt: now, ageSeq: seq})
 		i.schedule(ctx, root)
 	}
 }
