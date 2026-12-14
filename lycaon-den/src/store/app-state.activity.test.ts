@@ -339,6 +339,34 @@ describe("createAppStore", () => {
 
   it("setActivity rejects reordered active edges after done, stale steps, and reconnect regressions", () => {
     const store = createAppStore();
+    const makeBootstrap = (sessionId: string, activities: import("../api/types.ts").ActivityEvent[]): import("../api/types.ts").SessionBootstrap => ({
+      event_cursor: "",
+      session: {
+        id: sessionId,
+        project_id: "proj-1",
+        mode: "agent",
+        started: true,
+        root_session_id: sessionId,
+        owner_person_id: "person-1",
+        status: "busy",
+        posture: "build",
+        workspace_path: "/p",
+        created_at: "t",
+        activity_at: "t",
+        updated_at: "t",
+      },
+      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: sessionId, active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
+      workers: [],
+      checkpoints: [],
+      activities,
+    });
     const step2 = {
       activity_id: "cred-1",
       session_id: "sess-1",
@@ -372,38 +400,18 @@ describe("createAppStore", () => {
     expect(store.state.sessionActivity["sess-1"]?.activities?.["cred-1"]?.indexing?.cumulative_directories_visited).toBe(120);
 
     // Reconnect bootstrap with older cumulative count must not regress monotonic counters.
-    store.actions.installSessionBootstrap({
-      session: {
-        id: "sess-1",
-        project_id: "proj-1",
-        mode: "agent",
-        started: true,
-        root_session_id: "sess-1",
-        owner_person_id: "person-1",
-        status: "busy",
-        posture: "build",
-        workspace_path: "/p",
-        created_at: "t",
-        activity_at: "t",
-        updated_at: "t",
-      },
-      activities: [
-        {
-          ...step2,
-          indexing: {
-            ...step2.indexing,
-            step_sequence: 3,
-            directories_visited: 4,
-            cumulative_directories_visited: 40,
-            cumulative_credential_files_read: 1,
-          },
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [
+      {
+        ...step2,
+        indexing: {
+          ...step2.indexing,
+          step_sequence: 3,
+          directories_visited: 4,
+          cumulative_directories_visited: 40,
+          cumulative_credential_files_read: 1,
         },
-      ],
-      workers: [],
-      checkpoints: [],
-      progress: { steps: [], revision: 0 },
-      continuations: [],
-    });
+      },
+    ]));
     const afterReconnect = store.state.sessionActivity["sess-1"]?.activities?.["cred-1"]?.indexing;
     expect(afterReconnect?.step_sequence).toBe(3);
     expect(afterReconnect?.cumulative_directories_visited).toBe(120);
@@ -416,27 +424,7 @@ describe("createAppStore", () => {
     expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
 
     // Delayed bootstrap snapshot containing the already-closed activity_id must NOT resurrect it.
-    store.actions.installSessionBootstrap({
-      session: {
-        id: "sess-1",
-        project_id: "proj-1",
-        mode: "agent",
-        started: true,
-        root_session_id: "sess-1",
-        owner_person_id: "person-1",
-        status: "busy",
-        posture: "build",
-        workspace_path: "/p",
-        created_at: "t",
-        activity_at: "t",
-        updated_at: "t",
-      },
-      activities: [step2],
-      workers: [],
-      checkpoints: [],
-      progress: { steps: [], revision: 0 },
-      continuations: [],
-    });
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [step2]));
     expect(store.state.sessionActivity["sess-1"]?.activities).toBeUndefined();
 
     // A later legitimate lease on the SAME root_id (replacement or host restart)
@@ -503,6 +491,7 @@ describe("createAppStore", () => {
     expect(store.state.sessionActivity["sess-roll"]).toBeUndefined();
 
     store.actions.installSessionBootstrap({
+      event_cursor: "",
       session: {
         id: "sess-roll",
         project_id: "proj-1",
@@ -517,11 +506,17 @@ describe("createAppStore", () => {
         activity_at: "t",
         updated_at: "t",
       },
+      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
+      progress: { steps: [], revision: 0 },
+      turn_clock: { session_id: "sess-roll", active_ms: 0, work_ms: 0, running: false },
+      findings: { findings: [], revision: 0 },
+      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
+      coordinator: {},
+      background_outputs: [],
+      previews: [],
       activities: [lease256],
       workers: [],
       checkpoints: [],
-      progress: { steps: [], revision: 0 },
-      continuations: [],
     });
     expect(store.state.sessionActivity["sess-roll"]?.activities).toBeUndefined();
   });
