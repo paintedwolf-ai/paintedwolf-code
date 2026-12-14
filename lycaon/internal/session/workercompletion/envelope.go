@@ -138,25 +138,24 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 	return env, true
 }
 
-// parseParentProofJSON decodes a parent proof_json payload while preserving
-// explicit modern summaries (including empty ones) over legacy changed_paths.
-// Legacy changed_paths is only decoded when changed is absent or JSON null,
-// so malformed legacy data cannot discard an otherwise valid modern proof.
+// parseParentProofJSON decodes a parent proof_json payload in a single pass
+// while preserving explicit modern summaries (including empty ones) over legacy
+// changed_paths. Legacy changed_paths is only decoded when changed is absent or
+// JSON null, so malformed legacy data cannot discard an otherwise valid modern
+// proof.
 func parseParentProofJSON(proofJSON string) (WorkerCompletionProof, bool) {
-	var modern ParentProof
-	if err := json.Unmarshal([]byte(proofJSON), &modern); err != nil {
+	var parsed struct {
+		ParentProof
+		LegacyChangedPaths json.RawMessage `json:"changed_paths"`
+	}
+	if err := json.Unmarshal([]byte(proofJSON), &parsed); err != nil {
 		return WorkerCompletionProof{}, false
 	}
-	proof := modern.Proof()
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(proofJSON), &raw); err != nil {
+	proof := parsed.ParentProof.Proof()
+	if parsed.Changed != nil {
 		return proof, true
 	}
-	rawChanged := bytes.TrimSpace(raw["changed"])
-	if len(rawChanged) > 0 && !bytes.Equal(rawChanged, []byte("null")) {
-		return proof, true
-	}
-	rawPaths := bytes.TrimSpace(raw["changed_paths"])
+	rawPaths := bytes.TrimSpace(parsed.LegacyChangedPaths)
 	if len(rawPaths) == 0 || bytes.Equal(rawPaths, []byte("null")) {
 		return proof, true
 	}
