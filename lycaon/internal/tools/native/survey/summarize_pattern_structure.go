@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"os"
 	"sort"
 	"strings"
 
@@ -190,8 +189,8 @@ func (g *summaryPatterns) sampleOutlineIdentifiers(ctx context.Context, display 
 	if err != nil {
 		return nil
 	}
-	info, serr := os.Stat(resolved.Abs)
-	if serr != nil || info.IsDir() {
+	info, serr := g.access.reads.Stat(resolved)
+	if serr != nil || info.Mode.IsDir() {
 		return nil
 	}
 	sc, _, ok := g.sources.structureFromAbs(ctx, resolved.Abs, resolved.DisplayPath, resolved.Root.ID, resolved.ScopeRel)
