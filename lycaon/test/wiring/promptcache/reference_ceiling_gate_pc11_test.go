@@ -4746,7 +4746,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// Each frame message has ToolCalls==nil -> json.Marshal(nil)=="null" (+1 token).
 		frameEstOverhead := frameMsgCount * 17
 		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, wSpec.coordCalls, src.occ)
-		stepReqEstTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, manifest.Window.WindowMode, step, wSpec.coordCalls, stepModIdx)
+		stepReqEstTCDelta := pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, winSpec.ID, step, wSpec.coordCalls, stepModIdx)
 		visMsgCount := visRows + len(omissionIntervals) + stepRows
 		visToolCallMsgs := 0
 		visReqEstTCDelta := 0
