@@ -213,7 +213,7 @@ func compactPersistAndReopenView(
 	sqlDB interface{ Close() error },
 	cfg compaction.CompactionConfig,
 	step splitSourceGenStep,
-) (*store.Repositories, interface{ Close() error }, store.CompactionView) {
+) (*store.Repositories, interface{ Close() error }, *store.CompactionView) {
 	t.Helper()
 	model := &scriptedSummaryModel{replies: step.replies}
 	out, report, err := compaction.NewSimpleCompactor(cfg, model).Compact(t.Context(), compaction.SessionInfo{
@@ -240,7 +240,7 @@ func compactPersistAndReopenView(
 	reopenedStore := store.NewSQL(reopenedDB)
 	view, ok, err := reopenedStore.Compaction.GetCompactionView(t.Context(), step.sessID)
 	testutil.FailErr(t, fmt.Sprintf("read gen%d view after reopen", step.generation), err)
-	if !ok || view.Continuation == nil {
+	if !ok || view == nil || view.Continuation == nil {
 		t.Fatalf("gen%d view after reopen = %+v (ok=%v)", step.generation, view, ok)
 	}
 	return reopenedStore, reopenedDB, view
