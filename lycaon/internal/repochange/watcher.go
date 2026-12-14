@@ -172,9 +172,6 @@ func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsume
 		w.watchOwners = map[string]watchConsumers{}
 	}
 	w.watchOwners[path] = consumer
-	if info, statErr := os.Lstat(path); statErr == nil {
-		w.cred.setWatchedInfo(path, info)
-	}
 	w.spent += cost
 	return addRegistered
 }

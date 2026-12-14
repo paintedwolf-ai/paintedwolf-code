@@ -41,6 +41,9 @@ func newFakeNonrecursivePlatformWatcher() *fakeNonrecursivePlatformWatcher {
 }
 
 func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
+	// Capture the inode at kernel-binding time (before onAdd runs) so tests can
+	// simulate a directory replacement between backend binding and return.
+	boundInfo, _ := os.Lstat(path)
 	f.mu.Lock()
 	f.pathAddCalls++
 	hook := f.onAdd
@@ -57,13 +60,13 @@ func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
 		return err
 	}
 	f.watched[path] = struct{}{}
-	if info, err := os.Lstat(path); err == nil {
-		f.watchedInodes[path] = info
+	if boundInfo != nil {
+		f.watchedInodes[path] = boundInfo
 	}
 	return nil
 }
 
-func (f *fakeNonrecursivePlatformWatcher) AddAnchored(path string, dir *os.File) error {
+func (f *fakeNonrecursivePlatformWatcher) AddAnchored(path string, dir *os.File) (bool, error) {
 	f.mu.Lock()
 	hook := f.onAdd
 	f.mu.Unlock()
@@ -72,19 +75,21 @@ func (f *fakeNonrecursivePlatformWatcher) AddAnchored(path string, dir *os.File)
 	}
 	info, err := dir.Stat()
 	if err != nil {
-		return err
+		return false, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
-		return errors.New("closed")
+		return false, errors.New("closed")
 	}
 	if err := f.failOn[path]; err != nil {
-		return err
+		return false, err
 	}
+	prev, hadPrev := f.watchedInodes[path]
+	replaced := hadPrev && prev != nil && !os.SameFile(prev, info)
 	f.watched[path] = struct{}{}
 	f.watchedInodes[path] = info
-	return nil
+	return replaced, nil
 }
 
 func (f *fakeNonrecursivePlatformWatcher) Remove(path string) error {
@@ -691,5 +696,130 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 	w3.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile3, Op: fsnotify.Write})
 	if CredentialEpochCurrent(root3, credBefore3) {
 		t.Fatal("rotation inside reconciled replacement did not advance credential epoch")
+	}
+}
+
+func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
+	// Scenario A: Catalog-first Add binds dirA, then dirA is replaced on disk
+	// with dirB BEFORE Add returns (with no event delivered yet). Because
+	// path-based addDirFor must never populate trusted watchedInfo from a
+	// post-Add Lstat, credential seed upgrades via AddAnchored, detects the
+	// inode mismatch, replaces the watch to dirB while preserving catalog
+	// ownership, and refuses to report coverage current until reconciled.
+	root := t.TempDir()
+	targetDir := filepath.Join(root, "pkg")
+	unchangedDir := filepath.Join(root, "stable")
+	failDir := filepath.Join(root, "keep-catalog")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(targetDir, 0o755))
+	testutil.FailErr(t, "mkdir stable", os.MkdirAll(unchangedDir, 0o755))
+	testutil.FailErr(t, "mkdir keep-catalog", os.MkdirAll(failDir, 0o755))
+
+	reg := newBudgetedRegistry(64)
+	t.Cleanup(reg.CloseAll)
+	w, fw := newNonrecursiveTestWatcher(t, reg, root)
+
+	oldBackup := filepath.Join(root, "pkg-old")
+	var dirBInfo os.FileInfo
+	replacedBeforeReturn := false
+	fw.onAdd = func(path string) {
+		if path == targetDir && !replacedBeforeReturn {
+			replacedBeforeReturn = true
+			testutil.FailErr(t, "rename pkg away", os.Rename(targetDir, oldBackup))
+			testutil.FailErr(t, "mkdir replacement pkg", os.MkdirAll(targetDir, 0o755))
+			var err error
+			dirBInfo, err = os.Stat(targetDir)
+			testutil.FailErr(t, "stat replacement pkg", err)
+			testutil.FailErr(t, "write env in replacement pkg", os.WriteFile(filepath.Join(targetDir, ".env"), []byte("TOKEN=cat-first-1111\n"), 0o600))
+		}
+	}
+
+	reg.SeedExisting(t.Context(), root, []WatchDirectory{
+		{Path: root}, {Path: targetDir}, {Path: unchangedDir}, {Path: failDir},
+	})
+	fw.onAdd = nil
+	if !replacedBeforeReturn || dirBInfo == nil {
+		t.Fatal("catalog-first replacement hook did not fire")
+	}
+	if !reg.Coverage(root).Complete {
+		t.Fatalf("catalog coverage not complete after SeedExisting: %+v", reg.Coverage(root))
+	}
+
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
+	defer unreg()
+
+	// Scenario B: Unchanged catalog-first directory converges in ONE pass
+	// without bumping LossEpoch or failing registration.
+	beforeStable := reg.CredentialCoverage(root)
+	tokStable := reg.BeginCredentialSeed(root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: unchangedDir}})
+	reg.EndCredentialSeed(root, tokStable)
+	afterStable := reg.CredentialCoverage(root)
+	if !afterStable.Complete || afterStable.RegistrationFailed || afterStable.LossEpoch != beforeStable.LossEpoch {
+		t.Fatalf("unchanged catalog-first dir failed one-pass convergence: before=%+v after=%+v", beforeStable, afterStable)
+	}
+
+	// Now seed the replaced catalog-first directory: must NOT reuse dirA as
+	// current; must upgrade watch to dirB, preserve catalog ownership, and
+	// require reconciliation before reporting current.
+	beforeReplaced := reg.CredentialCoverage(root)
+	tokReplaced := reg.BeginCredentialSeed(root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: targetDir}})
+	reg.EndCredentialSeed(root, tokReplaced)
+	afterReplaced := reg.CredentialCoverage(root)
+	if afterReplaced.Complete || !afterReplaced.RegistrationFailed || afterReplaced.LossEpoch <= beforeReplaced.LossEpoch {
+		t.Fatalf("replaced catalog-first dir reported current before reconciliation: before=%+v after=%+v", beforeReplaced, afterReplaced)
+	}
+	if !os.SameFile(dirBInfo, fw.watchedInodes[targetDir]) {
+		t.Fatalf("credential seed did not upgrade physical watch to replacement inode")
+	}
+	w.mu.Lock()
+	owners := w.consumersOfLocked(targetDir)
+	w.mu.Unlock()
+	if owners&(watchConsumerCatalog|watchConsumerCredential) != (watchConsumerCatalog | watchConsumerCredential) {
+		t.Fatalf("catalog-first upgrade lost consumer ownership: %v", owners)
+	}
+
+	// Reconcile once dirB is bound: coverage becomes complete and rotation
+	// inside dirB advances the credential epoch.
+	tokReconcile := reg.BeginCredentialSeed(root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: targetDir}, {Path: unchangedDir}})
+	reg.EndCredentialSeed(root, tokReconcile)
+	if cov := reg.CredentialCoverage(root); !cov.Complete || cov.RegistrationFailed {
+		t.Fatalf("reconciled catalog-first replacement not complete: %+v", cov)
+	}
+	// Non-boundary directory pkg notifies on the shared epoch observed by both
+	// catalog and credential consumers.
+	sharedBefore := CurrentEpoch(root)
+	envPath := filepath.Join(targetDir, ".env")
+	testutil.FailErr(t, "rotate env in replacement pkg", os.WriteFile(envPath, []byte("TOKEN=cat-first-2222\n"), 0o600))
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envPath, Op: fsnotify.Write})
+	if EpochCurrent(root, sharedBefore) {
+		t.Fatal("rotation inside reconciled replacement pkg did not advance shared worktree epoch")
+	}
+
+	// Scenario C: Failed anchored replacement on an existing catalog watch must
+	// record credential uncertainty WITHOUT dropping the catalog consumer's
+	// physical watch or catalog coverage.
+	fw.mu.Lock()
+	fw.failOn[failDir] = errors.New("injected anchored add failure")
+	fw.mu.Unlock()
+	beforeFail := reg.CredentialCoverage(root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: failDir}})
+	afterFail := reg.CredentialCoverage(root)
+	if afterFail.Complete || !afterFail.RegistrationFailed || afterFail.LossEpoch <= beforeFail.LossEpoch {
+		t.Fatalf("failed replacement did not record credential uncertainty: before=%+v after=%+v", beforeFail, afterFail)
+	}
+	if !fw.HasWatch(failDir) {
+		t.Fatal("failed credential replacement removed existing catalog physical watch")
+	}
+	w.mu.Lock()
+	_, stillWatched := w.watched[failDir]
+	failOwners := w.consumersOfLocked(failDir)
+	w.mu.Unlock()
+	if !stillWatched || failOwners&watchConsumerCatalog == 0 {
+		t.Fatalf("failed credential replacement dropped catalog watch/ownership: watched=%v owners=%v", stillWatched, failOwners)
+	}
+	if !reg.Coverage(root).Complete {
+		t.Fatalf("failed credential replacement broke catalog coverage: %+v", reg.Coverage(root))
 	}
 }
