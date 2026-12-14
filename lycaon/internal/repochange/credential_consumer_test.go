@@ -57,6 +57,9 @@ func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
 		return err
 	}
 	f.watched[path] = struct{}{}
+	if info, err := os.Lstat(path); err == nil {
+		f.watchedInodes[path] = info
+	}
 	return nil
 }
 
@@ -88,6 +91,7 @@ func (f *fakeNonrecursivePlatformWatcher) Remove(path string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.watched, path)
+	delete(f.watchedInodes, path)
 	return nil
 }
 
@@ -548,20 +552,32 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 	// calls occur and the registered inode is strictly the original in-root dir.
 	pathAddsBefore := fw.pathAddCalls
 	swapped := false
+	symlinkObserved := false
 	backupDir := filepath.Join(root, "build-backup")
 	fw.onAdd = func(path string) {
 		if path == buildSub && !swapped {
 			swapped = true
-			_ = os.Rename(buildDir, backupDir)
-			_ = os.Symlink(outside, buildDir)
-			_ = os.Remove(buildDir)
-			_ = os.Rename(backupDir, buildDir)
+			testutil.FailErr(t, "rename build to backup", os.Rename(buildDir, backupDir))
+			testutil.FailErr(t, "symlink build to outside", os.Symlink(outside, buildDir))
+			linkInfo, lstatErr := os.Lstat(buildDir)
+			testutil.FailErr(t, "lstat swapped symlink", lstatErr)
+			if linkInfo.Mode()&os.ModeSymlink == 0 {
+				t.Errorf("swapped buildDir is not a symlink during AddAnchored callback")
+			}
+			resolved, statErr := os.Stat(buildDir)
+			testutil.FailErr(t, "stat swapped symlink target", statErr)
+			if !os.SameFile(outsideInfo, resolved) {
+				t.Errorf("swapped buildDir did not target outside during AddAnchored callback")
+			}
+			symlinkObserved = true
+			testutil.FailErr(t, "remove swapped symlink", os.Remove(buildDir))
+			testutil.FailErr(t, "restore build from backup", os.Rename(backupDir, buildDir))
 		}
 	}
 
 	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildSub}})
-	if !swapped {
-		t.Fatal("test hook did not fire during AddAnchored")
+	if !swapped || !symlinkObserved {
+		t.Fatal("test hook did not observe active symlink replacement during AddAnchored")
 	}
 	if fw.pathAddCalls != pathAddsBefore {
 		t.Fatalf("anchored registration invoked unanchored path Add (%d -> %d)", pathAddsBefore, fw.pathAddCalls)
@@ -590,7 +606,86 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 		t.Fatalf("unanchored backend installed path watch (%d -> %d), want 0 adds", pathAddsBefore2, fw2.pathAddCalls)
 	}
 	afterCov2 := reg2.CredentialCoverage(root2)
-	if afterCov2.Complete || afterCov2.LossEpoch <= beforeCov2.LossEpoch {
+	if afterCov2.Complete || !afterCov2.RegistrationFailed || afterCov2.LossEpoch <= beforeCov2.LossEpoch {
 		t.Fatalf("unanchored refusal did not record explicit uncertainty: before=%+v after=%+v", beforeCov2, afterCov2)
+	}
+
+	// Part 3: Persistent replacement during AddAnchored invalidates coverage
+	// until reconciled, never reports current on the stale watch, and observes
+	// a rotation inside the replacement once reconciled.
+	root3 := t.TempDir()
+	persistSub := filepath.Join(root3, "build", "sub")
+	testutil.FailErr(t, "mkdir root3 build/sub", os.MkdirAll(persistSub, 0o755))
+	reg3 := newBudgetedRegistry(64)
+	t.Cleanup(reg3.CloseAll)
+	w3, fw3 := newNonrecursiveTestWatcher(t, reg3, root3)
+	unreg3 := reg3.RegisterCredentialRoot(t.Context(), root3)
+	defer unreg3()
+
+	persistOld := filepath.Join(root3, "build", "sub-old")
+	var replacementInfo os.FileInfo
+	replacedDuringAdd := false
+	fw3.onAdd = func(path string) {
+		if path == persistSub && !replacedDuringAdd {
+			replacedDuringAdd = true
+			testutil.FailErr(t, "rename persistSub away", os.Rename(persistSub, persistOld))
+			testutil.FailErr(t, "mkdir replacement persistSub", os.MkdirAll(persistSub, 0o755))
+			var err error
+			replacementInfo, err = os.Stat(persistSub)
+			testutil.FailErr(t, "stat replacement persistSub", err)
+			testutil.FailErr(t, "write rotated env inside replacement", os.WriteFile(filepath.Join(persistSub, ".env"), []byte("TOKEN=persist-replaced-1111\n"), 0o600))
+		}
+	}
+	beforeCov3 := reg3.CredentialCoverage(root3)
+	reg3.SeedCredential(t.Context(), root3, []WatchDirectory{{Path: root3}, {Path: persistSub}})
+	if !replacedDuringAdd || replacementInfo == nil {
+		t.Fatal("persistent replacement hook did not fire")
+	}
+	afterPersistCov := reg3.CredentialCoverage(root3)
+	if afterPersistCov.Complete || !afterPersistCov.RegistrationFailed || afterPersistCov.LossEpoch <= beforeCov3.LossEpoch {
+		t.Fatalf("persistent replacement during AddAnchored left coverage current: before=%+v after=%+v", beforeCov3, afterPersistCov)
+	}
+
+	// Part 4: Already-watched old inode before delayed delivery: an existing
+	// watch (shared with catalog consumer) is checked by os.SameFile; when the
+	// directory was replaced on disk before event delivery, re-seeding swaps
+	// the physical watch to the replacement inode, preserves the catalog
+	// consumer, invalidates coverage until reconciled, and delivers rotations
+	// inside the replacement after reconciliation.
+	w3.mu.Lock()
+	w3.watchOwners[persistSub] = watchConsumerCatalog | watchConsumerCredential
+	w3.mu.Unlock()
+
+	tok1 := reg3.BeginCredentialSeed(root3)
+	reg3.SeedCredential(t.Context(), root3, []WatchDirectory{{Path: root3}, {Path: persistSub}})
+	reg3.EndCredentialSeed(root3, tok1)
+	covAfterSwap := reg3.CredentialCoverage(root3)
+	if covAfterSwap.Complete || !covAfterSwap.RegistrationFailed || covAfterSwap.LossEpoch <= afterPersistCov.LossEpoch {
+		t.Fatalf("already-watched inode mismatch did not invalidate coverage before reconciliation: prev=%+v after=%+v", afterPersistCov, covAfterSwap)
+	}
+	if !os.SameFile(replacementInfo, fw3.watchedInodes[persistSub]) {
+		t.Fatalf("physical watch was not updated to replacement inode")
+	}
+	w3.mu.Lock()
+	ownersAfterSwap := w3.consumersOfLocked(persistSub)
+	w3.mu.Unlock()
+	if ownersAfterSwap&(watchConsumerCatalog|watchConsumerCredential) != (watchConsumerCatalog | watchConsumerCredential) {
+		t.Fatalf("watch replacement dropped existing consumer: owners=%v", ownersAfterSwap)
+	}
+
+	// Reconcile once the replacement inode is watched: coverage becomes complete
+	// and subsequent rotation inside the replacement advances the credential epoch.
+	tok2 := reg3.BeginCredentialSeed(root3)
+	reg3.SeedCredential(t.Context(), root3, []WatchDirectory{{Path: root3}, {Path: persistSub}})
+	reg3.EndCredentialSeed(root3, tok2)
+	if covReconciled := reg3.CredentialCoverage(root3); !covReconciled.Complete || covReconciled.RegistrationFailed {
+		t.Fatalf("reconciled coverage after replacement not complete: %+v", covReconciled)
+	}
+	credBefore3 := CurrentCredentialEpoch(root3)
+	envFile3 := filepath.Join(persistSub, ".env")
+	testutil.FailErr(t, "rotate env in replacement", os.WriteFile(envFile3, []byte("TOKEN=persist-rotated-2222\n"), 0o600))
+	w3.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile3, Op: fsnotify.Write})
+	if CredentialEpochCurrent(root3, credBefore3) {
+		t.Fatal("rotation inside reconciled replacement did not advance credential epoch")
 	}
 }
