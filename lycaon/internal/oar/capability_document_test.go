@@ -1,7 +1,9 @@
 package oar
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,5 +170,23 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 	testutil.FailErr(t, "resolve model.input", err)
 	if got != "content.input" {
 		t.Fatalf("model.input → %q", got)
+	}
+}
+
+func TestDefaultFixtureProvidesEveryDeclaredStandardProfile(t *testing.T) {
+	ensureCatalog(t)
+	host, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	testutil.FailErr(t, "load host profile", err)
+	fixture, err := fixtureDeclaration(nil, FixtureInput{})
+	testutil.FailErr(t, "build standard fixture", err)
+	want := slices.Sorted(maps.Keys(oarcore.StandardProfiles()))
+	if len(want) == 0 {
+		t.Fatal("standard profile catalog empty")
+	}
+	for _, decl := range []*EngineDeclaration{host, fixture} {
+		got := slices.Sorted(slices.Values(decl.Profiles))
+		if !slices.Equal(got, want) {
+			t.Errorf("host %q provides %q, want %q", decl.Host, got, want)
+		}
 	}
 }

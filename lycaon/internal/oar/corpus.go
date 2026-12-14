@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -384,7 +383,7 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 	}
 	decl := &EngineDeclaration{
 		Host:               "fixture",
-		Profiles:           []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP},
+		Profiles:           StandardProfiles(),
 		Window:             16,
 		Detectors:          oarcore.ReservedDetectors(),
 		ExpressionNodesMax: 256,
