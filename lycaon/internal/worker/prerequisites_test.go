@@ -95,14 +95,15 @@ func TestPrerequisitesWaitForPromotedSuccessfulOutput(t *testing.T) {
 
 func TestPrerequisitesRejectCrossSessionAndResumedConsumers(t *testing.T) {
 	q := newTestQueue(t, 2, testdbseed.DefaultProjectID, "old-child", "other", "parent")
-	producer := api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture"}
+	producer := api.WorkerTask{AgentType: "implementer", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, Prompt: "fixture", Brief: "fixture"}
 	id, err := q.Enqueue(t.Context(), producer)
 	testutil.FailErr(t, "enqueue producer", err)
-	for _, task := range []api.WorkerTask{AgentType: "implementer",
+	for _, task := range []api.WorkerTask{
 		{ParentSessionID: "other", ProjectID: producer.ProjectID, AfterWorkers: []string{id}},
 		{ParentSessionID: "parent", ProjectID: producer.ProjectID, AfterWorkers: []string{id}, ChildSessionID: "old-child"},
 		{ParentSessionID: "parent", ProjectID: producer.ProjectID, AfterWorkers: []string{id, id}},
 	} {
+		task.AgentType = "implementer"
 		task.Prompt = "fixture"
 		task.Brief = "fixture"
 		if _, err := q.Enqueue(t.Context(), task); err == nil {

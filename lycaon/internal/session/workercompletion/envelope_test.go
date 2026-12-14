@@ -103,6 +103,7 @@ func TestFormatWorkerCompletionEnvelopeOmitsReceiptLedger(t *testing.T) {
 		Summary: "surveyed auth",
 		Proof: workercompletion.WorkerCompletionProof{
 			ChangedPaths: []string{"internal/auth/token.go"},
+			Changed:      &api.ChangedPathSummary{Files: 1, Sample: []string{"internal/auth/token.go"}},
 			ReceiptCount: 86,
 			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
 				ID:               "6bef141c-dd8d-480c-b428-edb5338297fd",
