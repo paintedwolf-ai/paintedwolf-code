@@ -519,6 +519,7 @@ func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
 	for i, row := range cfg.WaitConditions {
 		rest := append([]waitCondition(nil), cfg.WaitConditions[:i]...)
 		rest = append(rest, cfg.WaitConditions[i+1:]...)
+		rest = rest[:len(rest):len(rest)]
 		for _, invalid := range [][]waitCondition{
 			rest,
 			append(rest, waitCondition{Kind: row.Kind}),
