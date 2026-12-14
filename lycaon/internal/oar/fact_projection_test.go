@@ -152,3 +152,45 @@ func TestProjectedSchemaNarrowsCapabilityRecoveryFacts(t *testing.T) {
 		t.Fatalf("capability_request_fields = %v, want [socket_paths]", admitted)
 	}
 }
+
+// Alternate hosts can omit an installed recovery field. They cannot acquire it
+// from the installed catalog, or silently discard a genuinely unknown field.
+func TestDerivedPublicationKeepsOneOmissionCatalogPerOccurrence(t *testing.T) {
+	stock := InstalledEngineDeclaration()
+	narrow := *stock
+	narrow.HostFacts = slices.DeleteFunc(slices.Clone(stock.HostFacts), func(f HostFactDecl) bool {
+		return f.Name == KeySocketPathReferences.Name || f.Name == KeySocketURLReferences.Name
+	})
+	bindings, err := narrow.HostBindingSet()
+	testutil.FailErr(t, "resolve narrow host", err)
+	occurrence := func() *FactPublisher {
+		pub, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorToolRejected})
+		testutil.FailErr(t, "new occurrence", err)
+		return pub
+	}
+	emit := func(pub *FactPublisher, key FactKey[string]) error {
+		return publishDerivedMap(pub, SocketReferencesSourceSymbol, map[string]any{key.Name: "socket"})
+	}
+	active := occurrence()
+	testutil.FailErr(t, "omit installed path", emit(active, KeySocketPathReferences))
+	previous := installedDeclaration.Load()
+	t.Cleanup(func() { installedDeclaration.Store(previous) })
+	testutil.FailErr(t, "switch host catalog", InstallEngineDeclaration(&narrow))
+	testutil.FailErr(t, "omit URL in same occurrence", emit(active, KeySocketURLReferences))
+	for _, key := range []FactKey[string]{KeySocketPathReferences, KeySocketURLReferences} {
+		if _, published := active.values[key.Name]; published {
+			t.Errorf("omitted field %s published by fallback", key.Name)
+		}
+		if err := emit(occurrence(), key); err == nil {
+			t.Errorf("new occurrence silently discarded unknown %s", key.Name)
+		}
+	}
+	gc := NewGuardContext()
+	gc.Refusals.RefusedSocketPaths = []string{"/run/request.sock"}
+	facts, err := activationWithDeclaration(gc, stock)
+	testutil.FailErr(t, "project the captured stock declaration after reload", err)
+	wantPath, wantURL := confine.SocketEndpointReferences(gc.Refusals.RefusedSocketPaths[0])
+	if facts[KeySocketPathReferences.Name] != wantPath || facts[KeySocketURLReferences.Name] != wantURL {
+		t.Fatal("captured declaration lost socket references after reload")
+	}
+}
