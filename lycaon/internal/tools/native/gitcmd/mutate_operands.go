@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -246,7 +247,7 @@ func cloneOperands(spec toolcontract.CommandSpecification, bound commandprogram.
 func selectModes(spec toolcontract.CommandSpecification, c *command, bound commandprogram.BoundArgv) (string, toolcontract.OperationMode, error) {
 	mode, ok := commandmode.SelectMode(spec, bound)
 	if !ok {
-		return "", toolcontract.OperationMode{}, &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": spec.Name, "expected_form": spec.Argv}}
+		return "", toolcontract.OperationMode{}, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": spec.Name, "expected_form": spec.Argv}}
 	}
 	facts := commandmode.Facts(bound)
 	facts.Pathspec = len(c.afterDash) > 0
