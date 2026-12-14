@@ -452,6 +452,12 @@
           "attachment_not_found",
           "attachment_unavailable"
         ],
+        "document_command_unsettled": [
+          "internal_error",
+          "rate_limited",
+          "host_fault",
+          "unauthorized"
+        ],
         "document_too_large": [
           "body_too_large",
           "source_text_too_large",
@@ -464,6 +470,11 @@
           "source_text_too_large",
           "source_content_too_large",
           "editor_document_not_found"
+        ],
+        "feedback_closed": [
+          "feedback_not_pending",
+          "not_choice_phase",
+          "decision_not_pending"
         ],
         "file_changed": [
           "source_mutation_diverged",
@@ -481,6 +492,14 @@
           "source_version_not_found",
           "source_file_not_found"
         ],
+        "home_prompt_refresh": [
+          "home_start_conflict",
+          "home_start_closed"
+        ],
+        "home_replacement_refresh": [
+          "home_start_conflict",
+          "home_start_admitted"
+        ],
         "mode_upgrade_refusal": [
           "unsupported_media_type",
           "body_too_large",
@@ -496,6 +515,10 @@
           "source_view_not_found",
           "source_workspace_mismatch",
           "rate_limited"
+        ],
+        "project_removal_unconfirmed": [
+          "internal_error",
+          "host_fault"
         ],
         "provider_transient": [
           "provider_rate_limited",
@@ -515,6 +538,15 @@
         "source_history_conflict": [
           "source_mutation_diverged",
           "source_history_changed"
+        ],
+        "source_interest_backoff": [
+          "source_view_capacity",
+          "rate_limited"
+        ],
+        "source_observation_missing": [
+          "not_found",
+          "session_not_found",
+          "source_history_not_found"
         ],
         "source_only_document": [
           "source_read_only",
@@ -1897,6 +1929,10 @@
         "token_jar"
       ],
       "groups": {
+        "jar": [
+          "cookie_jar",
+          "token_jar"
+        ],
         "person_supplied": [
           "ask_user_response",
           "file_marked",
@@ -2261,7 +2297,18 @@
         "style",
         "license",
         "custom"
-      ]
+      ],
+      "groups": {
+        "request_default": [
+          "security",
+          "secret"
+        ],
+        "slot": [
+          "sast",
+          "sca",
+          "secret"
+        ]
+      }
     },
     "ScanCoverageStatus": {
       "values": [
@@ -2443,7 +2490,13 @@
         "full",
         "before",
         "after"
-      ]
+      ],
+      "groups": {
+        "interleaved": [
+          "changes",
+          "full"
+        ]
+      }
     },
     "SourceComparisonLineSide": {
       "values": [
