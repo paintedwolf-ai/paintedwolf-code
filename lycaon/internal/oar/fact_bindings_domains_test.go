@@ -41,8 +41,8 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 			continue
 		}
 		for _, reg := range regs {
-			if reg.KeyType != factDecl.Type {
-				t.Errorf("fact %s binding type = %s, want %s", name, reg.KeyType, factDecl.Type)
+			if reg.FactType != factDecl.Type {
+				t.Errorf("fact %s binding type = %s, want %s", name, reg.FactType, factDecl.Type)
 			}
 		}
 	}

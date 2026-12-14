@@ -85,13 +85,13 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 		return request.Known() && cmdLoaderOnly && request.ProgramMode("external", "dispatch")
 	})
 
-	registerReadFormRecoveryFacts(put, admittedIDs, admittedCalls, admittedCall, loaderOnly)
-	registerWriteAndArchiveFormRecoveryFacts(put, admittedIDs, admittedCalls, admittedCall, loaderOnly, cmdFieldAdmitted, cmdLoaderOnly, request)
-	registerSingleProgramReachFacts(ctx, put, cmdCallable, cmdFieldAdmitted, request)
+	registerReadFormRecoveryFacts(gc, admittedIDs, admittedCalls, admittedCall, loaderOnly)
+	registerWriteAndArchiveFormRecoveryFacts(gc, admittedIDs, admittedCalls, admittedCall, loaderOnly, cmdFieldAdmitted, cmdLoaderOnly, request)
+	registerSingleProgramReachFacts(ctx, gc, cmdCallable, cmdFieldAdmitted, request)
 }
 
 func registerWriteAndArchiveFormRecoveryFacts(
-	put func(string, func() any),
+	gc *oar.GuardContext,
 	admittedIDs func(...[]string) []string,
 	admittedCalls func(...[]string) []string,
 	admittedCall func(...string) string,
@@ -137,7 +137,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 }
 
 func registerReadFormRecoveryFacts(
-	put func(string, func() any),
+	gc *oar.GuardContext,
 	admittedIDs func(...[]string) []string,
 	admittedCalls func(...[]string) []string,
 	admittedCall func(...string) string,
@@ -180,7 +180,7 @@ func registerReadFormRecoveryFacts(
 
 func registerSingleProgramReachFacts(
 	ctx context.Context,
-	put func(string, func() any),
+	gc *oar.GuardContext,
 	cmdCallable bool,
 	cmdFieldAdmitted bool,
 	request toolreach.Request,
