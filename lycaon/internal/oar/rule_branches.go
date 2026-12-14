@@ -166,20 +166,20 @@ func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source stri
 		return
 	}
 	if compiled == nil {
-		env, err := capabilityEnvironment(InstalledEngineDeclaration())
+		set, err := InstalledEngineDeclaration().HostBindingSet()
 		if err != nil {
 			return
 		}
-		if compiled, err = oarcore.CompileCondition(source, env); err != nil {
+		if compiled, err = oarcore.CompileCondition(source, set.Environment()); err != nil {
 			return
 		}
 	}
 	holder.set(gc)
-	act, actErr := ProjectActivation(gc)
+	act, actErr := holder.activationFor(gc, gc.effectiveDeclaration(), false)
 	if actErr != nil {
 		return
 	}
-	values, err := compiled.EvaluateAtoms(act, specObservationFuncs(holder))
+	values, err := compiled.EvaluateAtoms(act, holder.obsFuncs())
 	if err != nil {
 		return
 	}
