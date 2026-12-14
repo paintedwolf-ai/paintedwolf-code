@@ -58,6 +58,10 @@ func labelFor(tool string) string {
 	if label := toolpresentation.Label(tool); label != "" {
 		return label
 	}
+	// Historical transcripts may still hold retired standalone python rows.
+	if tool == "python" {
+		return "Run Python"
+	}
 	if strings.HasPrefix(tool, mcpToolPrefix) {
 		return "Use MCP tool"
 	}
