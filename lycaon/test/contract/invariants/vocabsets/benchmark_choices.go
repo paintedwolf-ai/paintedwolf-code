@@ -15,6 +15,7 @@ func independentUses() []invariants.Exemption {
 			reviewed = append(reviewed, invariants.Exemption{Key: copyIdentity(file, binding, domain, strings.Fields(tokens)), Reason: reason})
 		}
 	}
+	review("scripts/harness/tool_outcomes.py", "=FAILED_TOOL_OUTCOMES/frozenset()/set", "error rejected", "A failed tool result is independent of the invocation lifecycle, which also admits interruption. The runner contract verifies the Go ToolResult outcomes.", "InvocationStatus")
 	review("scripts/linux_release/installed_cases/native_package/native.py", "command/=buffers/dictionary", "stderr stdout", "The native package guest always reads both piped descriptors. A size bound is checked on each selected bytearray before extending it.", "InvocationOutputStream")
 	review("scripts/linux_release/campaign/runtime.py", "=PROCESS_STREAMS/tuple", "stderr stdout", "The installed package harness captures both OS pipes in a fixed order even if invocation output supports additional streams.", "InvocationOutputStream")
 	review("scripts/linux_release/repository_objects.py", "=ACTIVATION_STATES/set", "completed pending", "The release repository tracks an interrupted or committed activation independently of watch scheduling.", "WatchRunStatus")

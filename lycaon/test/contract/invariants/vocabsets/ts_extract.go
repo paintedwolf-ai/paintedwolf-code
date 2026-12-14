@@ -236,6 +236,12 @@ func tsCollectionBinding(n *gotreesitter.Node, lang *gotreesitter.Language, src 
 	for p != nil && (p.Type(lang) == "as_expression" || p.Type(lang) == "satisfies_expression") {
 		p = p.Parent()
 	}
+	if p != nil && p.Type(lang) == "arguments" && p.Parent() != nil && p.Parent().Type(lang) == "new_expression" {
+		constructor := p.Parent().ChildByFieldName("constructor", lang)
+		if owner := tsCollectionBinding(p.Parent(), lang, src); owner != "" && constructor != nil {
+			return owner + "/new " + constructor.Text(src)
+		}
+	}
 	suffix := ""
 	if p != nil && p.Type(lang) == "pair" {
 		key := p.ChildByFieldName("key", lang)
@@ -243,6 +249,21 @@ func tsCollectionBinding(n *gotreesitter.Node, lang *gotreesitter.Language, src 
 			return ""
 		}
 		suffix = "." + key.Text(src)
+		object := p.Parent()
+		list := object.Parent()
+		if list != nil && list.Type(lang) == "array" {
+			owner := tsCollectionBinding(list, lang, src)
+			for j := 0; owner != "" && j < object.NamedChildCount(); j++ {
+				entry := object.NamedChild(j)
+				id := entry.ChildByFieldName("key", lang)
+				val := entry.ChildByFieldName("value", lang)
+				if id != nil && val != nil && id.Text(src) == "id" {
+					if value, ok := tsStringLiteral(val, lang, src); ok {
+						return owner + "[" + value + "]" + suffix
+					}
+				}
+			}
+		}
 		p = p.Parent().Parent()
 	}
 	if p == nil || p.Type(lang) != "variable_declarator" {

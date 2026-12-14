@@ -73,8 +73,20 @@ var duplicateSetExemptions = []invariants.Exemption{
 	{Key: duplicateIdentity([]string{"bottom", "left", "right", "top"}, "lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx", "lycaon/internal/browser/measure_relations.go", "scripts/portable-python-qual/py10/verify-pdf-render.py"), Reason: "Tooltip placement, geometric relations and PDF layout have independent coordinate systems."},
 }
 
-// An exemption only covers the reviewed participants. A new file using the
-// same members requires a fresh decision, as does removing an existing use.
+// A duplicate exemption binds all participating lexical uses, not lines.
+// Two uses at the same binding are two participants, even in one file.
+func participant(file, binding, shape string) string {
+	return fmt.Sprintf("%q %q %q", file, binding, shape)
+}
+
+func yamlParticipants(members []string, paths ...string) string {
+	for i, path := range paths {
+		file, location, _ := strings.Cut(path, "#")
+		paths[i] = participant(file, location, "sequence")
+	}
+	return duplicateIdentity(members, paths...)
+}
+
 func duplicateIdentity(members []string, paths ...string) string {
 	sort.Strings(paths)
 	return fmt.Sprintf("%q at %q", members, paths)
@@ -142,9 +154,8 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	checkCatalogTables(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
-	// Deduplicate identical (file, vocab, members) reports within a file while
-	// preserving the first line number for clear diagnostics.
-	seen := map[string]bool{}
+	// A reviewed role can cover only one occurrence of this binding.
+	used := map[string]bool{}
 	for _, s := range sets {
 		if s.NonSet != "" || completeProjection(vocabs, s) {
 			continue
@@ -159,11 +170,8 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 				continue
 			}
 			key := copyIdentity(s.File, s.Location, v.Name, s.Members)
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			if r.Exempt(key) {
+			if !used[key] && r.Exempt(key) {
+				used[key] = true
 				continue
 			}
 			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s) at %q",
@@ -176,17 +184,14 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	vocabs := r.Vocabularies()
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
+	verifySchemaConsumers(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
 	for _, issue := range detectionPairs(r, sets) {
 		r.Report("%s", issue)
 	}
 
-	type site struct {
-		file string
-		line int
-	}
-	byMembers := map[string]map[string]site{}
+	byMembers := map[string][]LiteralSet{}
 	members := map[string][]string{}
 	for _, s := range sets {
 		if s.NonSet != "" || completeProjection(vocabs, s) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
@@ -205,26 +210,14 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		}
 		key := fmt.Sprintf("%q", s.Members)
 		members[key] = s.Members
-		files := byMembers[key]
-		if files == nil {
-			files = map[string]site{}
-			byMembers[key] = files
-		}
-		participant := s.File
-		if s.Lang == "yaml" {
-			participant += "#" + s.Location
-		}
-		prev, exists := files[participant]
-		if !exists || s.Line < prev.line {
-			files[participant] = site{file: s.File, line: s.Line}
-		}
+		byMembers[key] = append(byMembers[key], s)
 	}
 
 	keys := make([]string, 0, len(byMembers))
 	for k, files := range byMembers {
 		participants := map[string]bool{}
 		for _, entry := range files {
-			participants[entry.file] = true
+			participants[entry.File] = true
 		}
 		if len(participants) >= 2 {
 			keys = append(keys, k)
@@ -235,8 +228,8 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	for _, key := range keys {
 		files := byMembers[key]
 		paths := make([]string, 0, len(files))
-		for path := range files {
-			paths = append(paths, path)
+		for _, site := range files {
+			paths = append(paths, participant(site.File, site.Location, site.Shape))
 		}
 		if r.Exempt(duplicateIdentity(members[key], paths...)) {
 			continue
@@ -244,8 +237,8 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		locs := make([]string, 0, len(files))
 		distinct := map[string]bool{}
 		for _, st := range files {
-			distinct[st.file] = true
-			locs = append(locs, fmt.Sprintf("%s:%d", st.file, st.line))
+			distinct[st.File] = true
+			locs = append(locs, fmt.Sprintf("%s:%d %q %q", st.File, st.Line, st.Location, st.Shape))
 		}
 		sort.Strings(locs)
 		r.Report("literal set [%s] is duplicated across %d files: %s",
