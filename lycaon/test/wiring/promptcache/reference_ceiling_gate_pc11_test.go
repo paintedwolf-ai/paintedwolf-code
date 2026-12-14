@@ -2028,10 +2028,18 @@ func pc11AdvanceWorkingSetStart(histTurns []pc11HistTurn, wsStart, allocRows, al
 }
 
 // pc11ForegroundFitTrigger evaluates the declared foreground request fit gate
-// (request_fit.go:107,137-138,212-217): requestInputLimit, physical ceiling,
-// and the +10% composition-change calibration margin on warm turns.
+// (request_fit.go:107,137-142,212-217):
+//   - inputLimit = max(hardCeiling, frameInput + hardCeiling/4)
+//   - ceiling = min(inputLimit, physicalResidual)
+//   - calibrated = rawInput + ceil(rawInput/10) only when in-memory provider
+//     token calibration is active (compaction_token_observation.go:21): false on
+//     Boot 1 step 1 and on Boot 2 step 151 after restart.
+//   - With MaxTokens <= 0, request_fit.go:139-142 retains history by shrinking
+//     output whenever calibrated <= ceiling, even if rawInput > hardCeiling; a
+//     history rewrite is authorized ONLY when calibrated > ceiling.
 func pc11ForegroundFitTrigger(
-	step, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
+	calibratedActive bool,
+	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
 ) (triggered bool, targetRoom int) {
 	inputLimit := hardCeiling
 	if hardCeiling > 0 {
@@ -2043,10 +2051,10 @@ func pc11ForegroundFitTrigger(
 	}
 	rawInput := frameInput + curHistDriver + stepNewCap
 	calibrated := rawInput
-	if step > 1 {
+	if calibratedActive {
 		calibrated = rawInput + (rawInput+9)/10
 	}
-	if (hardCeiling > 0 && rawInput > hardCeiling) || (ceiling > 0 && calibrated > ceiling) {
+	if ceiling > 0 && calibrated > ceiling {
 		availHist := max(0, (ceiling-frameInput)*10/11-stepNewCap)
 		histReserve := min(max(2048, availHist/16), availHist/4)
 		return true, max(0, availHist-histReserve)
@@ -2180,8 +2188,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	for step := 1; step <= wSpec.coordCalls; step++ {
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepRows := 2 // assistant tool_use + user tool_result
-		if step == 1 {
-			stepRows = 1 // opening user prompt
+		if step == 1 || (workload == "restart_mid_session" && (step == 150 || step == 151)) {
+			// Turn 1 is the opening user prompt (1 row); on restart_mid_session,
+			// turn 150 is a text-only checkpoint reply (1 assistant row) and
+			// turn 151 is the Boot 2 user prompt (1 user row).
+			stepRows = 1
 		}
 		if workload == "restart_mid_session" && step == 151 {
 			// Boot 2 starts a new human submission, closing Boot 1's active working set.
@@ -2208,7 +2219,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
 		frameInput := stepStandingDriver + stepPerSendOverhead
 		budgetEst := frameInput + curHistDriver + stepNewCap
-		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(step, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual)
+		// In-memory token calibration (compaction_token_observation.go:21) is empty
+		// on Boot 1 step 1 and on Boot 2 step 151 immediately after host restart.
+		calibratedActive := step > 1 && !(workload == "restart_mid_session" && step == 151)
+		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(calibratedActive, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual)
 		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
 			curRows, curRows+stepRows, maxLiveRows, compPolicy,
@@ -3594,7 +3608,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if len(simTurns) > 1 {
 						wsStart = pc11AdvanceWorkingSetStart(simTurns, wsStart, wsAllocRows, wsAllocTokens)
 					}
-					fgFit, _ := pc11ForegroundFitTrigger(ps.occurrenceIndex, perSendBase, accHist, ps.newHistoryCapTokens, hardCeiling, plan.inputs.PhysicalResidualTokens)
+					fgFit, _ := pc11ForegroundFitTrigger(ps.occurrenceIndex > 1, perSendBase, accHist, ps.newHistoryCapTokens, hardCeiling, plan.inputs.PhysicalResidualTokens)
 					budgetEst := perSendBase + accHist + ps.newHistoryCapTokens
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
@@ -4114,14 +4128,27 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		t.Fatalf("working-set over token alloc stayed at %d, want >1", got)
 	}
 
-	// 2. Foreground fit +10% calibration margin on warm turns (step > 1):
-	//    raw=22341 -> 22341+2235=24576 <= 24576 (no fit);
-	//    raw=22342 -> 22342+2235=24577 > 24576 (fit triggered).
-	if trig, _ := pc11ForegroundFitTrigger(2, 15000, 7000, 341, 24576, 24576); trig {
+	// 2. Foreground fit +10% calibration margin, expanded inputLimit, and reboot calibration reset:
+	//    (a) Warm turn calibrated boundary:
+	//        raw=22341 -> 22341+2235=24576 <= 24576 (no fit);
+	//        raw=22342 -> 22342+2235=24577 > 24576 (fit triggered).
+	if trig, _ := pc11ForegroundFitTrigger(true, 15000, 7000, 341, 24576, 24576); trig {
 		t.Fatal("expected calibrated 24576 == ceiling not to trigger foreground fit")
 	}
-	if trig, targetRoom := pc11ForegroundFitTrigger(2, 15000, 7000, 342, 24576, 24576); !trig || targetRoom <= 0 {
+	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15000, 7000, 342, 24576, 24576); !trig || targetRoom <= 0 {
 		t.Fatalf("expected calibrated 24577 > ceiling to trigger foreground fit with positive targetRoom, got trig=%v targetRoom=%d", trig, targetRoom)
+	}
+	//    (b) Expanded inputLimit with MaxTokens <= 0 (request_fit.go:137-142):
+	//        frame=19000, history=1200, new=100, hard=20000, residual=30000 ->
+	//        raw=20300 > hard(20000), but inputLimit=max(20000, 19000+5000)=24000,
+	//        ceiling=min(24000,30000)=24000, calibrated=22330 <= 24000 -> NO rewrite!
+	if trig, _ := pc11ForegroundFitTrigger(true, 19000, 1200, 100, 20000, 30000); trig {
+		t.Fatal("expected rawInput > hard with calibrated <= expanded ceiling not to authorize a rewrite")
+	}
+	//    (c) Cold/post-reboot calibration inactive (Boot 1 step 1 / Boot 2 step 151):
+	//        raw=22500 <= ceiling(24576) does NOT apply +10% margin -> NO rewrite.
+	if trig, _ := pc11ForegroundFitTrigger(false, 15000, 7000, 500, 24576, 24576); trig {
+		t.Fatal("expected uncalibrated first call (Boot 1 / Boot 2) with raw <= ceiling not to trigger foreground fit")
 	}
 
 	// 3. Restart-after-compaction cutoff rebuild:
