@@ -85,9 +85,10 @@ func TestDraftStepVisibilityRewritesOnlyProvenReleasedToolSteps(t *testing.T) {
 	insertReceipt := func(sessionID, id, msgID, callID string) {
 		t.Helper()
 		_, err := tx.ExecContext(t.Context(), `
-			INSERT INTO invocation_receipts(id, session_id, assistant_message_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at)
-			VALUES (?, ?, ?, ?, 'read', 'digest', 'args', 'filesystem', 'read_only', 'reversible', 'result', 'none', 'completed', 1, '2026-01-01T00:00:00Z')`,
-			id, sessionID, msgID, callID)
+			INSERT INTO invocation_receipts(id, project_id, session_id, assistant_message_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at)
+			SELECT ?, project_id, ?, ?, ?, 'read', 'digest', 'args', 'filesystem', 'read_only', 'reversible', 'result', 'none', 'completed', 1, '2026-01-01T00:00:00Z'
+			FROM sessions WHERE id = ?`,
+			id, sessionID, msgID, callID, sessionID)
 		testutil.FailErr(t, "insert receipt "+id, err)
 	}
 
