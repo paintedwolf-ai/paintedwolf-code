@@ -706,11 +706,26 @@ func pc11CountProjectedToolSchemasForProfile(
 	if err != nil {
 		return 0, 0, 0, err
 	}
+	type anthropicToolWire struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		InputSchema map[string]any `json:"input_schema,omitempty"`
+	}
+	type openAIToolFnWire struct {
+		Name        string         `json:"name"`
+		Description string         `json:"description,omitempty"`
+		Parameters  map[string]any `json:"parameters,omitempty"`
+	}
+	type openAIToolWire struct {
+		Type     string           `json:"type"`
+		Function openAIToolFnWire `json:"function"`
+	}
 	for _, provMeta := range metas {
-		raw, mErr := json.Marshal(map[string]any{
-			"name":         provMeta.Name,
-			"description":  provMeta.Description,
-			"input_schema": provMeta.ArgsSchema,
+		// wire_anthropic.go:68-72: exact struct field order (name, description, input_schema).
+		raw, mErr := json.Marshal(anthropicToolWire{
+			Name:        provMeta.Name,
+			Description: provMeta.Description,
+			InputSchema: provMeta.ArgsSchema,
 		})
 		if mErr != nil {
 			return 0, 0, 0, fmt.Errorf("marshal projected tool schema %q: %w", provMeta.Name, mErr)
@@ -728,12 +743,13 @@ func pc11CountProjectedToolSchemasForProfile(
 		}
 		fitTokens += tokenest.EstimateDefault(provMeta.Name) + tokenest.EstimateDefault(provMeta.Description) + 16 + tokenest.EstimateDefault(string(argsBytes))
 
-		wrapped, wErr := json.Marshal(map[string]any{
-			"type": "function",
-			"function": map[string]any{
-				"name":        provMeta.Name,
-				"description": provMeta.Description,
-				"parameters":  provMeta.ArgsSchema,
+		// wire_openai.go:88: exact struct field order (type, function.{name,description,parameters}).
+		wrapped, wErr := json.Marshal(openAIToolWire{
+			Type: "function",
+			Function: openAIToolFnWire{
+				Name:        provMeta.Name,
+				Description: provMeta.Description,
+				Parameters:  provMeta.ArgsSchema,
 			},
 		})
 		if wErr != nil {
@@ -1050,9 +1066,15 @@ type pc11ScriptedOccurrenceSizes struct {
 	catModFirstBinding         int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
 	catModFirstFitBinding      int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
 	catModTurnMin              int // step >= 3: mod002.go+ WITHOUT hidden sentinel
-	catModTurnCap              int
+	catModTurnCap              int // 1-digit command#2..9
 	catModTurnBinding          int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
 	catModTurnFitBinding       int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
+	catModTurnCap2             int // 2-digit command#10..99
+	catModTurnBinding2         int
+	catModTurnFitBinding2      int
+	catModTurnCap3             int // 3-digit command#100..297
+	catModTurnBinding3         int
+	catModTurnFitBinding3      int
 	openaiToolCallDelta        int // command read tool_call JSON framing delta vs Anthropic tool_use
 	openaiRequestToolsDelta    int // request_tools tool_call JSON framing delta
 	openaiFanoutDispatch3Delta int // sum of 3 parallel task tool_call JSON framing deltas
@@ -2115,11 +2137,21 @@ func pc11MeasureModReadStep(
 	return turnMin, min(chunkThreshold, rawCap), min(chunkThreshold, rawBind), min(chunkThreshold, rawFitBind), nil
 }
 
+type pc11ModReadSizes struct {
+	firstMin, firstCap, firstBinding, firstFitBinding int
+	turnMin                                           int
+	turnCap, turnBinding, turnFitBinding              int // 1-digit command#2..9
+	turnCap2, turnBinding2, turnFitBinding2           int // 2-digit command#10..99
+	turnCap3, turnBinding3, turnFitBinding3           int // 3-digit command#100..297
+	openaiToolCallDelta                               int
+	mod001RawJSON                                     string
+}
+
 func pc11MeasureModReadTurns(
 	workload, windowMode string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (firstMin, firstCap, firstBinding, firstFitBinding, turnMin, turnCap, turnBinding, turnFitBinding, openaiToolCallDelta int, mod001RawJSON string, err error) {
+) (pc11ModReadSizes, error) {
 	filler := ""
 	if workload == "implementation_long" {
 		if windowMode == "1m_explicit" {
@@ -2129,7 +2161,9 @@ func pc11MeasureModReadTurns(
 		}
 	}
 	var mod001File, mod002File string
+	callPrefix := "call_h48_"
 	if workload == "restart_mid_session" {
+		callPrefix = "call_rb_"
 		hiddenSentinel := fmt.Sprintf("HIDDEN_H48_RESTART_%s", strings.ToUpper(windowMode))
 		mod001File = fmt.Sprintf("package h48rb\n\n// source: pkg/mod001.go\nfunc H48RestartAnchor001() string { return \"rb-001\" }\nconst hiddenH48Restart = %q\n", hiddenSentinel)
 		mod002File = "package h48rb\n\n// source: pkg/mod002.go\nfunc H48RestartAnchor002() string { return \"rb-002\" }\n"
@@ -2144,45 +2178,70 @@ func pc11MeasureModReadTurns(
 	mod001Use := "command:" + mod001Args
 	mod002Use := "command:" + mod002Args
 
-	mod001Blocks, mod001RawJSON, err := pc11ProjectCommandResultBlocksForRead("call_h48_001", "pkg/mod001.go", mod001File, 1)
-	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+	measureBucket := func(callID, relPath, body, useText, argsText string, cmdSeq int) (capTok, bindTok, fitBindTok int, rawJSON string, err error) {
+		blocks, raw, bErr := pc11ProjectCommandResultBlocksForRead(callID, relPath, body, cmdSeq)
+		if bErr != nil {
+			return 0, 0, 0, "", bErr
+		}
+		turnCap, cErr := pc11CountAnthropicTurn(counter, useText, blocks...)
+		if cErr != nil {
+			return 0, 0, 0, "", cErr
+		}
+		// Canonical binding counts matching compaction.EstimateMessagesTokens:
+		// - Unprojected stored api.Message rows (compaction.go:76 background compaction).
+		// - Publisher-projected api.Message rows (assembly/engine.go:352 -> request_fit.go:103).
+		bind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(argsText) + tokenest.EstimateDefault(raw)
+		fitBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(argsText) + tokenest.EstimateDefault(blocks[0])
+		return min(chunkThreshold, turnCap), min(chunkThreshold, bind), min(chunkThreshold, fitBind), raw, nil
 	}
-	mod002Blocks, mod002RawJSON, err := pc11ProjectCommandResultBlocksForRead("call_h48_002", "pkg/mod002.go", mod002File, 2)
+
+	firstCap, firstBind, firstFitBind, mod001RawJSON, err := measureBucket(callPrefix+"001", "pkg/mod001.go", mod001File, mod001Use, mod001Args, 1)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+		return pc11ModReadSizes{}, err
 	}
-	firstMin, err = pc11CountPair(counter, mod001File, mod001Use)
+	turnCap, turnBind, turnFitBind, _, err := measureBucket(callPrefix+"002", "pkg/mod002.go", mod002File, mod002Use, mod002Args, 2)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+		return pc11ModReadSizes{}, err
 	}
-	turnMin, err = pc11CountPair(counter, mod002File, mod002Use)
+	turnCap2, turnBind2, turnFitBind2, _, err := measureBucket(callPrefix+"010", "pkg/mod010.go", mod002File, `command:{"command":"cat pkg/mod010.go"}`, `{"command":"cat pkg/mod010.go"}`, 10)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+		return pc11ModReadSizes{}, err
 	}
-	mod001TurnCap, err := pc11CountAnthropicTurn(counter, mod001Use, mod001Blocks...)
+	turnCap3, turnBind3, turnFitBind3, _, err := measureBucket(callPrefix+"100", "pkg/mod100.go", mod002File, `command:{"command":"cat pkg/mod100.go"}`, `{"command":"cat pkg/mod100.go"}`, 100)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+		return pc11ModReadSizes{}, err
 	}
-	mod002TurnCap, err := pc11CountAnthropicTurn(counter, mod002Use, mod002Blocks...)
+	firstMin, err := pc11CountPair(counter, mod001File, mod001Use)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+		return pc11ModReadSizes{}, err
 	}
-	// Canonical binding counts matching compaction.EstimateMessagesTokens:
-	// - Unprojected stored api.Message rows (compaction.go:76 background compaction).
-	// - Publisher-projected api.Message rows (assembly/engine.go:352 -> request_fit.go:103).
-	firstBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod001Args) + tokenest.EstimateDefault(mod001RawJSON)
-	turnBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod002Args) + tokenest.EstimateDefault(mod002RawJSON)
-	firstFitBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod001Args) + tokenest.EstimateDefault(mod001Blocks[0])
-	turnFitBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod002Args) + tokenest.EstimateDefault(mod002Blocks[0])
+	turnMin, err := pc11CountPair(counter, mod002File, mod002Use)
+	if err != nil {
+		return pc11ModReadSizes{}, err
+	}
 	// OpenAI tool_call JSON framing delta vs Anthropic "name:args" (wire_openai.go:183-190).
-	openaiToolCallDelta, err = pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(2), "command", mod002Args)
+	openaiToolCallDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(2), "command", mod002Args)
 	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
+		return pc11ModReadSizes{}, err
 	}
-	return firstMin, min(chunkThreshold, mod001TurnCap), min(chunkThreshold, firstBinding), min(chunkThreshold, firstFitBinding),
-		turnMin, min(chunkThreshold, mod002TurnCap), min(chunkThreshold, turnBinding), min(chunkThreshold, turnFitBinding),
-		openaiToolCallDelta, mod001RawJSON, nil
+	return pc11ModReadSizes{
+		firstMin:            firstMin,
+		firstCap:            firstCap,
+		firstBinding:        firstBind,
+		firstFitBinding:     firstFitBind,
+		turnMin:             turnMin,
+		turnCap:             turnCap,
+		turnBinding:         turnBind,
+		turnFitBinding:      turnFitBind,
+		turnCap2:            turnCap2,
+		turnBinding2:        turnBind2,
+		turnFitBinding2:     turnFitBind2,
+		turnCap3:            turnCap3,
+		turnBinding3:        turnBind3,
+		turnFitBinding3:     turnFitBind3,
+		openaiToolCallDelta: openaiToolCallDelta,
+		mod001RawJSON:       mod001RawJSON,
+	}, nil
 }
 
 // pc11ScriptedWorkerCharter is the single shared scripted worker charter used
@@ -2354,7 +2413,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	modFirstMin, modFirstCap, modFirstBinding, modFirstFitBinding, modTurnMin, modTurnCap, modTurnBinding, modTurnFitBinding, oaiToolCallDelta, mod001RawJSON, err := pc11MeasureModReadTurns(workload, windowMode, chunkThreshold, counter)
+	modSizes, err := pc11MeasureModReadTurns(workload, windowMode, chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -2372,7 +2431,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	recIdxTok, recBodyTok, err := pc11MeasureRecallTurns(workload, firstPrompt, mod001RawJSON, chunkThreshold, counter)
+	recIdxTok, recBodyTok, err := pc11MeasureRecallTurns(workload, firstPrompt, modSizes.mod001RawJSON, chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -2400,15 +2459,21 @@ func measurePC11ScriptedOccurrences(
 		requestToolsTask:           min(chunkThreshold, reqTaskTok),
 		fanoutDispatch3:            fanoutTok,
 		updateProgress:             min(chunkThreshold, updProgTok),
-		catModFirstMin:             modFirstMin,
-		catModFirstCap:             modFirstCap,
-		catModFirstBinding:         modFirstBinding,
-		catModFirstFitBinding:      modFirstFitBinding,
-		catModTurnMin:              modTurnMin,
-		catModTurnCap:              modTurnCap,
-		catModTurnBinding:          modTurnBinding,
-		catModTurnFitBinding:       modTurnFitBinding,
-		openaiToolCallDelta:        oaiToolCallDelta,
+		catModFirstMin:             modSizes.firstMin,
+		catModFirstCap:             modSizes.firstCap,
+		catModFirstBinding:         modSizes.firstBinding,
+		catModFirstFitBinding:      modSizes.firstFitBinding,
+		catModTurnMin:              modSizes.turnMin,
+		catModTurnCap:              modSizes.turnCap,
+		catModTurnBinding:          modSizes.turnBinding,
+		catModTurnFitBinding:       modSizes.turnFitBinding,
+		catModTurnCap2:             modSizes.turnCap2,
+		catModTurnBinding2:         modSizes.turnBinding2,
+		catModTurnFitBinding2:      modSizes.turnFitBinding2,
+		catModTurnCap3:             modSizes.turnCap3,
+		catModTurnBinding3:         modSizes.turnBinding3,
+		catModTurnFitBinding3:      modSizes.turnFitBinding3,
+		openaiToolCallDelta:        modSizes.openaiToolCallDelta,
 		openaiRequestToolsDelta:    oaiReqTaskDelta,
 		openaiFanoutDispatch3Delta: oaiFanoutDelta,
 		openaiUpdateProgressDelta:  oaiUpdProgDelta,
@@ -3497,6 +3562,47 @@ func pc11CountWorkerRoundInject(counter promptcachesim.UnitCounter) (int, error)
 	return counter.Count(content)
 }
 
+func pc11ModReadHandleSeq(workload string, step int) int {
+	cmdSeq := step - 1
+	if workload == "restart_mid_session" && step > 151 {
+		cmdSeq = step - 2
+	}
+	return cmdSeq
+}
+
+func pc11SelectModReadCap(workload string, step int, occ pc11ScriptedOccurrenceSizes) int {
+	seq := pc11ModReadHandleSeq(workload, step)
+	if seq >= 100 && occ.catModTurnCap3 > 0 {
+		return occ.catModTurnCap3
+	}
+	if seq >= 10 && occ.catModTurnCap2 > 0 {
+		return occ.catModTurnCap2
+	}
+	return occ.catModTurnCap
+}
+
+func pc11SelectModReadBinding(workload string, step int, occ pc11ScriptedOccurrenceSizes) int {
+	seq := pc11ModReadHandleSeq(workload, step)
+	if seq >= 100 && occ.catModTurnBinding3 > 0 {
+		return occ.catModTurnBinding3
+	}
+	if seq >= 10 && occ.catModTurnBinding2 > 0 {
+		return occ.catModTurnBinding2
+	}
+	return occ.catModTurnBinding
+}
+
+func pc11SelectModReadFitBinding(workload string, step int, occ pc11ScriptedOccurrenceSizes) int {
+	seq := pc11ModReadHandleSeq(workload, step)
+	if seq >= 100 && occ.catModTurnFitBinding3 > 0 {
+		return occ.catModTurnFitBinding3
+	}
+	if seq >= 10 && occ.catModTurnFitBinding2 > 0 {
+		return occ.catModTurnFitBinding2
+	}
+	return occ.catModTurnFitBinding
+}
+
 func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) (histCap, histMin int) {
 	if step == 1 {
 		return occ.firstUserPrompt, occ.firstUserPrompt
@@ -3524,7 +3630,7 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 		case totalCoord:
 			return occ.recallRecordTurn, occ.recallRecordTurn
 		default:
-			return occ.catModTurnCap, occ.catModTurnMin
+			return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
 		}
 	case "restart_mid_session":
 		switch step {
@@ -3537,7 +3643,7 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 		case totalCoord:
 			return occ.recallRecordTurn, occ.recallRecordTurn
 		default:
-			return occ.catModTurnCap, occ.catModTurnMin
+			return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
 		}
 	default: // review_short
 		switch step {
@@ -3548,7 +3654,7 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 		case totalCoord:
 			return occ.recallRecordTurn, occ.recallRecordTurn
 		default:
-			return occ.catModTurnCap, occ.catModTurnMin
+			return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
 		}
 	}
 }
@@ -3570,7 +3676,7 @@ func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord 
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
-			return occ.catModTurnBinding
+			return pc11SelectModReadBinding(workload, step, occ)
 		}
 	case "restart_mid_session":
 		switch step {
@@ -3580,7 +3686,7 @@ func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord 
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
-			return occ.catModTurnBinding
+			return pc11SelectModReadBinding(workload, step, occ)
 		}
 	case "review_short":
 		switch step {
@@ -3590,7 +3696,7 @@ func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord 
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
-			return occ.catModTurnBinding
+			return pc11SelectModReadBinding(workload, step, occ)
 		}
 	default:
 		capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
@@ -3614,7 +3720,7 @@ func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoo
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
-			return occ.catModTurnFitBinding
+			return pc11SelectModReadFitBinding(workload, step, occ)
 		}
 	case "restart_mid_session":
 		switch step {
@@ -3624,7 +3730,7 @@ func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoo
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
-			return occ.catModTurnFitBinding
+			return pc11SelectModReadFitBinding(workload, step, occ)
 		}
 	case "review_short":
 		switch step {
@@ -3634,7 +3740,7 @@ func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoo
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
-			return occ.catModTurnFitBinding
+			return pc11SelectModReadFitBinding(workload, step, occ)
 		}
 	default:
 		capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
@@ -8097,6 +8203,28 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "pc11CountProjectedToolSchemas build", err)
 	t.Logf("PC11 standing breakdown (counter=%s): observe_investigate prompt=%d tools=%d total=%d | implement_investigate prompt=%d tools=%d total=%d",
 		counter.Identity, askPromptDiag, askToolDiag, askPromptDiag+askToolDiag, implWithOverlay, buildToolDiag, implWithOverlay+buildToolDiag)
+	// Digit-width read-handle control: 2-digit (command#10) and 3-digit
+	// (command#100) handles are measured distinctly from 1-digit (command#2).
+	rbModSizes, err := pc11MeasureModReadTurns("restart_mid_session", "32k_auto", 4096, counter)
+	testutil.FailErr(t, "pc11MeasureModReadTurns restart_mid_session", err)
+	if rbModSizes.turnFitBinding2 < rbModSizes.turnFitBinding || rbModSizes.turnFitBinding3 < rbModSizes.turnFitBinding2 {
+		t.Fatalf("expected monotonic digit-width fit bindings: 1d=%d 2d=%d 3d=%d",
+			rbModSizes.turnFitBinding, rbModSizes.turnFitBinding2, rbModSizes.turnFitBinding3)
+	}
+	rbOcc := pc11ScriptedOccurrenceSizes{
+		catModTurnFitBinding:  rbModSizes.turnFitBinding,
+		catModTurnFitBinding2: rbModSizes.turnFitBinding2,
+		catModTurnFitBinding3: rbModSizes.turnFitBinding3,
+	}
+	if got1 := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", 3, 300, rbOcc); got1 != rbModSizes.turnFitBinding {
+		t.Fatalf("step 3 (command#2) fit binding = %d, want 1-digit %d", got1, rbModSizes.turnFitBinding)
+	}
+	if got2 := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", 11, 300, rbOcc); got2 != rbModSizes.turnFitBinding2 {
+		t.Fatalf("step 11 (command#10) fit binding = %d, want 2-digit %d", got2, rbModSizes.turnFitBinding2)
+	}
+	if got3 := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", 101, 300, rbOcc); got3 != rbModSizes.turnFitBinding3 {
+		t.Fatalf("step 101 (command#100) fit binding = %d, want 3-digit %d", got3, rbModSizes.turnFitBinding3)
+	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
 		testutil.FailErr(t, "pc11CompileSurfaceToolPlan "+surfaceID, rErr)
