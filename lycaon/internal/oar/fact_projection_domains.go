@@ -282,12 +282,11 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 		return nil
 	}
 	env := pub.set.Environment()
-	installedEnv, _ := InstalledEngineDeclaration().Environment()
 	names := make([]string, 0, len(m))
 	for name := range m {
 		if _, declared := env.Facts[name]; !declared {
-			if installedEnv != nil {
-				if _, known := installedEnv.Facts[name]; known {
+			if installedSet, err := InstalledEngineDeclaration().HostBindingSet(); err == nil {
+				if _, known := installedSet.Environment().Facts[name]; known {
 					continue
 				}
 			}
