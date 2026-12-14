@@ -13,6 +13,7 @@ import {
 } from "../../chat/markdown/prose-path-opens.ts";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
 import { VisualPresentBlock } from "./VisualPresentBlock.tsx";
+import { VerificationSummaryBlock } from "./VerificationSummaryBlock.tsx";
 import { AssistantProseBody } from "./AssistantProseBody.tsx";
 import {
   REDACTION_FIELD_CONTENT,
@@ -88,6 +89,10 @@ export function AssistantChatTurn(props: Props) {
   const isAgentNote = createMemo(
     () => wireRow()?.kind === "agent_note" || props.item.note !== undefined,
   );
+  const verificationSummary = createMemo(() => {
+    if (isAgentNote()) return undefined;
+    return wireRow()?.completion_report?.verification_summary;
+  });
   // The accepted answer controls its superseded variants.
   const showVersionRail = createMemo(() => {
     const msg = wireRow();
@@ -155,6 +160,16 @@ export function AssistantChatTurn(props: Props) {
             client={props.client}
             rowKey={wireRow()?.id ?? rowKey()}
           />
+        </Show>
+        <Show when={verificationSummary()} keyed>
+          {(summary) => (
+            <VerificationSummaryBlock
+              summary={summary}
+              sessionId={props.sessionId}
+              revealSessionId={props.revealSessionId}
+              onExplore={props.onExploreInSearch}
+            />
+          )}
         </Show>
         <AssistantProseBody
           client={props.client}
