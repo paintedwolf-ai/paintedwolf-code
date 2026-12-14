@@ -36,7 +36,8 @@ type catalogEntryYAML struct {
 }
 
 var (
-	catalogOnce sync.Once
+	catalogMu   sync.Mutex
+	catalogGen  uint64
 	catalogData map[api.SessionPosture]CatalogEntry
 	catalogErr  error
 )
@@ -71,9 +72,12 @@ func DecodeCatalog(data []byte, source string) (map[api.SessionPosture]CatalogEn
 
 // LoadCatalog reads and caches the shipped session-postures.yaml catalog.
 func LoadCatalog() (map[api.SessionPosture]CatalogEntry, error) {
-	catalogOnce.Do(func() {
+	catalogMu.Lock()
+	defer catalogMu.Unlock()
+	if generation := config.SourceGeneration(); generation != catalogGen || (catalogData == nil && catalogErr == nil) {
+		catalogGen = generation
 		catalogData, catalogErr = loadShippedCatalog()
-	})
+	}
 	return catalogData, catalogErr
 }
 
