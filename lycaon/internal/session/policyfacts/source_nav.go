@@ -43,15 +43,21 @@ func (m *Service) observeSourceNavigation(
 		disabled[sourcenav.PolicyAreaContext] {
 		return sourcenav.PendingNote{}, false
 	}
-	callerID := strings.TrimSpace(raised.SourceNav.CallerID)
-	if callerID == "" {
-		callerID = sess.ID
+	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+	turnID := firstNonEmptyTrimmed(meta.TurnID, guidance.TurnIDFromContext(ctx), raised.SourceNav.TurnID)
+	callerID := firstNonEmptyTrimmed(meta.CallerID, raised.SourceNav.CallerID, sess.ID)
+	projectID := firstNonEmptyTrimmed(meta.ProjectID, sess.ProjectID)
+	obs := raised.SourceNav
+	if strings.TrimSpace(obs.InvocationID) == "" {
+		obs.InvocationID = firstNonEmptyTrimmed(meta.OccurrenceKey, meta.ToolCallID)
 	}
 	pending, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        sess.ID,
-		TurnID:           strings.TrimSpace(raised.SourceNav.TurnID),
+		ProjectID:        projectID,
+		SessionOutputDir: strings.TrimSpace(meta.SessionOutputDir),
+		TurnID:           turnID,
 		CallerID:         callerID,
-		Observation:      raised.SourceNav,
+		Observation:      obs,
 		DisabledPolicies: disabled,
 	})
 	if !ok {
@@ -65,6 +71,15 @@ func (m *Service) observeSourceNavigation(
 		gc.Source.SourceNavPointer = pending.Note.Pointer
 	}
 	return pending, true
+}
+
+func firstNonEmptyTrimmed(values ...string) string {
+	for _, v := range values {
+		if t := strings.TrimSpace(v); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts) {

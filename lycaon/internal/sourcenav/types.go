@@ -59,12 +59,14 @@ type Note struct {
 // ReachPublishRequest passes a formatted atomic progressive reach generation to
 // the session output namespace publisher (bound to CT05 when available).
 type ReachPublishRequest struct {
-	SessionID  string
-	Policy     string
-	ScopeID    string
-	ViewID     string
-	Generation uint64
-	Body       string
+	SessionID        string
+	ProjectID        string
+	SessionOutputDir string
+	Policy           string
+	ScopeID          string
+	ViewID           string
+	Generation       uint64
+	Body             string
 }
 
 // ReachPublisher publishes a read-only UTF-8 progressive reach list (e.g.
@@ -83,6 +85,8 @@ type ManifestProvider interface {
 // typed source observations, and policy enablement state.
 type EvaluateInput struct {
 	SessionID        string
+	ProjectID        string
+	SessionOutputDir string
 	TurnID           string
 	CallerID         string
 	Observation      Observation

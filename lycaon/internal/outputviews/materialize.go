@@ -34,7 +34,9 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 	if relPath == "" {
 		return nil
 	}
-	if _, isResult := scratch.ParseResultOutputRel(relPath); isResult {
+	_, isResult := scratch.ParseResultOutputRel(relPath)
+	_, isReach := scratch.ParseReachOutputRel(relPath)
+	if isResult || isReach {
 		if sessionID == "" || outputDir == "" {
 			return ErrOutputViewUnavailable
 		}
@@ -136,8 +138,9 @@ func (m *Manager) checkRepairQuota(ctx context.Context, view View) error {
 }
 
 func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDir string) error {
-	parsed, ok := scratch.ParseResultOutputRel(view.RelPath)
-	if !ok {
+	parsedResult, isResult := scratch.ParseResultOutputRel(view.RelPath)
+	parsedReach, isReach := scratch.ParseReachOutputRel(view.RelPath)
+	if !isResult && !isReach {
 		return fmt.Errorf("%w: invalid view path %q", ErrOutputViewUnavailable, view.RelPath)
 	}
 	hostDataDir := project.HostDataDir(m.dataDir, view.ProjectID)
@@ -156,8 +159,14 @@ func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDi
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 	}
-	if err := scratch.PublishResultOutput(outputDir, parsed, reader); err != nil {
-		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
+	if isReach {
+		if err := scratch.PublishReachOutput(outputDir, parsedReach, reader); err != nil {
+			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
+		}
+	} else {
+		if err := scratch.PublishResultOutput(outputDir, parsedResult, reader); err != nil {
+			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
+		}
 	}
 	// Do not enroll the newly materialized file unverified; clear any stale
 	// entry so the next read verifies its canonical digest before caching.
@@ -212,6 +221,13 @@ func readVerifiedBlobToSpool(ctx context.Context, blobPath, blobRelPath, expecte
 
 func (m *Manager) removeTamperedDerived(view View, outputDir string) error {
 	m.deleteCachedStat(view.SessionID, view.RelPath)
+	return m.removeDerivedFiles(view, outputDir)
+}
+
+func (m *Manager) removeDerivedFiles(view View, outputDir string) error {
+	if _, isReach := scratch.ParseReachOutputRel(view.RelPath); isReach {
+		return scratch.RemoveReachOutput(outputDir, view.HostID)
+	}
 	return scratch.RemoveResultOutput(outputDir, view.HostID)
 }
 

@@ -109,6 +109,9 @@ func (l *PromptLoop) runPreparedPromptLoop(ctx context.Context, in PromptRunInpu
 	sess, id := setup.sess, setup.sessionID
 	profileID, userPrompt := setup.profileID, setup.userPrompt
 	st := setup.state
+	if st.turnID != "" {
+		ctx = guidance.WithTurnID(ctx, st.turnID)
+	}
 	surfaceID := setup.surfaceID
 	maxIter, completed := setup.maxIter, setup.completed
 	var closeoutNudgeSent bool

@@ -264,12 +264,14 @@ func buildWriteCallsNote(
 			Result:      res,
 		})
 		if ptr, published := publisher.PublishReach(ctx, ReachPublishRequest{
-			SessionID:  in.SessionID,
-			Policy:     PolicyWriteCalls,
-			ScopeID:    res.ScopeID,
-			ViewID:     res.ViewID,
-			Generation: res.Generation,
-			Body:       body,
+			SessionID:        in.SessionID,
+			ProjectID:        in.ProjectID,
+			SessionOutputDir: in.SessionOutputDir,
+			Policy:           PolicyWriteCalls,
+			ScopeID:          res.ScopeID,
+			ViewID:           res.ViewID,
+			Generation:       res.Generation,
+			Body:             body,
 		}); published && ctx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}

@@ -201,6 +201,7 @@ func (r *ProgramRuntime) commitSourceDelivery(ctx context.Context, run *programR
 	if commitErr == nil {
 		tagDelivery(run, settlement.SourceOwnerReference, relPath, obs)
 		recordDeliveredRead(run, first.Source, obs)
+		recordSourceNavReadDelivery(run, first.Source, captured, obs)
 	}
 }
 

@@ -117,12 +117,14 @@ func evaluateAreaContext(
 			NearestGuides: best.nearestGuides,
 		})
 		if ptr, published := publisher.PublishReach(ctx, ReachPublishRequest{
-			SessionID:  in.SessionID,
-			Policy:     PolicyAreaContext,
-			ScopeID:    reachRes.ScopeID,
-			ViewID:     reachRes.ViewID,
-			Generation: reachRes.Generation,
-			Body:       body,
+			SessionID:        in.SessionID,
+			ProjectID:        in.ProjectID,
+			SessionOutputDir: in.SessionOutputDir,
+			Policy:           PolicyAreaContext,
+			ScopeID:          reachRes.ScopeID,
+			ViewID:           reachRes.ViewID,
+			Generation:       reachRes.Generation,
+			Body:             body,
 		}); published && ctx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
