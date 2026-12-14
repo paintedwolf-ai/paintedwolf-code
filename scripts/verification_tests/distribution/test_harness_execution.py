@@ -187,7 +187,11 @@ class HarnessRuntimeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((state / "started-runtime").exists())
         self.assertFalse((state / "sidecar.pid").exists())
-        self.assertTrue(port.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+        port.settimeout(2)
+        with socket.create_connection(port.getsockname(), timeout=2) as client:
+            peer, address = port.accept()
+            with peer:
+                self.assertEqual(address, client.getsockname())
 
     def test_reuse_without_prepared_runtime_refuses_to_build(self):
         state, env, _ = self.new_state()
