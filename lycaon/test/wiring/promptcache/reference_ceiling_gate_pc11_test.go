@@ -2227,6 +2227,7 @@ type pc11ExecutableSourceCounts struct {
 	volatileTailBase         int
 	volatileTailWorkers      int
 	workerVolatileTail       int
+	hostEstOcc               pc11ScriptedOccurrenceSizes // host tokenest.EstimateDefault fallback sizes (never wire/provider)
 }
 
 // pc11HostEstimateCounter wraps tokenest.EstimateDefault as a UnitCounter so
@@ -2234,6 +2235,15 @@ type pc11ExecutableSourceCounts struct {
 // from simulator billing-unit counters (20261214T162417Z).
 func pc11HostEstimateCounter() promptcachesim.UnitCounter {
 	return promptcachesim.NewFixtureCounter("pc11-host-tokenest", tokenest.EstimateDefault)
+}
+
+// pc11ProviderUsageCounter matches host_48cell_matrix_test.go:828's loopback
+// provider usage tokenizer (max(1, len(s)/4) on both routes), independent of
+// the ceiling-gate's billing UnitCounter.
+func pc11ProviderUsageCounter() promptcachesim.UnitCounter {
+	return promptcachesim.NewFixtureCounter("pc11-provider-usage-char4", func(s string) int {
+		return max(1, len(s)/4)
+	})
 }
 
 // pc11RenderCoordinatorStandingPrompt renders the actual coordinator standing
@@ -2540,6 +2550,10 @@ func measurePC11ExecutableScriptedSources(
 		fitStandingPrompt = fitBuildPrompt
 		fitVolatileBase = fitExecState + fitSpawnInject
 	}
+	hostEstOcc, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, renderedRootAgentsMD, cfg.ChunkTokenThreshold, hostEst)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:         coordMin,
@@ -2560,6 +2574,7 @@ func measurePC11ExecutableScriptedSources(
 		fanoutPhase3Min:          max(minEligible, parkPromptTokens+standingAgentsMDTokens),
 		workerStandingMin:        workerMin,
 		occ:                      occ,
+		hostEstOcc:               hostEstOcc,
 		volatileTailBase:         volatileBase,
 		volatileTailWorkers:      volatileBase + boardTok + threeWorkerRowsTok,
 		workerVolatileTail:       execStateTok + workerLegTok,
@@ -3603,12 +3618,14 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	}
 	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
 	// Keep the two distinct limits explicit:
-	//   - maxForeground: allowance_manifest.go foreground capacity cap (maxIn).
-	//   - configuredHardCeiling: live_budget.go:161 + NormalizeConfig 85% ceiling.
+	//   - maxForeground: allowance_manifest.go static foreground capacity cap (maxIn).
+	//   - configuredHardCeiling: live_budget.go:161 + NormalizeConfig 85% ceiling
+	//     (cfg.HardCeilingTokens used by request_fit.go:119, compaction.go:63,
+	//     and working_set.go:24-34 before output-reserve shrinkage).
 	maxForeground := coordAllow.MaxInputTokensPerSend
 	configuredHardCeiling := manifest.Window.EffectiveLiveBudgetTokens * compPolicy.hardCeilingPct / 100
 	framingAllowance := max(64, coordAllow.FramingAllowanceTokens)
-	hardCeiling := min(configuredHardCeiling, maxForeground)
+	hardCeiling := configuredHardCeiling
 	// Row-count compaction bound from canonicalTailBounds (canonical_window.go:21):
 	// min(MaxCompactionRows, max(UncompactedLimit, ModelContextWindow/512)), where
 	// ApplyLiveBudget sets ModelContextWindow to EffectiveLiveBudgetTokens (compaction.yaml:5).
@@ -3620,13 +3637,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	if err != nil {
 		return pc11ScriptedWorkloadPlan{}, err
 	}
-	// Resolve the model's provider usage tokenizer independently of the caller's
-	// billing counter so reported-usage calibration cannot shift when simulator
+	// Resolve the fixture provider usage counter (host_48cell_matrix_test.go:828)
+	// independently of the caller's billing counter so reported-usage calibration
+	// matches the loopback provider on both routes AND cannot shift when simulator
 	// billing units change (20261214T163214Z).
-	providerCounter, err := promptcachesim.CounterForModel(modelID)
-	if err != nil {
-		providerCounter = pc11HostEstimateCounter()
-	}
+	providerCounter := pc11ProviderUsageCounter()
 	providerSrc := src
 	if providerCounter.Identity != counter.Identity {
 		providerSrc, err = measurePC11ExecutableScriptedSources(workload, winSpec.ID, routeKind, cfg, profile, providerCounter)
@@ -3712,8 +3727,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		if providerCounter.Identity != counter.Identity {
 			stepNewProviderCap, _ = pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, providerSrc.occ)
 		}
-		stepNewBinding := pc11ScriptedCoordinatorTurnBindingTokens(workload, step, wSpec.coordCalls, providerSrc.occ)
-		stepNewFitBinding := pc11ScriptedCoordinatorTurnFitBindingTokens(workload, step, wSpec.coordCalls, providerSrc.occ)
+		stepNewBinding := pc11ScriptedCoordinatorTurnBindingTokens(workload, step, wSpec.coordCalls, src.hostEstOcc)
+		stepNewFitBinding := pc11ScriptedCoordinatorTurnFitBindingTokens(workload, step, wSpec.coordCalls, src.hostEstOcc)
 		stepModIdx := 0
 		stepReadIdx := 0
 		if callID, relPath, modIdx, readIdx, isRead := pc11ScriptedModReadParams(workload, step, wSpec.coordCalls); isRead {
@@ -3795,17 +3810,18 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 		calibratedActive := step > 1 && !(workload == "restart_mid_session" && step == 151)
-		// Background compaction evaluates durable canonical history already persisted
-		// in SQLite before this step sends (histTurns + step's already-persisted input
-		// exchange, unprojected EstimateMessagesTokens) independently of in-memory
-		// foreground heldFit trims (compaction.go:76).
-		workingTokens := curHistDriver + stepNewBinding
-		workingRows := curRows + stepRows
-		coveredThroughOrd := nextOrd + stepRows - 1
+		// Background compaction is scheduled asynchronously by Fit during call step-1
+		// (projection.go:225-238) on durable canonical history (curHistDriver, curRows)
+		// and its CompactionView becomes visible on call step. By contrast, hard row
+		// tail bounds (loadBoundedCanonicalPromptHistory, projection.go:186-215) check
+		// curRows+stepRows+workflowBoundaryChromeRows immediately on call step.
+		workingTokens := curHistDriver
+		workingRows := curRows
+		coveredThroughOrd := nextOrd - 1
 		budgetEst := pc11BackgroundBudgetTokens(calibratedActive, workingTokens, prevReportedPrompt, prevTranscriptEst, manifest.Window.EffectiveLiveBudgetTokens)
 		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
-			workingRows+workflowBoundaryChromeRows, workingRows+workflowBoundaryChromeRows, maxLiveRows, compPolicy,
+			curRows+workflowBoundaryChromeRows, curRows+stepRows+workflowBoundaryChromeRows, maxLiveRows, compPolicy,
 		)
 		authorizedCut := false
 		retCap := 0
@@ -4036,9 +4052,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			boot2Cap := src.occ.restartBoot2PromptTok
 			ckptProv := providerSrc.occ.restartCkptTok
 			boot2Prov := providerSrc.occ.restartBoot2PromptTok
+			ckptBind := src.hostEstOcc.restartCkptTok
+			boot2Bind := src.hostEstOcc.restartBoot2PromptTok
 			histTurns = append(histTurns,
-				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptProv, fitBindingTokens: ckptProv, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false},
-				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Prov, fitBindingTokens: boot2Prov, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
+				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptBind, fitBindingTokens: ckptBind, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false},
+				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Bind, fitBindingTokens: boot2Bind, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
 			)
 		} else {
 			histTurns = append(histTurns, pc11HistTurn{
@@ -5384,7 +5402,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				compPolicy, polErr := pc11LoadDeclaredCompactionPolicy(cfg)
 				testutil.FailErr(t, "pc11LoadDeclaredCompactionPolicy", polErr)
 				configuredHardCeiling := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.hardCeilingPct / 100
-				hardCeiling := min(configuredHardCeiling, plan.inputs.MaxForegroundInputTokens)
+				hardCeiling := configuredHardCeiling
 				targetTokens := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
 				wsAllocRows, wsAllocTokens := pc11ActiveWorkingSetAlloc(man32k.Window.EffectiveLiveBudgetTokens, hardCeiling, targetTokens)
 				src32k, srcErr := measurePC11ExecutableScriptedSources("implementation_long", "32k_auto", routeKind, cfg, profile, counter)
@@ -5423,16 +5441,14 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						man32k.Window.PhysicalWindowTokens, man32k.Window.ExpectedHeadroom, man32k.Window.ExpectedOutputReserve,
 						prevRep, prevTrans, src32k.coordFitToolsOnly,
 					)
-					workingTok := accHist + stepBind
-					workingRowCnt := accRows + stepRows
-					budgetEst := pc11BackgroundBudgetTokens(calActive, workingTok, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
+					budgetEst := pc11BackgroundBudgetTokens(calActive, accHist, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
-						workingRowCnt+2, workingRowCnt+2, plan.inputs.MaxLiveHistoryRows, compPolicy,
+						accRows+2, accRows+stepRows+2, plan.inputs.MaxLiveHistoryRows, compPolicy,
 					)
 					adoptBg := false
 					if !fgFit && bgElig {
-						_, adoptBg, _, _ = pc11EvaluateBackgroundCompactionAttempt(workingTok, workingRowCnt, targetTokens, rowTrig, simTurns, wsStart, compPolicy)
+						_, adoptBg, _, _ = pc11EvaluateBackgroundCompactionAttempt(accHist, accRows, targetTokens, rowTrig, simTurns, wsStart, compPolicy)
 					}
 					if fgFit || adoptBg {
 						expectedFirstCut = ps.occurrenceIndex
