@@ -1,17 +1,21 @@
 package history
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -773,5 +777,107 @@ func TestApplyViewReturnsAuthoritativeHistoryOnNoticeRenderFailure(t *testing.T)
 		if got[i].ID != preHistory[i].ID || got[i].HostSignalID != preHistory[i].HostSignalID {
 			t.Fatalf("mismatch at %d: got=(%s,%s) want=(%s,%s)", i, got[i].ID, got[i].HostSignalID, preHistory[i].ID, preHistory[i].HostSignalID)
 		}
+	}
+}
+
+func TestFitRequestStraddlingAndSplitNoticesPreserveAuthorityOnce(t *testing.T) {
+	installRewordedContinuationRenderer(t)
+	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: "large", ContextLength: 196608}})}
+
+	for _, split := range []bool{false, true} {
+		name := "single_clipped"
+		if split {
+			name = "split_around_retained_row"
+		}
+		t.Run(name, func(t *testing.T) {
+			cfg := boundaryTestConfig()
+			cfg.ModelContextWindow = 196608
+			cfg.HardCeilingTokens = 160000
+			cfg.TargetTokens = 40000
+			svc, sqlStore, sess := newTurnSession(t, cfg)
+			sess.ProviderID, sess.Model = "fixture", "large"
+			svc.recallAvailable = func(context.Context, *api.Session) bool { return true }
+
+			rows := make([]api.Message, 0, 110)
+			for ord := 1; ord <= 110; ord++ {
+				if ord == 2 {
+					rows = append(rows, api.Message{ID: "opener", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "task"})
+					continue
+				}
+				rows = append(rows, api.Message{ID: fmt.Sprintf("m-%03d", ord), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("obs %d", ord)})
+			}
+			canonical := seedBoundaryRows(t, sqlStore, sess.ID, rows)
+			testutil.FailErr(t, "put view covering 1..60", sqlStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
+				Generation: 1, CoveredThroughOrd: canonical[59].Ord, CoveredThroughID: canonical[59].ID, SourceSeq: canonical[len(canonical)-1].Seq,
+				Messages: []api.Message{{
+					ID: "sum-1-60", Role: api.MessageRoleAssistant, Content: "Summary",
+					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary"}},
+				}},
+			}))
+
+			staleNotice := api.Message{
+				ID:             historyCoverageNoticeID,
+				Role:           api.MessageRoleSystem,
+				Origin:         api.MessageOriginHost,
+				Authority:      api.ContentAuthoritySystem,
+				TrustTier:      api.ContentTrustTierTrusted,
+				HostSignalID:   formatOmissionSignal(1, 99),
+				ContextPinned:  true,
+				ModelProjected: true,
+				ContentParts: []api.MessageContentPart{{
+					Source:    api.ContentSourceAuthorityNotice,
+					Content:   "Authority header",
+					Origin:    api.MessageOriginHost,
+					Authority: api.ContentAuthoritySystem,
+					TrustTier: api.ContentTrustTierTrusted,
+				}},
+				Content: "Authority header\n\nStale wording with `recall(history={\"after_ord\":0,\"through_ord\":99})`",
+			}
+			assembled := []api.Message{canonical[1], staleNotice}
+			if split {
+				assembled = append(assembled, canonical[79]) // retained row at ord 80 splits [61..99]
+			}
+			assembled = append(assembled, canonical[99:]...)
+
+			req := modelcall.CompletionRequest{
+				Model:    "large",
+				Messages: assembled,
+				Tools:    []tools.ToolMeta{{Name: "read", ArgsSchema: map[string]any{"type": "object"}}},
+			}
+			fitted, err := svc.FitRequest(t.Context(), sess, assembled, req, budgets, nil)
+			testutil.FailErr(t, "FitRequest", err)
+
+			var (
+				signals        []string
+				authorityCount int
+			)
+			for _, m := range fitted.Messages {
+				if !messageview.IsHistoryCoverageNotice(m) {
+					continue
+				}
+				signals = append(signals, m.HostSignalID)
+				if strings.Contains(m.Content, "recall(") {
+					t.Fatalf("stale callable recall guidance leaked: %q", m.Content)
+				}
+				if len(m.ContentParts) > 0 && m.ContentParts[0].Source == api.ContentSourceAuthorityNotice {
+					authorityCount++
+				}
+			}
+			wantSignals := []string{formatOmissionSignal(61, 99)}
+			if split {
+				wantSignals = []string{formatOmissionSignal(61, 79), formatOmissionSignal(81, 99)}
+			}
+			if len(signals) != len(wantSignals) {
+				t.Fatalf("signals = %v, want %v", signals, wantSignals)
+			}
+			for i := range wantSignals {
+				if signals[i] != wantSignals[i] {
+					t.Fatalf("signals = %v, want %v", signals, wantSignals)
+				}
+			}
+			if authorityCount != 1 {
+				t.Fatalf("authority header count = %d, want 1", authorityCount)
+			}
+		})
 	}
 }
