@@ -3,8 +3,6 @@
 //! Packaged builds support foreground banners and click routing. Development
 //! binaries are not app bundles, so notification setup reports `unavailable`.
 
-#![cfg(target_os = "macos")]
-
 use std::ptr::NonNull;
 use std::sync::mpsc;
 use std::sync::Mutex;
@@ -25,8 +23,61 @@ use objc2_user_notifications::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use super::{ActivatedPayload, PresentationOwner, ACTIVATED_EVENT};
+use super::{
+    normalized_badge_count, ActivatedPayload, BadgeHost, PresentationOwner, ACTIVATED_EVENT,
+};
 const SESSION_KEY: &str = "sessionId";
+
+pub(super) struct MacosNotifications;
+
+/// Runs notification work off the main thread.
+async fn await_un<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("notification request did not complete: {e}"))?
+}
+
+impl MacosNotifications {
+    pub(super) fn setup(app: AppHandle) -> Result<(), String> {
+        setup(app)
+    }
+
+    pub(super) fn shutdown(_app: &AppHandle) {}
+
+    pub(super) async fn permission_state(_host: &impl BadgeHost) -> Result<String, String> {
+        await_un(|| authorization_state().map(|s| s.as_str().to_string())).await
+    }
+
+    pub(super) async fn request_permission(_host: &impl BadgeHost) -> Result<String, String> {
+        await_un(|| request_authorization().map(|s| s.as_str().to_string())).await
+    }
+
+    pub(super) async fn send(
+        _host: &impl BadgeHost,
+        title: String,
+        body: String,
+        session_id: Option<String>,
+    ) -> Result<String, String> {
+        await_un(move || send(&title, &body, session_id.as_deref()))
+            .await
+            .map(|()| "delivered".to_string())
+    }
+
+    pub(super) async fn set_badge_count(host: &impl BadgeHost, count: i64) -> Result<(), String> {
+        host.set_main_window_badge_count(normalized_badge_count(count))
+    }
+
+    pub(super) async fn cancel_sessions(
+        _host: &impl BadgeHost,
+        session_ids: Vec<String>,
+    ) -> Result<(), String> {
+        await_un(move || cancel_sessions(&session_ids)).await
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -311,4 +362,68 @@ fn monotonic_nanos() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    #[derive(Default)]
+    struct FakeBadgeHost {
+        counts: StdMutex<Vec<Option<i64>>>,
+        missing_window: bool,
+    }
+
+    impl BadgeHost for FakeBadgeHost {
+        fn set_main_window_badge_count(&self, count: Option<i64>) -> Result<(), String> {
+            if self.missing_window {
+                return Err("Main window is unavailable".into());
+            }
+            self.counts.lock().unwrap().push(count);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn macos_adapter_handles_off_bundle_notifications_and_badge_counts() {
+        let host = FakeBadgeHost::default();
+        assert!(!process_supports_un());
+        assert_eq!(
+            MacosNotifications::permission_state(&host).await.unwrap(),
+            "unavailable"
+        );
+        assert_eq!(
+            MacosNotifications::request_permission(&host).await.unwrap(),
+            "unavailable"
+        );
+        assert_eq!(
+            MacosNotifications::send(&host, "Title".into(), "Body".into(), Some("s1".into()))
+                .await
+                .unwrap_err(),
+            "UN unavailable outside .app bundle"
+        );
+        MacosNotifications::cancel_sessions(&host, vec!["s1".into()])
+            .await
+            .unwrap();
+        MacosNotifications::set_badge_count(&host, 4).await.unwrap();
+        MacosNotifications::set_badge_count(&host, 0).await.unwrap();
+        MacosNotifications::set_badge_count(&host, -2)
+            .await
+            .unwrap();
+        assert_eq!(*host.counts.lock().unwrap(), vec![Some(4), None, None]);
+
+        let missing = FakeBadgeHost {
+            counts: StdMutex::default(),
+            missing_window: true,
+        };
+        assert_eq!(
+            MacosNotifications::set_badge_count(&missing, 1)
+                .await
+                .unwrap_err(),
+            "Main window is unavailable"
+        );
+        assert_eq!(notification_identifier(Some("s1")), "den-session-s1");
+        assert!(notification_identifier(None).starts_with("den-"));
+    }
 }

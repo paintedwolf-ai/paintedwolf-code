@@ -94,6 +94,19 @@ pub(crate) fn set_on_main_thread(count: i64) -> Result<(), String> {
     })
 }
 
+/// Dispatches the launcher count update onto the GTK main thread.
+pub(super) async fn set_badge_count(app: &tauri::AppHandle, count: i64) -> Result<(), String> {
+    // Linux launchers read the LauncherEntry protocol the shell publishes.
+    let (reply, receiver) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = reply.send(set_on_main_thread(count));
+    })
+    .map_err(|e| e.to_string())?;
+    receiver
+        .await
+        .map_err(|_| "launcher count was not published".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

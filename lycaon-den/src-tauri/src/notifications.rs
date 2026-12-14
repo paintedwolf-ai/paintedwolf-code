@@ -1,14 +1,23 @@
 //! Desktop notification delivery, activation, and badges.
 
-#[cfg(target_os = "macos")]
-pub(crate) mod native;
+use tauri::{AppHandle, Manager};
 
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(test, not(any(target_os = "macos", target_os = "linux"))))]
+mod unsupported;
+
 #[cfg(target_os = "linux")]
 pub(crate) use linux::present_main_window;
 
-use tauri::{AppHandle, Manager};
+#[cfg(target_os = "macos")]
+type PlatformNotifications = macos::MacosNotifications;
+#[cfg(target_os = "linux")]
+type PlatformNotifications = linux::LinuxNotifications;
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+type PlatformNotifications = unsupported::UnsupportedNotifications;
 
 pub(crate) const ACTIVATED_EVENT: &str = "notifications://activated";
 
@@ -26,52 +35,33 @@ pub(crate) struct ActivatedPayload {
     pub presentation: PresentationOwner,
 }
 
-/// Runs notification work off the main thread.
-#[cfg(target_os = "macos")]
-async fn await_un<T, F>(work: F) -> Result<T, String>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
-{
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(|e| format!("notification request did not complete: {e}"))?
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) trait BadgeHost: Sync {
+    fn set_main_window_badge_count(&self, count: Option<i64>) -> Result<(), String>;
+}
+
+impl BadgeHost for AppHandle {
+    fn set_main_window_badge_count(&self, count: Option<i64>) -> Result<(), String> {
+        let Some(window) = self.get_webview_window("main") else {
+            return Err("Main window is unavailable".into());
+        };
+        window.set_badge_count(count).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub(crate) fn normalized_badge_count(count: i64) -> Option<i64> {
+    (count > 0).then_some(count)
 }
 
 #[tauri::command]
 pub(crate) async fn den_notify_permission_state(app: AppHandle) -> Result<String, String> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
-    #[cfg(target_os = "macos")]
-    {
-        await_un(|| native::authorization_state().map(|s| s.as_str().to_string())).await
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::permission(&app).await
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        Ok("unavailable".to_string())
-    }
+    PlatformNotifications::permission_state(&app).await
 }
 
 #[tauri::command]
 pub(crate) async fn den_notify_request_permission(app: AppHandle) -> Result<String, String> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
-    #[cfg(target_os = "macos")]
-    {
-        await_un(|| native::request_authorization().map(|s| s.as_str().to_string())).await
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::permission(&app).await
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        Ok("unavailable".to_string())
-    }
+    PlatformNotifications::request_permission(&app).await
 }
 
 /// Resolves to `delivered`, or `inhibited` when the service accepted the
@@ -83,46 +73,13 @@ pub(crate) async fn den_notify_send(
     body: String,
     session_id: Option<String>,
 ) -> Result<String, String> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
-    #[cfg(target_os = "macos")]
-    {
-        await_un(move || native::send(&title, &body, session_id.as_deref()))
-            .await
-            .map(|()| "delivered".to_string())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::send(&app, title, body, session_id).await
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = (title, body, session_id);
-        Err("Native desktop notifications are unavailable".into())
-    }
+    PlatformNotifications::send(&app, title, body, session_id).await
 }
 
 /// Nonpositive counts clear the dock badge.
 #[tauri::command]
-pub(crate) async fn den_set_badge_count(app: tauri::AppHandle, count: i64) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        // Linux launchers read the LauncherEntry protocol the shell publishes.
-        let (reply, receiver) = tokio::sync::oneshot::channel();
-        app.run_on_main_thread(move || {
-            let _ = reply.send(linux::launcher::set_on_main_thread(count));
-        })
-        .map_err(|e| e.to_string())?;
-        receiver.await.map_err(|_| "launcher count was not published".to_string())?
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let Some(window) = app.get_webview_window("main") else {
-            return Err("Main window is unavailable".into());
-        };
-        let value = if count > 0 { Some(count) } else { None };
-        window.set_badge_count(value).map_err(|e| e.to_string())
-    }
+pub(crate) async fn den_set_badge_count(app: AppHandle, count: i64) -> Result<(), String> {
+    PlatformNotifications::set_badge_count(&app, count).await
 }
 
 #[tauri::command]
@@ -130,49 +87,40 @@ pub(crate) async fn den_notify_cancel_sessions(
     app: AppHandle,
     session_ids: Vec<String>,
 ) -> Result<(), String> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
-    #[cfg(target_os = "macos")]
-    {
-        await_un(move || native::cancel_sessions(&session_ids)).await
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::cancel(&app, session_ids).await
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = session_ids;
-        Err("Native desktop notifications are unavailable".into())
-    }
+    PlatformNotifications::cancel_sessions(&app, session_ids).await
 }
 
 pub(crate) fn setup(app: AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        native::setup(app)
-    }
-    #[cfg(target_os = "linux")]
-    {
-        linux::setup(app)
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = app;
-        Ok(())
-    }
+    PlatformNotifications::setup(app)
 }
 
 pub(crate) fn shutdown(app: &AppHandle) {
-    #[cfg(target_os = "linux")]
-    linux::shutdown(app);
-    #[cfg(not(target_os = "linux"))]
-    let _ = app;
+    PlatformNotifications::shutdown(app);
 }
 
 #[cfg(test)]
 mod activation_contract_tests {
-    use super::{ActivatedPayload, PresentationOwner};
+    use std::sync::Mutex;
+
+    use super::{
+        unsupported::UnsupportedNotifications, ActivatedPayload, BadgeHost, PresentationOwner,
+    };
+
+    #[derive(Default)]
+    struct FakeBadgeHost {
+        counts: Mutex<Vec<Option<i64>>>,
+        missing_window: bool,
+    }
+
+    impl BadgeHost for FakeBadgeHost {
+        fn set_main_window_badge_count(&self, count: Option<i64>) -> Result<(), String> {
+            if self.missing_window {
+                return Err("Main window is unavailable".into());
+            }
+            self.counts.lock().unwrap().push(count);
+            Ok(())
+        }
+    }
 
     #[test]
     fn activation_wire_keeps_session_and_presentation_responsibility_together() {
@@ -180,15 +128,76 @@ mod activation_contract_tests {
             session_id: Some("session".into()),
             presentation: PresentationOwner::Native,
         };
-        assert_eq!(serde_json::to_value(native).unwrap(), serde_json::json!({
-            "sessionId": "session", "presentation": "native"
-        }));
+        assert_eq!(
+            serde_json::to_value(native).unwrap(),
+            serde_json::json!({
+                "sessionId": "session", "presentation": "native"
+            })
+        );
         let fallback = ActivatedPayload {
             session_id: None,
             presentation: PresentationOwner::Renderer,
         };
-        assert_eq!(serde_json::to_value(fallback).unwrap(), serde_json::json!({
-            "sessionId": null, "presentation": "renderer"
-        }));
+        assert_eq!(
+            serde_json::to_value(fallback).unwrap(),
+            serde_json::json!({
+                "sessionId": null, "presentation": "renderer"
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn unsupported_adapter_reports_unavailable_notifications_and_keeps_main_window_badges() {
+        let host = FakeBadgeHost::default();
+        assert_eq!(
+            UnsupportedNotifications::permission_state(&host)
+                .await
+                .unwrap(),
+            "unavailable"
+        );
+        assert_eq!(
+            UnsupportedNotifications::request_permission(&host)
+                .await
+                .unwrap(),
+            "unavailable"
+        );
+        assert_eq!(
+            UnsupportedNotifications::send(
+                &host,
+                "Title".into(),
+                "Body".into(),
+                Some("s1".into()),
+            )
+            .await
+            .unwrap_err(),
+            "Native desktop notifications are unavailable"
+        );
+        assert_eq!(
+            UnsupportedNotifications::cancel_sessions(&host, vec!["s1".into()])
+                .await
+                .unwrap_err(),
+            "Native desktop notifications are unavailable"
+        );
+        UnsupportedNotifications::set_badge_count(&host, 3)
+            .await
+            .unwrap();
+        UnsupportedNotifications::set_badge_count(&host, 0)
+            .await
+            .unwrap();
+        UnsupportedNotifications::set_badge_count(&host, -4)
+            .await
+            .unwrap();
+        assert_eq!(*host.counts.lock().unwrap(), vec![Some(3), None, None]);
+
+        let missing = FakeBadgeHost {
+            counts: Mutex::default(),
+            missing_window: true,
+        };
+        assert_eq!(
+            UnsupportedNotifications::set_badge_count(&missing, 2)
+                .await
+                .unwrap_err(),
+            "Main window is unavailable"
+        );
     }
 }
