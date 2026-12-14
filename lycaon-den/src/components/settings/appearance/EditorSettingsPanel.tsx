@@ -1,4 +1,4 @@
-import { EDITOR_LINE_LAYOUT } from "../../../../shared/shell-vocabulary.generated.ts";
+import { TAURI_PLATFORM, EDITOR_LINE_LAYOUT } from "../../../../shared/shell-vocabulary.generated.ts";
 import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
@@ -127,7 +127,7 @@ export function EditorSettingsPanel() {
   });
 
   const prefs = () => externalOpenPrefs();
-  const showSafari = () => tauriPlatform() === "macos";
+  const showSafari = () => tauriPlatform() === TAURI_PLATFORM.MACOS;
 
   type EditorOption = {
     value: ExternalEditorPreset;

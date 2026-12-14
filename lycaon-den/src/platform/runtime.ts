@@ -1,6 +1,6 @@
-import type { OS_INTERCEPTED_CHORDS } from "../shortcuts/reserved-chords.generated.ts";
+import { TAURI_PLATFORM, TAURI_PLATFORMS, type TauriPlatform } from "../../shared/shell-vocabulary.generated.ts";
 
-export type TauriPlatform = keyof typeof OS_INTERCEPTED_CHORDS;
+export type { TauriPlatform };
 
 /**
  * True inside the desktop webview. The build target alone does not count: a
@@ -17,18 +17,17 @@ function platformFromNavigator(): TauriPlatform | null {
   if (typeof navigator === "undefined") return null;
   const ua = navigator.userAgent.toLowerCase();
   const plat = navigator.platform.toLowerCase();
-  if (plat.includes("mac") || ua.includes("mac os")) return "macos";
-  if (plat.includes("linux") || ua.includes("linux")) return "linux";
-  if (plat.includes("win") || ua.includes("windows")) return "windows";
+  if (plat.includes("mac") || ua.includes("mac os")) return TAURI_PLATFORM.MACOS;
+  if (plat.includes("linux") || ua.includes("linux")) return TAURI_PLATFORM.LINUX;
+  if (plat.includes("win") || ua.includes("windows")) return TAURI_PLATFORM.WINDOWS;
   return null;
 }
 
 /** Desktop target platform, or null outside the desktop runtime. */
 export function tauriPlatform(): TauriPlatform | null {
   const platform = import.meta.env.TAURI_ENV_PLATFORM;
-  if (platform === "macos" || platform === "windows" || platform === "linux") {
-    return platform;
-  }
+  const configured = TAURI_PLATFORMS.find((value) => value === platform);
+  if (configured) return configured;
   if (isTauriRuntime()) return platformFromNavigator();
   return null;
 }
@@ -41,7 +40,7 @@ export function detectedPlatform(): TauriPlatform | null {
 /** True when the target uses custom window chrome. */
 export function usesCustomWindowChrome(): boolean {
   const platform = tauriPlatform();
-  return platform === "macos" || platform === "linux";
+  return platform === TAURI_PLATFORM.MACOS || platform === TAURI_PLATFORM.LINUX;
 }
 
 // Deep regions include descendant hits; interactive children block dragging.

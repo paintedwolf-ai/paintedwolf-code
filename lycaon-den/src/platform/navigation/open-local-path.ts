@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import { browserDestinationLabel, browserDestinationUnavailable, DEFAULT_APPLICATION_LABEL } from "../desktop/open-browser.ts";
 import localFileFormats from "../../../shared/local-file-formats.json";
@@ -66,7 +67,7 @@ const [fileManagerName, setFileManagerName] = createSignal<string | null>(null);
  * opens folders with; until it answers, labels say "File manager".
  */
 export async function loadFileManagerName(): Promise<void> {
-  if (!isTauriRuntime() || tauriPlatform() !== "linux") return;
+  if (!isTauriRuntime() || tauriPlatform() !== TAURI_PLATFORM.LINUX) return;
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     setFileManagerName((await invoke<string | null>("file_manager_name")) ?? null);
@@ -80,8 +81,8 @@ export function localPathDestinationLabel(destination: LocalPathDestination): st
   switch (destination) {
     case "file-manager": {
       const platform = tauriPlatform();
-      if (platform === "windows") return "File Explorer";
-      if (platform === "macos") return "Finder";
+      if (platform === TAURI_PLATFORM.WINDOWS) return "File Explorer";
+      if (platform === TAURI_PLATFORM.MACOS) return "Finder";
       return (platform === "linux" ? fileManagerName() : null) ?? "File manager";
     }
     case "editor": return prefs.externalEditor === "custom" ? "External editor" : EDITOR_LABELS[prefs.externalEditor];

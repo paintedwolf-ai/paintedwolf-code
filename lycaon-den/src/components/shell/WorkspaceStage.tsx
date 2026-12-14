@@ -46,7 +46,7 @@ import { ProjectChatsView } from "../project/ProjectChatsView.tsx";
 import { ProjectContextView } from "../project/ProjectContextView.tsx";
 import { SettingsView } from "../settings/SettingsView.tsx";
 import { stageDefinition } from "../stage/stage-registry.tsx";
-import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { TAURI_PLATFORM, CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = Pick<ShellScope, "shell" | "appStore" | "projects" | "recents" | "activeChat"> & {
   surfaceKey: string;
@@ -224,7 +224,7 @@ export function WorkspaceStage(props: Props) {
                 move: moveItemWindowDrag,
                 finish: finishItemWindowDrag,
                 cancel: cancelItemWindowDrag,
-                transfer: tauriPlatform() === "linux" ? transferFileTab : undefined,
+                transfer: tauriPlatform() === TAURI_PLATFORM.LINUX ? transferFileTab : undefined,
             }
             : undefined,
         restoreFilesHotExit: itemSubject?.kind !== "file",

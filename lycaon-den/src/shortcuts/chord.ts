@@ -1,4 +1,4 @@
-import { CHORD_MODIFIER, CHORD_MODIFIERS, type ChordModifier } from "../../shared/shell-vocabulary.generated.ts";
+import { TAURI_PLATFORM, CHORD_MODIFIER, CHORD_MODIFIERS, type ChordModifier } from "../../shared/shell-vocabulary.generated.ts";
 import {
   displayChord,
   displayChordParts,
@@ -149,7 +149,7 @@ export function chordBypassesTextInput(
   const parts = parseChord(canonical);
   if (!parts) return false;
   if (parts.mod || parts.ctrl || parts.super) return true;
-  if (parts.alt) return platform !== "macos";
+  if (parts.alt) return platform !== TAURI_PLATFORM.MACOS;
   return false;
 }
 
@@ -161,7 +161,7 @@ export function eventToChord(
   const isMod = modPressed(event, platform);
   const parts: ChordParts = { key: "" };
 
-  if (platform === "macos") {
+  if (platform === TAURI_PLATFORM.MACOS) {
     if (isMod) parts.mod = true;
     if (event.ctrlKey) parts.ctrl = true;
   } else {
@@ -221,7 +221,7 @@ function chordIsProducible(
   if (!parts) return false;
   const named = eventKeyFor(parts.key);
   if (!named) return false;
-  const mac = platform === "macos";
+  const mac = platform === TAURI_PLATFORM.MACOS;
   const event: KeyboardEventLike = {
     key: named.key,
     code: named.code,

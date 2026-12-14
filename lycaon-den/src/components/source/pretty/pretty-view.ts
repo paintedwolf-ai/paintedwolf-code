@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../../shared/shell-vocabulary.generated.ts";
 import {
   EditorSelection,
   type EditorState,
@@ -221,7 +222,7 @@ function lineKey(event: KeyboardEvent, state: EditorState): LineKey | null {
   if (!event.ctrlKey && !event.metaKey && (event.key === "Home" || event.key === "End")) {
     return { forward: event.key === "End", extend };
   }
-  const mac = shortcutPlatform() === "macos";
+  const mac = shortcutPlatform() === TAURI_PLATFORM.MACOS;
   if (mac && event.metaKey && !event.ctrlKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
     return { forward: event.key === "ArrowRight", extend };
   }
