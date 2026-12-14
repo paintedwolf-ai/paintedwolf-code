@@ -89,34 +89,55 @@ func TestResolveRecordSurfaceConservativeDenyAndRecordOnlyProjection(t *testing.
 
 func TestResolveRecordSurfaceExtensibleForCT06AndCT10(t *testing.T) {
 	reg := recall.NewStockRecordRegistry()
-	testutil.FailErr(t, "register job.output", reg.Register(recall.ViewSpec{
-		Name:         "job.output",
-		Operation:    "command_output",
-		Description:  "Read job output.",
-		ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
-	}))
-	testutil.FailErr(t, "register scan.query", reg.Register(recall.ViewSpec{
-		Name:         "scan.query",
-		Operation:    "scan_query",
-		Description:  "Query scan findings.",
-		ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
-	}))
 
-	decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+	// Real stock CT06 output views inherit grants and conservative denies.
+	stockDecision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
 		RecallAllowed: true,
 		OperationGrants: map[string]bool{
 			"command_output": true,
-			"scan_query":     true,
+			"terminal_read":  true,
 		},
 		OperationDenies: map[string]bool{
-			"scan_query": true,
+			"terminal_read": true,
 		},
 	})
-	if !decision.AuthorizedViews["job.output"] {
-		t.Fatal("expected CT06 job.output to inherit command_output grant")
+	if !stockDecision.AuthorizedViews["job.output"] {
+		t.Fatal("expected stock job.output to inherit command_output grant")
 	}
-	if decision.AuthorizedViews["scan.query"] {
-		t.Fatal("expected CT10 scan.query to inherit conservative scan_query deny")
+	if stockDecision.AuthorizedViews["terminal.output"] {
+		t.Fatal("expected stock terminal.output to inherit conservative terminal_read deny")
+	}
+
+	// Distinct synthetic extension views verify registry extensibility without
+	// colliding with stock view registrations.
+	testutil.FailErr(t, "register ext.custom_allowed", reg.Register(recall.ViewSpec{
+		Name:         "ext.custom_allowed",
+		Operation:    "ext_custom_allowed",
+		Description:  "Synthetic allowed extension view.",
+		ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
+	}))
+	testutil.FailErr(t, "register ext.custom_denied", reg.Register(recall.ViewSpec{
+		Name:         "ext.custom_denied",
+		Operation:    "ext_custom_denied",
+		Description:  "Synthetic denied extension view.",
+		ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
+	}))
+
+	extDecision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+		RecallAllowed: true,
+		OperationGrants: map[string]bool{
+			"ext_custom_allowed": true,
+			"ext_custom_denied":  true,
+		},
+		OperationDenies: map[string]bool{
+			"ext_custom_denied": true,
+		},
+	})
+	if !extDecision.AuthorizedViews["ext.custom_allowed"] {
+		t.Fatal("expected synthetic ext.custom_allowed to inherit operation grant")
+	}
+	if extDecision.AuthorizedViews["ext.custom_denied"] {
+		t.Fatal("expected synthetic ext.custom_denied to inherit conservative operation deny")
 	}
 }
 

@@ -365,26 +365,21 @@ func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
 func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 	reg := recall.NewStockRecordRegistry()
 
-	// Register extensible CT06 + CT10-shaped views through the same declarative contract.
-	testutil.FailErr(t, "register job.output", reg.Register(recall.ViewSpec{
-		Name:        "job.output",
-		Description: "Read retained job output by cursor.",
-		ParamsSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"job_id": map[string]any{"type": "string", "minLength": 1},
-				"cursor": map[string]any{"type": "integer", "minimum": 0},
-				"stream": map[string]any{"type": "string", "enum": []any{"stdout", "stderr", "combined"}},
-			},
-			"required":             []any{"job_id"},
-			"additionalProperties": false,
-		},
-		CanonicalExample: map[string]any{"job_id": "job-1", "cursor": 0},
-	}))
+	// Stock CT06 output view produces a valid canonical next_request.
+	stockNext, err := reg.CanonicalNextRequest("job.output", map[string]any{
+		"handle":    "job-1",
+		"cursor":    int64(128),
+		"max_bytes": int64(4096),
+	})
+	testutil.FailErr(t, "canonical stock job.output next request", err)
+	if stockNext.Record.View != "job.output" {
+		t.Fatalf("unexpected stock next request: %+v", stockNext)
+	}
 
-	testutil.FailErr(t, "register scan.findings", reg.Register(recall.ViewSpec{
-		Name:        "scan.findings",
-		Description: "Filter and page scan findings with nested filters, arrays, numbers, and booleans.",
+	// Register a distinct synthetic extensible view through the same declarative contract.
+	testutil.FailErr(t, "register ext.compound_findings", reg.Register(recall.ViewSpec{
+		Name:        "ext.compound_findings",
+		Description: "Filter and page synthetic findings with nested filters, arrays, numbers, and booleans.",
 		ParamsSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -405,12 +400,12 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 			"required":             []any{"run_id"},
 			"additionalProperties": false,
 		},
-		CanonicalExample: map[string]any{"run_id": "scan-1", "open_only": true},
+		CanonicalExample: map[string]any{"run_id": "run-1", "open_only": true},
 	}))
 
-	// Valid compound scan filter passes and produces a valid canonical next_request.
-	next, err := reg.CanonicalNextRequest("scan.findings", map[string]any{
-		"run_id":     "scan-1",
+	// Valid compound filter passes and produces a valid canonical next_request.
+	next, err := reg.CanonicalNextRequest("ext.compound_findings", map[string]any{
+		"run_id":     "run-1",
 		"severities": []any{"high", "critical"},
 		"open_only":  true,
 		"limit":      25,
@@ -421,7 +416,7 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "canonical next request", err)
-	if next.Record.View != "scan.findings" {
+	if next.Record.View != "ext.compound_findings" {
 		t.Fatalf("unexpected next request: %+v", next)
 	}
 
@@ -438,17 +433,17 @@ func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
 
 	// Wrong type (string "true" instead of JSON boolean) is rejected by closed host validator.
 	if err := reg.ValidateRequest(recall.RecordRequest{
-		View:   "scan.findings",
-		Params: map[string]any{"run_id": "scan-1", "open_only": "true"},
+		View:   "ext.compound_findings",
+		Params: map[string]any{"run_id": "run-1", "open_only": "true"},
 	}); err == nil {
 		t.Fatal("expected string boolean to be rejected by closed host validator")
 	}
 
 	// Unknown nested filter field is rejected.
 	if err := reg.ValidateRequest(recall.RecordRequest{
-		View: "scan.findings",
+		View: "ext.compound_findings",
 		Params: map[string]any{
-			"run_id": "scan-1",
+			"run_id": "run-1",
 			"filter": map[string]any{"unknown_nested": 1},
 		},
 	}); err == nil {
