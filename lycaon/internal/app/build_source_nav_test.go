@@ -339,8 +339,7 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	}
 
 	// Build real sourcecatalog snapshot and production manifest + reach publisher.
-	cat := sourcecatalog.New(t.TempDir())
-	t.Cleanup(func() { _ = cat.Close() })
+	cat := sourcecatalog.New()
 	rootRef := projectroot.RootRef{ID: "r1", Path: f.Dir, IsPrimary: true}
 	catRoot := sourcecatalog.Root{ID: "r1", Path: f.Dir}
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
