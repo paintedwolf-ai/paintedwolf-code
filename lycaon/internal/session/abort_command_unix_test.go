@@ -49,6 +49,7 @@ func TestAbortEndsATurnBlockedInACommand(t *testing.T) {
 
 	turnDone := make(chan commandTurnResult, 1)
 	go func() {
+		defer close(turnDone)
 		lock := mgr.Runner.Execution.Prompt.Acquire(sess.ID)
 		lock.Lock()
 		defer lock.Unlock()
@@ -57,12 +58,16 @@ func TestAbortEndsATurnBlockedInACommand(t *testing.T) {
 		output, err := programs.Call(t, turnCtx, "sh serve.sh "+strconv.Quote(pidFile))
 		turnDone <- commandTurnResult{output: output, err: err}
 	}()
-	job := waitForJobPID(t, sess.ID, pidFile)
+	job := waitForJobPID(t, sess.ID, pidFile, turnDone)
 
 	testutil.FailErr(t, "abort", mgr.Stops.Abort(ctx, sess.ID, "user stopped"))
 	var turn commandTurnResult
 	select {
-	case turn = <-turnDone:
+	case got, ok := <-turnDone:
+		if !ok {
+			t.Fatal("the turn exited without returning a result")
+		}
+		turn = got
 	case <-t.Context().Done():
 		t.Fatal("the turn did not unwind after abort")
 	}
@@ -109,16 +114,25 @@ func TestAbortStopsWithoutATurnThatNeverReleases(t *testing.T) {
 	})
 }
 
-func waitForJobPID(t *testing.T, sessionID, path string) int {
+func waitForJobPID(t *testing.T, sessionID, path string, turnDone <-chan commandTurnResult) int {
 	t.Helper()
 	var pid int
 	testutil.WaitFor(t, "the job writes its pid", func() bool {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return false
+		if raw, err := os.ReadFile(path); err == nil {
+			if parsed, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && parsed > 0 {
+				pid = parsed
+				return true
+			}
 		}
-		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
-		return err == nil && pid > 0
+		select {
+		case turn, ok := <-turnDone:
+			if !ok {
+				t.Fatal("command turn exited before writing pid without returning a result")
+			}
+			t.Fatalf("command turn exited before writing pid: output=%q, err=%v", turn.output, turn.err)
+		default:
+		}
+		return false
 	})
 	if members, err := lineage.SessionMembers(sessionID); err == nil && len(members) > 0 {
 		if _, ok := members[pid]; !ok {
