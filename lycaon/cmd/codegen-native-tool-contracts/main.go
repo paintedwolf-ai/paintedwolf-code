@@ -163,6 +163,7 @@ func validateNativeManifest(cfg nativemanifest.Config) error {
 		cfg.ValidateDetachAfterBudget,
 		cfg.ValidateSessionScope,
 		cfg.ValidateSocketArg,
+		cfg.ValidateCommandActivity,
 		cfg.ValidateSecretReferenceSurface,
 		cfg.ValidateSecretReferenceArgs,
 		cfg.ValidateGrantIdentityNeutralArgs,

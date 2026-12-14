@@ -188,7 +188,7 @@ func (e *Metadata) catalogProgramAdmission(ctx context.Context, filter platform.
 		if !surfaceAllowsCommandForm(surfaceTools, spec.Name) {
 			permitted = false
 		}
-		if e.externalHidden && spec.Name == "external" {
+		if e.externalHidden && spec.LaunchesExternalProgram() {
 			permitted = false
 		}
 		admittedModes := make(map[string]bool, len(spec.Effects))

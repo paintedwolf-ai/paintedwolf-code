@@ -28,12 +28,15 @@ var verificationArtifactKinds = []VerificationArtifactKind{
 	VerificationArtifactFile, VerificationArtifactSourceTree, VerificationArtifactDeployment,
 }
 
+// VerificationPredicateKind names an objective's check.
+type VerificationPredicateKind string
+
 // Predicate kinds name the check an objective passes by.
 const (
-	VerificationPredicatePageCount  = "page_count"
-	VerificationPredicateTransition = "transition"
-	VerificationPredicateSuite      = "suite"
-	VerificationPredicateExitStatus = "exit_status"
+	VerificationPredicatePageCount  VerificationPredicateKind = "page_count"
+	VerificationPredicateTransition VerificationPredicateKind = "transition"
+	VerificationPredicateSuite      VerificationPredicateKind = "suite"
+	VerificationPredicateExitStatus VerificationPredicateKind = "exit_status"
 )
 
 // VerificationMethod names the host adapter that produced an observation.
@@ -64,7 +67,7 @@ type verificationPredicate struct {
 	expected func(string) error
 }
 
-var verificationPredicates = map[string]verificationPredicate{
+var verificationPredicates = map[VerificationPredicateKind]verificationPredicate{
 	VerificationPredicatePageCount: {
 		method: VerificationMethodStructuralPDF, unmeasured: "no_structural_measurement",
 		measured:  func(o VerificationObservation) bool { return o.Count >= 1 },
@@ -117,13 +120,13 @@ type VerificationArtifact struct {
 // Selector names the specific transition or suite. For page_count it is empty;
 // page count requires structural measurement. An exit expectation is explicit.
 type VerificationPredicate struct {
-	Checker        string `json:"checker,omitempty"`
-	ActionSelector string `json:"action_selector,omitempty"`
-	Kind           string `json:"kind"`
-	Selector       string `json:"selector,omitempty"`
-	Expected       string `json:"expected,omitempty"`
-	Minimum        int    `json:"minimum,omitempty"`
-	Maximum        int    `json:"maximum,omitempty"`
+	Checker        string                    `json:"checker,omitempty"`
+	ActionSelector string                    `json:"action_selector,omitempty"`
+	Kind           VerificationPredicateKind `json:"kind"`
+	Selector       string                    `json:"selector,omitempty"`
+	Expected       string                    `json:"expected,omitempty"`
+	Minimum        int                       `json:"minimum,omitempty"`
+	Maximum        int                       `json:"maximum,omitempty"`
 }
 
 // VerificationObservation is produced by a host-owned adapter. Caller prose
@@ -356,5 +359,5 @@ func (v *VerificationRecord) summary() *api.ProgressVerification {
 	if v == nil {
 		return nil
 	}
-	return &api.ProgressVerification{Status: string(v.Decision.Status), Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: v.Objective.Predicate.Kind}
+	return &api.ProgressVerification{Status: string(v.Decision.Status), Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: string(v.Objective.Predicate.Kind)}
 }

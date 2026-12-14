@@ -362,8 +362,3 @@ func sedRefusalSpec(spec toolcontract.CommandSpecification, word commandprogram.
 	}
 	return err
 }
-
-func argvFlag(argv commandprogram.BoundArgv, key string) bool {
-	_, ok := argv.Last(key)
-	return ok
-}

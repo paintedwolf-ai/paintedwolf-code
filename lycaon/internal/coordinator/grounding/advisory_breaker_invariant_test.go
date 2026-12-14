@@ -88,7 +88,7 @@ func TestAdvisoryModesNeverRefuseAndFailedOutcomesCountedInvariant(t *testing.T)
 			testutil.FailErr(t, "Create session", err)
 
 			cfg := grounding.DefaultGroundingConfig()
-			cfg.CircuitBreaker.EscalateMode = mc.mode
+			cfg.CircuitBreaker.EscalateMode = grounding.EscalateMode(mc.mode)
 			cfg.CircuitBreaker.MaxConsecutiveUngrounded = 2
 			cfg.CircuitBreaker.MaxUngroundedWarnings = 3
 			coord := NewAmbientGroundingCoordinator(nil, nil, cfg, nil, host)

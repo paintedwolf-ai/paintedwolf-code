@@ -626,9 +626,9 @@ func (s *MemoryDocumentStore) invokeBeforePublish(op string, target pythonruntim
 }
 
 func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRequest) (PublishResult, error) {
-	op := "write"
+	op := pythonruntime.WorkspaceWrite
 	if req.Create {
-		op = "create"
+		op = pythonruntime.WorkspaceCreate
 	}
 	s.invokeBeforePublish(op, req.Target)
 
@@ -688,7 +688,7 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 }
 
 func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDeleteRequest) (PublishResult, error) {
-	s.invokeBeforePublish("delete", req.Target)
+	s.invokeBeforePublish(pythonruntime.WorkspaceDelete, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -702,7 +702,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 			ActualRevision:   cur.Identity(),
 		}
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "delete",
+			Operation: pythonruntime.WorkspaceDelete,
 			Target:    req.Target,
 			Conflict:  true,
 		})
@@ -713,7 +713,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 	revToken := fmt.Sprintf("r%d", s.allocRev())
 	s.tombstoneRev[k] = revToken
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
-		Operation: "delete",
+		Operation: pythonruntime.WorkspaceDelete,
 		Target:    req.Target,
 	})
 	return PublishResult{
@@ -727,7 +727,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 }
 
 func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequest) (PublishResult, error) {
-	s.invokeBeforePublish("move", req.Target)
+	s.invokeBeforePublish(pythonruntime.WorkspaceMove, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -744,7 +744,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		}
 		srcCopy := req.Source
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "move",
+			Operation: pythonruntime.WorkspaceMove,
 			Target:    req.Target,
 			Source:    &srcCopy,
 			Conflict:  true,
@@ -761,7 +761,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		}
 		srcCopy := req.Source
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "move",
+			Operation: pythonruntime.WorkspaceMove,
 			Target:    req.Target,
 			Source:    &srcCopy,
 			Conflict:  true,
@@ -798,7 +798,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 	committed := s.revisionLocked(dstKey, &moved)
 	srcCopy := req.Source
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
-		Operation: "move",
+		Operation: pythonruntime.WorkspaceMove,
 		Target:    req.Target,
 		Source:    &srcCopy,
 		Bytes:     append([]byte(nil), moved.savedBytes...),
@@ -810,7 +810,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 }
 
 func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRequest) (PublishResult, error) {
-	s.invokeBeforePublish("mkdir", req.Target)
+	s.invokeBeforePublish(pythonruntime.WorkspaceMkdir, req.Target)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -824,7 +824,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 			ActualRevision:   cur.Identity(),
 		}
 		s.publishLog = append(s.publishLog, MemoryPublishCall{
-			Operation: "mkdir",
+			Operation: pythonruntime.WorkspaceMkdir,
 			Target:    req.Target,
 			Conflict:  true,
 		})
@@ -847,7 +847,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 	s.entries[k] = e
 	delete(s.tombstoneRev, k)
 	s.publishLog = append(s.publishLog, MemoryPublishCall{
-		Operation: "mkdir",
+		Operation: pythonruntime.WorkspaceMkdir,
 		Target:    req.Target,
 	})
 	return PublishResult{

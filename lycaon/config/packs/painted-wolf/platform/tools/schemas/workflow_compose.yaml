@@ -1,4 +1,5 @@
 description: Compose a session workflow from YAML. Returns effective_summary; host replays coordinator_brief each Prompt.
+path_arguments: []
 schema:
   type: object
   properties:

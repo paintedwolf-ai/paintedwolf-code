@@ -5,6 +5,7 @@ description: >-
 # declares the rest and documents the properties.
 x-paintedwolf-condition-kinds:
   watch_match: {arguments: [handles]}
+path_arguments: []
 schema:
   type: object
   properties:

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -534,7 +535,7 @@ func skillUnreachableNames(text string, declared, reachable map[string]bool) []s
 		seen[name] = true
 	}
 	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(text) {
+		for _, name := range commandmode.MutatingMixedModeInvocationsIn(text) {
 			seen[name] = true
 		}
 	}

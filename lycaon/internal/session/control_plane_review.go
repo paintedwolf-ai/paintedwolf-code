@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type controlPlaneReviewInput struct {
@@ -208,7 +209,7 @@ func buildControlPlaneCard(
 		pathSubject.Requested = binding.Path
 	}
 	subject := hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: title, Targets: []hitl.ApprovalTarget{{
-		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
+		Kind: controlPlaneTargetKinds[binding.Access], Label: binding.Path, Details: map[string]any{
 			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",
 		},
 	}}}
@@ -238,4 +239,10 @@ func controlPlaneWriteConsequence(subject confine.ControlPlaneSubject) string {
 	default:
 		return "The command can change this host-managed entry."
 	}
+}
+
+// controlPlaneTargetKinds names the reviewed target for each control-plane access.
+var controlPlaneTargetKinds = map[confine.FilesystemAccess]api.ApprovalTargetKind{
+	confine.AccessRead:  api.ApprovalTargetKindControlPlaneRead,
+	confine.AccessWrite: api.ApprovalTargetKindControlPlaneWrite,
 }
