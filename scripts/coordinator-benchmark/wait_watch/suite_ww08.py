@@ -963,7 +963,7 @@ def _run_native_den_linux_guest(
     actions: list[dict[str, Any]] = []
     subprocess.run([xdotool, "windowfocus", "--sync", window_id], check=False)
     for key in ("Tab", "Tab", "Shift+Tab"):
-        actions.append({"kind": "keyboard", "key": key, "ts_ns": time.time_ns()})
+        actions.append(DenObserver.keyboard_action(key))
         subprocess.run([xdotool, "key", "--window", window_id, key], check=False)
         time.sleep(0.25)
     after_tree = _snapshot_atspi()
@@ -1141,8 +1141,8 @@ def _run_native_den_macos(
         executable_sha256=exe_sha,
         before_tree=[["window", win_name]],
         actions=[
-            {"kind": "keyboard", "key": "Tab", "key_code": 48, "ts_ns": time.time_ns()},
-            {"kind": "keyboard", "key": "Shift+Tab", "key_code": 48, "ts_ns": time.time_ns()},
+            DenObserver.keyboard_action("Tab", key_code=48),
+            DenObserver.keyboard_action("Shift+Tab", key_code=48),
         ],
         after_tree=[["window", win_name]],
         screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",
