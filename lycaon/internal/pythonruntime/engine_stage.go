@@ -41,6 +41,35 @@ type SelectEngineReleaseRequest struct {
 	HTTPClient      *http.Client
 }
 
+func authenticatedReleaseDescriptor(raw []byte, tag, expectedCommit string) (*EngineReleaseDescriptor, error) {
+	var desc EngineReleaseDescriptor
+	if err := json.Unmarshal(raw, &desc); err != nil {
+		return nil, fmt.Errorf("decode release descriptor: %w", err)
+	}
+	if desc.SchemaVersion != EngineReleaseDescriptorSchemaVersion {
+		return nil, fmt.Errorf("unsupported release descriptor schema_version %q (want %q)", desc.SchemaVersion, EngineReleaseDescriptorSchemaVersion)
+	}
+	if desc.EngineTag != tag {
+		return nil, fmt.Errorf("release descriptor engine_tag mismatch: got %q want %q", desc.EngineTag, tag)
+	}
+	if !strings.EqualFold(desc.SourceCommit, expectedCommit) {
+		return nil, fmt.Errorf("release descriptor source_commit mismatch: got %q want %q", desc.SourceCommit, expectedCommit)
+	}
+	if desc.ABIVersion != ExpectedNativeEngineABIVersion {
+		return nil, fmt.Errorf("release descriptor abi_version %d does not match expected %d", desc.ABIVersion, ExpectedNativeEngineABIVersion)
+	}
+	if !strings.EqualFold(desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256) {
+		return nil, fmt.Errorf("release descriptor abi_header_sha256 mismatch: got %s want %s", desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256)
+	}
+	if desc.ImportInventory.Count != ExpectedNativeEngineImportCount {
+		return nil, fmt.Errorf("release descriptor import_inventory.count %d does not match expected %d", desc.ImportInventory.Count, ExpectedNativeEngineImportCount)
+	}
+	if !strings.EqualFold(desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256) {
+		return nil, fmt.Errorf("release descriptor import_inventory.sha256 mismatch: got %s want %s", desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256)
+	}
+	return &desc, nil
+}
+
 // SelectEngineRelease fetches/reads PY07's release descriptor, validates its
 // tag, expected commit, ABI version, ABI header digest, CPython/metered/import
 // digests, zero JIT entitlements, and platform artifacts, and writes the pinned
@@ -64,30 +93,9 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	sum := sha256.Sum256(raw)
 	descriptorSHA := hex.EncodeToString(sum[:])
 
-	var desc EngineReleaseDescriptor
-	if err := json.Unmarshal(raw, &desc); err != nil {
-		return nil, fmt.Errorf("decode release descriptor: %w", err)
-	}
-	if desc.SchemaVersion != EngineReleaseDescriptorSchemaVersion {
-		return nil, fmt.Errorf("unsupported release descriptor schema_version %q (want %q)", desc.SchemaVersion, EngineReleaseDescriptorSchemaVersion)
-	}
-	if desc.EngineTag != req.Tag {
-		return nil, fmt.Errorf("release descriptor engine_tag mismatch: got %q want %q", desc.EngineTag, req.Tag)
-	}
-	if !strings.EqualFold(desc.SourceCommit, expectedCommit) {
-		return nil, fmt.Errorf("release descriptor source_commit mismatch: got %q want %q", desc.SourceCommit, expectedCommit)
-	}
-	if desc.ABIVersion != ExpectedNativeEngineABIVersion {
-		return nil, fmt.Errorf("release descriptor abi_version %d does not match expected %d", desc.ABIVersion, ExpectedNativeEngineABIVersion)
-	}
-	if !strings.EqualFold(desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256) {
-		return nil, fmt.Errorf("release descriptor abi_header_sha256 mismatch: got %s want %s", desc.ABIHeaderSHA256, ExpectedNativeEngineABIHeaderSHA256)
-	}
-	if desc.ImportInventory.Count != ExpectedNativeEngineImportCount {
-		return nil, fmt.Errorf("release descriptor import_inventory.count %d does not match expected %d", desc.ImportInventory.Count, ExpectedNativeEngineImportCount)
-	}
-	if !strings.EqualFold(desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256) {
-		return nil, fmt.Errorf("release descriptor import_inventory.sha256 mismatch: got %s want %s", desc.ImportInventory.SHA256, ExpectedNativeEngineImportInventorySHA256)
+	desc, err := authenticatedReleaseDescriptor(raw, req.Tag, expectedCommit)
+	if err != nil {
+		return nil, err
 	}
 
 	upstreamVer := strings.TrimSpace(desc.CPython.Version)
