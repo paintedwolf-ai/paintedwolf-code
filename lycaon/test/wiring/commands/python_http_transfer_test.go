@@ -171,19 +171,9 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 			if program.Refusal == nil || program.Refusal.Code != string(res.Stop.Code) || program.Refusal.Details["rejection_reason"] != res.Stop.Reason {
 				t.Error("durable stop differs from published refusal")
 			}
-			messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
-			testutil.FailErr(t, "load Python refusal feedback", err)
-			for _, m := range messages {
-				if m.ToolResult == nil || m.ToolResult.ToolCallID != "call-c" {
-					continue
-				}
-				for _, f := range m.ToolResult.Feedback {
-					if f.Code == "TOOL_ARGS_INVALID" && m.ToolResult.Tool == "command" && f.Details["python_guest"] == true && f.Details["rejection_reason"] == res.Stop.Reason {
-						return
-					}
-				}
+			if program.Refusal == nil || program.Refusal.Details["python_guest"] != true || program.Refusal.Details["execution_id"] != res.ExecutionID || program.Refusal.Feedback == "" {
+				t.Fatal("command refusal lost guest attribution or recovery feedback")
 			}
-			t.Error("Python refusal feedback did not name command and its body constraint")
 		})
 	}
 }

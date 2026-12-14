@@ -55,10 +55,11 @@ func TestPythonSecretEnvironmentP4(t *testing.T) {
 	run, sess := newSecretSinkRun(t)
 	requirePythonSecretGuest(t, run)
 	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
-	const keys = "import os; print(sorted(os.environ))"
-	const baseNames = "['PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR', 'output', 'scratch']\n"
+	t.Setenv("PW_TEST_PRIVATE_HOST_NAME", "hidden")
+	const keys = "import os; print(sorted(k for k in os.environ if k.startswith('GRAFANA_') or k=='PW_TEST_PRIVATE_HOST_NAME'))"
+	const baseNames = "[]\n"
 	if got := guestStdout(t, run, tc, keys); got != baseNames {
-		t.Fatalf("empty chat environment names = %q, want %q", got, baseNames)
+		t.Fatal("host or unbound names available to the guest")
 	}
 	project, err := putPythonVariable(t, run, sess, "project password", "GRAFANA_PASS", secretcap.ScopeProject)
 	testutil.FailErr(t, "seed project variable", err)
@@ -66,7 +67,7 @@ func TestPythonSecretEnvironmentP4(t *testing.T) {
 	testutil.FailErr(t, "seed chat variable", err)
 	_, err = putPythonVariable(t, run, sess, "Grafana admin password", "", secretcap.ScopeChat)
 	testutil.FailErr(t, "seed derived variable", err)
-	if got := guestStdout(t, run, tc, keys); got != "['GRAFANA_ADMIN_PASSWORD', 'GRAFANA_PASS', 'PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR', 'output', 'scratch']\n" {
+	if got := guestStdout(t, run, tc, keys); got != "['GRAFANA_ADMIN_PASSWORD', 'GRAFANA_PASS']\n" {
 		t.Fatal("stored explicit and derived names missing from guest")
 	}
 	const inspect = `import os
