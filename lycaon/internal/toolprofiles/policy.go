@@ -2,9 +2,11 @@ package toolprofiles
 
 import (
 	"context"
+	"maps"
 
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // DefaultToolProfileID applies when no profile or agent is selected.
@@ -58,9 +60,37 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 	if source, ok := p.boundary.(interface {
 		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
 	}); ok {
-		return source.RecallViewPolicy(ctx, profileID)
+		grants, denies, recordOnly, recallDenied = source.RecallViewPolicy(ctx, profileID)
 	}
-	return nil, nil, false, false
+	if denied, _ := p.runtimeDenied("recall"); denied {
+		return nil, maps.Clone(denies), recordOnly, true
+	}
+	var clonedGrants, clonedDenies map[string]bool
+	mutated := false
+	for _, vc := range toolcontract.BuiltinRecallViewContracts() {
+		if vc.Operation == "" {
+			continue
+		}
+		if denied, _ := p.runtimeDenied(vc.Operation); denied {
+			if !mutated {
+				clonedGrants = maps.Clone(grants)
+				clonedDenies = maps.Clone(denies)
+				if clonedDenies == nil {
+					clonedDenies = map[string]bool{}
+				}
+				mutated = true
+			}
+			delete(clonedGrants, vc.Name)
+			clonedDenies[vc.Name] = true
+		}
+	}
+	if mutated {
+		grants, denies = clonedGrants, clonedDenies
+		if recordOnly && len(grants) == 0 {
+			recallDenied = true
+		}
+	}
+	return grants, denies, recordOnly, recallDenied
 }
 
 func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {

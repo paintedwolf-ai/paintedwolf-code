@@ -76,16 +76,6 @@ func TestResolveRecordSurfaceConservativeDenyAndRecordOnlyProjection(t *testing.
 		t.Fatal("record-only schema accepted history")
 	}
 
-	// Runtime Service.SetRecordOnly also blocks query/history while serving authorized views.
-	f := newFixture(t)
-	f.svc.SetRecordOnly(true)
-	f.svc.SetRecordAuthorizer(readerOnly.Authorizer())
-	_, err = f.svc.Answer(t.Context(), recall.Request{Query: "handle:read#1", Caller: coordinator()})
-	var recDenied *recall.ErrRecordDenied
-	if !errors.As(err, &recDenied) {
-		t.Fatalf("expected ErrRecordDenied for query in record-only mode, got %v", err)
-	}
-
 	// 3. Explicit deny on entire recall successor hides all views and offers nothing.
 	allDenied := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
 		RecallAllowed:          true,
@@ -147,7 +137,7 @@ func TestRecordOperationGateRunsBeforeHandler(t *testing.T) {
 		return nil
 	}
 
-	_, err := reg.DispatchWithGate(t.Context(), coordinator(), allowAll, gate, recall.RecordRequest{
+	_, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, gate, recall.RecordRequest{
 		View:   "worker.history",
 		Params: map[string]any{"worker": "scout"},
 	})

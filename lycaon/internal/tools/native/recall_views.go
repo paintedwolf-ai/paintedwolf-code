@@ -17,20 +17,16 @@ import (
 
 type recallToolContextKey struct{}
 
-// DomainReaderFunc is the domain-service reader signature independent of
-// executable legacy tool registrations.
-type DomainReaderFunc = tools.ToolHandler
-
 // DomainViewBindings binds recall record views directly to domain-service
 // readers without depending on executable legacy tool names.
 type DomainViewBindings struct {
-	HeldCall       DomainReaderFunc
-	SourceHistory  DomainReaderFunc
-	WorkerHistory  DomainReaderFunc
-	SharedFindings DomainReaderFunc
-	WorkflowReview DomainReaderFunc
-	JobOutput      DomainReaderFunc
-	TerminalOutput DomainReaderFunc
+	HeldCall       tools.ToolHandler
+	SourceHistory  tools.ToolHandler
+	WorkerHistory  tools.ToolHandler
+	SharedFindings tools.ToolHandler
+	WorkflowReview tools.ToolHandler
+	JobOutput      tools.ToolHandler
+	TerminalOutput tools.ToolHandler
 }
 
 // WithRecallToolContext attaches the invocation's ToolContext to ctx so bound
@@ -128,7 +124,7 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 		return fmt.Errorf("recall service required")
 	}
 	recordReg := svc.RecordRegistry()
-	readers := map[string]DomainReaderFunc{
+	readers := map[string]tools.ToolHandler{
 		"held.call":       bindings.HeldCall,
 		"source.history":  bindings.SourceHistory,
 		"worker.history":  bindings.WorkerHistory,

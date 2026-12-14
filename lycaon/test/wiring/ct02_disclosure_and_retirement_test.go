@@ -860,10 +860,13 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 			t.Fatal("expected model request after retained held call")
 		}
 		last := ct02OfferedNames(reqs[len(reqs)-1])
-		for _, want := range []string{"held_result", "held_stop"} {
+		for _, want := range []string{"recall", "held_stop"} {
 			if !slices.Contains(last, want) {
 				t.Fatalf("retained held handle did not keep %q promoted (offered=%v)", want, last)
 			}
+		}
+		if slices.Contains(last, "held_result") {
+			t.Fatalf("retired held_result must not be offered (offered=%v)", last)
 		}
 	})
 }

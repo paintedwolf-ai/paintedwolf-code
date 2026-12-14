@@ -41,8 +41,8 @@ func allowAllRecallGate(context.Context, recall.Caller, string, string, map[stri
 	return nil
 }
 
-func parityStubDomainHandlers() map[string]DomainReaderFunc {
-	return map[string]DomainReaderFunc{
+func parityStubDomainHandlers() map[string]tools.ToolHandler {
+	return map[string]tools.ToolHandler{
 		"held_result": func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 			if args["handle"] == "missing-handle" {
 				return "", &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Retryable: false, Data: map[string]any{"handle": "missing-handle"}}
@@ -1016,7 +1016,7 @@ func runRealJobPreRemovalParity(
 	ctx context.Context,
 	bg *bgprocess.Registry,
 	reg *tools.DefaultRegistry,
-	jobDomain DomainReaderFunc,
+	jobDomain tools.ToolHandler,
 	outRecall, legacySess, recallSess string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
 	recallCtx context.Context, recallTC tools.ToolContext,
@@ -1151,7 +1151,7 @@ func runRealPTYPreRemovalParity(
 	t *testing.T,
 	dir string,
 	reg *tools.DefaultRegistry,
-	ptyDomain DomainReaderFunc,
+	ptyDomain tools.ToolHandler,
 	outRecall string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
 	recallCtx context.Context, recallTC tools.ToolContext,
@@ -1436,7 +1436,7 @@ func awaitHeldHandles(t *testing.T, settledCh <-chan string, want ...string) []s
 	return order
 }
 
-func replayHeldResultMap(t *testing.T, ctx context.Context, reg *tools.DefaultRegistry, heldDomain DomainReaderFunc, tc tools.ToolContext, handle string, viaRecall bool) map[string]any {
+func replayHeldResultMap(t *testing.T, ctx context.Context, reg *tools.DefaultRegistry, heldDomain tools.ToolHandler, tc tools.ToolContext, handle string, viaRecall bool) map[string]any {
 	t.Helper()
 	var obj map[string]any
 	if viaRecall {
@@ -1464,7 +1464,7 @@ func runRealJobAsyncSettlementAndClaimsA7(
 	ctx context.Context,
 	bg *bgprocess.Registry,
 	reg *tools.DefaultRegistry,
-	jobDomain, heldDomain DomainReaderFunc,
+	jobDomain, heldDomain tools.ToolHandler,
 	held *heldcall.Registry,
 	settledCh, completedCh <-chan string,
 	obsMu *sync.Mutex,
@@ -1628,7 +1628,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	t *testing.T,
 	dir string,
 	reg *tools.DefaultRegistry,
-	ptyDomain, heldDomain DomainReaderFunc,
+	ptyDomain, heldDomain tools.ToolHandler,
 	held *heldcall.Registry,
 	settledCh <-chan string,
 	outLegacy, outRecall, legacySess, recallSess string,
@@ -1947,5 +1947,53 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 	}
 	if liveCalls != 1 || sourceCalls != 2 {
 		t.Fatalf("unexpected handler counts: liveCalls=%d (want 1) sourceCalls=%d (want 2)", liveCalls, sourceCalls)
+	}
+}
+
+func TestNativeRecallRecordOnlyRejectsNonRecordSelectors(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "recall_record_only_native.db")
+	dir := t.TempDir()
+	svc := recall.NewService(sqlDB, dir)
+	testutil.FailErr(t, "bind domain views", BindRecallDomainViews(svc, DomainViewBindings{
+		SourceHistory: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+			return `{"mode":"overview","rows":[]}`, nil
+		},
+	}))
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
+	def, ok := reg.Definition(recall.ToolName)
+	if !ok {
+		t.Fatal("recall tool missing")
+	}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-rec-only"},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
+			RecallViewGrants:     map[string]bool{"source.history": true},
+			RecallRecordOnly:     true,
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"query", map[string]any{"query": "handle:read#1"}},
+		{"history", map[string]any{"history": map[string]any{"through_ord": 1}}},
+		{"window", map[string]any{"query": "handle:read#1", "window": map[string]any{"start_line": 1}}},
+		{"widen", map[string]any{"query": "handle:read#1", "widen": "project"}},
+	} {
+		_, err := def.Handler(t.Context(), tc.args, tctx)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+			t.Fatalf("%s: expected RECALL_SCOPE_NOT_PERMITTED in record-only mode, got %v", tc.name, err)
+		}
+	}
+	if _, err := def.Handler(t.Context(), map[string]any{"record": map[string]any{"view": "source.history"}}, tctx); err != nil {
+		t.Fatalf("record-only positive source.history failed: %v", err)
 	}
 }
