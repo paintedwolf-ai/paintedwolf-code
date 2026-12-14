@@ -4,10 +4,21 @@ from __future__ import annotations
 
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 
+from ..generators import BoundaryConfig
 from .cf06_lookup_symbol_query import _seed_is01_s04_targets
-from .cf07_g01 import G01_COMMANDS, G01_INDEXED_SEARCH_COMMANDS, _command_for_route, evaluate_g01_observation
+from .cf07_g01 import (
+    G01_COMMANDS,
+    G01_INDEXED_SEARCH_COMMANDS,
+    _await_command_completion,
+    _command_for_route,
+    _fetch_complete_stdout,
+    _walk_rg_files,
+    _walk_visible_files,
+    evaluate_g01_observation,
+)
 from .cf07_harness import CapturedToolCall
 from .is01_oracle_cases import build_scale_tree_spec, main as is01_main
 
@@ -24,10 +35,10 @@ class TestIS01OracleCases(unittest.TestCase):
         self.assertEqual(len(spec100k.target_paths), 10)
         self.assertEqual(len(spec100k.prefix_decl_paths), 250)
 
-    def _make_call(self, stdout: str) -> CapturedToolCall:
+    def _make_call(self, stdout: str, *, tool_result_json: dict[str, object] | None = None, command: str = "rg --files") -> CapturedToolCall:
         return CapturedToolCall(
             tool_name="command",
-            args={"command": "rg --files"},
+            args={"command": command},
             call_id="c1",
             outcome="completed",
             rejection_code="",
@@ -38,7 +49,7 @@ class TestIS01OracleCases(unittest.TestCase):
             generation_id=1,
             fresh=True,
             declared_gaps=(),
-            tool_result_json="{}",
+            tool_result_json=tool_result_json if tool_result_json is not None else {},
             model_facing_message="",
         )
 
@@ -69,6 +80,260 @@ class TestIS01OracleCases(unittest.TestCase):
         res_omit = evaluate_g01_observation("rg_files", omitted_call, cold_no_complete_gen=False, tree_mutated_during_call=True, ref_files_before=ref, ref_files_after=ref | {"moving/c.go"})
         self.assertNotEqual(res_omit["verdict"], "PASS", res_omit)
         self.assertTrue(res_omit["issues"])
+
+    def test_cf07_g01_independent_rg_files_oracle_ignore_hidden_boundary_and_reinclusion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".gitignore").write_text("*.ignored\nignored_dir/\n!keep.ignored\n", encoding="utf-8")
+            (root / "visible.go").write_text("package main\n", encoding="utf-8")
+            (root / "scratch.ignored").write_text("ignored\n", encoding="utf-8")
+            (root / "keep.ignored").write_text("reincluded\n", encoding="utf-8")
+            (root / "ignored_dir").mkdir()
+            (root / "ignored_dir" / "cache.txt").write_text("ignored dir file\n", encoding="utf-8")
+            (root / "sub").mkdir()
+            (root / "sub" / ".gitignore").write_text("local_skip.txt\n", encoding="utf-8")
+            (root / "sub" / "local_skip.txt").write_text("nested ignored\n", encoding="utf-8")
+            (root / "sub" / "ok.txt").write_text("ok\n", encoding="utf-8")
+            (root / ".hidden_note.txt").write_text("hidden\n", encoding="utf-8")
+            (root / ".paintedwolf").mkdir()
+            (root / ".paintedwolf" / "notes.md").write_text("internal\n", encoding="utf-8")
+            (root / "node_modules").mkdir()
+            (root / "node_modules" / "dep.js").write_text("boundary\n", encoding="utf-8")
+
+            boundary = BoundaryConfig(boundary_patterns=("node_modules",))
+            rg_ref_nonrepo = _walk_rg_files(root, boundary)
+            find_ref = _walk_visible_files(root, boundary)
+
+            self.assertEqual(rg_ref_nonrepo, {"visible.go", "keep.ignored", "sub/ok.txt"})
+            # Repo mode (.git present) must match the same ignore and re-inclusion semantics.
+            (root / ".git").mkdir()
+            rg_ref = _walk_rg_files(root, boundary)
+            self.assertEqual(rg_ref, rg_ref_nonrepo)
+            # find_ref intentionally still includes .gitignore matches (unlike rg --files).
+            self.assertIn("scratch.ignored", find_ref)
+            self.assertIn("ignored_dir/cache.txt", find_ref)
+
+            # Positive control: exact rg_ref passes.
+            ok = evaluate_g01_observation(
+                "rg_files",
+                self._make_call("\n".join(sorted(rg_ref)) + "\n"),
+                cold_no_complete_gen=False,
+                tree_mutated_during_call=False,
+                ref_files_before=rg_ref,
+                ref_files_after=rg_ref,
+            )
+            self.assertEqual(ok["verdict"], "PASS", ok)
+
+            # Negative control: ignored leak MUST fail.
+            leak = evaluate_g01_observation(
+                "rg_files",
+                self._make_call("\n".join(sorted(rg_ref | {"scratch.ignored"})) + "\n"),
+                cold_no_complete_gen=False,
+                tree_mutated_during_call=False,
+                ref_files_before=rg_ref,
+                ref_files_after=rg_ref,
+            )
+            self.assertEqual(leak["verdict"], "DEFECT", leak)
+            self.assertTrue(any("scratch.ignored" in str(i) for i in leak["issues"]))
+
+            # Negative control: unignored omission (omitting re-included keep.ignored) MUST fail.
+            omit = evaluate_g01_observation(
+                "rg_files",
+                self._make_call("visible.go\nsub/ok.txt\n"),
+                cold_no_complete_gen=False,
+                tree_mutated_during_call=False,
+                ref_files_before=rg_ref,
+                ref_files_after=rg_ref,
+            )
+            self.assertEqual(omit["verdict"], "DEFECT", omit)
+            self.assertTrue(any("keep.ignored" in str(i) for i in omit["issues"]))
+
+            # Negative control: invented file MUST fail.
+            inv = evaluate_g01_observation(
+                "rg_files",
+                self._make_call("\n".join(sorted(rg_ref | {"ghost.go"})) + "\n"),
+                cold_no_complete_gen=False,
+                tree_mutated_during_call=False,
+                ref_files_before=rg_ref,
+                ref_files_after=rg_ref,
+            )
+            self.assertEqual(inv["verdict"], "DEFECT", inv)
+            self.assertTrue(any("ghost.go" in str(i) for i in inv["issues"]))
+
+    def test_cf07_g01_truncated_grep_requires_complete_output_channel(self) -> None:
+        ref = {"pkg_00/file_000.txt", "pkg_00/file_001.txt", "pkg_00/file_002.txt"}
+        truncated_stdout = (
+            "./pkg_00/file_000.txt:1:alpha cold_0_0\n"
+            '... 1 lines (40 bytes) omitted from 3 lines (120 bytes); full output: $output/abc.stdout (sed -n \'2,2p\' "$output/abc.stdout") ...\n'
+            "./pkg_00/file_002.txt:1:alpha cold_0_2\n"
+        )
+        tr_json: dict[str, object] = {
+            "command_program": {
+                "outputs": [
+                    {
+                        "stream": "stdout",
+                        "ref": "output:program:abc:stdout",
+                        "output_path": "$output/abc.stdout",
+                        "total_lines": 3,
+                        "complete": True,
+                        "truncated": True,
+                        "omitted_lines": 1,
+                    }
+                ]
+            }
+        }
+        trunc_call = self._make_call(truncated_stdout, tool_result_json=tr_json, command="rg --no-heading -n -H alpha .")
+
+        # Without complete output, evaluation MUST fail explicitly rather than parsing the banner.
+        ev_missing = evaluate_g01_observation(
+            "grep",
+            trunc_call,
+            cold_no_complete_gen=False,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+        )
+        self.assertEqual(ev_missing["verdict"], "DEFECT", ev_missing)
+        self.assertTrue(any("complete output is unavailable" in str(i) for i in ev_missing["issues"]))
+
+        # Fetching complete output via supported $output channel succeeds cleanly.
+        full_lines = [
+            "./pkg_00/file_000.txt:1:alpha cold_0_0\n",
+            "./pkg_00/file_001.txt:1:alpha cold_0_1\n",
+            "./pkg_00/file_002.txt:1:alpha cold_0_2\n",
+        ]
+        tr_json["command_program"]["outputs"][0]["total_bytes"] = len("".join(full_lines).encode("utf-8"))
+
+        def fake_invoke(tool: str, args: dict[str, object]) -> CapturedToolCall:
+            self.assertEqual(tool, "command")
+            cmd = str(args["command"])
+            self.assertIn("$output/abc.stdout", cmd)
+            # Parse sed -n "start,endp"
+            span = cmd.split('"')[1].rstrip("p")
+            s_i, e_i = (int(x) for x in span.split(","))
+            return self._make_call("".join(full_lines[s_i - 1 : e_i]), command=cmd)
+
+        fake_session = SimpleNamespace(invoke_tool=fake_invoke)
+        complete_out = _fetch_complete_stdout(fake_session, trunc_call, page_lines=2)
+        self.assertEqual(complete_out, "".join(full_lines))
+
+        ev_complete = evaluate_g01_observation(
+            "grep",
+            trunc_call,
+            cold_no_complete_gen=False,
+            tree_mutated_during_call=False,
+            ref_files_before=ref,
+            ref_files_after=ref,
+            complete_stdout=complete_out,
+        )
+        self.assertEqual(ev_complete["verdict"], "PASS", ev_complete)
+
+        # Unsafe output_path handle MUST be rejected before constructing any sed command.
+        bad_handle_tr = {
+            "command_program": {
+                "outputs": [{
+                    "stream": "stdout",
+                    "output_path": "$output/bad;id",
+                    "total_lines": 3,
+                    "total_bytes": len("".join(full_lines).encode("utf-8")),
+                    "complete": True,
+                    "truncated": True,
+                }]
+            }
+        }
+        bad_call = self._make_call(truncated_stdout, tool_result_json=bad_handle_tr, command="rg --no-heading -n -H alpha .")
+        self.assertIsNone(_fetch_complete_stdout(fake_session, bad_call, page_lines=2))
+
+        # Byte-count mismatch MUST be rejected.
+        bad_bytes_tr = {
+            "command_program": {
+                "outputs": [{
+                    "stream": "stdout",
+                    "output_path": "$output/abc.stdout",
+                    "total_lines": 3,
+                    "total_bytes": 999999,
+                    "complete": True,
+                    "truncated": True,
+                }]
+            }
+        }
+        bad_bytes_call = self._make_call(truncated_stdout, tool_result_json=bad_bytes_tr, command="rg --no-heading -n -H alpha .")
+        self.assertIsNone(_fetch_complete_stdout(fake_session, bad_bytes_call, page_lines=2))
+
+    def test_cf07_g01_summarize_state_running_follows_command_output_continuation(self) -> None:
+        # Initial inline stdout must NOT be duplicated when reading command_output from cursor "0".
+        running_call = self._make_call(
+            '{"coverage":{},',
+            tool_result_json={"content": '[command#1]\n{"state":"running","handle":"bg-sum-1"}'},
+            command='summarize --path . --focus "inspect moving tree"',
+        )
+        responses = [
+            self._make_call(
+                '{"handle":"bg-sum-1","cursor":"0","next_cursor":"16","running":true,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},"}]}',
+                tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"0","next_cursor":"16","running":true,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},"}]}'},
+                command="command_output",
+            ),
+            self._make_call(
+                '{"handle":"bg-sum-1","cursor":"16","next_cursor":"30","running":false,"exit_code":0,"chunks":[{"stream":"stdout","text":"\\"gather\\":{}}"}]}',
+                tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"16","next_cursor":"30","running":false,"exit_code":0,"chunks":[{"stream":"stdout","text":"\\"gather\\":{}}"}]}'},
+                command="command_output",
+            ),
+        ]
+        seen: list[tuple[str, dict[str, object]]] = []
+
+        def fake_invoke(tool: str, args: dict[str, object]) -> CapturedToolCall:
+            seen.append((tool, dict(args)))
+            return responses[len(seen) - 1]
+
+        settled = _await_command_completion(SimpleNamespace(invoke_tool=fake_invoke), running_call, poll_interval_s=0.0)
+        self.assertEqual(seen, [("command_output", {"handle": "bg-sum-1", "cursor": "0"}), ("command_output", {"handle": "bg-sum-1", "cursor": "16"})])
+        self.assertEqual(settled.stdout, '{"coverage":{},"gather":{}}')
+        self.assertEqual(settled.status_code, 0)
+        ev = evaluate_g01_observation("summarize", settled, cold_no_complete_gen=False, tree_mutated_during_call=False)
+        self.assertEqual(ev["verdict"], "PASS", ev)
+
+        # Incomplete continuation negative controls: all must surface outcome="incomplete" and DEFECT.
+        missing_handle = self._make_call("", tool_result_json={"content": '[command#1]\n{"state":"running"}'})
+        res_mh = _await_command_completion(SimpleNamespace(invoke_tool=fake_invoke), missing_handle, poll_interval_s=0.0)
+        self.assertEqual((res_mh.outcome, res_mh.rejection_code), ("incomplete", "CONTINUATION_MISSING_HANDLE"))
+        self.assertEqual(evaluate_g01_observation("summarize", res_mh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"], "DEFECT")
+
+        incomplete_payloads = [
+            ("CONTINUATION_TRUNCATED", '{"handle":"bg-sum-1","running":false,"exit_code":0,"truncated":true,"chunks":[]}'),
+            ("CONTINUATION_AWAITING_APPROVAL", '{"handle":"bg-sum-1","running":true,"awaiting_approval":true,"chunks":[]}'),
+            ("CONTINUATION_MALFORMED", "not-json-at-all"),
+            ("CONTINUATION_MISSING_EXIT_CODE", '{"handle":"bg-sum-1","running":false,"chunks":[{"stream":"stdout","text":"{\\"coverage\\":{},\\"gather\\":{}}"}]}'),
+        ]
+        for want_code, body in incomplete_payloads:
+            reply = self._make_call(body, tool_result_json={"content": body}, command="command_output")
+            res = _await_command_completion(
+                SimpleNamespace(invoke_tool=lambda _t, _a, r=reply: r),
+                running_call,
+                max_polls=2,
+                poll_interval_s=0.0,
+            )
+            self.assertEqual((res.outcome, res.rejection_code), ("incomplete", want_code), body)
+            self.assertEqual(
+                evaluate_g01_observation("summarize", res, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
+                "DEFECT",
+            )
+
+        still_running = self._make_call(
+            '{"handle":"bg-sum-1","cursor":"0","next_cursor":"0","running":true,"chunks":[]}',
+            tool_result_json={"content": '{"handle":"bg-sum-1","cursor":"0","next_cursor":"0","running":true,"chunks":[]}'},
+            command="command_output",
+        )
+        res_exh = _await_command_completion(
+            SimpleNamespace(invoke_tool=lambda _t, _a: still_running),
+            running_call,
+            max_polls=2,
+            poll_interval_s=0.0,
+        )
+        self.assertEqual((res_exh.outcome, res_exh.rejection_code), ("incomplete", "CONTINUATION_EXHAUSTED"))
+        self.assertEqual(
+            evaluate_g01_observation("summarize", res_exh, cold_no_complete_gen=False, tree_mutated_during_call=False)["verdict"],
+            "DEFECT",
+        )
 
     def test_cf06_s04_is01_target_seeding(self) -> None:
         with tempfile.TemporaryDirectory() as td:

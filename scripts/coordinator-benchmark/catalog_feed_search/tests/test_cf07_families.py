@@ -299,7 +299,7 @@ class TestCF07G01Controls(unittest.TestCase):
                     return _make_call(stdout="\n".join(sorted(files)), fresh=False, declared_gaps=("stale_inventory",))
                 if command == "rg --files":
                     if project_id == "moving_repo":
-                        files = cf07_g01._walk_visible_files(root, None)
+                        files = cf07_g01._walk_rg_files(root, None)
                         return _make_call(stdout="\n".join(sorted(files)))
                     return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
                 if command.startswith("find "):
