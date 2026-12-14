@@ -185,6 +185,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"fetch_budget_used", oarcore.TypeInt, FactTierHost, ""},
 	{"fetch_budget_retry_after_seconds", oarcore.TypeInt, FactTierHost, ""},
 	{"git_addressed_session_required", oarcore.TypeBool, FactTierHost, ""},
+	{"git_autostash_invalid", oarcore.TypeBool, FactTierHost, ""},
+	{"git_autostash_oid", oarcore.TypeString, FactTierHost, ""},
 	{"git_changed_path_count", oarcore.TypeInt, FactTierHost, ""},
 
 	{"chmod_allowed_modes", oarcore.TypeListString, FactTierHost, ""},

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -16,9 +17,22 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+func operateFailureCertainty(res git.OperationResult) toolcontract.EffectCertainty {
+	if !res.Attempted {
+		return toolcontract.NoEffect
+	}
+	if !res.AfterObserved {
+		return toolcontract.EffectUnknown
+	}
+	if !reflect.DeepEqual(res.Before, res.After) {
+		return toolcontract.EffectCompleted
+	}
+	return toolcontract.EffectUnknown
+}
+
 func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out *meteredOutput, stderr io.Writer, quiet bool, err error) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		return settleGitError(err, stderr, toolcontract.NoEffect)
+		return settleGitError(err, stderr, operateFailureCertainty(res))
 	}
 	reportObjectFlow(ctx, p, res.Paths)
 	diag := strings.TrimSpace(res.Diagnostics)
@@ -29,12 +43,15 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	switch res.Status {
 	case "conflicts":
 		writeLine(stderr, diag)
-		code := max(res.ExitCode, 1)
+		code := res.ExitCode
+		if code < 0 {
+			code = 1
+		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 	case "failed":
 		writeLine(stderr, diag)
 		code := max(res.ExitCode, 1)
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: operateFailureCertainty(res)}, nil
 	case "no_op":
 		if !quiet && diag != "" {
 			writeLine(diagnostics, diag)

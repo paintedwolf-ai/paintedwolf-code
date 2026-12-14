@@ -891,6 +891,10 @@ host_facts:
    type: int
  - name: paintedwolf.git_addressed_session_required
    type: bool
+ - name: paintedwolf.git_autostash_invalid
+   type: bool
+ - name: paintedwolf.git_autostash_oid
+   type: string
  - name: paintedwolf.git_changed_path_count
    type: int
  - name: paintedwolf.chmod_allowed_modes
