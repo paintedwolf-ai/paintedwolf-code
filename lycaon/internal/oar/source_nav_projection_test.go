@@ -68,14 +68,14 @@ func TestProjectedSourceNavPolicySuppressesEmptySummaryAndRendersAllRoutes(t *te
 		if got["paintedwolf.source_nav_policy"] != tc.policy {
 			t.Fatalf("%s projected policy %q, want %q", tc.policy, got["paintedwolf.source_nav_policy"], tc.policy)
 		}
-		res, evalErr := pipeline.Evaluate(t.Context(), AnchorToolPost, gc)
+		res, evalErr := pipeline.EvaluateBlock(t.Context(), AnchorToolPost, gc)
 		if evalErr != nil {
-			t.Fatalf("%s Evaluate: %v", tc.policy, evalErr)
+			t.Fatalf("%s EvaluateBlock: %v", tc.policy, evalErr)
 		}
 		if res == nil || res.Decision == nil || res.Decision.Code != tc.policy || res.Decision.Effect != oarcore.EffectWarn {
 			t.Fatalf("%s normal route unexpected result: %+v", tc.policy, res)
 		}
-		rendered, renderErr := renderer.Render(t.Context(), AnchorToolPost, res.Decision)
+		rendered, renderErr := renderer.Render(t.Context(), StageFromAnchor(AnchorToolPost), res.Decision)
 		if renderErr != nil {
 			t.Fatalf("%s Render: %v", tc.policy, renderErr)
 		}
@@ -101,9 +101,9 @@ func assertSourceNavSuppressed(t *testing.T, pipeline *GuardPipeline, policy, la
 	if got["paintedwolf.source_nav_policy"] != "" {
 		t.Fatalf("%s (%s) projected policy %q, want empty", policy, label, got["paintedwolf.source_nav_policy"])
 	}
-	res, err := pipeline.Evaluate(t.Context(), AnchorToolPost, gc)
+	res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolPost, gc)
 	if err != nil {
-		t.Fatalf("%s (%s) Evaluate: %v", policy, label, err)
+		t.Fatalf("%s (%s) EvaluateBlock: %v", policy, label, err)
 	}
 	if res != nil && res.Decision != nil {
 		t.Fatalf("%s (%s) fired unexpectedly: decision=%+v", policy, label, res.Decision)
