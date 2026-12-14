@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from release_distribution_contract.platforms import load_platforms, ORIGIN
 
-from .native_package_records import PackageIdentity, package_manifest
+from .native_package_records import PackageInput, PacmanSelection, PackageIdentity, package_manifest
 from . import (native_repositories, pacman_publication, pacman_repository, pacman_r2,
                release_signing as release_qualification, repository_r2, repository_transaction)
 from .r2_objects import current, public_bytes, put, prefix as checked_prefix
@@ -93,10 +93,10 @@ def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None
         generations.append({"name": family, "family": family, "manifest": package_manifest(source_commit, version, rows)})
     pacman = public_packages(artifacts, version, "pacman", catalog) if "pacman" in families else {}
     for name, row in sorted(pacman.items()):
-        generations.append({"name": "pacman-" + row["architecture"], "family": "pacman", "manifest": {
-            "format_version": 1, "source_commit": source_commit, "version": version,
-            "architecture": row["architecture"], "packages": [
-                {"file": name, "sha256": row["sha256"], "native_version": read_version("pacman", row["path"])}]}})
+        generations.append({"name": "pacman-" + row["architecture"], "family": "pacman", "manifest": PacmanSelection(
+            format_version=1, source_commit=source_commit, version=version,
+            architecture=row["architecture"], packages=[
+                PackageInput(file=name, sha256=row["sha256"], native_version=read_version("pacman", row["path"]))])})
     # Each offer is paired with the signed empty generation a halt activates when no earlier
     # Linux release exists on that channel, or when the halt names no replacement.
     for row in list(generations):

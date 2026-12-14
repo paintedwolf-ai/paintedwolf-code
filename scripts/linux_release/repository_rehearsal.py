@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import uuid
 
-from .native_package_records import PackageIdentity, package_manifest
+from .native_package_records import RepositoryRehearsal, PackageIdentity, package_manifest
 from .rpm_build import prepare_tree
 from .native_repositories import assemble
 from .candidate_inventory import retain as retain_candidates
@@ -234,10 +234,10 @@ def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin:
             publish_r2(old_receipt, old_destination, catalog, storage_prefix, r2_origin,
                        remote["generation"], True, "recover")
         generations.append({"version": "0.0.3", "family": family, "objects": len(receipt["objects"]), "signing_generation": 2})
-    return {"format_version": 1, "rehearsal": True, "application_qualified": False,
-            "architecture": platform.machine(), "published": False, "isolated_r2_published": r2_origin is not None,
-            "storage_prefix": storage_prefix if r2_origin is not None else None, "generations": generations,
-            "cases": ["native-package-identity", "signed-metadata", "content-addressed-indexes", "apt-by-hash-without-mutable-fallback",
+    return RepositoryRehearsal(format_version=1, rehearsal=True, application_qualified=False,
+            architecture=platform.machine(), published=False, isolated_r2_published=r2_origin is not None,
+            storage_prefix=storage_prefix if r2_origin is not None else None, generations=generations,
+            cases=["native-package-identity", "signed-metadata", "content-addressed-indexes", "apt-by-hash-without-mutable-fallback",
                       "old-and-new-retained", "opt-in-setup-package-install-and-remove",
                       "setup-removal-preserves-user-data", "independent-setup-admission", "same-version-setup-trust-upgrade", "wrong-key", "production-refuses-fixture", "changed-package",
                       "missing-object", "restored-generation", "immutable-publication",
@@ -245,7 +245,7 @@ def _rehearse_with_prefix(work: Path, origin: str, certificate: Path, r2_origin:
                       "apt-signed-repository-installed-upgrade", "dnf-signed-mirrorlist-installed-upgrade",
                       "explicit-fixture-TLS-trust", "explicit-signing-key-rotation",
                       "installed-wrong-successor-key-refused", "withdrawn-generation-reoffer-refused",
-                      "withdrawal-and-recovery-preserve-installed-payload"]}
+                      "withdrawal-and-recovery-preserve-installed-payload"])
 
 
 def main():

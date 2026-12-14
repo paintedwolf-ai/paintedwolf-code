@@ -273,9 +273,7 @@ def diagnostic_main(arguments: list[str]) -> int:
         args.output.mkdir(parents=True, mode=0o700, exist_ok=False)
         retained = args.output / 'evidence'
         retained.mkdir()
-        case_inputs = {'native_packages': {'format_version': 1,
-            'current_package': str(inputs / 'packages' / args.artifact_id),
-            'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
+        case_inputs = {'native_packages': evidence.fresh_package(inputs / 'packages' / args.artifact_id)}
         transaction = None if args.continue_installed else prepare_install(
             final, source, args.artifact_id, inputs / 'packages', Path('/opt/painted-wolf-code'), case_inputs, retained)
         first = None
@@ -296,7 +294,7 @@ def diagnostic_main(arguments: list[str]) -> int:
                 )
                 mailbox = Mailbox(execution, args.input_vm_id)
                 mailbox.create()
-                binding['native_input'] = {'format_version': 1, 'vm_id': args.input_vm_id, 'binding': execution}
+                binding['native_input'] = mailbox.native_input()
             first = (observe_startup(binding, retained, "continued-startup",
                 {"execution_nonce": args.execution_nonce, "existing_profile_preserved": True})
                 if args.continue_installed else prepare_first_launch(binding, retained))

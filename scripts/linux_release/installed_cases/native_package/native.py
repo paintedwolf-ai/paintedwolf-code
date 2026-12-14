@@ -11,6 +11,7 @@ import stat
 import subprocess
 import time
 
+from ...installed_evidence import NativePackageInput
 from ...support_matrix import native_dispatch
 from ..records import CaseUnavailable
 
@@ -60,8 +61,8 @@ def command(arguments: list[str]) -> tuple[int, bytes, bytes]:
 
 def current_package(binding: dict) -> Path:
     inputs = binding.get("case_inputs", {}).get("native_packages")
-    if (not isinstance(inputs, dict) or not {"format_version", "current_package"} <= set(inputs)
-            or set(inputs) - {"format_version", "current_package", "installation"}
+    if (not isinstance(inputs, dict) or not NativePackageInput.__required_keys__ <= inputs.keys()
+            or inputs.keys() - NativePackageInput.__annotations__.keys()
             or type(inputs["format_version"]) is not int or inputs["format_version"] != 1):
         raise CaseUnavailable("native_packages requires format_version:1 and current_package")
     if "installation" in inputs:

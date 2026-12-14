@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 import tarfile
 
-from .native_package_records import PackageIdentity, PacmanManifest, PacmanObject
+from .native_package_records import PackageIdentity, PacmanManifest, RepositoryObject
 from .support_matrix import machines
 from .pacman_repository import NAME, package_info
 from .signing import digest, verify
@@ -56,7 +56,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if not isinstance(rows, list):
         raise ValueError("pacman inventory must be explicit")
     for row in rows:
-        if (not isinstance(row, dict) or set(row) != PacmanObject.__required_keys__ or not isinstance(row.get("path"), str) or not NAME.fullmatch(row["path"])
+        if (not isinstance(row, dict) or set(row) != RepositoryObject.__required_keys__ or not isinstance(row.get("path"), str) or not NAME.fullmatch(row["path"])
                 or row["path"] == "generation.json" or type(row.get("size")) is not int or row["size"] < 0
                 or not isinstance(row.get("sha256"), str) or not re.fullmatch("[a-f0-9]{64}", row["sha256"])):
             raise ValueError("pacman manifest has an invalid selected object")
