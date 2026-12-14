@@ -69,6 +69,7 @@
       "codegen:den-fonts:check",
       "codegen:client-notices:check",
       "codegen:host-markers:check",
+      "codegen:credential-names:check",
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
@@ -458,6 +459,9 @@
     ],
     "codegen:host-markers:check": [
       "codegen:host-markers:check"
+    ],
+    "codegen:credential-names:check": [
+      "codegen:credential-names:check"
     ],
     "codegen:native-tool-contracts:check": [
       "codegen:native-tool-contracts:check"
@@ -900,6 +904,10 @@
       "workers": "shared"
     },
     "codegen:host-markers:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:credential-names:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1932,6 +1940,18 @@
         "lycaon/pkg/api/completion_leg_status_ids.generated.go",
         "docs/openapi/vocab/CompletionLegStatus.yaml",
         "lycaon-den/src/chat/host-markers.generated.ts"
+      ]
+    },
+    "codegen:credential-names:check": {
+      "run": [
+        "codegen:credential-names:check"
+      ],
+      "generator": "./cmd/codegen-credential-names",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
+        "lycaon/internal/credentialname/*",
+        "lycaon/internal/secretmatch/variable.go",
+        "lycaon-den/src/api/secret-variable-names.generated.ts"
       ]
     },
     "codegen:detection-packs:check": {
