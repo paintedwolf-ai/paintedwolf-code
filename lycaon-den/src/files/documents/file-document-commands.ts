@@ -4,6 +4,7 @@ import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktr
 import { canEditLoadedSource, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SourceEncoding } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { discardEditorDocument, editorReplica, publishEditorDocumentDraft } from "./editor-document.ts";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { LatestOperation } from "./files-buffer-request-tracking.ts";
@@ -193,7 +194,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         });
         baseSha256 = existing.sha256 ?? "";
       } catch (readErr) {
-        if (readErr instanceof LycaonApiError && readErr.code === "source_not_found") {
+        if (readErr instanceof LycaonApiError && readErr.code === API_ERROR_CODE.SOURCE_NOT_FOUND) {
           const createReq = { operation_id: crypto.randomUUID(), path: targetPath, kind: "file" as const, root_id: targetRootId };
           if (targetWorktreeId) await c.createProjectSourceEntry(projectId(), createReq, sourceSessionId(), targetWorktreeId);
           else await c.createProjectSourceEntry(projectId(), createReq, sourceSessionId());
