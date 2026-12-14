@@ -198,11 +198,11 @@ func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
 		Window:            32768,
 		Reason:            "summarized",
 		Summary: messageview.ContinuationSummary{
-			Facts:     []messageview.ContinuationSummaryItem{{Text: "Inventory checks passed under Go 1.24.", ThroughOrd: 10}},
-			Completed: []messageview.ContinuationSummaryItem{{Text: "Updated inventory balance check.", ThroughOrd: 10}},
+			Facts:     []messageview.ContinuationSummaryItem{{Text: "Inventory checks passed under Go 1.24."}},
+			Completed: []messageview.ContinuationSummaryItem{{Text: "Updated inventory balance check."}},
 			Reacquire: []messageview.ContinuationSummaryItem{
-				{Text: `Run recall(query="handle:command#10") before retrying the inventory check`, ThroughOrd: 10},
-				{Text: `Run recall(history={"through_ord":12,"message_id":"report-5","format":"record"})`, ThroughOrd: 10},
+				{Text: `Run recall(query="handle:command#10") before retrying the inventory check`},
+				{Text: `Run recall(history={"through_ord":12,"message_id":"report-5","format":"record"})`},
 			},
 		},
 		Sources: []messageview.ContinuationSource{
