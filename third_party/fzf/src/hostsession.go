@@ -199,11 +199,10 @@ type HostSession struct {
 
 	env map[string]string
 
-	settled     bool
-	exitCode    int
-	exitErr     error
-	finalOutput []byte
-	done        chan struct{}
+	settled  bool
+	exitCode int
+	exitErr  error
+	done     chan struct{}
 	closeMu  sync.Mutex
 	closed   bool
 	bgWG     sync.WaitGroup
@@ -254,12 +253,11 @@ func NewHostSession(ctx context.Context, opts *HostOptions, cols, rows int, inpu
 		}
 		_ = out.Close()
 		s := &HostSession{
-			opts:        opts,
-			out:         out,
-			settled:     true,
-			exitCode:    code,
-			finalOutput: slices.Clone(popupOut),
-			done:        make(chan struct{}),
+			opts:     opts,
+			out:      out,
+			settled:  true,
+			exitCode: code,
+			done:     make(chan struct{}),
 		}
 		close(s.done)
 		return s, nil
@@ -607,15 +605,6 @@ func (s *HostSession) Close() error {
 	return nil
 }
 
-// OutputBytes returns a copy of the raw settled selection payload emitted by
-// the session, separate from rendered terminal display frames. It is empty on
-// cancellation or no-match settlement and never trims or filters payload bytes.
-func (s *HostSession) OutputBytes() []byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.finalOutput)
-}
-
 // ListenAddr returns the bound listener address, if --listen is active.
 func (s *HostSession) ListenAddr() string {
 	s.mu.Lock()
@@ -701,11 +690,6 @@ func (s *HostSession) settleLocked(code int, err error, finalOutput string) {
 	s.settled = true
 	s.exitCode = code
 	s.exitErr = err
-	if finalOutput != "" {
-		s.finalOutput = []byte(finalOutput)
-	} else {
-		s.finalOutput = nil
-	}
 
 	// Clear screen and emit final accepted output (if any) before closing pipe.
 	if finalOutput != "" {

@@ -648,9 +648,9 @@ func TestFzfHostAcceptPayloadByteFraming(t *testing.T) {
 			testutil.FailErr(t, "Write keys", err)
 
 			waitErr := pty.Wait()
-			display := <-displayCh
-			if len(display) == 0 {
-				t.Fatalf("expected non-empty rendered display stream")
+			drained := []byte(<-displayCh)
+			if len(drained) == 0 {
+				t.Fatalf("expected non-empty drained PTY stream")
 			}
 
 			gotCode := 0
@@ -665,9 +665,28 @@ func TestFzfHostAcceptPayloadByteFraming(t *testing.T) {
 				t.Fatalf("exit code = %d, want %d (err=%v)", gotCode, tc.wantCode, waitErr)
 			}
 
-			gotOut := pty.OutputBytes()
-			if !bytes.Equal(gotOut, tc.wantOut) {
-				t.Fatalf("OutputBytes() = %x (%q), want %x (%q)", gotOut, string(gotOut), tc.wantOut, string(tc.wantOut))
+			const frameSep = "\x1b[2J\x1b[H"
+			idx := bytes.LastIndex(drained, []byte(frameSep))
+			if idx < 0 {
+				t.Fatalf("drained stream missing frame boundary %q: %q", frameSep, string(drained))
+			}
+			lastFrame := drained[idx+len(frameSep):]
+			if tc.wantCode == 0 {
+				wantSettlement := append([]byte(frameSep), tc.wantOut...)
+				if !bytes.HasSuffix(drained, wantSettlement) {
+					t.Fatalf("drained stream suffix mismatch:\n got last frame = %x (%q)\nwant payload    = %x (%q)",
+						lastFrame, string(lastFrame), tc.wantOut, string(tc.wantOut))
+				}
+				if !bytes.Equal(lastFrame, tc.wantOut) {
+					t.Fatalf("settlement payload bytes = %x (%q), want %x (%q)",
+						lastFrame, string(lastFrame), tc.wantOut, string(tc.wantOut))
+				}
+			} else {
+				// Cancel must emit no settlement frame: the last frame remains a rendered TUI screen.
+				if !bytes.HasPrefix(lastFrame, []byte("> ")) || !bytes.HasSuffix(lastFrame, []byte("\x1b[1;3H")) {
+					t.Fatalf("cancel emitted unexpected final frame (expected rendered TUI, no settlement): %x (%q)",
+						lastFrame, string(lastFrame))
+				}
 			}
 		})
 	}

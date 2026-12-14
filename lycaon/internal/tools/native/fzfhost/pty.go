@@ -395,10 +395,6 @@ func (p *NativePTY) Cmd() *exec.Cmd { return nil }
 // Session returns the underlying HostSession for state/listener inspection.
 func (p *NativePTY) Session() *fzf.HostSession { return p.session }
 
-// OutputBytes returns the exact raw settled payload bytes emitted by the native
-// fzf session, separate from PTY display frames (empty on cancel/no-match).
-func (p *NativePTY) OutputBytes() []byte { return p.session.OutputBytes() }
-
 // Classification returns the resolved FzfClassification for this session.
 func (p *NativePTY) Classification() commandmode.FzfClassification { return p.classification }
 
