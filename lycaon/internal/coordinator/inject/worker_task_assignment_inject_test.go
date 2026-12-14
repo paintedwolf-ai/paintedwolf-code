@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,14 +28,48 @@ func testWorkerCharter(goal string) api.WorkerTaskCharter {
 
 func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	inventory := `{"scan_ids":["scan-1"],"groups":[{"id":"group:unmentioned","level":"unknown"}],"next_offset":50}`
+	webReader, err := prompts.DeclaredReader(nil, "web_research")
+	testutil.FailErr(t, "DeclaredReader web_research", err)
+	if webReader.Facts()["profile_has_recall_scan_findings"] != true {
+		t.Fatalf("web_research must authorize scan.findings continuation, got %v", webReader.Facts()["profile_has_recall_scan_findings"])
+	}
 	out, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
-		Reader: testWorkerReader(t), SessionID: "parent", ProjectDir: t.TempDir(), AgentType: "web-researcher", WorkerJobID: "worker",
+		Reader: webReader, SessionID: "parent", ProjectDir: t.TempDir(), AgentType: "web-researcher", WorkerJobID: "worker",
 		Charter: testWorkerCharter("Challenge the single coordinator claim"), Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
 		ScanInventory: inventory,
 	})
 	testutil.FailErr(t, "render inventory assignment", err)
-	if !strings.Contains(out, inventory) || !strings.Contains(out, "scan.findings") {
-		t.Fatalf("independent inventory or continuation view missing: %s", out)
+	if !strings.Contains(out, inventory) {
+		t.Fatalf("independent inventory missing: %s", out)
+	}
+	if !strings.Contains(out, "`recall` (`record.view: \"scan.findings\"`)") || !strings.Contains(out, "offset: next_offset") {
+		t.Fatalf("authorized scan.findings continuation missing: %s", out)
+	}
+	if strings.Contains(out, "scan_query") {
+		t.Fatalf("retired scan_query must not appear: %s", out)
+	}
+
+	// Without scan.findings authorization (rootless), inventory stays intact while continuation is omitted.
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	noFindingsReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: profiles, RootCount: 0, HasGit: false, WebSearch: true,
+	}, prompts.TurnProjection{ProfileID: "web_research", Declared: true})
+	testutil.FailErr(t, "NewReader rootless web_research", err)
+	if noFindingsReader.Facts()["profile_has_recall_scan_findings"] != false {
+		t.Fatalf("rootless web_research must not authorize scan.findings, got %v", noFindingsReader.Facts()["profile_has_recall_scan_findings"])
+	}
+	outNoFindings, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
+		Reader: noFindingsReader, SessionID: "parent", ProjectDir: t.TempDir(), AgentType: "web-researcher", WorkerJobID: "worker",
+		Charter: testWorkerCharter("Challenge the single coordinator claim"), Scope: api.TaskScope{Mode: api.TaskScopeModeRead},
+		ScanInventory: inventory,
+	})
+	testutil.FailErr(t, "render rootless inventory assignment", err)
+	if !strings.Contains(outNoFindings, inventory) {
+		t.Fatalf("independent inventory must survive when continuation is unauthorized: %s", outNoFindings)
+	}
+	if strings.Contains(outNoFindings, "scan.findings") {
+		t.Fatalf("unauthorized scan.findings continuation must be omitted: %s", outNoFindings)
 	}
 }
 
