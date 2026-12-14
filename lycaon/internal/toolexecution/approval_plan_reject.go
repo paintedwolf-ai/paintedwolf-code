@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
@@ -62,11 +61,5 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 	}
-	decision := &platform.PolicyDecision{
-		Blocked: true, RejectCode: approval.DenyCode,
-		RejectData: denyRejectData(eval, approval), BlockReason: approval.DenyCode.String(),
-		Approval: approval,
-	}
-	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolprofiles.PolicyBlockReject(decision, tool, tc.Identity.Agent))
+	return e.rejectPolicyBlock(ctx, eval, ruleDenyDecision(eval, approval))
 }

@@ -103,6 +103,17 @@ func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult
 	}
 }
 
+// A malformed block is a policy error. Only validated refusals reach the
+// authorization ledger and the rejection renderer.
+func (e *Approvals) rejectPolicyBlock(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
+	rej, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
+	if err != nil {
+		return err
+	}
+	e.recordToolDenied(ctx, eval, decision, decision.Approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, eval.ToolName, eval.ProfileID, eval.ToolArgs, rej)
+}
+
 // stageDenyRule refuses a program stage that a deny rule names, before the
 // run, even when the stage's profile would refuse it once reached.
 func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, args map[string]any, tc tools.ToolContext, confReq confine.Request) error {
@@ -118,8 +129,7 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 		return err
 	}
 	decision := ruleDenyDecision(eval, approval)
-	e.Approvals.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	return e.Approvals.rejectPolicyBlock(ctx, eval, decision)
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {
