@@ -10,20 +10,19 @@ hosts: [coordinator, worker]
 **Choose the next read from the question and existing evidence.**
 
 {% if profile_has_summarize %}
-- **Explain a named file or area** → `summarize` with `path` and the task argument.
-- **Explain an area found through search** → summarize its containing path.
+- **Named file or area** → `summarize` (`path` + task); for a search hit, summarize its containing path.
 {% endif %}
 {% if profile_has_command %}
-- **Locate an unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks every attached folder), then scope the next read.
+- **Unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks attached folders), then scope the read.
 {% endif %}
 {% if profile_has_survey_repo %}
-- **Cannot name a destination** → `survey_repo`, then inspect the relevant destination.
+- **No destination yet** → `survey_repo`, then inspect it.
 {% endif %}
 {% if profile_has_command %}
-- **Path in hand is JSON or YAML and you need fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for a verbatim anchor.
+- **JSON/YAML fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for verbatim anchors.
 {% endif %}
 {% if profile_has_scan_drilldown and profile_has_recall %}
-- **Board shows `Scan: complete`** and the question is those findings → **`recall`** (`scan.summary`, then `scan.findings`). Do not start a threat-model from `scan.list`.
+- **`Scan: complete` findings** → `recall` (`scan.summary`, then `scan.findings`); do not start from `scan.list`.
 {% endif %}
 
-Cite what a numbered read or drill tool returned; a summary or digest orients only.
+Cite numbered read/drill output; summaries orient only.
