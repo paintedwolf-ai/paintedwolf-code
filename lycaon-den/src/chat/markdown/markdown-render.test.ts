@@ -821,7 +821,7 @@ describe("literal HTML comment handling", () => {
     expect(literalCode).toContain("&lt;!-- fenced --&gt;");
 
     const ordinaryMarkup = renderMarkdownHtml(
-      "<div>ordinary</div> **bold**",
+      "<div>ordinary</div>\n\n**bold**",
       { literalHtml: true },
     );
     expect(ordinaryMarkup).toContain("&lt;div&gt;ordinary&lt;/div&gt;");
