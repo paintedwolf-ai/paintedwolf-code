@@ -11666,32 +11666,6 @@ type SubmitEditorDocumentUpdateRequest struct {
 	StateVector []byte `json:"state_vector,omitempty"`
 }
 
-// SummarizeCoverage Indexed coverage and represented material; warming views have unknown totals
-type SummarizeCoverage struct {
-	// warming | ready | failed; omitted for file, pattern, or inline summaries
-	CatalogState string `json:"catalog_state,omitempty"`
-	// Counts describe a completed indexed generation while reconciliation runs
-	CatalogRefreshing bool   `json:"catalog_refreshing,omitempty"`
-	Complete          bool   `json:"complete"`
-	CatalogRevision   uint64 `json:"catalog_revision,omitempty"`
-	// Indexed files for directory views
-	FilesTotal       int `json:"files_total,omitempty"`
-	FilesRepresented int `json:"files_represented,omitempty"`
-	DefinitionsTotal int `json:"definitions_total,omitempty"`
-	AnchorsReturned  int `json:"anchors_returned,omitempty"`
-	// Matching files observed across pattern pages
-	MatchingFilesObserved int `json:"matching_files_observed,omitempty"`
-	// Matching lines observed so far within source read budgets, including prior pattern pages
-	MatchesObserved      int `json:"matches_observed,omitempty"`
-	MatchSamplesReturned int `json:"match_samples_returned,omitempty"`
-	ChildrenTotal        int `json:"children_total,omitempty"`
-	ChildrenReturned     int `json:"children_returned,omitempty"`
-	// Cursor used for this view
-	Cursor string `json:"cursor,omitempty"`
-	// Scope-bound continuation for the next directory or pattern page
-	NextCursor string `json:"next_cursor,omitempty"`
-}
-
 // SyncEditorDocumentRequest
 type SyncEditorDocumentRequest struct {
 	ClientID    string `json:"client_id"`

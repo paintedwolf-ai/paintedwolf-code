@@ -123,10 +123,6 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 			}
 			add(output, true)
 		}
-	case "edit", "replace-lines":
-		option("--path", true)
-	case "code-rewrite":
-		option("--path", !flag("--dry-run"))
 	}
 	return targets
 }
