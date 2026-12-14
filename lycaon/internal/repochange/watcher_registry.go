@@ -250,7 +250,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
-			slog.WarnContext(ctx, "worktree watch could not start", "root", key, "err", err)
+			slog.WarnContext(ctx, "worktree watch could not start", "root_hash", observability.OpaqueRootHash(key), "error_class", watchErrorClass(err))
 		}
 		return
 	}
@@ -392,7 +392,7 @@ func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktr
 	w.setTruncated(missing)
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch seeded",
-		"root", key, "directories", len(eligible), "watched", coverage.Watched, "unwatched", coverage.Truncated)
+		"root_hash", observability.OpaqueRootHash(key), "directories", len(eligible), "watched", coverage.Watched, "unwatched", coverage.Truncated)
 }
 
 // seedCandidate is one registrable catalog directory and its sort depth.
