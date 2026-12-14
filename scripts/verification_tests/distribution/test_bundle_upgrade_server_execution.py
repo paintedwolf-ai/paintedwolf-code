@@ -25,6 +25,7 @@ class ServerTests(unittest.TestCase):
             with serving({"/updates/preview/key-1/latest.json": payload}, certificate, key, log, port=0) as server:
                 self.assertEqual(server.socket.context.minimum_version, ssl.TLSVersion.TLSv1_2)
                 context = ssl.create_default_context(cafile=str(ca))
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 connection = socket.create_connection(server.server_address)
                 with context.wrap_socket(connection, server_hostname=HOST) as stream:
                     self.assertIn(stream.version(), ("TLSv1.2", "TLSv1.3"))
