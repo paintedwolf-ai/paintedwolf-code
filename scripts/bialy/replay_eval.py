@@ -57,13 +57,12 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "coordinator-benchmark"))
+import decision_head_contract  # noqa: E402
 import rows as rowfile  # noqa: E402
-from corpus import Corpus  # noqa: E402
-import vocab_catalog  # noqa: E402
+from corpus import Corpus, KINDS  # noqa: E402
 
-TURN_LOAD_HEAD = vocab_catalog.decision_head_names()[0]
-VETO_KIND = vocab_catalog.decision_kind_names()[0]
+TURN_LOAD_HEAD = decision_head_contract.preload_head_name()
+VETO_KIND = decision_head_contract.veto_kind_name(declared_kinds=KINDS)
 
 
 class Engine:
