@@ -30,9 +30,10 @@ type Guard struct {
 
 // Input is one decision input with the typed identity that produces it.
 type Input struct {
-	Expr     string
-	Producer string
-	Resolved bool
+	Expr      string
+	Producer  string
+	Resolved  bool
+	FieldCall bool // a decision on the result of an injected function, not the field itself
 }
 
 // Producers returns the resolved producer identities on this route.

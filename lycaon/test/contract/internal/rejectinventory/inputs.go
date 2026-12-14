@@ -101,7 +101,7 @@ func (s *scan) callInputs(d funcDecl, call *ast.CallExpr, depth int) []Input {
 		out = append(out, Input{Expr: expr, Producer: fn.FullName(), Resolved: true})
 	case funcField(info, call.Fun) != nil:
 		// An injected function field is the typed decision boundary it names.
-		out = append(out, Input{Expr: expr, Producer: selectionProducer(funcField(info, call.Fun)), Resolved: true})
+		out = append(out, Input{Expr: expr, Producer: selectionProducer(funcField(info, call.Fun)), Resolved: true, FieldCall: true})
 	default:
 		if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
 			out = append(out, s.identInputs(d, id, depth)...)
