@@ -1,6 +1,6 @@
 ---
 name: secure-a-feature
-description: Enforce API permissions, tenant isolation, input limits and sensitive field handling when changing an endpoint, import, export or background job.
+description: Enforce tenant access, input limits and field privacy in APIs, exports and jobs.
 ---
 
 # Secure a feature

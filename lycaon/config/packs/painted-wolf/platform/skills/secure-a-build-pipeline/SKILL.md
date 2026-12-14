@@ -1,6 +1,6 @@
 ---
 name: secure-a-build-pipeline
-description: Harden CI workflows, runner permissions, build credentials, dependency integrity and artifact provenance across pull requests and releases.
+description: Check CI permissions, runner trust, dependencies and release provenance.
 ---
 
 # Secure a build pipeline

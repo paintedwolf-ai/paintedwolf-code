@@ -1,6 +1,6 @@
 ---
 name: use-secrets-without-reading-them
-description: Generate, request, pass, rotate, or revoke credentials as managed secret variables and references in commands, headers, env vars, and config files without seeing values.
+description: Generate, supply, rotate and revoke managed credentials via opaque references.
 ---
 
 # Use secrets without reading them

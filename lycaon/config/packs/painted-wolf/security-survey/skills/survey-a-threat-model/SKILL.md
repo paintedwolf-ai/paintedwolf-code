@@ -1,6 +1,6 @@
 ---
 name: survey-a-threat-model
-description: Model trust boundaries in source or review a diff for security regressions and classify findings against the project’s threat model.
+description: Trace trust boundaries and classify security findings in source or a diff.
 ---
 
 # Survey a threat model

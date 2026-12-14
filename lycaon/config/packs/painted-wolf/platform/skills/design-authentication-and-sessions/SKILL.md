@@ -1,6 +1,6 @@
 ---
 name: design-authentication-and-sessions
-description: Design or change sign-in, identity provider callbacks, session cookies, logout, account recovery and revocation.
+description: Handle sign-in, callbacks, cookies, recovery, logout and revocation.
 ---
 
 # Design authentication and sessions
