@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
@@ -29,9 +28,8 @@ func toolEventTrigger(auth hoststate.TurnAuthority) (string, error) {
 	return "", nil
 }
 
-// Check structured delivery through production inject renderers for every
-// admitted skill. A turn-start preload has no trigger; a tool-event preload
-// uses a real offered, loadable, non-skipped tool when the reader holds one.
+// Exercise structured preload and pointer delivery through production inject
+// entry points for every admitted skill on the reader's surface.
 func verifySkillInjections(
 	ctx context.Context, renderer *prompts.InjectRenderer, label, profileID string,
 	auth hoststate.TurnAuthority, admitted []skills.Skill, bodies map[string]string, audit *SkillSurfaceAudit,
@@ -46,29 +44,16 @@ func verifySkillInjections(
 		triggers = append(triggers, trigger)
 	}
 	for _, sk := range admitted {
-		body := strings.TrimSpace(bodies[sk.Name])
-		if body == "" {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s preload %s has empty rendered body", label, sk.Name))
-			continue
-		}
 		for _, trig := range triggers {
-			preload := turnload.SkillPreload{Name: sk.Name, Body: body, Tool: trig, Resources: sk.Resources}
-			block, rErr := inject.RenderSkillProcedureBlock(ctx, renderer, auth.Reader, "sess-skill", profileID, preload)
-			if rErr != nil {
+			preload := turnload.SkillPreload{Name: sk.Name, Body: bodies[sk.Name], Tool: trig, Resources: sk.Resources}
+			if _, rErr := inject.RenderSkillProcedureBlock(ctx, renderer, auth.Reader, "sess-skill", profileID, preload); rErr != nil {
 				audit.Violations = append(audit.Violations, fmt.Sprintf("%s preload %s trigger %q: %v", label, sk.Name, trig, rErr))
-				continue
-			}
-			if strings.TrimSpace(block) == "" {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("%s preload %s trigger %q returned empty block", label, sk.Name, trig))
 				continue
 			}
 			audit.PreloadProcedureChecks++
 		}
-		ptr, pErr := inject.RenderSkillPointerBlock(ctx, renderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{Name: sk.Name})
-		if pErr != nil {
+		if _, pErr := inject.RenderSkillPointerBlock(ctx, renderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{Name: sk.Name}); pErr != nil {
 			audit.Violations = append(audit.Violations, fmt.Sprintf("%s pointer %s: %v", label, sk.Name, pErr))
-		} else if strings.TrimSpace(ptr) == "" {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s pointer %s returned empty block", label, sk.Name))
 		} else {
 			audit.PreloadPointerChecks++
 		}

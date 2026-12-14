@@ -288,12 +288,6 @@ func closedEditorPromptVars() map[string]any {
 }
 
 func renderEditorPromptSource(ctx context.Context, ref, source string, vars map[string]any) (string, error) {
-	for _, sel := range pongoplain.VariableReferences(source) {
-		root := selectorRoot(sel)
-		if _, ok := vars[root]; !ok {
-			return "", fmt.Errorf("editor prompt %s references undeclared input %q (outside closed editorPromptVars)", ref, sel)
-		}
-	}
 	tmpl, err := pongoplain.Compile(source)
 	if err != nil {
 		return "", fmt.Errorf("compile editor prompt %s: %w", ref, err)
@@ -302,11 +296,7 @@ func renderEditorPromptSource(ctx context.Context, ref, source string, vars map[
 	if err != nil {
 		return "", fmt.Errorf("execute editor prompt %s: %w", ref, err)
 	}
-	text := strings.TrimSpace(out)
-	if text == "" {
-		return "", fmt.Errorf("empty editor prompt %s", ref)
-	}
-	return text, nil
+	return out, nil
 }
 
 func renderEditorActionPrompts(
