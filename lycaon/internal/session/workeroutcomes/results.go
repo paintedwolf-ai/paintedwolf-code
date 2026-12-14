@@ -264,7 +264,7 @@ func (m *Results) RoundRunning(jobID string) bool {
 	if !ok || task == nil {
 		return false
 	}
-	return task.Status == api.WorkerStatusPending || task.Status == api.WorkerStatusRunning
+	return !task.Status.IsTerminal()
 }
 
 func (m *Results) workerName(ctx context.Context, jobID string) string {

@@ -45,14 +45,19 @@ func (l *WorkerCycles) workerCycleIdle(ctx context.Context, sessionID, completin
 		return true
 	}
 	sess, err := deps.GetSession(ctx, sessionID)
-	if err != nil || sess == nil {
+	if err != nil {
+		slog.WarnContext(ctx, "worker cycle session lookup failed; treating cycle as unknown (not idle)",
+			"component", "coordinator_loop", "session_id", sessionID, "error", err)
+		return false
+	}
+	if sess == nil {
 		return true
 	}
 	idle, err := deps.WorkerCycleIdle(ctx, sess, completingJobID)
 	if err != nil {
-		slog.WarnContext(ctx, "worker cycle read failed; treating the cycle as idle so the wake is not stranded",
+		slog.WarnContext(ctx, "worker cycle read failed; treating cycle as unknown (not idle)",
 			"component", "coordinator_loop", "session_id", sessionID, "error", err)
-		return true
+		return false
 	}
 	return idle
 }
