@@ -55,27 +55,27 @@ func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
 		}
 	})
 
-	t.Run("generic recall with object args falls back to result line", func(t *testing.T) {
+	t.Run("non-scan recall preserves receipt.path precedence", func(t *testing.T) {
+		ev := runRecallEvent(
+			t,
+			"generic-receipt",
+			json.RawMessage(`{"query":"handle:read#1"}`),
+			`[recall#3] {"receipt":{"path":"src/main.go"},"results":[]}`,
+		)
+		if ev.Err || ev.Summary != "src/main.go" {
+			t.Fatalf("non-scan recall with receipt.path event = %+v, want src/main.go", ev)
+		}
+	})
+
+	t.Run("generic recall without receipt falls back to result line", func(t *testing.T) {
 		ev := runRecallEvent(
 			t,
 			"generic-args",
 			json.RawMessage(`{"query":"handle:read#1"}`),
-			`[recall#3] {"results":[]}`,
+			`[recall#4] {"results":[]}`,
 		)
 		if ev.Err || ev.Summary != `{"results":[]}` {
 			t.Fatalf("generic recall with object args event = %+v, want result line", ev)
-		}
-	})
-
-	t.Run("generic recall with single-line scalar args summarizes inline args", func(t *testing.T) {
-		ev := runRecallEvent(
-			t,
-			"generic-inline",
-			json.RawMessage(`"handle:read#1"`),
-			`[recall#4] no matching records`,
-		)
-		if ev.Err || !strings.Contains(ev.Summary, "handle:read#1") {
-			t.Fatalf("generic recall with single-line args event = %+v, want inline args in summary", ev)
 		}
 	})
 }

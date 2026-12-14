@@ -62,6 +62,8 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 		return strings.TrimSpace(argStr(a, "agent_type") + ": " + obj), false
 	case "scan_list", "scan_summary", "scan_query", "scan_compare", "scan_pack":
 		return scanSummary(r), false
+	case "pack_board":
+		return "board", false
 	case "recall":
 		if rec, ok := r["record"].(map[string]any); ok {
 			if view, _ := rec["view"].(string); strings.HasPrefix(view, "scan.") {
@@ -71,12 +73,7 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 				return "scan", false
 			}
 		}
-		if s := inlineArgs(args); s != "" && s != "{}" {
-			return truncate(s, 60), false
-		}
-		return truncate(oneLine(stripToolTag(result)), 60), false
-	case "pack_board":
-		return "board", false
+		fallthrough
 	default:
 		if p := receiptStr(r, "path"); p != "" {
 			return p, false
