@@ -14,7 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"gopkg.in/yaml.v3"
 )
 
 // PC11ReferenceCeilingViolation localizes one independent reference ceiling
@@ -324,27 +326,248 @@ func pc11CountShippedFiles(counter promptcachesim.UnitCounter, relPaths ...strin
 	return total, nil
 }
 
+type pc11RawSurfaceDef struct {
+	Floor []string `yaml:"floor"`
+}
+
+type pc11RawToolProfile struct {
+	Tools map[string]any `yaml:"tools"`
+}
+
+func pc11LoadActiveToolLists() (askTools, buildTools, parkTools, workerTools []string, err error) {
+	surfRaw, err := config.Read(config.Rel("packs/painted-wolf/platform/host/coordinator-surfaces.yaml"))
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("read coordinator-surfaces.yaml: %w", err)
+	}
+	var surfaces map[string]pc11RawSurfaceDef
+	if err := yaml.Unmarshal(surfRaw, &surfaces); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("decode coordinator-surfaces.yaml: %w", err)
+	}
+	askTools = surfaces["observe_investigate"].Floor
+	buildTools = surfaces["implement_investigate"].Floor
+	parkTools = surfaces["implement_park"].Floor
+	if len(askTools) == 0 || len(buildTools) == 0 || len(parkTools) == 0 {
+		return nil, nil, nil, nil, fmt.Errorf("coordinator-surfaces.yaml missing required floor lists (ask=%d build=%d park=%d)",
+			len(askTools), len(buildTools), len(parkTools))
+	}
+
+	profRaw, err := config.Read(config.Rel("packs/painted-wolf/platform/tools/profiles/explore_readonly.yaml"))
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("read explore_readonly.yaml: %w", err)
+	}
+	var prof pc11RawToolProfile
+	if err := yaml.Unmarshal(profRaw, &prof); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("decode explore_readonly.yaml: %w", err)
+	}
+	for name, val := range prof.Tools {
+		if s, ok := val.(string); ok && s == "sticky" {
+			workerTools = append(workerTools, name)
+		}
+	}
+	sort.Strings(workerTools)
+	if len(workerTools) == 0 {
+		return nil, nil, nil, nil, fmt.Errorf("explore_readonly.yaml missing sticky worker tools")
+	}
+	return askTools, buildTools, parkTools, workerTools, nil
+}
+
+func pc11CountToolSchemaTokens(catalog *toolschema.Config, counter promptcachesim.UnitCounter, names []string) (int, error) {
+	total := 0
+	for _, name := range names {
+		meta, ok := catalog.ToolMeta(name)
+		if !ok {
+			continue
+		}
+		raw, err := json.Marshal(map[string]any{
+			"name":         meta.Name,
+			"description":  meta.Description,
+			"input_schema": meta.ArgsSchema,
+		})
+		if err != nil {
+			return 0, fmt.Errorf("marshal tool schema %q: %w", name, err)
+		}
+		n, err := counter.Count(string(raw))
+		if err != nil {
+			return 0, fmt.Errorf("count tool schema %q: %w", name, err)
+		}
+		total += n
+	}
+	return total, nil
+}
+
+type pc11ScriptedOccurrenceSizes struct {
+	firstUserPrompt    int
+	requestToolsTask   int
+	fanoutDispatch3    int
+	updateProgress     int
+	catModTurnMin      int
+	catModTurnCap      int
+	writeImplTurn      int
+	recallIndexTurn    int
+	recallRecordTurn   int
+	workerReadTurn     int
+	workerCompleteTurn int
+}
+
+func pc11CountPair(counter promptcachesim.UnitCounter, a, b string) (int, error) {
+	na, err := counter.Count(a)
+	if err != nil {
+		return 0, err
+	}
+	nb, err := counter.Count(b)
+	if err != nil {
+		return 0, err
+	}
+	return na + nb, nil
+}
+
+func measurePC11ScriptedOccurrences(
+	workload, windowMode string,
+	chunkThreshold int,
+	counter promptcachesim.UnitCounter,
+) (pc11ScriptedOccurrenceSizes, error) {
+	var firstPrompt string
+	switch workload {
+	case "review_short":
+		firstPrompt = "Inspect pkg/mod001.go through pkg/mod037.go, recall H48Anchor001, and summarize findings."
+	case "implementation_long":
+		firstPrompt = "Inspect pkg/mod001.go through pkg/mod296.go, apply pkg/impl_applied.go, close progress p1, and recall H48Anchor001."
+	case "restart_mid_session":
+		firstPrompt = "Inspect pkg/mod001.go through pkg/mod149.go and checkpoint at call 150."
+	case "worker_fanout":
+		firstPrompt = "Load task, dispatch 3 repo-researcher workers for worker_a.go, worker_b.go, worker_c.go, and close progress p1."
+	default:
+		firstPrompt = "Inspect repository modules."
+	}
+	firstTok, err := counter.Count(firstPrompt)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	reqTaskTok, err := pc11CountPair(counter,
+		`{"id":"call_wf_load_task","name":"request_tools","arguments":{"need":"task"}}`,
+		`{"role":"tool","tool_call_id":"call_wf_load_task","content":{"loaded":["task"]}}`,
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	fanoutTok, err := pc11CountPair(counter,
+		`[{"id":"call_wf_a","name":"task","arguments":{"profile":"repo-researcher","name":"worker-a","prompt":"Inspect worker_a.go and report WorkerAnchorA."}},`+
+			`{"id":"call_wf_b","name":"task","arguments":{"profile":"repo-researcher","name":"worker-b","prompt":"Inspect worker_b.go and report WorkerAnchorB."}},`+
+			`{"id":"call_wf_c","name":"task","arguments":{"profile":"repo-researcher","name":"worker-c","prompt":"Inspect worker_c.go and report WorkerAnchorC."}}]`,
+		`{"worker_a":{"status":"started"},"worker_b":{"status":"started"},"worker_c":{"status":"started"}}`,
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	updProgTok, err := pc11CountPair(counter,
+		`{"id":"call_wf_progress_done","name":"update_progress","arguments":{"update":[{"id":"p1","state":"done"}]}}`,
+		`{"role":"tool","tool_call_id":"call_wf_progress_done","content":{"ok":true,"items":[{"id":"p1","state":"done"}]}}`,
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	filler := ""
+	if workload == "implementation_long" {
+		if windowMode == "1m_explicit" {
+			filler = strings.Repeat("// sustained explicit-1M implementation verification evidence line\n", 48)
+		} else {
+			filler = strings.Repeat("// implementation module verification evidence line\n", 14)
+		}
+	}
+	modFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\n%s", filler)
+	modCall := `{"id":"call_h48_001","type":"function","function":{"name":"command","arguments":"{\"command\":\"cat pkg/mod001.go\"}"}}`
+	modEnv := `{"role":"tool","tool_call_id":"call_h48_001","content":{"exit_code":0,"stdout":"","stderr":"","source_ref":"transcript:1:1"}}`
+	modFileTok, err := counter.Count(modFile)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	modCallTok, err := counter.Count(modCall)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	modEnvTok, err := counter.Count(modEnv)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	writeImplTok, err := pc11CountPair(counter,
+		fmt.Sprintf(`{"id":"call_h48_write_296","name":"command","arguments":{"command":"printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go"}}`, windowMode),
+		`{"role":"tool","tool_call_id":"call_h48_write_296","content":{"exit_code":0,"stdout":"","stderr":""}}`,
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	recIdxTok, err := pc11CountPair(counter,
+		`{"id":"call_h48_rec_idx","name":"recall","arguments":{"history":{"through_ord":900,"search":"H48Anchor001"}}}`,
+		`{"role":"tool","tool_call_id":"call_h48_rec_idx","content":{"matches":[{"message_id":"msg-1","source_seq":1,"snippet":"func H48Anchor001() string"}]}}`,
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	recBodyTok, err := pc11CountPair(counter,
+		`{"id":"call_h48_rec_body","name":"recall","arguments":{"history":{"through_ord":900,"message_id":"msg-1","source_seq":1,"format":"record","body_runes":4096}}}`,
+		fmt.Sprintf(`{"role":"tool","tool_call_id":"call_h48_rec_body","content":{"message_id":"msg-1","source_seq":1,"body":%q}}`, modFile),
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	workerReadTok, err := pc11CountPair(counter,
+		`{"id":"call_w_a_1","name":"command","arguments":{"command":"cat worker_a.go"}}`,
+		"package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n",
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	workerCompTok, err := pc11CountPair(counter,
+		`{"id":"call_w_a_2","name":"complete_leg","arguments":{"status":"complete","summary":"Verified WorkerAnchorA with HIDDEN_WORKER_A_9101 in worker_a.go."}}`,
+		`{"role":"tool","tool_call_id":"call_w_a_2","content":{"ok":true}}`,
+	)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+
+	return pc11ScriptedOccurrenceSizes{
+		firstUserPrompt:    firstTok,
+		requestToolsTask:   min(chunkThreshold, reqTaskTok),
+		fanoutDispatch3:    min(chunkThreshold, fanoutTok),
+		updateProgress:     min(chunkThreshold, updProgTok),
+		catModTurnMin:      modFileTok + modCallTok,
+		catModTurnCap:      min(chunkThreshold, modFileTok+modCallTok+modEnvTok),
+		writeImplTurn:      min(chunkThreshold, writeImplTok),
+		recallIndexTurn:    min(chunkThreshold, recIdxTok),
+		recallRecordTurn:   min(chunkThreshold, max(recBodyTok, 256)),
+		workerReadTurn:     min(chunkThreshold, workerReadTok),
+		workerCompleteTurn: min(chunkThreshold, workerCompTok),
+	}, nil
+}
+
 type pc11ExecutableSourceCounts struct {
 	coordStandingMin    int
 	coordStandingDriver int
 	workerStandingMin   int
-	turnPayloadMin      int
-	turnPayloadCap      int
-	recallTurnCap       int
+	occ                 pc11ScriptedOccurrenceSizes
 	volatileTailBase    int
 	volatileTailWorkers int
 	workerVolatileTail  int
 }
 
-// measurePC11ExecutableScriptedSources counts shipped repo prompt files,
-// deterministic host_48cell_matrix_test.go fixture generators, and Decision 001
-// volatile-tail structures using counter — zero candidate wire reading and zero
-// hand-typed magic constants.
+// measurePC11ExecutableScriptedSources counts actual shipped prompt files,
+// active tool JSON schemas from toolschema.LoadBundled() filtered by
+// coordinator-surfaces.yaml and explore_readonly.yaml, deterministic
+// host_48cell_matrix_test.go occurrence payloads, and shipped volatile-tail
+// guidance templates — zero candidate capture reading and zero invented padding.
 func measurePC11ExecutableScriptedSources(
 	workload, windowMode string,
 	cfg ConfigBudgetSnapshot,
 	profile promptcachesim.ResolvedProfile,
-	framingAllowance int,
 	counter promptcachesim.UnitCounter,
 ) (pc11ExecutableSourceCounts, error) {
 	askPromptTokens, err := pc11CountShippedFiles(counter,
@@ -359,7 +582,7 @@ func measurePC11ExecutableScriptedSources(
 	buildPromptTokens, err := pc11CountShippedFiles(counter,
 		"packs/painted-wolf/platform/agents/prompts/coordinator-core.md",
 		"packs/painted-wolf/platform/agents/prompts/coordinator-surface-build.md",
-		"packs/painted-wolf/platform/agents/prompts/coordinator-mode-implement-investigate.md",
+		"packs/painted-wolf/implement/agents/prompts/coordinator-mode-implement-investigate.md",
 		"packs/painted-wolf/platform/agents/prompts/_shell.md",
 	)
 	if err != nil {
@@ -373,7 +596,27 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
-	// Measure the deterministic AGENTS.md fixtures written by host_48cell_matrix_test.go.
+	catalog, err := toolschema.LoadBundled()
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, fmt.Errorf("load bundled tool schemas: %w", err)
+	}
+	askTools, buildTools, _, workerTools, err := pc11LoadActiveToolLists()
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	askToolTok, err := pc11CountToolSchemaTokens(catalog, counter, askTools)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	buildToolTok, err := pc11CountToolSchemaTokens(catalog, counter, buildTools)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	workerToolTok, err := pc11CountToolSchemaTokens(catalog, counter, workerTools)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+
 	agentsMDTokens := 0
 	if workload == "review_short" || workload == "implementation_long" {
 		rootMD, err := counter.Count(strings.Repeat("Review policy rule. ", 200))
@@ -387,59 +630,36 @@ func measurePC11ExecutableScriptedSources(
 		agentsMDTokens = rootMD + nestedMD
 	}
 
-	// Deferred tool-surface sizing derived from shipped prompt-budgets.yaml limits.
-	buildToolSurfaceTokens := cfg.CoordinatorToolsLimitBytes / 4
-	askToolSurfaceTokens := cfg.CoordinatorToolsLimitBytes / 8
-	workerToolSurfaceTokens := cfg.WorkerToolsLimitBytes / 8
+	occ, err := measurePC11ScriptedOccurrences(workload, windowMode, cfg.ChunkTokenThreshold, counter)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 
-	// Measure scripted per-turn file + tool-call/result payload directly from the
-	// host_48cell_matrix_test.go generators.
-	filler := ""
-	if workload == "implementation_long" {
-		if windowMode == "1m_explicit" {
-			filler = strings.Repeat("// sustained explicit-1M implementation verification evidence line\n", 48)
-		} else {
-			filler = strings.Repeat("// implementation module verification evidence line\n", 14)
-		}
-	}
-	sampleFile := fmt.Sprintf("package h48pkg\n\n// source: pkg/mod001.go\nfunc H48Anchor001() string { return \"v-001\" }\n%s", filler)
-	sampleToolCall := `{"id":"call_h48_001","type":"function","function":{"name":"command","arguments":"{\"command\":\"cat pkg/mod001.go\"}"}}`
-	sampleToolEnv := `{"role":"tool","tool_call_id":"call_h48_001","content":{"exit_code":0,"stdout":"","stderr":"","source_ref":"transcript:1:1"}}`
-	fileTok, err := counter.Count(sampleFile)
+	// Count actual shipped volatile tail guidance templates (zero invented padding).
+	execStateTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/execution-state.md")
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	callTok, err := counter.Count(sampleToolCall)
+	spawnInjectTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/platform/guidance/implement-spawn.md")
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	envTok, err := counter.Count(sampleToolEnv)
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
-	}
-	turnMin := fileTok + callTok
-	turnCap := min(cfg.ChunkTokenThreshold, fileTok+callTok+envTok+framingAllowance/2)
-
-	// Measure Decision 001 uncached volatile tail templates + framingAllowance.
-	askVolatileSample := "<current_datetime>2026-12-14T00:00:00Z</current_datetime>\n" +
-		"<workspace_context>branch=main dirty=false files_indexed=40 mode=ask</workspace_context>\n"
-	buildVolatileSample := askVolatileSample +
-		"<progress>\n- [in_progress] p1: inspect repository modules, verify behavior, and close progress cleanly\n</progress>\n" +
-		"<workflow_status>phase=implement_investigate active_workers=0 pending_approvals=0 " +
-		strings.Repeat("step_state=active ", 56) + "</workflow_status>\n"
-	workerStatusBlock := strings.Repeat(
-		"<worker id=\"worker-a\" profile=\"repo-researcher\" state=\"running\" task=\"Inspect worker_a.go and report WorkerAnchorA.\" summary=\"reading workspace fixture and verifying anchor output\"/>\n",
-		16,
+	boardTok, err := pc11CountShippedFiles(counter,
+		"packs/painted-wolf/platform/guidance/board-orientation.md",
+		"packs/painted-wolf/platform/shared/partials/pack-board-legend.md",
 	)
-	askVolTok, err := counter.Count(askVolatileSample)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	buildVolTok, err := counter.Count(buildVolatileSample)
+	threeWorkerRowsTok, err := counter.Count(
+		"- worker-a (repo-researcher): running — Inspect worker_a.go and report WorkerAnchorA.\n" +
+			"- worker-b (repo-researcher): running — Inspect worker_b.go and report WorkerAnchorB.\n" +
+			"- worker-c (repo-researcher): running — Inspect worker_c.go and report WorkerAnchorC.\n",
+	)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	workerStatusTok, err := counter.Count(workerStatusBlock)
+	workerPreambleTok, err := pc11CountShippedFiles(counter, "packs/painted-wolf/security/guidance/worker-task-preamble.md")
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
@@ -447,29 +667,66 @@ func measurePC11ExecutableScriptedSources(
 	minEligible := profile.Bounds.MinEligible
 	isBuild := workload == "implementation_long" || workload == "worker_fanout"
 	coordPrompt := askPromptTokens
-	coordTools := askToolSurfaceTokens
-	volatileBase := askVolTok
+	coordTools := askToolTok
+	volatileBase := execStateTok
 	if isBuild {
 		coordPrompt = buildPromptTokens
-		coordTools = buildToolSurfaceTokens
-		volatileBase = buildVolTok
+		coordTools = buildToolTok
+		volatileBase = execStateTok + spawnInjectTok
 	}
 
 	coordDriver := coordPrompt + agentsMDTokens + coordTools
 	coordMin := max(minEligible, coordPrompt+agentsMDTokens)
-	workerMin := max(minEligible, workerPromptTokens+workerToolSurfaceTokens)
+	workerMin := max(minEligible, workerPromptTokens+workerToolTok)
 
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:    coordMin,
 		coordStandingDriver: coordDriver,
 		workerStandingMin:   workerMin,
-		turnPayloadMin:      turnMin,
-		turnPayloadCap:      turnCap,
-		recallTurnCap:       min(cfg.ChunkTokenThreshold, max(turnCap, 1024)),
+		occ:                 occ,
 		volatileTailBase:    volatileBase,
-		volatileTailWorkers: volatileBase + workerStatusTok,
-		workerVolatileTail:  askVolTok,
+		volatileTailWorkers: volatileBase + boardTok + threeWorkerRowsTok,
+		workerVolatileTail:  workerPreambleTok,
 	}, nil
+}
+
+func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) (histCap, histMin int) {
+	if step == 1 {
+		return occ.firstUserPrompt, occ.firstUserPrompt
+	}
+	switch workload {
+	case "worker_fanout":
+		switch step {
+		case 2:
+			return occ.requestToolsTask, occ.requestToolsTask
+		case 3:
+			return occ.fanoutDispatch3, occ.fanoutDispatch3
+		default:
+			return occ.updateProgress, occ.updateProgress
+		}
+	case "implementation_long":
+		switch step {
+		case totalCoord - 3:
+			return occ.writeImplTurn, occ.writeImplTurn
+		case totalCoord - 2:
+			return occ.updateProgress, occ.updateProgress
+		case totalCoord - 1:
+			return occ.recallIndexTurn, occ.recallIndexTurn
+		case totalCoord:
+			return occ.recallRecordTurn, occ.recallRecordTurn
+		default:
+			return occ.catModTurnCap, occ.catModTurnMin
+		}
+	default: // review_short, restart_mid_session
+		switch step {
+		case totalCoord - 1:
+			return occ.recallIndexTurn, occ.recallIndexTurn
+		case totalCoord:
+			return occ.recallRecordTurn, occ.recallRecordTurn
+		default:
+			return occ.catModTurnCap, occ.catModTurnMin
+		}
+	}
 }
 
 // buildPC11ScriptedWorkloadPlanFromManifest derives a 100% candidate-independent
@@ -501,7 +758,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	hardCeiling := min(manifest.Window.EffectiveLiveBudgetTokens, maxForeground)
 	fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 
-	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, cfg, profile, framingAllowance, counter)
+	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, cfg, profile, counter)
 	if err != nil {
 		return pc11ScriptedWorkloadPlan{}, err
 	}
@@ -549,28 +806,24 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	firstCutStep := 0
 
 	for step := 1; step <= wSpec.coordCalls; step++ {
-		stepNewCap := src.turnPayloadCap
-		stepNewMin := src.turnPayloadMin
-		if workload != "worker_fanout" && (step == wSpec.coordCalls-2 || step == wSpec.coordCalls-1) {
-			stepNewCap = src.recallTurnCap
-		}
+		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepVolatile := src.volatileTailBase
-		if workload == "worker_fanout" && step == wSpec.coordCalls {
+		if workload == "worker_fanout" && step >= 3 {
 			stepVolatile = src.volatileTailWorkers
 		}
-		stepTailTotal := stepVolatile + framingAllowance
+		stepPerSendOverhead := stepVolatile + framingAllowance
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if coordStandingDriver+curHistDriver+stepNewCap+stepTailTotal > hardCeiling {
+		if coordStandingDriver+curHistDriver+stepNewCap+stepPerSendOverhead > hardCeiling {
 			authorizedCut = true
 			cutCount++
 			if firstCutStep == 0 {
 				firstCutStep = step
 			}
-			targetRoom := max(0, hardCeiling-fitReserve-coordStandingDriver-stepNewCap-stepTailTotal)
+			targetRoom := max(0, hardCeiling-fitReserve-coordStandingDriver-stepNewCap-stepPerSendOverhead)
 			retDriver := min(curHistDriver, targetRoom)
 			retCap = min(curHistCap, targetRoom)
 			retMin = min(curHistMin, retCap)
@@ -578,6 +831,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			curHistCap = retCap
 			curHistMin = retMin
 		}
+		// Accrue ONLY actual scripted history tokens (never volatile tail or framing overhead).
 		curHistDriver += stepNewCap
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
@@ -606,6 +860,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		for wOrd := 1; wOrd <= 3; wOrd++ {
 			for turn := 1; turn <= 2; turn++ {
 				workerStep++
+				wTok := src.occ.workerReadTurn
+				if turn == 2 {
+					wTok = src.occ.workerCompleteTurn
+				}
 				steps = append(steps, pc11ScriptedStepSpec{
 					producer:                modelcall.ProducerWorker,
 					occurrenceIndex:         turn,
@@ -614,8 +872,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					checkpoint:              pc11CheckpointLabel(workload, string(modelcall.ProducerWorker), wSpec.coordCalls, workerStep),
 					standingWriteCapTokens:  workerStandingCap,
 					minStableStandingTokens: workerStandingMin,
-					newHistoryCapTokens:     src.turnPayloadCap,
-					minStableHistoryPerTurn: src.turnPayloadMin,
+					newHistoryCapTokens:     wTok,
+					minStableHistoryPerTurn: wTok,
 					volatileTailTokens:      src.workerVolatileTail,
 					framingAllowanceTokens:  192,
 					stepGap:                 2 * time.Second,
@@ -1477,16 +1735,6 @@ func buildPC11SyntheticReviewShortPlan(
 	return pc11ScriptedWorkloadPlan{inputs: inputs, steps: steps}
 }
 
-func makeSyntheticPassingReviewShortReceipt(
-	t *testing.T,
-	winSpec host48WindowSpec,
-	routeKind string,
-	mut pc11SyntheticMutator,
-) PairedCaptureReceipt {
-	t.Helper()
-	return makeSyntheticCoordinatorReceipt(t, "review_short", 40, 37, false, winSpec, routeKind, pc11SyntheticStandingTokens, pc11SyntheticTurnTokens, mut)
-}
-
 func makeSyntheticCoordinatorReceipt(
 	t *testing.T,
 	workload string,
@@ -1494,10 +1742,13 @@ func makeSyntheticCoordinatorReceipt(
 	writeVerified bool,
 	winSpec host48WindowSpec,
 	routeKind string,
-	standingTokens, turnTokens int,
+	standingTokens, firstTurnTokens, turnTokens int,
 	mut pc11SyntheticMutator,
 ) PairedCaptureReceipt {
 	t.Helper()
+	if firstTurnTokens <= 0 {
+		firstTurnTokens = turnTokens
+	}
 	modelID := "claude-sonnet-4-6"
 	path := "/v1/messages"
 	hasVolatileTail := true
@@ -1515,8 +1766,12 @@ func makeSyntheticCoordinatorReceipt(
 	exchanges := make([]PairedCapturedExchange, 0, coordCalls+1)
 	history := make([]string, 0, coordCalls)
 	for step := 1; step <= coordCalls; step++ {
+		toks := turnTokens
+		if step == 1 {
+			toks = firstTurnTokens
+		}
 		turnPrefix := fmt.Sprintf("turn-%03d ", step)
-		padLen := max(0, turnTokens*4-len(turnPrefix))
+		padLen := max(0, toks*4-len(turnPrefix))
 		history = append(history, turnPrefix+strings.Repeat("x", padLen))
 
 		standing := baseStanding
@@ -1666,20 +1921,29 @@ func runPC11MutationSuiteForPlan(
 	plan pc11ScriptedWorkloadPlan,
 	sched promptcachesim.PriceSchedule,
 	counter promptcachesim.UnitCounter,
+	firstTurnTokens, turnTokens int,
 	strictCostCheck bool,
 ) {
 	t.Helper()
-	control := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{})
+	makeRec := func(mut pc11SyntheticMutator) PairedCaptureReceipt {
+		return makeSyntheticCoordinatorReceipt(t, "review_short", 40, 37, false, winSpec, routeKind, pc11SyntheticStandingTokens, firstTurnTokens, turnTokens, mut)
+	}
+	control := makeRec(pc11SyntheticMutator{})
 	controlRep := evaluatePC11ReferenceCeilingWithPlan(control, winSpec, routeKind, plan, sched, counter)
 	if !controlRep.Passed || len(controlRep.Violations) != 0 {
 		t.Fatalf("%s clean control receipt failed reference ceiling gate: %+v", routeKind, controlRep.Violations)
 	}
 
 	t.Run("replace_early_retained_history_without_cut", func(t *testing.T) {
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+		mutated := makeRec(pc11SyntheticMutator{
 			mutateHistory: func(step int, h []string) []string {
 				if step == 20 && len(h) > 0 {
-					h[0] = "rewritten-early-history-" + h[0][len("rewritten-early-history-"):]
+					const marker = "rewritten-early-history-"
+					if len(h[0]) > len(marker) {
+						h[0] = marker + h[0][len(marker):]
+					} else {
+						h[0] = marker
+					}
 				}
 				return h
 			},
@@ -1699,7 +1963,7 @@ func runPC11MutationSuiteForPlan(
 
 	t.Run("extra_unauthorized_history_item_within_cap", func(t *testing.T) {
 		extraItem := strings.Repeat("unauthorized_hist ", 256) // ~1,152 tokens, well under 98,304 live cap
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+		mutated := makeRec(pc11SyntheticMutator{
 			mutateHistory: func(step int, h []string) []string {
 				if step == 15 {
 					return append(h, extraItem)
@@ -1723,7 +1987,7 @@ func runPC11MutationSuiteForPlan(
 
 	t.Run("extra_uncached_chunk_within_input_cap", func(t *testing.T) {
 		chunk := strings.Repeat("extra_uncached_chunk ", 400) // ~2,100 tokens, well under 98,304 live cap
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+		mutated := makeRec(pc11SyntheticMutator{
 			extraTail: func(step int) string {
 				if step == 10 {
 					return chunk
@@ -1743,7 +2007,7 @@ func runPC11MutationSuiteForPlan(
 
 	if routeKind == "direct_claude" {
 		t.Run("missing_eligible_history_tier_amid_high_reads", func(t *testing.T) {
-			mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+			mutated := makeRec(pc11SyntheticMutator{
 				omitHistoryMarker: func(step int) bool { return step == 20 },
 			})
 			rep := evaluatePC11ReferenceCeilingWithPlan(mutated, winSpec, routeKind, plan, sched, counter)
@@ -1757,7 +2021,7 @@ func runPC11MutationSuiteForPlan(
 		})
 
 		t.Run("excess_warm_writes_beyond_authorized_content", func(t *testing.T) {
-			mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+			mutated := makeRec(pc11SyntheticMutator{
 				mutateStanding: func(step int, standing string) string {
 					if step == 15 {
 						return "mutated-warm-standing " + standing
@@ -1813,7 +2077,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 
 		t.Run("exact_script/"+routeKind, func(t *testing.T) {
 			plan := buildPC11SyntheticReviewShortPlan(winSpec, routeKind, modelID, manifest, profile, sched)
-			runPC11MutationSuiteForPlan(t, winSpec, routeKind, plan, sched, counter, true)
+			runPC11MutationSuiteForPlan(t, winSpec, routeKind, plan, sched, counter, pc11SyntheticTurnTokens, pc11SyntheticTurnTokens, true)
 		})
 
 		t.Run("production_manifest_plan/"+routeKind, func(t *testing.T) {
@@ -1821,7 +2085,9 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				"review_short", winSpec, routeKind, modelID, cfg, manifest, profile, sched, counter,
 			)
 			testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest", planErr)
-			runPC11MutationSuiteForPlan(t, winSpec, routeKind, plan, sched, counter, false)
+			firstTok := plan.steps[1].newHistoryCapTokens
+			turnTok := plan.steps[2].newHistoryCapTokens
+			runPC11MutationSuiteForPlan(t, winSpec, routeKind, plan, sched, counter, firstTok, turnTok, false)
 		})
 	}
 
@@ -1840,32 +2106,79 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					"implementation_long", win32k, routeKind, modelID, cfg, man32k, profile, sched, counter,
 				)
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest 32k_auto", planErr)
-				if plan.firstAuthorizedCutStep < 15 || plan.firstAuthorizedCutStep > 60 {
-					t.Fatalf("implementation_long/32k_auto first_authorized_cut_step = %d, want realistic pre-cut warm window [15..60]", plan.firstAuthorizedCutStep)
+
+				// Derive expected first overflow strictly from scripted fit math.
+				hardCeiling := min(man32k.Window.EffectiveLiveBudgetTokens, plan.inputs.MaxForegroundInputTokens)
+				perSendBase := plan.inputs.ScriptedStandingTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
+				expectedFirstCut := 0
+				accHist := 0
+				for _, ps := range plan.steps {
+					if ps.producer != modelcall.ProducerCoordinator {
+						continue
+					}
+					if perSendBase+accHist+ps.newHistoryCapTokens > hardCeiling {
+						expectedFirstCut = ps.occurrenceIndex
+						break
+					}
+					accHist += ps.newHistoryCapTokens
 				}
-				if plan.authorizedCutCount <= 0 || plan.authorizedCutCount >= 100 {
-					t.Fatalf("implementation_long/32k_auto authorized_cut_count = %d, want non-degenerate count in (0, 100)", plan.authorizedCutCount)
+				if expectedFirstCut <= 2 || plan.firstAuthorizedCutStep != expectedFirstCut {
+					t.Fatalf("implementation_long/32k_auto first_authorized_cut_step = %d, want scripted overflow step %d (>2)",
+						plan.firstAuthorizedCutStep, expectedFirstCut)
 				}
+				if plan.authorizedCutCount <= 0 || plan.authorizedCutCount >= plan.inputs.ExpectedCoordCalls/2 {
+					t.Fatalf("implementation_long/32k_auto authorized_cut_count = %d, want bounded positive count < %d",
+						plan.authorizedCutCount, plan.inputs.ExpectedCoordCalls/2)
+				}
+
 				preCutStep := max(3, plan.firstAuthorizedCutStep/2)
-				// Evaluate a pre-cut prefix slice (steps 1..preCutStep) with matching plan prefix.
+				// Build a clean pre-cut prefix slice (session_title + coord steps 1..preCutStep)
+				// and evaluate through the exact same oracle pipeline.
 				subPlan := pc11ScriptedWorkloadPlan{
 					inputs:                 plan.inputs,
 					authorizedCutCount:     plan.authorizedCutCount,
 					firstAuthorizedCutStep: plan.firstAuthorizedCutStep,
 					steps:                  append([]pc11ScriptedStepSpec(nil), plan.steps[:preCutStep+1]...),
 				}
-				base := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, 256, pc11SyntheticMutator{})
-				mutated := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, 256, pc11SyntheticMutator{
+				// Use step-sized turns matching the scripted turn cap (first step <= firstUserPrompt, warm <= catModTurnCap).
+				firstTok := plan.steps[1].newHistoryCapTokens
+				turnTok := plan.steps[2].newHistoryCapTokens
+				base := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, firstTok, turnTok, pc11SyntheticMutator{})
+				mutated := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, firstTok, turnTok, pc11SyntheticMutator{
 					mutateHistory: func(step int, h []string) []string {
 						if step == preCutStep && len(h) > 0 {
-							h[0] = "unauthorized-pre-cut-rewrite-" + h[0][len("unauthorized-pre-cut-rewrite-"):]
+							const marker = "unauthorized-pre-cut-rewrite-"
+							if len(h[0]) > len(marker) {
+								h[0] = marker + h[0][len(marker):]
+							} else {
+								h[0] = marker
+							}
 						}
 						return h
 					},
 				})
-				baseRep := evaluatePC11ReferenceCeilingWithPlan(base, win32k, routeKind, subPlan, sched, counter)
-				mutRep := evaluatePC11ReferenceCeilingWithPlan(mutated, win32k, routeKind, subPlan, sched, counter)
+				evalSlice := func(rec PairedCaptureReceipt) PC11ReferenceCeilingCellReport {
+					rep := PC11ReferenceCeilingCellReport{
+						CellID: rec.Summary.CellID, Workload: rec.Summary.Workload, WindowMode: win32k.ID,
+						Route: routeKind, Model: modelID, Violations: make([]PC11ReferenceCeilingViolation, 0),
+					}
+					aligned := alignPC11PlanToCapturedExchanges(subPlan, rec.Exchanges, modelID)
+					refSteps, tierBoundsByLID := buildPC11ReferenceStepsFromPlan(subPlan, aligned, profile, sched)
+					state := replayPC11CandidateToOracle(&rep, rec, profile, counter, refSteps, tierBoundsByLID)
+					oracleRep := EvaluateWorkloadCost(rep.CellID, refSteps, state.candObs)
+					populatePC11ReportFromOracle(&rep, oracleRep, state, subPlan)
+					rep.Passed = len(rep.Violations) == 0
+					return rep
+				}
+				baseRep := evalSlice(base)
+				if !baseRep.Passed || len(baseRep.Violations) != 0 {
+					t.Fatalf("clean 32k_auto pre-cut control must pass with 0 violations, got: %+v", baseRep.Violations)
+				}
+				mutRep := evalSlice(mutated)
 				assertFixedPC11Allowed(t, baseRep.Allowed, mutRep.Allowed)
+				if mutRep.Passed {
+					t.Fatalf("expected pre-cut history rewrite at step %d (< first_cut=%d) to fail", preCutStep, plan.firstAuthorizedCutStep)
+				}
 				if !hasPC11Violation(mutRep.Violations, "I12", "missing_tier_hit", preCutStep) {
 					t.Fatalf("expected I12/missing_tier_hit for pre-cut history rewrite at step %d (< first_cut=%d), got %+v",
 						preCutStep, plan.firstAuthorizedCutStep, mutRep.Violations)
