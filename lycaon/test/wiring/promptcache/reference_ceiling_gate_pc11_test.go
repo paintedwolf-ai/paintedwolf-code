@@ -198,6 +198,7 @@ type pc11StreamResidency struct {
 type pc11ReferenceTierBounds struct {
 	minStandingNeed      int
 	minHistoryNeed       int
+	authorizedCut        bool
 	omissionNoticeTokens int
 }
 
@@ -254,13 +255,20 @@ func wireStandingSectionTokens(parsed *promptcachesim.ParsedRequest) int {
 	return total
 }
 
-// pc11TrailingOmissionNoticeTokens isolates ONLY proven host-written history
-// omission notices (omission_notice.go:245) that sit at the tail of OpenAI's
-// leading role=system preamble right before history. It never waives standing
-// loss; non-omission system messages remain in wireStandingEnd.
-func pc11TrailingOmissionNoticeTokens(rawBody []byte, profile promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) int {
+// pc11LeadingSystemCounts returns the count of contiguous leading role=system
+// messages before history on an automatic_prefix (OpenAI) wire body and the
+// token count of the extra trailing system messages appended beyond baselineCount
+// on an authorized cut (purely structural position/count provenance, zero text
+// inspection). On non-cut steps it always returns 0 extra tokens.
+func pc11LeadingSystemDeltaTokens(
+	rawBody []byte,
+	profile promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+	authorizedCut bool,
+	baselineLeadCount int,
+) (leadCount, extraTrailingTokens int) {
 	if profile.Lookup != promptcachesim.LookupAutomaticPrefix || len(rawBody) == 0 {
-		return 0
+		return 0, 0
 	}
 	var wire struct {
 		Messages []struct {
@@ -269,25 +277,26 @@ func pc11TrailingOmissionNoticeTokens(rawBody []byte, profile promptcachesim.Res
 		} `json:"messages"`
 	}
 	if err := json.Unmarshal(rawBody, &wire); err != nil {
-		return 0
+		return 0, 0
 	}
-	leadEnd := 0
-	for leadEnd < len(wire.Messages) && wire.Messages[leadEnd].Role == "system" {
-		leadEnd++
+	for leadCount < len(wire.Messages) && wire.Messages[leadCount].Role == "system" {
+		leadCount++
 	}
-	omissionTok := 0
-	for i := leadEnd - 1; i >= 0; i-- {
+	if !authorizedCut || baselineLeadCount <= 0 || leadCount <= baselineLeadCount {
+		return leadCount, 0
+	}
+	for i := baselineLeadCount; i < leadCount; i++ {
 		text, ok := wire.Messages[i].Content.(string)
-		if !ok || !strings.HasPrefix(text, "[host:omitted history ordinals ") {
-			break
+		if !ok {
+			return leadCount, 0
 		}
 		n, err := counter.Count(text)
 		if err != nil {
-			return 0
+			return leadCount, 0
 		}
-		omissionTok += n
+		extraTrailingTokens += n
 	}
-	return omissionTok
+	return leadCount, extraTrailingTokens
 }
 
 func extractPC11TierHits(
@@ -302,7 +311,11 @@ func extractPC11TierHits(
 			readPrefixEnd = iv.EndTokens
 		}
 	}
-	wireStandingEnd := max(0, wireStandingSectionTokens(parsed)-bounds.omissionNoticeTokens)
+	wireStandingEnd := wireStandingSectionTokens(parsed)
+	standingCheckEnd := wireStandingEnd
+	if bounds.authorizedCut && bounds.omissionNoticeTokens > 0 {
+		standingCheckEnd = max(0, wireStandingEnd-bounds.omissionNoticeTokens)
+	}
 	hits := make(map[string]bool, 2)
 
 	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
@@ -312,13 +325,12 @@ func extractPC11TierHits(
 		}
 		minEligible := profile.Bounds.MinEligible
 		standingMin := pc11AlignAutomaticRead(bounds.minStandingNeed, minEligible, blockSize)
-		wireStandingNeed := pc11AlignAutomaticRead(wireStandingEnd, minEligible, blockSize)
+		wireStandingNeed := pc11AlignAutomaticRead(standingCheckEnd, minEligible, blockSize)
 		if standingMin > 0 && readPrefixEnd >= standingMin && readPrefixEnd >= wireStandingNeed {
 			hits["standing"] = true
 		}
-		// Separate actual history coverage (readPrefixEnd > wireStandingEnd) from
-		// aligned expected coverage; never let an uncrossed block boundary disqualify
-		// an actual read that extended into history.
+		// Keep the UNMODIFIED wireStandingEnd for actual history coverage so a read
+		// ending at an omission notice can never satisfy a positive history requirement.
 		if readPrefixEnd > wireStandingEnd {
 			expectedAligned := pc11AlignAutomaticRead(wireStandingEnd+bounds.minHistoryNeed, minEligible, blockSize)
 			if bounds.minHistoryNeed == 0 || expectedAligned <= wireStandingEnd || readPrefixEnd >= expectedAligned {
@@ -2708,6 +2720,7 @@ func buildPC11ReferenceStepsFromPlan(
 		tierBoundsByLID[item.logicalID] = pc11ReferenceTierBounds{
 			minStandingNeed: eligibleStandingMin,
 			minHistoryNeed:  eligibleHistoryMin,
+			authorizedCut:   s.authorizedCut,
 		}
 	}
 
@@ -2945,6 +2958,7 @@ func replayPC11CandidateToOracle(
 		aggBins: promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
 	}
 	var prevTS time.Time
+	baselineLeadSystemByProducer := make(map[string]int, 4)
 
 	for i, ex := range receipt.Exchanges {
 		stepNum := i + 1
@@ -3006,7 +3020,13 @@ func replayPC11CandidateToOracle(
 		}
 
 		bounds := tierBoundsByLID[ex.LogicalID]
-		bounds.omissionNoticeTokens = pc11TrailingOmissionNoticeTokens(ex.RawBody, profile, counter)
+		leadCount, extraTrail := pc11LeadingSystemDeltaTokens(
+			ex.RawBody, profile, counter, bounds.authorizedCut, baselineLeadSystemByProducer[ex.Producer],
+		)
+		if !bounds.authorizedCut && leadCount > 0 && baselineLeadSystemByProducer[ex.Producer] == 0 {
+			baselineLeadSystemByProducer[ex.Producer] = leadCount
+		}
+		bounds.omissionNoticeTokens = extraTrail
 		tierHits := extractPC11TierHits(simRes.Intervals, parsed, profile, bounds)
 		if rs, ok := refByLID[ex.LogicalID]; ok {
 			for _, reqTier := range rs.RequiredTierHits {
@@ -4365,21 +4385,23 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 }
 
 // TestPC11CutStandingPreservationAndPlannerCalibration verifies:
-//  1. Isolating only a proven host-written history omission notice preserves the
-//     full aligned standing check on cuts, rejecting a partial standing miss even
-//     when readPrefixEnd >= standingMin (both automatic_prefix and direct_claude).
+//  1. Structural leading-system delta isolation on authorized cuts crosses a
+//     128-token block boundary, rejects false-positive subtraction on warm
+//     non-cut steps, rejects partial standing misses above standingMin on both
+//     routes, and preserves unmodified wireStandingEnd for history coverage.
 //  2. Calibration (+10% margin) is actively exercised through
-//     buildPC11ScriptedWorkloadPlanFromManifest (not only the helper) with cold-start
-//     and reboot boundaries.
+//     buildPC11ScriptedWorkloadPlanFromManifest with cold-start and Boot 2
+//     reboot (step 151) boundaries.
 func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 	pc11InstallScopedAnchorRegistry(t)
 	sched := mustSyntheticTariff(t)
 	counter := promptcachesim.NewFixtureCounter("pc11-cut-stand-char4", func(s string) int { return max(1, len(s)/4) })
 
-	// 1. Both routes: partial standing miss above standingMin must FAIL, while
-	//    full standing hit with a proven host-written omission notice PASSES.
-	standingText := strings.Repeat("S", 15000*4) // 15,000 tokens
-	omissionText := "[host:omitted history ordinals 1 through 4; no summary covers them]\nRecover via recall."
+	// 1. Standing = 15,000 (aligned 14,976); extra trailing system notice = 128 tokens
+	//    (total wireStandingEnd = 15,128 -> aligned 15,104 > 14,976, crossing a 128-token
+	//    alignment boundary so unadjusted wireStandingNeed would fail readPrefixEnd=14,976).
+	standingText := strings.Repeat("S", 15000*4)
+	noticeText := strings.Repeat("N", 128*4)
 	userText := strings.Repeat("U", 256*4)
 
 	autoProfile := resolvePairedReplayProfile("automatic_prefix", "gpt-5.4", sched)
@@ -4387,29 +4409,49 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 		"model": "gpt-5.4",
 		"messages": []map[string]any{
 			{"role": "system", "content": standingText},
-			{"role": "system", "content": omissionText},
+			{"role": "system", "content": noticeText},
 			{"role": "user", "content": userText},
 		},
 	})
 	testutil.FailErr(t, "marshal auto body", err)
 	autoParsed, err := promptcachesim.ParseOpenAIRequest(autoBody, autoProfile, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "parse auto body", err)
-	omissionTok := pc11TrailingOmissionNoticeTokens(autoBody, autoProfile, counter)
-	if omissionTok <= 0 {
-		t.Fatalf("expected positive trailing omission notice tokens, got %d", omissionTok)
+
+	// (a) False-positive control: on a warm non-cut step, extra trailing system
+	//     tokens MUST NOT be subtracted (extra == 0), so readPrefixEnd=14,976 fails
+	//     against unadjusted aligned 15,104.
+	if lead, extra := pc11LeadingSystemDeltaTokens(autoBody, autoProfile, counter, false, 1); lead != 2 || extra != 0 {
+		t.Fatalf("warm non-cut step: got lead=%d extra=%d, want (2, 0)", lead, extra)
 	}
-	autoBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 0, omissionNoticeTokens: omissionTok}
-	// Full aligned standing hit (14,976) passes despite trailing omission notice:
-	fullAutoHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, autoBounds)
+	warmNonCutBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 128, authorizedCut: false, omissionNoticeTokens: 128}
+	if hits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, warmNonCutBounds); hits["standing"] {
+		t.Fatal("automatic_prefix: warm non-cut step must NOT subtract omissionNoticeTokens")
+	}
+
+	// (b) Positive cut control crossing 128-token boundary: on an authorized cut
+	//     with baselineLeadCount=1, extra=128 is isolated structurally so 14,976 passes standing.
+	lead, extraTok := pc11LeadingSystemDeltaTokens(autoBody, autoProfile, counter, true, 1)
+	if lead != 2 || extraTok != 128 {
+		t.Fatalf("authorized cut delta: got lead=%d extra=%d, want (2, 128)", lead, extraTok)
+	}
+	cutBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 128, authorizedCut: true, omissionNoticeTokens: extraTok}
+	fullAutoHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 14976}}, autoParsed, autoProfile, cutBounds)
 	if !fullAutoHits["standing"] {
-		t.Fatal("automatic_prefix: expected full standing hit (14976) with proven omission notice to pass")
+		t.Fatal("automatic_prefix: expected full standing hit (14976) on authorized cut with 128-tok trailing notice to pass")
 	}
-	// Partial standing miss (10,240 >= standingMin 7,680, but < aligned true standing 14,976) MUST FAIL:
-	partialAutoHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 10240}}, autoParsed, autoProfile, autoBounds)
+	// (c) Unmodified wireStandingEnd for history: a read ending at the notice
+	//     (15,128 == wireStandingEnd) MUST NOT satisfy a positive history requirement.
+	atNoticeHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15128}}, autoParsed, autoProfile, cutBounds)
+	if atNoticeHits["history"] {
+		t.Fatal("automatic_prefix: read ending at omission notice (wireStandingEnd=15128) must NOT satisfy positive history requirement")
+	}
+	// (d) Partial standing miss above standingMin (10,240 >= 7,680, < 14,976) MUST FAIL.
+	partialAutoHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 10240}}, autoParsed, autoProfile, cutBounds)
 	if partialAutoHits["standing"] {
 		t.Fatal("automatic_prefix: partial standing miss (10240 < 14976) above standingMin (7680) must be rejected")
 	}
 
+	// (e) direct_claude: full standing hit passes; partial standing miss above standingMin fails.
 	directProfile := resolvePairedReplayProfile("direct_claude", "claude-sonnet-4-6", sched)
 	directBody, err := json.Marshal(map[string]any{
 		"model":  "claude-sonnet-4-6",
@@ -4421,20 +4463,17 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 	testutil.FailErr(t, "marshal direct body", err)
 	directParsed, err := promptcachesim.ParseAnthropicRequest(directBody, directProfile, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "parse direct body", err)
-	directBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 0}
-	fullDirectHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15000}}, directParsed, directProfile, directBounds)
-	if !fullDirectHits["standing"] {
+	directBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 0, authorizedCut: true}
+	if !extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 15000}}, directParsed, directProfile, directBounds)["standing"] {
 		t.Fatal("direct_claude: expected full standing hit (15000) to pass")
 	}
-	partialDirectHits := extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 10240}}, directParsed, directProfile, directBounds)
-	if partialDirectHits["standing"] {
+	if extractPC11TierHits([]promptcachesim.IntervalRecord{{Bin: "read", StartTokens: 0, EndTokens: 10240}}, directParsed, directProfile, directBounds)["standing"] {
 		t.Fatal("direct_claude: partial standing miss (10240 < 15000) above standingMin (7680) must be rejected")
 	}
 
 	// 2. Exercise calibration choice through buildPC11ScriptedWorkloadPlanFromManifest:
-	//    On implementation_long/32k_auto, calibrated warm turns trigger first fit
-	//    strictly earlier than an uncalibrated raw-input threshold, while Boot 1
-	//    step 1 remains uncalibrated with authorizedCut == false.
+	//    (a) implementation_long/32k_auto calibrated warm turns trigger strictly
+	//        before uncalibrated raw-input fit, while Boot 1 step 1 has no cut.
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	manifests, err := BuildAllowanceMatrix(cfg)
@@ -4466,6 +4505,17 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 	if plan.firstAuthorizedCutStep <= 2 || (uncalibratedFirst > 0 && plan.firstAuthorizedCutStep >= uncalibratedFirst) {
 		t.Fatalf("expected calibrated planner first cut (%d) strictly before uncalibrated raw-input fit (%d)",
 			plan.firstAuthorizedCutStep, uncalibratedFirst)
+	}
+	//    (b) restart_mid_session Boot 2 step 151 reboot calibration boundary through
+	//        the planner: on 1m_auto (0 Boot-1 cuts, uncalibrated Boot 2 step 151),
+	//        step 151 MUST NOT authorize a cut.
+	manRestart1mAuto, err := lookupAllowanceManifest(manifests, "restart_mid_session", "1m_auto")
+	testutil.FailErr(t, "lookup restart_mid_session/1m_auto", err)
+	win1mAuto := host48WindowSpec{ID: "1m_auto", WindowTokens: 1048576, WindowSource: compaction.WindowSourceAuto}
+	planRestart, err := buildPC11ScriptedWorkloadPlanFromManifest("restart_mid_session", win1mAuto, "automatic_prefix", "gpt-5.4", cfg, manRestart1mAuto, autoProfile, sched, counter)
+	testutil.FailErr(t, "plan restart_mid_session/1m_auto", err)
+	if planRestart.steps[151].authorizedCut {
+		t.Fatal("restart_mid_session/1m_auto Boot 2 step 151 must not authorize a cut (0 Boot-1 cuts, post-reboot uncalibrated)")
 	}
 }
 
