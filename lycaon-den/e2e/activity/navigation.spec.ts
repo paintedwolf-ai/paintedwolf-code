@@ -92,6 +92,8 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     return Math.abs((icon.top + icon.bottom - label.top - label.bottom) / 2);
   });
   expect(aligned).toBeLessThanOrEqual(1);
+  const header = stage.locator(".den-browse-chrome");
+  const listHeight = await header.evaluate(el => el.getBoundingClientRect().height);
   await captureActivity(stage, info, "empty");
   await create.press("Enter");
   const name = stage.getByTestId("standing-watch-name-input");
@@ -113,14 +115,21 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     ];
   });
   for (const edge of edges) expect(Math.abs(edge)).toBeLessThanOrEqual(1);
+  expect(await header.evaluate(el => el.getBoundingClientRect().height)).toBe(listHeight);
+  const controls = viewport.locator(".den-stage-activity-group .den-stage-activity-columns :is(.den-select__trigger, input)");
+  const widths = await controls.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().width));
+  expect(widths).toHaveLength(6);
+  expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(1);
   await captureActivity(stage, info, "new");
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-den-appearance", "dark");
+  await captureActivity(stage, info, "new-dark");
   await stage.getByRole("button", { name: /Run settings/ }).press("Enter");
   for (const width of [360, 320, 900]) {
     await sizeActivity(stage, width, 480);
     const last = stage.getByLabel(/Allow unpriced models/);
     await last.focus();
     await expect(last).toBeFocused();
-    await viewport.evaluate(box => { box.scrollTop = box.scrollHeight; });
     await expect.poll(async () => (await dimensions()).overflowX).toBe(0);
     await expect.poll(() => stage.evaluate(pane => {
       const control = pane.querySelector('input[type="checkbox"]')!.closest("label")!.getBoundingClientRect();
