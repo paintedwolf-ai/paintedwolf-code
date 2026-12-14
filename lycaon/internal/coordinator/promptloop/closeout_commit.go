@@ -123,6 +123,9 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 	binding := completionReportBinding(st)
 	assistantMsg.WorkflowRunID = binding.RunID
 	assistantMsg.CompletionReport = completionReportMeta(surfaceID, binding, report)
+	if l.Deps.VerificationSummary != nil {
+		assistantMsg.CompletionReport.VerificationSummary = l.Deps.VerificationSummary(ctx, sess, history)
+	}
 	report = guidance.BindCloseoutPresentArtifacts(report, history)
 	if len(report.ArtifactIDs) > 0 {
 		assistantMsg.ArtifactIDs = append([]string(nil), report.ArtifactIDs...)
