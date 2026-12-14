@@ -12,7 +12,7 @@ from scripts.harness.checkpoint_requests import approve_option, reject_with_guid
 
 __all__ = (
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
-    "secret_create_request", "tool_call", "worker_task",
+    "secret_create_request", "tool_call", "worker_task", "workflow_request",
 )
 
 
@@ -44,4 +44,14 @@ def worker_task(
         "agent_type": agent_type,
         "brief": {"goal": goal, "done_when": [done_when]},
         "scope": {"mode": mode, "paths": list(paths)},
+    }
+
+
+def workflow_request(workflow_id: str, version: str, request: str) -> dict[str, str]:
+    """Start a workflow with an initial request, without replacing an active run."""
+    return {
+        "operation_id": str(uuid4()),
+        "workflow_id": workflow_id,
+        "workflow_version": version,
+        "request": request,
     }

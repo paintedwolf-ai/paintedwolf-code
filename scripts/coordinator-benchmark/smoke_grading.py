@@ -6,6 +6,7 @@ import uuid
 import report
 import smoke_capabilities
 import smoke_workers
+from harness_requests import workflow_request
 from smoke_workers import invoke, pending
 from ledger import scripted_execution_errors
 from artifacts import retain_project
@@ -50,8 +51,10 @@ def record(application, session, receipt):
 
 def trajectory(application, spec, operation, controls, negative=None, alternative=None):
     session, project = application.session(spec)
-    admitted = application.request(f'/v1/sessions/{session}/workflow-runs',
-                                   {'operation_id':str(uuid.uuid4()),'workflow_id':spec['workflow_id'],'workflow_version':spec['workflow_version'],'request':spec['prompt']})
+    admitted = application.request(
+        f'/v1/sessions/{session}/workflow-runs',
+        workflow_request(spec['workflow_id'], spec['workflow_version'], spec['prompt']),
+    )
     receipts, steps, failed = plan(operation['workflow'], controls['workflow'], negative)
     if alternative:
         steps = alternative['steps']
