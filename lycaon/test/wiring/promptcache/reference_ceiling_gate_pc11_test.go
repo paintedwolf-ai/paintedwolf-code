@@ -16,17 +16,21 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/governance"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -455,21 +459,28 @@ func pc11CountToolSchemaTokens(catalog *toolschema.Config, counter promptcachesi
 }
 
 type pc11ScriptedOccurrenceSizes struct {
-	firstUserPrompt    int
-	requestToolsTask   int
-	fanoutDispatch3    int
-	updateProgress     int
-	catModFirstMin     int // step 2: mod001.go WITH hidden sentinel
-	catModFirstCap     int
-	catModTurnMin      int // step >= 3: mod002.go+ WITHOUT hidden sentinel
-	catModTurnCap      int
-	writeImplTurn      int
-	restartBoot2Turn   int
-	recallIndexTurn    int
-	recallRecordTurn   int
-	workerReadTurn     int
-	workerCompleteTurn int
+	firstUserPrompt  int
+	requestToolsTask int
+	fanoutDispatch3  int
+	updateProgress   int
+	catModFirstMin   int // step 2: mod001.go WITH hidden sentinel
+	catModFirstCap   int
+	catModTurnMin    int // step >= 3: mod002.go+ WITHOUT hidden sentinel
+	catModTurnCap    int
+	writeImplTurn    int
+	restartBoot2Turn int
+	recallIndexTurn  int
+	recallRecordTurn int
+	workerPromptTurn int
+	workerReadTurn   int
 }
+
+const (
+	// Fixed-width synthetic source metadata matching invocation.SourceRevisionForRoot
+	// (UUID:revision format) and SHA-256 root digest attached to settled tool receipts.
+	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:1"
+	pc11SynthSourceRootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+)
 
 func pc11CountPair(counter promptcachesim.UnitCounter, a, b string) (int, error) {
 	na, err := counter.Count(a)
@@ -507,55 +518,75 @@ func pc11CountAnthropicTurn(counter promptcachesim.UnitCounter, toolUseText stri
 // pc11ProjectCommandResultBlocks constructs a deterministic bound command
 // receipt matching host_48cell_matrix_test.go and projects it through the real
 // transcript.ProjectFor (projectCommandResult) path, returning every projected
-// tool content block and the underlying raw command JSON.
+// tool content block and the underlying raw command JSON (with handle tags).
 func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, error) {
 	const (
-		invID      = "00000000-0000-4000-8000-000000000001"
-		progID     = "00000000-0000-4000-8000-000000000002"
-		msgID      = "00000000-0000-4000-8000-000000000003"
-		rootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+		invID  = "00000000-0000-4000-8000-000000000001"
+		progID = "00000000-0000-4000-8000-000000000002"
+		msgID  = "00000000-0000-4000-8000-000000000003"
 	)
 	status := 0
-	rawObj := map[string]any{
-		"program_id": progID,
-		"state":      "completed",
-		"status":     status,
-		"stdout":     stdout,
-		"stderr":     "",
-		"outputs": []map[string]any{{
-			"stream":      "stdout",
-			"total_bytes": len(stdout),
-			"total_lines": strings.Count(stdout, "\n"),
-			"complete":    true,
-			"truncated":   false,
-			"output_path": "/tmp/pw-h48-cmd/out-00000001.log",
+	lineCount := strings.Count(stdout, "\n")
+	outcome := command.ProgramOutcome{
+		ResultVersion: 1,
+		Outcome:       "completed",
+		ProgramID:     progID,
+		DetailRef:     "program_receipt:" + progID,
+		State:         "completed",
+		Status:        status,
+		Stdout:        stdout,
+		Stderr:        "",
+		StdoutRef:     "stdout:" + progID,
+		Outputs: []api.CommandProgramOutputWindow{{
+			Stream:      "stdout",
+			Ref:         "stdout:" + progID,
+			OutputPath:  "/tmp/pw-h48-cmd/out-00000001.log",
+			TotalBytes:  int64(len(stdout)),
+			TotalLines:  lineCount,
+			Complete:    true,
+			Truncated:   false,
+			HeadEndByte: int64(len(stdout)),
+			HeadEndLine: lineCount,
 		}},
+		ExecutedChildren: 1,
+		ReplayAvailable:  true,
 	}
-	rawJSON, err := json.Marshal(rawObj)
+	rawBytes, err := literaljson.Marshal(outcome)
 	if err != nil {
 		return nil, "", fmt.Errorf("marshal bound command result: %w", err)
 	}
+	rawBody := string(rawBytes)
+	var handles []string
+	if stdout != "" {
+		handles = []string{"command#1", "read#1"}
+		rawBody = guidance.PrependHandleTag(guidance.PrependHandleTag(rawBody, "read#1"), "command#1")
+	} else {
+		handles = []string{"command#1"}
+		rawBody = guidance.PrependHandleTag(rawBody, "command#1")
+	}
 	msg := api.Message{
-		ID:      msgID,
-		Role:    api.MessageRoleTool,
-		Origin:  api.MessageOriginTool,
-		Content: string(rawJSON),
+		ID:              msgID,
+		Role:            api.MessageRoleTool,
+		Origin:          api.MessageOriginTool,
+		Content:         rawBody,
+		EvidenceHandles: handles,
 		ContentParts: []api.MessageContentPart{{
-			Content:   string(rawJSON),
+			Content:   rawBody,
 			Origin:    api.MessageOriginTool,
 			Authority: api.ContentAuthorityNone,
 		}},
 		ToolResult: &api.ToolResult{
 			ToolCallID: callID,
 			Tool:       "command",
+			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
 				ID:               invID,
 				Tool:             "command",
 				ToolCallID:       callID,
 				Invoked:          true,
 				Status:           api.InvocationStatusCompleted,
-				SourceRevision:   "rev-00000001",
-				SourceRootDigest: rootDigest,
+				SourceRevision:   pc11SynthSourceRevision,
+				SourceRootDigest: pc11SynthSourceRootDigest,
 				SourceVerdict:    "clean",
 			},
 			CommandProgram: &api.CommandProgramReceipt{
@@ -580,11 +611,11 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 	leakedRawReceipt := strings.Contains(toolMsg.Content, `"program_id"`)
 	hasStdout := stdout == "" || strings.Contains(toolMsg.Content, strings.TrimSpace(stdout))
 	hasInvocation := strings.Contains(toolMsg.Content, invID)
-	if toolMsg.Content == string(rawJSON) || leakedRawReceipt || !hasStdout || !hasInvocation {
+	if toolMsg.Content == rawBody || leakedRawReceipt || !hasStdout || !hasInvocation {
 		return nil, "", fmt.Errorf("transcript.ProjectFor structural check failed (raw=%v stdout=%v invocation=%v)",
 			leakedRawReceipt, hasStdout, hasInvocation)
 	}
-	return []string{toolMsg.Content}, string(rawJSON), nil
+	return []string{toolMsg.Content}, rawBody, nil
 }
 
 // pc11ProjectGenericToolBlocks projects a non-command tool result (with its
@@ -597,20 +628,26 @@ func pc11ProjectGenericToolBlocks(toolName, callID, body string) ([]string, erro
 		"00000000-0000-4000-8000-000000000011",
 		"00000000-0000-4000-8000-000000000012",
 		body,
+		nil,
 	)
 }
 
-func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body string) ([]string, error) {
+func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body string, handles []string) ([]string, error) {
 	if strings.TrimSpace(body) == "" {
 		return nil, fmt.Errorf("empty tool body for %s (%s)", toolName, callID)
 	}
+	tagged := body
+	for i := len(handles) - 1; i >= 0; i-- {
+		tagged = guidance.PrependHandleTag(tagged, handles[i])
+	}
 	msg := api.Message{
-		ID:      msgID,
-		Role:    api.MessageRoleTool,
-		Origin:  api.MessageOriginTool,
-		Content: body,
+		ID:              msgID,
+		Role:            api.MessageRoleTool,
+		Origin:          api.MessageOriginTool,
+		Content:         tagged,
+		EvidenceHandles: handles,
 		ContentParts: []api.MessageContentPart{{
-			Content:   body,
+			Content:   tagged,
 			Origin:    api.MessageOriginTool,
 			Authority: api.ContentAuthorityNone,
 		}},
@@ -619,11 +656,13 @@ func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body st
 			Tool:       toolName,
 			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
-				ID:         invID,
-				Tool:       toolName,
-				ToolCallID: callID,
-				Invoked:    true,
-				Status:     api.InvocationStatusCompleted,
+				ID:               invID,
+				Tool:             toolName,
+				ToolCallID:       callID,
+				Invoked:          true,
+				Status:           api.InvocationStatusCompleted,
+				SourceRevision:   pc11SynthSourceRevision,
+				SourceRootDigest: pc11SynthSourceRootDigest,
 			},
 		},
 	}
@@ -635,6 +674,11 @@ func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body st
 		}
 		if !m.ModelProjected || m.Content == "" || !strings.Contains(m.Content, body) || !strings.Contains(m.Content, invID) {
 			return nil, fmt.Errorf("transcript.ProjectFor structural check failed for %s (%s)", toolName, callID)
+		}
+		for _, h := range handles {
+			if !strings.Contains(m.Content, h) {
+				return nil, fmt.Errorf("transcript.ProjectFor missing handle %q for %s (%s)", h, toolName, callID)
+			}
 		}
 		return []string{m.Content}, nil
 	}
@@ -687,15 +731,16 @@ func pc11RenderRootAgentsMD() (string, error) {
 
 // pc11MeasureFanoutDispatch3 models the three separate task invocations from
 // host_48cell_matrix_test.go:1281-1291 using wiring.TaskToolArgs, authentic
-// taskEnqueueOutput results, and one bound transcript.ProjectFor receipt per
-// invocation with per-block token counting and per-result chunk capping.
+// taskEnqueueOutput results (scope_mode="read", [task#N] handle binding), and
+// one bound transcript.ProjectFor receipt per invocation with per-block token
+// counting and per-result chunk capping.
 func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitCounter) (int, error) {
 	specs := []struct {
-		callID, name, goal, invID, msgID string
+		callID, name, goal, handle, invID, msgID string
 	}{
-		{"call_wf_a", "worker-a", "Inspect worker_a.go and report WorkerAnchorA.", "00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000111"},
-		{"call_wf_b", "worker-b", "Inspect worker_b.go and report WorkerAnchorB.", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112"},
-		{"call_wf_c", "worker-c", "Inspect worker_c.go and report WorkerAnchorC.", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113"},
+		{"call_wf_a", "worker-a", "Inspect worker_a.go and report WorkerAnchorA.", "task#1", "00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000111"},
+		{"call_wf_b", "worker-b", "Inspect worker_b.go and report WorkerAnchorB.", "task#2", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112"},
+		{"call_wf_c", "worker-c", "Inspect worker_c.go and report WorkerAnchorC.", "task#3", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113"},
 	}
 	total := 0
 	for _, s := range specs {
@@ -709,14 +754,14 @@ func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitC
 			"worker":             s.name,
 			"agent_type":         orchestration.ProfileRepoResearcher,
 			"status":             "enqueued",
-			"scope_mode":         "read_only",
+			"scope_mode":         "read",
 			"sibling_files_live": false,
 			"workspace_kind":     "primary",
 		})
 		if err != nil {
 			return 0, fmt.Errorf("marshal task result %s: %w", s.callID, err)
 		}
-		blocks, err := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON))
+		blocks, err := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON), []string{s.handle})
 		if err != nil {
 			return 0, err
 		}
@@ -828,11 +873,13 @@ func pc11ProjectRecallBlocks(
 			Tool:       recall.ToolName,
 			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
-				ID:         invID,
-				Tool:       recall.ToolName,
-				ToolCallID: callID,
-				Invoked:    true,
-				Status:     api.InvocationStatusCompleted,
+				ID:               invID,
+				Tool:             recall.ToolName,
+				ToolCallID:       callID,
+				Invoked:          true,
+				Status:           api.InvocationStatusCompleted,
+				SourceRevision:   pc11SynthSourceRevision,
+				SourceRootDigest: pc11SynthSourceRootDigest,
 			},
 		},
 	}
@@ -906,11 +953,21 @@ func pc11MeasureRecallIndexTurn(
 	for _, e := range idxEntries {
 		idxBytes += len(e.Content)
 	}
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return 0, recall.Result{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	nextAction, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}).
+		RenderGuidance(context.Background(), "recall/record-request", nil)
+	if err != nil {
+		return 0, recall.Result{}, fmt.Errorf("render recall/record-request guidance: %w", err)
+	}
 	idxRes := recall.Result{
 		Resolution:  recall.ResolutionMatched,
 		ScopeStated: "this session only",
 		Count:       recall.Count{Value: len(idxEntries), Relation: recall.RelationExact},
 		History:     &recall.HistoryPage{Format: "index", Entries: idxEntries, ThroughOrd: 900, Recorded: true},
+		NextAction:  strings.TrimSpace(nextAction),
 		Receipt:     recall.Receipt{Tool: recall.ToolName, PathsTouched: len(idxEntries), BytesReturned: idxBytes},
 	}
 	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, mod001Handles, idxRes, false, "", "")
@@ -960,9 +1017,28 @@ func pc11MeasureRecallRecordTurn(
 	if err != nil {
 		return 0, err
 	}
+	const bodyRunes = 4096
+	totalRunes := utf8.RuneCountInString(storedEnvelope)
+	pageContent := pc11PreviewRunes(storedEnvelope, bodyRunes)
+	var nextOffset *int
+	var nextReq *recall.HistoryContinuation
+	if utf8.RuneCountInString(pageContent) < totalRunes {
+		n := utf8.RuneCountInString(pageContent)
+		nextOffset = &n
+		nextReq = &recall.HistoryContinuation{
+			History: recall.HistoryRequest{
+				Format:     "record",
+				BodyRunes:  bodyRunes,
+				ThroughOrd: selected.Record.ThroughOrd,
+				MessageID:  selected.Record.MessageID,
+				SourceSeq:  selected.Record.SourceSeq,
+				Offset:     n,
+			},
+		}
+	}
 	bodyArgsJSON, err := json.Marshal(map[string]any{
 		"history": map[string]any{
-			"body_runes":  4096,
+			"body_runes":  bodyRunes,
 			"format":      selected.Record.Format,
 			"message_id":  selected.Record.MessageID,
 			"source_seq":  selected.Record.SourceSeq,
@@ -976,6 +1052,8 @@ func pc11MeasureRecallRecordTurn(
 		Resolution:  recall.ResolutionMatched,
 		ScopeStated: "this session only",
 		Count:       recall.Count{Value: 1, Relation: recall.RelationExact},
+		Truncated:   nextOffset != nil,
+		NextRequest: nextReq,
 		History: &recall.HistoryPage{
 			Format: "record",
 			Entries: []recall.HistoryEntry{{
@@ -983,16 +1061,20 @@ func pc11MeasureRecallRecordTurn(
 				Ord:       selected.Ord,
 				Role:      selected.Role,
 				Handles:   selected.Handles,
-				Content:   storedEnvelope,
-				Runes:     utf8.RuneCountInString(storedEnvelope),
+				Content:   pageContent,
+				Runes:     totalRunes,
 				Seq:       selected.Record.SourceSeq,
 			}},
+			NextOffset: nextOffset,
 			ThroughOrd: selected.Record.ThroughOrd,
 			Recorded:   true,
 		},
-		Receipt: recall.Receipt{Tool: recall.ToolName, PathsTouched: 1, BytesReturned: len(storedEnvelope)},
+		Receipt: recall.Receipt{Tool: recall.ToolName, PathsTouched: 1, BytesReturned: len(pageContent), Truncated: nextOffset != nil},
 	}
-	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, selected.Handles, bodyRes, true, storedEnvelope, "command")
+	if bodyRes.Truncated {
+		bodyRes.Count.Relation = recall.RelationAtLeast
+	}
+	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, selected.Handles, bodyRes, true, pageContent, "command")
 	if err != nil {
 		return 0, err
 	}
@@ -1088,7 +1170,46 @@ func pc11MeasureModReadTurns(
 	return firstMin, min(chunkThreshold, mod001TurnCap), turnMin, min(chunkThreshold, mod002TurnCap), mod001RawJSON, nil
 }
 
-func pc11MeasureWorkerTurns(chunkThreshold int, counter promptcachesim.UnitCounter) (readTok, compTok int, err error) {
+func pc11RenderWorkerAssignmentPrompt() (string, error) {
+	const (
+		synthSessionID = "00000000-0000-4000-8000-000000000031"
+		synthJobID     = "00000000-0000-4000-8000-000000000032"
+	)
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	reader, err := prompts.DeclaredReader(nil, orchestration.ProfileRepoResearcher)
+	if err != nil {
+		return "", fmt.Errorf("declared reader for worker assignment: %w", err)
+	}
+	in := inject.WorkerTaskAssignmentInput{
+		Reader:      reader,
+		SessionID:   synthSessionID,
+		ProjectDir:  "/workspace",
+		WorkerName:  "worker-a",
+		AgentType:   orchestration.ProfileRepoResearcher,
+		WorkerJobID: synthJobID,
+		Scope:       api.TaskScope{Mode: "read"},
+		Charter: api.WorkerTaskCharter{
+			Goal:     "Inspect worker_a.go and report WorkerAnchorA.",
+			DoneWhen: []string{"Return grounded results for the focused assignment."},
+		},
+	}
+	return inject.RenderWorkerTaskAssignment(context.Background(), renderer, in)
+}
+
+func pc11MeasureWorkerTurns(chunkThreshold int, counter promptcachesim.UnitCounter) (promptTok, readTok int, err error) {
+	assignment, err := pc11RenderWorkerAssignmentPrompt()
+	if err != nil {
+		return 0, 0, err
+	}
+	promptTok, err = counter.Count(assignment)
+	if err != nil {
+		return 0, 0, err
+	}
 	workerFile := "package workerpkg\n\nconst hiddenWorkerA = \"HIDDEN_WORKER_A_9101\"\nfunc WorkerAnchorA() string { return hiddenWorkerA }\n"
 	wBlocks, _, err := pc11ProjectCommandResultBlocks("call_w_a_1", workerFile)
 	if err != nil {
@@ -1098,33 +1219,7 @@ func pc11MeasureWorkerTurns(chunkThreshold int, counter promptcachesim.UnitCount
 	if err != nil {
 		return 0, 0, err
 	}
-	wCompArgsJSON, err := json.Marshal(map[string]any{
-		"leg_status":     "complete",
-		"brief":          "Inspected worker_a.go and verified WorkerAnchorA.",
-		"objectives_met": []string{"inspect worker_a.go"},
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	wCompRaw, err := literaljson.Marshal(map[string]any{
-		"recorded":             true,
-		"leg_status":           "complete",
-		"findings_recorded":    0,
-		"findings_verified":    0,
-		"finding_dispositions": nil,
-	})
-	if err != nil {
-		return 0, 0, err
-	}
-	wCompBlocks, err := pc11ProjectGenericToolBlocks("complete_leg", "call_w_a_2", string(wCompRaw))
-	if err != nil {
-		return 0, 0, err
-	}
-	workerCompTok, err := pc11CountAnthropicTurn(counter, "complete_leg:"+string(wCompArgsJSON), wCompBlocks...)
-	if err != nil {
-		return 0, 0, err
-	}
-	return min(chunkThreshold, workerReadTok), min(chunkThreshold, workerCompTok), nil
+	return promptTok, min(chunkThreshold, workerReadTok), nil
 }
 
 func measurePC11ScriptedOccurrences(
@@ -1135,12 +1230,15 @@ func measurePC11ScriptedOccurrences(
 	// Route-specific AGENTS.md placement (no double-counting):
 	// - direct_claude: root AGENTS.md delivered in messages[0] under 5m history.
 	// - automatic_prefix: delivered as role=system message in standing prefix.
+	// Skip absent preHistoryAgentsMD so counter.Count("") does not add a phantom token.
 	firstPrompt := host48FirstPrompt(workload)
-	preHistoryAgentsMD := ""
-	if routeKind == "direct_claude" {
-		preHistoryAgentsMD = renderedRootAgentsMD
+	var firstTok int
+	var err error
+	if routeKind == "direct_claude" && renderedRootAgentsMD != "" {
+		firstTok, err = pc11CountPair(counter, renderedRootAgentsMD, firstPrompt)
+	} else {
+		firstTok, err = counter.Count(firstPrompt)
 	}
-	firstTok, err := pc11CountPair(counter, preHistoryAgentsMD, firstPrompt)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -1169,6 +1267,11 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
+	const synthProgressScopeID = "00000000-0000-4000-8000-000000000041"
+	updProgSnap := progress.ForRequest(
+		synthProgressScopeID,
+		progress.NewSnapshot("", progress.Row{ID: "p1", State: progress.ProgressStateDone, Label: "wiring test plan"}),
+	)
 	updProgRaw, err := literaljson.Marshal(map[string]any{
 		"status":                "updated",
 		"document_changed":      true,
@@ -1178,7 +1281,7 @@ func measurePC11ScriptedOccurrences(
 		"removed_item_ids":      []string{},
 		"acknowledged_results":  []string{},
 		"reconciliation_status": "clean",
-		"snapshot":              map[string]any{"items": []map[string]any{{"id": "p1", "state": "done"}}},
+		"snapshot":              updProgSnap,
 	})
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -1208,25 +1311,25 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	workerReadTok, workerCompTok, err := pc11MeasureWorkerTurns(chunkThreshold, counter)
+	workerPromptTok, workerReadTok, err := pc11MeasureWorkerTurns(chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	return pc11ScriptedOccurrenceSizes{
-		firstUserPrompt:    firstTok,
-		requestToolsTask:   min(chunkThreshold, reqTaskTok),
-		fanoutDispatch3:    fanoutTok,
-		updateProgress:     min(chunkThreshold, updProgTok),
-		catModFirstMin:     modFirstMin,
-		catModFirstCap:     modFirstCap,
-		catModTurnMin:      modTurnMin,
-		catModTurnCap:      modTurnCap,
-		writeImplTurn:      min(chunkThreshold, writeImplTok),
-		restartBoot2Turn:   min(chunkThreshold, restartBoot2Tok),
-		recallIndexTurn:    recIdxTok,
-		recallRecordTurn:   recBodyTok,
-		workerReadTurn:     workerReadTok,
-		workerCompleteTurn: workerCompTok,
+		firstUserPrompt:  firstTok,
+		requestToolsTask: min(chunkThreshold, reqTaskTok),
+		fanoutDispatch3:  fanoutTok,
+		updateProgress:   min(chunkThreshold, updProgTok),
+		catModFirstMin:   modFirstMin,
+		catModFirstCap:   modFirstCap,
+		catModTurnMin:    modTurnMin,
+		catModTurnCap:    modTurnCap,
+		writeImplTurn:    min(chunkThreshold, writeImplTok),
+		restartBoot2Turn: min(chunkThreshold, restartBoot2Tok),
+		recallIndexTurn:  recIdxTok,
+		recallRecordTurn: recBodyTok,
+		workerPromptTurn: workerPromptTok,
+		workerReadTurn:   workerReadTok,
 	}, nil
 }
 
@@ -1636,9 +1739,9 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		for wOrd := 1; wOrd <= 3; wOrd++ {
 			for turn := 1; turn <= 2; turn++ {
 				workerStep++
-				wTok := src.occ.workerReadTurn
+				wTok := src.occ.workerPromptTurn
 				if turn == 2 {
-					wTok = src.occ.workerCompleteTurn
+					wTok = src.occ.workerReadTurn
 				}
 				steps = append(steps, pc11ScriptedStepSpec{
 					producer:                modelcall.ProducerWorker,
