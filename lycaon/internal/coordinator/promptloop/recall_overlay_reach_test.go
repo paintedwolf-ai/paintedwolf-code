@@ -679,14 +679,10 @@ func writeProjectOverlayExtensions(t *testing.T, projectDir, body string) {
 // the production session/catalog.Service resolver across two distinct persisted
 // projects sharing one installed custom profile ID ("custom_recall_profile")
 // with different on-disk .paintedwolf/extensions.yaml overlays (zero injected
-// profile map).
-//
-// Resolver constraint (335-recall-policy-parity): project .paintedwolf/extensions.yaml
-// (extpacks/suggestion.go:20-24, extpacks/desired.go:155-160,197-237) can only
-// union unit disables onto device desired state, and sandbox/profiles.go:98-105
-// rejects duplicate profile IDs in the device catalog. Thus project overlays
-// toggle an installed custom profile enabled vs disabled per project; opposite
-// active per-view policies for the same profile ID are additionally proven by
+// profile map). Because project extension files only disable unit IDs and the
+// device catalog requires unique profile IDs, this proves enabled-vs-disabled
+// project catalog isolation and turn reach; opposite active per-view policies
+// for the same profile ID are covered by
 // TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
 func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
 	const (
@@ -868,7 +864,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	sourceArgs := map[string]any{"record": map[string]any{"view": "source.history"}}
 	workerArgs := map[string]any{"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}}}
 
-	// Project A keeps worker_readonly enabled: recall + source.history succeed; worker.history denied.
+	// Project A keeps custom_recall_profile enabled: recall + source.history succeed; worker.history denied.
 	recA, _, offeredA := runCall(sessA, api.ToolCall{ID: "real-a-source", Name: recall.ToolName, Args: sourceArgs})
 	_, settleA := recA.only(t)
 	if settleA.Status != api.InvocationStatusCompleted || settleA.Failure != nil {
@@ -886,10 +882,11 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	_, settleAW := recAW.only(t)
 	assertRecallScopeDenied(t, "projectA_forced_worker_history", settleAW.Status, settleAW.Failure)
 
-	// Project B disables worker_readonly via .paintedwolf/extensions.yaml: recall omitted, forced call refused pre-ledger.
+	// Project B disables custom_recall_profile via .paintedwolf/extensions.yaml:
+	// recall is omitted and a forced call is refused pre-ledger.
 	recB, resB, offeredB := runCall(sessB, api.ToolCall{ID: "real-b-source-forced", Name: recall.ToolName, Args: sourceArgs})
 	if _, hasRecall := findOfferedTool(offeredB, recall.ToolName); hasRecall {
-		t.Fatal("projectB must not offer recall when worker_readonly is disabled by project overlay")
+		t.Fatal("projectB must not offer recall when custom_recall_profile is disabled by project overlay")
 	}
 	recB.mu.Lock()
 	begunB := len(recB.begun)
