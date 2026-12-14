@@ -105,24 +105,9 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	wireSiblingSearchTest(t, f, files, outsideRootID, siblingWT, unrelatedDir)
 
-	callArgsStdout := func(args map[string]any) string {
-		t.Helper()
-		raw, callErr := f.CallArgs(t, t.Context(), args)
-		testutil.FailErr(t, fmt.Sprint(args["command"]), callErr)
-		var out struct {
-			Stdout string `json:"stdout"`
-			Stderr string `json:"stderr"`
-			Status int    `json:"status"`
-		}
-		testutil.FailErr(t, "decode stdout", json.Unmarshal([]byte(raw), &out))
-		if out.Status != 0 {
-			t.Fatalf("%v exited %d: stderr=%q raw=%s", args["command"], out.Status, out.Stderr, raw)
-		}
-		return strings.TrimSpace(out.Stdout)
-	}
 	callStdout := func(cmdLine string) string {
 		t.Helper()
-		return callArgsStdout(map[string]any{"command": cmdLine})
+		return callSiblingCommandStdout(t, f, map[string]any{"command": cmdLine})
 	}
 
 	// Warm both directory and literal observations on the sibling checkout.
@@ -194,7 +179,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	// siblingWT through real preflight records its specific outside effect.
 	extTarget := filepath.Join(siblingWT, "src/ext_added.go")
 	extCmd := fmt.Sprintf("external -- /bin/sh -c 'printf \"package src\\n// ExternalProcToken\\n\" > \"$1\"' sh %q", extTarget)
-	_ = callArgsStdout(map[string]any{
+	_ = callSiblingCommandStdout(t, f, map[string]any{
 		"command":            extCmd,
 		"capability_request": map[string]any{"write_root": siblingWT},
 	})
@@ -216,6 +201,29 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		t.Fatalf("next search missed external-process sibling file: %q", got)
 	}
 
+	assertSiblingOutsideEffectRecording(t, f, outsideRootID, extTarget, undeclaredTarget)
+
+	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
+}
+
+func callSiblingCommandStdout(t *testing.T, f *programtest.Fixture, args map[string]any) string {
+	t.Helper()
+	raw, callErr := f.CallArgs(t, t.Context(), args)
+	testutil.FailErr(t, fmt.Sprint(args["command"]), callErr)
+	var out struct {
+		Stdout string `json:"stdout"`
+		Stderr string `json:"stderr"`
+		Status int    `json:"status"`
+	}
+	testutil.FailErr(t, "decode stdout", json.Unmarshal([]byte(raw), &out))
+	if out.Status != 0 {
+		t.Fatalf("%v exited %d: stderr=%q raw=%s", args["command"], out.Status, out.Stderr, raw)
+	}
+	return strings.TrimSpace(out.Stdout)
+}
+
+func assertSiblingOutsideEffectRecording(t *testing.T, f *programtest.Fixture, outsideRootID, extTarget, undeclaredTarget string) {
+	t.Helper()
 	// Verify the specific declared external effect was recorded in sourceledger
 	// while the undeclared standing-grant write stayed out of history.
 	extRel, extOK := projectroot.OutsideRel(extTarget)
@@ -240,8 +248,6 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 	if undeclaredEffects != 0 {
 		t.Fatalf("undeclared standing-grant write %q leaked %d effect(s) into sourceledger", undeclaredRel, undeclaredEffects)
 	}
-
-	assertPrimaryCredentialRefresh(t, f, writeTool, files, &scanMu, &scannedPaths, primary, unrelatedDir)
 }
 
 func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credentialFiles, outsideRootID, siblingWT, unrelatedDir string) {
