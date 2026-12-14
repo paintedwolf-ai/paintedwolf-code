@@ -66,6 +66,7 @@ func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 	}))
 	sess := contractfixture.CreateSessionForProject(t, srv, p.ID)
 	workerID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		AgentType:       "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ProjectID:       p.ID,

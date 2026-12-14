@@ -87,6 +87,9 @@ func TestResourceSamplerPreservesMeasurementFailure(t *testing.T) {
 }
 
 func TestFDMeasurementRequiresNumericDescriptors(t *testing.T) {
+	if count, err := parseFDCount("f7\n", context.Canceled); count != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted descriptor measurement = %d, %v", count, err)
+	}
 	for _, test := range []struct {
 		name   string
 		output string
@@ -99,7 +102,7 @@ func TestFDMeasurementRequiresNumericDescriptors(t *testing.T) {
 		{"truncated measurement", "f7\n" + strings.Repeat("x", 1<<17), 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			count, err := parseFDCount(test.output)
+			count, err := parseFDCount(test.output, nil)
 			if count != test.want || (err != nil) != (test.want == 0) {
 				t.Fatalf("descriptor count = %d, %v, want %d and an error only for missing measurements", count, err, test.want)
 			}

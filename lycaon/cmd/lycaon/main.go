@@ -72,15 +72,18 @@ func runCLI(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, args); err != nil {
-		fmt.Fprintf(os.Stderr, "pw: %v\n", err)
-		// Store lock failures use a stable process status.
-		if errors.Is(err, hostlock.ErrStoreInstanceLocked) {
-			return shellcontract.Values.StoreInstanceLockedExit
-		}
-		return 1
+	return reportCLIResult(os.Stderr, run(ctx, args))
+}
+
+func reportCLIResult(stderr io.Writer, err error) int {
+	if err == nil {
+		return 0
 	}
-	return 0
+	fmt.Fprintf(stderr, "pw: %v\n", err)
+	if errors.Is(err, hostlock.ErrStoreInstanceLocked) {
+		return shellcontract.Values.StoreInstanceLockedExit
+	}
+	return 1
 }
 
 func run(ctx context.Context, args []string) error {

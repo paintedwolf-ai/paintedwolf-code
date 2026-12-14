@@ -693,7 +693,7 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	}
 	res1.ApproveRelease(secretcap.Release{
 		Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint(canaryV1)},
-		Recipients:   []secretmatch.Recipient{{ID: "http://127.0.0.1:8080", Surface: secretmatch.SurfaceHTTPRequest}},
+		Recipients:   reviewedHTTPRecipients(),
 	})
 	if _, err := res1.PrepareDelivery(ctx, func(string) bool { return true }); !errors.Is(err, secretcap.ErrVaultLocked) {
 		t.Fatalf("PrepareDelivery while chat locked = %v, want ErrVaultLocked", err)
@@ -840,7 +840,7 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	}
 	resKeep.ApproveRelease(secretcap.Release{
 		Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint(canaryKeep)},
-		Recipients:   []secretmatch.Recipient{{ID: "http://127.0.0.1:8080", Surface: secretmatch.SurfaceHTTPRequest}},
+		Recipients:   reviewedHTTPRecipients(),
 	})
 	if _, err := resKeep.PrepareDelivery(ctx, func(string) bool { return true }); !errors.Is(err, secretcap.ErrVaultLocked) {
 		t.Fatalf("post-restart PrepareDelivery while locked = %v, want ErrVaultLocked", err)
@@ -870,4 +870,13 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	if encoded, err := json.Marshal(receipt); err == nil {
 		t.Logf("WEA_TB09_RECEIPT:%s", encoded)
 	}
+}
+
+func reviewedHTTPRecipients() []secretmatch.Recipient {
+	return []secretmatch.Recipient{{
+		ID:      "http://127.0.0.1:8080",
+		Surface: secretmatch.SurfaceHTTPRequest,
+		Label:   "Loopback HTTP fixture",
+		Kind:    secretmatch.DestinationService,
+	}}
 }

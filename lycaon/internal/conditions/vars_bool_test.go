@@ -18,6 +18,7 @@ func TestBoolVarAndDotPathTruthyRequireTypedBool(t *testing.T) {
 		{"bool_false", false, false},
 		{"string_true", "true", false},
 		{"string_false_cap", "False", false},
+		{"string_yes", "yes", false},
 		{"string_no", "no", false},
 		{"string_zero", "0", false},
 		{"int_one", 1, false},
@@ -26,6 +27,7 @@ func TestBoolVarAndDotPathTruthyRequireTypedBool(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := conditions.BoolVar(map[string]any{"flag": tc.val}, "flag"); got != tc.want {
 				t.Fatalf("BoolVar(%#v) = %v, want %v", tc.val, got, tc.want)
 			}

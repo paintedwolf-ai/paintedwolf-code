@@ -139,7 +139,7 @@ func TestWorkerPollerTerminalQueueOpsNotifyOutcomes(t *testing.T) {
 	for _, tc := range []outcomeEvent{{kind: "complete", status: "complete"}, {kind: "failed"}, {kind: "complete", status: "canceled"}} {
 		prompt := map[string]string{"": "fail", "complete": "complete", "canceled": "cancel"}[tc.status]
 		id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
-			Prompt: prompt, Brief: prompt, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
+			AgentType: "implementer", Prompt: prompt, Brief: prompt, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "enqueue "+prompt, err)
