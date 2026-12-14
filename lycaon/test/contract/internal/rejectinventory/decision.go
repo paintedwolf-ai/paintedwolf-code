@@ -33,7 +33,7 @@ type Input struct {
 	Expr      string
 	Producer  string
 	Resolved  bool
-	FieldCall bool // a decision on the result of an injected function, not the field itself
+	FieldCall token.Pos // position of an injected function call, or zero for a field read
 }
 
 // Producers returns the resolved producer identities on this route.
@@ -134,6 +134,11 @@ func (s *scan) decisionContexts(d funcDecl, node ast.Node, em emission, depth in
 	for _, c := range conds {
 		ctx.Guards = append(ctx.Guards, c.Guard)
 		for _, in := range s.inputsOf(d, c.expr, 0) {
+			// Local assignment tracing includes later writes. Such calls cannot
+			// supply the decision that guards this emission.
+			if in.FieldCall > c.expr.End() {
+				continue
+			}
 			if !slices.Contains(ctx.Inputs, in) {
 				ctx.Inputs = append(ctx.Inputs, in)
 			}

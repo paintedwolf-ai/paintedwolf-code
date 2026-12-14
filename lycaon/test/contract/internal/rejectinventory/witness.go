@@ -85,7 +85,7 @@ func witnessed(site Site, witnesses []Witness) bool {
 				continue
 			}
 			called := slices.ContainsFunc(route.Inputs, func(in Input) bool {
-				return in.Resolved && in.Producer == w.Decision && in.FieldCall
+				return in.Resolved && in.Producer == w.Decision && in.FieldCall != 0
 			})
 			if called == w.FieldCall {
 				return true
