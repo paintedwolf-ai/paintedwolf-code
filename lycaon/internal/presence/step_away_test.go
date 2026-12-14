@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestStepAwayInvalidatesPendingAndAlreadyVerifiedPresence(t *testing.T) {
@@ -20,13 +21,13 @@ func TestStepAwayInvalidatesPendingAndAlreadyVerifiedPresence(t *testing.T) {
 				return challenge
 			}
 			delayed := begin("delayed")
-			verified, err := broker.Complete(sign(key, delayed, AuthenticatorLinux), PurposeUnlock, "owner")
+			verified, err := broker.Complete(sign(key, delayed, string(api.PresenceAuthenticatorLinux)), PurposeUnlock, "owner")
 			testutil.FailErr(t, "verify before lock", err)
 			pending := begin("pending")
 			var ended []EndReason
 			unlocks.SetObserver(UnlockObserver{Ended: func(_ Unlock, reason EndReason, _ time.Time) { ended = append(ended, reason) }})
 			unlocks.LockAll(reason)
-			if _, err := broker.Complete(sign(key, pending, AuthenticatorLinux), PurposeUnlock, "owner"); !errors.Is(err, ErrChallengeNotFound) {
+			if _, err := broker.Complete(sign(key, pending, string(api.PresenceAuthenticatorLinux)), PurposeUnlock, "owner"); !errors.Is(err, ErrChallengeNotFound) {
 				t.Fatalf("pending after lock = %v", err)
 			}
 			if unlocks.Open(NewUnlock("chat", verified)) {
@@ -39,7 +40,7 @@ func TestStepAwayInvalidatesPendingAndAlreadyVerifiedPresence(t *testing.T) {
 				t.Fatalf("delayed unlock audit = %v", ended)
 			}
 			fresh := begin("fresh")
-			current, err := broker.Complete(sign(key, fresh, AuthenticatorLinux), PurposeUnlock, "owner")
+			current, err := broker.Complete(sign(key, fresh, string(api.PresenceAuthenticatorLinux)), PurposeUnlock, "owner")
 			testutil.FailErr(t, "verify after return", err)
 			if !unlocks.Open(NewUnlock("chat", current)) {
 				t.Fatal("fresh presence did not open the vault")
@@ -54,7 +55,7 @@ func TestStepAwayAndDelayedUnlockCommitCannotLeaveAuthorityOpen(t *testing.T) {
 		unlocks := NewUnlocks(broker)
 		challenge, err := broker.Begin(Claim{Purpose: PurposeUnlock, PersonID: "owner", WindowLabel: "main", Key: "race"})
 		testutil.FailErr(t, "begin", err)
-		verified, err := broker.Complete(sign(key, challenge, AuthenticatorLinux), PurposeUnlock, "owner")
+		verified, err := broker.Complete(sign(key, challenge, string(api.PresenceAuthenticatorLinux)), PurposeUnlock, "owner")
 		testutil.FailErr(t, "complete", err)
 		var workers sync.WaitGroup
 		workers.Add(2)

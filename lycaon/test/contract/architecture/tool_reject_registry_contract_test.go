@@ -62,11 +62,7 @@ func postureRuleDenyCodes() ([]string, error) {
 	var codes []string
 	for _, cfg := range configs {
 		for _, rule := range cfg.Rules {
-			if deny, ok := rule.Then["deny"].(map[string]any); ok {
-				if code, ok := deny["code"].(string); ok {
-					codes = append(codes, code)
-				}
-			}
+			codes = append(codes, rule.Then.Deny.Code)
 		}
 	}
 	return codes, nil

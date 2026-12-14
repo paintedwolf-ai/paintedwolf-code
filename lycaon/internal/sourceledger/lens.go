@@ -48,6 +48,21 @@ type Tip struct {
 	SHA256 string
 }
 
+// walkTip reports a file head as a tip. A file with no head, a directory or an
+// unresolved state has no tip.
+func walkTip(state walkFileState) (Tip, error) {
+	switch state.state {
+	case "", api.SourceVersionStateDirectory, api.SourceVersionStateUnresolved:
+		return Tip{}, nil
+	case api.SourceVersionStateAbsent:
+		return Tip{State: api.SourceTipStateAbsent}, nil
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
+		return Tip{State: api.SourceTipStateContent, SHA256: state.contentSHA256}, nil
+	default:
+		return Tip{}, fmt.Errorf("source head has undeclared state %q", state.state)
+	}
+}
+
 // Effect is one ordered Walk position with exact version endpoints.
 type Effect struct {
 	Contributors                                    []Contributor
@@ -166,12 +181,11 @@ func (s *Walk) QueryWalk(
 				if state.rootID != "" {
 					group.RootID, group.Path = state.rootID, state.path
 				}
-				switch state.state {
-				case "absent":
-					group.Tip.State = api.SourceTipStateAbsent
-				case "content", "link":
-					group.Tip = Tip{State: api.SourceTipStateContent, SHA256: state.contentSHA256}
+				tip, err := walkTip(state)
+				if err != nil {
+					return out, err
 				}
+				group.Tip = tip
 				group.PresentationEffectID = state.presentationEffectID
 				group.PresentationOrdinal = state.presentationOrdinal
 				group.ChangedSincePresented = state.presentationOrdinal > state.throughOrdinal

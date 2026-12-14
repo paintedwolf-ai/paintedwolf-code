@@ -28,9 +28,9 @@ type identityCoalescer struct {
 	called bool
 }
 
-func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string) {
+func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, error) {
 	c.called = true
-	return approvalstate.ToolApprovalCoalesceMint, ""
+	return approvalstate.ToolApprovalCoalesceMint, "", nil
 }
 
 func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
@@ -62,6 +62,78 @@ func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
 			}
 			if key := capabilitygrants.SocketSetCoalesceKey(action, []confine.SocketGrant{{ApprovedPath: "/socket", ResolvedPath: "/socket"}}); key != "" {
 				t.Fatalf("socket suffix made an unusable identity usable: %q", key)
+			}
+		})
+	}
+}
+
+type chatScopeSpyCheckpoints struct {
+	hitl.CheckpointManager
+	suppressedCalls int
+	requestCalls    int
+	pollCalls       int
+}
+
+func (c *chatScopeSpyCheckpoints) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	c.suppressedCalls++
+	return false, nil
+}
+
+func (c *chatScopeSpyCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	c.requestCalls++
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+}
+
+func (c *chatScopeSpyCheckpoints) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
+	c.pollCalls++
+	return &hitl.CheckpointResponse{CheckpointID: "cp-1", Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true}}, nil
+}
+
+// For each blank or whitespace chat session, an approval is refused at the
+// boundary before quiet suppression or any checkpoint access, whether or not
+// optional coalescing is installed, while a valid chat session proceeds.
+func TestApprovalWithoutAChatSessionIsRefusedBeforeMinting(t *testing.T) {
+	modes := []struct {
+		name      string
+		coalescer func() toolapproval.ToolApprovalCoalesce
+	}{
+		{name: "with_coalescer", coalescer: func() toolapproval.ToolApprovalCoalesce { return approvalstate.NewToolApprovalCoalesce() }},
+		{name: "without_coalescer", coalescer: func() toolapproval.ToolApprovalCoalesce { return nil }},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			for _, chat := range []string{"", " ", "\t", "\n "} {
+				spy := &chatScopeSpyCheckpoints{}
+				e := NewExecutor(nil, nil, "")
+				e.Approvals.checkpointMgr = spy
+				e.Approvals.approvalCoalesce = mode.coalescer()
+				action := hitl.ProposedAction{
+					Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "true"}},
+					Scope:      hitl.ActionScope{SessionID: chat},
+				}
+				response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: action})
+				if !errors.Is(err, approvalstate.ErrNoChatSession) || response != nil {
+					t.Fatalf("chat %q: response=%+v err=%v, want ErrNoChatSession", chat, response, err)
+				}
+				if spy.suppressedCalls != 0 || spy.requestCalls != 0 || spy.pollCalls != 0 {
+					t.Fatalf("chat %q accessed checkpoints before refusal: suppressed=%d request=%d poll=%d", chat, spy.suppressedCalls, spy.requestCalls, spy.pollCalls)
+				}
+			}
+
+			validSpy := &chatScopeSpyCheckpoints{}
+			e := NewExecutor(nil, nil, "")
+			e.Approvals.checkpointMgr = validSpy
+			e.Approvals.approvalCoalesce = mode.coalescer()
+			validAction := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "true"}},
+				Scope:      hitl.ActionScope{SessionID: "chat-1"},
+			}
+			response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: validAction})
+			if err != nil || response == nil || response.Status != hitl.DecisionStatusApproved {
+				t.Fatalf("valid chat: response=%+v err=%v, want approved", response, err)
+			}
+			if validSpy.requestCalls != 1 {
+				t.Fatalf("valid chat requestCalls = %d, want 1", validSpy.requestCalls)
 			}
 		})
 	}
