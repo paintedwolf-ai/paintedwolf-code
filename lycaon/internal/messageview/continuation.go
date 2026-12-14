@@ -25,16 +25,14 @@ type Continuation struct {
 	Format              int                  `json:"format"`
 	SummaryThroughOrd   int64                `json:"summary_through_ord"`
 	ThroughOrd          int64                `json:"through_ord"`
-	NextSummaryPageID   uint64               `json:"next_summary_page_id,omitempty"`
-	RecordedRows        int                  `json:"recorded_rows,omitempty"`
-	RecordedRowsClipped bool                 `json:"-"`
-	RemovedRows         int                  `json:"removed_rows"`
-	Summary             ContinuationSummary  `json:"summary"`
-	Sources             []ContinuationSource `json:"sources"`
-	Receiver            string               `json:"receiver"`
-	Window              int                  `json:"window"`
-	RenderTokens        int                  `json:"render_tokens,omitempty"`
-	Reason              string               `json:"reason"`
+	NextSummaryPageID uint64               `json:"next_summary_page_id,omitempty"`
+	RemovedRows       int                  `json:"removed_rows"`
+	Summary           ContinuationSummary  `json:"summary"`
+	Sources           []ContinuationSource `json:"sources"`
+	Receiver          string               `json:"receiver"`
+	Window            int                  `json:"window"`
+	RenderTokens      int                  `json:"render_tokens,omitempty"`
+	Reason            string               `json:"reason"`
 }
 
 // ContinuationSummaryItem records one model-authored clue and the transcript

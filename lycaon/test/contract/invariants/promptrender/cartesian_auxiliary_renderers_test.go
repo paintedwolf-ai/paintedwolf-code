@@ -236,8 +236,8 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 					},
 					Completed: []messageview.ContinuationSummaryItem{{Text: "verified", StartOrd: 1, EndOrd: 2}},
 				},
-				Sources:      baseSources,
-				RecordedRows: len(baseSources),
+				Sources:     baseSources,
+				RemovedRows: len(baseSources),
 			}
 			out, err := compaction.RenderContinuation(t.Context(), rec, recall, tc.tokens)
 			contractcheck.FailErr(t, "RenderContinuation "+tc.name, err)

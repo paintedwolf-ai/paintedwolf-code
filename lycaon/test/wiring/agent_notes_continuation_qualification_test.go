@@ -509,7 +509,7 @@ func qualCaptureDigest(s string) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-func assertAN06CaptureInvariant(t *testing.T, path string) (rows, refs, fullBodies int) {
+func assertCaptureBodyReferenceInvariant(t *testing.T, path string) (rows, refs, fullBodies int) {
 	t.Helper()
 	const markerPrefix = "[capture-body "
 	f, err := os.Open(path)
@@ -1263,7 +1263,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		t.Fatalf("detailed continuation level = %q, want detailed", detailedRec.Level)
 	}
 
-	// Unavailable CT05/CT09 routes must never be advertised.
+	// Unavailable recovery routes must never be advertised.
 	for _, forbidden := range []string{"result_file", "output_view", "read_result"} {
 		if strings.Contains(renderedRecord, forbidden) {
 			t.Fatalf("rendered continuation advertised unavailable route %q:\n%s", forbidden, renderedRecord)
@@ -1460,7 +1460,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			advertisedLines, fullHandleChecks, checkedPayloadJSON, checkedBoundedLong)
 	}
 
-	// AN08 + AN09 combined interaction: at compact level (Window < 16384),
+	// Compact continuation interaction: at compact level (Window < 16384),
 	// newest tail summary items render alongside unified single-line recovery
 	// sources (capped at 4, no duplicate handles, oldest descriptions dropped
 	// before lines under a tight token budget).
@@ -1602,13 +1602,13 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 
 	testutil.FailErr(t, "close reopenFmt2", reopenFmt2.Close())
 
-	// --- Phase 8: Debug capture satisfies the AN06 body-reference invariant ---
+	// --- Phase 8: Debug capture satisfies the body-reference invariant ---
 	observability.CloseLLMDebug()
-	captureRows, captureRefs, captureFullBodies := assertAN06CaptureInvariant(t, capturePath)
+	captureRows, captureRefs, captureFullBodies := assertCaptureBodyReferenceInvariant(t, capturePath)
 	if captureRows < 16 || captureFullBodies == 0 || captureRefs == 0 {
 		t.Fatalf("unexpected debug capture counts: rows=%d fullBodies=%d refs=%d", captureRows, captureFullBodies, captureRefs)
 	}
 
-	t.Logf("AN07_QUALIFICATION_COUNTS provider_calls=%d summariser_calls=%d rebuild_calls=%d published_gen=%d capture_rows=%d capture_full=%d capture_refs=%d",
+	t.Logf("CONTINUATION_QUALIFICATION_COUNTS provider_calls=%d summariser_calls=%d rebuild_calls=%d published_gen=%d capture_rows=%d capture_full=%d capture_refs=%d",
 		anthropicSrv.RequestCount(), len(summCalls), rebuildCalls, rebuiltGen, captureRows, captureFullBodies, captureRefs)
 }

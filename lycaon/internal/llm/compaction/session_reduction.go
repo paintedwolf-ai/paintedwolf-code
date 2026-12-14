@@ -146,7 +146,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 	if info.PriorContinuation != nil {
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
 		record.RemovedRows = info.PriorContinuation.RemovedRows
-		record.RecordedRows = info.PriorContinuation.RecordedRows
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -154,11 +153,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		}
 		if !row.CompactionCheckpoint && !messageview.IsCompactionSummary(row.ContentParts) {
 			record.RemovedRows++
-		}
-	}
-	for _, source := range sources {
-		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
-			record.RecordedRows++
 		}
 	}
 	reconcileSourceDispositions(record.Sources, summary)

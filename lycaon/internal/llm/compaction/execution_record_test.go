@@ -57,7 +57,7 @@ func TestSummaryPartsKeepIdentityAndHandles(t *testing.T) {
 		if part.MessageID != "write-message" || part.Ord != 4 || part.Part != i+1 {
 			t.Fatalf("part %d lost identity: %+v", i, part)
 		}
-		if len(part.EvidenceHandles) != 1 || part.EvidenceHandles[0] != "command#1" {
+		if part.HandlesText != "command#1" {
 			t.Fatalf("part %d lost handles: %+v", i, part)
 		}
 	}

@@ -359,15 +359,20 @@ func TestSummaryPagesBoundEvidenceHandlesToHalfPartWidth(t *testing.T) {
 		if utf8.RuneCountInString(part.HandlesText) > halfWidth {
 			t.Fatalf("part %d handles exceeded half width: %d > %d (%q)", i, utf8.RuneCountInString(part.HandlesText), halfWidth, part.HandlesText)
 		}
-		if len(part.EvidenceHandles) == 0 || part.OmittedHandles == 0 {
-			t.Fatalf("part %d expected partial handles and omitted count, got kept=%d omitted=%d", i, len(part.EvidenceHandles), part.OmittedHandles)
+		segs := strings.Split(part.HandlesText, ", ")
+		var omitted int
+		if len(segs) < 2 {
+			t.Fatalf("part %d expected partial handles and omitted suffix, got %q", i, part.HandlesText)
 		}
-		if len(part.EvidenceHandles)+part.OmittedHandles != len(handles) {
-			t.Fatalf("part %d kept(%d)+omitted(%d) != total(%d)", i, len(part.EvidenceHandles), part.OmittedHandles, len(handles))
+		if _, err := fmt.Sscanf(segs[len(segs)-1], "+%d omitted", &omitted); err != nil || omitted <= 0 {
+			t.Fatalf("part %d missing omitted count in %q", i, part.HandlesText)
 		}
-		wantOmitted := fmt.Sprintf("+%d omitted", part.OmittedHandles)
-		if !strings.Contains(part.HandlesText, wantOmitted) {
-			t.Fatalf("part %d missing %q in %q", i, wantOmitted, part.HandlesText)
+		kept := len(segs) - 1
+		if kept+omitted != len(handles) {
+			t.Fatalf("part %d kept(%d)+omitted(%d) != total(%d) in %q", i, kept, omitted, len(handles), part.HandlesText)
+		}
+		if !strings.Contains(page.Text, "evidence_handles="+part.HandlesText) {
+			t.Fatalf("part %d rendered prompt missing handles %q", i, part.HandlesText)
 		}
 	}
 
@@ -383,8 +388,11 @@ func TestSummaryPagesBoundEvidenceHandlesToHalfPartWidth(t *testing.T) {
 	testutil.FailErr(t, "prepare long handle row", err)
 	longPage, err := buildCompactionPage(t.Context(), SessionInfo{}, preparedLong, summaryPageCursor{partNumber: 1}, 1024, messageBudget)
 	testutil.FailErr(t, "build long handle page", err)
-	if len(longPage.Parts) != 1 || len(longPage.Parts[0].EvidenceHandles) != 0 || longPage.Parts[0].OmittedHandles != 1 {
-		t.Fatalf("long handle part = %+v, want 0 kept / 1 omitted", longPage.Parts)
+	if len(longPage.Parts) != 1 || longPage.Parts[0].HandlesText != "+1 omitted" {
+		t.Fatalf("long handle part = %+v, want HandlesText %q", longPage.Parts, "+1 omitted")
+	}
+	if !strings.Contains(longPage.Text, "evidence_handles=+1 omitted") {
+		t.Fatalf("long handle page missing omitted marker:\n%s", longPage.Text)
 	}
 }
 
@@ -738,7 +746,7 @@ func TestSummaryPagesMonotonicAcrossOneRuneHandleBoundary(t *testing.T) {
 		if len(page.Parts) == 0 || page.NextCursor == (summaryPageCursor{partNumber: 1}) {
 			t.Fatalf("pad=%d made no forward progress", pad)
 		}
-		if page.Parts[0].HandlesText != "" && page.Parts[0].OmittedHandles == 1 {
+		if page.Parts[0].HandlesText == "+1 omitted" || page.Parts[0].HandlesText == "+1" {
 			sawHandleMarker = true
 		}
 	}

@@ -53,8 +53,17 @@ func TestBaselineRecordsCoveredCommandAndReport(t *testing.T) {
 	_, report, err := c.Compact(recallTestCtx(t), SessionInfo{RecallAvailable: true}, ContextMessagesFromAPI(rows), 1)
 	testutil.FailErr(t, "failed synthesis falls back to recorded details", err)
 	record := report.Continuation
-	if record == nil || record.RecordedRows != 2 || len(record.Summary.Facts) != 0 {
+	if record == nil || len(record.Summary.Facts) != 0 {
 		t.Fatalf("baseline record = %+v", record)
+	}
+	recordedDetails := 0
+	for _, src := range record.Sources {
+		if src.HasRecordedDetail() {
+			recordedDetails++
+		}
+	}
+	if recordedDetails != 2 {
+		t.Fatalf("recorded detail sources = %d, want 2: %+v", recordedDetails, record.Sources)
 	}
 	sources := recoverySources(record.Sources, 16)
 	var cmdSrc, reportSrc *CompactedSource
@@ -347,9 +356,9 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 					record.Summary.Facts = append(record.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("Inventory coverage observed in detail. ", 6), StartOrd: 1, EndOrd: record.ThroughOrd})
 				}
 			case tc.name == "zero recorded rows":
-				record.Sources, record.RecordedRows, record.RemovedRows = nil, 0, 0
+				record.Sources, record.RemovedRows = nil, 0
 			case tc.trim > 0:
-				record.Sources, record.RecordedRows, record.RemovedRows = record.Sources[:tc.trim], 1, tc.trim
+				record.Sources, record.RemovedRows = record.Sources[:tc.trim], tc.trim
 			}
 			first, err := RenderContinuation(recallTestCtx(t), record, tc.recall, tc.quota)
 			testutil.FailErr(t, "render continuation matrix", err)

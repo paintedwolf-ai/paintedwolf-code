@@ -47,8 +47,6 @@ type summaryPagePart struct {
 	SecretReference bool
 	ResultTool      string
 	ResultCallID    string
-	EvidenceHandles []string
-	OmittedHandles  int
 	HandlesText     string
 	Payload         string
 }
@@ -189,18 +187,12 @@ func buildPartCandidate(
 		if availableForHandles > 0 {
 			partWidth := min(maxMessageRunes, spaceLeft-handleKeyRunes)
 			handleBudget := min(partWidth/2, availableForHandles)
-			handlesText, kept, omitted := formatEvidenceHandles(row.msg.EvidenceHandles, handleBudget)
+			handlesText, _, _ := formatEvidenceHandles(row.msg.EvidenceHandles, handleBudget)
 			if handlesText != "" {
 				part.HandlesText = handlesText
-				part.EvidenceHandles = kept
-				part.OmittedHandles = omitted
 				overhead += handleKeyRunes + utf8.RuneCountInString(handlesText)
 				spaceLeft = maxRunes - usedRunes - overhead
-			} else {
-				part.OmittedHandles = omitted
 			}
-		} else {
-			part.OmittedHandles = len(row.msg.EvidenceHandles)
 		}
 	}
 	return part, overhead, spaceLeft, nil
