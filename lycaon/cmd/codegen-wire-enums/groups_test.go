@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -75,5 +76,67 @@ func TestRenderVocabCatalogJSONEmitsValuesAndGroups(t *testing.T) {
 	pe := got.Vocabularies["PlainEnum"]
 	if !slices.Equal(pe.Values, []string{"alpha", "beta"}) || len(pe.Groups) != 0 {
 		t.Fatalf("PlainEnum = %+v", pe)
+	}
+}
+
+func TestRenderGoUntypedEmitsGroupPredicates(t *testing.T) {
+	def := EnumDef{
+		Name:          "ManagedSecretOrigin",
+		GoPackage:     "lycaon/internal/secretcap",
+		OpenAPI:       true,
+		GoUntyped:     true,
+		GoConstPrefix: "Origin",
+		Groups: map[string]string{
+			"jar":             "Captured response jar.",
+			"project_entered": "Entered for the project.",
+		},
+		Values: []EnumValue{
+			{ID: "generated"},
+			{ID: "settings_entered", Groups: []string{"project_entered"}},
+			{ID: "cookie_jar", Groups: []string{"jar"}},
+			{ID: "token_jar", Groups: []string{"jar"}},
+		},
+	}
+	body, err := renderGo(def)
+	if err != nil {
+		t.Fatalf("renderGo untyped: %v", err)
+	}
+	got := string(body)
+	for _, want := range []string{
+		"func IsJarManagedSecretOrigin(v string) bool {",
+		"case OriginCookieJar, OriginTokenJar:",
+		"func IsProjectEnteredManagedSecretOrigin(v string) bool {",
+		"case OriginSettingsEntered:",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in untyped generated output:\n%s", want, got)
+		}
+	}
+
+	toolDef := EnumDef{
+		Name:          "ProgressItemState",
+		GoPackage:     "lycaon/internal/progress",
+		GoUntyped:     true,
+		GoConstPrefix: "ProgressState",
+		ToolSchemas:   []string{"lycaon/config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml"},
+		Groups:        map[string]string{"initial": "A new row can start in this state."},
+		Values: []EnumValue{
+			{ID: "pending", Groups: []string{"initial"}},
+			{ID: "done"},
+			{ID: "optional", Groups: []string{"initial"}},
+		},
+	}
+	toolBody, err := renderGo(toolDef)
+	if err != nil {
+		t.Fatalf("renderGo untyped tool schema: %v", err)
+	}
+	toolGot := string(toolBody)
+	for _, want := range []string{
+		"func IsInitialProgressItemState(v string) bool {",
+		"case ProgressStatePending, ProgressStateOptional:",
+	} {
+		if !strings.Contains(toolGot, want) {
+			t.Fatalf("missing %q in tool-schema untyped output:\n%s", want, toolGot)
+		}
 	}
 }

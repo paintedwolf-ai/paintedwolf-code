@@ -21,17 +21,6 @@ const (
 	ScopeChat    = "chat"
 	ScopeProject = "project"
 
-	OriginGenerated       = "generated"
-	OriginAskUserResponse = "ask_user_response"
-	OriginDetected        = "detected"
-	OriginFileMarked      = "file_marked"
-	OriginComposerMarked  = "composer_marked"
-	OriginSettingsEntered = "settings_entered"
-	// OriginCookieJar stores a serialized jar; each cookie value is screened.
-	OriginCookieJar = "cookie_jar"
-	// OriginTokenJar stores serialized tokens; each token value is screened.
-	OriginTokenJar = "token_jar"
-
 	FormatBase64URL    = "base64url"
 	FormatHex          = "hex"
 	FormatAlphanumeric = "alphanumeric"

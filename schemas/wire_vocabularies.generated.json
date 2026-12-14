@@ -972,6 +972,34 @@
         "retained"
       ]
     },
+    "ManagedSecretOrigin": {
+      "values": [
+        "generated",
+        "ask_user_response",
+        "detected",
+        "file_marked",
+        "composer_marked",
+        "settings_entered",
+        "cookie_jar",
+        "token_jar"
+      ],
+      "groups": {
+        "jar": [
+          "cookie_jar",
+          "token_jar"
+        ],
+        "person_supplied": [
+          "ask_user_response",
+          "file_marked",
+          "composer_marked",
+          "settings_entered"
+        ],
+        "project_entered": [
+          "file_marked",
+          "settings_entered"
+        ]
+      }
+    },
     "McpCheckRowStatus": {
       "values": [
         "healthy",
@@ -1095,6 +1123,20 @@
       "values": [
         "owner"
       ]
+    },
+    "ProgressItemState": {
+      "values": [
+        "pending",
+        "done",
+        "na",
+        "optional"
+      ],
+      "groups": {
+        "initial": [
+          "pending",
+          "optional"
+        ]
+      }
     },
     "ProgressState": {
       "values": [
