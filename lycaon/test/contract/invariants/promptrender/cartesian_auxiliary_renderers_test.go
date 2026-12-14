@@ -226,11 +226,18 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 			{"references_tight", 65536, 64, []string{"references"}, ""},
 		} {
 			rec := &messageview.Continuation{
-				ThroughOrd:   2,
-				Window:       tc.window,
-				Summary:      messageview.ContinuationSummary{Facts: []string{"fact-1", "fact-2", "fact-3"}, Pending: []string{"verify"}},
-				Sources:      baseSources,
-				RecordedRows: len(baseSources),
+				ThroughOrd: 2,
+				Window:     tc.window,
+				Summary: messageview.ContinuationSummary{
+					Facts: []messageview.ContinuationSummaryItem{
+						{Text: "fact-1", StartOrd: 1, EndOrd: 2},
+						{Text: "fact-2", StartOrd: 1, EndOrd: 2},
+						{Text: "fact-3", StartOrd: 1, EndOrd: 2},
+					},
+					Completed: []messageview.ContinuationSummaryItem{{Text: "verified", StartOrd: 1, EndOrd: 2}},
+				},
+				Sources:     baseSources,
+				RemovedRows: len(baseSources),
 			}
 			out, err := compaction.RenderContinuation(t.Context(), rec, recall, tc.tokens)
 			contractcheck.FailErr(t, "RenderContinuation "+tc.name, err)
