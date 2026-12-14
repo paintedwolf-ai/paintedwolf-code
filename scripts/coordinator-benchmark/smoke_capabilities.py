@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 import smoke_workers
 from capture_storage import ledger_path
-from harness_requests import approve_option, reject_with_guidance
+from harness_requests import approve_option, reject_with_guidance, tool_call
 
 CASES = {'capability-background-service'}
 
@@ -14,7 +14,7 @@ def invoke(application, session, spec, tool, args, expected_outcome='completed')
     smoke_workers.invoke(application, session, 'request_tools', {'need': tool})
     request = application.wait_for(lambda: smoke_workers.pending(application, session), 'capability command request', session)
     call = str(uuid.uuid4())
-    application.request('/harness/llm/respond', {'id': request['id'], 'tool_calls': [{'id': call, 'name': tool, 'args': args}]})
+    application.request('/harness/llm/respond', {'id': request['id'], 'tool_calls': [tool_call(call, tool, args)]})
     rules = {r['subject']: r for r in spec['approvals']}
     def completed():
         for checkpoint in application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']:

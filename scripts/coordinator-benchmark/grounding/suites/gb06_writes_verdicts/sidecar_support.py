@@ -12,6 +12,7 @@ import time
 from typing import Any, Mapping
 import uuid
 
+from harness_requests import tool_call
 from grounding.sidecar_codes import extract_codes_from_blob
 
 
@@ -270,13 +271,13 @@ def _answer_tool(
     if tool_name not in offered and "request_tools" in offered:
         client.respond(
             req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": tool_name}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": tool_name})],
         )
         req = client.wait_pending(session_id, timeout=timeout)
     call_id = str(uuid.uuid4())
     client.respond(
         req["id"],
-        tool_calls=[{"id": call_id, "name": tool_name, "args": tool_args}],
+        tool_calls=[tool_call(call_id, tool_name, tool_args)],
     )
     return req, call_id
 

@@ -42,7 +42,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
-from harness_requests import approve_option, open_editor_doc, reject_with_guidance, worker_task
+from harness_requests import approve_option, open_editor_doc, reject_with_guidance, tool_call, worker_task
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -219,14 +219,14 @@ def _send_tool_call(
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": name}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": name})]},
         )
         _wait_tool_result(app, session_id, load_id)
         req = _wait_pending(app, session_id)
     call_id = str(uuid.uuid4())
     app.request(
         "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
+        {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
     res = _wait_tool_result(app, session_id, call_id, checkpoint_policy=checkpoint_policy)
     return call_id, res, req
@@ -754,7 +754,7 @@ def _ctrl_workers(
             load_id = str(uuid.uuid4())
             app.request(
                 "/harness/llm/respond",
-                {"id": parent_req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+                {"id": parent_req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
             )
             _wait_tool_result(app, session_id, load_id)
             parent_req = _wait_pending(app, session_id)
@@ -764,11 +764,7 @@ def _ctrl_workers(
             {
                 "id": parent_req["id"],
                 "tool_calls": [
-                    {
-                        "id": wait_call_id,
-                        "name": "wait",
-                        "args": {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]},
-                    }
+                    tool_call(wait_call_id, "wait", {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]})
                 ],
             },
         )

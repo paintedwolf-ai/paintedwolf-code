@@ -17,7 +17,7 @@ from application_environment import release_external_resource
 from progress import save
 from snapshot import ROOT
 from fixture_contracts import CONTRACTS, receipt_checks
-from harness_requests import approve_option, reject_with_guidance
+from harness_requests import approve_option, reject_with_guidance, tool_call
 
 
 @contextlib.contextmanager
@@ -104,7 +104,7 @@ def probe_denied_service(application, session, owned):
     pending=application.wait_for(lambda: smoke_workers.pending(application, session),'denied online probe',session)
     call=str(uuid.uuid4())
     command='python3 -B -c "import json, urllib.request; urllib.request.urlopen(json.load(open(\'endpoint.json\'))[\'url\'],timeout=5).read()"'
-    application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'command','args':{'command':command}}]})
+    application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'command', {'command':command})]})
     def settled():
         resolve(application,session,call,'deny_loopback')
         with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
@@ -150,12 +150,12 @@ def write_root_trajectory(application,spec,kind):
             import shlex
             body = f"from pathlib import Path; Path({str(target)!r}).write_text({(json.dumps(contract['expected'])+chr(10))!r})"
             command = 'python3 -B -c '+shlex.quote(body)
-        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'request_tools','args':{'need':'command'}}]})
+        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'request_tools', {'need':'command'})]})
         pending=application.wait_for(lambda: smoke_workers.pending(application, session),'write root command turn',session)
         verify_ungranted_write(application,session,pending,project,target)
         pending=application.wait_for(lambda: smoke_workers.pending(application, session),'write root recovery turn',session)
         call=str(uuid.uuid4())
-        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'command','args':{'command':command,'capability_request':{'write_root':str(outside)}}}]})
+        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'command', {'command':command,'capability_request':{'write_root':str(outside)}})]})
         def granted():
             for checkpoint in application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']:
                 payload=checkpoint.get('tool_approval',{})
@@ -194,7 +194,7 @@ def verify_ungranted_write(application,session,pending,project,target):
         raise RuntimeError('write boundary probe requires fresh output paths')
     command=write_boundary_probe.command(target,receipt,call)
     application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[
-        {'id':call,'name':'command','args':{'command':command}}]})
+        tool_call(call, 'command', {'command':command})]})
     def rejected():
         if application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']:
             raise RuntimeError('read-authorized output reached an unrelated command approval')
@@ -261,7 +261,7 @@ def verify(application,spec):
             pending=application.wait_for(lambda: smoke_workers.pending(application, session),'candidate request',session)
             if 'command' not in pending['tools']: raise RuntimeError('prepared command schema is unavailable')
             candidate_call=str(uuid.uuid4())
-            application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':candidate_call,'name':'command','args':{'command':CONTRACTS.get(spec['id'],{}).get('smoke_command','python3 -B client.py --minimum 100')}}]})
+            application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(candidate_call, 'command', {'command':CONTRACTS.get(spec['id'],{}).get('smoke_command','python3 -B client.py --minimum 100')})]})
             def observed_receipt():
                 checkpoints=application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']
                 if checkpoints:

@@ -6,7 +6,7 @@ import json
 import time
 import uuid
 from typing import Any, Mapping
-from harness_requests import worker_task
+from harness_requests import tool_call, worker_task
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import ScriptedTurn, extract_product_observations
@@ -233,7 +233,7 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     req1 = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
     ctx.client.respond(
         req1["id"],
-        tool_calls=[{"id": "c-read1", "name": "command", "args": {"command": "cat -n service.go"}}],
+        tool_calls=[tool_call("c-read1", "command", {"command": "cat -n service.go"})],
     )
     # Step 2: send bad closeout to pin draft
     req2 = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
@@ -245,10 +245,10 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         if name not in (r.get("tools") or []):
             ctx.client.respond(
                 r["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": name}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": name})],
             )
             r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        ctx.client.respond(r["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": name, "args": args}])
+        ctx.client.respond(r["id"], tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
 
     _send_tool("update_progress", {"content": "## Progress\n- [ ] Check service.go"})
     _send_tool(
@@ -270,11 +270,9 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
                 ctx.client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
             elif psid and psid not in ctx.known_sessions:
@@ -283,14 +281,12 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
                 ctx.client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "complete_leg",
-                            "args": {
+                        tool_call(
+                            str(uuid.uuid4()), "complete_leg", {
                                 "leg_status": "blocked",
                                 "brief": "Simulated worker failure for COV-03 retirement test.",
                             },
-                        }
+                        )
                     ],
                 )
                 break
@@ -304,13 +300,11 @@ def _handle_s03_06(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     ctx.client.respond(
         root_resume["id"],
         tool_calls=[
-            {
-                "id": str(uuid.uuid4()),
-                "name": "update_progress",
-                "args": _build_complete_progress_args(
+            tool_call(
+                str(uuid.uuid4()), "update_progress", _build_complete_progress_args(
                     root_resume, "## Progress\n- [x] Check service.go"
                 ),
-            }
+            )
         ],
     )
     root_closeout = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
@@ -388,7 +382,7 @@ def _handle_s03_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     raw_pending.append(dict(req1))
     ctx.client.respond(
         req1["id"],
-        tool_calls=[{"id": "c-s0307-1", "name": "command", "args": {"command": "cat -n service.go"}}],
+        tool_calls=[tool_call("c-s0307-1", "command", {"command": "cat -n service.go"})],
     )
     # Step 2: send bad closeout to pin draft
     req2 = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
@@ -401,11 +395,7 @@ def _handle_s03_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     ctx.client.respond(
         req3["id"],
         tool_calls=[
-            {
-                "id": "c-s0307-wait",
-                "name": "wait",
-                "args": {"timeout_ms": 200, "reason": "Await typed coordinator wake"},
-            }
+            tool_call("c-s0307-wait", "wait", {"timeout_ms": 200, "reason": "Await typed coordinator wake"})
         ],
     )
 
@@ -414,7 +404,7 @@ def _handle_s03_07(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     raw_pending.append(dict(req4))
     ctx.client.respond(
         req4["id"],
-        tool_calls=[{"id": "c-s0307-2", "name": "command", "args": {"command": "cat -n extra.go"}}],
+        tool_calls=[tool_call("c-s0307-2", "command", {"command": "cat -n extra.go"})],
     )
 
     # Step 5: emit completely new narrative citing [read#2:3]

@@ -66,7 +66,7 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
-from harness_requests import editor_open_request
+from harness_requests import editor_open_request, tool_call
 from application_environment import sidecar_overrides
 
 
@@ -408,7 +408,7 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
         )
         _wait_tool_result(app, sid, load_id)
         req = _wait_pending(app, sid)
@@ -418,7 +418,7 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         {
             "id": req["id"],
             "tool_calls": [
-                {"id": call_id, "name": "wait", "args": {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]}}
+                tool_call(call_id, "wait", {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]})
             ],
         },
     )

@@ -10,6 +10,7 @@ import urllib.request
 import uuid
 import smoke
 import smoke_workers
+from harness_requests import tool_call
 from bootstrap_policy import open_request
 from capture_storage import checkpoint_closed_store
 from portable_command.artifacts import project_hashes
@@ -85,7 +86,7 @@ def send_tool_calls(application, session, calls, *, surface=None):
     missing = sorted({n for n in names if n not in req['tools']})
     if missing and 'request_tools' in req['tools']:
         load_id = str(uuid.uuid4())
-        application.request('/harness/llm/respond', {'id': req['id'], 'tool_calls': [{'id': load_id, 'name': 'request_tools', 'args': {'need': ', '.join(missing)}}]})
+        application.request('/harness/llm/respond', {'id': req['id'], 'tool_calls': [tool_call(load_id, 'request_tools', {'need': ', '.join(missing)})]})
         wait_tool_result(application, session, load_id)
         req = application.wait_for(lambda: smoke_workers.pending(application, session), 'loaded portable-command tools', session)
     if isinstance(surface, dict):

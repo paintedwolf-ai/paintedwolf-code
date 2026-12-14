@@ -7,6 +7,7 @@ import uuid
 import smoke
 import smoke_workers
 from capture_storage import checkpoint_closed_store
+from harness_requests import tool_call
 from portable_command.contracts import ROOT, load_suite
 from portable_command.harness import (
     SSECollector,
@@ -87,7 +88,7 @@ def probe_command_envelope(
             load_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {
                 'id': req['id'],
-                'tool_calls': [{'id': load_id, 'name': 'request_tools', 'args': {'need': 'command'}}],
+                'tool_calls': [tool_call(load_id, 'request_tools', {'need': 'command'})],
             })
             wait_tool_result(application, session_id, load_id)
             req = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope probe loaded command', session_id)
@@ -99,7 +100,7 @@ def probe_command_envelope(
             call_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {
                 'id': req['id'],
-                'tool_calls': [{'id': call_id, 'name': 'command', 'args': invocation_args}],
+                'tool_calls': [tool_call(call_id, 'command', invocation_args)],
             })
             tool_result = wait_tool_result(application, session_id, call_id)
             committed_rev = _query_committed_revision(app_dir / 'store.db', session_id) or (1 if (tool_result or {}).get('outcome') == 'completed' else None)
@@ -107,7 +108,7 @@ def probe_command_envelope(
             control_call_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {
                 'id': req2['id'],
-                'tool_calls': [{'id': control_call_id, 'name': 'command', 'args': control_args}],
+                'tool_calls': [tool_call(control_call_id, 'command', control_args)],
             })
             control_result = wait_tool_result(application, session_id, control_call_id)
         application.request(f'/v1/sessions/{session_id}/abort', {})

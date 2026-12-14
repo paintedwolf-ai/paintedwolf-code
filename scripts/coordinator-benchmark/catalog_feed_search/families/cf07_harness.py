@@ -16,6 +16,7 @@ import urllib.error
 import uuid
 
 from vocab_catalog import require_guidance_codes
+from harness_requests import tool_call
 from ..driver_http import HTTPTransport
 from ..driver_provenance import RunProvenance, collect_run_provenance
 from ..driver_sidecar import SidecarDriver
@@ -425,7 +426,7 @@ class AgentToolSession:
                 "/harness/llm/respond",
                 {
                     "id": req["id"],
-                    "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": tool_name}}],
+                    "tool_calls": [tool_call(load_id, "request_tools", {"need": tool_name})],
                 },
                 method="POST",
             )
@@ -438,7 +439,7 @@ class AgentToolSession:
             "/harness/llm/respond",
             {
                 "id": req["id"],
-                "tool_calls": [{"id": call_id, "name": tool_name, "args": args}],
+                "tool_calls": [tool_call(call_id, tool_name, args)],
             },
             method="POST",
         )
