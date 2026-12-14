@@ -25,6 +25,7 @@ func run(args []string) error {
 	manifestPath := fs.String("manifest", "", "path to bundled-manifest.yaml (defaults to embedded)")
 	descriptor := fs.String("descriptor", "", "local path or HTTPS URL to PY07 release descriptor JSON")
 	tag := fs.String("tag", "", "authenticated PY07 release tag")
+	license := fs.String("license", "", "reviewed license for a selected release without a declaration")
 	expectedCommit := fs.String("expected-commit", "", "expected 40-char PY07 producer git commit")
 	root := fs.String("root", "", "engine stage root directory")
 	cacheDir := fs.String("cache-dir", "", "local cache directory for fetched native engine artifacts")
@@ -61,6 +62,7 @@ func run(args []string) error {
 			DescriptorSource: *descriptor,
 			Tag:              *tag,
 			ExpectedCommit:   *expectedCommit,
+			License:          *license,
 			ManifestPath:     *manifestPath,
 		})
 		if err != nil {
