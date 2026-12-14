@@ -88,8 +88,7 @@ func (f *workerFlow) run(tool string, args map[string]any) string {
 		call.Turn.TurnOfferedToolNames = []string{"recall"}
 		call.Turn.TurnToolPlan = toolsurface.Compile([]string{"recall"}, nil)
 		call.Turn.RecallViewGrants = map[string]bool{
-			"held.call": true, "source.history": true, "worker.history": true,
-			"shared.findings": true, "workflow.review": true,
+			"worker.history": true,
 		}
 		call.Turn.TurnRootCount = 1
 		call.Turn.TurnRootCountKnown = true

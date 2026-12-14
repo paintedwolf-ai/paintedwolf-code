@@ -33,6 +33,12 @@ func (m *workerScriptMock) Complete(_ context.Context, req modelcall.CompletionR
 	if !wiring.SchemaHasTool(req.Tools, "complete_leg") {
 		return &modelcall.Completion{Content: "Done."}, nil
 	}
+	if !wiring.SchemaHasTool(req.Tools, "recall") {
+		panic("worker model request missing direct sticky recall tool")
+	}
+	if wiring.SchemaHasTool(req.Tools, "source_history") {
+		panic("worker model request offered retired source_history tool")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, message := range req.Messages {
@@ -96,15 +102,17 @@ func decodeWorkerHistory(t *testing.T, results map[string]string, callID string)
 	}
 	var envelope struct {
 		Record *struct {
+			View string          `json:"view"`
 			Data json.RawMessage `json:"data"`
 		} `json:"record"`
 	}
 	payload := []byte(raw[start : end+1])
-	if err := json.Unmarshal(payload, &envelope); err == nil && envelope.Record != nil && len(envelope.Record.Data) > 0 {
-		payload = envelope.Record.Data
+	testutil.FailErr(t, "decode recall envelope "+callID, json.Unmarshal(payload, &envelope))
+	if envelope.Record == nil || envelope.Record.View != "source.history" || len(envelope.Record.Data) == 0 || string(envelope.Record.Data) == "null" {
+		t.Fatalf("%s expected recall record envelope for view source.history with non-null data, got: %s", callID, raw)
 	}
 	var result workerHistoryResult
-	testutil.FailErr(t, "decode "+callID, json.Unmarshal(payload, &result))
+	testutil.FailErr(t, "decode "+callID, json.Unmarshal(envelope.Record.Data, &result))
 	return result
 }
 
@@ -479,5 +487,26 @@ func TestSourceHistoryACDF21MoveKeepsWhatAProgramDidBeforeIt(t *testing.T) {
 	generated := decodeWorkerHistory(t, results, "generated")
 	if !generated.Recorded || generated.Unrecorded || !strings.Contains(generated.Diff, "(absent)") || !strings.Contains(generated.Diff, "+ generated") {
 		t.Fatalf("generated = %+v, want the file shown as created", generated)
+	}
+}
+
+func TestWorkerRequestToolsRefusesRetiredSourceHistoryAlias(t *testing.T) {
+	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
+		api.ToolCall{ID: "load-retired", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
+		historyCall("overview", nil),
+	)
+	raw, ok := results["load-retired"]
+	if !ok {
+		t.Fatalf("missing request_tools result in %v", results)
+	}
+	if strings.Contains(raw, `"loaded":["source_history"]`) {
+		t.Fatalf("request_tools must not load retired source_history: %s", raw)
+	}
+	if !strings.Contains(raw, "recall") {
+		t.Fatalf("request_tools refusal for retired source_history should point to recall successor: %s", raw)
+	}
+	overview := decodeWorkerHistory(t, results, "overview")
+	if overview.Mode == "" {
+		t.Fatalf("sticky recall source.history view failed after retired alias refusal: %+v", overview)
 	}
 }
