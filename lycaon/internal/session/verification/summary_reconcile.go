@@ -51,7 +51,7 @@ func ReconcileTerminalObjectives(
 		// replaces this row cleanly if it runs after an interleaving gap.
 		occID := "reconciled:" + strings.TrimSpace(b.ProgramID)
 		execState := "executed"
-		observedVerdict := "unverifiable"
+		var observedVerdict string
 		var exitCode *int
 		refusalCode := strings.TrimSpace(u.StopCode)
 
@@ -136,10 +136,10 @@ func ReconcileTerminalObjectives(
 			ObservedVerdict:      observedVerdict,
 			ObjectiveDecision:    objDecision,
 			ExitCode:             exitCode,
-			Subject:              defaultSummaryScreen(b.Objective.Artifact.Identity),
+			Subject:              defaultSummaryScreenWithContext(ctx, b.Objective.Artifact.Identity),
 			DetailRef:            strings.TrimSpace(u.DetailRef),
 			RefusalCode:          refusalCode,
-			DisplayName:          defaultSummaryScreen(b.DisplayName),
+			DisplayName:          defaultSummaryScreenWithContext(ctx, b.DisplayName),
 			SettledAt:            settledAt,
 		}); err != nil {
 			return err

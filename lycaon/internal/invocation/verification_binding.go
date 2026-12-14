@@ -7,8 +7,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
 )
+
+// VerificationBindingStore persists admitted program objective bindings and
+// idempotent verification settlements in the same SQLite store as SQLRecorder.
+type VerificationBindingStore struct {
+	database db.Handle
+}
+
+// VerificationBindings returns the verification-objective and settlement store
+// backed by the same database as the program recorder.
+func (r *SQLRecorder) VerificationBindings() *VerificationBindingStore {
+	if r == nil || r.database == nil {
+		return nil
+	}
+	return &VerificationBindingStore{database: r.database}
+}
 
 // ProgramObjectiveBinding persists the host-validated binding between an
 // admitted command/verify program and a declared progress verification objective.
@@ -51,9 +67,23 @@ type VerificationSettlement struct {
 	SettledAt            time.Time
 }
 
+// UnsettledTerminalObjective is a bound program that reached a terminal state
+// in invocation_programs without a matching verification_settlements row
+// (for example, after an interrupted write).
+type UnsettledTerminalObjective struct {
+	Binding         ProgramObjectiveBinding
+	ProgramState    string
+	StatusCode      *int
+	StopCode        string
+	DetailRef       string
+	SettledAt       time.Time
+	ExecutedChildNo int
+	ChildReceiptID  string
+}
+
 // RecordProgramObjective persists an admitted program's objective binding.
-func (r *SQLRecorder) RecordProgramObjective(ctx context.Context, b ProgramObjectiveBinding) error {
-	if r == nil || r.database == nil {
+func (s *VerificationBindingStore) RecordProgramObjective(ctx context.Context, b ProgramObjectiveBinding) error {
+	if s == nil || s.database == nil {
 		return nil
 	}
 	admittedAt := b.AdmittedAt
@@ -64,7 +94,7 @@ func (r *SQLRecorder) RecordProgramObjective(ctx context.Context, b ProgramObjec
 	if rootID == "" {
 		rootID = b.SessionID
 	}
-	_, err := r.database.ExecContext(ctx, `
+	_, err := s.database.ExecContext(ctx, `
 		INSERT INTO invocation_program_objectives (
 			program_id, session_id, root_session_id, turn_id, objective_id,
 			tool_call_id, tool_name, run_disposition,
@@ -83,13 +113,13 @@ func (r *SQLRecorder) RecordProgramObjective(ctx context.Context, b ProgramObjec
 }
 
 // ReadProgramObjective recovers the persisted objective binding for a program.
-func (r *SQLRecorder) ReadProgramObjective(ctx context.Context, sessionID, programID string) (ProgramObjectiveBinding, bool, error) {
-	if r == nil || r.database == nil || strings.TrimSpace(programID) == "" {
+func (s *VerificationBindingStore) ReadProgramObjective(ctx context.Context, sessionID, programID string) (ProgramObjectiveBinding, bool, error) {
+	if s == nil || s.database == nil || strings.TrimSpace(programID) == "" {
 		return ProgramObjectiveBinding{}, false, nil
 	}
 	var b ProgramObjectiveBinding
 	var declaredAt, admittedAt string
-	err := r.database.QueryRowContext(ctx, `
+	err := s.database.QueryRowContext(ctx, `
 		SELECT program_id, session_id, root_session_id, turn_id, objective_id,
 		       tool_call_id, tool_name, run_disposition,
 		       artifact_kind, artifact_identity, artifact_version,
@@ -123,11 +153,11 @@ func (r *SQLRecorder) ReadProgramObjective(ctx context.Context, sessionID, progr
 
 // ListPendingProgramObjectives returns bound programs that are still running
 // or waiting and have not yet produced a terminal verification settlement.
-func (r *SQLRecorder) ListPendingProgramObjectives(ctx context.Context, rootSessionID string) ([]ProgramObjectiveBinding, error) {
-	if r == nil || r.database == nil || strings.TrimSpace(rootSessionID) == "" {
+func (s *VerificationBindingStore) ListPendingProgramObjectives(ctx context.Context, rootSessionID string) ([]ProgramObjectiveBinding, error) {
+	if s == nil || s.database == nil || strings.TrimSpace(rootSessionID) == "" {
 		return nil, nil
 	}
-	rows, err := r.database.QueryContext(ctx, `
+	rows, err := s.database.QueryContext(ctx, `
 		SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
 		       o.tool_call_id, o.tool_name, o.run_disposition,
 		       o.artifact_kind, o.artifact_identity, o.artifact_version,
@@ -171,54 +201,49 @@ func (r *SQLRecorder) ListPendingProgramObjectives(ctx context.Context, rootSess
 }
 
 // RecordVerificationSettlement inserts a settlement keyed by
-// (program_id, terminal_occurrence_id). Returns inserted=true on first publish,
-// false when that terminal occurrence was already settled.
-func (r *SQLRecorder) RecordVerificationSettlement(ctx context.Context, s VerificationSettlement) (bool, error) {
-	if r == nil || r.database == nil {
+// (program_id, terminal_occurrence_id). Provisional "reconciled:" rows never
+// overwrite existing rows; authoritative settlements atomically replace any
+// provisional reconciled row for the same program.
+func (s *VerificationBindingStore) RecordVerificationSettlement(ctx context.Context, rec VerificationSettlement) (bool, error) {
+	if s == nil || s.database == nil {
 		return true, nil
 	}
-	settledAt := s.SettledAt
+	settledAt := rec.SettledAt
 	if settledAt.IsZero() {
 		settledAt = time.Now().UTC()
 	}
-	rootID := strings.TrimSpace(s.RootSessionID)
+	rootID := strings.TrimSpace(rec.RootSessionID)
 	if rootID == "" {
-		rootID = s.SessionID
+		rootID = rec.SessionID
 	}
 	var exitCode sql.NullInt64
-	if s.ExitCode != nil {
-		exitCode = sql.NullInt64{Int64: int64(*s.ExitCode), Valid: true}
+	if rec.ExitCode != nil {
+		exitCode = sql.NullInt64{Int64: int64(*rec.ExitCode), Valid: true}
 	}
 	var assertionSatisfied sql.NullInt64
-	if s.AssertionSatisfied != nil {
+	if rec.AssertionSatisfied != nil {
 		v := int64(0)
-		if *s.AssertionSatisfied {
+		if *rec.AssertionSatisfied {
 			v = 1
 		}
 		assertionSatisfied = sql.NullInt64{Int64: v, Valid: true}
 	}
-	res, err := r.recordVerificationSettlementTx(ctx, s, rootID, exitCode, assertionSatisfied, settledAt)
-	if err != nil {
-		return false, err
-	}
-	return res, nil
+	return s.recordVerificationSettlementTx(ctx, rec, rootID, exitCode, assertionSatisfied, settledAt)
 }
 
-func (r *SQLRecorder) recordVerificationSettlementTx(
+func (s *VerificationBindingStore) recordVerificationSettlementTx(
 	ctx context.Context,
-	s VerificationSettlement,
+	rec VerificationSettlement,
 	rootID string,
 	exitCode, assertionSatisfied sql.NullInt64,
 	settledAt time.Time,
 ) (bool, error) {
-	tx, err := r.database.BeginTx(ctx, nil)
+	tx, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Provisional reconciled rows are strictly lower priority than any existing
-	// row (authoritative or another competing reconciler) for the same program.
-	if strings.HasPrefix(s.TerminalOccurrenceID, "reconciled:") {
+	if strings.HasPrefix(rec.TerminalOccurrenceID, "reconciled:") {
 		res, err := tx.ExecContext(ctx, `
 			INSERT INTO verification_settlements (
 				program_id, terminal_occurrence_id, session_id, root_session_id,
@@ -229,13 +254,13 @@ func (r *SQLRecorder) recordVerificationSettlementTx(
 				settled_at
 			) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			WHERE NOT EXISTS (SELECT 1 FROM verification_settlements WHERE program_id = ?)`,
-			s.ProgramID, s.TerminalOccurrenceID, s.SessionID, rootID,
-			s.TurnID, s.ObjectiveID, s.ToolCallID, s.ChildReceiptID,
-			s.RunDisposition, s.ExecutionState, s.ObservedVerdict, s.ObjectiveDecision,
+			rec.ProgramID, rec.TerminalOccurrenceID, rec.SessionID, rootID,
+			rec.TurnID, rec.ObjectiveID, rec.ToolCallID, rec.ChildReceiptID,
+			rec.RunDisposition, rec.ExecutionState, rec.ObservedVerdict, rec.ObjectiveDecision,
 			exitCode, assertionSatisfied,
-			s.SourceRevision, s.SourceRootDigest, s.Subject, s.DetailRef, s.RefusalCode, s.DisplayName,
+			rec.SourceRevision, rec.SourceRootDigest, rec.Subject, rec.DetailRef, rec.RefusalCode, rec.DisplayName,
 			settledAt.UTC().Format(time.RFC3339Nano),
-			s.ProgramID,
+			rec.ProgramID,
 		)
 		if err != nil {
 			return false, err
@@ -249,13 +274,11 @@ func (r *SQLRecorder) recordVerificationSettlementTx(
 		}
 		return affected > 0, nil
 	}
-	// An authoritative settlement supersedes any provisional reconciled row
-	// written during a crash/interleaving gap for the same program.
-	if strings.TrimSpace(s.ProgramID) != "" {
+	if strings.TrimSpace(rec.ProgramID) != "" {
 		if _, err := tx.ExecContext(ctx, `
 			DELETE FROM verification_settlements
 			WHERE program_id = ? AND terminal_occurrence_id LIKE 'reconciled:%'`,
-			s.ProgramID,
+			rec.ProgramID,
 		); err != nil {
 			return false, err
 		}
@@ -269,11 +292,11 @@ func (r *SQLRecorder) recordVerificationSettlementTx(
 			source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
 			settled_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		s.ProgramID, s.TerminalOccurrenceID, s.SessionID, rootID,
-		s.TurnID, s.ObjectiveID, s.ToolCallID, s.ChildReceiptID,
-		s.RunDisposition, s.ExecutionState, s.ObservedVerdict, s.ObjectiveDecision,
+		rec.ProgramID, rec.TerminalOccurrenceID, rec.SessionID, rootID,
+		rec.TurnID, rec.ObjectiveID, rec.ToolCallID, rec.ChildReceiptID,
+		rec.RunDisposition, rec.ExecutionState, rec.ObservedVerdict, rec.ObjectiveDecision,
 		exitCode, assertionSatisfied,
-		s.SourceRevision, s.SourceRootDigest, s.Subject, s.DetailRef, s.RefusalCode, s.DisplayName,
+		rec.SourceRevision, rec.SourceRootDigest, rec.Subject, rec.DetailRef, rec.RefusalCode, rec.DisplayName,
 		settledAt.UTC().Format(time.RFC3339Nano),
 	)
 	if err != nil {
@@ -291,11 +314,11 @@ func (r *SQLRecorder) recordVerificationSettlementTx(
 
 // ListVerificationSettlements reads all verification settlements for a root session
 // ordered from oldest to newest.
-func (r *SQLRecorder) ListVerificationSettlements(ctx context.Context, rootSessionID string) ([]VerificationSettlement, error) {
-	if r == nil || r.database == nil || strings.TrimSpace(rootSessionID) == "" {
+func (s *VerificationBindingStore) ListVerificationSettlements(ctx context.Context, rootSessionID string) ([]VerificationSettlement, error) {
+	if s == nil || s.database == nil || strings.TrimSpace(rootSessionID) == "" {
 		return nil, nil
 	}
-	rows, err := r.database.QueryContext(ctx, `
+	rows, err := s.database.QueryContext(ctx, `
 		SELECT program_id, terminal_occurrence_id, session_id, root_session_id,
 		       turn_id, objective_id, tool_call_id, child_receipt_id,
 		       run_disposition, execution_state, observed_verdict, objective_decision,
@@ -313,57 +336,49 @@ func (r *SQLRecorder) ListVerificationSettlements(ctx context.Context, rootSessi
 	defer func() { _ = rows.Close() }()
 	var out []VerificationSettlement
 	for rows.Next() {
-		var s VerificationSettlement
+		var rec VerificationSettlement
 		var exitCode, assertionSatisfied sql.NullInt64
 		var settledAt string
 		if err := rows.Scan(
-			&s.ProgramID, &s.TerminalOccurrenceID, &s.SessionID, &s.RootSessionID,
-			&s.TurnID, &s.ObjectiveID, &s.ToolCallID, &s.ChildReceiptID,
-			&s.RunDisposition, &s.ExecutionState, &s.ObservedVerdict, &s.ObjectiveDecision,
+			&rec.ProgramID, &rec.TerminalOccurrenceID, &rec.SessionID, &rec.RootSessionID,
+			&rec.TurnID, &rec.ObjectiveID, &rec.ToolCallID, &rec.ChildReceiptID,
+			&rec.RunDisposition, &rec.ExecutionState, &rec.ObservedVerdict, &rec.ObjectiveDecision,
 			&exitCode, &assertionSatisfied,
-			&s.SourceRevision, &s.SourceRootDigest, &s.Subject, &s.DetailRef, &s.RefusalCode, &s.DisplayName,
+			&rec.SourceRevision, &rec.SourceRootDigest, &rec.Subject, &rec.DetailRef, &rec.RefusalCode, &rec.DisplayName,
 			&settledAt,
 		); err != nil {
 			return nil, err
 		}
 		if exitCode.Valid {
 			v := int(exitCode.Int64)
-			s.ExitCode = &v
+			rec.ExitCode = &v
 		}
 		if assertionSatisfied.Valid {
 			v := assertionSatisfied.Int64 != 0
-			s.AssertionSatisfied = &v
+			rec.AssertionSatisfied = &v
 		}
 		if parsed, parseErr := time.Parse(time.RFC3339Nano, settledAt); parseErr == nil {
-			s.SettledAt = parsed
+			rec.SettledAt = parsed
 		}
-		out = append(out, s)
+		out = append(out, rec)
 	}
 	return out, rows.Err()
 }
 
-// UnsettledTerminalObjective is a bound program that reached a terminal state
-// in invocation_programs without a matching verification_settlements row
-// (for example, after an interrupted write).
-type UnsettledTerminalObjective struct {
-	Binding         ProgramObjectiveBinding
-	ProgramState    string
-	StatusCode      *int
-	StopCode        string
-	DetailRef       string
-	SettledAt       time.Time
-	ExecutedChildNo int
-	ChildReceiptID  string
-}
+// executedChildWhere is the single durable rule for whether a program executed
+// a non-root child operation. Prepared/uninvoked rows (owner_invoked = 0) and
+// the program root row itself are excluded across both live settlement and
+// reopen reconciliation.
+const executedChildWhere = `e.owner_invoked = 1 AND e.id <> p.root_execution_id`
 
 // ListUnsettledTerminalObjectives finds terminal bound programs that lack a
 // verification_settlements row so reopen/projection can durably reconcile them
 // without re-executing anything.
-func (r *SQLRecorder) ListUnsettledTerminalObjectives(ctx context.Context, rootSessionID string) ([]UnsettledTerminalObjective, error) {
-	if r == nil || r.database == nil || strings.TrimSpace(rootSessionID) == "" {
+func (s *VerificationBindingStore) ListUnsettledTerminalObjectives(ctx context.Context, rootSessionID string) ([]UnsettledTerminalObjective, error) {
+	if s == nil || s.database == nil || strings.TrimSpace(rootSessionID) == "" {
 		return nil, nil
 	}
-	rows, err := r.database.QueryContext(ctx, `
+	rows, err := s.database.QueryContext(ctx, `
 		SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
 		       o.tool_call_id, o.tool_name, o.run_disposition,
 		       o.artifact_kind, o.artifact_identity, o.artifact_version,
@@ -371,9 +386,9 @@ func (r *SQLRecorder) ListUnsettledTerminalObjectives(ctx context.Context, rootS
 		       o.display_name, o.declared_at, o.admitted_at,
 		       p.state, p.status_code, p.stop_code, p.detail_ref, COALESCE(p.settled_at, ''),
 		       (SELECT COUNT(*) FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id),
+		         WHERE e.program_id = o.program_id AND `+executedChildWhere+`),
 		       COALESCE((SELECT e.id FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id
+		         WHERE e.program_id = o.program_id AND `+executedChildWhere+`
 		         ORDER BY e.ordinal DESC LIMIT 1), '')
 		FROM invocation_program_objectives o
 		JOIN invocation_programs p ON p.id = o.program_id
@@ -421,4 +436,23 @@ func (r *SQLRecorder) ListUnsettledTerminalObjectives(ctx context.Context, rootS
 		out = append(out, u)
 	}
 	return out, rows.Err()
+}
+
+// HasProgramExecutions reports whether programID recorded any owner-invoked
+// non-root child execution using the same durable rule as reconciliation.
+func (s *VerificationBindingStore) HasProgramExecutions(ctx context.Context, programID string) (bool, error) {
+	if s == nil || s.database == nil || programID == "" {
+		return false, nil
+	}
+	var exists int
+	err := s.database.QueryRowContext(ctx,
+		`SELECT EXISTS(
+			SELECT 1
+			FROM invocation_program_executions e
+			JOIN invocation_programs p ON p.id = e.program_id
+			WHERE e.program_id = ? AND `+executedChildWhere+`
+		)`,
+		programID,
+	).Scan(&exists)
+	return exists != 0, err
 }

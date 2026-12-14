@@ -1247,6 +1247,24 @@ type MessagesFts struct {
 	Kind    string `json:"kind"`
 }
 
+type MidTurnNoteRepairs struct {
+	SessionID              string `json:"session_id"`
+	CarrierID              string `json:"carrier_id"`
+	DraftRevision          int64  `json:"draft_revision"`
+	IntentID               string `json:"intent_id"`
+	Token                  string `json:"token"`
+	SurfaceID              string `json:"surface_id"`
+	ScreenedDraftRef       string `json:"screened_draft_ref"`
+	ScreenedDraftText      string `json:"screened_draft_text"`
+	EvidenceBoundaryJson   string `json:"evidence_boundary_json"`
+	Status                 string `json:"status"`
+	PublishedNoteID        string `json:"published_note_id"`
+	PublishedContentSha256 string `json:"published_content_sha256"`
+	AcceptedBodySha256     string `json:"accepted_body_sha256"`
+	CreatedAt              string `json:"created_at"`
+	UpdatedAt              string `json:"updated_at"`
+}
+
 type ModelOutputProjections struct {
 	ModelOutputID string `json:"model_output_id"`
 	MessageSeq    int64  `json:"message_seq"`

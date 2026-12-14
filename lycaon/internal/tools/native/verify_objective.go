@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"io"
 	"strconv"
@@ -19,7 +19,7 @@ import (
 )
 
 func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[string]any, tc tools.ToolContext) (string, error) {
-	resolved, err := command.ResolveObjective(ctx, t.Progress, t.RootSession, tc, "verify", id)
+	resolved, err := objective.Resolve(ctx, t.Progress, t.RootSession, tc, "verify", id)
 	if err != nil {
 		return "", err
 	}

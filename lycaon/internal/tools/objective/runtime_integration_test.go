@@ -1,4 +1,4 @@
-package command_test
+package objective_test
 
 import (
 	"context"
@@ -15,12 +15,20 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type noopSourceRunRecorder struct{}
+
+func (noopSourceRunRecorder) RecordSourceRunEvidence(context.Context, string, *api.Session, string, tools.SourceRunCapture) {
+}
 
 func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	f := programtest.New(t, programtest.Options{Tools: []string{"command"}})
 	store := progress.NewSQLStore(f.Database)
+	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 	if rev == "" || rootDigest == "" {
 		t.Fatal("fixture source identity unavailable")
@@ -45,8 +53,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 	f.Runtime.ProgressStore = store
 	f.Runtime.RootSession = func(_ context.Context, s string) string { return s }
-	runs := &verifyRunRecorder{}
-	f.Runtime.SourceRuns = runs
+	f.Runtime.SourceRuns = noopSourceRunRecorder{}
 
 	raw, err := f.Invoke(t, t.Context(), "command", map[string]any{
 		"command":      bgCmd,
@@ -64,7 +71,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 	// While release.gate does not exist, the `&` job is guaranteed still running:
 	// bound program MUST be visible as execution_state: "running" with omitted verdict.
-	pending, err := f.Recorder.ListPendingProgramObjectives(t.Context(), f.Session)
+	pending, err := bindings.ListPendingProgramObjectives(t.Context(), f.Session)
 	testutil.FailErr(t, "list pending while gate closed", err)
 	if len(pending) != 1 || pending[0].ProgramID != outcome.ProgramID {
 		t.Fatalf("expected 1 running bound program before gate release, got %+v", pending)
@@ -87,26 +94,24 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		rows, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
+		rows, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
 		testutil.FailErr(t, "poll settlements after gate release", err)
 		if len(rows) > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	settlements, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
+	settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
 	testutil.FailErr(t, "list settlements after AfterJobs", err)
 	if len(settlements) != 1 || settlements[0].ProgramID != outcome.ProgramID || settlements[0].ExecutionState != "executed" {
 		t.Fatalf("expected AfterJobs to settle bound program to executed, got %+v", settlements)
 	}
-	pendingAfter, err := f.Recorder.ListPendingProgramObjectives(t.Context(), f.Session)
+	pendingAfter, err := bindings.ListPendingProgramObjectives(t.Context(), f.Session)
 	testutil.FailErr(t, "list pending after AfterJobs", err)
 	if len(pendingAfter) != 0 {
 		t.Fatalf("terminal program still listed as pending/running: %+v", pendingAfter)
 	}
 
-	// Launcher exit 0 MUST NOT certify the objective when the `&` child exited 7:
-	// progress.Store and verification_summary must remain consistent and unverified/failed (never verified).
 	snapFinal, err := store.Snapshot(t.Context(), f.Session)
 	testutil.FailErr(t, "snapshot after AfterJobs", err)
 	var objRow *progress.Row
@@ -137,7 +142,7 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 	}
 
 	// Re-running settlement idempotently keeps exactly 1 attempt.
-	inserted, err := f.Recorder.RecordVerificationSettlement(t.Context(), settlements[0])
+	inserted, err := bindings.RecordVerificationSettlement(t.Context(), settlements[0])
 	testutil.FailErr(t, "idempotent settlement replay", err)
 	if inserted {
 		t.Fatal("replayed authoritative settlement must be a no-op")
@@ -151,7 +156,9 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 
 	f := programtest.New(t, programtest.Options{Tools: []string{"command", "verify"}})
 	store := progress.NewSQLStore(f.Database)
+	bindings := f.Recorder.VerificationBindings()
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
 	if rev == "" || rootDigest == "" {
 		t.Fatal("fixture source identity unavailable")
@@ -205,7 +212,6 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 			})
 			testutil.FailErr(t, "invoke "+toolName, err)
 
-			// Assert BOTH progress.Store Decision.Status == "verified" AND settlement row!
 			snap, err := store.Snapshot(t.Context(), f.Session)
 			testutil.FailErr(t, "snapshot after "+toolName, err)
 			var verified bool
@@ -217,7 +223,7 @@ func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
 			if !verified {
 				t.Fatalf("expected progress objective %s to be verified via %s, got %+v", objID, toolName, snap.Rows)
 			}
-			settlements, err := f.Recorder.ListVerificationSettlements(t.Context(), f.Session)
+			settlements, err := bindings.ListVerificationSettlements(t.Context(), f.Session)
 			testutil.FailErr(t, "list settlements", err)
 			var found bool
 			for _, s := range settlements {

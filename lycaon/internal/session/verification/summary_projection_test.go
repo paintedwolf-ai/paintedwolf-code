@@ -467,7 +467,8 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 	if len(summary.Attempts) != 3 || summary.OmittedCount != 0 {
 		t.Fatalf("expected 3 unique attempts (no double-counting across stores), got %d (omitted=%d): %+v", len(summary.Attempts), summary.OmittedCount, summary.Attempts)
 	}
-	// Pass 1: call-1 (last executed exact). Pass 2: call-running-3 (latest subsequent attempt, running, no observed_verdict).
+	// Pass 1: call-1 (last executed exact).
+	// Pass 2: call-running-3 (latest subsequent attempt, running, no observed_verdict).
 	if summary.Attempts[0].CheckRef != "call-1" || summary.Attempts[0].ToolCallID != "call-1" {
 		t.Fatalf("Pass 1 should be call-1 with tool_call_id=call-1, got %+v", summary.Attempts[0])
 	}
@@ -496,5 +497,19 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 		if a.ToolCallID != "" {
 			t.Fatalf("expected empty tool_call_id when only program_id/child_receipt_id exists, got %+v", a)
 		}
+	}
+}
+
+func TestVerificationSummaryShortCircuitsWithoutVerificationData(t *testing.T) {
+	if hasVerificationObjective(nil) || hasVerificationObjective([]progress.Row{{ID: "p1", Label: "plain"}}) {
+		t.Fatal("expected plain progress rows to report no verification objective")
+	}
+	objRow := makeObjectiveRow("p1", "check", "turn-1", "root", "rev-1", "exit_status", "check", "0", "unverified", "")
+	if !hasVerificationObjective([]progress.Row{objRow}) {
+		t.Fatal("expected row with Verification to report true")
+	}
+	svc := &Service{}
+	if got := svc.VerificationSummary(t.Context(), &api.Session{ID: "sess-empty"}, nil); got != nil {
+		t.Fatalf("expected nil summary when no verification data exists, got %+v", got)
 	}
 }

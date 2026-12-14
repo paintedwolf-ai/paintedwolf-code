@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"maps"
 	"strconv"
@@ -52,12 +53,15 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 	if t.Programs.ProgressStore != nil {
 		// ProgramRuntime.Run is the single settlement authority across immediate,
 		// parked, and background completions. Return the settled VerificationRecord
-		// when the exact objective was evaluated inline.
-		if snap, snapErr := t.Progress.Snapshot(ctx, o.SessionID); snapErr == nil {
-			for _, row := range snap.Rows {
-				if row.ID == o.ItemID && row.Verification != nil && len(row.Verification.History) > 0 {
-					encoded, encErr := literaljson.Marshal(row.Verification)
-					return string(encoded), encErr
+		// only when this program's own matching child receipt was recorded.
+		childID, matchErr := t.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker)
+		if matchErr == nil && childID != "" {
+			if snap, snapErr := t.Progress.Snapshot(ctx, o.SessionID); snapErr == nil {
+				for _, row := range snap.Rows {
+					if row.ID == o.ItemID && row.Verification != nil && verificationHasReceipt(row.Verification, childID) {
+						encoded, encErr := literaljson.Marshal(row.Verification)
+						return string(encoded), encErr
+					}
 				}
 			}
 		}
@@ -92,9 +96,18 @@ func (t *VerifyTool) publishCheckerVerification(ctx context.Context, tc tools.To
 }
 
 func goSuiteObservation(output, selector string) (int, string, bool) {
-	return command.GoSuiteObservation(output, selector)
+	return objective.GoSuiteObservation(output, selector)
 }
 
 func goJSONChecker(source string) bool {
-	return command.GoJSONChecker(source)
+	return objective.GoJSONChecker(source)
+}
+
+func verificationHasReceipt(v *progress.VerificationRecord, receiptID string) bool {
+	for _, attempt := range v.History {
+		if attempt.Observation.ReceiptID == receiptID {
+			return true
+		}
+	}
+	return false
 }

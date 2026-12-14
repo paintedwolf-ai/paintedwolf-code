@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -15,12 +15,11 @@ import (
 
 func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "reopen-reconcile.db")
-	storeDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "open initial db", err)
+	storeDB := testdbfixture.OpenPath(t, dbPath)
 
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
 	store := progress.NewSQLStore(storeDB)
-	recorder := invocation.NewSQLRecorder(storeDB)
+	bindings := invocation.NewSQLRecorder(storeDB).VerificationBindings()
 
 	mut, err := progress.PrepareMutation(map[string]any{
 		"add": []any{map[string]any{"label": "Full gate"}},
@@ -76,17 +75,17 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 		srcHash, now, now, srcHash, now, now, srcHash, now, now)
 	testutil.FailErr(t, "seed terminal programs without settlements", err)
 
-	testutil.FailErr(t, "record binding for crashed program", recorder.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
+	testutil.FailErr(t, "record binding for crashed program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-crash", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-crash", ToolName: "command", RunDisposition: "exact",
 		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(time.Second),
 	}))
-	testutil.FailErr(t, "record binding for exit-0 program", recorder.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
+	testutil.FailErr(t, "record binding for exit-0 program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-zero", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-zero", ToolName: "command", RunDisposition: "exact",
 		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(2 * time.Second),
 	}))
-	testutil.FailErr(t, "record binding for rejected program", recorder.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
+	testutil.FailErr(t, "record binding for rejected program", bindings.RecordProgramObjective(t.Context(), invocation.ProgramObjectiveBinding{
 		ProgramID: "prog-rej", SessionID: "sess-1", RootSessionID: "sess-1",
 		ToolCallID: "call-rej", ToolName: "command", RunDisposition: "exact",
 		DisplayName: "go test -json ./...", Objective: obj, DeclaredAt: declared, AdmittedAt: declared.Add(3 * time.Second),
@@ -94,25 +93,23 @@ func TestReconcileTerminalObjectivesTrueDBCloseAndReopen(t *testing.T) {
 
 	// Actually CLOSE the SQLite DB handle and open a brand-new handle on the same file.
 	testutil.FailErr(t, "close initial db", storeDB.Close())
-	reopenedDB, err := db.Open(dbPath)
-	testutil.FailErr(t, "reopen db file", err)
-	t.Cleanup(func() { _ = reopenedDB.Close() })
+	reopenedDB := testdbfixture.OpenPath(t, dbPath)
 
-	reopenedRecorder := invocation.NewSQLRecorder(reopenedDB)
+	reopenedBindings := invocation.NewSQLRecorder(reopenedDB).VerificationBindings()
 	reopenedProgress := progress.NewSQLStore(reopenedDB)
 
 	// Terminal programs must NEVER appear as pending/running after reopen.
-	pending, err := reopenedRecorder.ListPendingProgramObjectives(t.Context(), "sess-1")
+	pending, err := reopenedBindings.ListPendingProgramObjectives(t.Context(), "sess-1")
 	testutil.FailErr(t, "list pending on reopen", err)
 	if len(pending) != 0 {
 		t.Fatalf("terminal programs must never appear as running: %+v", pending)
 	}
 
 	// Reconcile converges durably without re-execution, and is idempotent on replay.
-	testutil.FailErr(t, "reconcile terminal objectives", ReconcileTerminalObjectives(t.Context(), "sess-1", reopenedRecorder, reopenedProgress))
-	testutil.FailErr(t, "idempotent second reconcile", ReconcileTerminalObjectives(t.Context(), "sess-1", reopenedRecorder, reopenedProgress))
+	testutil.FailErr(t, "reconcile terminal objectives", ReconcileTerminalObjectives(t.Context(), "sess-1", reopenedBindings, reopenedProgress))
+	testutil.FailErr(t, "idempotent second reconcile", ReconcileTerminalObjectives(t.Context(), "sess-1", reopenedBindings, reopenedProgress))
 
-	settlements, err := reopenedRecorder.ListVerificationSettlements(t.Context(), "sess-1")
+	settlements, err := reopenedBindings.ListVerificationSettlements(t.Context(), "sess-1")
 	testutil.FailErr(t, "list reconciled settlements", err)
 	if len(settlements) != 3 {
 		t.Fatalf("expected 3 reconciled settlements, got %d: %+v", len(settlements), settlements)

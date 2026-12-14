@@ -1,7 +1,9 @@
-package command
+package objective
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,17 +15,43 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// Settler evaluates and durably settles objective-bound command and verify
+// programs through a single idempotent publisher.
+type Settler struct {
+	Recorder      *invocation.SQLRecorder
+	ProgressStore progress.Store
+}
+
+// TerminalOutcome carries the settled program facts needed to evaluate and
+// record a verification settlement without coupling to command.ProgramOutcome.
+type TerminalOutcome struct {
+	ProgramID           string
+	State               string
+	Status              int
+	Stdout              string
+	StdoutRef           string
+	StderrRef           string
+	DetailRef           string
+	Truncated           bool
+	HasAdmittedActivity bool
+	CompletedEffects    int
+	UncertainEffects    int
+	NonzeroCount        int
+	RefusalCode         string
+}
 
 var settlementSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
 	return secretmatch.BuildMatcher(secretmatch.Bundled())
 })
 
-// screenSettlementText redacts URL credentials and catalog secret patterns
-// before any verification display name or subject is persisted.
-func screenSettlementText(ctx context.Context, text string) string {
+// ScreenDisplayText redacts URL credentials and catalog secret patterns before
+// any verification display name or subject is persisted.
+func ScreenDisplayText(ctx context.Context, text string) string {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return ""
@@ -49,28 +77,29 @@ func PreSpawnRefusalOccurrenceKey(toolCallID string) string {
 	return "pre_spawn_refusal:" + strings.TrimSpace(toolCallID)
 }
 
-// recordPreSpawnObjectiveRefusal records a blocked pre-spawn attempt for an
-// invocation that bound an objective_id before launch. Never overwrites an
-// earlier failed decision on the objective. Returns any storage error so
-// callers/replay can converge cleanly.
-func (r *ProgramRuntime) recordPreSpawnObjectiveRefusal(
+// RecordPreSpawnRefusal records a blocked pre-spawn attempt for an invocation
+// that bound an objective_id before launch. Never overwrites an earlier failed
+// decision on the objective. Uses a detached context so durable settlement
+// survives caller cancellation.
+func (s Settler) RecordPreSpawnRefusal(
 	ctx context.Context,
 	binding invocation.ProgramObjectiveBinding,
 	source string,
 	tc tools.ToolContext,
 	refusalCode string,
 ) error {
-	if r == nil || strings.TrimSpace(refusalCode) == "" {
+	if strings.TrimSpace(refusalCode) == "" {
 		return nil
 	}
+	settleCtx := context.WithoutCancel(ctx)
 	programID := strings.TrimSpace(binding.ProgramID)
 	if programID == "" {
 		programID = strings.TrimSpace(tc.Identity.ToolCallID)
 	}
 	occID := PreSpawnRefusalOccurrenceKey(tc.Identity.ToolCallID)
-	rev, rootDigest := sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
+	rev, rootDigest := sourceledger.VerificationState(settleCtx, tc.Source.Observations, tools.HostWriteRoot(tc))
 	decisionStatus := ""
-	if binding.RunDisposition == "exact" && r.ProgressStore != nil {
+	if binding.RunDisposition == "exact" && s.ProgressStore != nil {
 		actual := progress.VerificationArtifact{
 			Kind:     binding.Objective.Artifact.Kind,
 			Identity: rootDigest,
@@ -84,7 +113,7 @@ func (r *ProgramRuntime) recordPreSpawnObjectiveRefusal(
 			Executed:    false,
 			RefusalCode: refusalCode,
 		}
-		applied, err := r.ProgressStore.Apply(context.WithoutCancel(ctx), binding.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
+		applied, err := s.ProgressStore.Apply(settleCtx, binding.Objective.SessionID, progress.Mutation{}, progress.ApplyOptions{
 			CurrentArtifact: actual,
 			Observation:     &obs,
 		})
@@ -98,8 +127,8 @@ func (r *ProgramRuntime) recordPreSpawnObjectiveRefusal(
 			}
 		}
 	}
-	if r.Recorder != nil {
-		_, err := r.Recorder.RecordVerificationSettlement(context.WithoutCancel(ctx), invocation.VerificationSettlement{
+	if bindings := s.Recorder.VerificationBindings(); bindings != nil {
+		_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
 			ProgramID:            programID,
 			TerminalOccurrenceID: occID,
 			SessionID:            tc.Identity.SessionID,
@@ -114,9 +143,9 @@ func (r *ProgramRuntime) recordPreSpawnObjectiveRefusal(
 			ObjectiveDecision:    decisionStatus,
 			SourceRevision:       rev,
 			SourceRootDigest:     rootDigest,
-			Subject:              screenSettlementText(ctx, binding.Objective.Artifact.Identity),
+			Subject:              ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity),
 			RefusalCode:          refusalCode,
-			DisplayName:          screenSettlementText(ctx, source),
+			DisplayName:          ScreenDisplayText(settleCtx, source),
 			SettledAt:            time.Now().UTC(),
 		})
 		return err
@@ -124,21 +153,54 @@ func (r *ProgramRuntime) recordPreSpawnObjectiveRefusal(
 	return nil
 }
 
-// settleProgramVerification is the single idempotent terminal publisher for
-// immediate, parked, and background program completions. Keyed by
-// (program_id, terminal_occurrence_id). Returns any storage error so replay
-// converges both progress and settlement stores without divergence.
-func (r *ProgramRuntime) settleProgramVerification(
-	ctx context.Context,
-	run *programRun,
-	outcome ProgramOutcome,
-) error {
-	if r == nil || run == nil || outcome.ProgramID == "" {
+// RecordBinding persists an admitted objective binding if present.
+func (s Settler) RecordBinding(ctx context.Context, binding *invocation.ProgramObjectiveBinding) error {
+	if binding == nil {
 		return nil
 	}
-	binding := run.objectiveBinding
-	if binding == nil && r.Recorder != nil {
-		loaded, ok, err := r.Recorder.ReadProgramObjective(ctx, run.tc.Identity.SessionID, outcome.ProgramID)
+	if store := s.Recorder.VerificationBindings(); store != nil {
+		return store.RecordProgramObjective(ctx, *binding)
+	}
+	return nil
+}
+
+// RecordToolReject records a pre-spawn refusal when binding is non-nil and
+// err is a host tool rejection, joining any persistence error onto err.
+func (s Settler) RecordToolReject(
+	ctx context.Context,
+	binding *invocation.ProgramObjectiveBinding,
+	source string,
+	tc tools.ToolContext,
+	err error,
+) error {
+	if binding == nil || err == nil {
+		return err
+	}
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		if refErr := s.RecordPreSpawnRefusal(ctx, *binding, source, tc, reject.Code); refErr != nil {
+			return errors.Join(err, refErr)
+		}
+	}
+	return err
+}
+
+// SettleProgram is the single idempotent terminal publisher for immediate,
+// parked, and background program completions. Uses context.WithoutCancel so
+// durable settlement survives caller cancellation cleanly.
+func (s Settler) SettleProgram(
+	ctx context.Context,
+	binding *invocation.ProgramObjectiveBinding,
+	source string,
+	tc tools.ToolContext,
+	outcome TerminalOutcome,
+) error {
+	if outcome.ProgramID == "" {
+		return nil
+	}
+	settleCtx := context.WithoutCancel(ctx)
+	bindings := s.Recorder.VerificationBindings()
+	if binding == nil && bindings != nil {
+		loaded, ok, err := bindings.ReadProgramObjective(settleCtx, tc.Identity.SessionID, outcome.ProgramID)
 		if err != nil {
 			return err
 		}
@@ -149,12 +211,24 @@ func (r *ProgramRuntime) settleProgramVerification(
 	if binding == nil {
 		return nil
 	}
-	if outcome.Refusal != nil && !outcome.hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0 {
-		return r.recordPreSpawnObjectiveRefusal(ctx, *binding, run.source, run.tc, outcome.Refusal.Code)
+	if outcome.RefusalCode != "" && outcome.CompletedEffects == 0 {
+		var hasExecutedChild bool
+		if bindings != nil {
+			var err error
+			hasExecutedChild, err = bindings.HasProgramExecutions(settleCtx, outcome.ProgramID)
+			if err != nil {
+				return err
+			}
+		} else {
+			hasExecutedChild = outcome.UncertainEffects > 0
+		}
+		if !hasExecutedChild {
+			return s.RecordPreSpawnRefusal(settleCtx, *binding, source, tc, outcome.RefusalCode)
+		}
 	}
 	var sourceRun *tools.SourceRunCapture
-	if run.tc.Effects.Out != nil {
-		sourceRun = run.tc.Effects.Out.SourceRun
+	if tc.Effects.Out != nil {
+		sourceRun = tc.Effects.Out.SourceRun
 	}
 	occID := TerminalOccurrenceKey(outcome.ProgramID)
 	detailRef := usableDetailRef(outcome)
@@ -165,20 +239,20 @@ func (r *ProgramRuntime) settleProgramVerification(
 	}
 	exitCode := outcome.Status
 	observedVerdict := settlementObservedVerdict(sourceRun, outcome)
-	screenedDisplay := screenSettlementText(ctx, run.source)
-	screenedSubject := screenSettlementText(ctx, binding.Objective.Artifact.Identity)
+	screenedDisplay := ScreenDisplayText(settleCtx, source)
+	screenedSubject := ScreenDisplayText(settleCtx, binding.Objective.Artifact.Identity)
 
 	// Related runs NEVER certify the objective.
 	if binding.RunDisposition != "exact" {
-		if r.Recorder != nil {
-			_, err := r.Recorder.RecordVerificationSettlement(context.WithoutCancel(ctx), invocation.VerificationSettlement{
+		if bindings != nil {
+			_, err := bindings.RecordVerificationSettlement(settleCtx, invocation.VerificationSettlement{
 				ProgramID:            outcome.ProgramID,
 				TerminalOccurrenceID: occID,
-				SessionID:            run.tc.Identity.SessionID,
+				SessionID:            tc.Identity.SessionID,
 				RootSessionID:        binding.RootSessionID,
 				TurnID:               binding.Objective.TurnID,
 				ObjectiveID:          binding.Objective.ItemID,
-				ToolCallID:           run.tc.Identity.ToolCallID,
+				ToolCallID:           tc.Identity.ToolCallID,
 				RunDisposition:       "related",
 				ExecutionState:       "executed",
 				ObservedVerdict:      observedVerdict,
@@ -187,7 +261,7 @@ func (r *ProgramRuntime) settleProgramVerification(
 				SourceRootDigest:     rootDigest,
 				Subject:              screenedSubject,
 				DetailRef:            detailRef,
-				RefusalCode:          outcomeRefusalCode(outcome),
+				RefusalCode:          outcome.RefusalCode,
 				DisplayName:          screenedDisplay,
 				SettledAt:            time.Now().UTC(),
 			})
@@ -196,25 +270,23 @@ func (r *ProgramRuntime) settleProgramVerification(
 		return nil
 	}
 
-	// Exact runs: independently verify the actual executed child invocation
-	// against the declared checker and selector before constructing the
-	// VerificationObservation.
-	settlement, err := r.evaluateExactProgramSettlement(ctx, run, *binding, outcome, sourceRun, occID, detailRef, rev, rootDigest, observedVerdict, screenedDisplay, screenedSubject, exitCode)
+	settlement, err := s.evaluateExact(settleCtx, *binding, source, tc, outcome, sourceRun, occID, detailRef, rev, rootDigest, observedVerdict, screenedDisplay, screenedSubject, exitCode)
 	if err != nil {
 		return err
 	}
-	if r.Recorder != nil {
-		_, err := r.Recorder.RecordVerificationSettlement(context.WithoutCancel(ctx), settlement)
+	if bindings != nil {
+		_, err := bindings.RecordVerificationSettlement(settleCtx, settlement)
 		return err
 	}
 	return nil
 }
 
-func (r *ProgramRuntime) evaluateExactProgramSettlement(
+func (s Settler) evaluateExact(
 	ctx context.Context,
-	run *programRun,
 	binding invocation.ProgramObjectiveBinding,
-	outcome ProgramOutcome,
+	source string,
+	tc tools.ToolContext,
+	outcome TerminalOutcome,
 	sourceRun *tools.SourceRunCapture,
 	occID, detailRef, rev, rootDigest, observedVerdict, screenedDisplay, screenedSubject string,
 	exitCode int,
@@ -223,11 +295,11 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 	settlement := invocation.VerificationSettlement{
 		ProgramID:            outcome.ProgramID,
 		TerminalOccurrenceID: occID,
-		SessionID:            run.tc.Identity.SessionID,
+		SessionID:            tc.Identity.SessionID,
 		RootSessionID:        binding.RootSessionID,
 		TurnID:               o.TurnID,
 		ObjectiveID:          o.ItemID,
-		ToolCallID:           run.tc.Identity.ToolCallID,
+		ToolCallID:           tc.Identity.ToolCallID,
 		RunDisposition:       "exact",
 		ExecutionState:       "executed",
 		ObservedVerdict:      observedVerdict,
@@ -236,7 +308,7 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 		SourceRootDigest:     rootDigest,
 		Subject:              screenedSubject,
 		DetailRef:            detailRef,
-		RefusalCode:          outcomeRefusalCode(outcome),
+		RefusalCode:          outcome.RefusalCode,
 		DisplayName:          screenedDisplay,
 		SettledAt:            time.Now().UTC(),
 	}
@@ -254,16 +326,25 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 		}
 	}
 
-	if r.Recorder == nil || r.ProgressStore == nil {
+	if s.Recorder == nil || s.ProgressStore == nil {
 		return settlement, nil
 	}
-	receipts := r.Recorder.VerificationReceipts()
-	childID, err := receipts.MatchingChild(ctx, o.SessionID, outcome.ProgramID, run.source, o.Predicate.Checker)
+	receipts := s.Recorder.VerificationReceipts()
+	childID, err := receipts.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker)
 	if err != nil {
-		return settlement, nil
+		if errors.Is(err, invocation.ErrVerificationChildNotFound) || errors.Is(err, invocation.ErrVerificationChildAmbiguous) {
+			return settlement, nil
+		}
+		return settlement, err
 	}
 	child, err := receipts.ReadChild(ctx, o.SessionID, o.TurnID, childID)
-	if err != nil || child.StartedAt.Before(binding.DeclaredAt) {
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, invocation.ErrVerificationChildNoStatus) {
+			return settlement, nil
+		}
+		return settlement, err
+	}
+	if child.StartedAt.Before(binding.DeclaredAt) {
 		return settlement, nil
 	}
 	childExit := child.Status
@@ -282,15 +363,13 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 		obs.Method = "test_suite"
 		obs.Observed = ""
 		single, scopeErr := receipts.SingleChild(ctx, o.SessionID, outcome.ProgramID)
-		if scopeErr == nil && single == childID && !outcome.Truncated && textfile.StringSHA256(run.source) == o.Predicate.Checker && GoJSONChecker(run.source) {
+		if scopeErr == nil && single == childID && !outcome.Truncated && textfile.StringSHA256(source) == o.Predicate.Checker && GoJSONChecker(source) {
 			obs.Count, obs.Observed, obs.Skipped = GoSuiteObservation(outcome.Stdout, o.Predicate.Selector)
 		}
 	}
 
-	// Fail closed on missing or mismatched source identity: BOTH the captured
-	// run revision and the current host-observed revision must be known and
-	// match the declared objective artifact to satisfy it.
-	currentRev, currentRoot := sourceledger.VerificationState(ctx, run.tc.Source.Observations, tools.HostWriteRoot(run.tc))
+	// Fail closed on missing or mismatched source identity.
+	currentRev, currentRoot := sourceledger.VerificationState(ctx, tc.Source.Observations, tools.HostWriteRoot(tc))
 	actual := progress.VerificationArtifact{
 		Kind:     o.Artifact.Kind,
 		Identity: currentRoot,
@@ -308,7 +387,7 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 	} else if decision.Status == "skipped" {
 		settlement.ObservedVerdict = "skipped"
 	}
-	applied, applyErr := r.ProgressStore.Apply(context.WithoutCancel(ctx), o.SessionID, progress.Mutation{}, progress.ApplyOptions{
+	applied, applyErr := s.ProgressStore.Apply(ctx, o.SessionID, progress.Mutation{}, progress.ApplyOptions{
 		CurrentArtifact: actual,
 		Observation:     &obs,
 	})
@@ -324,7 +403,7 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 	return settlement, nil
 }
 
-func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome ProgramOutcome) string {
+func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome TerminalOutcome) string {
 	if sourceRun != nil {
 		switch sourceRun.Verdict {
 		case api.SourceVerdictPassed:
@@ -335,23 +414,16 @@ func settlementObservedVerdict(sourceRun *tools.SourceRunCapture, outcome Progra
 			return "unverifiable"
 		}
 	}
-	if outcome.Refusal != nil || outcome.State == "interrupted" || outcome.State == "rejected" {
+	if outcome.RefusalCode != "" || outcome.State == "interrupted" || outcome.State == "rejected" {
 		return "unverifiable"
 	}
-	if outcome.Status == 0 && len(outcome.NonzeroExecutions) == 0 {
+	if outcome.Status == 0 && outcome.NonzeroCount == 0 {
 		return "passed"
 	}
 	return "failed"
 }
 
-func outcomeRefusalCode(outcome ProgramOutcome) string {
-	if outcome.Refusal != nil {
-		return strings.TrimSpace(outcome.Refusal.Code)
-	}
-	return ""
-}
-
-func usableDetailRef(outcome ProgramOutcome) string {
+func usableDetailRef(outcome TerminalOutcome) string {
 	if ref := strings.TrimSpace(outcome.StdoutRef); ref != "" {
 		return ref
 	}
