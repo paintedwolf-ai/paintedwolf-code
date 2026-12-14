@@ -170,6 +170,9 @@ func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, modul
 	if info == nil {
 		return ""
 	}
+	if schemaRecord(info, lit, parents, module) {
+		return "direct JSON schema record"
+	}
 	// A directly initialized diagnostic payload is a record. Errors carry
 	// concrete values in Data, whereas the keys of dispatch tables and
 	// validation maps participate in membership decisions.
