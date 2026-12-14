@@ -22,14 +22,14 @@ func renderRecallPartial(t *testing.T, vars map[string]any) string {
 // Widening is a topology fact: a root session may reach other sessions, a
 // worker leg may not. The partial teaches it only where the call would succeed.
 func TestRecallPartialTeachesWideningOnlyToRoot(t *testing.T) {
-	root := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "recall_may_widen": true})
+	root := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "profile_has_recall_query": true, "recall_may_widen": true})
 	for _, want := range []string{"[compacted …]", `widen: "project"`, "`scope_empty` means dispatch"} {
 		if !strings.Contains(root, want) {
 			t.Fatalf("root render missing %q:\n%s", want, root)
 		}
 	}
 
-	worker := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "recall_may_widen": false})
+	worker := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "profile_has_recall_query": true, "recall_may_widen": false})
 	for _, banned := range []string{"widen", "worker legs", "finished leg's envelope", "dispatch"} {
 		if strings.Contains(worker, banned) {
 			t.Fatalf("worker render must not teach %q:\n%s", banned, worker)
@@ -39,6 +39,16 @@ func TestRecallPartialTeachesWideningOnlyToRoot(t *testing.T) {
 		if !strings.Contains(worker, want) {
 			t.Fatalf("worker render missing %q:\n%s", want, worker)
 		}
+	}
+
+	recordOnly := renderRecallPartial(t, map[string]any{"profile_has_recall": true, "profile_has_recall_query": false, "recall_may_widen": true})
+	for _, banned := range []string{"widen", "handle:", "scope_empty", "[compacted …]"} {
+		if strings.Contains(recordOnly, banned) {
+			t.Fatalf("record-only native-recall-tool unit must not teach %q:\n%s", banned, recordOnly)
+		}
+	}
+	if !strings.Contains(recordOnly, `recall(record={view:"help"})`) {
+		t.Fatalf("record-only native-recall-tool unit missing help guidance:\n%s", recordOnly)
 	}
 }
 
@@ -130,5 +140,53 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 	if defNoLoader["profile_has_recall"] != false || defNoLoader["profile_has_request_tools"] != false {
 		t.Fatalf("deferred recall without loader mismatch: recall=%v loader=%v",
 			defNoLoader["profile_has_recall"], defNoLoader["profile_has_request_tools"])
+	}
+
+	// 6. Explicit projected schema overrides broader profile grants (empty map, query-only, narrowed view enum).
+	factsWithExplicit := func(p sandbox.ToolProfile, proj map[string]map[string]any) map[string]any {
+		t.Helper()
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{p},
+			RootCount: 1,
+			HasGit:    true,
+		}, prompts.TurnProjection{
+			ProfileID:        p.ID,
+			Plan:             toolsurface.Compile([]string{"recall"}, nil),
+			Offered:          []string{"recall"},
+			ProjectedSchemas: proj,
+		})
+		testutil.FailErr(t, "NewReader explicit", err)
+		return reader.Facts()
+	}
+	emptyProj := factsWithExplicit(withSource, map[string]map[string]any{})
+	if emptyProj["profile_has_recall_query"] != false || emptyProj["profile_has_recall_source_history"] != false ||
+		emptyProj["profile_has_recall_held_call"] != false {
+		t.Fatalf("explicit empty projected map must certify zero recall capabilities: query=%v source=%v held=%v",
+			emptyProj["profile_has_recall_query"], emptyProj["profile_has_recall_source_history"], emptyProj["profile_has_recall_held_call"])
+	}
+	queryOnlyProj := factsWithExplicit(withSource, map[string]map[string]any{
+		"recall": {"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}},
+	})
+	if queryOnlyProj["profile_has_recall_query"] != true || queryOnlyProj["profile_has_recall_source_history"] != false {
+		t.Fatalf("query-only projected schema must disable record view facts: query=%v source=%v",
+			queryOnlyProj["profile_has_recall_query"], queryOnlyProj["profile_has_recall_source_history"])
+	}
+	narrowedEnumProj := factsWithExplicit(withSource, map[string]map[string]any{
+		"recall": {
+			"type": "object",
+			"properties": map[string]any{
+				"record": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"view": map[string]any{"type": "string", "enum": []any{"held.call"}},
+					},
+				},
+			},
+		},
+	})
+	if narrowedEnumProj["profile_has_recall_held_call"] != true || narrowedEnumProj["profile_has_recall_source_history"] != false ||
+		narrowedEnumProj["profile_has_recall_query"] != false {
+		t.Fatalf("narrowed record.view enum must allow only held.call: held=%v source=%v query=%v",
+			narrowedEnumProj["profile_has_recall_held_call"], narrowedEnumProj["profile_has_recall_source_history"], narrowedEnumProj["profile_has_recall_query"])
 	}
 }

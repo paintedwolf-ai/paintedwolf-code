@@ -291,7 +291,9 @@ func TestSequenceValidatesRecallRecordViewAuthorityAndClosedParams(t *testing.T)
 		t.Fatal("projected record.view enum excluding source.history was bypassed")
 	}
 
-	// 4. Wrong parameter name, invalid enum value, and wrong scalar type are rejected.
+	// 4. Wrong parameter name, invalid enum value, wrong scalar type, and out-of-range bounds are rejected.
+	allowedAll := Offered([]string{"recall", "other"}).WithSchemas(schemas).
+		WithRecallViews(map[string]bool{"source.history": true, "shared.findings": true, "held.call": true, "workflow.review": true})
 	for name, args := range map[string]map[string]any{
 		"unknown_param": {
 			"record": map[string]any{"view": "source.history", "params": map[string]any{"bogus_key": "x"}},
@@ -305,13 +307,43 @@ func TestSequenceValidatesRecallRecordViewAuthorityAndClosedParams(t *testing.T)
 		"string_for_int_param": {
 			"record": map[string]any{"view": "shared.findings", "params": map[string]any{"finding_id": "not-an-int"}},
 		},
+		"held_wait_ms_above_max": {
+			"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h1", "wait_ms": 30001}},
+		},
+		"source_limit_zero": {
+			"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects", "limit": 0}},
+		},
+		"empty_handle_minlength": {
+			"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": ""}},
+		},
 	} {
-		if _, ok := allowedSource.Sequence(ctx, Call{Tool: "recall", Args: args}); ok {
+		if _, ok := allowedAll.Sequence(ctx, Call{Tool: "recall", Args: args}); ok {
 			t.Errorf("%s: invalid recall record params were wrongly admitted", name)
 		}
 	}
 
-	// 5. Unrelated tool undeclared open-object child remains rejected strictly.
+	// 5. Complete vs partial calls: missing required param is rejected when Complete=true
+	// and admitted when Complete=false (partial suggestion).
+	partialHeld := Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": "held.call"}}, Complete: false}
+	completeHeld := Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": "held.call"}}, Complete: true}
+	if _, ok := allowedAll.Sequence(ctx, partialHeld); !ok {
+		t.Fatal("partial held.call suggestion without handle should be admitted")
+	}
+	if _, ok := allowedAll.Sequence(ctx, completeHeld); ok {
+		t.Fatal("complete held.call missing required handle must be rejected")
+	}
+
+	// 6. Callable or Loadable recall with NO schema and NO grants still fails closed.
+	callableNoSchema := Offered([]string{"recall"})
+	if _, ok := callableNoSchema.Sequence(ctx, validSourceCall); ok {
+		t.Fatal("callable recall with no schema and no grants must fail closed")
+	}
+	loadableNoSchema := Freeze([]string{LoaderTool}, toolsurface.Compile([]string{LoaderTool}, []string{"recall"}))
+	if _, ok := loadableNoSchema.Sequence(ctx, validSourceCall); ok {
+		t.Fatal("loadable recall with no schema and no grants must not promise denied view")
+	}
+
+	// 7. Unrelated tool undeclared open-object child remains rejected strictly.
 	if _, ok := allowedSource.Sequence(ctx, Call{
 		Tool: "other",
 		Args: map[string]any{"params": map[string]any{"undeclared": "x"}},

@@ -207,13 +207,7 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	// turn, so repair copy may name them.
 	renderDecision.Data["resume_work_allowed"] = !st.proseFinish && len(st.offeredToolNames) > 0
 	reach := st.requestReach()
-	canRecall := reach.Status("recall") == toolreach.Callable
-	if canRecall {
-		if _, hasSchema := reach.ToolSchema("recall"); hasSchema {
-			canRecall = reach.AcceptsField("recall", "query")
-		}
-	}
-	renderDecision.Data["can_recall"] = canRecall
+	renderDecision.Data["can_recall"] = reach.Status("recall") == toolreach.Callable && reach.AcceptsField("recall", "query")
 	decision = &renderDecision
 	nudge, err := guard.FormatCloseoutGroundingReject(
 		ctx,

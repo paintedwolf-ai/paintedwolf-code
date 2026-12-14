@@ -296,12 +296,12 @@ func buildReaderFacts(
 		PythonResolvesSecrets:          host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
 		ProfileHasManagedSecrets:       len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:         hasToolFamily(offeredSet, "page"),
-		ProfileHasRecallHeldCall:       offeredSet["recall"] && profile.RecallViewAllowed("held.call"),
-		ProfileHasRecallQuery:          recallQueryAdmitted(offeredSet, profile, effectiveSchemas),
-		ProfileHasRecallSharedFindings: offeredSet["recall"] && host.RootCount > 0 && profile.RecallViewAllowed("shared.findings"),
-		ProfileHasRecallSourceHistory:  offeredSet["recall"] && host.RootCount > 0 && profile.RecallViewAllowed("source.history"),
-		ProfileHasRecallWorkerHistory:  offeredSet["recall"] && host.RootCount > 0 && profile.RecallViewAllowed("worker.history"),
-		ProfileHasRecallWorkflowReview: offeredSet["recall"] && host.RootCount > 0 && profile.RecallViewAllowed("workflow.review"),
+		ProfileHasRecallHeldCall:       recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "held.call"),
+		ProfileHasRecallQuery:          recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected),
+		ProfileHasRecallSharedFindings: recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "shared.findings"),
+		ProfileHasRecallSourceHistory:  recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "source.history"),
+		ProfileHasRecallWorkerHistory:  recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "worker.history"),
+		ProfileHasRecallWorkflowReview: recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "workflow.review"),
 		ProfileHasRetrieval:            profileHasRetrievalTool(offeredSet),
 		ProfileHasScanDrilldown:        profileHasScanDrilldownTools(offeredSet),
 		ProfileHasTerminalCapture:      command.externalExec,
@@ -353,14 +353,54 @@ func buildReaderFacts(
 	return f.Map(), effectiveSchemas, nil
 }
 
-func recallQueryAdmitted(offeredSet map[string]bool, profile sandbox.ToolProfile, effectiveSchemas map[string]map[string]any) bool {
+func recallQueryAdmitted(
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+) bool {
 	if !offeredSet["recall"] || profile.RecallRecordOnlyProjection() {
 		return false
 	}
-	if proj, ok := effectiveSchemas["recall"]; ok && proj != nil {
+	proj, hasProj := effectiveSchemas["recall"]
+	if explicitProjected {
+		return hasProj && proj != nil && toolschema.SchemaAcceptsField(proj, "query")
+	}
+	if hasProj && proj != nil {
 		return toolschema.SchemaAcceptsField(proj, "query")
 	}
 	return profile.RecallGeneralAllowed()
+}
+
+func recallViewAdmitted(
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+	rootCount int,
+	view string,
+) bool {
+	if !offeredSet["recall"] || !profile.RecallViewAllowed(view) {
+		return false
+	}
+	if view != "held.call" && rootCount <= 0 {
+		return false
+	}
+	proj, hasProj := effectiveSchemas["recall"]
+	if explicitProjected {
+		if !hasProj || proj == nil {
+			return false
+		}
+		return toolschema.SchemaAcceptsField(proj, "record") &&
+			toolschema.SchemaAcceptsField(proj, "record.view") &&
+			toolschema.SchemaAdmitsStringValue(proj, "record.view", view)
+	}
+	if hasProj && proj != nil {
+		return toolschema.SchemaAcceptsField(proj, "record") &&
+			toolschema.SchemaAcceptsField(proj, "record.view") &&
+			toolschema.SchemaAdmitsStringValue(proj, "record.view", view)
+	}
+	return true
 }
 
 func secretVariableReaderFacts(

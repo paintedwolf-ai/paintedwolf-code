@@ -551,9 +551,17 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 		}
 	}
 	_, hasSchema := r.ToolSchema(call.Tool)
+	canonArgs := canonicalMap(call.Args)
+	if call.Tool == "recall" {
+		if rawRec, hasRec := canonArgs["record"]; hasRec {
+			if !recallRecordArgsAdmitted(r, rawRec, hasSchema, call.Complete) {
+				return nil, false
+			}
+		}
+	}
 	switch r.Status(call.Tool) {
 	case Callable:
-		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
+		if hasSchema && call.Program == "" && !callArgsAdmitted(r, "", call.Tool, canonArgs, call.Complete) {
 			return nil, false
 		}
 		return []Call{call}, true
@@ -563,7 +571,7 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 			return []Call{load, call}, true
 		}
 		if hasSchema {
-			if !callArgsAdmitted(r, "", call.Tool, canonicalMap(call.Args)) {
+			if !callArgsAdmitted(r, "", call.Tool, canonArgs, call.Complete) {
 				return nil, false
 			}
 			return []Call{load, call}, true
@@ -577,10 +585,10 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 	}
 }
 
-func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool {
+func callArgsAdmitted(r Request, prefix, tool string, args map[string]any, complete bool) bool {
 	for key, val := range args {
 		if prefix == "" && tool == "recall" && key == "record" {
-			if !recallRecordArgsAdmitted(r, val) {
+			if !recallRecordArgsAdmitted(r, val, true, complete) {
 				return false
 			}
 			continue
@@ -593,7 +601,7 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 			if !r.AcceptsField(tool, path) {
 				return false
 			}
-			if !callArgsAdmitted(r, path, tool, nested) {
+			if !callArgsAdmitted(r, path, tool, nested, complete) {
 				return false
 			}
 			continue
@@ -604,7 +612,7 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 			}
 			for _, elem := range list {
 				if em, isMap := elem.(map[string]any); isMap {
-					if !callArgsAdmitted(r, path, tool, em) {
+					if !callArgsAdmitted(r, path, tool, em, complete) {
 						return false
 					}
 				} else if es, isStr := elem.(string); isStr && !r.AcceptsStringValue(tool, path, es) {
@@ -624,9 +632,12 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 	return true
 }
 
-func recallRecordArgsAdmitted(r Request, raw any) bool {
+func recallRecordArgsAdmitted(r Request, raw any, checkSchema, complete bool) bool {
 	recMap, ok := raw.(map[string]any)
-	if !ok || !r.AcceptsField("recall", "record") || !r.AcceptsField("recall", "record.view") {
+	if !ok {
+		return false
+	}
+	if checkSchema && (!r.AcceptsField("recall", "record") || !r.AcceptsField("recall", "record.view")) {
 		return false
 	}
 	for k := range recMap {
@@ -640,7 +651,7 @@ func recallRecordArgsAdmitted(r Request, raw any) bool {
 	if !ok {
 		return false
 	}
-	if !r.AcceptsStringValue("recall", "record.view", spec.Name) {
+	if checkSchema && !r.AcceptsStringValue("recall", "record.view", spec.Name) {
 		return false
 	}
 	if !r.RecallViewAllowed(spec.Name) {
@@ -648,16 +659,36 @@ func recallRecordArgsAdmitted(r Request, raw any) bool {
 	}
 	rawParams, hasParams := recMap["params"]
 	if !hasParams || rawParams == nil {
+		if complete {
+			return schemaRequiredPresent(spec.ParamsSchema, nil)
+		}
 		return true
 	}
-	if !r.AcceptsField("recall", "record.params") {
+	if checkSchema && !r.AcceptsField("recall", "record.params") {
 		return false
 	}
 	params, ok := rawParams.(map[string]any)
 	if !ok {
 		return false
 	}
+	if complete && !schemaRequiredPresent(spec.ParamsSchema, params) {
+		return false
+	}
 	return schemaArgsAdmitted(spec.ParamsSchema, "", params)
+}
+
+func schemaRequiredPresent(schema map[string]any, params map[string]any) bool {
+	reqList, _ := schema["required"].([]any)
+	for _, raw := range reqList {
+		name, _ := raw.(string)
+		if name == "" {
+			continue
+		}
+		if _, ok := params[name]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func schemaArgsAdmitted(schema map[string]any, prefix string, args map[string]any) bool {
@@ -671,7 +702,7 @@ func schemaArgsAdmitted(schema map[string]any, prefix string, args map[string]an
 			return false
 		}
 		propSchema, _ := props[key].(map[string]any)
-		if !schemaValueMatchesType(propSchema, val) {
+		if !schemaValueMatchesProp(propSchema, val) {
 			return false
 		}
 		if nested, ok := val.(map[string]any); ok {
@@ -702,7 +733,7 @@ func schemaArgsAdmitted(schema map[string]any, prefix string, args map[string]an
 	return true
 }
 
-func schemaValueMatchesType(prop map[string]any, val any) bool {
+func schemaValueMatchesProp(prop map[string]any, val any) bool {
 	if prop == nil {
 		return true
 	}
@@ -711,8 +742,14 @@ func schemaValueMatchesType(prop map[string]any, val any) bool {
 	case "":
 		return true
 	case "string":
-		_, ok := val.(string)
-		return ok
+		s, ok := val.(string)
+		if !ok {
+			return false
+		}
+		if minLen, hasMin := schemaIntBound(prop["minLength"]); hasMin && len(s) < minLen {
+			return false
+		}
+		return true
 	case "boolean":
 		_, ok := val.(bool)
 		return ok
@@ -723,17 +760,17 @@ func schemaValueMatchesType(prop map[string]any, val any) bool {
 		_, ok := val.([]any)
 		return ok
 	case "integer":
-		switch n := val.(type) {
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-			return true
-		case float64:
-			return n == float64(int64(n))
-		case json.Number:
-			_, err := n.Int64()
-			return err == nil
-		default:
+		iv, ok := integralValue(val)
+		if !ok {
 			return false
 		}
+		if minV, hasMin := schemaIntBound(prop["minimum"]); hasMin && iv < int64(minV) {
+			return false
+		}
+		if maxV, hasMax := schemaIntBound(prop["maximum"]); hasMax && iv > int64(maxV) {
+			return false
+		}
+		return true
 	case "number":
 		switch val.(type) {
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
@@ -744,4 +781,51 @@ func schemaValueMatchesType(prop map[string]any, val any) bool {
 	default:
 		return true
 	}
+}
+
+func integralValue(val any) (int64, bool) {
+	switch n := val.(type) {
+	case int:
+		return int64(n), true
+	case int8:
+		return int64(n), true
+	case int16:
+		return int64(n), true
+	case int32:
+		return int64(n), true
+	case int64:
+		return n, true
+	case uint:
+		return int64(n), true
+	case uint8:
+		return int64(n), true
+	case uint16:
+		return int64(n), true
+	case uint32:
+		return int64(n), true
+	case float64:
+		if n != float64(int64(n)) {
+			return 0, false
+		}
+		return int64(n), true
+	case json.Number:
+		iv, err := n.Int64()
+		return iv, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func schemaIntBound(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		if v == float64(int(v)) {
+			return int(v), true
+		}
+	}
+	return 0, false
 }

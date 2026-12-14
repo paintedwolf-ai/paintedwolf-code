@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/tools"
@@ -199,6 +200,61 @@ func TestOfferedArgumentSchemasStayBoundToModelRequest(t *testing.T) {
 	st.stampOfferedToolNames(nil)
 	if len(st.offeredToolSchemas) != 0 {
 		t.Fatal("a new empty offer retained the previous request's schema")
+	}
+}
+
+func TestRequestReachEnforcesRecallViewAuthorityForProductionOARRemedies(t *testing.T) {
+	recallSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"record": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"view":   map[string]any{"type": "string"},
+					"params": map[string]any{"type": "object"},
+				},
+				"required":             []any{"view"},
+				"additionalProperties": false,
+			},
+		},
+		"additionalProperties": false,
+	}
+	sourceStep := toolreach.Call{
+		Tool: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects"}}},
+	}
+	reviewStep := toolreach.Call{
+		Tool:     "recall",
+		Args:     map[string]any{"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "summary"}}},
+		Complete: true,
+	}
+
+	// Production promptLoopTurnState with source.history granted and workflow.review ungranted.
+	st := &promptLoopTurnState{
+		recallViewGrants:   map[string]bool{"source.history": true},
+		turnRootCount:      1,
+		turnRootCountKnown: true,
+	}
+	st.stampOfferedToolNames([]tools.ToolMeta{{Name: "recall", ArgsSchema: recallSchema}})
+	reach := st.requestReach()
+	if _, ok := reach.Sequence(t.Context(), sourceStep); !ok {
+		t.Fatal("granted source.history OAR remedy must be admitted by production requestReach")
+	}
+	if _, ok := reach.Sequence(t.Context(), reviewStep); ok {
+		t.Fatal("ungranted workflow.review OAR remedy must stay hidden in production requestReach")
+	}
+
+	// Explicitly denied source.history stays hidden even when granted.
+	st.recallViewDenies = map[string]bool{"source.history": true}
+	if _, ok := st.requestReach().Sequence(t.Context(), sourceStep); ok {
+		t.Fatal("denied source.history OAR remedy must stay hidden in production requestReach")
+	}
+
+	// Rootless hides root-scoped source.history even without explicit deny.
+	st.recallViewDenies = nil
+	st.turnRootCount = 0
+	if _, ok := st.requestReach().Sequence(t.Context(), sourceStep); ok {
+		t.Fatal("rootless production requestReach must hide source.history OAR remedy")
 	}
 }
 
