@@ -740,8 +740,18 @@ func pc11RenderScriptedCompactionReplacement(
 	if record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = "references_only"
 	}
-	// compaction_summary.go:141-145 requires recall toolreach with projected
-	// schemas in ctx to render the recovery hints and recall(...) addresses.
+	// Background compaction (compaction.go:23-24 -> session_reduction.go:58) runs
+	// on bgCtx without request-scoped toolreach schemas, so the persisted view's
+	// canonical EstimateMessagesTokens (compaction.go:76,116) measures the
+	// schema-less render. Foreground ApplyView (projection.go:271-278) re-renders
+	// view.Continuation on the request context carrying projected recall schemas
+	// (pc11RecallToolReach), which is what request_fit, turn_request, and wire
+	// billing see.
+	renderedBg, err := compaction.RenderContinuation(context.Background(), record, true, 0)
+	if err != nil {
+		return nil, 0, 0, 0, fmt.Errorf("render scripted background continuation: %w", err)
+	}
+	bindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(renderedBg)
 	recallReach, err := pc11RecallToolReach()
 	if err != nil {
 		return nil, 0, 0, 0, err
@@ -749,10 +759,8 @@ func pc11RenderScriptedCompactionReplacement(
 	renderCtx := toolreach.WithRequest(context.Background(), recallReach)
 	rendered, err := compaction.RenderContinuation(renderCtx, record, true, 0)
 	if err != nil {
-		return nil, 0, 0, 0, fmt.Errorf("render scripted continuation: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("render scripted foreground continuation: %w", err)
 	}
-	// Unprojected canonical binding estimate (compaction.go:76).
-	bindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(rendered)
 	// Project the 2 replacement rows through transcript.ProjectFor (compactor.go:142-177,
 	// assembly/engine.go:352) to capture the exact host provenance wrappers on wire.
 	ckptMsg := api.Message{
