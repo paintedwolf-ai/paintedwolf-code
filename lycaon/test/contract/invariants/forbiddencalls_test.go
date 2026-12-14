@@ -137,7 +137,8 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 		"epoch == observed":                    true,
 		"state.epoch != captured.epoch":        true,
 		"epoch.Value == observed.Value":        true,
-		"ev.WorktreeEpoch == observed.Value":   true,
+		"ev.WorktreeEpoch == rawEpoch":         true,
+		"localA == localB":                     true,
 		"repochange.EpochCurrent(root, epoch)": true,
 	} {
 		t.Run(expression, func(t *testing.T) {
@@ -146,9 +147,10 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 				"lycaon/internal/repochange/notify.go": "package repochange\n\ntype Epoch struct{ Value uint64 }\ntype Event struct{ WorktreeEpoch uint64 }\nfunc EpochCurrent(root string, epoch Epoch) bool { return false }\n",
 				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
 					"type epochState struct {\n\tepoch    repochange.Epoch\n\tepochPtr *repochange.Epoch\n}\n\n" +
-					"func probe(root string, epoch, observed repochange.Epoch, epochPtr *repochange.Epoch, state, captured epochState, ev repochange.Event, replicaEpoch, otherReplicaEpoch int64) {\n" +
-					"\t_, _, _, _, _, _, _, _ = repochange.EpochCurrent, epoch, observed, epochPtr, state, captured, ev, replicaEpoch\n" +
-					"\t_ = otherReplicaEpoch\n" +
+					"func probe(root string, epoch, observed repochange.Epoch, epochPtr *repochange.Epoch, state, captured epochState, ev repochange.Event, rawEpoch uint64, replicaEpoch, otherReplicaEpoch int64) {\n" +
+					"\tlocalA, localB := epoch.Value, observed.Value\n" +
+					"\t_, _, _, _, _, _, _, _, _, _, _ = repochange.EpochCurrent, epoch, observed, epochPtr, state, captured, ev, rawEpoch, replicaEpoch, otherReplicaEpoch, localA\n" +
+					"\t_ = localB\n" +
 					"\tif " + expression + " {\n\t}\n}\n",
 			}
 			want := invariantstest.Passes

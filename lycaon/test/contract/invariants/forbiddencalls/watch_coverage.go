@@ -83,12 +83,13 @@ func inspectTypedEpochFunc(f *invariants.GoFile, info *types.Info, repochangePkg
 		recvType: invariants.ReceiverType(fn),
 		obj:      obj,
 	}
+	epochVars := collectRepochangeEpochVars(info, fn.Body, repochangePkg)
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.BinaryExpr:
 			if (node.Op == token.EQL || node.Op == token.NEQ) &&
 				!isConstantEpochOperand(node.X) && !isConstantEpochOperand(node.Y) &&
-				(isRepochangeEpochExpr(info, node.X, repochangePkg) || isRepochangeEpochExpr(info, node.Y, repochangePkg)) {
+				(isRepochangeEpochExpr(info, node.X, repochangePkg, epochVars) || isRepochangeEpochExpr(info, node.Y, repochangePkg, epochVars)) {
 				out.comparesEpochs = true
 			}
 		case *ast.CallExpr:
@@ -273,33 +274,93 @@ func namesEpoch(expr ast.Expr) bool {
 	return found
 }
 
+// collectRepochangeEpochVars tracks local variables assigned from
+// repochange.Epoch (or its .Value / repochange.Event epoch fields) so extracting
+// operands into locals before comparison cannot bypass watch-coverage detection.
+func collectRepochangeEpochVars(info *types.Info, body *ast.BlockStmt, repochangePkg string) map[types.Object]bool {
+	epochVars := map[types.Object]bool{}
+	markIdent := func(expr ast.Expr) bool {
+		id, ok := ast.Unparen(expr).(*ast.Ident)
+		if !ok || id.Name == "_" {
+			return false
+		}
+		obj := info.Defs[id]
+		if obj == nil {
+			obj = info.Uses[id]
+		}
+		if obj == nil || epochVars[obj] {
+			return false
+		}
+		epochVars[obj] = true
+		return true
+	}
+	for changed := true; changed; {
+		changed = false
+		ast.Inspect(body, func(n ast.Node) bool {
+			switch stmt := n.(type) {
+			case *ast.AssignStmt:
+				for i, lhs := range stmt.Lhs {
+					if i >= len(stmt.Rhs) {
+						continue
+					}
+					if isRepochangeEpochExpr(info, stmt.Rhs[i], repochangePkg, epochVars) && markIdent(lhs) {
+						changed = true
+					}
+				}
+			case *ast.ValueSpec:
+				for i, name := range stmt.Names {
+					if i >= len(stmt.Values) {
+						continue
+					}
+					if isRepochangeEpochExpr(info, stmt.Values[i], repochangePkg, epochVars) && markIdent(name) {
+						changed = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	return epochVars
+}
+
 // isRepochangeEpochExpr reports whether expr evaluates to repochange.Epoch (or
-// a pointer to it), accesses a field of repochange.Epoch (such as .Value), or
+// a pointer to it), accesses a field of repochange.Epoch (such as .Value),
 // selects an epoch field on repochange.Event (WorktreeEpoch, FirstWorktreeEpoch,
-// OpenedEpoch). Non-repochange counters (such as CRDT int64 epochs or uint64
-// background activity counters) return false.
-func isRepochangeEpochExpr(info *types.Info, expr ast.Expr, repochangePkg string) bool {
+// OpenedEpoch), or references a local variable derived from one. Non-repochange
+// counters (such as CRDT int64 epochs or uint64 background activity counters)
+// return false.
+func isRepochangeEpochExpr(info *types.Info, expr ast.Expr, repochangePkg string, epochVars map[types.Object]bool) bool {
+	expr = ast.Unparen(expr)
 	if isRepochangeType(info.TypeOf(expr), repochangePkg, "Epoch") {
 		return true
+	}
+	if id, ok := expr.(*ast.Ident); ok {
+		if obj := info.Uses[id]; obj != nil && epochVars[obj] {
+			return true
+		}
 	}
 	found := false
 	ast.Inspect(expr, func(n ast.Node) bool {
 		if found {
 			return false
 		}
-		sel, ok := n.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if isRepochangeType(info.TypeOf(sel), repochangePkg, "Epoch") ||
-			isRepochangeType(info.TypeOf(sel.X), repochangePkg, "Epoch") {
-			found = true
-			return false
-		}
-		if isRepochangeType(info.TypeOf(sel.X), repochangePkg, "Event") &&
-			strings.Contains(strings.ToLower(sel.Sel.Name), "epoch") {
-			found = true
-			return false
+		switch node := n.(type) {
+		case *ast.Ident:
+			if obj := info.Uses[node]; obj != nil && epochVars[obj] {
+				found = true
+				return false
+			}
+		case *ast.SelectorExpr:
+			if isRepochangeType(info.TypeOf(node), repochangePkg, "Epoch") ||
+				isRepochangeType(info.TypeOf(node.X), repochangePkg, "Epoch") {
+				found = true
+				return false
+			}
+			if isRepochangeType(info.TypeOf(node.X), repochangePkg, "Event") &&
+				strings.Contains(strings.ToLower(node.Sel.Name), "epoch") {
+				found = true
+				return false
+			}
 		}
 		return true
 	})
