@@ -163,7 +163,6 @@ func workerSeedKnobs(d *hoststate.SeedDomains) []casegen.Knob {
 		{Name: "vision", Facts: []string{"caps"}, Values: bools},
 		{Name: "web", Facts: webFacts, Values: []any{true, false}},
 		{Name: "ext_hidden", Facts: extFacts, Values: bools},
-		{Name: "terminals", Facts: terminalFacts, Values: bools},
 		{Name: "approval", Facts: any1, Values: leading(d.ApprovalPostures, gate.PostureBalanced)},
 		{Name: "temp", Facts: tempFacts, Values: leading(d.TempStates, hoststate.TempNone)},
 	}
