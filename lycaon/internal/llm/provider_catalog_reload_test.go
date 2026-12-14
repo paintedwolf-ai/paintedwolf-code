@@ -29,7 +29,7 @@ model_prompt_cache:
   - profiles: [openai]
     models: [reload-probe-v1]
     mode: none
-capacity:
+provider_capacity:
   hold:
     max_holds: 2
     wait_ms: [100]
@@ -79,7 +79,7 @@ model_prompt_cache:
   - profiles: [openai]
     models: [reload-probe-bad]
     mode: none
-capacity:
+provider_capacity:
   hold:
     max_holds: -1
 `
@@ -120,7 +120,7 @@ model_thinking:
 model_cutoff:
   - models: [reload-probe-v3]
     cutoff: "2026-03"
-capacity:
+provider_capacity:
   hold:
     max_holds: 3
     wait_ms: [100]
@@ -200,7 +200,7 @@ model_prompt_cache:
   - profiles: [openai]
     models: [race-probe]
     mode: none
-capacity:
+provider_capacity:
   hold:
     max_holds: 2
     wait_ms: [100]
@@ -222,7 +222,7 @@ model_prompt_cache:
   - profiles: [openai]
     models: [race-probe]
     mode: local_kv
-capacity:
+provider_capacity:
   hold:
     max_holds: 3
     wait_ms: [100]
@@ -250,7 +250,7 @@ model_prompt_cache:
   - profiles: [openai]
     models: [race-probe]
     mode: none
-capacity:
+provider_capacity:
   hold:
     max_holds: -1
 `
