@@ -513,3 +513,148 @@ func TestScratchCleanupRemovesWorkingCopy(t *testing.T) {
 		t.Fatalf("session scratch folder should be completely removed: %v", statErr)
 	}
 }
+
+type failingSettleQuota struct {
+	*SessionQuota
+	settleErr error
+}
+
+func (f *failingSettleQuota) Settle(ctx context.Context, sessionID, occurrenceID string, finalBytes int64) error {
+	if f.settleErr != nil {
+		return f.settleErr
+	}
+	return f.SessionQuota.Settle(ctx, sessionID, occurrenceID, finalBytes)
+}
+
+func TestPublisherConcurrentSameOccurrencePublishReplayAndRecover(t *testing.T) {
+	ctx := context.Background()
+	scratchRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
+	quota := NewSessionQuota(4096)
+	outcomes := newMemoryOutcomeStore()
+	pub := &Publisher{Quota: quota, Outcomes: outcomes}
+
+	var producerCalls atomic.Int32
+	inFrame := make(chan struct{})
+	releaseFrame := make(chan struct{})
+
+	req := PublishRequest{
+		SessionID:    "sess-same-occ",
+		InvocationID: "inv-same-occ-1",
+		ScratchRoot:  scratchRoot,
+		HostMetaRoot: hostMetaRoot,
+		Destination:  "single.txt",
+		Origin:       OriginInput{Custody: CustodyLocal, ExactMappingValid: true},
+		Frame: func(limit int64) (FramedPayload, error) {
+			if producerCalls.Add(1) == 1 {
+				close(inFrame)
+				<-releaseFrame
+			}
+			return FrameText([]byte("single-producer-payload"), limit, false, nil)
+		},
+	}
+
+	const concurrentPublishes = 5
+	receipts := make([]Receipt, concurrentPublishes)
+	errs := make([]error, concurrentPublishes)
+	var wg sync.WaitGroup
+
+	// Start first publisher and wait until it is inside Frame.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		receipts[0], errs[0] = pub.Publish(ctx, req)
+	}()
+	<-inFrame
+
+	// Launch overlapping same-occurrence Publish/replay calls AND a concurrent Recover
+	// while publisher 0 is live.
+	for i := 1; i < concurrentPublishes; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			receipts[idx], errs[idx] = pub.Publish(ctx, req)
+		}(i)
+	}
+	var recoverErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		_, recoverErr = pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-same-occ")
+	}()
+
+	close(releaseFrame)
+	wg.Wait()
+
+	testutil.FailErr(t, "concurrent Recover", recoverErr)
+	if producerCalls.Load() != 1 {
+		t.Fatalf("overlapping same-occurrence calls invoked producer %d times, want 1", producerCalls.Load())
+	}
+	wantBytes := int64(len("single-producer-payload"))
+	if quota.Used("sess-same-occ") != wantBytes || quota.Reserved("sess-same-occ") != 0 {
+		t.Fatalf("quota used=%d reserved=%d, want %d and 0", quota.Used("sess-same-occ"), quota.Reserved("sess-same-occ"), wantBytes)
+	}
+	for i := range concurrentPublishes {
+		testutil.FailErr(t, "publish/replay result", errs[i])
+		if receipts[i].SHA256 == "" || receipts[i].SHA256 != receipts[0].SHA256 || receipts[i].Bytes != wantBytes {
+			t.Fatalf("caller %d receipt mismatch: %+v vs %+v", i, receipts[i], receipts[0])
+		}
+	}
+}
+
+func TestPublisherPostRenameSettlementFailureAcrossRestartConsistent(t *testing.T) {
+	ctx := context.Background()
+	scratchRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
+	baseQuota := NewSessionQuota(4096)
+	failQuota := &failingSettleQuota{SessionQuota: baseQuota, settleErr: errors.New("quota store io error")}
+	outcomes := newMemoryOutcomeStore()
+	pub := &Publisher{Quota: failQuota, Outcomes: outcomes}
+
+	_, err := pub.Publish(ctx, PublishRequest{
+		SessionID:    "sess-postfail",
+		InvocationID: "inv-postfail-1",
+		ScratchRoot:  scratchRoot,
+		HostMetaRoot: hostMetaRoot,
+		Destination:  "postfail.txt",
+		Origin: OriginInput{
+			Custody:           CustodyExternal,
+			SourceURLs:        []string{"https://example.test/postfail"},
+			ExactMappingValid: true,
+		},
+		Frame: func(limit int64) (FramedPayload, error) {
+			return FrameText([]byte("external-postfail"), limit, false, nil)
+		},
+	})
+	if err == nil {
+		t.Fatalf("expected post-rename settlement failure")
+	}
+
+	// Verify the recorded outcome is a failure.
+	recorded, found, lookupErr := outcomes.LookupExportOutcome(ctx, "sess-postfail", "inv-postfail-1")
+	testutil.FailErr(t, "lookup post-rename failure outcome", lookupErr)
+	if !found || recorded.Succeeded {
+		t.Fatalf("expected failed outcome recorded, got found=%v outcome=%+v", found, recorded)
+	}
+
+	// Simulate restart with healthy quota: Recover must NOT contradict the
+	// delivered failure outcome by turning intentFailed into a success.
+	restartedPub := &Publisher{Quota: NewSessionQuota(4096), Outcomes: outcomes}
+	rep, err := restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-postfail")
+	testutil.FailErr(t, "Recover after post-rename failure", err)
+	if len(rep.CompletedPublications) != 0 {
+		t.Fatalf("recovery contradicted delivered post-rename failure: %+v", rep)
+	}
+	afterRec, found, lookupErr := outcomes.LookupExportOutcome(ctx, "sess-postfail", "inv-postfail-1")
+	testutil.FailErr(t, "lookup outcome after restart recovery", lookupErr)
+	if !found || afterRec.Succeeded {
+		t.Fatalf("outcome contradicted after restart recovery: %+v", afterRec)
+	}
+
+	// Custody must still be preserved for the file present at destination.
+	assess, err := restartedPub.Provenance.Inspect(hostMetaRoot, scratchRoot, "sess-postfail", "postfail.txt", true)
+	testutil.FailErr(t, "Inspect post-rename file custody", err)
+	if !assess.Found || !assess.ExternalUntrusted || !slices.Equal(assess.SourceURLs, []string{"https://example.test/postfail"}) {
+		t.Fatalf("custody lost after post-rename failure: %+v", assess)
+	}
+}

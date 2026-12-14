@@ -91,19 +91,27 @@ type Publisher struct {
 	faultHook func(stage string) error
 }
 
-// sessionRecoveryLocks serialize concurrent recovery and occurrence reconciliation
-// per (hostMetaRoot, sessionID).
+// sessionLocks coordinate live publishers (RLock) against Recover (Lock) per
+// (hostMetaRoot, sessionID), while occurrenceLocks serialize overlapping
+// Publish/replay calls for the exact same (hostMetaRoot, sessionID, invocationID).
 var (
-	sessionLocksMu sync.Mutex
-	sessionLocks   = map[string]*sessionRefLock{}
+	sessionLocksMu    sync.Mutex
+	sessionLocks      = map[string]*sessionRefLock{}
+	occurrenceLocksMu sync.Mutex
+	occurrenceLocks   = map[string]*occurrenceRefLock{}
 )
 
 type sessionRefLock struct {
+	mu   sync.RWMutex
+	refs int
+}
+
+type occurrenceRefLock struct {
 	mu   sync.Mutex
 	refs int
 }
 
-func lockSession(hostMetaRoot, sessionID string) func() {
+func lockSessionExclusive(hostMetaRoot, sessionID string) func() {
 	key := filepath.Clean(hostMetaRoot) + "\x00" + strings.TrimSpace(sessionID)
 	sessionLocksMu.Lock()
 	l := sessionLocks[key]
@@ -123,6 +131,52 @@ func lockSession(hostMetaRoot, sessionID string) func() {
 			delete(sessionLocks, key)
 		}
 		sessionLocksMu.Unlock()
+	}
+}
+
+func lockSessionShared(hostMetaRoot, sessionID string) func() {
+	key := filepath.Clean(hostMetaRoot) + "\x00" + strings.TrimSpace(sessionID)
+	sessionLocksMu.Lock()
+	l := sessionLocks[key]
+	if l == nil {
+		l = &sessionRefLock{}
+		sessionLocks[key] = l
+	}
+	l.refs++
+	sessionLocksMu.Unlock()
+
+	l.mu.RLock()
+	return func() {
+		l.mu.RUnlock()
+		sessionLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 && sessionLocks[key] == l {
+			delete(sessionLocks, key)
+		}
+		sessionLocksMu.Unlock()
+	}
+}
+
+func lockOccurrence(hostMetaRoot, sessionID, invocationID string) func() {
+	key := filepath.Clean(hostMetaRoot) + "\x00" + strings.TrimSpace(sessionID) + "\x00" + strings.TrimSpace(invocationID)
+	occurrenceLocksMu.Lock()
+	l := occurrenceLocks[key]
+	if l == nil {
+		l = &occurrenceRefLock{}
+		occurrenceLocks[key] = l
+	}
+	l.refs++
+	occurrenceLocksMu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		occurrenceLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 && occurrenceLocks[key] == l {
+			delete(occurrenceLocks, key)
+		}
+		occurrenceLocksMu.Unlock()
 	}
 }
 
@@ -147,8 +201,16 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return Receipt{}, err
 	}
 
+	// Hold shared session lock (excluding Recover from acting on live staged
+	// temps) and exclusive occurrence lock (serializing overlapping calls for
+	// the same occurrence BEFORE rechecking state or invoking Frame).
+	unlockSession := lockSessionShared(req.HostMetaRoot, req.SessionID)
+	defer unlockSession()
+	unlockOcc := lockOccurrence(req.HostMetaRoot, req.SessionID, req.InvocationID)
+	defer unlockOcc()
+
 	// 0. Check same-occurrence replay before running any producer or touching files.
-	if receipt, replayed, err := p.replayRecordedOccurrence(ctx, req); replayed {
+	if receipt, replayed, err := p.replayRecordedOccurrenceLocked(ctx, req); replayed {
 		return receipt, err
 	}
 
@@ -333,7 +395,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	return receipt, nil
 }
 
-func (p *Publisher) replayRecordedOccurrence(ctx context.Context, req PublishRequest) (Receipt, bool, error) {
+func (p *Publisher) replayRecordedOccurrenceLocked(ctx context.Context, req PublishRequest) (Receipt, bool, error) {
 	if lookup, ok := p.Outcomes.(OutcomeLookup); ok && lookup != nil {
 		outcome, found, err := lookup.LookupExportOutcome(ctx, req.SessionID, req.InvocationID)
 		if err != nil {
@@ -348,7 +410,8 @@ func (p *Publisher) replayRecordedOccurrence(ctx context.Context, req PublishReq
 	}
 
 	// Also reconcile any unsettled durable intent for this exact occurrence without
-	// repeating the producer.
+	// repeating the producer. Both session (shared) and occurrence (exclusive)
+	// locks are already held by the caller.
 	intentRel, intent, found, err := findIntentForOccurrence(req.HostMetaRoot, req.SessionID, req.InvocationID)
 	if err != nil {
 		return Receipt{}, true, err
@@ -356,8 +419,6 @@ func (p *Publisher) replayRecordedOccurrence(ctx context.Context, req PublishReq
 	if !found {
 		return Receipt{}, false, nil
 	}
-	unlock := lockSession(req.HostMetaRoot, req.SessionID)
-	defer unlock()
 	var rep RecoveryReport
 	settled, recErr := p.recoverIntent(ctx, req.HostMetaRoot, req.ScratchRoot, intentRel, intent, &rep)
 	if recErr != nil {
@@ -387,9 +448,12 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 	intent.StagedCleanupDone = cleaned
 	intent.FailureCode = ErrorCode(cause)
 	intent.FailureDetail = cause.Error()
-	_ = writeIntent(req.HostMetaRoot, intentRel, intent)
+	persistErr := writeIntent(req.HostMetaRoot, intentRel, intent)
 
 	recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause))
+	if persistErr != nil {
+		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: persist failed intent: %w", ErrOutcomePersistence, persistErr))
+	}
 	if recErr != nil {
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}
@@ -401,10 +465,16 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 }
 
 func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
-	// Keep the intent durably on disk so recovery can inspect the post-rename state.
+	// Transition durably to intentFailed so recovery across restart never
+	// contradicts the failure outcome already delivered, while preserving
+	// conservative custody for any file present at the destination.
+	intent.State = intentFailed
+	intent.StagedCleanupDone = true
 	intent.FailureCode = ErrorCode(cause)
 	intent.FailureDetail = cause.Error()
-	_ = writeIntent(req.HostMetaRoot, intentRel, intent)
+	if persistErr := writeIntent(req.HostMetaRoot, intentRel, intent); persistErr != nil {
+		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: persist post-rename failure intent: %w", ErrOutcomePersistence, persistErr))
+	}
 	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause)); recErr != nil {
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}

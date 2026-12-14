@@ -362,7 +362,9 @@ func inspectPendingIntent(scratchRoot, relPath string, intent PublicationIntent)
 		return CustodyAssessment{Found: false}, nil
 	}
 	rec := buildOriginRecord(intent, FileVersion{EntryIdentity: intent.StagedIdentity})
-	if !matches {
+	// A failed post-rename intent or mismatched file carries conservative custody
+	// and never grants exact source mapping.
+	if intent.State == intentFailed || !matches {
 		return CustodyAssessment{
 			Found:             true,
 			Mutated:           true,
@@ -437,7 +439,7 @@ func findIntentForDest(hostMetaRoot, sessionID, destRel string) (PublicationInte
 		if intent.SessionID != strings.TrimSpace(sessionID) || intent.DestRel != destRel {
 			continue
 		}
-		if intent.State == intentReady || intent.State == intentPublished {
+		if intent.State == intentReady || intent.State == intentPublished || (intent.State == intentFailed && intent.SHA256 != "") {
 			return intent, true, nil
 		}
 	}

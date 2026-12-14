@@ -47,7 +47,7 @@ func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sess
 		return report, err
 	}
 
-	unlock := lockSession(hostMetaRoot, sessionID)
+	unlock := lockSessionExclusive(hostMetaRoot, sessionID)
 	defer unlock()
 
 	intentsDirAbs := filepath.Join(hostMetaRoot, intentsSubdir)
