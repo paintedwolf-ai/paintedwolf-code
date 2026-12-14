@@ -267,6 +267,8 @@ type InvocationTurn struct {
 	// TurnOfferedToolNames binds execution to the schemas on this model request.
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
+	// TurnRecallViews holds the recall record views authorized by the active profile on this turn.
+	TurnRecallViews []string
 	// TurnOfferedToolSchemas freezes argument shapes from the model request.
 	TurnOfferedToolSchemas map[string]map[string]any
 	// TurnToolPlan freezes availability for this model turn.
@@ -553,6 +555,8 @@ type ToolMeta struct {
 	SourceID string
 	// AlwaysLoad keeps this dynamic schema on every eligible model call.
 	AlwaysLoad bool
+	// RecallViews carries the authorized recall record views resolved for this turn.
+	RecallViews []string `json:"-"`
 }
 
 // IsMCP reports a tool published from an enabled MCP provider.

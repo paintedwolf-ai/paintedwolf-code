@@ -2,9 +2,11 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -218,6 +221,11 @@ func (l *toolInvocations) rejectToolOccurrence(ctx context.Context, sess *api.Se
 				data["tool_retired_to_command"], data["tool_command_forms"] = true, forms
 			}
 		}
+		if view, ok := retiredRecallViewForTool(tc.Name, reach, toolCtx); ok {
+			data["tool_retired_to_recall"] = true
+			data["tool_recall_view"] = view
+			data["tool_recall_call"] = canonicalRecallRetirementCall(view, tc.Args)
+		}
 		data["offered_tools"] = append([]string(nil), toolCtx.Turn.TurnOfferedToolNames...)
 		data["tool_discovery_available"] = tools.ToolOffered(ctx, "request_tools") && len(toolCtx.Turn.TurnToolPlan.DeferredNames()) > 0
 	}
@@ -363,4 +371,49 @@ func (l *toolInvocations) overlayIntegrateRejectEndsToolLoop(
 		l.Control.Deps.ReconcileCoordinatorBatch(ctx, sessionID)
 	}
 	return true
+}
+
+func retiredRecallViewForTool(name string, reach toolreach.Request, toolCtx tools.ToolContext) (string, bool) {
+	retirement, ok := toolcontract.Retired(name)
+	if !ok || !slices.Contains(retirement.Successors, "recall") {
+		return "", false
+	}
+	if reach.Status("recall") == toolreach.Absent {
+		return "", false
+	}
+	var view string
+	for _, c := range toolcontract.BuiltinRecallViewContracts() {
+		if c.Operation == name {
+			view = c.Name
+			break
+		}
+	}
+	if view == "" || !slices.Contains(toolCtx.Turn.TurnRecallViews, view) {
+		return "", false
+	}
+	return view, true
+}
+
+func canonicalRecallRetirementCall(view string, args map[string]any) string {
+	reg := recall.NewStockRecordRegistry()
+	req := recall.RecordRequest{View: view}
+	if len(args) > 0 {
+		req.Params = args
+	}
+	if err := reg.ValidateRequest(req); err == nil {
+		if raw, err := json.Marshal(recall.RecordContinuation{Record: req}); err == nil {
+			return string(raw)
+		}
+	}
+	help := recall.RecordContinuation{
+		Record: recall.RecordRequest{
+			View:   recall.RecordViewHelp,
+			Params: map[string]any{"view": view},
+		},
+	}
+	raw, err := json.Marshal(help)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }

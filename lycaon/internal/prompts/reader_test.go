@@ -121,6 +121,18 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 				want[name] = true
 			}
 			maps.Copy(want, toolcontract.ReachMarks(want["command"], reader.Effects()))
+			if want["recall"] {
+				for _, p := range profiles {
+					if p.ID == tc.profileID {
+						for _, c := range toolcontract.BuiltinRecallViewContracts() {
+							if p.RecallViewAllowed(c.Name) {
+								want[toolcontract.RecallViewReachKey(c.Name)] = true
+							}
+						}
+						break
+					}
+				}
+			}
 
 			if got := reader.Held(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("Held() = %v, want %v", got, want)

@@ -85,6 +85,16 @@ func isLiveTool(name string) bool {
 	return live
 }
 
+// KnownRecallViewOperations returns the view -> host operation map derived
+// from legacyRecallReaderViews without importing internal/recall.
+func KnownRecallViewOperations() map[string]string {
+	out := make(map[string]string, len(legacyRecallReaderViews))
+	for op, view := range legacyRecallReaderViews {
+		out[view] = op
+	}
+	return out
+}
+
 func applyLegacyRecallCompatibility(
 	rawTools map[string]ToolMode,
 	rawDenies []string,

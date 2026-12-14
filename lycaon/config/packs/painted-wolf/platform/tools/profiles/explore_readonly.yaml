@@ -11,10 +11,6 @@ tools:
   request_decision: sticky
   message_coordinator: sticky
   complete_leg: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   render_view: true
   view_image: true
   view_video: true
@@ -51,3 +47,7 @@ recall_views:
   - source.history
   - held.call
   - job.output
+  - scan.list
+  - scan.summary
+  - scan.findings
+  - scan.compare

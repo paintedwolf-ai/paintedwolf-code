@@ -1,0 +1,323 @@
+package toolapi_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/recall"
+	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
+	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/toolsurface"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type stubAccounting struct {
+	called   int
+	lastArgs map[string]any
+	resp     string
+	err      error
+}
+
+func (s *stubAccounting) QueryWorkflowInventory(_ context.Context, _ string, args map[string]any) (string, error) {
+	s.called++
+	s.lastArgs = args
+	return s.resp, s.err
+}
+
+func setupScanRecallParityHarness(t *testing.T, accounting scantoolapi.InventoryAccounting) (*tools.DefaultRegistry, scantoolapi.RecordViewHandlers, *recall.Service, *scanbase.SQLStore, string, string) {
+	t.Helper()
+	sqlDB := testdbfixture.Open(t, "scan-recall-parity.db")
+	store := scanbase.NewSQLStore(sqlDB)
+	coord := newTestCoordinator(t, store, nil)
+	projectA := t.TempDir()
+	projectB := t.TempDir()
+
+	reg := tools.NewDefaultRegistry()
+	views := scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}
+	testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(
+		reg, coord, views,
+		&scantest.MockRegistry{Scanner: &scantest.MockScanner{}},
+		scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil),
+		nil, nil, accounting,
+	))
+
+	// Standalone scan_list/scan_summary/scan_query/scan_compare must NOT be registered; only scan_pack remains.
+	for _, retired := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
+		if _, err := reg.Run(context.Background(), retired, nil, scanToolContext("sess-check", projectA)); err == nil {
+			t.Fatalf("retired standalone tool %q should not be registered in tool registry", retired)
+		}
+	}
+
+	recallSvc := recall.NewService(sqlDB, t.TempDir())
+	handlers := scantoolapi.NewRecordViewHandlers(coord, views, nil, nil, accounting)
+	testutil.FailErr(t, "BindRecallDomainViews", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
+		ScanList:     handlers.List,
+		ScanSummary:  handlers.Summary,
+		ScanFindings: handlers.Findings,
+		ScanCompare:  handlers.Compare,
+	}))
+	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error {
+		return nil
+	})
+	testutil.FailErr(t, "RegisterRecallTool", native.RegisterRecallTool(reg, recallSvc))
+	return reg, handlers, recallSvc, store, projectA, projectB
+}
+
+func recallToolContext(sessionID, projectDir string, views []string, offered ...string) tools.ToolContext {
+	tctx := scanToolContext(sessionID, projectDir)
+	tctx.Turn.TurnOfferedToolNames = offered
+	tctx.Turn.TurnRecallViews = views
+	tctx.Turn.TurnRootCountKnown = true
+	tctx.Turn.TurnRootCount = 1
+	tctx.Turn.TurnToolPlan = toolsurface.Compile(offered, offered)
+	return tctx
+}
+
+func decodeJSONMap(t *testing.T, label, raw string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		testutil.FailErr(t, "decode "+label, err)
+	}
+	return m
+}
+
+func extractRecallRecordData(t *testing.T, raw string) (map[string]any, *recall.RecordContinuation) {
+	t.Helper()
+	var env struct {
+		Record *struct {
+			View        string                     `json:"view"`
+			Status      string                     `json:"status"`
+			Data        map[string]any             `json:"data"`
+			NextRequest *recall.RecordContinuation `json:"next_request,omitempty"`
+		} `json:"record"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		testutil.FailErr(t, "decode recall envelope", err)
+	}
+	if env.Record == nil {
+		t.Fatalf("expected recall record envelope, got %s", raw)
+	}
+	return env.Record.Data, env.Record.NextRequest
+}
+
+func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
+	acct := &stubAccounting{
+		resp: `{"scan_ids":["sast-new"],"inventory_revision":"rev-1","total_groups":1,"mixed_location_groups":1,"selected_groups":0,"groups":[{"id":"g1","status":"unaccounted","selected":false,"locationless":false,"candidate":false,"mixed_locations":true}]}`,
+	}
+	reg, handlers, _, store, projectA, projectB := setupScanRecallParityHarness(t, acct)
+	ctx := context.Background()
+
+	// Seed two scans in Project A (baseline + latest with resolved, persisted, and new findings)
+	// plus a second scanner scan for multi-engine pack & one scan in Project B for isolation.
+	persisted := findingstest.Finding("rule-persist", wire.FindingLevelMedium, "", "pkg/a.go", 10)
+	resolved := findingstest.Finding("rule-resolved", wire.FindingLevelHigh, "", "pkg/old.go", 20)
+	added := findingstest.Finding("rule-new", wire.FindingLevelCritical, "", "pkg/new.go", 30)
+
+	oldA := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: projectA,
+		findings:   []wire.SecurityFinding{persisted, resolved},
+	})
+	newA := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: projectA,
+		findings:   []wire.SecurityFinding{persisted, added},
+	})
+	otherB := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: projectB,
+		findings:   []wire.SecurityFinding{findingstest.Finding("rule-b", wire.FindingLevelLow, "", "b.go", 1)},
+	})
+
+	// Seed a second scanner in Project A with coverage warnings for multi-engine pack + coverage view.
+	canonA, err := scanbase.CanonicalPath(projectA)
+	testutil.FailErr(t, "canonA", err)
+	newARec, err := store.Reads.Get(ctx, newA)
+	testutil.FailErr(t, "get newA", err)
+	scaScanID := "scan-sca-pack-1"
+	scaFinding := findingstest.Finding("CVE-2026-0001", wire.FindingLevelHigh, "", "go.mod", 1)
+	testutil.FailErr(t, "insert sca scan", store.Runs.Insert(ctx, wire.CodeScan{
+		ID:               scaScanID,
+		CanonicalPath:    canonA,
+		SourceSnapshotID: newARec.SourceSnapshotID,
+		ScannerID:        "lycaon-sca",
+		Categories:       []wire.ScanCategory{wire.ScanCategorySCA},
+		Status:           wire.CodeScanStatusComplete,
+		FindingsCount:    1,
+		FindingsByLevel:  map[string]int{"high": 1},
+		Findings:         []wire.SecurityFinding{scaFinding},
+		Warnings: []wire.ScanWarning{
+			{Kind: "file_partial_semantics", File: "pkg/broken.go", StartLine: 12, Construct: "indirect", Message: "partial semantics"},
+		},
+		CreatedAt: time.Now().UTC(),
+	}, nil, ""))
+
+	allViews := []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"}
+	tctxA := recallToolContext("sess-a", projectA, allViews, "recall")
+
+	// 1. domain list vs recall(scan.list) — host-bound root isolation (Project A only, never Project B).
+	legacyListRaw, err := handlers.List(ctx, map[string]any{"limit": 10}, tctxA)
+	testutil.FailErr(t, "domain scan.list", err)
+	recallListRaw, err := reg.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "scan.list", "params": map[string]any{"limit": 10}},
+	}, tctxA)
+	testutil.FailErr(t, "recall scan.list", err)
+	recallListData, _ := extractRecallRecordData(t, recallListRaw)
+	if !reflect.DeepEqual(decodeJSONMap(t, "domain list", legacyListRaw), recallListData) {
+		t.Fatalf("scan.list parity mismatch:\ndomain=%s\nrecall=%v", legacyListRaw, recallListData)
+	}
+
+	// 2. domain summary vs recall(scan.summary) — single scan + multi-engine pack + action-card facts.
+	for _, tc := range []struct {
+		name   string
+		params map[string]any
+	}{
+		{"single summary", map[string]any{"scan_ids": []any{newA}, "view": "summary"}},
+		{"single full", map[string]any{"scan_ids": []any{newA}, "view": "full"}},
+		{"multi-engine pack", map[string]any{"scan_ids": []any{newA, scaScanID}, "view": "summary"}},
+	} {
+		t.Run("summary/"+tc.name, func(t *testing.T) {
+			legacyCtx := recallToolContext("sess-a", projectA, allViews, "recall")
+			recallCtx := recallToolContext("sess-a", projectA, allViews, "recall")
+			legacyRaw, err := handlers.Summary(ctx, tc.params, legacyCtx)
+			testutil.FailErr(t, "domain scan.summary", err)
+			recallRaw, err := reg.Run(ctx, "recall", map[string]any{
+				"record": map[string]any{"view": "scan.summary", "params": tc.params},
+			}, recallCtx)
+			testutil.FailErr(t, "recall scan.summary", err)
+			recallData, _ := extractRecallRecordData(t, recallRaw)
+			if !reflect.DeepEqual(decodeJSONMap(t, "domain summary", legacyRaw), recallData) {
+				t.Fatalf("scan.summary parity mismatch:\ndomain=%s\nrecall=%v", legacyRaw, recallData)
+			}
+		})
+	}
+
+	// 3. domain findings vs recall(scan.findings) — findings, groups, coverage, and accounting projections.
+	for _, tc := range []struct {
+		name   string
+		params map[string]any
+	}{
+		{"findings filtered", map[string]any{"scan_ids": []any{newA}, "view": "findings", "level": "critical", "limit": 1}},
+		{"findings groups", map[string]any{"scan_ids": []any{newA, scaScanID}, "view": "groups", "limit": 1}},
+		{"findings coverage", map[string]any{"scan_ids": []any{scaScanID}, "view": "coverage", "warning_kind": "file_partial_semantics"}},
+		{"findings accounting", map[string]any{
+			"scan_ids":           []any{"sast-new"},
+			"view":               "accounting",
+			"inventory_revision": "rev-1",
+			"selector":           map[string]any{"scanner": "sast", "paths": []any{"pkg/**"}},
+		}},
+	} {
+		t.Run("findings/"+tc.name, func(t *testing.T) {
+			legacyRaw, err := handlers.Findings(ctx, tc.params, tctxA)
+			testutil.FailErr(t, "domain scan.findings", err)
+			recallRaw, err := reg.Run(ctx, "recall", map[string]any{
+				"record": map[string]any{"view": "scan.findings", "params": tc.params},
+			}, tctxA)
+			testutil.FailErr(t, "recall scan.findings", err)
+			recallData, nextReq := extractRecallRecordData(t, recallRaw)
+			if !reflect.DeepEqual(decodeJSONMap(t, "domain query", legacyRaw), recallData) {
+				t.Fatalf("scan.findings parity mismatch:\ndomain=%s\nrecall=%v", legacyRaw, recallData)
+			}
+			if tc.name == "findings groups" {
+				if nextReq == nil || nextReq.Record.View != "scan.findings" {
+					t.Fatalf("expected canonical next_request for paged groups, got %+v", nextReq)
+				}
+			}
+		})
+	}
+
+	// 4. domain compare vs recall(scan.compare) — explicit baseline, inferred baseline, and cross-project rejection.
+	for _, tc := range []struct {
+		name   string
+		params map[string]any
+	}{
+		{"explicit baseline", map[string]any{"old_scan_id": oldA, "new_scan_id": newA}},
+		{"inferred baseline", map[string]any{"new_scan_id": newA}},
+	} {
+		t.Run("compare/"+tc.name, func(t *testing.T) {
+			legacyRaw, err := handlers.Compare(ctx, tc.params, tctxA)
+			testutil.FailErr(t, "domain scan.compare", err)
+			recallRaw, err := reg.Run(ctx, "recall", map[string]any{
+				"record": map[string]any{"view": "scan.compare", "params": tc.params},
+			}, tctxA)
+			testutil.FailErr(t, "recall scan.compare", err)
+			recallData, _ := extractRecallRecordData(t, recallRaw)
+			if !reflect.DeepEqual(decodeJSONMap(t, "domain compare", legacyRaw), recallData) {
+				t.Fatalf("scan.compare parity mismatch:\ndomain=%s\nrecall=%v", legacyRaw, recallData)
+			}
+		})
+	}
+
+	// Cross-project compare rejection parity (SCAN_COMPARE_PROJECT_MISMATCH or SCAN_COMPARE_OLD_NOT_FOUND).
+	_, legacyCrossErr := handlers.Compare(ctx, map[string]any{"old_scan_id": otherB, "new_scan_id": newA}, tctxA)
+	_, recallCrossErr := reg.Run(ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "scan.compare", "params": map[string]any{"old_scan_id": otherB, "new_scan_id": newA}},
+	}, tctxA)
+	var legacyRej, recallRej *toolrejection.ToolReject
+	if !errors.As(legacyCrossErr, &legacyRej) || !errors.As(recallCrossErr, &recallRej) || legacyRej.Code != recallRej.Code {
+		t.Fatalf("cross-project compare reject mismatch: domain=%v recall=%v", legacyCrossErr, recallCrossErr)
+	}
+
+	// 5. Denied operation enforcement: generic recall without scan.findings authorized must deny scan.findings.
+	deniedCtx := recallToolContext("sess-a", projectA, []string{"scan.list"}, "recall")
+	_, err = reg.Run(toolreach.WithRequest(ctx, tools.TurnReach(deniedCtx)), "recall", map[string]any{
+		"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{newA}}},
+	}, deniedCtx)
+	var scopeRej *toolrejection.ToolReject
+	if !errors.As(err, &scopeRej) || scopeRej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+		t.Fatalf("denied scan.findings err = %v, want RECALL_SCOPE_NOT_PERMITTED", err)
+	}
+}
+
+func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir(t *testing.T) {
+	ctx := context.Background()
+	secStore, err := settings.NewSecurityScannersStoreAt(filepath.Join(t.TempDir(), "global-security-scanners.yaml"))
+	testutil.FailErr(t, "NewSecurityScannersStoreAt", err)
+	disabled := false
+	testutil.FailErr(t, "disable security scanners", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &disabled}))
+
+	acct := &stubAccounting{resp: "{}"}
+	handlers := scantoolapi.NewRecordViewHandlers(nil, scantoolapi.ResultViews{}, nil, secStore, acct)
+	tctx := scanToolContext("sess-disabled", t.TempDir())
+	for name, fn := range map[string]tools.ToolHandler{
+		"list":     handlers.List,
+		"summary":  handlers.Summary,
+		"findings": handlers.Findings,
+		"compare":  handlers.Compare,
+	} {
+		_, err := fn(ctx, map[string]any{}, tctx)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "SECURITY_DISABLED" {
+			t.Fatalf("%s with scanners disabled: err = %v, want SECURITY_DISABLED", name, err)
+		}
+	}
+
+	enabled := true
+	testutil.FailErr(t, "re-enable security scanners", secStore.PutGlobal(settings.SecurityScannersUserOverlay{Enabled: &enabled}))
+	_, err = handlers.Findings(ctx, map[string]any{
+		"view":        "accounting",
+		"project_dir": filepath.Join(t.TempDir(), "other"),
+	}, tctx)
+	var dirRej *toolrejection.ToolReject
+	if !errors.As(err, &dirRej) || dirRej.Code != scantoolapi.ScanProjectDirHostBoundCode {
+		t.Fatalf("findings accounting with supplied project_dir: err = %v, want %s", err, scantoolapi.ScanProjectDirHostBoundCode)
+	}
+	if acct.called != 0 {
+		t.Fatalf("supplied project_dir must reject before accounting dispatch, got acct.called = %d", acct.called)
+	}
+}

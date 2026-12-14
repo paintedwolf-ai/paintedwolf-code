@@ -131,7 +131,7 @@ func TestCoordinatorInternalToolsNeverGate(t *testing.T) {
 		"plan_from_blueprint",
 		"state_start",
 		"workflow_catalog_summaries", "pack_board", "wait",
-		"scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare",
+		"scan_pack",
 	}
 	for _, tool := range internal {
 		if tier := settings.ClassifyTier(hitl.ProposedAction{

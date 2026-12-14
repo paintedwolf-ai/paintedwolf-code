@@ -816,9 +816,9 @@ func profileRecallViews(profiles []sandbox.ToolProfile, profileID string, rootCo
 		if p.ID != profileID {
 			continue
 		}
-		for _, view := range []string{"held.call", "job.output", "terminal.output", "source.history", "worker.history", "shared.findings", "workflow.review"} {
-			if p.RecallViewAllowed(view) && (view == "held.call" || rootCount > 0) {
-				allowed[view] = true
+		for _, c := range toolcontract.BuiltinRecallViewContracts() {
+			if p.RecallViewAllowed(c.Name) && (c.Name == "held.call" || rootCount > 0) {
+				allowed[c.Name] = true
 			}
 		}
 		break

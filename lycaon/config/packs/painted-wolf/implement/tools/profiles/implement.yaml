@@ -5,10 +5,6 @@ tools:
   recall: sticky
   restore_version: sticky
   scan_pack: true
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   record_finding: sticky
   pack_board: sticky
   request_decision: sticky
@@ -56,3 +52,7 @@ recall_views:
   - held.call
   - terminal.output
   - job.output
+  - scan.list
+  - scan.summary
+  - scan.findings
+  - scan.compare

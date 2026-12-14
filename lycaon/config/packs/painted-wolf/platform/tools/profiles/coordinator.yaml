@@ -26,10 +26,6 @@ tools:
   state_start: sticky
   restore_version: true
   scan_pack: sticky
-  scan_list: true
-  scan_summary: true
-  scan_query: true
-  scan_compare: true
   wait: sticky
   watch: sticky
   watch_control: true
@@ -71,3 +67,7 @@ recall_views:
   - held.call
   - job.output
   - terminal.output
+  - scan.list
+  - scan.summary
+  - scan.findings
+  - scan.compare

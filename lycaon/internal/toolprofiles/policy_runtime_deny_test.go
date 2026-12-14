@@ -109,3 +109,95 @@ func TestProfilePolicyEngineRecallBoundaryDelegationAndFallbacks(t *testing.T) {
 			grants, denies, recordOnly, recallDenied)
 	}
 }
+
+func TestProfilePolicyEngineRuntimeDenyMixedScanAndOutputViews(t *testing.T) {
+	ctx := context.Background()
+
+	mixedGrants := map[string]bool{"job.output": true, "scan.findings": true}
+	mixedDenies := map[string]bool{}
+	genericGrants := map[string]bool{"job.output": true, "scan.findings": true}
+	genericDenies := map[string]bool{}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
+		{
+			ID:               "mixed-record-only",
+			Tools:            map[string]bool{"recall": true},
+			RecallViewGrants: mixedGrants,
+			RecallViewDenies: mixedDenies,
+			RecallRecordOnly: true,
+		},
+		{
+			ID:               "mixed-generic",
+			Tools:            map[string]bool{"recall": true},
+			RecallViewGrants: genericGrants,
+			RecallViewDenies: genericDenies,
+		},
+	})
+	policy := toolprofiles.NewProfilePolicyEngine(boundary)
+
+	jobArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "j1", "cursor": 0}}}
+	scanArgs := map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"s1"}}}}
+	queryArgs := map[string]any{"query": "recent"}
+
+	// 1. Mixed record-only: denying command_output keeps scan.findings while blocking job.output and generic recall.
+	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "command_output" })
+	grants, denies, recordOnly, recallDenied := policy.RecallViewPolicy(ctx, "mixed-record-only")
+	if grants["job.output"] || !grants["scan.findings"] || !denies["job.output"] || !recordOnly || recallDenied {
+		t.Fatalf("mixed record-only partial deny = (%v, %v, %t, %t)", grants, denies, recordOnly, recallDenied)
+	}
+	if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-record-only", ToolName: "recall", ToolArgs: jobArgs}); err != nil || !d.Blocked {
+		t.Fatalf("expected job.output blocked, got (%+v, %v)", d, err)
+	}
+	if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-record-only", ToolName: "recall", ToolArgs: scanArgs}); err != nil || !d.Allowed {
+		t.Fatalf("expected scan.findings allowed, got (%+v, %v)", d, err)
+	}
+	if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-record-only", ToolName: "recall", ToolArgs: queryArgs}); err != nil || !d.Blocked {
+		t.Fatalf("expected generic query blocked on record-only, got (%+v, %v)", d, err)
+	}
+
+	// 2. Mixed record-only: denying both command_output and scan_query removes last grant -> recallDenied=true, never widens to generic recall.
+	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "command_output" || toolName == "scan_query" })
+	grants, denies, recordOnly, recallDenied = policy.RecallViewPolicy(ctx, "mixed-record-only")
+	if len(grants) != 0 || !denies["job.output"] || !denies["scan.findings"] || !recordOnly || !recallDenied {
+		t.Fatalf("mixed record-only all-denied = (%v, %v, %t, %t)", grants, denies, recordOnly, recallDenied)
+	}
+	for label, args := range map[string]map[string]any{"job": jobArgs, "scan": scanArgs, "query": queryArgs} {
+		if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-record-only", ToolName: "recall", ToolArgs: args}); err != nil || !d.Blocked {
+			t.Fatalf("all-denied record-only %s = (%+v, %v), want blocked", label, d, err)
+		}
+	}
+
+	// 3. Generic recall with one runtime-denied view blocks only that view while preserving generic recall and other views.
+	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "scan_query" })
+	grants, denies, recordOnly, recallDenied = policy.RecallViewPolicy(ctx, "mixed-generic")
+	if !grants["job.output"] || grants["scan.findings"] || !denies["scan.findings"] || recordOnly || recallDenied {
+		t.Fatalf("generic one-view-denied = (%v, %v, %t, %t)", grants, denies, recordOnly, recallDenied)
+	}
+	if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-generic", ToolName: "recall", ToolArgs: scanArgs}); err != nil || !d.Blocked {
+		t.Fatalf("expected scan.findings blocked on generic profile, got (%+v, %v)", d, err)
+	}
+	if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-generic", ToolName: "recall", ToolArgs: jobArgs}); err != nil || !d.Allowed {
+		t.Fatalf("expected job.output allowed on generic profile, got (%+v, %v)", d, err)
+	}
+	if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-generic", ToolName: "recall", ToolArgs: queryArgs}); err != nil || !d.Allowed {
+		t.Fatalf("expected generic query allowed, got (%+v, %v)", d, err)
+	}
+
+	// 4. Whole-recall runtime denial blocks generic and all views.
+	policy.SetRuntimeToolDeny(func(toolName string) bool { return toolName == "recall" })
+	grants, _, _, recallDenied = policy.RecallViewPolicy(ctx, "mixed-generic")
+	if len(grants) != 0 || !recallDenied {
+		t.Fatalf("whole-recall runtime deny = (%v, %t), want empty grants + recallDenied=true", grants, recallDenied)
+	}
+	for label, args := range map[string]map[string]any{"job": jobArgs, "scan": scanArgs, "query": queryArgs} {
+		if d, err := policy.Evaluate(ctx, platform.PolicyContext{ProfileID: "mixed-generic", ToolName: "recall", ToolArgs: args}); err != nil || !d.Blocked {
+			t.Fatalf("whole-recall deny %s = (%+v, %v), want blocked", label, d, err)
+		}
+	}
+
+	// 5. Source profile maps were never mutated by any runtime denial evaluation.
+	if !mixedGrants["job.output"] || !mixedGrants["scan.findings"] || len(mixedDenies) != 0 ||
+		!genericGrants["job.output"] || !genericGrants["scan.findings"] || len(genericDenies) != 0 {
+		t.Fatalf("source profile maps mutated: mixed=(%v,%v) generic=(%v,%v)",
+			mixedGrants, mixedDenies, genericGrants, genericDenies)
+	}
+}

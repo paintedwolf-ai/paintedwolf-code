@@ -27,6 +27,10 @@ type DomainViewBindings struct {
 	WorkflowReview tools.ToolHandler
 	JobOutput      tools.ToolHandler
 	TerminalOutput tools.ToolHandler
+	ScanList       tools.ToolHandler
+	ScanSummary    tools.ToolHandler
+	ScanFindings   tools.ToolHandler
+	ScanCompare    tools.ToolHandler
 }
 
 // WithRecallToolContext attaches the invocation's ToolContext to ctx so bound
@@ -100,10 +104,17 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if toolscope.RequiresProjectRoots(op) && (!tctx.Turn.TurnRootCountKnown || tctx.Turn.TurnRootCount <= 0) {
 			return false
 		}
+		viewGrants := tctx.Turn.RecallViewGrants
+		if len(viewGrants) == 0 && len(tctx.Turn.TurnRecallViews) > 0 {
+			viewGrants = make(map[string]bool, len(tctx.Turn.TurnRecallViews))
+			for _, v := range tctx.Turn.TurnRecallViews {
+				viewGrants[v] = true
+			}
+		}
 		decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
 			RecallAllowed:          !tctx.Turn.RecallRecordOnly && reach.Status(recall.ToolName) == toolreach.Callable,
 			RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
-			ViewGrants:             tctx.Turn.RecallViewGrants,
+			ViewGrants:             viewGrants,
 			ViewDenies:             tctx.Turn.RecallViewDenies,
 		})
 		return decision.AuthorizedViews[view]
@@ -132,6 +143,10 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 		"workflow.review": bindings.WorkflowReview,
 		"job.output":      bindings.JobOutput,
 		"terminal.output": bindings.TerminalOutput,
+		"scan.list":       bindings.ScanList,
+		"scan.summary":    bindings.ScanSummary,
+		"scan.findings":   bindings.ScanFindings,
+		"scan.compare":    bindings.ScanCompare,
 	}
 	for viewName, reader := range readers {
 		if reader == nil {
@@ -234,6 +249,27 @@ func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params 
 		pageCont, _ := obj["page_continuation"].(bool)
 		if strings.TrimSpace(id) != "" && (running || pageCont) {
 			nextParams = map[string]any{"id": id}
+		}
+	case "scan.findings":
+		if nextOff, ok := positiveInt64Field(obj, "next_offset"); ok {
+			nextParams = maps.Clone(params)
+			if nextParams == nil {
+				nextParams = map[string]any{}
+			}
+			nextParams["offset"] = nextOff
+			delete(nextParams, "cursor")
+			if invRev, ok := obj["inventory_revision"].(string); ok && strings.TrimSpace(invRev) != "" {
+				if subview, _ := nextParams["view"].(string); subview == "groups" || subview == "accounting" {
+					nextParams["inventory_revision"] = invRev
+				}
+			}
+		} else if cursor, _ := obj["next_cursor"].(string); strings.TrimSpace(cursor) != "" {
+			nextParams = maps.Clone(params)
+			if nextParams == nil {
+				nextParams = map[string]any{}
+			}
+			nextParams["cursor"] = cursor
+			delete(nextParams, "offset")
 		}
 	}
 	if nextParams == nil {

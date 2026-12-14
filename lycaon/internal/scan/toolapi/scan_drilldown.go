@@ -2,6 +2,7 @@ package toolapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
@@ -18,14 +19,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-const (
-	toolScanList    = "scan_list"
-	toolScanSummary = "scan_summary"
-	toolScanQuery   = "scan_query"
-
-	// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
-	ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
-)
+// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
+const ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
 
 func rejectSuppliedProjectDir(args map[string]any, sessionProjectDir string) error {
 	sessionProjectDir = strings.TrimSpace(sessionProjectDir)
@@ -322,6 +317,11 @@ func drilldownIntArg(args map[string]any, key string, def int) int {
 		return int(n)
 	case float64:
 		return int(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i)
+		}
+		return def
 	default:
 		return def
 	}

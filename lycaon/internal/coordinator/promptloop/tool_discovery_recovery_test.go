@@ -232,3 +232,53 @@ func TestRetiredToolNameReportsItsCommandForms(t *testing.T) {
 		t.Fatal("a current tool was reported as retired")
 	}
 }
+
+func TestRetiredScanToolReceivesTypedRecallRemedyOrScopedHelpAndHonorsDenies(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	active := tools.NewMemoryActivation()
+	loop := discoveryRecoveryLoop(t, reg, active.Active)
+
+	authorizedCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"},
+		Turn: tools.InvocationTurn{
+			TurnSurfaceID:        "fixture",
+			TurnOfferedToolNames: []string{"recall"},
+			TurnRecallViews:      []string{"scan.findings"},
+			TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
+		},
+	}
+
+	// Valid arguments render a canonical record request.
+	validRej := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{
+		Name: "scan_query",
+		Args: map[string]any{"scan_ids": []any{"scan-1"}},
+	}, authorizedCtx, "TOOL_NOT_OFFERED", nil)
+	validData := toolrejection.AsToolReject(validRej).Data
+	if validData["tool_retired_to_recall"] != true || validData["tool_recall_view"] != "scan.findings" {
+		t.Fatalf("valid retired scan_query facts = %+v", validData)
+	}
+	if callStr, _ := validData["tool_recall_call"].(string); callStr != `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}` {
+		t.Fatalf("canonical call = %q", callStr)
+	}
+
+	// Missing required field routes to scoped help without inventing an ID.
+	missingRej := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{
+		Name: "scan_query",
+		Args: map[string]any{},
+	}, authorizedCtx, "TOOL_NOT_OFFERED", nil)
+	missingData := toolrejection.AsToolReject(missingRej).Data
+	if callStr, _ := missingData["tool_recall_call"].(string); callStr != `{"record":{"view":"help","params":{"view":"scan.findings"}}}` {
+		t.Fatalf("scoped help call = %q", callStr)
+	}
+
+	// Denied view receives the ordinary unavailable remedy, never a recall remedy.
+	deniedCtx := authorizedCtx
+	deniedCtx.Turn.TurnRecallViews = []string{"scan.list"}
+	deniedRej := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{
+		Name: "scan_query",
+		Args: map[string]any{"scan_ids": []any{"scan-1"}},
+	}, deniedCtx, "TOOL_NOT_OFFERED", nil)
+	if _, retired := toolrejection.AsToolReject(deniedRej).Data["tool_retired_to_recall"]; retired {
+		t.Fatalf("denied scan.findings must not receive recall retirement remedy: %+v", toolrejection.AsToolReject(deniedRej).Data)
+	}
+}
