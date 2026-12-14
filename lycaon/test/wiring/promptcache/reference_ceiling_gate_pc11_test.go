@@ -601,6 +601,19 @@ func pc11RenderScriptedCompactionReplacement(
 			if modNum <= 0 {
 				modNum = t.readIdx
 			}
+			// summary_pages.go:141-157 emits one ContinuationSource per canonical
+			// removed row: assistant tool_call row (Tool="command", no handles)
+			// followed by tool result row (Tool="command", Handles + Execution).
+			asstOrd := int64(t.startOrd)
+			if asstOrd > 0 && asstOrd < hiOrd {
+				record.Sources = append(record.Sources, messageview.ContinuationSource{
+					MessageID:   fmt.Sprintf("00000000-0000-4000-8000-%012d", asstOrd),
+					Ord:         asstOrd,
+					Tool:        "command",
+					Disposition: "reference",
+					Tokens:      tokenest.EstimateDefault("command") + tokenest.EstimateDefault(fmt.Sprintf(`{"command":"cat pkg/mod%03d.go"}`, modNum)),
+				})
+			}
 			exitZero := 0
 			src := messageview.ContinuationSource{
 				MessageID:   fmt.Sprintf("00000000-0000-4000-8000-%012d", hiOrd),
@@ -629,16 +642,64 @@ func pc11RenderScriptedCompactionReplacement(
 	if record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = "references_only"
 	}
-	rendered, err := compaction.RenderContinuation(context.Background(), record, true, 0)
+	// compaction_summary.go:141-145 requires recall toolreach in ctx to render
+	// the recovery hints and recall(...) addresses in the continuation record.
+	renderCtx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"recall"}))
+	rendered, err := compaction.RenderContinuation(renderCtx, record, true, 0)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("render scripted continuation: %w", err)
 	}
+	// Unprojected canonical binding estimate (compaction.go:76).
 	bindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(rendered)
-	wCkpt, err := counter.Count(checkpointBridge)
+	// Project the 2 replacement rows through transcript.ProjectFor (compactor.go:142-177,
+	// assembly/engine.go:352) to capture the exact host provenance wrappers on wire.
+	ckptMsg := api.Message{
+		ID:        "00000000-0000-4000-8000-000000000901",
+		Role:      api.MessageRoleUser,
+		Content:   checkpointBridge,
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierTrusted,
+		ContentParts: []api.MessageContentPart{{
+			Content:   checkpointBridge,
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierTrusted,
+			Source:    "compaction",
+		}},
+		CompactionCheckpoint: true,
+	}
+	summaryMsg := api.Message{
+		ID:        "00000000-0000-4000-8000-000000000902",
+		Role:      api.MessageRoleAssistant,
+		Content:   rendered,
+		Origin:    api.MessageOriginModel,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierUntrusted,
+		ContentParts: []api.MessageContentPart{{
+			Content:   rendered,
+			Origin:    api.MessageOriginModel,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierUntrusted,
+			Source:    messageview.CompactionSummarySource,
+		}},
+	}
+	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{ckptMsg, summaryMsg})
+	projCkpt := checkpointBridge
+	projCont := rendered
+	for _, m := range projected {
+		switch m.ID {
+		case ckptMsg.ID:
+			projCkpt = m.Content
+		case summaryMsg.ID:
+			projCont = m.Content
+		}
+	}
+	wCkpt, err := counter.Count(projCkpt)
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	wCont, err := counter.Count(rendered)
+	wCont, err := counter.Count(projCont)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -1096,11 +1157,6 @@ func pc11RenderRootAgentsMD() (string, error) {
 // taskEnqueueOutput results (scope_mode="read", [task#N] handle binding), and
 // one bound transcript.ProjectFor receipt per invocation with per-block token
 // counting and per-result chunk capping.
-func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitCounter) (int, error) {
-	total, _, err := pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold, counter)
-	return total, err
-}
-
 func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptcachesim.UnitCounter) (total, oaiDelta int, err error) {
 	// Tool call IDs follow providerwire/tool_calls.go:155 ("call_" + 8 hex chars).
 	specs := []struct {
@@ -5672,7 +5728,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	}
 	cont1, smallBind, smallWire, contErr := pc11RenderScriptedCompactionReplacement(24576, nil, page1Turns, contCounter)
 	testutil.FailErr(t, "render page 1 continuation", contErr)
-	if cont1.ThroughOrd != 7 || cont1.RemovedRows != 4 || cont1.Reason != "references_only" || len(cont1.Sources) != 2 {
+	if cont1.ThroughOrd != 7 || cont1.RemovedRows != 4 || cont1.Reason != "references_only" || len(cont1.Sources) != 4 {
 		t.Fatalf("page 1 continuation metadata mismatch: %+v", cont1)
 	}
 	page2Turns := make([]pc11HistTurn, 0, 11)
@@ -5682,7 +5738,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	}
 	cont2, largeBind, largeWire, contErr := pc11RenderScriptedCompactionReplacement(98304, cont1, page2Turns, contCounter)
 	testutil.FailErr(t, "render page 2 continuation", contErr)
-	if cont2.ThroughOrd != 27 || cont2.RemovedRows != 24 || len(cont2.Sources) != 12 {
+	if cont2.ThroughOrd != 27 || cont2.RemovedRows != 24 || len(cont2.Sources) != 24 {
 		t.Fatalf("page 2 continuation must merge prior sources and advance ThroughOrd/RemovedRows: %+v", cont2)
 	}
 	if largeBind <= smallBind || largeWire <= smallWire {
@@ -5713,7 +5769,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		24576, nil, []pc11HistTurn{{capTokens: 200, bindingTokens: 180, startOrd: 302, modIdx: 151, readIdx: 150, rows: 2}}, contCounter,
 	)
 	testutil.FailErr(t, "render boot2 continuation", boot2ContErr)
-	if len(boot2Cont.Sources) != 1 || boot2Cont.Sources[0].Command != "cat pkg/mod151.go" || len(boot2Cont.Sources[0].Handles) != 2 || boot2Cont.Sources[0].Handles[0] != "read#150" {
+	if len(boot2Cont.Sources) != 2 || boot2Cont.Sources[1].Command != "cat pkg/mod151.go" || len(boot2Cont.Sources[1].Handles) != 2 || boot2Cont.Sources[1].Handles[0] != "read#150" {
 		t.Fatalf("restart Boot 2 continuation must carry mod151 command with read#150 handle: %+v", boot2Cont.Sources)
 	}
 	//    (m) Binding first trim with split omission notices refit (request_fit.go:457-514):
@@ -6136,13 +6192,15 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	cont, bindTok, wireTok, err := pc11RenderScriptedCompactionReplacement(131072, nil, dropped, counter)
 	testutil.FailErr(t, "pc11RenderScriptedCompactionReplacement", err)
-	if len(cont.Sources) != 2 || !cont.Sources[0].HasRecordedDetail() || cont.Sources[0].Execution == nil ||
-		cont.Sources[0].Execution.SourceVerdict != api.SourceVerdictPassed ||
-		cont.Sources[0].Execution.ProgramState != "completed" ||
-		cont.Sources[0].Execution.ExitCode == nil || *cont.Sources[0].Execution.ExitCode != 0 {
-		t.Fatalf("continuation source missing recorded execution details: %+v", cont.Sources)
+	// 2 dropped read turns -> 4 sources (assistant + tool per turn).
+	if len(cont.Sources) != 4 || cont.Sources[0].HasRecordedDetail() || !cont.Sources[1].HasRecordedDetail() ||
+		cont.Sources[1].Execution == nil ||
+		cont.Sources[1].Execution.SourceVerdict != api.SourceVerdictPassed ||
+		cont.Sources[1].Execution.ProgramState != "completed" ||
+		cont.Sources[1].Execution.ExitCode == nil || *cont.Sources[1].Execution.ExitCode != 0 {
+		t.Fatalf("continuation sources missing assistant/tool pair or recorded execution details: %+v", cont.Sources)
 	}
-	if bindTok <= 0 || wireTok <= 0 {
-		t.Fatalf("expected positive continuation replacement tokens, got bind=%d wire=%d", bindTok, wireTok)
+	if bindTok <= 0 || wireTok <= bindTok {
+		t.Fatalf("expected projected continuation wireTok (%d) > unprojected bindTok (%d) > 0", wireTok, bindTok)
 	}
 }
