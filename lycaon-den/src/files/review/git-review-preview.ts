@@ -38,7 +38,7 @@ export function openGitReviewFile(projectId: string, rootLabel: string, step: Wa
   const diffPreview = gitReviewPreview(step, review, file, comparison);
   return openFilesBuffer(projectId, {
     rootId: step.change.root_id, rootLabel, path: file.path, kind: "diff", intent: "permanent", origin: "reader",
-    jobId: `preview-diff:git:${step.change.id}:${review.before_commit}:${review.after_commit}`,
+    previewSource: { source: "git_preview", changeId: step.change.id, beforeCommit: review.before_commit, afterCommit: review.after_commit },
     diffPreview,
   });
 }

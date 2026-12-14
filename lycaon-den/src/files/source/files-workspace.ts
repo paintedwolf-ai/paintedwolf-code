@@ -115,7 +115,7 @@ export function createFilesWorkspace(options: {
     recordWatchCoverage(workspace.roots);
   };
   const observationNoticeFor = (buffer: FileBuffer): string | null => {
-    if (isWorkerFileBuffer(buffer) || isComposedBufferKind(buffer.kind)) return null;
+    if (buffer.source || isWorkerFileBuffer(buffer) || isComposedBufferKind(buffer.kind)) return null;
     return sourceWatchNotice(watchCoverage()[buffer.rootId]);
   };
   const [workspaceRefreshRevision, setWorkspaceRefreshRevision] = createSignal(0);

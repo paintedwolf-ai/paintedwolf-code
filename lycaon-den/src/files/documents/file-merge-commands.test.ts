@@ -60,7 +60,7 @@ function sourceResponse(content = "theirs"): ProjectSourceReadResponse {
   };
 }
 
-function makeHarness(bufferOverrides: Partial<FileBuffer> = {}) {
+function makeHarness(bufferOverrides: { jobId?: string; workspaceKey?: string; incarnation?: string } = {}) {
   resetProjectFilesForTests();
   const key = openFilesBuffer(PROJECT_ID, {
     rootId: "r1",
@@ -79,7 +79,6 @@ function makeHarness(bufferOverrides: Partial<FileBuffer> = {}) {
     encoding: "utf-8",
     documentId: "doc-1",
     documentRevision: 1,
-    ...bufferOverrides,
   };
   const state: ProjectFilesState = {
     ...baseState,

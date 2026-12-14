@@ -2,6 +2,7 @@ import type {
   ProjectSourceReadResponse,
   SourceEncoding,
 } from "../../api/types.ts";
+import type { FileBufferSource } from "./file-buffer-source.ts";
 
 export const FILE_BUFFER_KINDS = ["text", "image", "info", "diff", "diffs", "walk", "trust", "chat", "briefing"] as const;
 export type FileBufferKind = typeof FILE_BUFFER_KINDS[number];
@@ -11,11 +12,11 @@ export function isComposedBufferKind(kind: FileBufferKind): kind is "diff" | "di
   return kind === "diff" || kind === "diffs" || kind === "walk" || kind === "trust" || kind === "chat" || kind === "briefing";
 }
 
-type WorkerFileAddress = { kind?: FileBufferKind; workspaceKey?: string | null; jobId?: string | null };
+type WorkerFileAddress = { source?: FileBufferSource["source"]; kind?: FileBufferKind; workspaceKey?: string | null; jobId?: string | null };
 
 /** Private file scope, stable across job rebinding and distinct from a project file. */
 export function workerFileScope(address: WorkerFileAddress | null | undefined): string | undefined {
-  if (!address || (address.kind && isComposedBufferKind(address.kind))) return undefined;
+  if (!address || (address.source && address.source !== "worker_job") || (address.kind && isComposedBufferKind(address.kind))) return undefined;
   const key = address.workspaceKey?.trim();
   if (key) return `workspace\0${key}`;
   const job = address.jobId?.trim();

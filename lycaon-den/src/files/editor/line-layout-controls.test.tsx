@@ -20,6 +20,7 @@ import { extractCssRuleBlock } from "../../styling/css-contract.ts";
 import { fileBufferKey, type FileBufferKey } from "../components/project-files-model.ts";
 import { resolveEditorIdentity } from "../documents/editor-identity.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import { loadedBuffer } from "../components/project-files-view-test-harness.ts";
 import { FilesTab } from "../tabs/FilesTab.tsx";
 import { fileTabKind } from "../tabs/files-tab-kind.ts";
 import { FilesEditorStatus } from "./FilesEditorChrome.tsx";
@@ -30,33 +31,10 @@ afterEach(() => {
   resetContributionStoreForTest();
 });
 
-function makeBuffer(overrides: Partial<FileBuffer> = {}): FileBuffer {
-  const key = overrides.key ?? fileBufferKey("root", overrides.path ?? "src/sample.json");
-  return {
-    key,
-    rootId: "root",
-    rootLabel: "workspace",
-    path: "src/sample.json",
-    name: "sample.json",
-    kind: "text",
-    content: '{"a":1}\n',
-    draft: '{"a":1}\n',
-    eol: "lf",
-    mixedEol: false,
-    dirty: false,
-    pinned: false,
-    preview: false,
-    loading: false,
-    error: null,
-    absent: false,
-    deleted: null,
-    binary: false,
-    truncated: false,
-    sizeBytes: 8,
-    mtimeMs: 1,
-    language: "json",
-    ...overrides,
-  } as FileBuffer;
+function makeBuffer(overrides: Partial<Pick<FileBuffer, "key" | "path" | "kind" | "name" | "dirty">> = {}): FileBuffer {
+  const path = overrides.path ?? "src/sample.json";
+  const buffer = loadedBuffer({ path, content: '{"a":1}\n', language: "json" });
+  return { ...buffer, key: overrides.key ?? fileBufferKey("root", path), ...overrides };
 }
 
 function renderStatus() {
@@ -134,6 +112,7 @@ describe("line layout controls", () => {
 
   it("keeps current-file tabs unmarked, preserves special tab icons, and never overrides editor identity to Preview", () => {
     const currentBuf = makeBuffer({ name: "extremely-long-configuration-filename.json", dirty: true });
+    const diffBuf = makeBuffer({ key: "diff:1" as FileBufferKey, kind: "diff", name: " Diff " });
     resetEditorPrefsForTests({ pretty: true });
 
     // Editable current-file identity stays "editing" (never "preview").
@@ -189,7 +168,7 @@ describe("line layout controls", () => {
           onClose={noop}
         />
         <FilesTab
-          buffer={makeBuffer({ key: "diff:1" as FileBufferKey, kind: "diff", name: " Diff " })}
+          buffer={diffBuf}
           name={{ name: "Diff", qualifier: "", label: "Diff", path: "Diff" }}
           stateLabels={[]}
           nameChange={() => null}
