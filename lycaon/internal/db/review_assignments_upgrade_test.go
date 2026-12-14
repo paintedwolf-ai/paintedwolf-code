@@ -55,12 +55,9 @@ func TestReleasedCorpusUpgradesWithoutChangingRetainedRows(t *testing.T) {
 	tables := []string{"sessions", "messages", "worker_jobs", "worker_results", "workflow_runs"}
 	before := map[string][]string{}
 	columns := map[string]string{}
+	tableCols := tableColumns(t, reader)
 	for _, table := range tables {
-		rows, err := reader.QueryContext(t.Context(), "SELECT * FROM "+table)
-		testutil.FailErr(t, "read retained rows", err)
-		names, err := rows.Columns()
-		testutil.FailErr(t, "read retained columns", err)
-		testutil.FailErr(t, "close column inspection", rows.Close())
+		names := tableCols[table]
 		quoted := make([]string, len(names))
 		beforeExprs := make([]string, len(names))
 		for i, name := range names {
