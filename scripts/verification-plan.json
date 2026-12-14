@@ -178,6 +178,7 @@
             "TestPythonCancelledRecordsKeepPatternScreen",
             "TestPythonClosedConnectionTracebackNamesRecipientAndPath",
             "TestPythonCommandHelpUsesInvocationAuthority",
+            "TestPythonCommandRejectsReferencesBeforeGuestLaunch",
             "TestPythonCommandReportsOnlyPublishedStreamReferences",
             "TestPythonEchoProjectionCountsNewlyScreenedReferences",
             "TestPythonEnvironmentReferenceInHeaderAndForm",
