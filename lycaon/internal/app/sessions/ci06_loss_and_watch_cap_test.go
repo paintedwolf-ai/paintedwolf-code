@@ -22,217 +22,316 @@ import (
 )
 
 // TestCI06A2A4DuplicateNotificationsVsGenuineLossControl verifies:
-//   - >=75 actual covered duplicate notifications IN ADDITION TO per-producer
-//     and mixed churn add zero extra discovery walks.
-//   - >=75 genuine loss notifications with distinct loss transitions stop after
-//     2 invalidated repairs and dispatch ZERO HTTP requests to a real recipient
-//     while degraded, then recover cleanly once coverage restores.
-//   - Delayed single-stream publication with a post-cut rotation is never lost
-//     and is redacted from the next serialized HTTP request.
+//   - >=75 actual covered duplicate notifications interleaved with per-producer
+//     and mixed churn add zero extra discovery walks (asserted per producer and mixed).
+//   - >=75 genuine loss notifications with corresponding LossEpoch advances
+//     within one controlled admission episode distinguish the 2 in-repair
+//     invalidations, dispatch ZERO HTTP requests to a real recipient while
+//     degraded, and recover cleanly once coverage restores.
+//   - Holding delivery on one stream after epoch reservation while the other
+//     stream progresses proves the delay with a barrier, observes the pre-cut
+//     value first, and never dispatches a stale HTTP send after post-observation
+//     rotation.
 func TestCI06A2A4DuplicateNotificationsVsGenuineLossControl(t *testing.T) {
-	t.Run("75-actual-covered-duplicates-plus-churn-per-producer-and-mixed", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
-		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-		buildEightDirFixture(t, root)
+	t.Run("75-covered-duplicates-interleaved-per-producer-and-mixed", runCI06CoveredDuplicatesMatrix)
+	t.Run("75-genuine-loss-transitions-and-real-recipient-zero-dispatch", runCI06GenuineLossControl)
+	t.Run("delayed-single-stream-delivery-and-post-observation-rotation", runCI06DelayedSingleStreamControl)
+}
 
-		var scanCalls atomic.Int64
-		files.index.onScan = func(_, _ string) { scanCalls.Add(1) }
+func runCI06CoveredDuplicatesMatrix(t *testing.T) {
+	files, root, _ := startCI02Fixture(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+	buildEightDirFixture(t, root)
 
-		testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
-		testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
-		afterBaselineScans := scanCalls.Load()
-		beforeCounters := rootCounters(files, "proj-1", "r1")
-		if beforeCounters.BaselinePasses != 1 || beforeCounters.RepairPasses != 0 {
-			t.Fatalf("initial counters = %+v, want baseline=1 repair=0", beforeCounters)
-		}
+	var scanCalls atomic.Int64
+	files.index.onScan = func(_, _ string) { scanCalls.Add(1) }
 
-		// Deliver 80 actual covered duplicate notifications PLUS 40 ordinary
-		// content-only churn events across each producer alone and mixed.
-		var duplicateCount, churnCount int
-		for range 80 {
+	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+	afterBaselineScans := scanCalls.Load()
+	beforeCounters := rootCounters(files, "proj-1", "r1")
+	if beforeCounters.BaselinePasses != 1 || beforeCounters.RepairPasses != 0 {
+		t.Fatalf("initial counters = %+v, want baseline=1 repair=0", beforeCounters)
+	}
+
+	var totalDuplicates, totalChurn int
+	prevEpochOnly := beforeCounters.EpochOnlySteps
+
+	// Exercise each producer alone interleaved with covered duplicates,
+	// asserting zero extra walks and monotonic epoch-only steps per producer.
+	producers := []struct {
+		name string
+		src  repochange.Source
+	}{
+		{name: "watcher", src: repochange.SourceWatcher},
+		{name: "mutation", src: repochange.SourceMutation},
+		{name: "git_host", src: repochange.SourceGitHost},
+	}
+	for _, p := range producers {
+		for range 20 {
 			repochange.NotifyCoverageResync(t.Context(), root)
-			duplicateCount++
-		}
-		producers := []repochange.Source{repochange.SourceWatcher, repochange.SourceMutation, repochange.SourceGitHost}
-		for _, src := range producers {
-			for range 10 {
-				repochange.Notify(t.Context(), repochange.Event{
-					ProjectDir: root, Kind: repochange.WorktreeChanged, Source: src,
-					Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-				})
-				churnCount++
-			}
-		}
-		for i := range 10 {
+			totalDuplicates++
 			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: producers[i%len(producers)],
+				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: p.src,
 				Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 			})
-			churnCount++
+			totalChurn++
 		}
-		if duplicateCount < 75 || churnCount < 40 {
-			t.Fatalf("unexpected fixture counts: duplicates=%d churn=%d", duplicateCount, churnCount)
-		}
-
-		testutil.FailErr(t, "await after 80 covered duplicates + 40 churn", awaitCredentials(t.Context(), files))
+		testutil.FailErr(t, "await after "+p.name+" interleaved burst", awaitCredentials(t.Context(), files))
 		if got := scanCalls.Load(); got != afterBaselineScans {
-			t.Fatalf("covered duplicates + churn caused extra walks: before=%d after=%d", afterBaselineScans, got)
+			t.Fatalf("producer %s interleaved with duplicates caused extra walks: before=%d after=%d", p.name, afterBaselineScans, got)
 		}
-		afterCounters := rootCounters(files, "proj-1", "r1")
-		if afterCounters.BaselinePasses != 1 || afterCounters.RepairPasses != 0 || afterCounters.EpochOnlySteps == 0 {
-			t.Fatalf("counters = %+v, want baseline=1 repair=0 epochOnly>0", afterCounters)
+		c := rootCounters(files, "proj-1", "r1")
+		if c.BaselinePasses != 1 || c.RepairPasses != 0 || c.EpochOnlySteps <= prevEpochOnly {
+			t.Fatalf("producer %s counters = %+v, want baseline=1 repair=0 epochOnly>%d", p.name, c, prevEpochOnly)
 		}
-	})
+		prevEpochOnly = c.EpochOnlySteps
+	}
 
-	t.Run("75-genuine-loss-transitions-and-real-recipient-zero-dispatch", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-
-		files := credentialFilesFixture(t)
-		root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
-		buildEightDirFixture(t, root)
-
-		var lossEpoch, incarnation atomic.Uint64
-		incarnation.Store(201)
-		var injectLoss atomic.Bool
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{
-				Watching: true, Registered: true, Complete: true,
-				Incarnation: incarnation.Load(), LossEpoch: lossEpoch.Load(),
-			}
-		}
-		files.startCredentialIndex()
-		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-
-		testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
-
-		var bodyMu sync.Mutex
-		var bodies []string
-		coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
-			bodyMu.Lock()
-			bodies = append(bodies, body)
-			bodyMu.Unlock()
+	// Mixed producers interleaved with covered duplicates.
+	for i := range 20 {
+		repochange.NotifyCoverageResync(t.Context(), root)
+		totalDuplicates++
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: producers[i%len(producers)].src,
+			Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 		})
-		coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+		totalChurn++
+	}
+	if totalDuplicates < 75 || totalChurn < 75 {
+		t.Fatalf("unexpected matrix counts: duplicates=%d churn=%d", totalDuplicates, totalChurn)
+	}
+	testutil.FailErr(t, "await after mixed interleaved burst", awaitCredentials(t.Context(), files))
+	if got := scanCalls.Load(); got != afterBaselineScans {
+		t.Fatalf("mixed interleaved burst caused extra walks: before=%d after=%d", afterBaselineScans, got)
+	}
+	afterCounters := rootCounters(files, "proj-1", "r1")
+	if afterCounters.BaselinePasses != 1 || afterCounters.RepairPasses != 0 || afterCounters.EpochOnlySteps <= prevEpochOnly {
+		t.Fatalf("mixed counters = %+v, want baseline=1 repair=0 epochOnly>%d", afterCounters, prevEpochOnly)
+	}
+}
 
-		// Track genuine loss transitions separately from resync event count.
-		var invalidatedWalks, genuineLossTransitions atomic.Int64
-		injectLoss.Store(true)
-		files.index.onScan = func(_, rel string) {
-			if rel == "." && injectLoss.Load() {
-				invalidatedWalks.Add(1)
-				lossEpoch.Add(1)
-				genuineLossTransitions.Add(1)
-			}
+func runCI06GenuineLossControl(t *testing.T) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+
+	files := credentialFilesFixture(t)
+	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	buildEightDirFixture(t, root)
+
+	var lossEpoch, incarnation atomic.Uint64
+	incarnation.Store(201)
+	var injectInRepairLoss atomic.Bool
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{
+			Watching: true, Registered: true, Complete: true,
+			Incarnation: incarnation.Load(), LossEpoch: lossEpoch.Load(),
 		}
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+
+	var bodyMu sync.Mutex
+	var bodies []string
+	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+		bodyMu.Lock()
+		bodies = append(bodies, body)
+		bodyMu.Unlock()
+	})
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+
+	// Deliver >=75 genuine loss notifications, each advancing LossEpoch, into
+	// one controlled admission episode, then inject 2 distinct in-repair
+	// invalidations during onScan.
+	var invalidatedWalks, inRepairInvalidations, genuineLossTransitions atomic.Int64
+	injectInRepairLoss.Store(true)
+	files.index.onScan = func(_, rel string) {
+		if rel == "." && injectInRepairLoss.Load() {
+			invalidatedWalks.Add(1)
+			inRepairInvalidations.Add(1)
+			lossEpoch.Add(1)
+			genuineLossTransitions.Add(1)
+		}
+	}
+	const preAdmissionLossEvents = 75
+	for range preAdmissionLossEvents {
 		lossEpoch.Add(1)
 		genuineLossTransitions.Add(1)
-		const lossEvents = 80
-		for range lossEvents {
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-				Changes: []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			})
-		}
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+			Changes: []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
+		})
+	}
 
-		req := modelcall.CompletionRequest{
-			Model:    "claude-opus-4-7",
-			Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-loss", RootSessionID: "sess-loss", CallID: "call-loss-1"},
-			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Degraded check synthetic-value-a-9901"}},
-		}
-		_, err := coordProvider.Complete(t.Context(), req)
-		if !isCoverageFailure(err) {
-			t.Fatalf("degraded provider Complete = %v, want coverage failure", err)
-		}
-		if coordCount.Load() != 0 {
-			t.Fatalf("degraded admission dispatched %d HTTP requests, want 0", coordCount.Load())
-		}
-		if got := invalidatedWalks.Load(); got != maxInvalidatedRepairs {
-			t.Fatalf("invalidated repair walks = %d, want %d", got, maxInvalidatedRepairs)
-		}
-		if got := genuineLossTransitions.Load(); got < int64(maxInvalidatedRepairs+1) {
-			t.Fatalf("genuine loss transitions = %d, want >= %d", got, maxInvalidatedRepairs+1)
-		}
+	req := modelcall.CompletionRequest{
+		Model:    "claude-opus-4-7",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-loss", RootSessionID: "sess-loss", CallID: "call-loss-1"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Degraded check synthetic-value-a-9901"}},
+	}
+	_, err := coordProvider.Complete(t.Context(), req)
+	if !isCoverageFailure(err) {
+		t.Fatalf("degraded provider Complete = %v, want coverage failure", err)
+	}
+	if coordCount.Load() != 0 {
+		t.Fatalf("degraded admission dispatched %d HTTP requests, want 0", coordCount.Load())
+	}
+	if got := invalidatedWalks.Load(); got != maxInvalidatedRepairs {
+		t.Fatalf("invalidated repair walks = %d, want %d", got, maxInvalidatedRepairs)
+	}
+	if got := inRepairInvalidations.Load(); got != maxInvalidatedRepairs {
+		t.Fatalf("in-repair invalidations = %d, want %d", got, maxInvalidatedRepairs)
+	}
+	if got := genuineLossTransitions.Load(); got < preAdmissionLossEvents+int64(maxInvalidatedRepairs) {
+		t.Fatalf("genuine loss transitions = %d, want >= %d", got, preAdmissionLossEvents+int64(maxInvalidatedRepairs))
+	}
 
-		// Repeat degraded admission through real recipient: still zero dispatch and zero auto-restart.
-		_, err2 := coordProvider.Complete(t.Context(), req)
-		if !isCoverageFailure(err2) || coordCount.Load() != 0 || invalidatedWalks.Load() != maxInvalidatedRepairs {
-			t.Fatalf("second degraded admission: err=%v http=%d walks=%d", err2, coordCount.Load(), invalidatedWalks.Load())
-		}
+	// Repeat degraded admission through real recipient: still zero dispatch and zero auto-restart.
+	_, err2 := coordProvider.Complete(t.Context(), req)
+	if !isCoverageFailure(err2) || coordCount.Load() != 0 || invalidatedWalks.Load() != maxInvalidatedRepairs {
+		t.Fatalf("second degraded admission: err=%v http=%d walks=%d", err2, coordCount.Load(), invalidatedWalks.Load())
+	}
 
-		// Restore coverage and verify clean recovery + redaction on real HTTP recipient.
-		injectLoss.Store(false)
-		incarnation.Add(1)
-		_, recErr := coordProvider.Complete(t.Context(), req)
-		testutil.FailErr(t, "recovered provider Complete", recErr)
-		if coordCount.Load() != 1 {
-			t.Fatalf("recovered HTTP count = %d, want 1", coordCount.Load())
-		}
-		bodyMu.Lock()
-		gotBody := bodies[0]
-		bodyMu.Unlock()
-		if strings.Contains(gotBody, "synthetic-value-a-9901") {
-			t.Fatalf("recovered HTTP body leaked synthetic secret: %s", gotBody)
+	// Restore coverage and verify clean recovery + redaction on real HTTP recipient.
+	injectInRepairLoss.Store(false)
+	incarnation.Add(1)
+	_, recErr := coordProvider.Complete(t.Context(), req)
+	testutil.FailErr(t, "recovered provider Complete", recErr)
+	if coordCount.Load() != 1 {
+		t.Fatalf("recovered HTTP count = %d, want 1", coordCount.Load())
+	}
+	bodyMu.Lock()
+	gotBody := bodies[0]
+	bodyMu.Unlock()
+	if strings.Contains(gotBody, "synthetic-value-a-9901") {
+		t.Fatalf("recovered HTTP body leaked synthetic secret: %s", gotBody)
+	}
+}
+
+func runCI06DelayedSingleStreamControl(t *testing.T) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+
+	// Register credential-stream delivery barrier BEFORE starting credentialIndex
+	// so holding this barrier blocks ONLY credential-stream delivery after epoch
+	// reservation while the worktree stream continues progressing freely.
+	var holdCred atomic.Bool
+	credHeld := make(chan struct{})
+	releaseCredCh := make(chan struct{})
+	releaseCred := sync.OnceFunc(func() { close(releaseCredCh) })
+	t.Cleanup(releaseCred)
+	var holdCredOnce sync.Once
+	unregCred := repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
+		if holdCred.Load() {
+			holdCredOnce.Do(func() { close(credHeld) })
+			<-releaseCredCh
 		}
 	})
+	t.Cleanup(unregCred)
 
-	t.Run("delayed-single-stream-publication-and-post-cut-rotation", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
-		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-		buildEightDirFixture(t, root)
+	var worktreeObserved atomic.Int64
+	unregWT := repochange.RegisterObserver(func(_ context.Context, _ repochange.Event) {
+		worktreeObserved.Add(1)
+	})
+	t.Cleanup(unregWT)
 
-		testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
-		testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+	files := credentialFilesFixture(t)
+	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	buildEightDirFixture(t, root)
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
-		atTargeted, releaseTargetedCh := make(chan struct{}), make(chan struct{})
-		releaseTargeted := sync.OnceFunc(func() { close(releaseTargetedCh) })
-		t.Cleanup(releaseTargeted)
-		var once sync.Once
-		files.index.onScan = func(_, rel string) {
-			if rel == "worktrees/a" || rel == "worktrees/a/deep" || rel == "worktrees/a/deep/.env" {
-				once.Do(func() { close(atTargeted); <-releaseTargetedCh })
-			}
+	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+
+	// 1. Write pre-cut value and prove it was ACTUALLY observed into harvest
+	// before rotating so the first read cannot accidentally satisfy the rotation check.
+	envPath := filepath.Join(root, "worktrees", "a", "deep", ".env")
+	const preCutSecret = "pre-cut-value-4411"
+	testutil.FailErr(t, "pre-cut edit", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+preCutSecret+"\n"), 0o600))
+	repochange.NotifyCredential(t.Context(), repochange.Event{
+		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+		Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
+	})
+	testutil.FailErr(t, "await pre-cut observation", awaitCredentials(t.Context(), files))
+	observedPreCut := false
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == preCutSecret {
+			observedPreCut = true
+			break
 		}
+	}
+	if !observedPreCut {
+		t.Fatalf("pre-cut secret %q was not observed in harvest before rotation", preCutSecret)
+	}
 
-		// Trigger first targeted walk, then rotate credential AFTER the cut
-		// while worktree-stream publication is delayed behind the hold.
-		envPath := filepath.Join(root, "worktrees", "a", "deep", ".env")
-		testutil.FailErr(t, "pre-cut edit", os.WriteFile(envPath, []byte("FIXTURE_KEY_A=pre-cut-value-4411\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
+	// 2. Arm single-stream delivery hold on the credential stream, then rotate
+	// and publish on the credential stream (reserving its epoch while holding delivery).
+	const rotatedSecret = "post-cut-rotated-7741"
+	testutil.FailErr(t, "post-observation rotation", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+rotatedSecret+"\n"), 0o600))
+	holdCred.Store(true)
+	credNotifyDone := make(chan struct{})
+	go func() {
+		defer close(credNotifyDone)
+		repochange.NotifyCredential(t.Context(), repochange.Event{
 			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 			Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
 		})
-		testutil.AwaitClosed(t, "targeted scan reached cut", atTargeted)
+	}()
+	testutil.AwaitClosed(t, "credential stream delivery held after epoch reservation", credHeld)
 
-		const rotatedSecret = "post-cut-rotated-7741"
-		testutil.FailErr(t, "post-cut rotation", os.WriteFile(envPath, []byte("FIXTURE_KEY_A="+rotatedSecret+"\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation,
-			Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
-		})
-		releaseTargeted()
+	// 3. Prove the OTHER stream (worktree stream) progresses while credential
+	// delivery is held.
+	beforeWT := worktreeObserved.Load()
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation,
+		Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+	})
+	testutil.WaitFor(t, "worktree stream progressed while credential stream held", func() bool {
+		return worktreeObserved.Load() > beforeWT
+	})
 
-		var bodyMu sync.Mutex
-		var bodies []string
-		coordSrv, _ := startCI04AnthropicBodyRecorder(t, func(body string) {
-			bodyMu.Lock()
-			bodies = append(bodies, body)
-			bodyMu.Unlock()
-		})
-		coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+	// 4. Start screened HTTP send while credential delivery is still held:
+	// verify ZERO stale HTTP dispatch occurs before delivery is released.
+	var bodyMu sync.Mutex
+	var bodies []string
+	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+		bodyMu.Lock()
+		bodies = append(bodies, body)
+		bodyMu.Unlock()
+	})
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+	sendDone := make(chan error, 1)
+	go func() {
 		_, err := coordProvider.Complete(t.Context(), modelcall.CompletionRequest{
 			Model:    "claude-opus-4-7",
 			Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-rot", RootSessionID: "sess-rot", CallID: "call-rot"},
 			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Verify post-cut rotation " + rotatedSecret}},
 		})
-		testutil.FailErr(t, "screened send after post-cut rotation", err)
-		bodyMu.Lock()
-		gotBody := bodies[len(bodies)-1]
-		bodyMu.Unlock()
-		if strings.Contains(gotBody, rotatedSecret) {
-			t.Fatalf("post-cut rotated credential leaked into final serialized HTTP body: %s", gotBody)
+		sendDone <- err
+	}()
+	select {
+	case err := <-sendDone:
+		t.Fatalf("screened send completed prematurely while credential stream delivery was held (err=%v, http=%d)", err, coordCount.Load())
+	case <-time.After(150 * time.Millisecond):
+		if coordCount.Load() != 0 {
+			t.Fatalf("stale HTTP request dispatched while credential stream delivery was held: count=%d", coordCount.Load())
 		}
-	})
+	}
+
+	releaseCred()
+	testutil.AwaitClosed(t, "credential notify finished", credNotifyDone)
+	testutil.FailErr(t, "screened send after single-stream delay release", testutil.Receive(t, "screened send completion", sendDone))
+	if coordCount.Load() != 1 {
+		t.Fatalf("HTTP count after release = %d, want 1", coordCount.Load())
+	}
+	bodyMu.Lock()
+	gotBody := bodies[len(bodies)-1]
+	bodyMu.Unlock()
+	if strings.Contains(gotBody, rotatedSecret) {
+		t.Fatalf("post-observation rotated credential leaked into final serialized HTTP body: %s", gotBody)
+	}
 }
 
 // TestCI06A11NonrecursiveSharedWatchCapExhaustion verifies the shared 4,096

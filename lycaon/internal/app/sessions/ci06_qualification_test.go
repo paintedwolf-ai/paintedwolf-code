@@ -120,17 +120,20 @@ func buildCI06PromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopD
 type ci06ChurnMode struct {
 	name              string
 	simulatedCoverage bool
+	causal            bool
 	structuralChurn   bool
 	cadence           time.Duration
 }
 
 type ci06WriterHandle struct {
-	stop             func()
-	waitStopped      func(t *testing.T)
-	contentEvents    atomic.Int64
-	structuralEvents atomic.Int64
-	errMu            sync.Mutex
-	err              error
+	stop            func()
+	waitStopped     func(t *testing.T)
+	triggerCausal   func()
+	fsContentWrites atomic.Int64
+	fsStructuralOps atomic.Int64
+	observedEvents  atomic.Int64
+	errMu           sync.Mutex
+	err             error
 }
 
 func (w *ci06WriterHandle) setErr(err error) {
@@ -155,14 +158,26 @@ func (w *ci06WriterHandle) checkErr(t *testing.T) {
 // startCI06MovingTreeWriter continuously writes content-only edits (and
 // optionally create/rename/delete of unrelated siblings) without stopping for a
 // quiet interval until stop() is called after HTTP write and command execution.
+// In causal mode, no periodic ticker is used; each publication is triggered
+// causally from reconciliation progress through dispatch.
 func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode) *ci06WriterHandle {
 	t.Helper()
 	stopCh := make(chan struct{})
 	doneCh := make(chan struct{})
 	readyCh := make(chan struct{})
+	causalCh := make(chan struct{}, 1)
 	var readyOnce sync.Once
 	h := &ci06WriterHandle{
 		stop: sync.OnceFunc(func() { close(stopCh) }),
+		triggerCausal: func() {
+			if !mode.causal {
+				return
+			}
+			select {
+			case causalCh <- struct{}{}:
+			default:
+			}
+		},
 		waitStopped: func(t *testing.T) {
 			t.Helper()
 			select {
@@ -172,12 +187,24 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 			}
 		},
 	}
+	cleanRoot := filepath.Clean(rootDir)
+	unregObs := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) == cleanRoot {
+			h.observedEvents.Add(1)
+		}
+	})
+	t.Cleanup(unregObs)
 
 	go func() {
 		defer close(doneCh)
 		step := 0
 		emit := func() {
 			step++
+			if err := os.WriteFile(filepath.Join(rootDir, "status.md"), []byte(fmt.Sprintf("ok-%d\n", step)), 0o600); err != nil {
+				h.setErr(err)
+			} else {
+				h.fsContentWrites.Add(1)
+			}
 			if mode.simulatedCoverage {
 				repochange.Notify(context.Background(), repochange.Event{
 					ProjectDir: rootDir,
@@ -185,10 +212,7 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 					Source:     repochange.SourceWatcher,
 					Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 				})
-			} else if err := os.WriteFile(filepath.Join(rootDir, "status.md"), []byte(fmt.Sprintf("ok-%d\n", step)), 0o600); err != nil {
-				h.setErr(err)
 			}
-			h.contentEvents.Add(1)
 			if mode.structuralChurn {
 				a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
 				b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
@@ -199,6 +223,7 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 				} else if err := os.Remove(b); err != nil {
 					h.setErr(err)
 				} else {
+					h.fsStructuralOps.Add(1)
 					if mode.simulatedCoverage {
 						repochange.Notify(context.Background(), repochange.Event{
 							ProjectDir: rootDir,
@@ -210,15 +235,24 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 							},
 						})
 					}
-					h.structuralEvents.Add(1)
 				}
 			}
 			readyOnce.Do(func() { close(readyCh) })
 		}
 
+		emit()
+		if mode.causal {
+			for {
+				select {
+				case <-stopCh:
+					return
+				case <-causalCh:
+					emit()
+				}
+			}
+		}
 		ticker := time.NewTicker(mode.cadence)
 		defer ticker.Stop()
-		emit()
 		for {
 			select {
 			case <-stopCh:
@@ -329,14 +363,15 @@ func runCI06A10WarmReuseAndPolicyControls(
 //     safety gates enabled, original 80ms content-only moving-tree writer.
 //   - real-80ms-structural-churn: real watcher coverage, normal debounce timing,
 //     safety gates enabled, 80ms content + sibling create/rename/delete churn.
-//   - simulated-coverage-continuous-churn: labeled simulated coverage with
-//     continuous 10ms publications driven through reconciliation until both
-//     actual HTTP write and command execution complete (zero quiet interval).
+//   - simulated-coverage-causal-continuous-churn: labeled simulated coverage
+//     with causally synchronized publications (no periodic ticker) driven from
+//     reconciliation steps through dispatch until both HTTP write and command
+//     execution complete.
 func TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn(t *testing.T) {
 	modes := []ci06ChurnMode{
-		{name: "real-80ms-content-only", simulatedCoverage: false, structuralChurn: false, cadence: 80 * time.Millisecond},
-		{name: "real-80ms-structural-churn", simulatedCoverage: false, structuralChurn: true, cadence: 80 * time.Millisecond},
-		{name: "simulated-coverage-continuous-churn", simulatedCoverage: true, structuralChurn: true, cadence: 80 * time.Millisecond},
+		{name: "real-80ms-content-only", simulatedCoverage: false, causal: false, structuralChurn: false, cadence: 80 * time.Millisecond},
+		{name: "real-80ms-structural-churn", simulatedCoverage: false, causal: false, structuralChurn: true, cadence: 80 * time.Millisecond},
+		{name: "simulated-coverage-causal-continuous-churn", simulatedCoverage: true, causal: true, structuralChurn: true},
 	}
 	for _, mode := range modes {
 		t.Run(mode.name, func(t *testing.T) {
@@ -351,6 +386,123 @@ func awaitClosedBounded(t *testing.T, label string, ch <-chan struct{}, timeout 
 	case <-ch:
 	case <-time.After(timeout):
 		t.Fatalf("timed out after %s waiting for %s", timeout, label)
+	}
+}
+
+func assertCI06CommitToRecipientBound(t *testing.T, label string, commitAt, recipientAt time.Time) {
+	t.Helper()
+	if commitAt.IsZero() || recipientAt.IsZero() {
+		t.Fatalf("%s missing nonzero timestamps: commit=%v recipient=%v", label, commitAt, recipientAt)
+	}
+	delta := recipientAt.Sub(commitAt)
+	if delta < 0 || delta > 5*time.Second {
+		t.Fatalf("%s timing out of [0, 5s]: commit=%v recipient=%v delta=%s", label, commitAt, recipientAt, delta)
+	}
+}
+
+func awaitCI06WriterProgress(t *testing.T, label string, writer *ci06WriterHandle, mode ci06ChurnMode, beforeFS, beforeStruct, beforeObs int64) {
+	t.Helper()
+	if mode.causal {
+		writer.triggerCausal()
+	}
+	testutil.WaitFor(t, label, func() bool {
+		fsOK := writer.fsContentWrites.Load() > beforeFS && (!mode.structuralChurn || writer.fsStructuralOps.Load() > beforeStruct)
+		obsOK := writer.observedEvents.Load() > beforeObs
+		return fsOK && obsOK
+	})
+}
+
+func runCI06CoordTurnUnderChurn(
+	t *testing.T,
+	sess *api.Session,
+	deps promptloop.PromptLoopDeps,
+	writer *ci06WriterHandle,
+	mode ci06ChurnMode,
+	atBaseline <-chan struct{},
+	releaseBaseline func(),
+	getFirstHTTP func() (string, time.Time),
+	getBaselineCommit func() time.Time,
+) {
+	t.Helper()
+	coordDone := make(chan error, 1)
+	go func() {
+		_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-1", AttemptID: "att-1",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Status check with synthetic secret synthetic-value-a-9901 in prompt."}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
+		coordDone <- err
+	}()
+	awaitClosedBounded(t, "baseline scan active during coordinator admission", atBaseline, 15*time.Second)
+	awaitCI06WriterProgress(t, "writer fs edits and observed events during coordinator admission", writer, mode,
+		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
+	releaseBaseline()
+	testutil.FailErr(t, "coordinator turn under active churn", testutil.Receive(t, "coordinator turn completion", coordDone))
+
+	firstBody, httpAt := getFirstHTTP()
+	assertCI06CommitToRecipientBound(t, "coordinator HTTP recipient", getBaselineCommit(), httpAt)
+	if strings.Contains(firstBody, "synthetic-value-a-9901") || !strings.Contains(firstBody, "Status check") || strings.Contains(firstBody, `"cache_control"`) {
+		t.Fatalf("final serialized HTTP screening/cache check failed: %s", firstBody)
+	}
+}
+
+func runCI06CmdProbeUnderChurn(
+	t *testing.T,
+	f *programtest.Fixture,
+	rootDir string,
+	writer *ci06WriterHandle,
+	mode ci06ChurnMode,
+	cmdHoldArmed, cmdHoldReleased *atomic.Bool,
+	atCmdHold, cmdEnteredAwait <-chan struct{},
+	releaseCmdHold func(),
+	getCmdExecAt, getCmdCommitAt func() time.Time,
+) {
+	t.Helper()
+	cmdHoldArmed.Store(true)
+	if mode.simulatedCoverage {
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+			Changes: []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
+		})
+	} else {
+		testutil.FailErr(t, "trigger real structural event under worktrees/b", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "probe.txt"), []byte("probe\n"), 0o600))
+	}
+	awaitClosedBounded(t, "pending reconciliation active for command admission", atCmdHold, 15*time.Second)
+
+	type cmdResult struct {
+		out string
+		err error
+	}
+	cmdDone := make(chan cmdResult, 1)
+	go func() {
+		out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
+		})
+		cmdDone <- cmdResult{out: out, err: err}
+	}()
+	select {
+	case <-cmdEnteredAwait:
+	case res := <-cmdDone:
+		t.Fatalf("programtest command exited before CredentialFiles.Await: out=%q err=%v", res.out, res.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
+	}
+	awaitCI06WriterProgress(t, "writer fs edits and observed events inside command admission window", writer, mode,
+		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
+	cmdHoldReleased.Store(true)
+	releaseCmdHold()
+	res := testutil.Receive(t, "command completion under active churn", cmdDone)
+	cmdResultAt := time.Now()
+	testutil.FailErr(t, "real command dispatch under active churn", res.err)
+	if !strings.Contains(res.out, "command-probe-ok") {
+		t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
+	}
+	execAt, cCommit := getCmdExecAt(), getCmdCommitAt()
+	assertCI06CommitToRecipientBound(t, "command actual execution", cCommit, execAt)
+	assertCI06CommitToRecipientBound(t, "command result receipt", cCommit, cmdResultAt)
+	if cmdResultAt.Sub(execAt) < 0 {
+		t.Fatalf("command result receipt preceded execution: exec=%v result=%v", execAt, cmdResultAt)
 	}
 }
 
@@ -388,7 +540,14 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		repochange.CloseRoot(rootDir)
 	})
 
+	var cmdExecMu sync.Mutex
+	var cmdExecAt time.Time
 	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		cmdExecMu.Lock()
+		if cmdExecAt.IsZero() {
+			cmdExecAt = time.Now()
+		}
+		cmdExecMu.Unlock()
 		return f.Runtime.Run(ctx, "command", args, tc)
 	}))
 	cmdEnteredAwait := make(chan struct{})
@@ -430,7 +589,6 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	}
 
 	writer := startCI06MovingTreeWriter(t, rootDir, mode)
-
 	atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
 	releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
 	t.Cleanup(releaseBaseline)
@@ -438,7 +596,7 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
 	t.Cleanup(releaseCmdHold)
 
-	var cmdHoldArmed atomic.Bool
+	var cmdHoldArmed, cmdHoldEntered, cmdHoldReleased atomic.Bool
 	var holdBaselineOnce, holdCmdOnce sync.Once
 	var scanCalls atomic.Int64
 	var stepMu sync.Mutex
@@ -448,109 +606,57 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		if rec.SelectedScope == scopeWholeWalk && baselineCommitAt.IsZero() {
 			baselineCommitAt = time.Now()
 		}
-		if cmdHoldArmed.Load() && rec.SelectedScope == scopeDelta {
+		if cmdHoldEntered.Load() && cmdHoldReleased.Load() && rec.SelectedScope == scopeDelta && cmdCommitAt.IsZero() {
 			cmdCommitAt = time.Now()
 		}
 		stepMu.Unlock()
+		writer.triggerCausal()
 	}
 	files.index.onScan = func(_, rel string) {
 		scanCalls.Add(1)
+		writer.triggerCausal()
 		if rel == "." {
 			holdBaselineOnce.Do(func() { close(atBaseline); <-releaseBaselineCh })
 		}
 		if cmdHoldArmed.Load() && (rel == "worktrees/b" || rel == "worktrees/b/probe.txt") {
-			holdCmdOnce.Do(func() { close(atCmdHold); <-releaseCmdHoldCh })
+			holdCmdOnce.Do(func() {
+				cmdHoldEntered.Store(true)
+				close(atCmdHold)
+				<-releaseCmdHoldCh
+			})
 		}
 	}
 
 	sess := &api.Session{ID: "sess-ci06-" + mode.name, ProjectID: "proj-1", WorkspacePath: rootDir, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 	deps := buildCI06PromptLoopDeps(coordProvider)
 
-	// 1. Coordinator turn under active continuous churn.
-	coordDone := make(chan error, 1)
-	go func() {
-		_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-1", AttemptID: "att-1",
-			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Status check with synthetic secret synthetic-value-a-9901 in prompt."}},
-			ProfileID: "explore_readonly",
-			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
-		})
-		coordDone <- err
-	}()
-	awaitClosedBounded(t, "baseline scan active during coordinator admission", atBaseline, 15*time.Second)
-	beforeCoordContent := writer.contentEvents.Load()
-	beforeCoordStruct := writer.structuralEvents.Load()
-	testutil.WaitFor(t, "writer published during coordinator admission", func() bool {
-		return writer.contentEvents.Load() > beforeCoordContent && (!mode.structuralChurn || writer.structuralEvents.Load() > beforeCoordStruct)
-	})
-	releaseBaseline()
-	testutil.FailErr(t, "coordinator turn under active churn", testutil.Receive(t, "coordinator turn completion", coordDone))
-
-	bodyMu.Lock()
-	if len(recordedBodies) != 1 {
-		bodyMu.Unlock()
-		t.Fatalf("recorded HTTP bodies = %d, want 1", len(recordedBodies))
-	}
-	firstBody, httpAt := recordedBodies[0], firstHTTPAt
-	bodyMu.Unlock()
-	stepMu.Lock()
-	baseCommit := baselineCommitAt
-	stepMu.Unlock()
-	if baseCommit.IsZero() || httpAt.Sub(baseCommit) > 5*time.Second {
-		t.Fatalf("coordinator HTTP recipient timestamp exceeded 5s from evidence commit: commit=%v http=%v delta=%s", baseCommit, httpAt, httpAt.Sub(baseCommit))
-	}
-	if strings.Contains(firstBody, "synthetic-value-a-9901") || !strings.Contains(firstBody, "Status check") || strings.Contains(firstBody, `"cache_control"`) {
-		t.Fatalf("final serialized HTTP screening/cache check failed: %s", firstBody)
-	}
-
-	// 2. Real programtest command admission overlapping active continuous churn.
-	cmdHoldArmed.Store(true)
-	if mode.simulatedCoverage {
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
-			Changes: []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
-		})
-	} else {
-		testutil.FailErr(t, "trigger real structural event under worktrees/b", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "probe.txt"), []byte("probe\n"), 0o600))
-	}
-	awaitClosedBounded(t, "pending reconciliation active for command admission", atCmdHold, 15*time.Second)
-
-	type cmdResult struct {
-		out string
-		err error
-	}
-	cmdDone := make(chan cmdResult, 1)
-	go func() {
-		out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
-		})
-		cmdDone <- cmdResult{out: out, err: err}
-	}()
-	select {
-	case <-cmdEnteredAwait:
-	case res := <-cmdDone:
-		t.Fatalf("programtest command exited before CredentialFiles.Await: out=%q err=%v", res.out, res.err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
-	}
-	beforeCmdContent := writer.contentEvents.Load()
-	beforeCmdStruct := writer.structuralEvents.Load()
-	testutil.WaitFor(t, "writer published inside command admission window", func() bool {
-		return writer.contentEvents.Load() > beforeCmdContent && (!mode.structuralChurn || writer.structuralEvents.Load() > beforeCmdStruct)
-	})
-	releaseCmdHold()
-	res := testutil.Receive(t, "command completion under active churn", cmdDone)
-	cmdDoneAt := time.Now()
-	testutil.FailErr(t, "real command dispatch under active churn", res.err)
-	if !strings.Contains(res.out, "command-probe-ok") {
-		t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
-	}
-	stepMu.Lock()
-	cCommit := cmdCommitAt
-	stepMu.Unlock()
-	if !cCommit.IsZero() && cmdDoneAt.Sub(cCommit) > 5*time.Second {
-		t.Fatalf("command execution exceeded 5s from evidence commit: delta=%s", cmdDoneAt.Sub(cCommit))
-	}
+	runCI06CoordTurnUnderChurn(t, sess, deps, writer, mode, atBaseline, releaseBaseline,
+		func() (string, time.Time) {
+			bodyMu.Lock()
+			defer bodyMu.Unlock()
+			if len(recordedBodies) != 1 {
+				t.Fatalf("recorded HTTP bodies = %d, want 1", len(recordedBodies))
+			}
+			return recordedBodies[0], firstHTTPAt
+		},
+		func() time.Time {
+			stepMu.Lock()
+			defer stepMu.Unlock()
+			return baselineCommitAt
+		},
+	)
+	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
+		func() time.Time {
+			cmdExecMu.Lock()
+			defer cmdExecMu.Unlock()
+			return cmdExecAt
+		},
+		func() time.Time {
+			stepMu.Lock()
+			defer stepMu.Unlock()
+			return cmdCommitAt
+		},
+	)
 
 	// Stop writer ONLY AFTER both HTTP write and command execution completed.
 	writer.stop()
@@ -562,8 +668,8 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || (counters.EpochOnlySteps+counters.ScopeSteps) == 0 {
 		t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 and processed churn steps", mode.name, counters)
 	}
-	if !mode.simulatedCoverage && (counters.TotalDirectories != 8 || counters.TotalCandidateOpens != 3) {
-		t.Fatalf("A4(%s) real-coverage walk counts = dirs:%d cands:%d, want exact baseline 8 dirs and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)
+	if !mode.simulatedCoverage && (counters.TotalDirectories < 8 || counters.TotalDirectories > 10 || counters.TotalCandidateOpens != 3) {
+		t.Fatalf("A4(%s) real-coverage walk counts = dirs:%d cands:%d, want baseline 8 dirs (+ targeted worktrees/b probe <=10) and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)
 	}
 
 	runCI06A10WarmReuseAndPolicyControls(t, files, sess, deps, coordSrv.URL, coordCount, utilCount, &scanCalls, utilProvider, func() string {

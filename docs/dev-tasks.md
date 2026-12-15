@@ -192,29 +192,33 @@ token.
 
 ### Debug capture
 
-`./task den:sidecar:full-debug` writes a session directory under `debug/sessions/`
-in the configuration root (`debug/latest` points to it): engine log, HTTP, SSE,
-provider payload, Den stall and performance captures. **Settings → Advanced →
-Diagnostics → Full debug logging** writes the same tree, and `./task logs:tui`
-(`pw logs` in a release) reads it. Start with `sessions.jsonl` to map
-coordinator and worker sessions before opening the provider log.
+`./task den:sidecar:full-debug` starts an engine that writes a session
+directory under `debug/sessions/` in the configuration root, with `debug/latest`
+pointing at it: the engine log, HTTP, SSE, provider payload, Den stall and
+performance captures. **Settings → Advanced → Diagnostics → Full debug
+logging** writes the same tree, and `./task logs:tui` (`pw logs` in a release)
+reads it. Start with `sessions.jsonl`, which maps coordinator and worker
+sessions before you open the large provider log.
 
-- **Captures are redacted, not to zero.** Bounded bodies and one name list
-  redact bearer tokens, PEM blocks, secret-named fields and credential
-  assignments. Bare opaque values in prose survive, so review before sharing
-  ([outbound secret guardrails](security.md#outbound-secret-guardrails)).
+- **Captures are redacted, not to zero.** Bodies are bounded, and one name list
+  redacts bearer tokens, PEM blocks, secret-named fields and credential
+  assignments in every capture. A bare opaque value in prose survives, so read a
+  capture before sharing it ([outbound secret guardrails](security.md#outbound-secret-guardrails)).
 - **One layout source.** Every file name, switch and redirect is declared in
-  [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go)
-  for writer, viewer and shell helpers.
+  [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go);
+  the writer, the viewer and the shell helpers resolve through it, so adding a
+  capture means naming it once.
 - **Capture never slows product work.** Performance records and console output
-  use bounded asynchronous sinks that drop and count instead of blocking.
-- **Timeline captures.** Compositing and repaint cost appear in a Web Inspector
-  timeline of a `den:app` build. Pair each recording with `den-perf.jsonl` and
-  record one interaction per capture.
-- **Foreground wait phase tracing.** Debug captures log `phase_started`,
-  `phase_completed` and `phase_stalled` with opaque root hashes (no raw host
-  paths or unredacted credential counts), separating local preparation stalls
-  from provider waits.
+  go through bounded asynchronous sinks that drop and count instead of blocking.
+- **Timeline captures.** Compositing and repaint cost are visible only in a Web
+  Inspector timeline of a `den:app` build. Pair each recording with
+  `den-perf.jsonl`, which names what was running during each stall, and record
+  one interaction per capture.
+- **Foreground wait phase tracing.** Filter structured engine logs for
+  `msg="host phase"` and inspect `phase` and `state` (`entered`, `waiting`,
+  `stalled`, `completed`, `failed`, `canceled`) to separate local preparation
+  waits from provider calls; root-scoped operations include an opaque
+  `root_hash` rather than raw host paths.
 
 ## Scanner and engine pins
 
