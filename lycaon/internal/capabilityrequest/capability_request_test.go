@@ -38,24 +38,29 @@ func TestMalformedCapabilityRequestsRefuseWithTheirFieldCode(t *testing.T) {
 	}
 }
 
-func TestSocketResolutionFailuresRefuseWithTheirCode(t *testing.T) {
-	cases := []struct {
+func TestSocketResolutionRefusalPreservesAvailablePath(t *testing.T) {
+	const requested = "/run/service.sock"
+	const resolved = "/run/resolved.sock"
+	missing := &confine.SocketResolveError{Code: confine.SocketResolveNotFound, Path: resolved}
+	var absent *confine.SocketResolveError
+	for _, tc := range []struct {
 		err  error
 		want policycode.Code
+		path string
 	}{
-		{&confine.SocketResolveError{Code: confine.SocketResolveInvalid}, policycode.SandboxSocketPathInvalid},
-		{&confine.SocketResolveError{Code: confine.SocketResolveNotFound}, policycode.SandboxSocketPathNotFound},
-		{&confine.SocketResolveError{Code: confine.SocketResolveNotSocket}, policycode.SandboxSocketPathNotSocket},
-		{&confine.SocketResolveError{Code: confine.SocketResolveRefused}, policycode.SandboxSocketPathRefused},
-		{&confine.SocketResolveError{Code: confine.SocketResolveLimit}, policycode.SandboxSocketPathLimit},
-		{&confine.SocketResolveError{Code: confine.SocketResolveChanged}, policycode.SandboxSocketPathChanged},
-		{errors.New("stat failed"), policycode.SandboxSocketPathRefused},
-	}
-	for _, tc := range cases {
-		reject := capabilityrequest.SocketPathReject("/run/service.sock", tc.err)
-		if reject == nil || reject.Code != tc.want {
-			t.Fatalf("socket failure %v = %+v, want %s", tc.err, reject, tc.want)
+		{errors.Join(errors.New("stat failed"), missing), policycode.SandboxSocketPathNotFound, resolved},
+		{errors.New("sandbox_socket_path_not_found"), policycode.SandboxSocketPathRefused, requested},
+		{absent, policycode.SandboxSocketPathRefused, requested},
+		{nil, policycode.SandboxSocketPathRefused, requested},
+	} {
+		reject := capabilityrequest.SocketPathReject(requested, tc.err)
+		if reject == nil || reject.Code != tc.want || reject.Data["path"] != tc.path || !reject.ArgumentValidation || !reject.BeforeEffect {
+			t.Fatalf("socket failure %v = %+v, want %s for %s before effect", tc.err, reject, tc.want, tc.path)
 		}
+	}
+	reject := capabilityrequest.SocketResolveReject(absent)
+	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || len(reject.Data) != 0 || !reject.ArgumentValidation || !reject.BeforeEffect {
+		t.Fatalf("absent resolution = %+v, want refusal without invented details", reject)
 	}
 }
 

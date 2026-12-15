@@ -13,10 +13,19 @@ import (
 
 func TestExternalLaunchFailurePreservesTypedRefusal(t *testing.T) {
 	fallback := toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
-	rejection := errors.Join(errors.New("launch admission"), &toolrejection.ToolReject{Code: policycode.RootNotAttached})
-	got := externalLaunchFailure(rejection, fallback)
-	if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != policycode.RootNotAttached || got.EffectCertainty != toolcontract.EffectNone {
-		t.Fatalf("typed launch refusal = %+v", got)
+	var absent *confine.SocketResolveError
+	for _, tc := range []struct {
+		err  error
+		code policycode.Code
+	}{
+		{&toolrejection.ToolReject{Code: policycode.RootNotAttached}, policycode.RootNotAttached},
+		{&confine.SocketResolveError{Code: confine.SocketResolveChanged}, policycode.SandboxSocketPathChanged},
+		{absent, policycode.SandboxSocketPathRefused},
+	} {
+		got := externalLaunchFailure(errors.Join(errors.New("launch admission"), tc.err), fallback)
+		if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != tc.code || got.EffectCertainty != toolcontract.EffectNone || got.PublicationEligible {
+			t.Fatalf("typed launch refusal = %+v, want %s without effect or publication", got, tc.code)
+		}
 	}
 	if ordinary := externalLaunchFailure(errors.New("executable unavailable"), fallback); ordinary != fallback {
 		t.Fatalf("ordinary launch failure = %+v, want %+v", ordinary, fallback)

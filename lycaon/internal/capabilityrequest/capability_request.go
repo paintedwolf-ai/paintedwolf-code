@@ -609,10 +609,14 @@ var socketResolveRejectCodes = map[wire.ApiErrorCode]policycode.Code{
 // SocketResolveReject maps a socket resolution failure to its refusal.
 func SocketResolveReject(se *confine.SocketResolveError) *toolrejection.ToolReject {
 	code := policycode.SandboxSocketPathRefused
-	if se.Code.IsSocketResolution() {
-		if mapped, ok := socketResolveRejectCodes[se.Code]; ok {
-			code = mapped
+	var data map[string]any
+	if se != nil {
+		if se.Code.IsSocketResolution() {
+			if mapped, ok := socketResolveRejectCodes[se.Code]; ok {
+				code = mapped
+			}
 		}
+		data = map[string]any{"path": se.Path, "reason": se.Error()}
 	}
-	return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
+	return toolrejection.RejectInvalidArguments(code, data)
 }
