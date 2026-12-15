@@ -232,18 +232,26 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 				dirAbs = filepath.Join(root.path, filepath.FromSlash(canonRel))
 				retireScope = canonRel
 			}
-			if !repochange.IsPrivatePath(dirAbs) {
+			private, checkErr := repochange.IsPrivateCredentialDirectory(target.dirRoot, root.path, dirRel)
+			if checkErr != nil {
+				return qualifyAnchoredPathError(dirRel, checkErr)
+			}
+			if !private {
 				if err := s.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, dirRel, dirAbs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
 					return err
 				}
 			}
-		} else if isCredentialCandidatePath(target.rel) && !repochange.IsPrivatePath(target.abs) {
+		} else if isCredentialCandidatePath(target.rel) {
 			canonRel, canonLeaf, canonErr := s.resolveCanonicalTargetedPath(ctx, root, rootHandle, target.rel, spellingCache, stats)
 			if canonErr != nil {
 				return canonErr
 			}
 			retireScope = canonRel
-			if !repochange.IsPrivatePath(filepath.Join(root.path, filepath.FromSlash(canonRel))) {
+			private, checkErr := repochange.IsPrivateCredentialEntry(target.dirRoot, root.path, canonRel)
+			if checkErr != nil {
+				return qualifyAnchoredPathError(canonRel, checkErr)
+			}
+			if !private {
 				observed, readErr := s.readAnchoredFile(ctx, root, target.dirRoot, canonLeaf, canonRel, target.leafInfo, batch)
 				if readErr != nil {
 					return readErr
@@ -351,9 +359,13 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 			curRel = curRel + "/" + seg
 		}
 		curAbs = filepath.Join(curAbs, seg)
-		if repochange.IsPrivatePath(curAbs) {
+		private, checkErr := repochange.IsPrivateCredentialEntry(cur, rootPath, curRel)
+		if private || checkErr != nil {
 			if ownCur {
 				_ = cur.Close()
+			}
+			if checkErr != nil {
+				return anchoredScanTarget{}, qualifyAnchoredPathError(curRel, checkErr)
 			}
 			return anchoredScanTarget{outcome: scanTargetRetireOnly}, nil
 		}
@@ -598,18 +610,22 @@ func (s credentialScanner) processAnchoredEntry(
 	// ReadDir resolves unknown types against the open directory. A zero
 	// Type is a regular file. Candidate reads recheck identity before use.
 	mode := entry.Type()
-	if mode&os.ModeSymlink != 0 {
+	if mode.IsDir() {
+		if name == ".git" {
+			return childDirEntry{}, nil
+		}
+	} else if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) {
+		return childDirEntry{}, nil
+	}
+	private, checkErr := repochange.IsPrivateCredentialEntry(dirRoot, root.path, entryRel)
+	if checkErr != nil {
+		return childDirEntry{}, qualifyAnchoredPathError(entryRel, checkErr)
+	}
+	if private {
 		return childDirEntry{}, nil
 	}
 	if mode.IsDir() {
-		entryAbs := filepath.Join(abs, name)
-		if name == ".git" || repochange.IsPrivatePath(entryAbs) {
-			return childDirEntry{}, nil
-		}
-		return childDirEntry{name: name, rel: entryRel, abs: entryAbs}, nil
-	}
-	if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) || repochange.IsPrivatePath(filepath.Join(abs, name)) {
-		return childDirEntry{}, nil
+		return childDirEntry{name: name, rel: entryRel, abs: filepath.Join(abs, name)}, nil
 	}
 	observed, fileErr := s.readAnchoredFile(ctx, root, dirRoot, name, entryRel, nil, batch)
 	if fileErr != nil {
