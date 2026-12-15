@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/pkg/testcorpus"
@@ -75,7 +76,7 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 		}
 	}
 	sort.Strings(terminal)
-	if len(terminal) != 2 || terminal[0] != isolation.CodeControlPlaneDenied || terminal[1] != isolation.CodeTerminalPathRefused {
+	if len(terminal) != 2 || terminal[0] != policycode.SandboxControlPlaneDenied.String() || terminal[1] != policycode.SandboxTerminalPathRefused.String() {
 		t.Fatalf("system-terminal isolation outcomes = %v, want preflight and observed control-plane refusals", terminal)
 	}
 }
