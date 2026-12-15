@@ -99,13 +99,18 @@ func NotifyCredential(ctx context.Context, ev Event) {
 // CurrentCredentialEpoch returns the current credential-only generation,
 // initializing a clean root at one.
 func CurrentCredentialEpoch(root string) Epoch {
-	root = physicalDir(root)
+	return CurrentCredentialEpochByKey(physicalDir(root))
+}
+
+// CurrentCredentialEpochByKey returns the current credential-only generation
+// for a pre-resolved physical key without performing filesystem I/O.
+func CurrentCredentialEpochByKey(key string) Epoch {
 	credEpochMu.Lock()
 	defer credEpochMu.Unlock()
-	if credEpochByDir[root] == 0 {
-		credEpochByDir[root] = 1
+	if credEpochByDir[key] == 0 {
+		credEpochByDir[key] = 1
 	}
-	return Epoch{BootID: epochBoot, Value: credEpochByDir[root]}
+	return Epoch{BootID: epochBoot, Value: credEpochByDir[key]}
 }
 
 // CredentialEpochCurrent reports whether root still has the supplied

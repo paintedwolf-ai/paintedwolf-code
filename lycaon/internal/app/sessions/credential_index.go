@@ -63,6 +63,7 @@ type credentialRootWorkCounts struct {
 // root's access lock; the remaining state is guarded by credentialIndex.mu.
 type credentialRoot struct {
 	projectID, id, path, label string
+	physicalKey                string
 	fsIdentity                 fs.FileInfo
 	known                      map[string]bool
 	committedKnown             map[string]struct{}
@@ -133,26 +134,27 @@ type credentialStep struct {
 }
 
 type credentialIndex struct {
-	files              *credentialFiles
-	access             keylock.Group
-	work               workscope.Group
-	events             activityPublisher
-	coverage           func(string) repochange.CredentialWatchCoverage
-	register           func(context.Context, string) func()
-	now                func() time.Time
-	after              func(time.Duration) <-chan time.Time
-	startupTimeout     time.Duration
-	transientBackoff   time.Duration
-	stop               func()
-	onScan             func(rootPath, path string)
-	onAnchoredHook     func(stage, rel string)
-	onSpellingRetained func(retained int)
-	onSampleCurrent    func(rootID string)
-	onWorkUnit         func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
-	onStep             func(credentialStepRecord)
-	onWait             func(rootID, waitMode string)
-	onWaitEntered      func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner)
-	onPubWait          func(stream string)
+	files                  *credentialFiles
+	access                 keylock.Group
+	work                   workscope.Group
+	events                 activityPublisher
+	coverage               func(string) repochange.CredentialWatchCoverage
+	register               func(context.Context, string) func()
+	now                    func() time.Time
+	after                  func(time.Duration) <-chan time.Time
+	startupTimeout         time.Duration
+	transientBackoff       time.Duration
+	stop                   func()
+	onScan                 func(rootPath, path string)
+	onAnchoredHook         func(stage, rel string)
+	onSpellingRetained     func(retained int)
+	onSampleCurrent        func(rootID string)
+	onAfterStructuralProbe func(scope string)
+	onWorkUnit             func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
+	onStep                 func(credentialStepRecord)
+	onWait                 func(rootID, waitMode string)
+	onWaitEntered          func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner)
+	onPubWait              func(stream string)
 
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
@@ -346,21 +348,11 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 				i.mu.Unlock()
 				return false, nil
 			}
-			rootPath := root.path
-			i.mu.Unlock()
-			verified := verifyStructuralIrrelevant(rootPath, proof.structuralPaths)
-			i.mu.Lock()
-			if root.withdrawn {
-				i.mu.Unlock()
+			withdrawn, current := i.confirmAwaitStructuralProof(root, cov, proof)
+			if withdrawn {
 				return true, nil
 			}
-			if verified && i.proofStillValidLocked(proof, cov) {
-				i.mu.Unlock()
-				return false, nil
-			}
-			// Re-check strict currentness after re-acquiring i.mu before waiting.
-			if i.currentLocked(root, cov) {
-				i.mu.Unlock()
+			if current {
 				return false, nil
 			}
 		}

@@ -2,8 +2,10 @@ package sessions
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -58,6 +60,8 @@ func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.Cre
 		repochange.CredentialEpochCurrent(root.path, root.credEpoch)
 }
 
+const maxStructuralProbePaths = 32
+
 type pendingIrrelevantProof struct {
 	root            *credentialRoot
 	rootEpoch       repochange.Epoch
@@ -70,18 +74,20 @@ type pendingIrrelevantProof struct {
 // pendingProvenIrrelevantLocked checks whether root is settled locally and every
 // undelivered generation in (root.epoch, liveShared] and (root.credEpoch, liveCred]
 // is contiguously accounted for in the debouncers by changes proven unable to
-// affect credential screening. Content-only changes to non-credential, non-known
-// paths are proven in memory; structural changes to non-credential, non-known
-// paths return structuralPaths to verify via os.Lstat outside i.mu. Requires i.mu.
+// affect credential screening. Uses pre-resolved root.physicalKey so zero
+// filesystem canonicalization runs under i.mu or d.mu. Requires i.mu.
 func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) (pendingIrrelevantProof, bool) {
 	if !root.ready || root.full || root.err != nil || !root.pending.empty() || !root.credPending.empty() || root.applying || root.coverageInvalid(cov, i.now()) {
 		return pendingIrrelevantProof{}, false
 	}
-	liveShared, sharedChanges, sharedOK := repochange.PendingDebounceChanges(root.path, root.epoch)
+	if root.physicalKey == "" || !hasValidRootFSIdentity(root.fsIdentity) {
+		return pendingIrrelevantProof{}, false
+	}
+	liveShared, sharedChanges, sharedOK := repochange.PendingDebounceChangesByKey(root.physicalKey, root.epoch)
 	if !sharedOK {
 		return pendingIrrelevantProof{}, false
 	}
-	liveCred, credChanges, credOK := repochange.PendingCredentialDebounceChanges(root.path, root.credEpoch)
+	liveCred, credChanges, credOK := repochange.PendingCredentialDebounceChangesByKey(root.physicalKey, root.credEpoch)
 	if !credOK {
 		return pendingIrrelevantProof{}, false
 	}
@@ -95,6 +101,9 @@ func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, co
 			switch ch.Kind {
 			case repochange.WorktreeChangeContent:
 			case repochange.WorktreeChangeStructural:
+				if len(structural) >= maxStructuralProbePaths {
+					return pendingIrrelevantProof{}, false
+				}
 				structural = append(structural, norm)
 			default:
 				return pendingIrrelevantProof{}, false
@@ -111,33 +120,115 @@ func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, co
 	}, true
 }
 
-// verifyStructuralIrrelevant checks outside i.mu that each structural path is
-// either absent on disk or a regular file (never a directory or symlink).
-func verifyStructuralIrrelevant(rootPath string, relPaths []string) bool {
+// verifyStructuralIrrelevant opens an anchored os.Root verified against
+// expected and walks each relative path component-by-component without
+// following symlinks. Any intermediate symlink, missing parent, replacement,
+// non-regular leaf, or traversal error returns false conservatively.
+func verifyStructuralIrrelevant(rootPath string, expected fs.FileInfo, relPaths []string) bool {
+	if len(relPaths) == 0 {
+		return true
+	}
+	if len(relPaths) > maxStructuralProbePaths {
+		return false
+	}
+	rootHandle, _, err := openVerifiedRoot(rootPath, expected)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rootHandle.Close() }()
 	for _, rel := range relPaths {
-		info, err := os.Lstat(filepath.Join(rootPath, rel))
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return false
-			}
-			continue
-		}
-		if !info.Mode().IsRegular() {
+		if !verifyAnchoredIrrelevantPath(rootHandle, rel) {
 			return false
 		}
 	}
-	return true
+	endInfo, err := rootHandle.Stat(".")
+	return err == nil && endInfo.IsDir() && os.SameFile(expected, endInfo)
+}
+
+func verifyAnchoredIrrelevantPath(rootHandle *os.Root, rel string) bool {
+	segments := strings.Split(rel, "/")
+	cur := rootHandle
+	var opened []*os.Root
+	defer func() {
+		for idx := len(opened) - 1; idx >= 0; idx-- {
+			_ = opened[idx].Close()
+		}
+	}()
+	for idx, seg := range segments {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		info, err := cur.Lstat(seg)
+		if idx == len(segments)-1 {
+			if err != nil {
+				return os.IsNotExist(err)
+			}
+			return info.Mode().IsRegular()
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		next, err := cur.OpenRoot(seg)
+		if err != nil {
+			return false
+		}
+		opened = append(opened, next)
+		nextInfo, err := next.Stat(".")
+		if err != nil || !nextInfo.IsDir() || !os.SameFile(info, nextInfo) {
+			return false
+		}
+		cur = next
+	}
+	return false
 }
 
 // proofStillValidLocked confirms no state, coverage, or epoch changed while
-// structural paths were stat'd outside i.mu. Requires i.mu.
+// structural paths were probed outside i.mu. Uses pre-resolved physicalKey so
+// zero filesystem canonicalization runs under i.mu. Requires i.mu.
 func (i *credentialIndex) proofStillValidLocked(p pendingIrrelevantProof, cov repochange.CredentialWatchCoverage) bool {
 	r := p.root
 	return !r.withdrawn && r.ready && !r.full && r.err == nil && r.pending.empty() && r.credPending.empty() && !r.applying &&
 		!r.coverageInvalid(cov, i.now()) &&
 		r.epoch == p.rootEpoch && r.credEpoch == p.rootCredEpoch &&
-		repochange.CurrentEpoch(r.path) == p.liveShared &&
-		repochange.CurrentCredentialEpoch(r.path) == p.liveCred
+		r.physicalKey != "" &&
+		repochange.CurrentEpochByKey(r.physicalKey) == p.liveShared &&
+		repochange.CurrentCredentialEpochByKey(r.physicalKey) == p.liveCred
+}
+
+// confirmAwaitStructuralProof releases i.mu, runs the anchored structural
+// probe, resamples coverage and root FS identity, and re-acquires i.mu. On
+// return with withdrawn==false && current==false, i.mu remains held for the
+// caller to proceed into waiting.
+func (i *credentialIndex) confirmAwaitStructuralProof(root *credentialRoot, preCov repochange.CredentialWatchCoverage, proof pendingIrrelevantProof) (withdrawn, current bool) {
+	rootPath, expectedID := root.path, root.fsIdentity
+	i.mu.Unlock()
+	verified := verifyStructuralIrrelevant(rootPath, expectedID, proof.structuralPaths)
+	if i.onAfterStructuralProbe != nil {
+		i.onAfterStructuralProbe(root.id)
+	}
+	var postCov repochange.CredentialWatchCoverage
+	var postInfo fs.FileInfo
+	var statErr error
+	if verified {
+		postCov = i.sampleCoverage(rootPath)
+		postInfo, statErr = os.Lstat(rootPath)
+	}
+	i.mu.Lock()
+	if root.withdrawn {
+		i.mu.Unlock()
+		return true, false
+	}
+	if verified && statErr == nil && sameRootFSIdentity(root.fsIdentity, postInfo) &&
+		sameSampledCoverage(preCov, postCov) && i.proofStillValidLocked(proof, postCov) {
+		i.mu.Unlock()
+		return false, true
+	}
+	if statErr == nil && sameRootFSIdentity(root.fsIdentity, postInfo) &&
+		sameSampledCoverage(preCov, postCov) && i.currentLocked(root, postCov) {
+		i.mu.Unlock()
+		return false, true
+	}
+	return false, false
 }
 
 // coverageInvalid reports whether root's watcher coverage requires a full

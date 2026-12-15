@@ -369,15 +369,26 @@ func advance(root string) Epoch {
 	return Epoch{BootID: epochBoot, Value: epochByDir[root]}
 }
 
+// PhysicalKey resolves dir to its canonical physical directory key outside
+// caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
+func PhysicalKey(dir string) string {
+	return physicalDir(dir)
+}
+
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
-	root = physicalDir(root)
+	return CurrentEpochByKey(physicalDir(root))
+}
+
+// CurrentEpochByKey returns the current generation for a pre-resolved physical
+// key without performing filesystem canonicalization.
+func CurrentEpochByKey(key string) Epoch {
 	epochMu.Lock()
 	defer epochMu.Unlock()
-	if epochByDir[root] == 0 {
-		epochByDir[root] = 1
+	if epochByDir[key] == 0 {
+		epochByDir[key] = 1
 	}
-	return Epoch{BootID: epochBoot, Value: epochByDir[root]}
+	return Epoch{BootID: epochBoot, Value: epochByDir[key]}
 }
 
 // EpochCurrent reports whether root still has the supplied generation.
