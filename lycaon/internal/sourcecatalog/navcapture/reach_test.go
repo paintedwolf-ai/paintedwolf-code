@@ -12,7 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -404,11 +403,7 @@ func TestSharedPreparationProgressiveGenerationsDifferentTargets(t *testing.T) {
 	defer prepBeta.Unsubscribe()
 
 	// Wait until c.go starts parsing — a.go and b.go have already published intermediate generations.
-	select {
-	case <-enteredC:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for blocked final file c.go")
-	}
+	testutil.AwaitClosed(t, "final file c.go enters analyzer", enteredC)
 
 	// Mutate a.go on disk while build is in progress; pinned overlay identity must hold.
 	writeTestFile(t, root, "a.go", "package p\nfunc CallA() { DiskMutated() }\n")
@@ -492,11 +487,7 @@ func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) 
 	defer alivePrep.Unsubscribe()
 
 	// Wait until rev.go is blocked inside the analyzer.
-	select {
-	case <-enteredBlocked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for rev.go parse to block")
-	}
+	testutil.AwaitClosed(t, "rev.go enters analyzer", enteredBlocked)
 
 	// Revoke scope-revoked while its parse is blocked.
 	cat.Captures.InvalidateScope("scope-revoked")
