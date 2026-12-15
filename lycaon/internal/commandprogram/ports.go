@@ -204,7 +204,10 @@ type OperationRequest struct {
 	Statement   commandsurface.Statement
 	Argv        Fields
 	Environment []string
-	EffectMode  string
+	// UnresolvedEnvironment names exported scalars whose expansion lost a
+	// reserved folder. Only consumers of a path-valued slot consult it.
+	UnresolvedEnvironment []string
+	EffectMode            string
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
@@ -243,6 +246,10 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// MissingFolder returns a lost reserved folder name for the indexed
+	// value. ElementFolders is its ordered projection for array expansion.
+	MissingFolder(name string, index int64) string
+	ElementFolders(name string) []string
 	// ProgramName is $0, the program or sourced unit identity.
 	ProgramName() string
 	// Positional borrows immutable values from the invocation frame.

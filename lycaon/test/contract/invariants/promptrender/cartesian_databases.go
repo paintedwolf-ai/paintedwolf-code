@@ -105,6 +105,19 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 		return nil
 	}
 	sum.databaseProjections[pk] = true
+	// Project only the varying addressing inputs used in the folder sweep.
+	// Each real command recipient must observe both sides of the sibling gate.
+	var addressing [3]string
+	for n := 1; n <= 2; n++ {
+		text, err := engine.Render(ctx, "partials/multi-root-addressing.md", map[string]any{"root_count": n, "profile_has_command": pk.command})
+		if err != nil {
+			return err
+		}
+		addressing[n] = strings.TrimSpace(text)
+	}
+	if (addressing[1] != addressing[2]) != pk.command {
+		return fmt.Errorf("%s: sibling guidance does not track recipient command reach", label)
+	}
 	for axis, roots := range databaseTopologies {
 		refs := make([]projectroot.RootRef, len(roots))
 		for i, r := range roots {
@@ -139,6 +152,12 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					return err
 				}
 
+				if n := min(2, len(rows)); n > 0 {
+					before, after, found := strings.Cut(rendered, addressing[n])
+					if !found || !strings.HasSuffix(before, "\n") || !strings.HasPrefix(after, "\n") {
+						return fmt.Errorf("%s: lost addressing block boundary in %s topology %d", label, arm, axis)
+					}
+				}
 				first := true
 				visibleDatabases := 0
 				folderKey := ""
