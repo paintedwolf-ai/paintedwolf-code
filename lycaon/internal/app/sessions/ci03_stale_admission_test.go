@@ -476,12 +476,7 @@ func TestCI03StaleAdmissionCancelAndFailureControls(t *testing.T) {
 	testutil.FailErr(t, "rotate deep/.env", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=ctrl-v2-7722\n"), 0o600))
 	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 
-	cancelCtx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
-	defer cancel()
-	err := awaitCredentials(cancelCtx, files)
-	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled await with undelivered rotation = %v, want context cancellation", err)
-	}
+	assertCI03AwaitBlocksUntilCanceled(t, files, "canceled await with undelivered rotation")
 
 	faulted.Store(true)
 	restoreDebounce()
@@ -559,11 +554,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 			})
 		}
 		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
-		blockCtx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
-		defer cancel()
-		if err := awaitCredentials(blockCtx, files); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("unlocked-window root replacement = %v, want DeadlineExceeded (must reject stale proof)", err)
-		}
+		assertCI03AwaitBlocksUntilCanceled(t, files, "unlocked-window root replacement")
 		files.index.onAfterStructuralProbe = nil
 		restoreDebounce()
 		testutil.FailErr(t, "re-admit replaced root", awaitCredentials(t.Context(), files))
@@ -593,18 +584,59 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 		publishCI03StreamChange(t.Context(), rootA, "status.md", repochange.WorktreeChangeContent)
 		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 
-		okCtx, cancelOK := context.WithTimeout(t.Context(), 500*time.Millisecond)
-		defer cancelOK()
-		testutil.FailErr(t, "proven unrelated churn must converge", awaitCredentials(okCtx, files))
+		testutil.FailErr(t, "proven unrelated churn must converge", awaitCredentials(t.Context(), files))
 
 		testutil.FailErr(t, "mkdir newdir", os.MkdirAll(filepath.Join(rootA, "newdir"), 0o755))
 		publishCI03StreamChange(t.Context(), rootA, "newdir", repochange.WorktreeChangeStructural)
-		blockCtx, cancelBlock := context.WithTimeout(t.Context(), 80*time.Millisecond)
-		defer cancelBlock()
-		if err := awaitCredentials(blockCtx, files); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("undelivered new directory = %v, want DeadlineExceeded (must block)", err)
-		}
+		assertCI03AwaitBlocksUntilCanceled(t, files, "undelivered new directory")
 		restoreDebounce()
 		testutil.FailErr(t, "newdir converges after flush", awaitCredentials(t.Context(), files))
 	})
+}
+
+func assertCI03AwaitBlocksUntilCanceled(t *testing.T, files *credentialFiles, label string) {
+	t.Helper()
+	enteredWait := make(chan struct{})
+	var enteredOnce sync.Once
+	prev := files.index.onAwaitWait
+	files.index.onAwaitWait = func(rootID, callID string) {
+		if callID == "ci03-cancel-waiter" {
+			enteredOnce.Do(func() { close(enteredWait) })
+		}
+		if prev != nil {
+			prev(rootID, callID)
+		}
+	}
+	defer func() { files.index.onAwaitWait = prev }()
+
+	cancelCtx, cancel := context.WithCancel(observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+		CallID: "ci03-cancel-waiter",
+		Role:   observability.CallRoleCoordinator,
+	}))
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- awaitCredentials(cancelCtx, files)
+	}()
+	select {
+	case <-enteredWait:
+	case err := <-done:
+		t.Fatalf("%s returned before entering wait: %v", label, err)
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not enter wait within hang guard", label)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("%s returned prematurely before cancellation: %v", label, err)
+	default:
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s = %v, want context.Canceled", label, err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not observe cancellation within hang guard", label)
+	}
 }

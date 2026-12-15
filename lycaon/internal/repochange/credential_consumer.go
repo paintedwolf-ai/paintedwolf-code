@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -114,6 +115,8 @@ func (s *watchStartup) finish() chan struct{} {
 	return ch
 }
 
+var testOnWaitOpeningReservation atomic.Pointer[func(ready <-chan struct{})]
+
 func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	if w == nil {
 		return
@@ -124,6 +127,9 @@ func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	w.mu.Unlock()
 	if closed || ready == nil {
 		return
+	}
+	if hook := testOnWaitOpeningReservation.Load(); hook != nil {
+		(*hook)(ready)
 	}
 	select {
 	case <-ready:
