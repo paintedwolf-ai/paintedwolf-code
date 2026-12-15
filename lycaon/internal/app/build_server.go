@@ -57,6 +57,9 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
+	if b.liveOutput != nil {
+		b.interactions.Processes.SetLiveOutputSink(b.liveOutput)
+	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
 	if err := b.sessions.Manager.Resources.RegisterDisposal("command-programs", 19, b.execution.Host.Commands.DisposeProgramSession); err != nil {
 		return err

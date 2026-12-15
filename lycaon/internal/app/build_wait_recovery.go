@@ -28,12 +28,8 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
 			}
 		}
-		if b.interactions.Processes != nil {
-			b.interactions.Processes.SetLiveOutputSink(&appLiveOutputSink{
-				builder:     b,
-				outputViews: outputViews,
-			})
-		}
+		// The process registry is created later by wireRuntimeServices.
+		b.liveOutput = &appLiveOutputSink{builder: b, outputViews: outputViews}
 	}
 	if b.execution.Host != nil && b.execution.Host.Commands != nil {
 		commands := b.execution.Host.Commands

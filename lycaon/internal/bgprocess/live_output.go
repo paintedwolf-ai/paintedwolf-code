@@ -109,6 +109,7 @@ type LiveOutputSink interface {
 //     complete after disposal returns.
 type liveOutputState struct {
 	closed    atomic.Bool
+	published atomic.Bool
 	finalized atomic.Bool
 
 	timerMu sync.Mutex
@@ -362,8 +363,9 @@ func (r *Registry) OutputPathForHandle(sessionID, handle string) (string, bool) 
 	}
 	r.jobs.mu.Lock()
 	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	available := proc != nil && !proc.silent && !proc.discarded && proc.liveOut.published.Load() && !proc.liveOut.closed.Load()
 	r.jobs.mu.Unlock()
-	if proc == nil {
+	if !available {
 		return "", false
 	}
 	subdir := scratch.JobOutputsSubdir
@@ -616,6 +618,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	if err := scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(statusBytes)); err != nil {
 		return fmt.Errorf("publish live status.json: %w", err)
 	}
+	st.published.Store(true)
 	if finalize && retainErr == nil {
 		st.finalized.Store(true)
 	}
