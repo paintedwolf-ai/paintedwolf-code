@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -355,7 +356,9 @@ func (m *Service) Index(ctx context.Context, sess *api.Session) (api.Message, bo
 	}
 	state, ok := m.publishedState(sess.ID, workspacePath)
 	if !ok {
-		m.scheduleWarm(ctx, sess.ID, workspacePath)
+		if !agentpolicy.ReadOnlyProjection(ctx) {
+			m.scheduleWarm(ctx, sess.ID, workspacePath)
+		}
 		return api.Message{}, false
 	}
 	index := state.Snapshot()

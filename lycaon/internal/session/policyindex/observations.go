@@ -172,7 +172,9 @@ func (m *Service) activeRootHasNested(ctx context.Context, sessionID, rootPath s
 	if !ok {
 		// Pending nested policy index conservatively disables stable-prefix
 		// promotion without blocking foreground preparation on a recursive walk.
-		m.scheduleWarm(ctx, sessionID, rootPath)
+		if !agentpolicy.ReadOnlyProjection(ctx) {
+			m.scheduleWarm(ctx, sessionID, rootPath)
+		}
 		return true
 	}
 	overlayRel := settingsoverlay.Rel("AGENTS.md")
