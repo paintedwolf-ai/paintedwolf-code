@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -194,7 +195,7 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 				t.Errorf("inactive role %q counted as served", role)
 			}
 			served[role] = true
-			partial := append(roles[:i:i], roles[i+1:]...)
+			partial := slices.Concat(roles[:i], roles[i+1:])
 			if got, err := bind(partial); err == nil || got != nil {
 				t.Errorf("assembled without %q", role)
 			}
