@@ -2483,27 +2483,54 @@ func measurePC11ScriptedOccurrences(
 	// Wire vs durable accounting separation:
 	//  - mid_turn_note.go:61 / wait_visibility_guard.go:60-69 never emits a mid-turn
 	//    note when assistant text is empty and wait is never refused.
-	//  - workerresults/cards.go:221-230 attaches WorkerSummaryMeta (including the
-	//    FormatWorkerCompletionEnvelope XML) as durable metadata on the existing
-	//    task tool-result row (NOT standalone provider wire messages).
-	//  - On the provider wire after wait's tool result, the host emits only the
-	//    per-subject WorkerTaskFinished host kicks (nudges.go:201-221, up to 3
-	//    distinct completingJobID subjects) plus WaitEndedText (dispatch.go:62).
+	//  - workerresults/cards.go:231,236-248 (promoteWorkerEnvelopeToBody) replaces
+	//    each of the 3 task tool-result rows IN PLACE (Content and ToolResult.Content
+	//    become FormatWorkerCompletionEnvelope), contributing the net replacement
+	//    delta (envTok - enqueueTok, len(envText) - len(enqueueJSON)) rather than
+	//    appending 3 standalone summary messages.
+	//  - After wait's tool result, the host emits ONE WorkerTaskFinished host kick
+	//    plus WaitEndedText (dispatch.go:62).
 	moduleRoot := configlayout.FindModuleRoot()
 	if moduleRoot == "" {
 		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
 	}
 	templateEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
+	inPlaceEnvelopeTokDelta := 0
+	var lastDigest string
 	for _, spec := range []struct {
+		callID     string
 		workerName string
 		filePath   string
 		anchor     string
 		handle     string
+		invID      string
+		msgID      string
+		jobID      string
+		childID    string
 	}{
-		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000091"},
-		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000092"},
-		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000093"},
+		{"call_00000002", "worker-a", "worker_a.go", "WorkerAnchorA", "task#1", "00000000-0000-4000-8000-000000000101", "00000000-0000-4000-8000-000000000111", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000071"},
+		{"call_00000003", "worker-b", "worker_b.go", "WorkerAnchorB", "task#2", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000072"},
+		{"call_00000004", "worker-c", "worker_c.go", "WorkerAnchorC", "task#3", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000073"},
 	} {
+		enqJSON, mErr := json.Marshal(map[string]any{
+			"worker":             spec.workerName,
+			"agent_type":         orchestration.ProfileRepoResearcher,
+			"status":             "enqueued",
+			"scope_mode":         "read",
+			"sibling_files_live": false,
+			"workspace_kind":     "primary",
+		})
+		if mErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("marshal enqueue result %s: %w", spec.workerName, mErr)
+		}
+		enqBlocks, pErr := pc11ProjectGenericToolBlocksWithIDs("task", spec.callID, spec.invID, spec.msgID, string(enqJSON), []string{spec.handle})
+		if pErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, pErr
+		}
+		enqTok, cErr := counter.Count(enqBlocks[0])
+		if cErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, cErr
+		}
 		brief := fmt.Sprintf("Inspected %s and verified %s.", spec.filePath, spec.anchor)
 		proof := workercompletion.WorkerCompletionProof{
 			SurveyTools:  []string{"command"},
@@ -2517,32 +2544,54 @@ func measurePC11ScriptedOccurrences(
 		digest := workercompletion.FormatWorkerDigest(
 			orchestration.ProfileRepoResearcher, spec.workerName, string(api.WorkerSummaryStatusComplete), brief, proof, report,
 		)
-		kickBody, kErr := templateEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
-			"progress_closure_armed":      true,
-			"progress_open_items":         1,
-			"profile_has_update_progress": true,
-			"profile_has_wait":            true,
-			"profile_has_task":            true,
-			"siblings_in_flight":          0,
-			"results_pending":             0,
-			"worker_digest":               digest,
-			"worker_result": map[string]any{
-				"worker":        spec.workerName,
-				"leg_status":    "complete",
-				"result_handle": spec.handle,
-				"acknowledged":  false,
-			},
+		lastDigest = digest
+		envText := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+			Worker:         spec.workerName,
+			JobID:          spec.jobID,
+			ChildSessionID: spec.childID,
+			AgentType:      orchestration.ProfileRepoResearcher,
+			State:          string(api.WorkerSummaryStatusComplete),
+			Summary:        brief,
+			Digest:         digest,
+			Proof:          proof,
+			Report:         report,
 		})
-		if kErr != nil {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s): %w", spec.workerName, kErr)
+		envBlocks, pErr := pc11ProjectGenericToolBlocksWithIDs("task", spec.callID, spec.invID, spec.msgID, envText, []string{spec.handle})
+		if pErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, pErr
 		}
-		kickBody = strings.TrimSpace(kickBody)
-		if kickBody == "" {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s) returned empty", spec.workerName)
+		envTok, cErr := counter.Count(envBlocks[0])
+		if cErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, cErr
 		}
-		waitWakeParts = append(waitWakeParts, kickBody)
-		waitWakeBodyBytes += len(kickBody)
+		inPlaceEnvelopeTokDelta += min(chunkThreshold, envTok) - min(chunkThreshold, enqTok)
+		waitWakeBodyBytes += len(envText) - len(enqJSON)
 	}
+	kickBody, kErr := templateEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
+		"progress_closure_armed":      true,
+		"progress_open_items":         1,
+		"profile_has_update_progress": true,
+		"profile_has_wait":            true,
+		"profile_has_task":            true,
+		"siblings_in_flight":          0,
+		"results_pending":             0,
+		"worker_digest":               lastDigest,
+		"worker_result": map[string]any{
+			"worker":        "worker-c",
+			"leg_status":    "complete",
+			"result_handle": "00000000-0000-4000-8000-000000000093",
+			"acknowledged":  false,
+		},
+	})
+	if kErr != nil {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick: %w", kErr)
+	}
+	kickBody = strings.TrimSpace(kickBody)
+	if kickBody == "" {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick returned empty")
+	}
+	waitWakeParts = append(waitWakeParts, kickBody)
+	waitWakeBodyBytes += len(kickBody)
 	wakeText := loopwake.WaitEndedText(awaitstore.Condition{
 		Kind:    "all_workers_idle",
 		Outcome: "satisfied",
@@ -2554,6 +2603,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
+	waitWakeTok += inPlaceEnvelopeTokDelta
 	oaiWaitDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(1), "wait", waitArgs)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
