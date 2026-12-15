@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,6 +41,20 @@ func failedActivityOutcome(activity api.CommandActivity) string {
 }
 
 func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandProgramReceipt, display func(string) string) ([]api.CommandActivity, error) {
+	return readProgramActivitiesWith(ctx, tx, program, display, loadActivityDeclarations)
+}
+
+func readProgramActivitiesWith(
+	ctx context.Context,
+	tx *sql.Tx,
+	program api.CommandProgramReceipt,
+	display func(string) string,
+	loadDeclarations func() (activityDeclarations, error),
+) ([]api.CommandActivity, error) {
+	declared, err := loadDeclarations()
+	if err != nil {
+		return nil, fmt.Errorf("load activity declarations: %w", err)
+	}
 	groups, err := readActivityGroups(ctx, tx, program.ID, display)
 	if err != nil {
 		return nil, err
@@ -50,14 +65,14 @@ func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandP
 	} else if program.State == api.CommandProgramStateCompleted && program.StatusCode != nil && *program.StatusCode == 0 {
 		state = activityProgramSucceeded
 	}
-	activities := composeActivityGroups(groups, state)
+	activities := composeActivityGroupsWith(declared, groups, state)
 	if len(activities) == 0 && state != activityProgramRunning {
 		state := program.State.SettledActivityState()
 		if state == api.CommandActivityStateCompleted && program.StatusCode != nil && *program.StatusCode != 0 {
 			state = api.CommandActivityStateFailed
 		}
 		outcome := activityOutcome(state, program.StatusCode)
-		fallback := defaultRunActivityRule()
+		fallback := ruleOf(declared.defaults[nativemanifest.ActivityDefaultRun])
 		activities = []api.CommandActivity{{ID: program.ID, Group: fallback.group, HeadlineTier: fallback.headlineTier, Phase: fallback.phase, Label: fallback.label, Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
 	}
 	return activities, nil
