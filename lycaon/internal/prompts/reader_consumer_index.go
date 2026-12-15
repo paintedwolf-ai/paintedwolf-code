@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -194,19 +195,8 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 			return ReaderFactConsumerIndex{}, fmt.Errorf("load stock skill %s: %s", diag.UnitID, diag.Message)
 		}
 	}
-	for _, sk := range loadedSkills {
-		if sk.UserProvided || !eff.StockAuthority(sk.PackID) {
-			continue
-		}
-		unitID := "skills/" + sk.Name
-		indexSource(unitID, sk.Body)
-		for _, res := range sk.MarkdownResources() {
-			raw, err := sk.ReadResource(res)
-			if err != nil {
-				return ReaderFactConsumerIndex{}, fmt.Errorf("read stock skill resource %s/%s: %w", unitID, res, err)
-			}
-			indexSource(unitID+"/"+res, string(raw))
-		}
+	if err := indexStockSkillConsumers(eff, loadedSkills, indexSource); err != nil {
+		return ReaderFactConsumerIndex{}, err
 	}
 
 	declaredScalars := make(map[string]bool, len(vocab.Scalars))
@@ -220,6 +210,28 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 		Raw:             flattenStringSets(rawSets),
 		DeclaredScalars: declaredScalars,
 	}, nil
+}
+
+func indexStockSkillConsumers(
+	eff *extpacks.EffectiveCatalog,
+	loadedSkills []skills.Skill,
+	indexSource func(unitID, source string),
+) error {
+	for _, sk := range loadedSkills {
+		if sk.UserProvided || !eff.StockAuthority(sk.PackID) {
+			continue
+		}
+		unitID := "skills/" + sk.Name
+		indexSource(unitID, sk.Body)
+		for _, res := range sk.MarkdownResources() {
+			raw, err := sk.ReadResource(res)
+			if err != nil {
+				return fmt.Errorf("read stock skill resource %s/%s: %w", unitID, res, err)
+			}
+			indexSource(unitID+"/"+res, string(raw))
+		}
+	}
+	return nil
 }
 
 func flattenStringSets(in map[string]map[string]bool) map[string][]string {
