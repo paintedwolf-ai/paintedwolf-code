@@ -257,3 +257,9 @@ func (q *sessionNudgeQueue) removeRunningWorkerWakesForJob(jobID string) bool {
 	q.deferred = kept
 	return found
 }
+
+func (q *sessionNudgeQueue) hasDeferred() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.deferred) > 0
+}

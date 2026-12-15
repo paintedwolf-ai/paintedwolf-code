@@ -210,6 +210,7 @@ func (r *Runtime) OnWorkflowRunCompleted(ctx context.Context, run *wire.Workflow
 
 // OnWorkflowRunResumed resumes active workflow runs.
 func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRun) {
+	ctx = context.WithoutCancel(ctx)
 	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, run.SessionID)
 	if err != nil || active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning {
 		recordInactiveRun(ctx, run.SessionID, err)
@@ -218,9 +219,7 @@ func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRu
 	if r.parkWorkflowObligation(ctx, run.SessionID, false) {
 		return
 	}
-	nudges := r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges
-	_ = nudges.Nudge(ctx, run.SessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
-	nudges.DrainPending(ctx, run.SessionID)
+	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, run.SessionID, "")
 }
 
 // OnWorkflowHumanApprovalAdvanced nudges the loop after human approval.
@@ -228,8 +227,9 @@ func (r *Runtime) OnWorkflowHumanApprovalAdvanced(ctx context.Context, run *wire
 	if run == nil {
 		return
 	}
+	ctx = context.WithoutCancel(ctx)
 	sessionID := run.SessionID
-	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(context.WithoutCancel(ctx), sessionID)
+	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sessionID)
 	if err != nil || active == nil || active.Status != wire.WorkflowRunStatusRunning {
 		recordInactiveRun(ctx, sessionID, err)
 		return
@@ -238,9 +238,7 @@ func (r *Runtime) OnWorkflowHumanApprovalAdvanced(ctx context.Context, run *wire
 	if r.parkWorkflowObligation(ctx, sessionID, false) {
 		return
 	}
-	nudges := r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges
-	_ = nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
-	nudges.DrainPending(ctx, sessionID)
+	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, sessionID, "")
 }
 
 // OnWorkflowFeedbackPending emits a pending feedback kick.
@@ -263,9 +261,7 @@ func (r *Runtime) OnWorkflowFeedbackResolved(ctx context.Context, sessionID, _, 
 
 // WakeWorkflowFeedback continues the coordinator after the feedback transition.
 func (r *Runtime) WakeWorkflowFeedback(ctx context.Context, sessionID string) {
-	nudges := r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges
-	_ = nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, anchor.FeedbackReceived, "", anchor.Envelope{})
-	nudges.DrainPending(ctx, sessionID)
+	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, sessionID, anchor.FeedbackReceived)
 }
 
 // OnWorkflowReviewLoopHeld emits loop decision kicks and nudges coordinator.
