@@ -373,7 +373,8 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 			})
 
 			eng := prefixAssemblyEngine(t, m)
-			intent := api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "inspect"}
+			const intentMarker = "unique-idle-parity-intent-7741"
+			intent := api.Message{ID: "u1", Role: api.MessageRoleUser, Content: intentMarker}
 			frame, err := prefixCoordCtx{}.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
 			testutil.FailErr(t, "build frame", err)
 
@@ -428,27 +429,11 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 				}
 			}
 
-			// 3. Within-assembly coherence: publish via Warm after Index returns cold
-			// but before assembly calls ProjectRoot/ResolveCurrent. Both idle projection
-			// and live assembly must keep overlay placement conservative for that cold
-			// request, while the next independent warmed request uses the published state.
+			// 3. Within-assembly coherence: join the detached build via Warm after
+			// unblocking (keeping the released lister), then publish via Warm after
+			// Index returns cold but before assembly calls ProjectRoot/ResolveCurrent.
 			unblockSurvey()
-			m.SetIndexLister(nil)
-			assertOverlayPlacement := func(label string, msgs []api.Message, expectPreHistory bool) {
-				t.Helper()
-				_, wire := projectAnthropicWire(t, msgs)
-				iOverlay := strings.Index(wire, "OVERLAY_POLICY_BASE")
-				iIntent := strings.Index(wire, "inspect")
-				if expectPreHistory {
-					if !(0 <= iOverlay && iOverlay < iIntent) {
-						t.Fatalf("%s: expected overlay promoted before history (overlay=%d intent=%d)", label, iOverlay, iIntent)
-					}
-					return
-				}
-				if iOverlay >= 0 && iOverlay < iIntent {
-					t.Fatalf("%s: overlay unexpectedly promoted before history on cold assembly (overlay=%d intent=%d)", label, iOverlay, iIntent)
-				}
-			}
+			m.Warm(t.Context(), sess)
 			midPublishIndex := func(ctx context.Context, s *api.Session) (api.Message, bool) {
 				msg, ok := m.Index(ctx, s)
 				if !ok {
@@ -457,38 +442,72 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 				return msg, ok
 			}
 
-			// 3a. Cold idle projection with mid-assembly publication stays conservative.
+			// 3a. Cold idle projection with mid-assembly publication excludes overlay from prefix.
 			m.Forget(sess.ID)
 			engMidIdle := prefixAssemblyEngineWithIndex(t, m, midPublishIndex)
 			midIdleMsgs, err := engMidIdle.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
 			testutil.FailErr(t, "mid-publish cold BuildKnownPrefix", err)
-			assertOverlayPlacement("mid-publish cold BuildKnownPrefix", midIdleMsgs, false)
+			assertOverlayPlacement(t, "mid-publish cold BuildKnownPrefix", midIdleMsgs, intentMarker, "absent_from_prefix")
 
-			// 3b. Cold live assembly with mid-assembly publication stays conservative.
+			// 3b. Cold live assembly with mid-assembly publication delivers overlay in tail after history.
 			m.Forget(sess.ID)
 			engMidLive := prefixAssemblyEngineWithIndex(t, m, midPublishIndex)
 			engMidLive.BeginPromptTurn(sess.ID)
 			engMidLive.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
 			midLiveMsgs, err := engMidLive.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
 			testutil.FailErr(t, "mid-publish cold BuildCompletionMessages", err)
-			assertOverlayPlacement("mid-publish cold BuildCompletionMessages", midLiveMsgs, false)
+			assertOverlayPlacement(t, "mid-publish cold BuildCompletionMessages", midLiveMsgs, intentMarker, "tail_after_history")
 
 			// 4. Subsequent independent warm requests see the published state:
-			// overlay is promoted when !withNested, stays in tail when withNested,
-			// and BuildKnownPrefix == BuildCompletionMessages across Role/Content/Breakpoint.
+			// overlay is promoted when !withNested, stays excluded from idle prefix
+			// and delivered in live tail when withNested, with exact parity.
 			warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
 			testutil.FailErr(t, "warm BuildKnownPrefix", err)
-			assertOverlayPlacement("warm BuildKnownPrefix", warmKnown, !withNested)
 			eng.BeginPromptTurn(sess.ID)
 			eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
 			warmLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
 			testutil.FailErr(t, "warm BuildCompletionMessages", err)
-			assertOverlayPlacement("warm BuildCompletionMessages", warmLive, !withNested)
+			if withNested {
+				assertOverlayPlacement(t, "warm BuildKnownPrefix (nested)", warmKnown, intentMarker, "absent_from_prefix")
+				assertOverlayPlacement(t, "warm BuildCompletionMessages (nested)", warmLive, intentMarker, "tail_after_history")
+			} else {
+				assertOverlayPlacement(t, "warm BuildKnownPrefix (no nested)", warmKnown, intentMarker, "pre_history")
+				assertOverlayPlacement(t, "warm BuildCompletionMessages (no nested)", warmLive, intentMarker, "pre_history")
+			}
+			if len(warmKnown) == 0 || len(warmLive) < len(warmKnown) {
+				t.Fatalf("unexpected warm prefix lengths: known=%d live=%d", len(warmKnown), len(warmLive))
+			}
 			for i := range warmKnown {
 				if warmKnown[i].Role != warmLive[i].Role || warmKnown[i].Content != warmLive[i].Content || warmKnown[i].PromptCacheBreakpoint != warmLive[i].PromptCacheBreakpoint {
 					t.Fatalf("warm parity diverged at %d (breakpoint known=%q live=%q)", i, warmKnown[i].PromptCacheBreakpoint, warmLive[i].PromptCacheBreakpoint)
 				}
 			}
 		})
+	}
+}
+
+func assertOverlayPlacement(t *testing.T, label string, msgs []api.Message, intentMarker, mode string) {
+	t.Helper()
+	_, wire := projectAnthropicWire(t, msgs)
+	iOverlay := strings.Index(wire, "OVERLAY_POLICY_BASE")
+	iIntent := strings.Index(wire, intentMarker)
+	if iIntent < 0 {
+		t.Fatalf("%s: missing user intent marker %q", label, intentMarker)
+	}
+	switch mode {
+	case "pre_history":
+		if !(0 <= iOverlay && iOverlay < iIntent) {
+			t.Fatalf("%s: expected overlay before history (overlay=%d intent=%d)", label, iOverlay, iIntent)
+		}
+	case "tail_after_history":
+		if !(iOverlay > iIntent) {
+			t.Fatalf("%s: expected overlay delivered after history (overlay=%d intent=%d)", label, iOverlay, iIntent)
+		}
+	case "absent_from_prefix":
+		if iOverlay >= 0 {
+			t.Fatalf("%s: expected overlay excluded from idle prefix (overlay=%d intent=%d)", label, iOverlay, iIntent)
+		}
+	default:
+		t.Fatalf("unknown mode %q", mode)
 	}
 }
