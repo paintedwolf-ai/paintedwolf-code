@@ -57,7 +57,19 @@ type CommandResult struct {
 	} `json:"refusal"`
 }
 
+// commandJobMetadata preserves the host handoff without projecting shell text
+// or command receipt internals as job references.
+type commandJobMetadata struct {
+	Handle        string          `json:"handle"`
+	OutputCursor  int64           `json:"output_cursor"`
+	OutputPath    string          `json:"output_path,omitempty"`
+	NextRequest   json.RawMessage `json:"next_request,omitempty"`
+	WatchHandle   string          `json:"watch_handle,omitempty"`
+	WaitCondition json.RawMessage `json:"wait_condition,omitempty"`
+}
+
 type commandResultMetadata struct {
+	BackgroundJobs           []commandJobMetadata           `json:"background_jobs,omitempty"`
 	State                    string                         `json:"state"`
 	Status                   *int                           `json:"status"`
 	Outputs                  []commandStreamMetadata        `json:"outputs,omitempty"`
