@@ -2478,40 +2478,48 @@ func measurePC11ScriptedOccurrences(
 	// When wait() is called with empty assistant prose after dispatching workers,
 	// mid_turn_note.go:61-62,130-143,182 renders coordinator-mid-turn-host-progress.md
 	// and commits an api.MessageKindAgentNote row into the transcript.
-	if root := configlayout.FindModuleRoot(); root != "" {
-		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
-		midTurnBody, mErr := engine.Render(context.Background(), "packs/painted-wolf/platform/guidance/coordinator-mid-turn-host-progress.md", map[string]any{
-			"workers": []map[string]any{
-				{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
-				{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
-				{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
-			},
-		})
-		if mErr != nil {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render mid-turn host progress: %w", mErr)
-		}
-		midTurnBody = strings.TrimSpace(midTurnBody)
-		if midTurnBody != "" {
-			const midTurnMsgID = "00000000-0000-4000-8000-000000000080"
-			projNote := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
-				ID:         midTurnMsgID,
-				Role:       api.MessageRoleAssistant,
-				Kind:       api.MessageKindAgentNote,
-				Origin:     api.MessageOriginHost,
-				Authority:  api.ContentAuthorityNone,
-				TrustTier:  api.ContentTrustTierTrusted,
-				Visibility: api.MessageVisibilityTranscript,
-				Content:    midTurnBody,
-			}})
-			for _, pm := range projNote {
-				if pm.ID == midTurnMsgID && pm.Content != "" {
-					waitWakeParts = append(waitWakeParts, pm.Content)
-					waitWakeBodyBytes += len(midTurnBody)
-					break
-				}
-			}
+	moduleRoot := configlayout.FindModuleRoot()
+	if moduleRoot == "" {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	templateEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
+	midTurnBody, mErr := templateEngine.Render(context.Background(), "guidance/coordinator-mid-turn-host-progress", map[string]any{
+		"workers": []map[string]any{
+			{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
+			{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
+			{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
+		},
+	})
+	if mErr != nil {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render mid-turn host progress: %w", mErr)
+	}
+	midTurnBody = strings.TrimSpace(midTurnBody)
+	if midTurnBody == "" {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render mid-turn host progress returned empty")
+	}
+	const midTurnMsgID = "00000000-0000-4000-8000-000000000080"
+	projNote := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
+		ID:         midTurnMsgID,
+		Role:       api.MessageRoleAssistant,
+		Kind:       api.MessageKindAgentNote,
+		Origin:     api.MessageOriginHost,
+		Authority:  api.ContentAuthorityNone,
+		TrustTier:  api.ContentTrustTierTrusted,
+		Visibility: api.MessageVisibilityTranscript,
+		Content:    midTurnBody,
+	}})
+	matchedMidTurn := ""
+	for _, pm := range projNote {
+		if pm.ID == midTurnMsgID {
+			matchedMidTurn = pm.Content
+			break
 		}
 	}
+	if matchedMidTurn == "" {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("project mid-turn host progress returned empty")
+	}
+	waitWakeParts = append(waitWakeParts, matchedMidTurn)
+	waitWakeBodyBytes += len(midTurnBody)
 	var lastWorkerDigest string
 	for _, spec := range []struct {
 		workerName string
@@ -2580,33 +2588,31 @@ func measurePC11ScriptedOccurrences(
 	}
 	// outcome_delivery.go:147 -> kick/render.go:68-111 renders the WorkerTaskFinished
 	// host kick with progress_closure_armed=true and the settled worker digest.
-	if root := configlayout.FindModuleRoot(); root != "" {
-		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
-		kickBody, kErr := engine.Render(context.Background(), "packs/painted-wolf/security/guidance/coordinator-worker-task-finished.md", map[string]any{
-			"progress_closure_armed":      true,
-			"progress_open_items":         1,
-			"profile_has_update_progress": true,
-			"profile_has_wait":            true,
-			"profile_has_task":            true,
-			"siblings_in_flight":          0,
-			"results_pending":             0,
-			"worker_digest":               lastWorkerDigest,
-			"worker_result": map[string]any{
-				"worker":        "worker-c",
-				"leg_status":    "complete",
-				"result_handle": "00000000-0000-4000-8000-000000000093",
-				"acknowledged":  false,
-			},
-		})
-		if kErr != nil {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick: %w", kErr)
-		}
-		kickBody = strings.TrimSpace(kickBody)
-		if kickBody != "" {
-			waitWakeParts = append(waitWakeParts, kickBody)
-			waitWakeBodyBytes += len(kickBody)
-		}
+	kickBody, kErr := templateEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
+		"progress_closure_armed":      true,
+		"progress_open_items":         1,
+		"profile_has_update_progress": true,
+		"profile_has_wait":            true,
+		"profile_has_task":            true,
+		"siblings_in_flight":          0,
+		"results_pending":             0,
+		"worker_digest":               lastWorkerDigest,
+		"worker_result": map[string]any{
+			"worker":        "worker-c",
+			"leg_status":    "complete",
+			"result_handle": "00000000-0000-4000-8000-000000000093",
+			"acknowledged":  false,
+		},
+	})
+	if kErr != nil {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick: %w", kErr)
 	}
+	kickBody = strings.TrimSpace(kickBody)
+	if kickBody == "" {
+		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick returned empty")
+	}
+	waitWakeParts = append(waitWakeParts, kickBody)
+	waitWakeBodyBytes += len(kickBody)
 	wakeText := loopwake.WaitEndedText(awaitstore.Condition{
 		Kind:    "all_workers_idle",
 		Outcome: "satisfied",
@@ -5680,7 +5686,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 
-		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 4 || step == 5)
+		// On direct_claude (explicit 1h standing cache), step 4 returns to step 2's
+		// already-resident implement_investigate+task standing key and must HIT with
+		// zero 1h write; on automatic_prefix, step 3's implement_park broke the linear
+		// prefix so returning at step 4 is an authorized standing transition.
+		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 5 || (step == 4 && routeKind == "automatic_prefix"))
 		// Foreground fit measures projection.frame (standing prompt + pre-history
 		// AGENTS.md + volatile tail + modelcall/request_budget.go:61-65 fit tool estimate)
 		// using host tokenest.EstimateDefault (strictly independent of billing counter)
@@ -6059,6 +6069,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepNewCapBilled := stepNewCap
 		if routeKind == "automatic_prefix" {
 			stepNewCapBilled += stepOAIToolExtra
+		}
+		// On direct_claude worker_fanout step 4, the standing prefix returns to step 2's
+		// resident implement_investigate+task 1h key (zero 1h write), while step 3's
+		// fanoutDispatch3 turn was written under implement_park's standing key and is
+		// therefore written for the first time under step 2's standing key alongside step 4.
+		if workload == "worker_fanout" && routeKind == "direct_claude" && step == 4 {
+			stepNewCapBilled += src.occ.fanoutDispatch3
 		}
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                      modelcall.ProducerCoordinator,
@@ -9512,6 +9529,153 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "RenderContinuation with schemas", err)
 	if len(schemaRendered) <= len(noSchemaRendered) {
 		t.Fatalf("expected schema-backed recall continuation (%d bytes) > schema-less (%d bytes)", len(schemaRendered), len(noSchemaRendered))
+	}
+
+	// Verify worker_fanout step 4 (direct_claude) and worker step 2 remain stable
+	// standing steps (no blanket exemption) and reject unearned standing writes
+	// or excess writes, and confirm WorkerTaskFinished kick size is invariant
+	// across worker completion order (worker-a, worker-b, worker-c).
+	wfCfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	wfManifests, err := BuildAllowanceMatrix(wfCfg)
+	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+	wfManifest, err := lookupAllowanceManifest(wfManifests, "worker_fanout", "32k_auto")
+	testutil.FailErr(t, "lookupAllowanceManifest worker_fanout/32k_auto", err)
+	wfSched := mustSyntheticTariff(t)
+	wfProf := resolvePairedReplayProfile("direct_claude", "claude-sonnet-4-6", wfSched)
+	wfWin := host48WindowSpec{ID: "32k_auto", WindowTokens: 32768, WindowSource: compaction.WindowSourceAuto}
+	wfPlan, err := buildPC11ScriptedWorkloadPlanFromManifest("worker_fanout", wfWin, "direct_claude", "claude-sonnet-4-6", wfCfg, wfManifest, wfProf, wfSched, counter)
+	testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest worker_fanout direct_claude", err)
+	wfAligned := make([]pc11AlignedStep, 0, len(wfPlan.steps))
+	for i, ps := range wfPlan.steps {
+		wfAligned = append(wfAligned, pc11AlignedStep{
+			planStep:  ps,
+			logicalID: fmt.Sprintf("wf-ctrl-%02d", i+1),
+			stepIndex: i + 1,
+			route:     "/messages",
+			model:     "claude-sonnet-4-6",
+		})
+	}
+	wfRefSteps, wfTierBounds := buildPC11ReferenceStepsFromPlan(wfPlan, wfAligned, wfProf, wfSched)
+	var step4Idx, worker2Idx int
+	step4Idx, worker2Idx = -1, -1
+	for i, rs := range wfRefSteps {
+		if rs.ProducerKind == modelcall.ProducerCoordinator && wfAligned[i].planStep.occurrenceIndex == 4 {
+			step4Idx = i
+		}
+		if rs.ProducerKind == modelcall.ProducerWorker && wfAligned[i].planStep.occurrenceIndex == 2 && worker2Idx < 0 {
+			worker2Idx = i
+		}
+	}
+	if step4Idx < 0 || worker2Idx < 0 {
+		t.Fatalf("expected worker_fanout step 4 (%d) and worker step 2 (%d)", step4Idx, worker2Idx)
+	}
+	if wfTierBounds[wfRefSteps[step4Idx].LogicalID].authorizedStandingTransition {
+		t.Fatalf("worker_fanout direct_claude step 4 must require a 1h standing hit on step 2's key, not an authorized standing transition")
+	}
+	if wfTierBounds[wfRefSteps[worker2Idx].LogicalID].authorizedStandingTransition {
+		t.Fatalf("worker_fanout worker step 2 must be a stable standing step")
+	}
+	if wfRefSteps[step4Idx].ReferenceBins.WriteByTTL[time.Hour] != 0 {
+		t.Fatalf("worker_fanout direct_claude step 4 must allow 0 1h standing write, got %d", wfRefSteps[step4Idx].ReferenceBins.WriteByTTL[time.Hour])
+	}
+	if wfRefSteps[worker2Idx].ReferenceBins.WriteByTTL[time.Hour] != 0 {
+		t.Fatalf("worker_fanout worker step 2 must allow 0 1h standing write, got %d", wfRefSteps[worker2Idx].ReferenceBins.WriteByTTL[time.Hour])
+	}
+	makeValidObs := func() []CandidateStepObservation {
+		obs := make([]CandidateStepObservation, len(wfRefSteps))
+		for i, rs := range wfRefSteps {
+			writes := make(map[time.Duration]int, len(rs.ReferenceBins.WriteByTTL))
+			totalW := 0
+			for ttl, n := range rs.ReferenceBins.WriteByTTL {
+				writes[ttl] = n
+				totalW += n
+			}
+			hits := make(map[string]bool, len(rs.RequiredTierHits))
+			for _, tier := range rs.RequiredTierHits {
+				hits[tier] = true
+			}
+			obs[i] = CandidateStepObservation{
+				LogicalID:    rs.LogicalID,
+				AttemptIndex: 1,
+				StepIndex:    rs.StepIndex,
+				CallID:       rs.LogicalID,
+				ProducerKind: rs.ProducerKind,
+				Route:        rs.Route,
+				Model:        rs.Model,
+				Bins: promptcachesim.BillingBins{
+					TotalInput: rs.ReferenceBins.Read + totalW + rs.ReferenceBins.Uncached,
+					Read:       rs.ReferenceBins.Read,
+					WriteByTTL: writes,
+					Uncached:   rs.ReferenceBins.Uncached,
+				},
+				TierHits:                    hits,
+				WrittenEligibleContentUnits: totalW,
+				SerializedInputTokens:       rs.ReferenceBins.Read + totalW + rs.ReferenceBins.Uncached,
+			}
+		}
+		return obs
+	}
+	baseReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, makeValidObs())
+	if len(baseReport.Violations) != 0 {
+		t.Fatalf("expected valid synthetic worker_fanout observations to pass with 0 violations, got %+v", baseReport.Violations)
+	}
+	unearnedObs := makeValidObs()
+	unearnedObs[step4Idx].Bins.WriteByTTL[time.Hour] = 512
+	unearnedObs[step4Idx].Bins.TotalInput += 512
+	unearnedObs[step4Idx].WrittenEligibleContentUnits += 512
+	unearnedReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, unearnedObs)
+	if len(unearnedReport.Violations) == 0 {
+		t.Fatalf("expected unearned 1h standing write on worker_fanout direct_claude step 4 to be rejected")
+	}
+	excessWorkerObs := makeValidObs()
+	excessWorkerObs[worker2Idx].Bins.WriteByTTL[time.Hour] = 256
+	excessWorkerObs[worker2Idx].Bins.TotalInput += 256
+	excessWorkerObs[worker2Idx].WrittenEligibleContentUnits += 256
+	excessWorkerReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, excessWorkerObs)
+	if len(excessWorkerReport.Violations) == 0 {
+		t.Fatalf("expected unearned 1h standing write on stable worker_fanout worker step 2 to be rejected")
+	}
+	kickRoot := configlayout.FindModuleRoot()
+	if kickRoot == "" {
+		t.Fatal("configlayout.FindModuleRoot returned empty")
+	}
+	kickEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: kickRoot})
+	var kickSizes []int
+	for _, spec := range []struct{ worker, file, anchor, handle string }{
+		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000091"},
+		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000092"},
+		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000093"},
+	} {
+		brief := fmt.Sprintf("Inspected %s and verified %s.", spec.file, spec.anchor)
+		proof := workercompletion.WorkerCompletionProof{SurveyTools: []string{"command"}, ReceiptCount: 1}
+		rep := workercompletion.EnrichWorkerCompletionReport(workercompletion.WorkerCompletionReport{
+			LegStatus: "complete", Brief: brief, ObjectivesMet: []string{"inspect " + spec.file},
+		}, proof, string(api.WorkerSummaryStatusComplete))
+		dig := workercompletion.FormatWorkerDigest(orchestration.ProfileRepoResearcher, spec.worker, string(api.WorkerSummaryStatusComplete), brief, proof, rep)
+		rendered, rErr := kickEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
+			"progress_closure_armed":      true,
+			"progress_open_items":         1,
+			"profile_has_update_progress": true,
+			"profile_has_wait":            true,
+			"profile_has_task":            true,
+			"siblings_in_flight":          0,
+			"results_pending":             0,
+			"worker_digest":               dig,
+			"worker_result": map[string]any{
+				"worker":        spec.worker,
+				"leg_status":    "complete",
+				"result_handle": spec.handle,
+				"acknowledged":  false,
+			},
+		})
+		testutil.FailErr(t, "render WorkerTaskFinished "+spec.worker, rErr)
+		tok, cErr := counter.Count(strings.TrimSpace(rendered))
+		testutil.FailErr(t, "count WorkerTaskFinished "+spec.worker, cErr)
+		kickSizes = append(kickSizes, tok)
+	}
+	if kickSizes[0] == 0 || kickSizes[0] != kickSizes[1] || kickSizes[1] != kickSizes[2] {
+		t.Fatalf("expected WorkerTaskFinished kick size invariant across completion order, got %v", kickSizes)
 	}
 }
 
