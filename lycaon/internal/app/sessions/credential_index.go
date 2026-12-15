@@ -157,6 +157,9 @@ type credentialIndex struct {
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
 	forgotten map[string]struct{}
+	closed    bool
+
+	onBeforeReconcilePublish func(projectID string)
 }
 
 func newCredentialIndex(files *credentialFiles, events activityPublisher) *credentialIndex {
@@ -199,18 +202,22 @@ func (c *credentialFiles) closeCredentialIndex(ctx context.Context) error {
 	if c.index.stop != nil {
 		c.index.stop()
 	}
+	c.index.mu.Lock()
+	c.index.closed = true
+	c.index.mu.Unlock()
 	err := c.index.work.Wait(ctx)
 	c.index.mu.Lock()
 	var unregs []func()
 	var anchors []*pinnedRootAnchor
-	for _, root := range c.index.roots {
+	for key, root := range c.index.roots {
 		if root.unregisterWatch != nil {
 			unregs = append(unregs, root.unregisterWatch)
 			root.unregisterWatch = nil
 		}
-		if root.anchor != nil {
-			anchors = append(anchors, root.anchor)
+		if a := c.index.detach(root); a != nil {
+			anchors = append(anchors, a)
 		}
+		delete(c.index.roots, key)
 	}
 	c.index.mu.Unlock()
 	releaseOwnerAnchors(anchors)

@@ -325,6 +325,37 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 	return roots, nil
 }
 
+func (i *credentialIndex) prepareReconcileCandidates(
+	admitted []db.ProjectRoots,
+	infos map[string]fs.FileInfo,
+) (observed map[string]*credentialRoot, candidates map[string]*pinnedRootAnchor, closed bool) {
+	observed = make(map[string]*credentialRoot, len(admitted))
+	var needAnchor []db.ProjectRoots
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return nil, nil, true
+	}
+	for _, row := range admitted {
+		key := credentialRootKey(row.ProjectID, row.ID)
+		root := i.roots[key]
+		observed[key] = root
+		if root == nil || root.path != row.Path || root.anchor == nil ||
+			(infos[key] != nil && !os.SameFile(root.fsIdentity(), infos[key])) {
+			needAnchor = append(needAnchor, row)
+		}
+	}
+	i.mu.Unlock()
+	candidates = make(map[string]*pinnedRootAnchor, len(needAnchor))
+	for _, row := range needAnchor {
+		key := credentialRootKey(row.ProjectID, row.ID)
+		if anchor := openPinnedRootAnchor(row.Path); anchor != nil {
+			candidates[key] = anchor
+		}
+	}
+	return observed, candidates, false
+}
+
 func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, projectID string, admitted []db.ProjectRoots, regs map[string]func()) []*credentialRoot {
 	covs := make(map[string]repochange.CredentialWatchCoverage, len(admitted))
 	infos := make(map[string]fs.FileInfo, len(admitted))
@@ -337,29 +368,23 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 			infos[key] = info
 		}
 	}
-	var needAnchor []db.ProjectRoots
-	i.mu.Lock()
-	for _, row := range admitted {
-		key := credentialRootKey(row.ProjectID, row.ID)
-		root := i.roots[key]
-		if root == nil || root.path != row.Path || root.anchor == nil ||
-			(infos[key] != nil && !os.SameFile(root.fsIdentity(), infos[key])) {
-			needAnchor = append(needAnchor, row)
+	observed, candidates, closed := i.prepareReconcileCandidates(admitted, infos)
+	if closed {
+		for _, unreg := range regs {
+			if unreg != nil {
+				unreg()
+			}
 		}
+		return nil
 	}
-	i.mu.Unlock()
-	candidates := make(map[string]*pinnedRootAnchor, len(needAnchor))
-	for _, row := range needAnchor {
-		key := credentialRootKey(row.ProjectID, row.ID)
-		if anchor := openPinnedRootAnchor(row.Path); anchor != nil {
-			candidates[key] = anchor
-		}
+	if i.onBeforeReconcilePublish != nil {
+		i.onBeforeReconcilePublish(projectID)
 	}
 
 	var releaseUnregs []func()
 	var releaseAnchors []*pinnedRootAnchor
 	i.mu.Lock()
-	if _, forgotten := i.forgotten[projectID]; forgotten {
+	if _, forgotten := i.forgotten[projectID]; i.closed || forgotten {
 		i.mu.Unlock()
 		for _, anchor := range candidates {
 			releaseAnchors = append(releaseAnchors, anchor)
@@ -378,6 +403,22 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		key := credentialRootKey(row.ProjectID, row.ID)
 		attached[key] = true
 		root := i.roots[key]
+		// If a concurrent admission already installed a newer generation while
+		// we were unlocked, preserve the newer generation and discard our
+		// stale candidate rather than clobbering it with outdated infos.
+		if root != observed[key] && root != nil && root.path == row.Path && !root.withdrawn {
+			if regs != nil && regs[key] != nil {
+				if root.unregisterWatch == nil {
+					root.unregisterWatch = regs[key]
+				} else {
+					releaseUnregs = append(releaseUnregs, regs[key])
+				}
+				delete(regs, key)
+			}
+			root.label = row.Label
+			roots = append(roots, root)
+			continue
+		}
 		needsReplace := root == nil || root.path != row.Path
 		if !needsReplace {
 			currentInfo := infos[key]

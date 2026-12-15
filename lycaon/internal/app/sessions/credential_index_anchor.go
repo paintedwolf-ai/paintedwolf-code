@@ -78,7 +78,7 @@ func (a *pinnedRootAnchor) acquire() bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.closed || a.refs <= 0 {
+	if a.ownerClosed || a.closed || a.refs <= 0 {
 		return false
 	}
 	a.refs++
@@ -154,6 +154,15 @@ func (a *pinnedRootAnchor) refCount() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.refs
+}
+
+func (a *pinnedRootAnchor) rawRoot() *os.Root {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.root
 }
 
 func releasePinnedAnchors(anchors []*pinnedRootAnchor) {
