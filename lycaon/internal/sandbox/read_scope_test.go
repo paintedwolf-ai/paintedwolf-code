@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 
@@ -82,5 +83,80 @@ func TestCompiledReadScopeKeyTracksEffectivePolicy(t *testing.T) {
 	testutil.FailErr(t, "compile second scope", err)
 	if first.Key == second.Key {
 		t.Fatal("different effective policies shared a read-scope cache key")
+	}
+}
+
+// Overlay restrictions must agree at the directory, file, descriptor and
+// mutation boundaries. An absent declaration is the only unrestricted case.
+func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"self", "job"} {
+		t.Run(name, func(t *testing.T) {
+			b := testBoundary(t)
+			profile := ToolProfile{ID: "implement"}
+			b.SetProfileSource(func(_ context.Context, session string) []ToolProfile {
+				if session == "worker" {
+					return []ToolProfile{profile}
+				}
+				return nil
+			})
+			base, err := b.CompileReadScope(WithSessionID(t.Context(), "host"), root, profile.ID)
+			testutil.FailErr(t, "base", err)
+			pattern := "work/{" + name + "}/**"
+			for _, tc := range []struct {
+				name, token string
+				rules       []string
+				own, public bool
+			}{
+				{"absent", "", nil, true, true},
+				{"valid", "alice", []string{pattern}, true, false},
+				{"missing", "", []string{pattern}, false, false},
+				{"invalid", "../", []string{pattern}, false, false},
+				{"wildcard", "*", []string{pattern}, false, false},
+				{"mixed", "..", []string{pattern, "public/**"}, false, true},
+				{"combined", "alice", []string{pattern, "public/**"}, true, true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					profile.ReadGlobs, profile.WriteGlobs = tc.rules, tc.rules
+					tokens := ScopeTokens{Self: tc.token, Job: tc.token}
+					ctx := WithScopeTokens(WithSessionID(t.Context(), "worker"), tokens)
+					frozen, err := b.WithToolProfileSnapshot(ctx, profile.ID)
+					testutil.FailErr(t, "freeze", err)
+					for _, call := range []context.Context{ctx, frozen} {
+						scope, err := b.CompileReadScope(call, root, profile.ID)
+						testutil.FailErr(t, "compile", err)
+						if (scope.Key == base.Key) != (len(tc.rules) == 0) {
+							t.Error("restriction identity drift")
+						}
+						for _, entry := range []struct {
+							dir     string
+							allowed bool
+						}{{"work/alice", tc.own}, {"work/bob", len(tc.rules) == 0}, {"public", tc.public}} {
+							path := entry.dir + "/file.go"
+							if scope.Filter(path, false) != entry.allowed || scope.Filter(entry.dir, true) != entry.allowed {
+								t.Errorf("filter for %s, want %v", path, entry.allowed)
+							}
+							for _, check := range []struct {
+								kind ScopeKind
+								err  error
+							}{
+								{ScopeRead, b.AssertReadScope(call, root, path, profile.ID)},
+								{ScopeRead, b.AssertReadGlobs(call, path, profile.ID)},
+								{ScopeWrite, b.AssertWriteScope(call, root, path, profile.ID)},
+							} {
+								if entry.allowed {
+									testutil.FailErr(t, "permitted "+path, check.err)
+									continue
+								}
+								var denial *ScopeError
+								if !errors.As(check.err, &denial) || denial.Kind != check.kind || denial.Path != path || denial.Profile != profile.ID {
+									t.Errorf("scope %v failed to deny %q: %v", check.kind, path, check.err)
+								}
+							}
+						}
+					}
+				})
+			}
+		})
 	}
 }
