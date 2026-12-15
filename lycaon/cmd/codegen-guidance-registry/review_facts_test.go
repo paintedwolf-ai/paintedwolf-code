@@ -35,12 +35,19 @@ func TestReviewFactsValidationAndSync(t *testing.T) {
 		t.Fatalf("collectReviewFactEntries unsupported type = %v, want unsupported type error", err)
 	}
 
+	if _, err := generateReviewDetailsDeclaredSource([]reviewFactEntry{
+		{published: "testhost.flag", oarType: "oarcore.TypeBool"},
+	}); err == nil || !strings.Contains(err.Error(), "unsupported oarType") {
+		t.Fatalf("generateReviewDetailsDeclaredSource unsupported oarType = %v, want error", err)
+	}
+
 	if err := syncReviewFacts(t.TempDir(), true); err == nil {
 		t.Fatal("syncReviewFacts on empty root succeeded, want missing profile error")
 	}
 
 	tmpRoot := copyOARProfileToTempRoot(t, moduleRoot)
 	for _, rel := range []string{
+		filepath.Join("internal", "workflow", "review", "reviewdetails"),
 		filepath.Join("internal", "workflow", "review"),
 		filepath.Join("internal", "oar"),
 	} {
