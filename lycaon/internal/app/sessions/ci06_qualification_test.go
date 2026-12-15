@@ -129,6 +129,7 @@ type ci06WriterHandle struct {
 	stop            func()
 	waitStopped     func(t *testing.T)
 	triggerCausal   func()
+	pendingCausal   atomic.Int64
 	fsContentWrites atomic.Int64
 	fsStructuralOps atomic.Int64
 	observedEvents  atomic.Int64
@@ -169,15 +170,6 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 	var readyOnce sync.Once
 	h := &ci06WriterHandle{
 		stop: sync.OnceFunc(func() { close(stopCh) }),
-		triggerCausal: func() {
-			if !mode.causal {
-				return
-			}
-			select {
-			case causalCh <- struct{}{}:
-			default:
-			}
-		},
 		waitStopped: func(t *testing.T) {
 			t.Helper()
 			select {
@@ -186,6 +178,16 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 				t.Fatal("unrelated writer did not shut down within timeout")
 			}
 		},
+	}
+	h.triggerCausal = func() {
+		if !mode.causal {
+			return
+		}
+		h.pendingCausal.Add(1)
+		select {
+		case causalCh <- struct{}{}:
+		default:
+		}
 	}
 	cleanRoot := filepath.Clean(rootDir)
 	unregObs := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
@@ -243,11 +245,19 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 		emit()
 		if mode.causal {
 			for {
+				for h.pendingCausal.Load() > 0 {
+					select {
+					case <-stopCh:
+						return
+					default:
+					}
+					h.pendingCausal.Add(-1)
+					emit()
+				}
 				select {
 				case <-stopCh:
 					return
 				case <-causalCh:
-					emit()
 				}
 			}
 		}
@@ -437,8 +447,18 @@ func runCI06CoordTurnUnderChurn(
 	awaitClosedBounded(t, "baseline scan active during coordinator admission", atBaseline, 15*time.Second)
 	awaitCI06WriterProgress(t, "writer fs edits and observed events during coordinator admission", writer, mode,
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
+	postRelFS := writer.fsContentWrites.Load()
+	postRelStruct := writer.fsStructuralOps.Load()
+	postRelObs := writer.observedEvents.Load()
 	releaseBaseline()
+	if mode.causal {
+		writer.triggerCausal()
+	}
 	testutil.FailErr(t, "coordinator turn under active churn", testutil.Receive(t, "coordinator turn completion", coordDone))
+	if mode.causal {
+		awaitCI06WriterProgress(t, "causal writer completed post-release publications through HTTP recipient", writer, mode,
+			postRelFS, postRelStruct, postRelObs)
+	}
 
 	firstBody, httpAt := getFirstHTTP()
 	assertCI06CommitToRecipientBound(t, "coordinator HTTP recipient", getBaselineCommit(), httpAt)
@@ -490,11 +510,21 @@ func runCI06CmdProbeUnderChurn(
 	}
 	awaitCI06WriterProgress(t, "writer fs edits and observed events inside command admission window", writer, mode,
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
+	postRelFS := writer.fsContentWrites.Load()
+	postRelStruct := writer.fsStructuralOps.Load()
+	postRelObs := writer.observedEvents.Load()
 	cmdHoldReleased.Store(true)
 	releaseCmdHold()
+	if mode.causal {
+		writer.triggerCausal()
+	}
 	res := testutil.Receive(t, "command completion under active churn", cmdDone)
 	cmdResultAt := time.Now()
 	testutil.FailErr(t, "real command dispatch under active churn", res.err)
+	if mode.causal {
+		awaitCI06WriterProgress(t, "causal writer completed post-release publications through command execution", writer, mode,
+			postRelFS, postRelStruct, postRelObs)
+	}
 	if !strings.Contains(res.out, "command-probe-ok") {
 		t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
 	}
@@ -601,20 +631,33 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	var scanCalls atomic.Int64
 	var stepMu sync.Mutex
 	var baselineCommitAt, cmdCommitAt time.Time
+	var stepFailure string
 	files.index.onStep = func(rec credentialStepRecord) {
 		stepMu.Lock()
 		if rec.SelectedScope == scopeWholeWalk && baselineCommitAt.IsZero() {
-			baselineCommitAt = time.Now()
+			if rec.Result == observability.PhaseResultOK {
+				baselineCommitAt = time.Now()
+			} else if stepFailure == "" {
+				stepFailure = fmt.Sprintf("baseline step failed with result %q", rec.Result)
+			}
 		}
 		if cmdHoldEntered.Load() && cmdHoldReleased.Load() && rec.SelectedScope == scopeDelta && cmdCommitAt.IsZero() {
-			cmdCommitAt = time.Now()
+			if rec.Result == observability.PhaseResultOK {
+				cmdCommitAt = time.Now()
+			} else if stepFailure == "" {
+				stepFailure = fmt.Sprintf("command held delta step failed with result %q", rec.Result)
+			}
 		}
 		stepMu.Unlock()
-		writer.triggerCausal()
+		if mode.causal {
+			writer.triggerCausal()
+		}
 	}
 	files.index.onScan = func(_, rel string) {
 		scanCalls.Add(1)
-		writer.triggerCausal()
+		if mode.causal {
+			writer.triggerCausal()
+		}
 		if rel == "." {
 			holdBaselineOnce.Do(func() { close(atBaseline); <-releaseBaselineCh })
 		}
@@ -642,6 +685,9 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		func() time.Time {
 			stepMu.Lock()
 			defer stepMu.Unlock()
+			if stepFailure != "" {
+				t.Fatal(stepFailure)
+			}
 			return baselineCommitAt
 		},
 	)
@@ -654,6 +700,9 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		func() time.Time {
 			stepMu.Lock()
 			defer stepMu.Unlock()
+			if stepFailure != "" {
+				t.Fatal(stepFailure)
+			}
 			return cmdCommitAt
 		},
 	)
