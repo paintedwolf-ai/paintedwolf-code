@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -284,7 +285,7 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 					return nil, openErr
 				}
 				defer func() { _ = f.Close() }()
-				return io.ReadAll(io.LimitReader(f, sourcenav.MaxRevisionBytes+1))
+				return io.ReadAll(io.LimitReader(f, min(entry.Size, repomap.DefaultWalkMaxFileBytes)+1))
 			},
 		})
 	}

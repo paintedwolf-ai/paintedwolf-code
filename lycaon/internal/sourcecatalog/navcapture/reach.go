@@ -65,6 +65,8 @@ type ReachRequest struct {
 	ExcludedDeclarations map[string]int
 	MaxFileBytes         int64
 	MaxParseFiles        int
+	// MaxForegroundBytes defers large uncached callers without excluding warm rows.
+	MaxForegroundBytes int64
 	// ColdParseReserve allows progressive readers to defer cold work when
 	// the batch exceeds the parse cap or a parse could starve publication.
 	ColdParseReserve time.Duration
@@ -305,7 +307,7 @@ func (idx *CaptureIndex) scanReachManifest(
 		// For capped foreground requests, defer up to MaxParseFiles cold misses
 		// until all available warm hits have been folded within the deadline.
 		if req.MaxParseFiles > 0 {
-			if len(queuedMisses) >= req.MaxParseFiles {
+			if len(queuedMisses) >= req.MaxParseFiles || (req.MaxForegroundBytes > 0 && effectiveFileSize(file) > req.MaxForegroundBytes) {
 				if req.Manifest.Enumerated {
 					res.Coverage.PendingFiles++
 				}
