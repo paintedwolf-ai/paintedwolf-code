@@ -12,8 +12,15 @@ import (
 // Family is the literal-vocabulary-set rule table across Go, TypeScript,
 // Python, and YAML configuration.
 var Family = invariants.Family{
-	Name: "vocab-sets",
+	Name:       "vocab-sets",
+	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
+		{Name: "policy-selectors-follow-tool-schemas", Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")}, Check: policySelectorsFollowSchemas},
+		{
+			Name:    "policy-dependencies-follow-compiled-reads",
+			Anchors: []invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")},
+			Check:   policyDependenciesFollowReads,
+		},
 		{
 			Name: "literal-sets-do-not-copy-declared-vocabularies",
 			Anchors: []invariants.Anchor{
@@ -22,7 +29,7 @@ var Family = invariants.Family{
 				invariants.Dir("lycaon-den/src"),
 				invariants.Dir("scripts"),
 			},
-			Exempt: vocabCopyExemptions,
+			Exempt: slices.Concat(vocabCopyExemptions, scannerChoices(), independentUses(), formatterPriorities(), independentConfiguration()),
 			Check:  literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{
@@ -32,7 +39,7 @@ var Family = invariants.Family{
 				invariants.Dir("lycaon-den/src"),
 				invariants.Dir("scripts"),
 			},
-			Exempt: duplicateSetExemptions,
+			Exempt: slices.Concat(duplicateSetExemptions, detectorChoices(), independentRoles()),
 			Check:  literalSetsDoNotDuplicateAcrossFiles,
 		},
 	},
@@ -41,12 +48,129 @@ var Family = invariants.Family{
 // vocabCopyExemptions lists concrete, justified exemptions for literal sets
 // whose members happen to coincide with a declared vocabulary. A stale row
 // fails the contract.
-var vocabCopyExemptions = []invariants.Exemption{}
+var vocabCopyExemptions = []invariants.Exemption{
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "record", "TaskScopeMode", []string{"read", "write"}), Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "record", "evidence-kinds", []string{"read", "write"}), Reason: "ToolPartKind activity verbs do not classify evidence."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "DEFAULT_TAB", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "lastTabBySurface", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "Per-surface tab choices are local state indexed by ExtensionsSurface."},
+	{Key: copyIdentity("lycaon-den/src/platform/windows/window-chrome-layout.ts", "WINDOW_CHROME_SIDES", "array", "BrowserButton", []string{"left", "right"}), Reason: "Desktop control placement is independent of mouse input."},
+}
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
 // three-or-more-member literal sets appearing in multiple files. A stale row
 // fails the contract.
-var duplicateSetExemptions = []invariants.Exemption{}
+var duplicateSetExemptions = []invariants.Exemption{
+	{Key: duplicateIdentity([]string{".db", ".sqlite", ".sqlite3"},
+		participant("scripts/coordinator-benchmark/wea/canary.py", "scan_for_canaries/for_statement/for_statement/comparison_operator/set", "set"),
+		participant("scripts/linux_release/installed_cases/desktop_low_disk.py", "_find_sqlite_databases/for_statement/for_statement/comparison_operator/set", "set"),
+	), Reason: "The canary chooses a read-only row scan by lowercased suffix. Installed low-disk integrity discovery also probes file headers, including extensionless stores."},
+	{Key: yamlParticipants([]string{"attempts", "model", "provider_id", "status"},
+		stockPacks+"platform/host/user-notices/provider_overloaded.yaml#/context_schema/optional",
+		stockPacks+"platform/host/user-notices/provider_rate_limited.yaml#/context_schema/optional",
+		stockPacks+"platform/host/user-notices/provider_server_error.yaml#/context_schema/optional",
+	), Reason: "TestProviderHTTPNoticeContexts checks every optional field against full and sparse typed failures projected through the same providerHTTPContext."},
+	{Key: yamlParticipants([]string{"chmod", "chown", "code_rewrite", "delete", "edit", "git_checkout", "git_commit", "git_merge", "git_restore", "git_stash", "handoff_*", "jq_edit", "plan_from_blueprint", "replace_lines", "secret_*", "state_*", "write"},
+		stockPacks+"plan/tools/profiles/plan_review_readonly.yaml#/deny_tools",
+		stockPacks+"platform/tools/profiles/explore_readonly.yaml#/deny_tools",
+		stockPacks+"platform/tools/profiles/worker_readonly.yaml#/deny_tools",
+	), Reason: "Plan review, exploration and worker execution grant permissions independently. TestProfileDenialsAtNativeBoundary checks each against the native catalog, including wildcard denies under open access."},
+	{Key: duplicateIdentity([]string{"linux", "macos", "windows"},
+		participant("lycaon/cmd/codegen-dependency-inventory/manifests.go", "targetLabel", "map"),
+		participant("lycaon/internal/hostos/conventions.go", "=conventions", "map"),
+	), Reason: "Cargo target labels fall back to the supplied OS for any unknown target. They do not declare which hosts the product supports."},
+	{Key: duplicateIdentity([]string{"all_proxy", "ftp_proxy", "http_proxy", "https_proxy", "no_proxy", "output", "scratch"},
+		participant("lycaon/internal/db/migrations/folder_variables.go", "=folderVarReserved", "map"),
+		participant("lycaon/internal/project/labels.go", "=reservedVarKeys", "map"),
+	), Reason: "Frozen folder-variable conversion must reproduce historical keys if current project label reservations change."},
+	{Key: duplicateIdentity([]string{"access", "path", "tree"},
+		participant("lycaon/internal/approvals/approval_grants.go", "populatePathSubject", "map"),
+		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewritePathListDelta", "map"),
+		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewriteGrantedPathDelta", "map"),
+		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewriteLegacyGenericGrant=pred[\"path\"]", "map"),
+		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewriteLegacyGenericGrant=pred[\"path\"]", "map"),
+		participant("lycaon/internal/db/migrations/path_grant_record_rewrite.go", "rewriteLegacyGenericGrant=pred[\"path\"]", "map"),
+	), Reason: "The path grant rewrite emits a frozen storage schema for five legacy inputs, independent of the current grant subject."},
+	{Key: duplicateIdentity([]string{"127.0.0.1", "::1", "localhost"},
+		participant("lycaon-den/src/settings/mcp/mcp-http-url.ts", "LOOPBACK_HOSTS/new Set", "array"),
+		participant("scripts/harness/manual.py", "Client/__init__/comparison_operator/tuple", "tuple"),
+	), Reason: "The manual harness accepts one literal IPv4 loopback address. MCP accepts all parsed loopback addresses."},
+	{Key: duplicateIdentity([]string{"ai-pricing-fyi", "litellm", "models-dev"},
+		participant("lycaon-den/src/api/mocks/handlers.ts", "fixturePricingSources", "array"),
+		participant("lycaon/internal/pricing/source.go", "=sourceFactories", "map"),
+	), Reason: "A simulated installation may expose any subset of price sources independently of host factory registration."},
+	{Key: duplicateIdentity([]string{"gone", "selector", "text"},
+		participant("lycaon/internal/browser/action.go", "CaptureAction.waitForArgs", "map"),
+		participant("lycaon/internal/browser/action_fields.go", "=stepKinds/browserStepWaitFor/fields", "slice"),
+	), Reason: "TestWaitForDrivesEveryAcceptedField verifies each admitted wait field and the corresponding typed value sent to the browser."},
+	{Key: duplicateIdentity([]string{"label", "role", "selector", "testid", "text"},
+		participant("lycaon/internal/browser/action.go", "ActionLocator.driverArgs", "map"),
+		participant("lycaon/internal/browser/action_fields.go", "=locatorFields", "slice"),
+		participant("lycaon/internal/toolpresentation/actions.go", "actionLocator", "slice"),
+	), Reason: "TestLocatorFieldsReachDriverAndActionTitle checks both schemas against every JSON key, driver value and available title. Titles prefer label while the driver prefers testid."},
+	{Key: duplicateIdentity([]string{"image/gif", "image/jpeg", "image/png", "image/webp"},
+		participant("lycaon/internal/browser/asset_fetch.go", "=assetRasterMIMEs", "map"),
+		participant("lycaon/internal/llm/providerwire/image_content.go", "=wireImageMimes", "map"),
+		participant("lycaon/internal/promptattach/format/tables.go", "=rasterMIME", "map"),
+		participant("lycaon/internal/visual/raster_size.go", "=sizedRasterMimes", "map"),
+	), Reason: "Browser sniffing, provider transport, prompt intake and dimension checks admit formats independently. A new decoder alone grants no transport or attachment permission."},
+	{Key: duplicateIdentity([]string{"licenses", "notices", "open source"},
+		participant("lycaon-den/src/settings/settings-registry.ts", "SETTING_SPECS[third-party-software].keywords", "array"),
+		participant("lycaon/config/packs/painted-wolf/platform/contributions/commands/help-third-party-software.yaml", "/keywords", "sequence"),
+	), Reason: "Settings must stay searchable before the installed command frame is available."},
+	{Key: duplicateIdentity([]string{"video/mp4", "video/quicktime", "video/webm"},
+		participant("lycaon-den/src/api/mocks/fixtures.ts", "mockAttachmentCapabilities.video_mime_types", "array"),
+		participant("lycaon/internal/promptattach/format/tables.go", "=videoMIME", "map"),
+	), Reason: "A sample client attachment limit can differ from the server format policy."},
+	{Key: duplicateIdentity([]string{"denied", "runtime", "socket", "workspace"},
+		participant("lycaon/internal/pythonruntime/wasi_imports.go", "parseWASIImports=remaining", "map"),
+		participant("scripts/portable-python/build-image.py", "load_wasi_imports/=remaining/set", "set"),
+	), Reason: "The builder and runtime independently reject incomplete WASI policy records. They read function membership from one shared declaration."},
+	{Key: duplicateIdentity([]string{"add", "agent", "agent-pending", "current", "del", "match", "symbol", "window"},
+		participant("lycaon-den/src/components/source/annotations/overview-ruler-model.ts", "OVERVIEW_KIND_PRIORITY", "typed-record"),
+		participant("lycaon-den/src/components/source/annotations/overview-ruler-model.ts", "OVERVIEW_KIND_HEIGHT", "typed-record"),
+		participant("lycaon-den/src/components/source/annotations/overview-ruler.ts", "LANE", "typed-record"),
+	), Reason: "OverviewKind is a closed local type. Priority and geometry are total projections with different outputs."},
+	{Key: duplicateIdentity([]string{"briefing", "chat", "diff", "diffs", "image", "info", "text", "trust", "walk"},
+		participant("lycaon-den/src/files/components/files-pane-chrome.ts", "PANE_CHROME", "typed-record"),
+		participant("lycaon-den/src/files/documents/project-files-buffer-kind.ts", "FILE_BUFFER_KINDS", "array"),
+	), Reason: "The pane chrome record covers the FileBufferKind union derived from the adjacent buffer catalog."},
+	{Key: duplicateIdentity([]string{"bottom", "left", "right", "top"},
+		participant("lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx", "placementOrder/opposite", "typed-record"),
+		participant("lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx", "placementOrder/perpendicular", "typed-record"),
+		participant("lycaon/internal/browser/measure_relations.go", "edgeDistances", "map"),
+		participant("scripts/portable-python-qual/py10/verify-pdf-render.py", "inspect_rendered_page/=edge_clip_pixels/dictionary", "dict"),
+	), Reason: "Tooltip placement, geometric relations and PDF layout have independent coordinate systems."},
+}
+
+// A duplicate exemption binds all participating lexical uses, not lines.
+// Two uses at the same binding are two participants, even in one file.
+func participant(file, binding, shape string) string {
+	return fmt.Sprintf("%q %q %q", file, binding, shape)
+}
+
+func yamlParticipants(members []string, paths ...string) string {
+	for i, path := range paths {
+		file, location, _ := strings.Cut(path, "#")
+		paths[i] = participant(file, location, "sequence")
+	}
+	return duplicateIdentity(members, paths...)
+}
+
+func duplicateIdentity(members []string, paths ...string) string {
+	sort.Strings(paths)
+	return fmt.Sprintf("%q at %q", members, paths)
+}
+
+func copyIdentity(file, location, shape, domain string, members []string) string {
+	return fmt.Sprintf("%s %q %q", participant(file, location, shape), domain, members)
+}
+
+func reviewedCount(key string, count int) string {
+	if count == 1 {
+		return key
+	}
+	return fmt.Sprintf("%s x%d", key, count)
+}
 
 func allLiteralSets(r *invariants.Run) []LiteralSet {
 	return invariants.Part(r.Corpus, "vocab-sets literal collections", func() ([]LiteralSet, error) {
@@ -60,62 +184,109 @@ func allLiteralSets(r *invariants.Run) []LiteralSet {
 	})
 }
 
+func collectionDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invariants.Vocabulary {
+	if v, ok := vocabs.ByName(s.Domain); ok && s.Lang != "yaml" {
+		if v.ContainsAll(s.Members) {
+			return []*invariants.Vocabulary{v}
+		}
+	}
+	return vocabs.Matching(s.Members)
+}
+
+func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
+	name, group, grouped := strings.Cut(s.Domain, ".")
+	v, ok := vocabs.ByName(name)
+	if !ok {
+		return false
+	}
+	values := v.Values
+	if s.Lang == "yaml" {
+		if !slices.Contains(v.ToolSchemas, s.File) {
+			return false
+		}
+		if grouped {
+			values = v.Groups[group]
+		}
+	} else if s.Lang == "ts" && s.Exhaustive && grouped {
+		values = v.Groups[group]
+	} else if !s.Exhaustive || grouped {
+		return false
+	}
+	if len(s.Members) != len(values) {
+		return false
+	}
+	for _, member := range s.Members {
+		if !values[member] {
+			return false
+		}
+	}
+	return true
+}
+
 func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	vocabs := r.Vocabularies()
 	r.Expect(len(vocabs.All()), "declared vocabularies")
-	sets := allLiteralSets(r)
+	sets := slices.Clone(allLiteralSets(r))
+	checkCatalogTables(r, sets)
+	for _, issue := range checkPythonPolicyCodeValidations(vocabs, sets) {
+		r.Report("%s", issue)
+	}
 	r.Expect(len(sets), "extracted literal string sets")
 
-	// Deduplicate identical (file, vocab, members) reports within a file while
-	// preserving the first line number for clear diagnostics.
-	seen := map[string]bool{}
+	// Account for every occurrence, including branches that have identical
+	// lexical roles. A changed multiplicity retires the old review.
+	type match struct {
+		key   string
+		site  LiteralSet
+		vocab *invariants.Vocabulary
+	}
+	var found []match
+	counts := map[string]int{}
 	for _, s := range sets {
-		matches := vocabs.Matching(s.Members)
-		if len(matches) == 0 {
+		if s.NonSet != "" || completeProjection(vocabs, s) {
 			continue
 		}
-		joined := strings.Join(s.Members, ",")
-		for _, v := range matches {
+		for _, v := range collectionDomains(vocabs, s) {
 			if v.IsAuthoritative(s.File) {
 				continue
 			}
-			// An exhaustive TypeScript Record<Vocab, T> covering every active
-			// member of a wire vocabulary is compiler-enforced by tsc rather
-			// than a hand-copied subset.
-			if s.Shape == "typed-record" && len(s.Members) == len(v.Values) {
-				continue
-			}
-			key := s.File + ":" + v.Name + ":" + joined
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			if r.Exempt(key) {
-				continue
-			}
-			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s)",
-				s.File, s.Line, s.Lang, s.Shape, joined, v.Name, v.Source)
+			key := copyIdentity(s.File, s.Location, s.Shape, v.Name, s.Members)
+			counts[key]++
+			found = append(found, match{key, s, v})
+		}
+	}
+	for _, m := range found {
+		if !r.Exempt(reviewedCount(m.key, counts[m.key])) {
+			s, v := m.site, m.vocab
+			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s) at %q",
+				s.File, s.Line, s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, s.Location)
 		}
 	}
 }
 
 func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	vocabs := r.Vocabularies()
-	sets := allLiteralSets(r)
+	sets := slices.Clone(allLiteralSets(r))
+	checkCatalogTables(r, sets)
+	checkPythonPolicyCodeValidations(vocabs, sets)
+	verifySchemaConsumers(r, sets)
+	verifyRequestFields(r, sets)
+	workflowMirrors(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
-	type site struct {
-		file string
-		line int
+	for _, issue := range detectionPairs(r, sets) {
+		r.Report("%s", issue)
 	}
-	byMembers := map[string]map[string]site{} // joined -> file -> earliest site
+
+	byMembers := map[string][]LiteralSet{}
+	members := map[string][]string{}
 	for _, s := range sets {
-		if len(s.Members) < 3 {
+		if s.NonSet != "" || completeProjection(vocabs, s) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
 			continue
 		}
 		// Skip sets inside a vocabulary's own authoritative source/loader.
 		authoritative := false
-		for _, v := range vocabs.Matching(s.Members) {
+		for _, v := range collectionDomains(vocabs, s) {
 			if v.IsAuthoritative(s.File) {
 				authoritative = true
 				break
@@ -124,37 +295,40 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 		if authoritative {
 			continue
 		}
-		key := strings.Join(s.Members, ",")
-		files := byMembers[key]
-		if files == nil {
-			files = map[string]site{}
-			byMembers[key] = files
-		}
-		prev, exists := files[s.File]
-		if !exists || s.Line < prev.line {
-			files[s.File] = site{file: s.File, line: s.Line}
-		}
+		key := fmt.Sprintf("%q", s.Members)
+		members[key] = s.Members
+		byMembers[key] = append(byMembers[key], s)
 	}
 
 	keys := make([]string, 0, len(byMembers))
 	for k, files := range byMembers {
-		if len(files) >= 2 {
+		participants := map[string]bool{}
+		for _, entry := range files {
+			participants[entry.File] = true
+		}
+		if len(participants) >= 2 {
 			keys = append(keys, k)
 		}
 	}
 	sort.Strings(keys)
 
 	for _, key := range keys {
-		if r.Exempt(key) {
+		files := byMembers[key]
+		paths := make([]string, 0, len(files))
+		for _, site := range files {
+			paths = append(paths, participant(site.File, site.Location, site.Shape))
+		}
+		if r.Exempt(duplicateIdentity(members[key], paths...)) {
 			continue
 		}
-		files := byMembers[key]
 		locs := make([]string, 0, len(files))
+		distinct := map[string]bool{}
 		for _, st := range files {
-			locs = append(locs, fmt.Sprintf("%s:%d", st.file, st.line))
+			distinct[st.File] = true
+			locs = append(locs, fmt.Sprintf("%s:%d %q %q", st.File, st.Line, st.Location, st.Shape))
 		}
 		sort.Strings(locs)
 		r.Report("literal set [%s] is duplicated across %d files: %s",
-			key, len(locs), strings.Join(locs, ", "))
+			strings.Join(members[key], ","), len(distinct), strings.Join(locs, ", "))
 	}
 }
