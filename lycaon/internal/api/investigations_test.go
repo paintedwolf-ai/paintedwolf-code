@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -313,5 +314,75 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	renewed := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
 	if renewed == nil || len(renewed.Entries()) != 1 || renewed.Entries()[0].Key == keys[0] {
 		t.Fatal("replacement reused old authority")
+	}
+}
+
+type changedDatabaseAttempt struct{ *worker.SQLQueue }
+
+func (q changedDatabaseAttempt) DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, wire.WorkerStatus, bool) {
+	id, attempt, status, ok := q.SQLQueue.DatabaseAssignment(ctx, project, parent, child)
+	return id, attempt + 1, status, ok
+}
+
+func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
+	e, _, _, id := activeInvestigation(t)
+	ctx := workercontext.WithJob(t.Context(), id)
+	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
+	sess, err := e.store.Sessions.Get(ctx, e.childID)
+	testutil.FailErr(t, "child", err)
+	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "worker profile", err)
+	parent, err := e.store.Sessions.Get(ctx, e.sessionID)
+	testutil.FailErr(t, "parent", err)
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "memory", err)
+	capture := func(write bool) *workspace.Frame {
+		t.Helper()
+		f := host.Workspace.DatabaseFrame(ctx, sess, profile)
+		if f == nil || len(f.Entries()) != 1 {
+			t.Fatal("missing worker assignment")
+		}
+		entry := f.Entries()[0]
+		_, _, ro := f.Operand(entry.RootID(), entry.Label)
+		_, err := f.ReviewOperand(entry, projectpaths.DatabaseBudget{Memory: memory}, true)
+		if ro == write || (err == nil) != write {
+			t.Fatalf("want write %v, read-only=%v, admission=%v", write, ro, err)
+		}
+		return f
+	}
+	deny := func(f *workspace.Frame) {
+		t.Helper()
+		copies := 0
+		err := f.Guard(ctx, []string{f.Entries()[0].Key}, func() error { copies++; return nil })
+		if !errors.Is(err, workspace.ErrStale) || copies != 0 {
+			t.Fatalf("expired worker frame copied %d, err=%v", copies, err)
+		}
+	}
+	first := capture(true)
+	_, err = e.store.Sessions.SetMode(ctx, parent.ID, wire.SessionModeAsk)
+	testutil.FailErr(t, "parent ask", err)
+	deny(first)
+	reader := capture(false)
+	_, err = e.store.Sessions.SetMode(ctx, parent.ID, parent.Mode)
+	testutil.FailErr(t, "parent restore", err)
+	deny(reader)
+	before := capture(true)
+	host.Workspace.BindDatabaseWorkers(changedDatabaseAttempt{e.queue})
+	deny(before)
+	after := capture(true)
+	if after.Entries()[0].Key == before.Entries()[0].Key {
+		t.Fatal("same-job retry inherited previous attempt")
+	}
+}
+
+func TestDatabaseActorMatchesDefaultInvocationProfile(t *testing.T) {
+	for _, agent := range []string{"", "implement", "coordinator", "custom"} {
+		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker", Agent: agent, WorkerJobID: "job"}}
+		ctx := tools.SandboxScopeContext(sandbox.WithActorScope(t.Context(), "old", "other", "stale"), tc)
+		if sandbox.SessionIDFromContext(ctx) != "worker" || sandbox.ScopeTokensFromContext(ctx) != (sandbox.ScopeTokens{Self: tc.ProfileID(), Job: "job"}) {
+			t.Fatalf("scope failed to use resolved actor for %q", agent)
+		}
 	}
 }
