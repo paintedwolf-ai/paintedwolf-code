@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -396,5 +397,38 @@ func TestReaderViewObservations(t *testing.T) {
 			testutil.FailErr(t, "change", err)
 		}
 		check("unevaluated")
+	}
+}
+
+// The reader shares the command's row ceiling. Reaching it exactly completes;
+// a further row is a typed budget failure, never a clean end of rows.
+func TestReaderRowCeiling(t *testing.T) {
+	for _, n := range []int{maxRows, maxRows + 1} {
+		h := graphHost(t)
+		r, err := OpenReader(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath}})
+		testutil.FailErr(t, "open reader", err)
+		c, err := r.Execute(fmt.Sprintf("WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) SELECT x FROM t", n), Parameters{})
+		testutil.FailErr(t, "execute", err)
+		rows := 0
+		var end error
+		for {
+			v, err := c.Next()
+			if err != nil || v == nil {
+				end = err
+				break
+			}
+			if rows++; v[0] != int64(rows) {
+				t.Fatalf("row %d = %v", rows, v)
+			}
+		}
+		if rows != maxRows || (n > maxRows) != (Kind(end) == BudgetExceeded) || n == maxRows && end != nil {
+			t.Fatalf("n=%d delivered %d rows, end %v", n, rows, end)
+		}
+		if err := r.Close(); err != nil && n == maxRows {
+			testutil.FailErr(t, "close reader", err)
+		}
+		if h.holds != 0 || h.bytes != 0 {
+			t.Fatalf("n=%d leases %d bytes %d", n, h.holds, h.bytes)
+		}
 	}
 }

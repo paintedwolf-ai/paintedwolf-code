@@ -121,6 +121,49 @@ func TestDeliveryFormatBoundaries(t *testing.T) {
 	}
 }
 
+// Bytes, not rows, end this result. Each format stops on a complete row with
+// its tail, reports truncation and keeps every write guarded and bounded.
+// At width 4086 a JSON row plus separator is 4096 bytes, so the last row
+// fits only if the tail is reserved.
+func TestDeliveryByteCapEndsOnCompleteRows(t *testing.T) {
+	for _, width := range []int{4096, 4086} {
+		deliveryByteCap(t, strings.Repeat("0", width))
+	}
+}
+
+func deliveryByteCap(t *testing.T, v string) {
+	n := maxOutput/len(v) + 64
+	if n >= maxRows {
+		t.Fatal("fixture reaches the row cap first")
+	}
+	q := fmt.Sprintf("WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) SELECT hex(zeroblob(%d)) AS n FROM t", n, len(v)/2)
+	for _, tc := range []struct {
+		mode, head, row, sep, tail string
+		maximal                    bool
+	}{
+		{"list", "", v + "\n", "", "", true},
+		{"csv", "", v + "\r\n", "", "", true},
+		{"line", "", "n: " + v + "\n", "\n", "", true},
+		{"json", "[", `{"n":"` + v + `"}`, ",\n", "]\n", true},
+		// Column layout also charges per-cell overhead before it renders.
+		{"column", "", v + "\n", "", "", false},
+	} {
+		render := func(k int) string {
+			if k == 0 {
+				return ""
+			}
+			return tc.head + strings.Repeat(tc.row+tc.sep, k-1) + tc.row + tc.tail
+		}
+		h := &streamAudit{testHost: fixtureHost(t)}
+		r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: h, Args: []string{"-" + tc.mode, "-noheader", mainPath, q}})
+		got := h.body.String()
+		k := strings.Count(got, v)
+		if err != nil || r.Status != 3 || !r.OutputTruncated || k == 0 || k >= n || got != render(k) || len(got) > maxOutput || tc.maximal && len(render(k+1)) <= maxOutput {
+			t.Fatalf("%s width %d: status=%d truncated=%t rows=%d bytes=%d writes=%d err=%v", tc.mode, len(v), r.Status, r.OutputTruncated, k, len(got), h.writes, err)
+		}
+	}
+}
+
 func TestDeliveryStagesAllChunksUntilCommit(t *testing.T) {
 	n := deliveryRows + 2
 	for _, finish := range []string{"COMMIT", "ROLLBACK"} {

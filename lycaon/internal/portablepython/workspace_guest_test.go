@@ -18,10 +18,13 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 )
 
 type guestAuthority struct {
 	revokeAfterLoad, failClose bool
+	writable                   bool
 	namespace, basename        string
 	loaded                     atomic.Bool
 	cancelOnLoad               context.CancelFunc
@@ -91,10 +94,15 @@ func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepyth
 		t.Fatal("missing verified importer")
 	}
 
+	roots := []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}}
+	var door pythondocuments.MutationDoor
+	if h.writable {
+		door = native.NewPythonMutationDoor(tools.ToolContext{}, roots)
+	}
 	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs:  map[string]any{"code": code},
-		ReadOnly: true, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
-		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}},
+		ReadOnly: !h.writable, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
+		Roots: roots, MutationDoor: door,
 		Databases: func(ctx context.Context, id string) (portablepython.Databases, error) {
 			namespace, basename := h.namespace, h.basename
 			if namespace == "" {
@@ -384,5 +392,36 @@ with sqlite3.connect(Path(os.environ["db"]) / "src.db") as db:
 `)
 	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 2 || resp.Workspace.Partial != 1 {
 		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+	}
+}
+
+// A refused managed name never reaches an ordinary open, even where the guest
+// may create files. The guest's own view includes staged writes, and the
+// ordinary control proves that capability and publishes through the door.
+func TestWorkspaceGuestRefusalCreatesNothing(t *testing.T) {
+	dir := t.TempDir()
+	resp := runAuthorizedGuest(t, dir, `
+import os, sqlite3
+before = sorted(os.listdir("."))
+for path in ("$db", "@db/../src.db", "@db/src.db-wal", "@db/src.db-journal", "@db/hidden.db", "@db_2/src.db"):
+    try:
+        sqlite3.connect(path)
+    except sqlite3.Error:
+        continue
+    raise AssertionError(path)
+assert sorted(os.listdir(".")) == before
+with sqlite3.connect("plain.db") as db:
+    db.execute("CREATE TABLE t(v)")
+db.close()
+assert sorted(os.listdir(".")) == sorted(before + ["plain.db"])
+`, &guestAuthority{writable: true})
+	files, err := os.ReadDir(dir)
+	testutil.FailErr(t, "inspect guest files", err)
+	var names []string
+	for _, f := range files {
+		names = append(names, f.Name())
+	}
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Requests != 6 || resp.Workspace.Refused != 6 || !slices.Equal(names, []string{"plain.db"}) {
+		t.Fatalf("exit=%d stderr=%q stop=%+v usage=%+v files=%v", resp.ExitCode, resp.Stderr, resp.Stop, resp.Workspace, names)
 	}
 }
