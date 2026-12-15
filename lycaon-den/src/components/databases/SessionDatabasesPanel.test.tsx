@@ -91,6 +91,7 @@ it("announces changes from the active database owner and prioritizes lost access
   });
   render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="active" review={false} />);
   await click("Databases");
+  await click("Files and recovery");
   await screen.findByRole("button", { name: "Review recovery" });
   for (const name of ["Review recovery", "Review worker tables"]) {
     announce.mockClear();
