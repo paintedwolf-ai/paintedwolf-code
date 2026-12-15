@@ -40,8 +40,9 @@ type pendingLoopWake struct {
 	runID              string
 	revision           int64
 	leaseID            string
-	postTurnDrain      bool
-	recoverOwedOnRetry bool
+	postTurnDrain          bool
+	settlementContinuation bool
+	recoverOwedOnRetry     bool
 	retryEpisode       uint64
 	dedupKey           wakeDedupKey
 }

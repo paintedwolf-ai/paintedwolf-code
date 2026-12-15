@@ -613,14 +613,36 @@ type settlementContinuationState struct {
 	count int
 }
 
-func (l *Nudges) canAdmitHostContinuation(_ context.Context, sessionID string) bool {
-	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return false
+type hostContinuationEligibility uint8
+
+const (
+	hostContinuationUnconfigured hostContinuationEligibility = iota
+	hostContinuationAdmissible
+	hostContinuationDenied
+	hostContinuationLookupError
+)
+
+func (l *Nudges) hostContinuationStatus(ctx context.Context, sessionID string) (hostContinuationEligibility, error) {
+	if l == nil || strings.TrimSpace(sessionID) == "" || l.Turns == nil || l.Turns.loopDeps().RunPrompt == nil {
+		return hostContinuationUnconfigured, nil
 	}
 	if l.Waits.isExplicitlyStopped(sessionID) {
-		return false
+		return hostContinuationDenied, nil
 	}
-	return l.Turns != nil && l.Turns.loopDeps().RunPrompt != nil
+	if l.Admission == nil {
+		return hostContinuationAdmissible, nil
+	}
+	state, reason, _, err := l.Admission.evaluateSessionEligibility(ctx, sessionID, false)
+	if state == "" {
+		return hostContinuationAdmissible, nil
+	}
+	if reason == api.WakeReasonLookupFailed {
+		if err == nil {
+			err = fmt.Errorf("continuation admission lookup failed")
+		}
+		return hostContinuationLookupError, err
+	}
+	return hostContinuationDenied, nil
 }
 
 func (l *Nudges) resetSettlementContinuations(sessionID string) {
@@ -686,14 +708,15 @@ func (l *Nudges) scheduleSettlementContinuation(
 		ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(anchor.LoopWake))
 	}
 	pending := pendingLoopWake{
-		queue:         q,
-		ticket:        ticket,
-		wake:          anchor.LoopWake,
-		inform:        anchor.LoopWake,
-		runID:         key.runID,
-		seq:           seq,
-		raisedAt:      l.Waits.nowUTC(),
-		postTurnDrain: true,
+		queue:                  q,
+		ticket:                 ticket,
+		wake:                   anchor.LoopWake,
+		inform:                 anchor.LoopWake,
+		runID:                  key.runID,
+		seq:                    seq,
+		raisedAt:               l.Waits.nowUTC(),
+		postTurnDrain:          true,
+		settlementContinuation: true,
 	}
 	l.enqueuePending(sessionID, pending)
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)

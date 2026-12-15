@@ -62,6 +62,14 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		l.Nudges.deferPromptWake(ctx, sessionID, pending)
 		return false
 	}
+	var settlementBlockedReason api.WakeReason
+	defer func() {
+		if settlementBlockedReason != "" {
+			if onBlocked := l.Nudges.loopDeps().OnSettlementBlocked; onBlocked != nil {
+				onBlocked(ctx, sessionID, string(settlementBlockedReason))
+			}
+		}
+	}()
 	defer l.releasePromptActiveAndRedrain(ctx, sessionID)
 	wake := pending.wake
 	if l.Waits.isExplicitlyStopped(sessionID) {
@@ -86,17 +94,27 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	if l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return true
 	}
-	state, reason, _ := l.Admission.decision(ctx, sessionID)
+	state, reason, admErr := l.Admission.decision(ctx, sessionID)
 	busy := state == api.WakeStateDeferred
 	if busy {
 		l.Nudges.deferPromptWake(ctx, sessionID, pending)
 		return false
 	}
 	if state != "" && !busy {
-		if state == api.WakeStateHeld && isOwedParentWorkerWake(wake, pending.completingJobID) {
+		if state == api.WakeStateHeld && (isOwedParentWorkerWake(wake, pending.completingJobID) || pending.settlementContinuation) {
 			l.Nudges.holdWakeUntilRelease(ctx, sessionID, pending, reason)
 			l.Waits.parkForActiveHold(ctx, sessionID)
 			return true
+		}
+		if pending.settlementContinuation && reason == api.WakeReasonLookupFailed {
+			if admErr == nil {
+				admErr = fmt.Errorf("continuation admission lookup failed")
+			}
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, admErr)
+			return false
+		}
+		if pending.settlementContinuation {
+			settlementBlockedReason = reason
 		}
 		pending.ticket.Record(state, reason, "", "")
 		return true
@@ -122,6 +140,13 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 
 	runID := l.Facts.activeRunID(ctx, sessionID)
 	if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
+		if pending.settlementContinuation {
+			if reason == api.WakeReasonLookupFailed {
+				l.Nudges.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("continuation budget lookup failed"))
+				return false
+			}
+			settlementBlockedReason = reason
+		}
 		pending.ticket.Record(api.WakeStateDropped, reason, "", "")
 		return false
 	}

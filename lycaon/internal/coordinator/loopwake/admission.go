@@ -80,43 +80,11 @@ func (l *Admission) decision(ctx context.Context, sessionID string) (api.WakeSta
 	if l.Turns.hostTurnBlocked(ctx, sessionID) {
 		return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
 	}
-	deps := l.loopDeps()
-	if deps.GetSession == nil {
-		return api.WakeStateDropped, api.WakeReasonLookupFailed, nil
-	}
-	sess, err := deps.GetSession(ctx, sessionID)
-	if errors.Is(err, store.ErrSessionNotFound) {
-		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil
-	}
-	if err != nil {
-		return api.WakeStateDropped, api.WakeReasonLookupFailed, err
-	}
-	if sess == nil {
-		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil
-	}
-	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() {
-		return api.WakeStateDenied, api.WakeReasonLoopDisabled, nil
-	}
-	if deps.IsCoordinatorSession != nil && !deps.IsCoordinatorSession(ctx, sess) {
-		return api.WakeStateDenied, api.WakeReasonWrongSessionRole, nil
-	}
-	if deps.IsEscalated != nil && deps.IsEscalated(sessionID) {
-		return api.WakeStateDenied, api.WakeReasonEscalated, nil
-	}
-	if l.PromptExecutionActive(sessionID) {
-		return api.WakeStateDeferred, api.WakeReasonPromptActive, nil
+	state, reason, run, err := l.evaluateSessionEligibility(ctx, sessionID, true)
+	if state != "" {
+		return state, reason, err
 	}
 	source := l.Facts.loopDeps().WorkflowSource
-	if source == nil {
-		return api.WakeStateDropped, api.WakeReasonNoActiveRun, nil
-	}
-	run, err := source.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil {
-		return api.WakeStateDropped, api.WakeReasonLookupFailed, err
-	}
-	if run == nil || run.Status != api.WorkflowRunStatusRunning {
-		return api.WakeStateDropped, api.WakeReasonNoActiveRun, nil
-	}
 	awaiting, err := source.Approvals.HumanApprovalAwaiting(ctx, sessionID)
 	if err != nil {
 		return api.WakeStateDropped, api.WakeReasonLookupFailed, err
@@ -139,6 +107,53 @@ func (l *Admission) decision(ctx context.Context, sessionID string) (api.WakeSta
 		return api.WakeStateHeld, api.WakeReasonPendingUserInput, nil
 	}
 	return "", "", nil
+}
+
+// evaluateSessionEligibility checks session and workflow admission rules shared
+// by dispatch and settlement continuation.
+func (l *Admission) evaluateSessionEligibility(
+	ctx context.Context,
+	sessionID string,
+	checkPromptActive bool,
+) (api.WakeState, api.WakeReason, *api.WorkflowRun, error) {
+	deps := l.loopDeps()
+	if deps.GetSession == nil {
+		return api.WakeStateDropped, api.WakeReasonLookupFailed, nil, nil
+	}
+	sess, err := deps.GetSession(ctx, sessionID)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil, nil
+	}
+	if err != nil {
+		return api.WakeStateDropped, api.WakeReasonLookupFailed, nil, err
+	}
+	if sess == nil {
+		return api.WakeStateDropped, api.WakeReasonSessionMissing, nil, nil
+	}
+	if !deps.Limits(ctx, sess).CoordinatorLoopEnabled() {
+		return api.WakeStateDenied, api.WakeReasonLoopDisabled, nil, nil
+	}
+	if deps.IsCoordinatorSession != nil && !deps.IsCoordinatorSession(ctx, sess) {
+		return api.WakeStateDenied, api.WakeReasonWrongSessionRole, nil, nil
+	}
+	if deps.IsEscalated != nil && deps.IsEscalated(sessionID) {
+		return api.WakeStateDenied, api.WakeReasonEscalated, nil, nil
+	}
+	if checkPromptActive && l.PromptExecutionActive(sessionID) {
+		return api.WakeStateDeferred, api.WakeReasonPromptActive, nil, nil
+	}
+	source := l.Facts.loopDeps().WorkflowSource
+	if source == nil || source.Runs == nil {
+		return api.WakeStateDropped, api.WakeReasonNoActiveRun, nil, nil
+	}
+	run, err := source.Runs.ActiveBySession(ctx, sessionID)
+	if err != nil {
+		return api.WakeStateDropped, api.WakeReasonLookupFailed, nil, err
+	}
+	if run == nil || run.Status != api.WorkflowRunStatusRunning {
+		return api.WakeStateDropped, api.WakeReasonNoActiveRun, nil, nil
+	}
+	return "", "", run, nil
 }
 func (l *Admission) ConsumeBudget(ctx context.Context, sessionID, runID string) api.WakeReason {
 	if runID == "" {
