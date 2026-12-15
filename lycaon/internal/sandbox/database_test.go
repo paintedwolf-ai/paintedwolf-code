@@ -21,6 +21,7 @@ func TestDatabaseAuthorityRequiresBothLiveAndFrozenProfiles(t *testing.T) {
 	}{
 		{"no change", func(*sandbox.ToolProfile) {}, true, true},
 		{"ordinary project write restriction", func(p *sandbox.ToolProfile) { p.WriteGlobs = []string{"docs/**"} }, true, true},
+		{"unresolved overlay", func(p *sandbox.ToolProfile) { p.ReadGlobs = []string{"work/{self}/**"} }, false, false},
 		{"read overlay", func(p *sandbox.ToolProfile) { p.ReadGlobs = []string{"work/{job}/**"} }, false, false},
 		{"read-only effects", func(p *sandbox.ToolProfile) { p.CommandEffects = read }, false, false},
 		{"command excluded", func(p *sandbox.ToolProfile) { p.DenyTools = []string{"command"} }, false, false},

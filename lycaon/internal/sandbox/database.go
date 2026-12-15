@@ -18,7 +18,7 @@ func (b *Boundary) databaseCeiling(ctx context.Context, p ToolProfile) databaseC
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	write, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	return databaseCeiling{
-		key:    readScopeKey(p.ID, SubstituteScopeGlobs(p.ReadGlobs, ScopeTokensFromContext(ctx)), b.cfg),
+		key:    resolveScope(ctx, p.ReadGlobs).readKey(p.ID, b.cfg),
 		read:   p.CommandEffects.Allows(read),
 		write:  p.CommandEffects.Allows(write),
 		python: p.ToolAllowed("python"),
