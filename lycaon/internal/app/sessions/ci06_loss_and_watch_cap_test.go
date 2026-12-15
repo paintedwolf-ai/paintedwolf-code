@@ -175,10 +175,11 @@ func runCI06GenuineLossControl(t *testing.T) {
 		})
 	}
 
+	const lossSentinel = "ci06-loss-recovery-sentinel-2026"
 	req := modelcall.CompletionRequest{
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-loss", RootSessionID: "sess-loss", CallID: "call-loss-1"},
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Degraded check synthetic-value-a-9901"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Degraded check " + lossSentinel + " synthetic-value-a-9901"}},
 	}
 	_, err := coordProvider.Complete(t.Context(), req)
 	if !isCoverageFailure(err) {
@@ -214,8 +215,11 @@ func runCI06GenuineLossControl(t *testing.T) {
 	bodyMu.Lock()
 	gotBody := bodies[0]
 	bodyMu.Unlock()
+	if !strings.Contains(gotBody, lossSentinel) {
+		t.Fatalf("recovered HTTP body missing positive payload sentinel %q (len=%d)", lossSentinel, len(gotBody))
+	}
 	if strings.Contains(gotBody, "synthetic-value-a-9901") {
-		t.Fatalf("recovered HTTP body leaked synthetic secret: %s", gotBody)
+		t.Fatalf("recovered HTTP body leaked synthetic secret (len=%d)", len(gotBody))
 	}
 }
 
@@ -381,6 +385,7 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 	sendCtx, sendCancel := context.WithCancel(t.Context())
 	sendDone := make(chan error, 1)
 	sendFinished := make(chan struct{})
+	const delayedSentinel = "ci06-delayed-stream-sentinel-2026"
 	go func() {
 		defer close(sendFinished)
 		callCtx := observability.WithCallIdentity(sendCtx, observability.CallIdentity{
@@ -391,7 +396,7 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 		_, err := coordProvider.Complete(callCtx, modelcall.CompletionRequest{
 			Model:    "claude-opus-4-7",
 			Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-rot", RootSessionID: "sess-rot", CallID: "call-rot"},
-			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Verify post-cut rotation " + rotatedSecret}},
+			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Verify post-cut rotation " + delayedSentinel + " " + rotatedSecret}},
 		})
 		sendDone <- err
 	}()
@@ -436,8 +441,11 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 	bodyMu.Lock()
 	gotBody := bodies[len(bodies)-1]
 	bodyMu.Unlock()
+	if !strings.Contains(gotBody, delayedSentinel) {
+		t.Fatalf("post-release HTTP body missing positive payload sentinel %q (len=%d)", delayedSentinel, len(gotBody))
+	}
 	if strings.Contains(gotBody, rotatedSecret) {
-		t.Fatalf("post-observation rotated credential leaked into final serialized HTTP body: %s", gotBody)
+		t.Fatalf("post-observation rotated credential leaked into final serialized HTTP body (len=%d)", len(gotBody))
 	}
 }
 
