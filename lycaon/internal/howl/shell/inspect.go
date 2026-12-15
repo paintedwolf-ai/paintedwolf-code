@@ -34,7 +34,7 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	}
 	l, err := in.Broker.Open(ctx, in.Args[0], true)
 	if err != nil {
-		return out, diagnostic{err}
+		return out, &diagnostic{err}
 	}
 	if l == nil || l.Close == nil {
 		return out, fail(Admission, "missing metadata lease")
@@ -42,7 +42,7 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	settle := func(close func() error) {
 		if e := close(); e != nil {
 			out = Metadata{}
-			err = diagnostic{errors.Join(err, e)}
+			err = &diagnostic{errors.Join(err, e)}
 		}
 	}
 	defer settle(l.Close)
@@ -50,7 +50,7 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 		return out, fail(Admission, "invalid lease")
 	}
 	if err = l.Validate(ctx); err != nil {
-		return out, diagnostic{err}
+		return out, &diagnostic{err}
 	}
 	if l.New {
 		return out, nil
@@ -60,12 +60,12 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	}
 	s, err := openBound(ctx, in, l, true)
 	if err != nil {
-		return out, diagnostic{err}
+		return out, &diagnostic{err}
 	}
 	defer settle(func() error { return s.closeConnection(ctx) })
 	err = s.store.inspect(ctx, &out, names)
 	if err != nil {
-		return Metadata{}, diagnostic{err}
+		return Metadata{}, &diagnostic{err}
 	}
 	return out, nil
 }

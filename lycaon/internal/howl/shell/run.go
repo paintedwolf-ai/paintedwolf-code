@@ -25,7 +25,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 	defer func() {
 		if err != nil {
 			result.Status = 1
-			err = diagnostic{err}
+			err = &diagnostic{err}
 			fmt.Fprintf(in.Stderr, "sqlite3: %.512s\n", err.Error())
 		} else if result.Partial() {
 			result.Status = 3

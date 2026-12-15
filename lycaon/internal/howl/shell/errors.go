@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"reflect"
 
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
@@ -143,8 +143,8 @@ func prepareError(tokens []string, err error) error {
 // Keep the typed causes available to the host through errors.As and Is.
 type diagnostic struct{ cause error }
 
-func (e diagnostic) Unwrap() error { return e.cause }
-func (e diagnostic) Error() string {
+func (e *diagnostic) Unwrap() error { return e.cause }
+func (e *diagnostic) Error() string {
 	var stmt *StatementError
 	if errors.As(e.cause, &stmt) {
 		return fmt.Sprintf("statement %d: %s", stmt.Index, Kind(e.cause))
@@ -162,29 +162,19 @@ type lookupFailure struct {
 func (e *lookupFailure) Error() string { return string(UnknownObject) }
 func (e *lookupFailure) Unwrap() error { return e.cause }
 
-// directCause limits typed recovery to the immediate node. errors.AsType
-// alone would also accept a matching branch of a joined cleanup failure.
-func directCause[T error](err error) (T, bool) {
-	if reflect.TypeOf(err) != reflect.TypeFor[T]() {
-		var zero T
-		return zero, false
-	}
-	return errors.AsType[T](err)
-}
-
 // Discovery identifies a failed, isolated name lookup. Deliberately require
 // Run's exact error chain: a joined cleanup failure cannot inform recovery.
 func Discovery(err error) (string, bool) {
-	d, ok := directCause[diagnostic](err)
-	if !ok {
+	d := errornode.Direct[*diagnostic](err)
+	if d == nil {
 		return "", false
 	}
-	st, ok := directCause[*StatementError](d.cause)
-	if !ok || st == nil || st.Index != 1 {
+	st := errornode.Direct[*StatementError](d.cause)
+	if st == nil || st.Index != 1 {
 		return "", false
 	}
-	e, ok := directCause[*lookupFailure](st.Err)
-	if !ok || e == nil {
+	e := errornode.Direct[*lookupFailure](st.Err)
+	if e == nil {
 		return "", false
 	}
 	return e.relation, true

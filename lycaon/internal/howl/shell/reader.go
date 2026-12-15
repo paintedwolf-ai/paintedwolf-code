@@ -45,10 +45,10 @@ func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
 	in.AdmitWrite = nil
 	s, err := openWorkspace(ctx, in, in.Args[0], true)
 	if err != nil {
-		return nil, diagnostic{err}
+		return nil, &diagnostic{err}
 	}
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
-		return nil, diagnostic{errors.Join(err, s.close(ctx))}
+		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
@@ -72,7 +72,7 @@ func (r *Reader) Close() error {
 	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	if err != nil {
-		return diagnostic{err}
+		return &diagnostic{err}
 	}
 	return nil
 }
@@ -89,7 +89,7 @@ func (r *Reader) Rollback() error {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
 	if err := r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}); err != nil {
-		return diagnostic{err}
+		return &diagnostic{err}
 	}
 	return nil
 }
@@ -188,7 +188,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		s.params = params
 		defer func() { s.reader = nil; s.params = Parameters{}; s.bindings = nil; s.arguments = nil }()
 		if err := s.statement(r.ctx, text, toks); err != nil {
-			cur.err = diagnostic{err}
+			cur.err = &diagnostic{err}
 		}
 	}()
 	select {
