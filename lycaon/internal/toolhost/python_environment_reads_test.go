@@ -681,7 +681,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 
 	runCopy := func(askMode bool) (string, error) {
 		return f.Invoke(t, ctx, "command", map[string]any{
-			"command": `cp "$OUTPUT_DIR/` + retainedRel + `" "$SCRATCH_DIR/retained-copy.txt"`,
+			"command": `cp "$output/` + retainedRel + `" "$scratch/retained-copy.txt"`,
 		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			tc.Host.SessionScratchDir = scratchDir
 			tc.Host.SessionOutputDir = outputDir
@@ -825,7 +825,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	// and verify the conservative custody marker propagates onto the copy!
 	urlLessRel := strings.TrimPrefix(stdoutOutputPath, "@output/")
 	cpURLLessRaw, err := f.Invoke(t, ctx, "command", map[string]any{
-		"command": `cp "$OUTPUT_DIR/` + urlLessRel + `" "$SCRATCH_DIR/urlless-copy.txt"`,
+		"command": `cp "$output/` + urlLessRel + `" "$scratch/urlless-copy.txt"`,
 	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Host.SessionScratchDir = scratchDir
 		tc.Host.SessionOutputDir = outputDir
