@@ -112,7 +112,7 @@ func (c *targetedSpellingCache) invalidate(parentRel string) {
 	delete(c.enumerated, parentRel)
 }
 
-func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats, batch *credentialBatch) error {
+func (s credentialScanner) retireUnseenInScope(ctx context.Context, root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats, batch *credentialBatch) error {
 	// Snapshot known paths before staging deletions so failures retain uncommitted
 	// entries for the next full reconciliation.
 	normScope := foldedNormalizedPath(scope)
@@ -131,7 +131,7 @@ func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credent
 		// aliases are retired cleanly.
 		normKnown := foldedNormalizedPath(known)
 		if normKnown == normScope || strings.HasPrefix(normKnown, normScope+"/") {
-			retire, err := i.shouldRetireCaseAlias(ctx, root, rootHandle, known, seen, walkedDirs, spellingCache, stats)
+			retire, err := s.shouldRetireCaseAlias(ctx, root, rootHandle, known, seen, walkedDirs, spellingCache, stats)
 			if err != nil {
 				return err
 			}
@@ -153,9 +153,9 @@ func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credent
 // same file in seen. Any non-ErrNotExist lookup or ReadDir error is propagated
 // so uncertain reconciliation blocks readiness rather than silently retiring or
 // leaving stale membership.
-func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
-	if i.onAnchoredHook != nil {
-		i.onAnchoredHook("before_alias_lookup", known)
+func (s credentialScanner) shouldRetireCaseAlias(ctx context.Context, root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
+	if s.onAnchoredHook != nil {
+		s.onAnchoredHook("before_alias_lookup", known)
 	}
 	knownInfo, err := anchoredLstatByComponents(rootHandle, known)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -189,7 +189,7 @@ func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *crede
 		if walkedDirs[parentRel] {
 			return true, nil
 		}
-		exists, existsErr := i.exactSpellingExistsInRoot(ctx, root, rootHandle, known, spellingCache, stats)
+		exists, existsErr := s.exactSpellingExistsInRoot(ctx, root, rootHandle, known, spellingCache, stats)
 		if existsErr != nil {
 			return false, existsErr
 		}
@@ -245,7 +245,7 @@ func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, er
 	return nil, fs.ErrNotExist
 }
 
-func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *credentialRoot, rootHandle *os.Root, rel string, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
+func (s credentialScanner) exactSpellingExistsInRoot(ctx context.Context, root *credentialRoot, rootHandle *os.Root, rel string, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
 	segments := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
 	cur := rootHandle
 	ownCur := false
@@ -256,7 +256,7 @@ func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *c
 	}()
 	curRel := "."
 	for idx, seg := range segments {
-		names, err := i.listTargetedDirMatches(ctx, root, cur, curRel, seg, stats, spellingCache)
+		names, err := s.listTargetedDirMatches(ctx, root, cur, curRel, seg, stats, spellingCache)
 		if err != nil {
 			return false, qualifyAnchoredPathError(curRel, err)
 		}
@@ -291,7 +291,7 @@ func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *c
 // match requested targeted segments for dirRel. Ordinary filenames are discarded
 // as each ReadDir batch streams so wide directories do not retain unrelated
 // names, while repeated targeted lookups in the same batch share one listing.
-func (i *credentialIndex) listTargetedDirMatches(
+func (s credentialScanner) listTargetedDirMatches(
 	ctx context.Context,
 	root *credentialRoot,
 	dirRoot *os.Root,
@@ -336,7 +336,7 @@ func (i *credentialIndex) listTargetedDirMatches(
 			}
 		}
 		if len(entries) > 0 {
-			i.reportWorkUnit(root, uint64(len(entries)))
+			s.reportWork(root, uint64(len(entries)))
 		}
 		if errors.Is(readErr, io.EOF) {
 			if cache != nil {
@@ -358,7 +358,7 @@ func (i *credentialIndex) listTargetedDirMatches(
 // It invalidates any cached parent listing, streams the directory freshly, and
 // matches by verified file identity (os.SameFile). Unresolved or ambiguous
 // lookups fail closed with errCredentialIdentityMismatch.
-func (i *credentialIndex) resolveSegmentByIdentity(
+func (s credentialScanner) resolveSegmentByIdentity(
 	ctx context.Context,
 	root *credentialRoot,
 	dirRoot *os.Root,
@@ -415,7 +415,7 @@ func (i *credentialIndex) resolveSegmentByIdentity(
 			}
 		}
 		if len(entries) > 0 {
-			i.reportWorkUnit(root, uint64(len(entries)))
+			s.reportWork(root, uint64(len(entries)))
 		}
 		if errors.Is(readErr, io.EOF) {
 			break
@@ -454,7 +454,7 @@ func (i *credentialIndex) resolveSegmentByIdentity(
 // aliases or stale cached listings) fall back to verified identity resolution.
 // Unresolved or ambiguous paths always fail closed with
 // errCredentialIdentityMismatch rather than silently retiring.
-func (i *credentialIndex) resolveCanonicalTargetedPath(
+func (s credentialScanner) resolveCanonicalTargetedPath(
 	ctx context.Context,
 	root *credentialRoot,
 	rootHandle *os.Root,
@@ -473,7 +473,7 @@ func (i *credentialIndex) resolveCanonicalTargetedPath(
 	curRel := "."
 	resolved := make([]string, 0, len(segments))
 	for idx, seg := range segments {
-		names, listErr := i.listTargetedDirMatches(ctx, root, cur, curRel, seg, stats, spellingCache)
+		names, listErr := s.listTargetedDirMatches(ctx, root, cur, curRel, seg, stats, spellingCache)
 		if listErr != nil {
 			return "", "", qualifyAnchoredPathError(curRel, listErr)
 		}
@@ -491,7 +491,7 @@ func (i *credentialIndex) resolveCanonicalTargetedPath(
 			case 1:
 				chosen = matches[0]
 			case 0:
-				idName, idErr := i.resolveSegmentByIdentity(ctx, root, cur, curRel, seg, stats, spellingCache)
+				idName, idErr := s.resolveSegmentByIdentity(ctx, root, cur, curRel, seg, stats, spellingCache)
 				if idErr != nil {
 					return "", "", idErr
 				}

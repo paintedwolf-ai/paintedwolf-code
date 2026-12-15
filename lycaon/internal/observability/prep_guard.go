@@ -143,11 +143,6 @@ func WithPrepStallObserver(ctx context.Context, fn func(PrepStallSnapshot)) cont
 	return context.WithValue(ctx, prepStallObserverKey{}, fn)
 }
 
-// HasPrepStallObserver reports whether ctx already carries a stall observer.
-func HasPrepStallObserver(ctx context.Context) bool {
-	return prepStallObserverFromContext(ctx) != nil
-}
-
 func prepStallObserverFromContext(ctx context.Context) func(PrepStallSnapshot) {
 	if ctx == nil {
 		return nil
