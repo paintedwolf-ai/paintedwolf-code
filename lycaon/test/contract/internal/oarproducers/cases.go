@@ -42,6 +42,7 @@ const (
 	entryBlock
 	entryAfterTool
 	entryCredential
+	entryPublication
 )
 
 // caseEntry is the production hook that delivers an anchor's occurrences and
@@ -62,6 +63,7 @@ type caseEntry struct {
 var caseEntries = map[string]caseEntry{
 	oar.AnchorToolRejected:             {entryRejected, []string{RecipientCoordinator, RecipientWorker, RecipientUnscoped}, "command"},
 	oar.AnchorToolPost:                 {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
+	oar.AnchorReferencePublication:     {entryPublication, []string{RecipientCoordinator, RecipientUnscoped}, "python"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
 	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
@@ -933,6 +935,8 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			facts.IndexWatch = snap
 		}
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", o.count, facts)
+	case entryPublication:
+		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", 1, publicationFacts())
 	case entryCredential:
 		if o.harvested {
 			for _, root := range []string{o.sessID, "coord-parent-" + o.sessID} {

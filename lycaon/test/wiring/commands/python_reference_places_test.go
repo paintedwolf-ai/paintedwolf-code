@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -107,8 +109,14 @@ func TestPythonReferencePlacesSurviveCommandAndDirectStops(t *testing.T) {
 		for _, stop := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stopped=%v", entry, stop), func(t *testing.T) {
 				run, ref := pythonRecordSession(t)
-				code := `import os,sys,requests
+				code := fmt.Sprintf(`import os,sys,requests
 def test_places():
+    try:
+        os.stat(%q)
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError('unexpected mount')
     ref = os.environ['GRAFANA_PASS']
     print(ref,flush=True)
     print(ref,file=sys.stderr,flush=True)
@@ -118,7 +126,7 @@ def test_places():
         requests.get('http://fixture.invalid/ordinary',data='plain')
 if __name__ == '__main__':
     test_places()
-`
+`, "/"+uuid.NewString())
 				run.seed(t, "test_places.py", code)
 				arg := "ok"
 				if stop {
@@ -143,6 +151,14 @@ if __name__ == '__main__':
 					want = append(want, pythonruntime.ReferencePlace{Kind: "file", Path: "places.txt", Count: 1})
 				}
 				recordPlaces(t, result, want...)
+				if outsideAttempts(t, result) < 1 {
+					t.Fatal("missing denied operation")
+				}
+				for _, code := range []string{toolrejection.SecretReferenceNotResolvedCode, toolrejection.PythonPathOutsideFoldersCode} {
+					if strings.Count(result.Content, hostmarker.CodeLine+" "+code) != 1 {
+						t.Fatalf("expected one inline advisory for %s", code)
+					}
+				}
 				if stop {
 					found := false
 					for _, f := range result.Feedback {

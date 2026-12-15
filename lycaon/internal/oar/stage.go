@@ -19,7 +19,7 @@ func StageFromAnchor(anchor string) Stage {
 	switch anchor {
 	case AnchorToolHandler, AnchorToolRejected:
 		return StageToolHandler
-	case AnchorToolPost:
+	case AnchorToolPost, AnchorReferencePublication:
 		return StagePostTool
 	case AnchorCoordinatorPostTurn, AnchorCoordinatorCloseoutCheck, AnchorCoordinatorMidTurnNote, CoreAnchorAgentPostTurn:
 		return StagePostTurn

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -140,6 +141,11 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 	})
 	if !postFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || postOut == "ok" {
 		t.Fatalf("tool.post_invoke positive witness facts=%+v out=%q", postFacts, postOut)
+	}
+	publication := guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}})
+	_, reported := h.policy.AfterTool(ctx, cell.sess, "command", nil, "ok", 1, publication)
+	if !reported.RenderedCode(toolrejection.SecretReferenceNotResolvedCode) || len(reported.Feedback) != 1 {
+		t.Fatalf("expected one inline publication advisory, got %v", reported.Codes)
 	}
 	cleanOut, cleanFacts := h.policy.AfterTool(ctx, cell.sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
 		Confine: confine.Observation{Applied: true, FailedStages: []string{}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{}}},
@@ -295,7 +301,7 @@ func verifyUnknownReachAndEmptyCollections(t *testing.T, h *hookProducerHarness,
 		t.Fatal("bare context must leave gc.Reach.Known() == false")
 	}
 	for _, anchor := range expectedActiveHooks {
-		if anchor == oar.AnchorWorkerReportCheck || anchor == oar.AnchorCredentialAssignment {
+		if anchor == oar.AnchorWorkerReportCheck || anchor == oar.AnchorCredentialAssignment || anchor == oar.AnchorReferencePublication {
 			continue
 		}
 		res, err := h.pipeline.EvaluateBlock(t.Context(), anchor, gc)
