@@ -29,6 +29,10 @@ func assembleSQLite(image *verifiedImage) []byte {
 	if image == nil || image.manifest == nil {
 		return nil
 	}
+	bundle, err := LoadBundledEngineManifest()
+	if err != nil || bundle.Image == nil || bundle.Image.ImageID != image.manifest.ImageID {
+		return nil
+	}
 	p, err := resolveInsideDir(image.imageDir, image.manifest.Interpreter.StdlibPath+"/"+sqliteModulePath)
 	if err != nil {
 		return nil

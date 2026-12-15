@@ -88,7 +88,11 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 			// A failed schema check must never leave a queryable peer in a long-lived reader.
 			if _, drop := s.store.c.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE \""+alias+"\""); drop != nil {
 				err = errors.Join(err, drop)
-				// Leave the failed alias under lease but unreachable until connection teardown.
+				// Keep the lease until teardown and poison the reader. Even a
+				// subsequent query of main must not run with an untrusted peer.
+				if s.reader != nil {
+					s.reader.owner.cancel()
+				}
 				delete(s.store.policy.Schemas, alias)
 				s.module.Unbind(alias)
 				return
