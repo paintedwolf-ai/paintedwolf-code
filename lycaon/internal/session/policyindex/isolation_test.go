@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/governance"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -127,7 +128,7 @@ func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 		return []governance.ResolvedAgentsMD{{Path: "FRESH_NEW.md"}}, nil
 	})
 
-	oldBuild, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
+	oldBuild, _ := m.startOrJoinBuild(observability.CallIdentity{}, sess.ID, rootPath)
 	testutil.AwaitClosed(t, "old build entered", oldEntered)
 
 	// Forget while old build is in flight, then immediately re-admit the same session ID.
@@ -198,7 +199,7 @@ func TestPolicyIndexConcurrentAdmissionAndCloseDrainsBeforeReturn(t *testing.T) 
 
 	// No new starts may occur after Close.
 	before := starts.Load()
-	b, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
+	b, _ := m.startOrJoinBuild(observability.CallIdentity{}, sess.ID, rootPath)
 	<-b.done
 	if b.err == nil {
 		t.Fatal("build admitted after Close unexpectedly succeeded")
