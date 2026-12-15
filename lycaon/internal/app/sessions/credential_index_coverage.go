@@ -201,36 +201,35 @@ func (i *credentialIndex) proofStillValidLocked(p pendingIrrelevantProof, cov re
 // probe, resamples coverage and root FS identity, and re-acquires i.mu. On
 // return with withdrawn==false && current==false, i.mu remains held for the
 // caller to proceed into waiting.
-func (i *credentialIndex) confirmAwaitStructuralProof(root *credentialRoot, preCov repochange.CredentialWatchCoverage, proof pendingIrrelevantProof) (withdrawn, current bool) {
+func (i *credentialIndex) confirmAwaitStructuralProof(root *credentialRoot, preCov repochange.CredentialWatchCoverage, proof pendingIrrelevantProof) (withdrawn, current bool, postCov repochange.CredentialWatchCoverage) {
 	rootPath, expectedID := root.path, root.fsIdentity
 	i.mu.Unlock()
 	verified := verifyStructuralIrrelevant(rootPath, expectedID, proof.structuralPaths)
 	if i.onAfterStructuralProbe != nil {
 		i.onAfterStructuralProbe(root.id)
 	}
-	var postCov repochange.CredentialWatchCoverage
+	postCov = i.sampleCoverage(rootPath)
 	var postInfo fs.FileInfo
 	var statErr error
 	if verified {
-		postCov = i.sampleCoverage(rootPath)
 		postInfo, statErr = os.Lstat(rootPath)
 	}
 	i.mu.Lock()
 	if root.withdrawn {
 		i.mu.Unlock()
-		return true, false
+		return true, false, postCov
 	}
 	if verified && statErr == nil && sameRootFSIdentity(root.fsIdentity, postInfo) &&
 		sameSampledCoverage(preCov, postCov) && i.proofStillValidLocked(proof, postCov) {
 		i.mu.Unlock()
-		return false, true
+		return false, true, postCov
 	}
 	if statErr == nil && sameRootFSIdentity(root.fsIdentity, postInfo) &&
 		sameSampledCoverage(preCov, postCov) && i.currentLocked(root, postCov) {
 		i.mu.Unlock()
-		return false, true
+		return false, true, postCov
 	}
-	return false, false
+	return false, false, postCov
 }
 
 // coverageInvalid reports whether root's watcher coverage requires a full
