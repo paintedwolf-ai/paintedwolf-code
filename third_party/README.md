@@ -17,7 +17,9 @@ Swift recovery must inspect erroneous `if_statement` and `while_statement`
 parents even when those statement nodes exist. Otherwise, an optional-binding
 condition can absorb its body as a trailing closure and prevent recovery of the
 complete source. The existing recovery pass reparses with synthetic parentheses
-and remaps the tree to the original source coordinates.
+and remaps the tree to the original source coordinates. Recovery also handles
+an intact nested condition under an error node and brackets only the final
+expression in a comma-separated list of conditions.
 
 The PowerShell grammar requires a statement in its program production, rejecting
 valid scripts containing only comments or whitespace. The local compatibility
@@ -30,6 +32,14 @@ errors. Regression cases live in
 TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
+
+The language's existing immutable parser tables also own recovery lookup.
+All inputs are dense or small action tables and counts already in that
+memo's read set. The memo is scoped to a loaded grammar. No source, tree,
+scanner, timeout or cancellation state is shared. The derived-table tests
+cover fresh builds, post-load changes, concurrent first use, separate
+grammars and retained bytes. Run them through the repository scheduler
+with the package github.com/odvcencio/gotreesitter.
 
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent

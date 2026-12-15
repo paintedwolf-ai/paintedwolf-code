@@ -47,6 +47,7 @@ func TestParserDerivedTablesMatchFreshBuilds(t *testing.T) {
 	lang := derivedTablesTestLanguage(t)
 	derived := lang.acquireParserDerivedTables()
 
+	checkRecoveryTables(t, lang, derived)
 	freshSmallTokenLookup := buildSmallTokenLookup(lang)
 	if !reflect.DeepEqual(derived.smallTokenLookup, freshSmallTokenLookup) {
 		t.Fatal("memoized smallTokenLookup differs from a fresh build")
@@ -216,6 +217,7 @@ func TestParserDerivedTablesReadOnlyPostLoadMutableFields(t *testing.T) {
 	lang.ExternalScanner = nil
 
 	rebuilt := buildParserDerivedTables(lang)
+	checkRecoveryTables(t, lang, derived)
 	if !reflect.DeepEqual(derived.classifiedActions, rebuilt.classifiedActions) {
 		t.Fatal("classifiedActions changed after a post-load mutation")
 	}
@@ -258,6 +260,11 @@ func TestParserDerivedTablesFootprint(t *testing.T) {
 	derived := lang.acquireParserDerivedTables()
 
 	var retained uintptr
+	retained += uintptr(cap(derived.hasRecoverState) + cap(derived.hasRecoverSymbol))
+	retained += uintptr(cap(derived.recoverByState)) * unsafe.Sizeof([]recoverSymbolAction{})
+	for _, row := range derived.recoverByState {
+		retained += uintptr(cap(row)) * unsafe.Sizeof(recoverSymbolAction{})
+	}
 	for _, row := range derived.smallTokenLookup {
 		retained += unsafe.Sizeof(row) + uintptr(len(row))*unsafe.Sizeof(uint16(0))
 	}
@@ -280,5 +287,45 @@ func TestParserDerivedTablesFootprint(t *testing.T) {
 	const ceiling = 4 << 20 // 4 MiB, an order-of-magnitude guard, not a tight bound
 	if retained > ceiling {
 		t.Fatalf("derived tables retain %d bytes per Language, ceiling %d", retained, ceiling)
+	}
+}
+
+func checkRecoveryTables(t *testing.T, lang *Language, derived *parserDerivedTables) {
+	t.Helper()
+	rows, states, symbols := buildRecoverActionsByState(lang)
+	if !reflect.DeepEqual(derived.recoverByState, rows) || !reflect.DeepEqual(derived.hasRecoverState, states) || !reflect.DeepEqual(derived.hasRecoverSymbol, symbols) {
+		t.Fatal("memoized recovery tables differ from an independent build")
+	}
+}
+
+func TestParserDerivedTablesRecoveryIsolation(t *testing.T) {
+	lang := buildArithmeticRecoverLanguage()
+	other := buildArithmeticLanguage()
+	parsers := make([]*Parser, 8)
+	var workers sync.WaitGroup
+	for i := range parsers {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			parsers[i] = NewParser(lang)
+		}()
+	}
+	workers.Wait()
+	first := parsers[0]
+	for _, p := range parsers {
+		if &p.recoverByState[2][0] != &first.recoverByState[2][0] ||
+			&p.hasRecoverState[0] != &first.hasRecoverState[0] ||
+			&p.hasRecoverSymbol[0] != &first.hasRecoverSymbol[0] {
+			t.Fatal("recovery backing arrays rebuilt per parser")
+		}
+		if _, ok := p.recoverActionForState(2, 3); !ok {
+			t.Fatal("lost symbol-specific recovery action")
+		}
+	}
+	lang.CompactRecoverEOFCertified = !lang.CompactRecoverEOFCertified
+	checkRecoveryTables(t, lang, lang.acquireParserDerivedTables())
+	checkRecoveryTables(t, other, other.acquireParserDerivedTables())
+	if _, ok := NewParser(other).recoverActionForState(2, 3); ok {
+		t.Fatal("borrowed recovery action from another grammar")
 	}
 }
