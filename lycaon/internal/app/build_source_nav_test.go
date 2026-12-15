@@ -715,21 +715,25 @@ func assertEndToEndReachReadAndControls(
 			SessionOutputViews: outputViews,
 		},
 	}
-	// A first delivery may legitimately publish an indexing generation.
-	// Reopen the authorized selector until the fixture's eligible file has
-	// settled, then validate evidence independently of its publication order.
-	var reachBytes []byte
-	testutil.WaitFor(t, "caller capture settled", func() bool {
-		resolvedReach, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
-		testutil.FailErr(t, "authorized ResolveRead of "+pointer, err)
-		reachBytes, err = resolvedReach.ReadBounded(1 << 20)
-		testutil.FailErr(t, "ReadBounded of "+pointer, err)
-		return strings.Contains(string(reachBytes), " pending=0 ")
-	})
-	if !strings.Contains(string(reachBytes), "caller/use.go") || !strings.Contains(string(reachBytes), "Alpha") {
-		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, string(reachBytes))
+	// Binding preparation is asynchronous. Read the published path through
+	// its original session grant until its complete generation arrives.
+	first, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
+	testutil.FailErr(t, "resolve initial caller generation", err)
+	raw, err := first.ReadBounded(1 << 20)
+	testutil.FailErr(t, "read initial caller generation", err)
+	reachBody := string(raw)
+	if strings.HasPrefix(reachBody, "state: partial\n") {
+		if !strings.Contains(reachBody, "eligible=1 ") || !strings.Contains(reachBody, "skipped=0") {
+			t.Fatalf("unexpected caller inventory: %s", reachBody)
+		}
+		reachBody = waitBoundSelector(t, ownTC, pointer)
 	}
-
+	if !strings.HasPrefix(reachBody, "state: complete\n") || !strings.Contains(reachBody, "pending=0 skipped=0") {
+		t.Fatalf("incomplete caller generation: %s", reachBody)
+	}
+	if !strings.Contains(reachBody, "caller/use.go") || !strings.Contains(reachBody, "Alpha") {
+		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, reachBody)
+	}
 	shellReachPath := "$output/" + strings.TrimPrefix(pointer, "@output/")
 	out2 := callDocumentProgram(t, f, "cd pkg && cat target.go && cat "+shellReachPath)
 	if out2.Status != 0 {
