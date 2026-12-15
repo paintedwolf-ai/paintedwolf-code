@@ -247,3 +247,23 @@ func TestProgramModeReachSeparatesReadOnlyTarListingFromExtractionAndGitConfig(t
 		t.Fatal("git_without_config must allow generic git/git status while denying git config")
 	}
 }
+
+func TestNativeAdmissionRequiresUnambiguousBeforeEffectProof(t *testing.T) {
+	denied := &toolrejection.ToolReject{Code: "TOOL_PROFILE_DENIED", BeforeEffect: true}
+	unproven := &toolrejection.ToolReject{Code: denied.Code}
+	for _, tc := range []struct {
+		err  error
+		want toolcontract.EffectCertainty
+	}{
+		{denied, toolcontract.NoEffect},
+		{unproven, toolcontract.EffectUnknown},
+		{context.Canceled, toolcontract.EffectUnknown},
+		{errors.Join(denied, context.DeadlineExceeded), toolcontract.EffectUnknown},
+		{errors.Join(unproven, denied), toolcontract.EffectUnknown},
+	} {
+		got := nativeAdmissionFailure(tc.err, toolcontract.EffectUnknown)
+		if got.EffectCertainty != tc.want {
+			t.Errorf("admission %v certainty=%v want=%v", tc.err, got.EffectCertainty, tc.want)
+		}
+	}
+}

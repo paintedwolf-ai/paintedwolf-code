@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -145,7 +146,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			outsideGate = true
 		}
 	}
-	requireListingBlockedAtApproval(t, raw, err, "")
+	requireListingBlockedAtApproval(t, raw, err, isolation.CodeApprovalUnavailable)
 	if !outsideGate || strings.Contains(raw, "not-visible") || launches.Load() != 0 {
 		t.Fatalf("outside review=%+v launches=%d result=%s", reviews, launches.Load(), raw)
 	}
@@ -164,7 +165,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		if !policy || launches.Load() != 0 {
 			t.Fatalf("missing %s %+v", effect, reviews)
 		}
-		want := ""
+		want := isolation.CodeApprovalUnavailable
 		if effect == settings.ApprovalEffectDeny {
 			want = hitl.CodeApprovalRuleDenied
 		}
@@ -257,8 +258,7 @@ func requireDatabasePathRefusal(t *testing.T, script, raw string, err error, exp
 	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
 }
 
-// Native dispatch marks an entered approval boundary uncertain even when the
-// owner has not run. Verify both the policy decision (in the caller) and the
+// Verify the policy decision (in the caller) and the
 // absence of any invocation, publication, or completed operation.
 func requireListingBlockedAtApproval(t *testing.T, raw string, err error, code string) {
 	t.Helper()
@@ -266,7 +266,7 @@ func requireListingBlockedAtApproval(t *testing.T, raw string, err error, code s
 	var out command.ProgramOutcome
 	testutil.FailErr(t, "decode listing policy", json.Unmarshal([]byte(raw), &out))
 	if out.ProgramID == "" || out.Status == 0 || out.StopCode != code || out.Stdout != "" ||
-		out.ExecutedChildren != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 1 || out.NativeGaps != 0 {
+		out.ExecutedChildren != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
 		t.Fatalf("unexpected policy receipt: %+v", out)
 	}
 	for _, execution := range out.NonzeroExecutions {
