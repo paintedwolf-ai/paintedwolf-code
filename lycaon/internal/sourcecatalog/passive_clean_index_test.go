@@ -250,6 +250,11 @@ func TestPassiveOpenReadyIndexDirtyEditRevokedAuthorityDetachedAndReplacedRoot(t
 
 		// Mutate file and signal invalidation deterministically.
 		writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
+		// Drain the real edit before signaling the explicit invalidation. A
+		// delayed observer would correctly revoke the rebuilt warm result.
+		if status := repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second); status != repochange.SettleQuiet {
+			t.Fatalf("settle dirty edit watcher delivery: %v", status)
+		}
 		repochange.Advance(root.Path)
 		cat.InvalidateRoot(root.Path, "a.go")
 
