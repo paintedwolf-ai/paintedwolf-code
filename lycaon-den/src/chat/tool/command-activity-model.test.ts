@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { CommandActivity, CommandActivityStep, CommandProgramReceipt } from "../../api/types.ts";
+import { COMMAND_ACTIVITY_PHASE } from "../../api/vocab.generated.ts";
+import type { CommandActivity, CommandActivityPhase, CommandActivityStep, CommandProgramReceipt } from "../../api/types.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import { FORM_PROGRAM_TOOLS } from "./command-activity-facts.ts";
@@ -206,19 +207,59 @@ it("advances the headline by phase and never downgrades", () => {
 
 it("ranks the span headline by the declared phase, then the declared tier", () => {
  const headline = (...facts: CommandActivity[]) => commandActivityHeadline(createCommandActivityProjection()(facts.map(f => entry(f.id, [f]))), "Working");
- const phases = [undefined, "inspect", "execute", "mutate", "future_phase"] as const;
+ const declaredPhases = Object.values(COMMAND_ACTIVITY_PHASE);
+ const phasePriority: Record<CommandActivityPhase, number> = { inspect: 0, execute: 1, mutate: 2 };
+ const phases: readonly (CommandActivityPhase | "future_phase" | undefined)[] = [undefined, ...declaredPhases, "future_phase"];
  const tiers = [0, 1, 2] as const;
- const ranked = phases.flatMap(phase => tiers.map(tier => ({ phase, tier, rank: commandActivityRank(fact("x", { phase: phase as CommandActivity["phase"], headline_tier: tier })) })));
+ const isDeclared = (phase: (typeof phases)[number]): phase is CommandActivityPhase =>
+  phase !== undefined && (declaredPhases as readonly string[]).includes(phase);
+ const ranked = phases.flatMap(phase => tiers.map(tier => ({
+  phase,
+  tier,
+  rank: commandActivityRank(fact("x", { phase: phase as CommandActivity["phase"], headline_tier: tier })),
+ })));
  for (const a of ranked) {
-  const known = a.phase === "inspect" || a.phase === "execute" || a.phase === "mutate";
-  if (!known) expect(a.rank).toBe(0);
+  if (!isDeclared(a.phase)) {
+   expect(a.rank).toBe(0);
+   for (const b of ranked) {
+    if (isDeclared(b.phase)) expect(b.rank).toBeGreaterThan(a.rank);
+   }
+   continue;
+  }
+  expect(a.rank).toBeGreaterThan(0);
   for (const b of ranked) {
-   if (a.phase === b.phase && known) expect(Math.sign(a.rank - b.rank)).toBe(Math.sign(a.tier - b.tier));
+   if (!isDeclared(b.phase)) continue;
+   const expectedOrder = phasePriority[a.phase] !== phasePriority[b.phase]
+    ? Math.sign(phasePriority[a.phase] - phasePriority[b.phase])
+    : Math.sign(a.tier - b.tier);
+   expect(Math.sign(a.rank - b.rank)).toBe(expectedOrder);
   }
  }
- expect(commandActivityRank(fact("x", { phase: "mutate", headline_tier: 0 }))).toBeGreaterThan(commandActivityRank(fact("y", { phase: "execute", headline_tier: 2 })));
- expect(headline(fact("a", { group: "First", headline_tier: 1 }), fact("b", { group: "Second", headline_tier: 1 }))).toBe("First");
- expect(headline(fact("a", { group: "Lower", headline_tier: 0 }), fact("b", { group: "Higher", headline_tier: 2 }))).toBe("Higher");
+ for (let i = 0; i < declaredPhases.length; i++) {
+  for (let j = i + 1; j < declaredPhases.length; j++) {
+   const lower = phasePriority[declaredPhases[i]!] < phasePriority[declaredPhases[j]!] ? declaredPhases[i]! : declaredPhases[j]!;
+   const higher = lower === declaredPhases[i]! ? declaredPhases[j]! : declaredPhases[i]!;
+   expect(headline(fact("a", { group: "Lower", phase: lower, headline_tier: 2 }), fact("b", { group: "Higher", phase: higher, headline_tier: 0 }))).toBe("Higher");
+   expect(headline(fact("a", { group: "Higher", phase: higher, headline_tier: 0 }), fact("b", { group: "Lower", phase: lower, headline_tier: 2 }))).toBe("Higher");
+  }
+ }
+ for (const phase of declaredPhases) {
+  for (const invalid of [undefined, -1, 0.5, 3, 100, NaN, Infinity, "2"]) {
+   const legacy = fact("a", { group: "Legacy", phase, headline_tier: invalid as number });
+   const current = fact("b", { group: "Current", phase, headline_tier: 1 });
+   expect(commandActivityRank(legacy)).toBe(commandActivityRank(fact("x", { phase, headline_tier: 0 })));
+   expect(headline(legacy, current)).toBe("Current");
+   expect(headline(current, legacy)).toBe("Current");
+  }
+  for (const control of [undefined, "future_phase" as CommandActivity["phase"]]) {
+   expect(headline(fact("a", { group: "Control", phase: control, headline_tier: 2 }), fact("b", { group: "Declared", phase, headline_tier: 0 }))).toBe("Declared");
+  }
+  for (const tier of tiers) {
+   expect(headline(fact("a", { group: "First", phase, headline_tier: tier }), fact("b", { group: "Second", phase, headline_tier: tier }))).toBe("First");
+  }
+  expect(headline(fact("a", { group: "Lower", phase, headline_tier: 0 }), fact("b", { group: "Higher", phase, headline_tier: 2 }))).toBe("Higher");
+ }
+ expect(headline(fact("a", { group: "Absent", phase: undefined, headline_tier: 2 }), fact("b", { group: "Unknown", phase: "future_phase" as CommandActivity["phase"], headline_tier: 2 }))).toBe("Absent");
 });
 
 it("holds running FormTool calls back and coalesces the settled inspect sequence (AT-ACT-PROJ-01)", () => {
