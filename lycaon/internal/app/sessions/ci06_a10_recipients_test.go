@@ -46,7 +46,12 @@ func startCI06A10AnthropicRecorder(t *testing.T, onFirstOverflow func()) *ci06A1
 	rec := &ci06A10BodyRecorder{}
 	var reqNum atomic.Int64
 	rec.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		bodyBytes, _ := io.ReadAll(r.Body)
+		bodyBytes, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error("incomplete recorder request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		body := string(bodyBytes)
 		rec.mu.Lock()
 		rec.bodies = append(rec.bodies, body)
@@ -97,6 +102,7 @@ func buildCI06A10ScreenedRegistry(
 	rt := &security.Runtime{CredentialFiles: files}
 	_, err = rt.LoadMatcher(t.Context(), matcher)
 	testutil.FailErr(t, "load matcher", err)
+	t.Cleanup(rt.ReleaseRedactors)
 	matcher.SetFingerprinter(files.fp)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		var values []secretmatch.HarvestedValue
@@ -339,7 +345,9 @@ func runCI06A10FallbackWorkerAndTitleControls(
 		"anthropic-title":    titleRec.srv.URL,
 	}
 	reg := buildCI06A10ScreenedRegistry(t, endpoints, files, nil)
+	var denials atomic.Int64
 	withholdReg := buildCI06A10ScreenedRegistry(t, endpoints, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		denials.Add(1)
 		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
 	})
 
@@ -386,8 +394,8 @@ func runCI06A10FallbackWorkerAndTitleControls(
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, Purpose: "coordinator_fallback_withhold"},
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-fallback-rot-4455"}},
-	}); err == nil || len(fallbackRec.snapshot()) != 1 {
-		t.Fatalf("fallback withhold failed to block dispatch: err=%v count=%d", err, len(fallbackRec.snapshot()))
+	}); !errors.Is(err, llm.ErrModelRequestSecretWithheld) || len(fallbackRec.snapshot()) != 1 || len(primaryRec.snapshot()) != 1 {
+		t.Fatalf("fallback withhold failed to block dispatch: error type=%T count=%d", err, len(fallbackRec.snapshot()))
 	}
 
 	// 2. Production worker session through PromptLoop (ParentSessionID != "").
@@ -428,6 +436,20 @@ func runCI06A10FallbackWorkerAndTitleControls(
 	}
 	assertCI06A10BodyScreened(t, "worker-rotated", fbBodies[2], "a10-allow-worker-rot-2026", "a10-worker-rot-5566")
 
+	deniedWorker, err := withholdReg.Get("anthropic-fallback")
+	testutil.FailErr(t, "get worker withhold provider", err)
+	beforeDenials, beforeScans := denials.Load(), scanCalls.Load()
+	result, err := promptloop.NewPromptLoop(buildCI06PromptLoopDeps(deniedWorker)).Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: workerSess.ID, Session: workerSess, TurnID: "turn-a10-worker-deny", AttemptID: "att-w3",
+		History:   []api.Message{{ID: "uw3", Role: api.MessageRoleUser, Content: "a10-worker-rot-5566"}},
+		ProfileID: "explore_readonly",
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: workerSess.ID}},
+	})
+	// The prompt loop retries a withheld turn once, then ends without an answer.
+	if err != nil || result == nil || result.LastAssistantID != "" || denials.Load()-beforeDenials != 2 || len(fallbackRec.snapshot()) != 3 || scanCalls.Load() != beforeScans {
+		t.Fatalf("worker refusal did not stop a warm retry cleanly: denials=%d writes=%d extra scans=%d error type=%T", denials.Load()-beforeDenials, len(fallbackRec.snapshot())-3, scanCalls.Load()-beforeScans, err)
+	}
+
 	// 3. Dedicated title utility with its own fresh rotation before admission + withhold control.
 	rotateCI06A10Candidate(t, root, "build/.env", "a10-title-rot-6677")
 	titleProv, err := reg.Get("anthropic-title")
@@ -451,8 +473,8 @@ func runCI06A10FallbackWorkerAndTitleControls(
 		Model:    "claude-opus-4-7",
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: titleID.CallID, Purpose: "session_title"},
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "a10-title-rot-6677"}},
-	}); err == nil || len(titleRec.snapshot()) != 1 {
-		t.Fatalf("title withhold failed to block dispatch: err=%v count=%d", err, len(titleRec.snapshot()))
+	}); !errors.Is(err, llm.ErrModelRequestSecretWithheld) || len(titleRec.snapshot()) != 1 {
+		t.Fatalf("title withhold failed to block dispatch: error type=%T count=%d", err, len(titleRec.snapshot()))
 	}
 }
 
@@ -465,9 +487,12 @@ func runCI06A10CommandAndTerminalControls(
 ) {
 	t.Helper()
 	var cmdRan, termRan atomic.Int64
-	var entrySawRotated atomic.Bool
+	var entrySawRotated, commandSawRotated atomic.Bool
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register command tool", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		if activeCredentialSecrets(files, "proj-1")["a10-command-rot-8899"] {
+			commandSawRotated.Store(true)
+		}
 		cmdRan.Add(1)
 		return "command-ok", nil
 	}))
@@ -500,6 +525,13 @@ func runCI06A10CommandAndTerminalControls(
 		t.Fatalf("warm command/terminal_open added discovery walks: %d -> %d", beforeWarm, got)
 	}
 
+	rotateCI06A10Candidate(t, root, "build/.env", "a10-command-rot-8899")
+	out, err = exec.Invoke(t.Context(), "command", map[string]any{"command": "echo ok"}, tc)
+	testutil.FailErr(t, "post-rotation command", err)
+	if out != "command-ok" || cmdRan.Load() != 2 || !commandSawRotated.Load() {
+		t.Fatal("command handler entered without the new evidence")
+	}
+
 	// Rotated build/.env MUST be active AT terminal_open handler entry.
 	rotateCI06A10Candidate(t, root, "build/.env", "a10-term-rot-7788")
 	out, err = exec.Invoke(t.Context(), "terminal_open", map[string]any{"command": "sh"}, tc)
@@ -525,7 +557,7 @@ func runCI06A10CommandAndTerminalControls(
 			t.Fatalf("%s did not reject with %s: err=%v", call.name, toolrejection.OutboundSecretScreenFailedCode, err)
 		}
 	}
-	if cmdRan.Load() != 1 || termRan.Load() != 2 {
+	if cmdRan.Load() != 2 || termRan.Load() != 2 {
 		t.Fatalf("refused tool entered handler despite failed admission: cmd=%d term=%d", cmdRan.Load(), termRan.Load())
 	}
 }
@@ -537,7 +569,8 @@ func assertCI06A10NoLeakage(t *testing.T, logs *ci01LogCapture, steps []credenti
 		t.Fatalf("expected non-empty telemetry before leakage check: logs=%d steps=%d", len(recs), len(steps))
 	}
 	for _, rec := range recs {
-		raw, _ := json.Marshal(rec)
+		raw, err := json.Marshal(rec)
+		testutil.FailErr(t, "serialize structured log", err)
 		s := string(raw)
 		for _, bad := range forbidden {
 			if strings.Contains(s, bad) {
@@ -546,7 +579,8 @@ func assertCI06A10NoLeakage(t *testing.T, logs *ci01LogCapture, steps []credenti
 		}
 	}
 	for _, step := range steps {
-		raw, _ := json.Marshal(step)
+		raw, err := json.Marshal(step)
+		testutil.FailErr(t, "serialize step telemetry", err)
 		s := string(raw)
 		for _, bad := range forbidden {
 			if strings.Contains(s, bad) {
@@ -600,15 +634,64 @@ func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	}
 
 	runCI06A10OverflowRetryControl(t, files, root, sess, &scanCalls)
+
+	// Start diagnostic capture after the intentionally visible pre-rotation
+	// request. Every value below is protected by the time it is sent again.
+	captureDir := t.TempDir()
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", filepath.Join(captureDir, "requests.jsonl"))
+	observability.CloseLLMDebug()
+	t.Cleanup(observability.CloseLLMDebug)
 	runCI06A10FallbackWorkerAndTitleControls(t, files, root, sess, &scanCalls)
 	runCI06A10CommandAndTerminalControls(t, files, root, &scanCalls, setCoverage)
 
 	stepMu.Lock()
 	gotSteps := append([]credentialStepRecord(nil), stepRecords...)
 	stepMu.Unlock()
-	assertCI06A10NoLeakage(t, logs, gotSteps,
-		"synthetic-value-a-9901", "synthetic-value-b-9901", "a10-build-init-1122",
+	forbidden := []string{
+		"synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901", "a10-build-init-1122", "a10-command-rot-8899",
 		"a10-retry-rot-3344", "a10-fallback-rot-4455", "a10-worker-rot-5566",
 		"a10-title-rot-6677", "a10-term-rot-7788", root,
-	)
+	}
+	assertCI06A10NoLeakage(t, logs, gotSteps, forbidden...)
+	observability.CloseLLMDebug()
+	assertCI06A10Artifacts(t, captureDir, forbidden)
+}
+
+func assertCI06A10Artifacts(t *testing.T, dir string, forbidden []string) {
+	t.Helper()
+	files, err := os.ReadDir(dir)
+	testutil.FailErr(t, "list diagnostic captures", err)
+	required := map[string]bool{"requests.jsonl": true, "sessions.jsonl": true}
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		testutil.FailErr(t, "read diagnostic capture", err)
+		raw := string(data)
+		for _, bad := range forbidden {
+			if strings.Contains(raw, bad) {
+				t.Fatal("diagnostic capture leaked credential or workspace identity")
+			}
+		}
+		if required[file.Name()] {
+			if strings.TrimSpace(raw) == "" {
+				t.Fatal("diagnostic capture was empty")
+			}
+			for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+				if !json.Valid([]byte(line)) {
+					t.Fatal("malformed diagnostic capture")
+				}
+			}
+			delete(required, file.Name())
+		}
+		if file.Name() == "requests.jsonl" {
+			for _, marker := range []string{"a10-allow-primary-2026", "a10-allow-fallback-2026", "a10-allow-worker-rot-2026", "a10-allow-title-rot-2026"} {
+				if !strings.Contains(raw, marker) {
+					t.Fatalf("missing allowed marker %q from provider capture", marker)
+				}
+			}
+		}
+	}
+	if len(required) > 0 {
+		t.Fatal("missing provider or session diagnostic capture")
+	}
 }

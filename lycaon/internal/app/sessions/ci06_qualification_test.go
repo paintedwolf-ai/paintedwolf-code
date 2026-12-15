@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -387,7 +388,7 @@ func runCI06A10WarmReuseAndPolicyControls(
 		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: "call-deny"},
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Denied secret synthetic-value-b-9901"}},
 	})
-	if denyErr == nil {
+	if !errors.Is(denyErr, llm.ErrModelRequestSecretWithheld) {
 		t.Fatal("expected deny control to withhold request containing synthetic secret")
 	}
 	if coordCount.Load() != beforeDeny {

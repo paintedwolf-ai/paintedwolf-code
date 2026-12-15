@@ -181,7 +181,11 @@ func normalizeBatchRelPath(raw string) string {
 // isCredentialCandidatePath checks both exact and case-folded spellings so
 // case-insensitive volumes never skip a candidate on the fast path.
 func isCredentialCandidatePath(rel string) bool {
-	return protectedpath.IsCredentialFile(rel) || protectedpath.IsCredentialFile(strings.ToLower(rel))
+	if protectedpath.IsCredentialFile(rel) {
+		return true
+	}
+	folded := strings.ToLower(rel)
+	return folded != rel && protectedpath.IsCredentialFile(folded)
 }
 
 // isProvenIrrelevantContent reports whether ev is strictly a content-only edit
