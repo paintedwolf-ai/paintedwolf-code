@@ -70,24 +70,26 @@ def chat_and_workflow(binding: dict) -> tuple[str, dict, dict]:
             try:
                 with app:
                     window = interactive_window(app)
-                    if app.observations.get('private_api_available') is False:
-                        return 'unverified', {
-                            'reason': 'chat-workflow-requires-private-api-or-atspi-turn-adapter',
-                            'interactive_window': window,
-                        }, app.streams()
-                    with ToolTurn(app, provider, Path(directory)) as turn:
-                        turn.submit()
-                        results = turn.wait(timeout=60)
-                        wait_settled(app, turn.session_id)
-                    capture_ok = app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
-                    passed = bool(results) and all(row.get('outcome') == 'completed' for row in results) and capture_ok
-                    return ('passed' if passed else 'failed', {
-                        'interactive_window': window,
-                        'turn': turn.observations,
-                        'provider_requests': provider.observations,
-                    }, app.streams())
+                    private_api = app.observations.get('private_api_available') is not False
+                    if private_api:
+                        with ToolTurn(app, provider, Path(directory)) as turn:
+                            turn.submit()
+                            results = turn.wait(timeout=60)
+                            wait_settled(app, turn.session_id)
             finally:
                 app.stop()
+            if not private_api:
+                return 'unverified', {
+                    'reason': 'chat-workflow-requires-private-api-or-atspi-turn-adapter',
+                    'interactive_window': window,
+                }, app.streams()
+            capture_ok = app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
+            passed = bool(results) and all(row.get('outcome') == 'completed' for row in results) and capture_ok
+            return ('passed' if passed else 'failed', {
+                'interactive_window': window,
+                'turn': turn.observations,
+                'provider_requests': provider.observations,
+            }, app.streams())
 
 
 def approvals_and_mcp(binding: dict) -> tuple[str, dict, dict]:
