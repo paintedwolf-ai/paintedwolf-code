@@ -23,7 +23,11 @@ func isCompactionHeadRow(row api.Message, viewByID map[string]api.Message) bool 
 }
 
 func isProjectedHistoryMetadata(row api.Message) bool {
-	return isCompactionSummaryOrCheckpoint(row) || row.RequestAssembly.Role.Properties().Metadata
+	return isCompactionSummaryOrCheckpoint(row) ||
+		row.ID == historyCoverageNoticeID ||
+		row.ID == "host-context-trim-notice" ||
+		row.ID == "host-skill-procedure" ||
+		row.ID == "host-skill-pointer"
 }
 
 type interleavedFrameRow struct {
@@ -40,25 +44,22 @@ type requestProjection struct {
 	prefixFrame []api.Message
 	interleaved []interleavedFrameRow
 	suffixFrame []api.Message
+	ids         map[string]bool
 }
 
 func projectRequest(messages, history []api.Message) requestProjection {
-	p := requestProjection{messages: messages}
-	ids := make(map[string]bool, len(history))
+	p := requestProjection{messages: messages, ids: make(map[string]bool, len(history))}
 	for _, row := range history {
 		if row.ID != "" {
-			ids[row.ID] = true
+			p.ids[row.ID] = true
 		}
-	}
-	belongsToHistory := func(row api.Message) bool {
-		if row.RequestAssembly.Role != "" {
-			return row.RequestAssembly.Role.Properties().ProjectedHistory
-		}
-		return ids[row.ID] || isCompactionSummaryOrCheckpoint(row)
 	}
 	firstHistIdx, lastHistIdx := -1, -1
 	for i, row := range messages {
-		if belongsToHistory(row) {
+		if isProjectedHistoryMetadata(row) {
+			p.ids[row.ID] = true
+		}
+		if p.ids[row.ID] {
 			if firstHistIdx < 0 {
 				firstHistIdx = i
 			}
@@ -74,7 +75,7 @@ func projectRequest(messages, history []api.Message) requestProjection {
 	}
 	for i := 0; i <= lastHistIdx; i++ {
 		row := messages[i]
-		if belongsToHistory(row) {
+		if p.ids[row.ID] {
 			continue
 		}
 		anchorID, anchored := hostmarker.PromptBlockAnchor(row.ID)
@@ -84,7 +85,7 @@ func projectRequest(messages, history []api.Message) requestProjection {
 		}
 		after := make(map[string]bool)
 		for j := i + 1; j <= lastHistIdx; j++ {
-			if belongsToHistory(messages[j]) && messages[j].ID != "" {
+			if p.ids[messages[j].ID] && messages[j].ID != "" {
 				if anchorID == "" {
 					anchorID = messages[j].ID
 				}

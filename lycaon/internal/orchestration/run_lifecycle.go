@@ -97,8 +97,11 @@ func (o *OrchestratorImpl) abortRunBatch(ctx context.Context, state *runState, b
 }
 
 func workflowStatusPhase(run *api.WorkflowRun) (phase string, terminal bool) {
-	if run.Status.IsTerminal() {
+	switch run.Status {
+	case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 		return string(run.Status), true
+	case api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
+		return run.CurrentPhase, false
 	}
 	return run.CurrentPhase, false
 }
