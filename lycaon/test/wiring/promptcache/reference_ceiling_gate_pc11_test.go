@@ -478,7 +478,7 @@ type pc11RawToolProfile struct {
 	Tools map[string]any `yaml:"tools"`
 }
 
-func pc11LoadSynthesisTools() ([]string, error) {
+func pc11LoadSurfaceFloorTools(surfaceID string) ([]string, error) {
 	surfRaw, err := config.Read(config.Rel("packs/painted-wolf/platform/host/coordinator-surfaces.yaml"))
 	if err != nil {
 		return nil, fmt.Errorf("read coordinator-surfaces.yaml: %w", err)
@@ -487,11 +487,11 @@ func pc11LoadSynthesisTools() ([]string, error) {
 	if err := yaml.Unmarshal(surfRaw, &surfaces); err != nil {
 		return nil, fmt.Errorf("decode coordinator-surfaces.yaml: %w", err)
 	}
-	synthTools := surfaces["implement_synthesis"].Floor
-	if len(synthTools) == 0 {
-		return nil, fmt.Errorf("coordinator-surfaces.yaml missing implement_synthesis floor list")
+	floorTools := surfaces[surfaceID].Floor
+	if len(floorTools) == 0 {
+		return nil, fmt.Errorf("coordinator-surfaces.yaml missing %s floor list", surfaceID)
 	}
-	return synthTools, nil
+	return floorTools, nil
 }
 
 func pc11LoadActiveToolLists() (askTools, buildTools, parkTools, workerTools []string, err error) {
@@ -2811,14 +2811,19 @@ type pc11ExecutableSourceCounts struct {
 	fitVolatileTailBase      int // host tokenest.EstimateDefault volatile tail (independent of billing counter)
 	fitVolatileTailFanoutP2  int // host tokenest.EstimateDefault worker_fanout step 2 volatile tail (implement-spawn)
 	fitVolatileTailWorkers   int // host tokenest.EstimateDefault worker-phase volatile tail
+	fitVolatileTailFanoutP4  int // host tokenest.EstimateDefault worker_fanout step 4 (implement_overlay_promote) volatile tail
+	fitVolatileTailFanoutP5  int // host tokenest.EstimateDefault worker_fanout step 5 (implement_synthesis) volatile tail
 	fitFanoutPhase2Driver    int // host tokenest.EstimateDefault fanout phase 2 frame
 	fitFanoutPhase3Driver    int // host tokenest.EstimateDefault fanout phase 3 frame
+	fitFanoutPhase4Driver    int // host tokenest.EstimateDefault fanout phase 4 (implement_overlay_promote) frame
 	fitFanoutPhase5Driver    int // host tokenest.EstimateDefault fanout phase 5 (implement_synthesis) frame
 	openaiToolsWrapperDelta  int // wire_openai.go:88 {"type":"function","function":...} delta for active tools
 	preHistoryAgentsMDTokens int // root AGENTS.md (in projection.frame on BOTH routes, billing counter)
 	fanoutPhase2Driver       int
 	fanoutPhase3Driver       int
 	fanoutPhase3Min          int
+	fanoutPhase4Driver       int
+	fanoutPhase4Min          int
 	fanoutPhase5Driver       int
 	fanoutPhase5Min          int
 	workerStandingMin        int
@@ -2826,6 +2831,8 @@ type pc11ExecutableSourceCounts struct {
 	volatileTailBase         int
 	volatileTailFanoutP2     int // worker_fanout step 2 volatile tail (implement-spawn when task offered)
 	volatileTailWorkers      int
+	volatileTailFanoutP4     int // worker_fanout step 4 (implement_overlay_promote) volatile tail
+	volatileTailFanoutP5     int // worker_fanout step 5 (implement_synthesis) volatile tail
 	turnStatePending         int // SeedProgress pending turn-state inject (billing counter)
 	turnStateFanoutAck       int // SeedProgress pending + 3 unaccounted worker results (worker_fanout step 4)
 	turnStateDone            int // SeedProgress done turn-state inject (billing counter)
@@ -3545,6 +3552,13 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	overlayPromotePromptTokens, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "implement_overlay_promote", "agents/coordinator-surface-build.md",
+		[]string{"agents/coordinator-mode-implement-overlay-promote.md", "agents/coordinator-mode-running.md"},
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	synthPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
 		counter, "implement_synthesis", "agents/coordinator-surface-synthesis.md",
 		[]string{"agents/coordinator-mode-implement-synthesis.md", "agents/coordinator-mode-running.md"},
@@ -3585,7 +3599,15 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	synthTools, err := pc11LoadSynthesisTools()
+	overlayPromoteTools, err := pc11LoadSurfaceFloorTools("implement_overlay_promote")
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	overlayPromoteToolTok, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, overlayPromoteTools, false)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	synthTools, err := pc11LoadSurfaceFloorTools("implement_synthesis")
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
@@ -3737,8 +3759,30 @@ func measurePC11ExecutableScriptedSources(
 		}
 	}
 	var renderedSpawnInject string
+	var renderedFanoutP4Board, renderedFanoutP4Workflow, renderedFanoutP4Spawn string
+	var renderedFanoutP5Board, renderedFanoutP5Workflow string
 	if workload == "worker_fanout" {
 		renderedSpawnInject, err = pc11RenderImplementSpawnInject("implement_investigate", buildPlusTaskTools)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedFanoutP4Board, err = pc11RenderBoardOrientationInject(workload, "implement_overlay_promote", false, overlayPromoteTools)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedFanoutP4Workflow, err = pc11RenderActiveWorkflowInject(workload, "implement_overlay_promote", overlayPromoteTools)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedFanoutP4Spawn, err = pc11RenderImplementSpawnInject("implement_overlay_promote", overlayPromoteTools)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedFanoutP5Board, err = pc11RenderBoardOrientationInject(workload, "implement_synthesis", false, synthTools)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedFanoutP5Workflow, err = pc11RenderActiveWorkflowInject(workload, "implement_synthesis", synthTools)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -3748,6 +3792,28 @@ func measurePC11ExecutableScriptedSources(
 		spawnInjectTok, err = counter.Count(renderedSpawnInject)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	volatileFanoutP4 := 0
+	volatileFanoutP5 := 0
+	if workload == "worker_fanout" {
+		for _, blk := range []string{renderedFanoutP4Board, renderedFanoutP4Workflow, renderedFanoutP4Spawn} {
+			if blk != "" {
+				n, cErr := counter.Count(blk)
+				if cErr != nil {
+					return pc11ExecutableSourceCounts{}, cErr
+				}
+				volatileFanoutP4 += n
+			}
+		}
+		for _, blk := range []string{renderedFanoutP5Board, renderedFanoutP5Workflow} {
+			if blk != "" {
+				n, cErr := counter.Count(blk)
+				if cErr != nil {
+					return pc11ExecutableSourceCounts{}, cErr
+				}
+				volatileFanoutP5 += n
+			}
 		}
 	}
 	threeWorkerRowsTok, err := counter.Count(
@@ -3808,6 +3874,13 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	fitOverlayPromotePrompt, err := pc11RenderCoordinatorStandingPrompt(
+		hostEst, "implement_overlay_promote", "agents/coordinator-surface-build.md",
+		[]string{"agents/coordinator-mode-implement-overlay-promote.md", "agents/coordinator-mode-running.md"},
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	fitSynthPrompt, err := pc11RenderCoordinatorStandingPrompt(
 		hostEst, "implement_synthesis", "agents/coordinator-surface-synthesis.md",
 		[]string{"agents/coordinator-mode-implement-synthesis.md", "agents/coordinator-mode-running.md"},
@@ -3857,10 +3930,16 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	_, fitOverlayPromoteToolTok, _, err := pc11CountProjectedToolSchemas(catalog, hostEst, overlayPromoteTools, false)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	_, fitSynthToolTok, _, err := pc11CountProjectedToolSchemas(catalog, hostEst, synthTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	fitVolatileFanoutP4 := tokenest.EstimateDefault(renderedFanoutP4Board) + tokenest.EstimateDefault(renderedFanoutP4Workflow) + tokenest.EstimateDefault(renderedFanoutP4Spawn)
+	fitVolatileFanoutP5 := tokenest.EstimateDefault(renderedFanoutP5Board) + tokenest.EstimateDefault(renderedFanoutP5Workflow)
 	fitStandingPrompt := fitAskPrompt + fitAgentsMDIndex
 	fitVolatileBase := fitCoordBoard + fitActiveWorkflow
 	if isBuild {
@@ -3882,17 +3961,22 @@ func measurePC11ExecutableScriptedSources(
 		fitVolatileTailBase:      fitVolatileBase,
 		fitVolatileTailFanoutP2:  fitVolatileBase + fitSpawnInject,
 		fitVolatileTailWorkers:   fitVolatileBase + fitSpawnInject + fitThreeWorkerRows,
+		fitVolatileTailFanoutP4:  fitVolatileFanoutP4,
+		fitVolatileTailFanoutP5:  fitVolatileFanoutP5,
 		fitTurnStatePending:      fitTurnStatePending,
 		fitTurnStateFanoutAck:    fitTurnStateFanoutAck,
 		fitTurnStateDone:         fitTurnStateDone,
 		fitFanoutPhase2Driver:    fitBuildPrompt + fitPreHistoryAgentsMD + fitBuildPlusTaskTok,
 		fitFanoutPhase3Driver:    fitParkPrompt + fitPreHistoryAgentsMD + fitParkToolTok,
+		fitFanoutPhase4Driver:    fitOverlayPromotePrompt + fitPreHistoryAgentsMD + fitOverlayPromoteToolTok,
 		fitFanoutPhase5Driver:    fitSynthPrompt + fitPreHistoryAgentsMD + fitSynthToolTok,
 		openaiToolsWrapperDelta:  oaiToolsDelta,
 		preHistoryAgentsMDTokens: preHistoryAgentsMDTokens,
 		fanoutPhase2Driver:       buildPromptTokens + standingAgentsMDTokens + buildPlusTaskTok,
 		fanoutPhase3Driver:       parkPromptTokens + standingAgentsMDTokens + parkToolTok,
 		fanoutPhase3Min:          max(minEligible, parkPromptTokens+standingAgentsMDTokens),
+		fanoutPhase4Driver:       overlayPromotePromptTokens + standingAgentsMDTokens + overlayPromoteToolTok,
+		fanoutPhase4Min:          max(minEligible, overlayPromotePromptTokens+standingAgentsMDTokens),
 		fanoutPhase5Driver:       synthPromptTokens + standingAgentsMDTokens + synthToolTok,
 		fanoutPhase5Min:          max(minEligible, synthPromptTokens+standingAgentsMDTokens),
 		workerStandingMin:        workerMin,
@@ -3901,6 +3985,8 @@ func measurePC11ExecutableScriptedSources(
 		volatileTailBase:         volatileBase,
 		volatileTailFanoutP2:     volatileBase + spawnInjectTok,
 		volatileTailWorkers:      volatileBase + spawnInjectTok + threeWorkerRowsTok,
+		volatileTailFanoutP4:     volatileFanoutP4,
+		volatileTailFanoutP5:     volatileFanoutP5,
 		turnStatePending:         turnStatePendingTokens,
 		turnStateFanoutAck:       turnStateFanoutAckTokens,
 		turnStateDone:            turnStateDoneTokens,
@@ -5661,7 +5747,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		providerStepVolatile := providerSrc.volatileTailBase + provStepTurnState
 		if workload == "worker_fanout" {
 			switch step {
-			case 2, 4:
+			case 2:
 				stepVolatile = src.volatileTailFanoutP2 + stepTurnState
 				fitStepVolatile = src.fitVolatileTailFanoutP2 + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase2Driver, maxForeground)
@@ -5672,25 +5758,35 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				fitStepVolatile = src.fitVolatileTailWorkers + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase3Driver, maxForeground)
 				providerStepVolatile = providerSrc.volatileTailWorkers + provStepTurnState
+			case 4:
+				// coordinator-flow.yaml:40-44: once the 3 workers deliver results with
+				// manifest_bound_surface absent, host policy routes step 4 to
+				// implement_overlay_promote (26 floor tools).
+				stepStandingMin = min(src.fanoutPhase4Min, coordStandingCap)
+				stepVolatile = src.volatileTailFanoutP4 + stepTurnState
+				fitStepVolatile = src.fitVolatileTailFanoutP4 + fitStepTurnState
+				providerStandingDriver = min(providerSrc.fanoutPhase4Driver, maxForeground)
+				providerStepVolatile = providerSrc.volatileTailFanoutP4 + provStepTurnState
 			case 5:
 				// coordinator-flow.yaml:89-93 + batch_facts.go:13-18: after step 4's
 				// update_progress(p1=done, acknowledge_results=[...]), BatchReadyForSynthesis
 				// becomes true and host policy requires transitioning to implement_synthesis
 				// (which omits `task`, so turn_orientation.go:80-88 omits spawnInjectTok).
 				stepStandingMin = min(src.fanoutPhase5Min, coordStandingCap)
-				stepVolatile = src.volatileTailBase + stepTurnState
-				fitStepVolatile = src.fitVolatileTailBase + fitStepTurnState
+				stepVolatile = src.volatileTailFanoutP5 + stepTurnState
+				fitStepVolatile = src.fitVolatileTailFanoutP5 + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase5Driver, maxForeground)
-				providerStepVolatile = providerSrc.volatileTailBase + provStepTurnState
+				providerStepVolatile = providerSrc.volatileTailFanoutP5 + provStepTurnState
 			default:
 			}
 		}
 
-		// On direct_claude (explicit 1h standing cache), step 4 returns to step 2's
-		// already-resident implement_investigate+task standing key and must HIT with
-		// zero 1h write; on automatic_prefix, step 3's implement_park broke the linear
-		// prefix so returning at step 4 is an authorized standing transition.
-		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 5 || (step == 4 && routeKind == "automatic_prefix"))
+		// Each worker_fanout coordinator step transitions surface/tools by host policy:
+		// step 2: request_tools("task") adds task to implement_investigate;
+		// step 3: workers_in_flight > 0 -> implement_park (coordinator-flow.yaml:80);
+		// step 4: workers_delivered > 0 -> implement_overlay_promote (coordinator-flow.yaml:40-44);
+		// step 5: BatchReadyForSynthesis -> implement_synthesis (coordinator-flow.yaml:89-93).
+		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 4 || step == 5)
 		// Foreground fit measures projection.frame (standing prompt + pre-history
 		// AGENTS.md + volatile tail + modelcall/request_budget.go:61-65 fit tool estimate)
 		// using host tokenest.EstimateDefault (strictly independent of billing counter)
@@ -5698,10 +5794,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		fitFrameInput := min(src.fitStandingPromptOnly+src.fitPreHistoryAgentsMD+src.coordFitToolsOnly, maxForeground) + fitStepVolatile
 		if workload == "worker_fanout" {
 			switch step {
-			case 2, 4:
+			case 2:
 				fitFrameInput = min(src.fitFanoutPhase2Driver, maxForeground) + fitStepVolatile
 			case 3:
 				fitFrameInput = min(src.fitFanoutPhase3Driver, maxForeground) + fitStepVolatile
+			case 4:
+				fitFrameInput = min(src.fitFanoutPhase4Driver, maxForeground) + fitStepVolatile
 			case 5:
 				fitFrameInput = min(src.fitFanoutPhase5Driver, maxForeground) + fitStepVolatile
 			default:
@@ -6069,13 +6167,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepNewCapBilled := stepNewCap
 		if routeKind == "automatic_prefix" {
 			stepNewCapBilled += stepOAIToolExtra
-		}
-		// On direct_claude worker_fanout step 4, the standing prefix returns to step 2's
-		// resident implement_investigate+task 1h key (zero 1h write), while step 3's
-		// fanoutDispatch3 turn was written under implement_park's standing key and is
-		// therefore written for the first time under step 2's standing key alongside step 4.
-		if workload == "worker_fanout" && routeKind == "direct_claude" && step == 4 {
-			stepNewCapBilled += src.occ.fanoutDispatch3
 		}
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                      modelcall.ProducerCoordinator,
@@ -9531,19 +9622,22 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("expected schema-backed recall continuation (%d bytes) > schema-less (%d bytes)", len(schemaRendered), len(noSchemaRendered))
 	}
 
-	// Verify worker_fanout step 4 (direct_claude) and worker step 2 remain stable
-	// standing steps (no blanket exemption) and reject unearned standing writes
-	// or excess writes, and confirm WorkerTaskFinished kick size is invariant
-	// across worker completion order (worker-a, worker-b, worker-c).
+	// Verify stable standing steps under 32k_auto (worker_fanout worker step 2 and
+	// review_short coordinator step 2) carry authorizedStandingTransition == false
+	// and WriteByTTL[1h] == 0, and reject unearned 1h standing writes (conserving
+	// TotalInput / SerializedInputTokens by reclassifying Read -> WriteByTTL[1h]
+	// and asserting targeted I10 write_ttl_mismatch/write_ttl_exceeded at the step),
+	// while confirming WorkerTaskFinished kick size is invariant across completion order.
 	wfCfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	wfManifests, err := BuildAllowanceMatrix(wfCfg)
 	testutil.FailErr(t, "BuildAllowanceMatrix", err)
-	wfManifest, err := lookupAllowanceManifest(wfManifests, "worker_fanout", "131k_auto")
-	testutil.FailErr(t, "lookupAllowanceManifest worker_fanout/131k_auto", err)
+	wfManifest, err := lookupAllowanceManifest(wfManifests, "worker_fanout", "32k_auto")
+	testutil.FailErr(t, "lookupAllowanceManifest worker_fanout/32k_auto", err)
 	wfSched := mustSyntheticTariff(t)
 	wfProf := resolvePairedReplayProfile("direct_claude", "claude-sonnet-4-6", wfSched)
-	wfWin := host48WindowSpec{ID: "131k_auto", WindowTokens: 131072, WindowSource: compaction.WindowSourceAuto}
+	wfWin := host48WindowSpec{ID: "32k_auto", WindowTokens: 32768, WindowSource: compaction.WindowSourceAuto}
+	wfLabel := "worker_fanout/32k_auto/direct_claude"
 	wfPlan, err := buildPC11ScriptedWorkloadPlanFromManifest("worker_fanout", wfWin, "direct_claude", "claude-sonnet-4-6", wfCfg, wfManifest, wfProf, wfSched, counter)
 	testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest worker_fanout direct_claude", err)
 	wfAligned := make([]pc11AlignedStep, 0, len(wfPlan.steps))
@@ -9557,44 +9651,50 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		})
 	}
 	wfRefSteps, wfTierBounds := buildPC11ReferenceStepsFromPlan(wfPlan, wfAligned, wfProf, wfSched)
-	var step4Idx, worker2Idx int
-	step4Idx, worker2Idx = -1, -1
+	worker2Idx := -1
 	for i, rs := range wfRefSteps {
-		if rs.ProducerKind == modelcall.ProducerCoordinator && wfAligned[i].planStep.occurrenceIndex == 4 {
-			step4Idx = i
-		}
 		if rs.ProducerKind == modelcall.ProducerWorker && wfAligned[i].planStep.occurrenceIndex == 2 && worker2Idx < 0 {
 			worker2Idx = i
 		}
 	}
-	if step4Idx < 0 || worker2Idx < 0 {
-		t.Fatalf("expected worker_fanout step 4 (%d) and worker step 2 (%d)", step4Idx, worker2Idx)
-	}
-	if wfTierBounds[wfRefSteps[step4Idx].LogicalID].authorizedStandingTransition {
-		t.Fatalf("worker_fanout direct_claude step 4 must require a 1h standing hit on step 2's key, not an authorized standing transition")
+	if worker2Idx < 0 {
+		t.Fatalf("expected worker_fanout worker step 2 in plan")
 	}
 	if wfTierBounds[wfRefSteps[worker2Idx].LogicalID].authorizedStandingTransition {
 		t.Fatalf("worker_fanout worker step 2 must be a stable standing step")
 	}
-	if wfRefSteps[step4Idx].ReferenceBins.WriteByTTL[time.Hour] != 0 {
-		t.Fatalf("worker_fanout direct_claude step 4 must allow 0 1h standing write, got %d", wfRefSteps[step4Idx].ReferenceBins.WriteByTTL[time.Hour])
-	}
 	if wfRefSteps[worker2Idx].ReferenceBins.WriteByTTL[time.Hour] != 0 {
 		t.Fatalf("worker_fanout worker step 2 must allow 0 1h standing write, got %d", wfRefSteps[worker2Idx].ReferenceBins.WriteByTTL[time.Hour])
 	}
-	makeValidObs := func() []CandidateStepObservation {
-		obs := make([]CandidateStepObservation, len(wfRefSteps))
-		for i, rs := range wfRefSteps {
+	makeValidObs := func(steps []WorkloadStepSpec) []CandidateStepObservation {
+		obs := make([]CandidateStepObservation, len(steps))
+		for i, rs := range steps {
 			writes := make(map[time.Duration]int, len(rs.ReferenceBins.WriteByTTL))
 			totalW := 0
 			for ttl, n := range rs.ReferenceBins.WriteByTTL {
 				writes[ttl] = n
 				totalW += n
 			}
+			// Keep synthetic standing/history reads at EligibleDemand so TotalInput
+			// stays strictly within the 32k_auto SessionUsableInput (24576) cap.
+			readTok := rs.EligibleStandingDemand + rs.EligibleHistoryDemand
+			if readTok < rs.MinReadFloor {
+				readTok = rs.MinReadFloor
+			}
+			// Ensure write + read + uncached never exceeds SessionUsableInput on cold
+			// authorized-transition steps where ReferenceBins.WriteByTTL[1h] uses the cap.
+			if maxW := rs.SessionUsableInput - readTok - rs.ReferenceBins.Uncached; totalW > maxW && maxW >= 0 {
+				excess := totalW - maxW
+				if w1h := writes[time.Hour]; w1h >= excess {
+					writes[time.Hour] = w1h - excess
+					totalW -= excess
+				}
+			}
 			hits := make(map[string]bool, len(rs.RequiredTierHits))
 			for _, tier := range rs.RequiredTierHits {
 				hits[tier] = true
 			}
+			totalIn := readTok + totalW + rs.ReferenceBins.Uncached
 			obs[i] = CandidateStepObservation{
 				LogicalID:    rs.LogicalID,
 				AttemptIndex: 1,
@@ -9604,21 +9704,21 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 				Route:        rs.Route,
 				Model:        rs.Model,
 				Bins: promptcachesim.BillingBins{
-					TotalInput: rs.ReferenceBins.Read + totalW + rs.ReferenceBins.Uncached,
-					Read:       rs.ReferenceBins.Read,
+					TotalInput: totalIn,
+					Read:       readTok,
 					WriteByTTL: writes,
 					Uncached:   rs.ReferenceBins.Uncached,
 				},
 				TierHits:                    hits,
 				WrittenEligibleContentUnits: totalW,
-				SerializedInputTokens:       rs.ReferenceBins.Read + totalW + rs.ReferenceBins.Uncached,
+				SerializedInputTokens:       totalIn,
 			}
 		}
 		return obs
 	}
-	baseReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, makeValidObs())
+	baseReport := EvaluateWorkloadCost(wfLabel, wfRefSteps, makeValidObs(wfRefSteps))
 	if len(baseReport.Violations) != 0 {
-		t.Fatalf("expected valid synthetic worker_fanout observations to pass with 0 violations, got %+v", baseReport.Violations)
+		t.Fatalf("expected valid synthetic worker_fanout/32k_auto observations to pass with 0 violations, got %+v", baseReport.Violations)
 	}
 	hasTTLViolationAt := func(rep WorkloadCostReport, wantStep int) bool {
 		for _, v := range rep.Violations {
@@ -9628,20 +9728,14 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		}
 		return false
 	}
-	unearnedObs := makeValidObs()
-	unearnedObs[step4Idx].Bins.Read -= 512
-	unearnedObs[step4Idx].Bins.WriteByTTL[time.Hour] = 512
-	unearnedObs[step4Idx].WrittenEligibleContentUnits += 512
-	unearnedReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, unearnedObs)
-	if !hasTTLViolationAt(unearnedReport, wfRefSteps[step4Idx].StepIndex) {
-		t.Fatalf("expected I10 write_ttl_mismatch/write_ttl_exceeded at worker_fanout direct_claude step %d, got %+v",
-			wfRefSteps[step4Idx].StepIndex, unearnedReport.Violations)
+	excessWorkerObs := makeValidObs(wfRefSteps)
+	if excessWorkerObs[worker2Idx].Bins.Read < 256 {
+		t.Fatalf("expected worker step 2 positive read balance >= 256 before reclassification, got %d", excessWorkerObs[worker2Idx].Bins.Read)
 	}
-	excessWorkerObs := makeValidObs()
 	excessWorkerObs[worker2Idx].Bins.Read -= 256
 	excessWorkerObs[worker2Idx].Bins.WriteByTTL[time.Hour] = 256
 	excessWorkerObs[worker2Idx].WrittenEligibleContentUnits += 256
-	excessWorkerReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, excessWorkerObs)
+	excessWorkerReport := EvaluateWorkloadCost(wfLabel, wfRefSteps, excessWorkerObs)
 	if !hasTTLViolationAt(excessWorkerReport, wfRefSteps[worker2Idx].StepIndex) {
 		t.Fatalf("expected I10 write_ttl_mismatch/write_ttl_exceeded at stable worker_fanout worker step %d, got %+v",
 			wfRefSteps[worker2Idx].StepIndex, excessWorkerReport.Violations)
