@@ -828,22 +828,6 @@ var (
 	KeyYear                                     = NewFactKey[string]("paintedwolf.year", oarcore.TypeString)
 )
 
-type generatedToolPropertyFactSpec struct {
-	Property string
-	Key      FactKey[bool]
-}
-
-var generatedToolPropertyFacts = []generatedToolPropertyFactSpec{
-	{Property: "changes_files", Key: KeyToolChangesFiles},
-	{Property: "delegation", Key: KeyToolIsDelegation},
-	{Property: "handoff", Key: KeyToolIsHandoff},
-	{Property: "program", Key: KeyToolIsProgram},
-	{Property: "python", Key: KeyToolIsPython},
-	{Property: "state", Key: KeyToolIsState},
-	{Property: "task", Key: KeyToolIsTask},
-	{Property: "payload_chunkable", Key: KeyToolPayloadChunkable},
-}
-
 var generatedCanCallFactKeys = map[string]FactKey[bool]{
 	"can_ask_user":         KeyCanAskUser,
 	"can_capture_page":     KeyCanCapturePage,
