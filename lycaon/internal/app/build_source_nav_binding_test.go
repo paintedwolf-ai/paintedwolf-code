@@ -56,6 +56,11 @@ func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) 
 					return file.ReadBytes(ctx)
 				}
 			}
+			// Hold the first background read, even if enumeration order
+			// changes. The second foreground lookup must still see the
+			// entire cold batch, never join a blocked single-file flight.
+			m.Files[0], m.Files[i] = m.Files[i], m.Files[0]
+			break
 		}
 	}
 	return m, ok
@@ -85,7 +90,7 @@ func checkBindingOrder(t *testing.T, first string) {
 	// The held file must be reached by the background subscriber.
 	const extra = sourcenav.DefaultForegroundMaxParseFiles + 1
 	for i := range extra {
-		path := filepath.Join(root.Path, fmt.Sprintf("a_support_%d.py", i))
+		path := filepath.Join(root.Path, fmt.Sprintf("support_%d.py", i))
 		testutil.FailErr(t, "write support", os.WriteFile(path, []byte("pass\n"), 0600))
 	}
 	const files = 5 + extra
