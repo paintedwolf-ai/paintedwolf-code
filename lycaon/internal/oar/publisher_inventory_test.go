@@ -134,6 +134,7 @@ func publishSampleTypedFact(sp *SourcePublisher, name string, typ oarcore.FactTy
 }
 
 func TestPublisherAbsenceAndPresence(t *testing.T) {
+	t.Parallel()
 	t.Run("absence_zero_distinct_and_required_semantics", func(t *testing.T) {
 		t.Parallel()
 		decl := &EngineDeclaration{
