@@ -38,7 +38,7 @@ func (s *Reports) BuildRunReportInput(ctx context.Context, runID string) (report
 	if run == nil {
 		return report.ReportInput{}, false, nil
 	}
-	if !runstate.IsTerminal(run.Status) && run.PauseReason != runstate.ReviewBlockedReason {
+	if !run.Status.IsTerminal() && run.PauseReason != runstate.ReviewBlockedReason {
 		return report.ReportInput{}, false, nil
 	}
 

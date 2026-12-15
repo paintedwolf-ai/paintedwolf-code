@@ -277,11 +277,6 @@ function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node, visi
     }
   }
   if (ts.isIndexedAccessTypeNode(node)) {
-    const schemaName = extractComponentsSchemaIndexName(node);
-    if (schemaName) {
-      const direct = registry.byName.get(schemaName);
-      if (direct) return direct;
-    }
     if (ts.isLiteralTypeNode(node.indexType) && ts.isStringLiteral(node.indexType.literal)) {
       const objType = checker.getTypeFromTypeNode(node.objectType).getNonNullableType();
       const propSym = objType.getProperty(node.indexType.literal.text);
@@ -295,29 +290,6 @@ function namedGeneratedUnionInTypeNode(checker, registry, denSrcRoot, node, visi
         return registry.byName.get(elemType.aliasSymbol.getName());
       }
     }
-  }
-  return undefined;
-}
-
-function extractComponentsSchemaIndexName(node) {
-  if (!ts.isLiteralTypeNode(node.indexType) || !ts.isStringLiteral(node.indexType.literal)) {
-    return undefined;
-  }
-  if (!ts.isIndexedAccessTypeNode(node.objectType)) return undefined;
-  const mid = node.objectType;
-  if (
-    !ts.isLiteralTypeNode(mid.indexType) ||
-    !ts.isStringLiteral(mid.indexType.literal) ||
-    mid.indexType.literal.text !== "schemas"
-  ) {
-    return undefined;
-  }
-  if (
-    ts.isTypeReferenceNode(mid.objectType) &&
-    ts.isIdentifier(mid.objectType.typeName) &&
-    mid.objectType.typeName.text === "components"
-  ) {
-    return node.indexType.literal.text;
   }
   return undefined;
 }

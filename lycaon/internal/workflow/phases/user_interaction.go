@@ -38,7 +38,7 @@ func (m *Service) advanceTopologyBoundPhaseIfReady(ctx context.Context, runID, s
 	if err != nil {
 		return nil, err
 	}
-	if runstate.IsTerminal(run.Status) || run.Status == api.WorkflowRunStatusPaused {
+	if run.Status.IsTerminal() || run.Status == api.WorkflowRunStatusPaused {
 		return run, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
