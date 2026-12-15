@@ -261,10 +261,16 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
         if previous is not None:
             saved_images = images(home)
             def storage():
-                return {f.name: sha256(f.read_bytes()).digest()
-                        for f in (home / "store.db", home / "store.db-wal") if f.exists()}
+                # A read-only SQLite open may create an empty WAL file.
+                # Compare all bytes, treating absence as an empty log.
+                database = (home / "store.db").read_bytes()
+                wal = home / "store.db-wal"
+                frames = wal.read_bytes() if wal.exists() else b""
+                require(database, "missing session store")
+                facts = len(database), sha256(database).hexdigest(), len(frames), sha256(frames).hexdigest()
+                print("rollback store and WAL", facts, "wal_present", wal.exists(), flush=True)
+                return facts
             store = storage()
-            require("store.db" in store, "missing session store")
             with serve(root, previous, home, installed=True) as client:
                 health = client.health()
                 require(health["status"] == "recovery" and health.get("recovery_reason") == "schema_mismatch"
