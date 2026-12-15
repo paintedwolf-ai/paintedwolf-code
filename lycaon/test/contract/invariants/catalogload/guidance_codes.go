@@ -98,17 +98,17 @@ var guidanceCodes = []invariants.Invariant{
 		Anchors: []invariants.Anchor{invariants.Decl("internal/guidance", "EmitBanner")},
 		Check: func(r *invariants.Run) {
 			scan := r.GuidanceEmission()
-			banners := 0
+			var banners []string
 			for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
 				if strings.TrimSpace(entry.Emit) != guidance.EmitBanner {
 					continue
 				}
-				banners++
-				if !scan.HasEmissionSite(code) {
-					r.Report("banner hint %s has no production emission site", code)
-				}
+				banners = append(banners, code)
 			}
-			r.Expect(banners, "banner hint codes")
+			for _, code := range scan.Banners.Missing(banners) {
+				r.Report("banner hint %s has no production emission site", code)
+			}
+			r.Expect(len(banners), "banner hint codes")
 		},
 	},
 	{
