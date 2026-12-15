@@ -75,7 +75,9 @@ func (t *Tracker) ObserveDelivered(ctx context.Context, topic api.EventTopic, da
 			return err
 		}
 		t.enqueue(func() { t.workerEvent(ctx, ev) })
-	} else if topic == api.EventTopicSourceChanged {
+		return nil
+	}
+	if topic == api.EventTopicSourceChanged {
 		var ev api.SourceChangesEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return err
