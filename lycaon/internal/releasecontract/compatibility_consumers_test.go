@@ -197,7 +197,7 @@ func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
 	fnDecl := *decl
 	fnDecl.HostFacts = append(append([]oar.HostFactDecl(nil), decl.HostFacts...), oar.HostFactDecl{
 		Name:              "paintedwolf.compat_fn",
-		Type:              "string -> string",
+		Type:              "(string) -> string",
 		Diagnostic:        true,
 		CompatibilityOnly: true,
 	})
