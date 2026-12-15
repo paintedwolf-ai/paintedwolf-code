@@ -40,6 +40,7 @@ func compileJSONRule(t *testing.T, loader *oar.Loader, id, anchor, when string, 
 // and exercises each through real compiled OAR rules across two runs with
 // swapped same-type sibling values.
 func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) {
+	t.Parallel()
 	anchortestsetup.Install()
 	decl := oar.InstalledEngineDeclaration()
 	if decl == nil {
@@ -156,6 +157,7 @@ func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) 
 }
 
 func TestReviewObservationIsolation(t *testing.T) {
+	t.Parallel()
 	anchortestsetup.Install()
 	loader, err := oar.NewLoader(testutil.CheckoutRoot(t) + "/schemas")
 	testutil.FailErr(t, "new OAR loader", err)
