@@ -93,6 +93,41 @@ func generateIS01CanonicalScaleTree(t testing.TB, rootDir string, dirs, filesPer
 	return seq, hex.EncodeToString(hasher.Sum(nil))
 }
 
+// awaitStorageReader returns a complete pinned generation. After an
+// invalidation, the old complete revision is not evidence of fresh work.
+func awaitStorageReader(t testing.TB, catalog *Catalog, projectID string, root Root, previous *TreeStatus) (*IndexReader, TreeStatus) {
+	t.Helper()
+	step := "complete index for " + projectID
+	if previous != nil {
+		step += fmt.Sprintf(" after revision %d", previous.Revision)
+	}
+	var ready *IndexReader
+	var last TreeStatus
+	testutil.WaitFor(t, step, func() bool {
+		reader, status, err := catalog.Trees.OpenIndex(t.Context(), projectID, root, 0)
+		if err != nil {
+			t.Fatalf("%s: %v (last status %+v)", step, err, last)
+		}
+		if status.State != last.State || status.Complete != last.Complete ||
+			status.Refreshing != last.Refreshing || status.Error != last.Error {
+			t.Logf("%s catalog transition: %+v", projectID, status)
+		}
+		last = status
+		if reader != nil {
+			if status.Complete && (previous == nil || status.Revision > previous.Revision) {
+				ready = reader
+				return true
+			}
+			testutil.FailErr(t, "close intermediate storage reader", reader.Close())
+		}
+		if status.State == StateFailed {
+			t.Fatalf("%s: %+v", step, status)
+		}
+		return false
+	})
+	return ready, last
+}
+
 func measureRootStorage(t testing.TB, observe storageObserver, cfgDir, projectID string, root Root) (map[string]any, *Catalog, *indexStore, TreeStatus) {
 	t.Helper()
 	catalog := New()
@@ -108,25 +143,8 @@ func measureRootStorage(t testing.TB, observe storageObserver, cfgDir, projectID
 	metrics := make(map[string]any)
 	finish := observe("cold", store)
 
-	var reader *IndexReader
-	var status TreeStatus
-	for deadline := time.Now().Add(120 * time.Second); time.Now().Before(deadline); {
-		reader, status, err = catalog.Trees.OpenIndex(t.Context(), projectID, root, 500*time.Millisecond)
-		testutil.FailErr(t, "open persistent index", err)
-		if reader != nil {
-			if status.Complete {
-				break
-			}
-			_ = reader.Close()
-			reader = nil
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	reader, status := awaitStorageReader(t, catalog, projectID, root, nil)
 	finish(metrics)
-
-	if reader == nil || !status.Complete {
-		t.Fatalf("persistent index did not complete: status=%+v", status)
-	}
 
 	walksDelta := workcount.For("catalog_walks_completed").Count(root.ID) - beforeWalks
 	fullDelta := workcount.For("catalog_walks_full").Count(root.ID) - beforeFull
@@ -266,24 +284,10 @@ func runStorageBaseline(t testing.TB, observe storageObserver) {
 	incFullBefore := workcount.For("catalog_walks_full").Count(root.ID)
 	finish := observe("incremental", nil)
 	catalog.InvalidateRootChange(rootDir, []string{"d0000/inc_added.go"}, repochange.StructuralPathSet{Paths: []string{"d0000/inc_added.go"}})
-	incAdvanced := false
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-		incReader, incStatus, err := catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 200*time.Millisecond)
-		testutil.FailErr(t, "reopen after incremental change", err)
-		if incReader != nil {
-			_ = incReader.Close()
-			if incStatus.Complete && incStatus.Revision > status.Revision {
-				incAdvanced = true
-				break
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	incReader, _ := awaitStorageReader(t, catalog, "is01-baseline", root, &status)
+	testutil.FailErr(t, "close incremental reader", incReader.Close())
 	finish(metrics)
 	incFullDelta := workcount.For("catalog_walks_full").Count(root.ID) - incFullBefore
-	if !incAdvanced {
-		t.Fatalf("incremental update did not advance revision from %d", status.Revision)
-	}
 	if incFullDelta != 0 {
 		t.Fatalf("expected 0 full walks on named incremental change, got %d", incFullDelta)
 	}
@@ -301,24 +305,10 @@ func runStorageBaseline(t testing.TB, observe storageObserver) {
 		// Exercise named incremental invalidation on a tracked path without editing the checkout.
 		lIncFullBefore := workcount.For("catalog_walks_full").Count(linkedRoot.ID)
 		finishLinked := observe("incremental", nil)
-		advanced := false
 		linkedCatalog.InvalidateRootChange(linkedPath, []string{"README.md"}, repochange.StructuralPathSet{Paths: []string{"README.md"}})
-		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
-			r, st, err := linkedCatalog.Trees.OpenIndex(t.Context(), "is01-linked-real", linkedRoot, 200*time.Millisecond)
-			testutil.FailErr(t, "reopen linked checkout after named invalidation", err)
-			if r != nil {
-				_ = r.Close()
-				if st.Complete && st.Revision > linkedStatus.Revision {
-					advanced = true
-					break
-				}
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+		linkedReader, _ := awaitStorageReader(t, linkedCatalog, "is01-linked-real", linkedRoot, &linkedStatus)
+		testutil.FailErr(t, "close linked checkout reader", linkedReader.Close())
 		finishLinked(linkedMetrics)
-		if !advanced {
-			t.Fatalf("linked checkout revision did not advance from %d", linkedStatus.Revision)
-		}
 		linkedMetrics["incremental_full_delta"] = workcount.For("catalog_walks_full").Count(linkedRoot.ID) - lIncFullBefore
 
 		checkpointAfterDrain(t, linkedCatalog, linkedStore, linkedMetrics)
