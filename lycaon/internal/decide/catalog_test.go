@@ -35,7 +35,7 @@ func TestParseCatalogRejectsUnknownAndMissingSites(t *testing.T) {
 	if !strings.Contains(err.Error(), "rerank.nowhere is not a reranking site") {
 		t.Fatalf("unknown site fault missing: %v", err)
 	}
-	if !strings.Contains(err.Error(), "rerank.repomap_tags is not declared") {
+	if !strings.Contains(err.Error(), "rerank.project_search is not declared") {
 		t.Fatalf("missing site fault missing: %v", err)
 	}
 }
@@ -54,7 +54,7 @@ func TestParseCatalogValidatesBudgets(t *testing.T) {
 	good := catalogWith("50", "100")
 	catalog, err := ParseCatalog([]byte(good))
 	testutil.FailErr(t, "parse valid catalog", err)
-	if p := catalog.Policies.For(SiteRepomapTags); p.Deadline != 100*time.Millisecond || p.MaxCandidates != 8 || p.Chunk != 4 || p.Weight != 0.5 || !p.Enabled {
+	if p := catalog.Policies.For(SiteProjectSearch); p.Deadline != 100*time.Millisecond || p.MaxCandidates != 8 || p.Chunk != 4 || p.Weight != 0.5 || !p.Enabled {
 		t.Fatalf("policy = %+v", p)
 	}
 	if catalog.Engine.Reference != 50*time.Millisecond {
