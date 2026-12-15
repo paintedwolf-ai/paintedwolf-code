@@ -64,8 +64,11 @@ type ReachRequest struct {
 	ExcludedDeclarations map[string]int
 	MaxFileBytes         int64
 	MaxParseFiles        int
-	AllowPrefilter       bool
-	Analyzer             CaptureAnalyzer
+	// DeferColdBatch preserves the publication budget when cold misses
+	// outnumber the parse cap and an authorized progressive reader exists.
+	DeferColdBatch bool
+	AllowPrefilter bool
+	Analyzer       CaptureAnalyzer
 }
 
 // ReachRow is one confirmed syntactic match in a pinned snapshot.
@@ -355,6 +358,10 @@ func (idx *CaptureIndex) foldQueuedReachMisses(
 	acc *reachAccumulator,
 	partialReason string,
 ) (string, bool) {
+	if req.DeferColdBatch && req.MaxParseFiles > 0 && res.Coverage.PendingFiles > 0 {
+		res.Coverage.PendingFiles += len(queued)
+		return firstNonEmpty(partialReason, "indexing"), false
+	}
 	for j, miss := range queued {
 		if ctx.Err() != nil {
 			if req.Manifest.Enumerated {

@@ -371,8 +371,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v elapsed=%v",
 			readyColdOK, readyColdPending.Note, readyColdElapsed)
 	}
-	if readyColdPending.Note.DistinctFiles > 8 {
-		t.Fatalf("foreground cold parse must stay bounded <=8 files, got %d", readyColdPending.Note.DistinctFiles)
+	if readyColdPending.Note.DistinctFiles != 0 || captures.Stats().Parses != 0 {
+		t.Fatalf("cold batch did not defer: note=%+v stats=%+v", readyColdPending.Note, captures.Stats())
 	}
 	ptr := readyColdPending.Note.Pointer
 	if ptr == "" {
@@ -458,8 +458,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
 			mixedOK, mixedPending.Note, mixedElapsed)
 	}
-	if mixedPending.Note.DistinctFiles < 53 || mixedPending.Note.DistinctFiles > 61 {
-		t.Fatalf("mixed warm+cold expected 53..61 distinct files (53 warm + <=8 cold misses), got %d",
+	if mixedPending.Note.DistinctFiles != 53 {
+		t.Fatalf("mixed warm+cold expected all 53 warm files and deferred misses, got %d",
 			mixedPending.Note.DistinctFiles)
 	}
 	readySvc.Settle(mixedPending, true, true)
@@ -474,6 +474,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
 		captures.Stats().BackgroundBuilds)
 
+	checkUnservedReach(t, ctx, provider, publisher, writeIn)
 	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
 	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
 	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
@@ -838,6 +839,54 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			recordReachTime(t, reason, start, first, captures)
 			if reason == "quota_cap" && captures.Stats().PeakBytes > maxBytes {
 				t.Fatalf("quota exceeded: %+v", captures.Stats())
+			}
+		})
+	}
+}
+
+func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceManifestProvider, publisher outputReachPublisher, input sourcenav.EvaluateInput) {
+	t.Helper()
+	for _, kind := range []string{"no_reader", "no_storage", "spent", "expired", "suppressed"} {
+		t.Run(kind, func(t *testing.T) {
+			request := input
+			callCtx := ctx
+			switch kind {
+			case "no_reader":
+				callCtx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "curl" }))
+			case "no_storage":
+				request.SessionOutputDir = ""
+			case "spent":
+				meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+				meta.Budget = guidance.NewOptionalAdvisoryBudget(10)
+				meta.Budget.Record("0123456789", false)
+				callCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
+			case "expired":
+				request.Observation.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
+			}
+			captures := navcapture.NewCaptureIndex(nil, nil, 0, 0)
+			service := sourcenav.NewService(captures, provider, publisher)
+			defer service.ClearSession(request.SessionID)
+			candidate, ok := service.Prepare(callCtx, request)
+			stats := captures.Stats()
+			switch kind {
+			case "spent", "expired":
+				if candidate.HasNote() || stats.Parses != 0 {
+					t.Fatalf("expired optional work continued: %+v %+v", candidate.Note, stats)
+				}
+			case "no_reader", "no_storage":
+				if candidate.Note.Pointer != "" || stats.Parses == 0 || stats.Parses > 8 {
+					t.Fatalf("unexpected deferral without authority: %+v %+v", candidate.Note, stats)
+				}
+			case "suppressed":
+				if !candidate.HasNote() || candidate.Note.Pointer == "" || stats.Parses != 0 {
+					t.Fatalf("control not admitted: %+v %+v", candidate.Note, stats)
+				}
+			}
+			if ok {
+				service.Settle(candidate, true, false)
+			}
+			if st := captures.Stats(); st.BackgroundBuilds != 0 || st.ActiveBuildBytes != 0 {
+				t.Fatalf("ineligible or suppressed navigation started work: %+v", st)
 			}
 		})
 	}
