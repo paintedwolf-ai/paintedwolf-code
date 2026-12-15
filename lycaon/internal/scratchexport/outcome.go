@@ -21,12 +21,17 @@ type Receipt struct {
 
 // ExportOutcome is the durable export summary attached to an invocation outcome
 // (owned by CT06's invocation_outcomes contract without duplicating its schema).
+// ResponseBody carries the bounded operation response (saved envelope with
+// continuation/metadata/warnings, or bounded inline fallback with export_error)
+// so same-occurrence replay preserves full fidelity without re-invoking the
+// producer or turning a post-consumption export failure into a fresh rejection.
 type ExportOutcome struct {
-	Destination string   `json:"destination"`
-	Succeeded   bool     `json:"succeeded"`
-	Receipt     *Receipt `json:"receipt,omitempty"`
-	ErrorCode   string   `json:"error_code,omitempty"`
-	ErrorDetail string   `json:"error_detail,omitempty"`
+	Destination  string   `json:"destination"`
+	Succeeded    bool     `json:"succeeded"`
+	Receipt      *Receipt `json:"receipt,omitempty"`
+	ResponseBody string   `json:"response_body,omitempty"`
+	ErrorCode    string   `json:"error_code,omitempty"`
+	ErrorDetail  string   `json:"error_detail,omitempty"`
 }
 
 // OutcomeRecorder persists the final export outcome alongside the originating

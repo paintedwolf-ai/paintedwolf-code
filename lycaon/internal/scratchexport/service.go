@@ -83,45 +83,56 @@ func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawD
 // LookupReplay checks whether (sessionID, invocationID) already has a recorded
 // or recoverable export outcome AFTER enforcing scratch availability, meta-root
 // validation, destination normalization, and write authorization. It never
-// runs PreflightDestination or recreates a missing working copy on replay.
+// runs PreflightDestination or recreates a missing working copy on replay, and
+// preserves the full recorded bounded ExportOutcome (including continuation,
+// metadata, warnings, and post-consumption export failures).
 func (s *Service) LookupReplay(
 	ctx context.Context,
 	sessionID, invocationID, scratchRoot, hostMetaRoot, rawDest string,
 	authorize WriteAuthorizer,
-) (Destination, Receipt, bool, error) {
+) (Destination, ExportOutcome, bool, error) {
 	if s == nil || s.Publisher == nil {
-		return Destination{}, Receipt{}, false, ErrScratchUnavailable
+		return Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
 	}
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
 	if scratchRoot == "" {
-		return Destination{}, Receipt{}, false, ErrScratchUnavailable
+		return Destination{}, ExportOutcome{}, false, ErrScratchUnavailable
 	}
 	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
-		return Destination{}, Receipt{}, false, err
+		return Destination{}, ExportOutcome{}, false, err
 	}
 	dest, err := NormalizeDestination(rawDest)
 	if err != nil {
-		return Destination{}, Receipt{}, false, err
+		return Destination{}, ExportOutcome{}, false, err
 	}
 	if authorize == nil {
-		return Destination{}, Receipt{}, false, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+		return Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
 	}
 	if err := authorize(ctx, dest); err != nil {
 		if errors.Is(err, ErrWriteNotAuthorized) {
-			return Destination{}, Receipt{}, false, err
+			return Destination{}, ExportOutcome{}, false, err
 		}
-		return Destination{}, Receipt{}, false, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+		return Destination{}, ExportOutcome{}, false, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
 	}
 	sessionID = strings.TrimSpace(sessionID)
 	invocationID = strings.TrimSpace(invocationID)
 	if sessionID == "" || invocationID == "" {
-		return dest, Receipt{}, false, nil
+		return dest, ExportOutcome{}, false, nil
 	}
 	releaseSession := lockSessionShared(hostMetaRoot, sessionID)
 	defer releaseSession()
 	releaseOcc := lockOccurrence(hostMetaRoot, sessionID, invocationID)
 	defer releaseOcc()
+	if lookup, ok := s.Publisher.Outcomes.(OutcomeLookup); ok && lookup != nil {
+		outcome, found, lookupErr := lookup.LookupExportOutcome(ctx, sessionID, invocationID)
+		if lookupErr != nil {
+			return dest, ExportOutcome{}, true, lookupErr
+		}
+		if found {
+			return dest, outcome, true, nil
+		}
+	}
 	rec, replayed, replayErr := s.Publisher.replayRecordedOccurrenceLocked(ctx, PublishRequest{
 		SessionID:    sessionID,
 		InvocationID: invocationID,
@@ -129,7 +140,28 @@ func (s *Service) LookupReplay(
 		HostMetaRoot: hostMetaRoot,
 		Destination:  rawDest,
 	})
-	return dest, rec, replayed, replayErr
+	if !replayed {
+		return dest, ExportOutcome{}, false, nil
+	}
+	if replayErr != nil {
+		return dest, ExportOutcome{}, true, replayErr
+	}
+	return dest, NewExportSuccess(rec), true, nil
+}
+
+// RecordFinalResponse persists the final bounded operation response (saved
+// envelope with continuation/metadata/warnings, or bounded inline fallback with
+// export_error) alongside the occurrence so replay preserves full fidelity.
+func (s *Service) RecordFinalResponse(ctx context.Context, sessionID, invocationID string, outcome ExportOutcome) error {
+	if s == nil || s.Publisher == nil || s.Publisher.Outcomes == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	invocationID = strings.TrimSpace(invocationID)
+	if sessionID == "" || invocationID == "" {
+		return nil
+	}
+	return s.Publisher.Outcomes.RecordExportOutcome(ctx, sessionID, invocationID, outcome)
 }
 
 // Publish rechecks write-door authorization and publishes the framed payload

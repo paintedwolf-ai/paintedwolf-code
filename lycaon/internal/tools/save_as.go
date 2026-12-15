@@ -55,9 +55,10 @@ func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
 // authority, trusted invocation identity, same-occurrence durable replay, and
 // the live rooted destination BEFORE invoking any consuming/effectful tool.
 // If the exact (session, invocation) occurrence already settled, it returns
-// the recorded receipt without repeating the producer or recreating a deleted
-// working copy (while still enforcing write authorization).
-func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratchexport.DestinationEffect, *scratchexport.Receipt, error) {
+// the recorded ExportOutcome (preserving full bounded response, continuation,
+// metadata, warnings, and post-consumption export failures) without repeating
+// the producer or recreating a deleted working copy.
+func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratchexport.DestinationEffect, *scratchexport.ExportOutcome, error) {
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
 		return scratchexport.DestinationEffect{}, nil, &toolrejection.ToolReject{
 			Code: SessionScratchUnavailableCode,
@@ -77,7 +78,7 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 	if err != nil {
 		return scratchexport.DestinationEffect{}, nil, MapSaveAsReject(rawDest, err)
 	}
-	dest, replayedReceipt, replayed, replayErr := tc.Host.ScratchExport.LookupReplay(
+	dest, replayedOutcome, replayed, replayErr := tc.Host.ScratchExport.LookupReplay(
 		ctx,
 		tc.Identity.SessionID,
 		invID,
@@ -100,8 +101,8 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 			tc.Effects.Out.SaveAsEffect = &copied
 			tc.Effects.Out.mu.Unlock()
 		}
-		rec := replayedReceipt
-		return effect, &rec, nil
+		out := replayedOutcome
+		return effect, &out, nil
 	}
 	dest, err = tc.Host.ScratchExport.Preflight(
 		ctx,
@@ -124,6 +125,37 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 		tc.Effects.Out.mu.Unlock()
 	}
 	return effect, nil, nil
+}
+
+// FormatReplayedSaveAs renders a replayed ExportOutcome, preserving the exact
+// recorded bounded operation response (including continuation, metadata,
+// warnings, and post-consumption export failure fallbacks) so a prior export
+// failure on a successful operation never turns into a fresh tool rejection.
+func FormatReplayedSaveAs(outcome *scratchexport.ExportOutcome) (string, error) {
+	if outcome == nil {
+		return "", nil
+	}
+	if strings.TrimSpace(outcome.ResponseBody) != "" {
+		return outcome.ResponseBody, nil
+	}
+	if outcome.Succeeded && outcome.Receipt != nil {
+		return scratchexport.FormatSavedEnvelope(*outcome.Receipt, nil)
+	}
+	return "", MapSaveAsReject(outcome.Destination, fmt.Errorf("%w: %s (%s)", scratchexport.ErrRecordedExportFailed, outcome.ErrorCode, outcome.ErrorDetail))
+}
+
+// RecordSaveAsOutcome persists the final bounded operation response alongside
+// the occurrence so replay preserves continuation, metadata, warnings, and
+// post-consumption export failure fallbacks.
+func RecordSaveAsOutcome(ctx context.Context, tc ToolContext, outcome scratchexport.ExportOutcome) {
+	if tc.Host.ScratchExport == nil {
+		return
+	}
+	invID, err := TrustedSaveAsInvocationID(tc)
+	if err != nil {
+		return
+	}
+	_ = tc.Host.ScratchExport.RecordFinalResponse(ctx, tc.Identity.SessionID, invID, outcome)
 }
 
 func offeredSchemaAllowsSaveAs(schema map[string]any) bool {
@@ -196,9 +228,20 @@ func PublishSingleJSONResponse(
 		return scratchexport.FrameJSONEnvelope(json.RawMessage(rawJSON), ceiling, false, nil, nil, nil)
 	})
 	if err != nil {
-		return scratchexport.AttachExportFailure(rawJSON, rawDest, err), nil
+		out := scratchexport.AttachExportFailure(rawJSON, rawDest, err)
+		failOutcome := scratchexport.NewExportFailure(rawDest, err)
+		failOutcome.ResponseBody = out
+		RecordSaveAsOutcome(ctx, tc, failOutcome)
+		return out, nil
 	}
-	return scratchexport.FormatSavedEnvelope(receipt, metadata)
+	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
+	if fmtErr != nil {
+		return "", fmtErr
+	}
+	okOutcome := scratchexport.NewExportSuccess(receipt)
+	okOutcome.ResponseBody = out
+	RecordSaveAsOutcome(ctx, tc, okOutcome)
+	return out, nil
 }
 
 // MapSaveAsReject translates a scratchexport error into a structured ToolReject.

@@ -177,7 +177,11 @@ func exportRecallResult(
 		if encErr != nil {
 			return "", encErr
 		}
-		return scratchexport.AttachExportFailure(string(boundedRaw), rawDest, err), nil
+		out := scratchexport.AttachExportFailure(string(boundedRaw), rawDest, err)
+		failOutcome := scratchexport.NewExportFailure(rawDest, err)
+		failOutcome.ResponseBody = out
+		tools.RecordSaveAsOutcome(ctx, tctx, failOutcome)
+		return out, nil
 	}
 	meta := map[string]any{
 		"resolution":   result.Resolution,
@@ -188,7 +192,14 @@ func exportRecallResult(
 	if result.Removed > 0 {
 		meta["removed"] = result.Removed
 	}
-	return scratchexport.FormatSavedEnvelope(receipt, meta)
+	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, meta)
+	if fmtErr != nil {
+		return "", fmtErr
+	}
+	okOutcome := scratchexport.NewExportSuccess(receipt)
+	okOutcome.ResponseBody = out
+	tools.RecordSaveAsOutcome(ctx, tctx, okOutcome)
+	return out, nil
 }
 
 func originForRecallHits(hits []recall.Hit) scratchexport.OriginInput {

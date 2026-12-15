@@ -53,7 +53,11 @@ func exportFetchURLResult(
 		return scratchexport.FrameText([]byte(selected), ceiling, false, &origTotal)
 	})
 	if err != nil {
-		return scratchexport.AttachExportFailure(fallbackInline, rawDest, err), nil
+		out := scratchexport.AttachExportFailure(fallbackInline, rawDest, err)
+		failOutcome := scratchexport.NewExportFailure(rawDest, err)
+		failOutcome.ResponseBody = out
+		tools.RecordSaveAsOutcome(ctx, tctx, failOutcome)
+		return out, nil
 	}
 	meta := map[string]any{
 		"url":    res.URL,
@@ -63,5 +67,12 @@ func exportFetchURLResult(
 	if strings.TrimSpace(res.Title) != "" {
 		meta["title"] = res.Title
 	}
-	return scratchexport.FormatSavedEnvelope(receipt, meta)
+	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, meta)
+	if fmtErr != nil {
+		return "", fmtErr
+	}
+	okOutcome := scratchexport.NewExportSuccess(receipt)
+	okOutcome.ResponseBody = out
+	tools.RecordSaveAsOutcome(ctx, tctx, okOutcome)
+	return out, nil
 }

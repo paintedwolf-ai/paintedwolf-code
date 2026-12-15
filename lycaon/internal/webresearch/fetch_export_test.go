@@ -58,9 +58,14 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	outcomes := newMemOutcomeStore()
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
+	var producerCalls atomic.Int32
+	client := srv.Client()
 	reg := tools.NewRegistry()
 	testutil.FailErr(t, "register fetch_url", registerFetchTool(reg, ToolDeps{
-		Crawler:     NewCrawler(srv.Client().Do),
+		Crawler: NewCrawler(func(req *http.Request) (*http.Response, error) {
+			producerCalls.Add(1)
+			return client.Do(req)
+		}),
 		FetchBudget: NewFetchBudget(),
 	}))
 
@@ -184,8 +189,8 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"save_as": "@scratch/./full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url same-occurrence replay (file present)", err)
-	if hits.Load() != 1 {
-		t.Fatalf("same-occurrence replay re-invoked producer: hits = %d, want 1", hits.Load())
+	if hits.Load() != 1 || producerCalls.Load() != 1 {
+		t.Fatalf("same-occurrence replay re-invoked producer: hits=%d producerCalls=%d, want 1", hits.Load(), producerCalls.Load())
 	}
 	var replay1Env struct {
 		Saved scratchexport.SavedSummary `json:"saved"`
@@ -230,8 +235,8 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"save_as": "@scratch/full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url same-occurrence replay (file removed)", err)
-	if hits.Load() != 1 {
-		t.Fatalf("replay after removal re-invoked producer: hits = %d, want 1", hits.Load())
+	if hits.Load() != 1 || producerCalls.Load() != 1 {
+		t.Fatalf("replay after removal re-invoked producer: hits=%d producerCalls=%d, want 1", hits.Load(), producerCalls.Load())
 	}
 	var replay2Env struct {
 		Saved scratchexport.SavedSummary `json:"saved"`

@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/fileoutline"
-	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -37,7 +36,7 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 				return "", err
 			}
 			if replayed != nil {
-				return scratchexport.FormatSavedEnvelope(*replayed, map[string]any{"url": rawURL})
+				return tools.FormatReplayedSaveAs(replayed)
 			}
 			saveAs = effect.RelPath
 		}

@@ -104,7 +104,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 				return "", err
 			}
 			if replayed != nil {
-				return scratchexport.FormatSavedEnvelope(*replayed, map[string]any{"query": strings.TrimSpace(query)})
+				return tools.FormatReplayedSaveAs(replayed)
 			}
 			saveAs = effect.RelPath
 		}

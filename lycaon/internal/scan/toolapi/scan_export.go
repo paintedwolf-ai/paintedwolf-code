@@ -29,6 +29,15 @@ func (v ResultViews) exportScanFindingsJSONL(
 	coord scanbase.ScanCoordinator,
 	rejectFmt *guidance.StaticRejectFormatter,
 ) (string, error) {
+	effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, "recall", rawDest)
+	if preErr != nil {
+		return "", preErr
+	}
+	if replayed != nil {
+		return tools.FormatReplayedSaveAs(replayed)
+	}
+	rawDest = effect.RelPath
+
 	cursorReq := req
 	if len(scanIDs) > 1 {
 		cursorReq.ScanID = scanPackIdentity(scanIDs)
@@ -181,7 +190,11 @@ func (v ResultViews) exportScanFindingsJSONL(
 		if marshalErr != nil {
 			return "", err
 		}
-		return scratchexport.AttachExportFailure(fallback, rawDest, err), nil
+		out := scratchexport.AttachExportFailure(fallback, rawDest, err)
+		failOutcome := scratchexport.NewExportFailure(rawDest, err)
+		failOutcome.ResponseBody = out
+		tools.RecordSaveAsOutcome(ctx, tctx, failOutcome)
+		return out, nil
 	}
 
 	meta := map[string]any{
@@ -204,7 +217,14 @@ func (v ResultViews) exportScanFindingsJSONL(
 	} else if lastResp != nil && lastResp.Truncated && lastResp.NextCursor != "" {
 		meta["next_cursor"] = lastResp.NextCursor
 	}
-	return scratchexport.FormatSavedEnvelope(receipt, meta)
+	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, meta)
+	if fmtErr != nil {
+		return "", fmtErr
+	}
+	okOutcome := scratchexport.NewExportSuccess(receipt)
+	okOutcome.ResponseBody = out
+	tools.RecordSaveAsOutcome(ctx, tctx, okOutcome)
+	return out, nil
 }
 
 func (v ResultViews) pinScanInventoryRevision(ctx context.Context, coord scanbase.ScanCoordinator, scanIDs []string) (string, error) {
