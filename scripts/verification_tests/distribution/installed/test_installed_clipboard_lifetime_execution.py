@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import signal
 from pathlib import Path
 import subprocess
 import tempfile
@@ -35,6 +36,7 @@ class _FakeApp:
         return self
 
     def __exit__(self, *args):
+        self.stop()
         return False
 
     def request(self, method: str, path: str) -> dict:
@@ -45,7 +47,7 @@ class _FakeApp:
 
     def stop(self) -> None:
         self.stopped = True
-        self.observations["exit_code"] = 0
+        self.observations.setdefault("exit_code", 0)
 
     def streams(self) -> dict[str, bytes]:
         return {"stdout": b"", "stderr": b""}
@@ -222,6 +224,19 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
                 app = kwargs.pop("app", _FakeApp())
                 res, _ = self._run_case(case_name, app=app, **kwargs)
                 self.assertEqual(res["status"], "failed")
+
+    def test_clipboard_persistence_requires_a_healthy_owner_until_controlled_exit(self):
+        for code, status in ((-signal.SIGTERM, "unverified"), (-signal.SIGKILL, "failed"),
+                             (-signal.SIGSEGV, "failed"), (1, "failed"), (False, "failed")):
+            app = _FakeApp()
+            app.observations["exit_code"] = code
+            with self.subTest(code=code):
+                result, _ = self._run_case("no-clipboard-manager", app=app, persist_canary_after_exit=True)
+                self.assertEqual(result["status"], status)
+        app = _FakeApp()
+        app.process.poll = lambda: 0
+        result, _ = self._run_case("ownership-lifetime", app=app)
+        self.assertEqual(result["status"], "failed")
 
     def test_missing_tools_or_present_clipboard_manager_returns_unverified(self):
         res1, obs1 = self._run_case("no-clipboard-manager", app=_FakeApp(), xclip_path=None)

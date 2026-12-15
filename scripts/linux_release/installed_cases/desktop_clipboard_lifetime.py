@@ -489,11 +489,16 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             if post_health["status"] != 200:
                 raise CaseFailed(f"installed app engine unhealthy after copy: {post_health['status']}")
 
-        # App has now exited cleanly via context manager exit; verify post-exit CLIPBOARD lifetime.
-        app.stop()
+            if app.process.poll() is not None:
+                raise CaseFailed("clipboard owner exited before controlled shutdown")
+
+        # stop_stack asks the process group to terminate. Neither a crash
+        # nor a forced SIGKILL proves a successful clipboard handoff.
         assert env is not None
-        if type(app.observations.get("exit_code")) is not int:
-            raise CaseFailed("clipboard owner desktop did not exit")
+        code = app.observations.get("exit_code")
+        if (type(code) is not int or code not in {0, -signal.SIGTERM}
+                or app.observations.get("capture_complete") is not True or app.observations.get("output_limit")):
+            raise CaseFailed("clipboard owner desktop did not shut down cleanly")
         post_exit = _read_clipboard(env, xclip_bin, timeout=5.0)
         observations["post_exit_read"] = {
             "returncode": post_exit["returncode"],

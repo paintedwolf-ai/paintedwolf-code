@@ -705,9 +705,9 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                     monitor, env, expected_1, request_path=request_path_1
                 )
                 observations["cancel_response_observed"] = cancel_count_1 >= expected_1
-                if not dismissed_1 and cancel_count_1 < expected_1:
+                if not dismissed_1:
                     raise CaseFailed("failed to dismiss first xdg-desktop-portal dialog")
-                if cancel_count_1 < expected_1:
+                if cancel_count_1 != expected_1:
                     raise CaseFailed("portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_first_cancel"] = _verify_app_alive_and_focused(app)
 
@@ -733,9 +733,9 @@ def execute_portal_cancel_denial_and_loss(binding: dict, root: Path) -> dict:
                     monitor, env, expected_2, request_path=request_path_2
                 )
                 observations["second_cancel_response_observed"] = cancel_count_2 >= expected_2
-                if not dismissed_2 and cancel_count_2 < expected_2:
+                if not dismissed_2:
                     raise CaseFailed("failed to dismiss second xdg-desktop-portal dialog")
-                if cancel_count_2 < expected_2:
+                if cancel_count_2 != expected_2:
                     raise CaseFailed("second portal cancel did not emit org.freedesktop.portal.Request.Response uint32 1")
                 observations["after_second_cancel"] = _verify_app_alive_and_focused(app)
                 observations["sub_assertions"]["cancel_and_reopen"] = "passed"

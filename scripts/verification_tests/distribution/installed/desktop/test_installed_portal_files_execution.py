@@ -729,6 +729,7 @@ class PortalFileDriverTests(unittest.TestCase):
         def on_cancel():
             state["cancel_clicked"] += 1
             state["clicked_at_read"] = state["snapshot_reads"]
+            state["poll_at_click"] = state["poll"]
 
         frame = _FakeNode(22, "Chooser", children=[_FakeNode(1, "Cancel", on_action=on_cancel)])
         portal = _FakeNode(0, "portal", children=[frame])
@@ -774,7 +775,7 @@ class PortalFileDriverTests(unittest.TestCase):
             )
         self.assertTrue(dismissed)
         self.assertEqual(count, 1)
-        self.assertEqual(state["poll"], 3)  # Never polled AT-SPI again after the single delivered dismissal
+        self.assertEqual(state["poll"], state["poll_at_click"])  # Only observe D-Bus after dismissal
         self.assertEqual(state["cancel_clicked"], 1)
         self.assertEqual(state["snapshot_reads"], 5)  # Waited 2 extra polls for delayed D-Bus readback
         run_mock.assert_not_called()
