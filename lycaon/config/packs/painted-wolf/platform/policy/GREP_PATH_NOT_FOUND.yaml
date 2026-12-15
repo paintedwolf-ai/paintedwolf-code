@@ -8,6 +8,7 @@ when: paintedwolf.operation == "grep" && paintedwolf.rejection_code == "GREP_PAT
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grep
+x-paintedwolf-families: [peer_shared, path_not_found]
 message: grep search root does not exist
 what: grep search root {{ paintedwolf.path }} does not exist.
 cause: The path argument must name an existing file or directory in the attached folders; `.` or no path searches every attached folder.
