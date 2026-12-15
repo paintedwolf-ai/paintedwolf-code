@@ -5,13 +5,14 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
+	"github.com/tetratelabs/wazero/experimental/sysfs"
 	"github.com/tetratelabs/wazero/sys"
 )
 
@@ -50,7 +51,7 @@ func assembleSQLite(image *verifiedImage, pin *BundledImageSpec) []byte {
 }
 
 type sqliteStdlib struct {
-	*hostDirSysFS
+	experimentalsys.FS
 	module []byte
 }
 
@@ -69,11 +70,11 @@ func (s sqliteStdlib) moduleStat(p string, stat sys.Stat_t, errno experimentalsy
 	return stat, errno
 }
 func (s sqliteStdlib) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
-	st, e := s.hostDirSysFS.Stat(p)
+	st, e := s.FS.Stat(p)
 	return s.moduleStat(p, st, e)
 }
 func (s sqliteStdlib) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
-	st, e := s.hostDirSysFS.Lstat(p)
+	st, e := s.FS.Lstat(p)
 	return s.moduleStat(p, st, e)
 }
 
@@ -83,7 +84,7 @@ func (s sqliteStdlib) OpenFile(p string, flag experimentalsys.Oflag, perm fs.Fil
 		return nil, experimentalsys.ENOENT
 	}
 	if clean != sqliteModulePath {
-		return s.hostDirSysFS.OpenFile(p, flag, perm)
+		return s.FS.OpenFile(p, flag, perm)
 	}
 	if flag&(experimentalsys.O_WRONLY|experimentalsys.O_RDWR|experimentalsys.O_CREAT|experimentalsys.O_TRUNC|experimentalsys.O_APPEND) != 0 {
 		return nil, experimentalsys.EROFS
@@ -92,32 +93,36 @@ func (s sqliteStdlib) OpenFile(p string, flag experimentalsys.Oflag, perm fs.Fil
 	if e != 0 {
 		return nil, e
 	}
-	return &sqliteModuleFile{stat: st, r: bytes.NewReader(s.module)}, 0
+	// Let wazero handle io.Seeker and io.ReaderAt, including WASI errno
+	// conversion. Open flags are checked above since io/fs cannot express them.
+	adapter := sysfs.AdaptFS{FS: &sqliteModule{stat: st, source: s.module}}
+	return adapter.OpenFile(clean, flag, perm)
 }
+
+// sqliteModule exposes one immutable file with the preopen's exact identity.
+type sqliteModule struct {
+	stat   sys.Stat_t
+	source []byte
+}
+
+func (m *sqliteModule) Open(name string) (fs.File, error) {
+	if name != sqliteModulePath {
+		return nil, fs.ErrNotExist
+	}
+	return &sqliteModuleFile{Reader: bytes.NewReader(m.source), info: m}, nil
+}
+
+func (m *sqliteModule) Name() string       { return filepath.Base(sqliteModulePath) }
+func (m *sqliteModule) Size() int64        { return m.stat.Size }
+func (m *sqliteModule) Mode() fs.FileMode  { return m.stat.Mode }
+func (m *sqliteModule) ModTime() time.Time { return time.Unix(0, m.stat.Mtim) }
+func (m *sqliteModule) IsDir() bool        { return m.stat.Mode.IsDir() }
+func (m *sqliteModule) Sys() any           { return &m.stat }
 
 type sqliteModuleFile struct {
-	experimentalsys.UnimplementedFile
-	stat sys.Stat_t
-	r    *bytes.Reader
+	*bytes.Reader
+	info fs.FileInfo
 }
 
-func (f *sqliteModuleFile) Stat() (sys.Stat_t, experimentalsys.Errno) { return f.stat, 0 }
-func (f *sqliteModuleFile) Read(b []byte) (int, experimentalsys.Errno) {
-	n, err := f.r.Read(b)
-	if err == io.EOF {
-		return n, 0
-	}
-	return n, osErrToSysErrno(err)
-}
-func (f *sqliteModuleFile) Pread(b []byte, off int64) (int, experimentalsys.Errno) {
-	n, err := f.r.ReadAt(b, off)
-	if err == io.EOF {
-		return n, 0
-	}
-	return n, osErrToSysErrno(err)
-}
-func (f *sqliteModuleFile) Seek(off int64, whence int) (int64, experimentalsys.Errno) {
-	n, err := f.r.Seek(off, whence)
-	return n, osErrToSysErrno(err)
-}
-func (f *sqliteModuleFile) Close() experimentalsys.Errno { return 0 }
+func (f *sqliteModuleFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+func (f *sqliteModuleFile) Close() error               { return nil }

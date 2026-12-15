@@ -60,7 +60,7 @@ func TestSQLiteVerifiedStdlib(t *testing.T) {
 		}
 		st, e := mount.Stat(name)
 		opened, errNo := f.Stat()
-		if e != 0 || errNo != 0 || st.Size != int64(len(want)) || st.Size != opened.Size {
+		if e != 0 || errNo != 0 || st.Size != int64(len(want)) || st != opened {
 			t.Fatal("stat", name, st, opened)
 		}
 		buf := make([]byte, len(want)+1)
@@ -75,6 +75,16 @@ func TestSQLiteVerifiedStdlib(t *testing.T) {
 		}
 		if n, e := f.Read(buf); e != 0 || !bytes.Equal(buf[:n], want[len(want)-1:]) {
 			t.Fatal("tail", name, e)
+		}
+		other, e := mount.OpenFile(name, 0, 0)
+		if e != 0 {
+			t.Fatal("reopen", name, e)
+		}
+		if n, e := other.Read(buf); e != 0 || !bytes.Equal(buf[:n], want) {
+			t.Fatal("independent offset", name, e)
+		}
+		if e := other.Close(); e != 0 {
+			t.Fatal("close second reader", name, e)
 		}
 		if e := f.Close(); e != 0 {
 			t.Fatal("close", name, e)
