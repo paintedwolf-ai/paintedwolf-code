@@ -286,6 +286,7 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run the full verification gate and report results.")
 		testutil.FailErr(t, "prompt", err)
+		requireFailedReportQuiescence(t, h, sess, script)
 
 		// Pre-spawn refused script must have 0 executions.
 		if _, statErr := os.Stat(refusedCounter); !os.IsNotExist(statErr) {

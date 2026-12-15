@@ -1,0 +1,73 @@
+package turnsettlement
+
+import (
+	"context"
+	"errors"
+
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type ReportEligibility interface {
+	CheckReportEligibility(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition
+}
+
+// A delivered blocker can end the turn while its verification row remains open.
+func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks ReportEligibility) {
+	m.deliverReport = func(ctx context.Context, sess *api.Session, entry deferredTurnSettlement, rootID string) (bool, error) {
+		admitted := entry.eligibility
+		guard := store.PromotionVersionGuard{
+			WorkerGeneration: admitted.WorkerGeneration,
+			ProgressVersion:  admitted.ProgressVersion,
+			ProgressRootID:   rootID,
+		}
+		return store.CommitReportIdle(ctx, sessions, sess.ID, admitted.RunID, guard, func(history []api.Message) (bool, error) {
+			for i := len(history) - 1; i >= 0; i-- {
+				msg := history[i]
+				if msg.Role != api.MessageRoleAssistant {
+					continue
+				}
+				if msg.ID != entry.closeoutID || msg.Kind != api.MessageKindCompletionReport ||
+					msg.DraftStatus != api.DraftStatusCommitted || msg.CompletionReport == nil ||
+					len(msg.CompletionReport.Defects) != 0 || msg.WorkflowRunID != admitted.RunID {
+					return false, nil
+				}
+				current := checks.CheckReportEligibility(ctx, sess, history, msg.CompletionReport.SurfaceID, admitted.TurnTools)
+				if current == nil || current.Status == promptresult.EligibilityStatusUnknown {
+					return false, errors.New("report eligibility unavailable")
+				}
+				if m.workflows != nil {
+					if err := m.workflows.Policy.AssertSessionCompletion(ctx, sess.ID); err != nil {
+						var incomplete *workflowfacts.IncompleteCloseoutError
+						if errors.As(err, &incomplete) {
+							return false, nil
+						}
+						return false, err
+					}
+				}
+				return current.AllowsBlockedReport() && !admitted.StaleAgainst(current), nil
+			}
+			return false, nil
+		})
+	}
+}
+
+func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry deferredTurnSettlement, facts loopwake.TurnSettlementFacts) loopwake.UserTurnContinuation {
+	var deliveryErr error
+	if m.deliverReport != nil {
+		delivered, err := m.deliverReport(ctx, sess, entry, facts.ProgressSessionID)
+		if delivered {
+			m.publishIdle(ctx, sess.ID, api.SessionIdleDispositionCompleted, nil)
+			return loopwake.UserTurnReportDelivered
+		}
+		deliveryErr = err
+	}
+	// A stale report cannot settle a later obligation.
+	fresh := m.buildTurnSettlementFacts(ctx, ctx, sess.ID, entry.hostTurn, "", nil)
+	fresh.TurnID = entry.turnID
+	fresh.ProgressReadUnknown = fresh.ProgressReadUnknown || deliveryErr != nil
+	return m.runtime.CoordinatorLoop().Waits.OnTurnComplete(ctx, sess.ID, fresh)
+}

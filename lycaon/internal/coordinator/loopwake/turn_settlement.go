@@ -64,6 +64,7 @@ type TurnSettlementFacts struct {
 	IntentID                    string
 	CloseoutID                  string
 	OrdinarySettled             *bool
+	ReportedBlocker             bool
 	SideReply                   bool
 	ForcedCloseout              bool
 	HasLiveDependency           bool
@@ -452,6 +453,10 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	if otherwiseEligible && hasPendingLoopWakes {
 		return UserTurnSettleOnQuiescence
 	}
+	if facts.ReportedBlocker && workerEligible && facts.HasObservedWorkerGeneration && hasGen &&
+		!facts.HasLiveDependency && !facts.ProgressReadUnknown && !hasPendingLoopWakes {
+		return UserTurnReportDelivered
+	}
 	if facts.Origin == TurnOriginHost && ordinaryEligible {
 		return l.installIdleAfterHostSleep(ctx, sessionID, facts, elig, hasGen)
 	}
@@ -513,10 +518,12 @@ func (l *Waits) resolveIneligibleTurnComplete(
 		return UserTurnContinues
 	}
 	// Only schedule work that has no other wake owner.
-	if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
-		!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
-		!facts.CloseoutBlocked && !facts.ForcedCloseout &&
-		hasActionableRemainingWork(facts, elig) {
+	if l.Nudges != nil && !hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
+		!facts.CloseoutBlocked && !facts.ForcedCloseout && hasActionableRemainingWork(facts, elig) {
+		// A queued wake can be consumed without starting a successor turn.
+		if l.Nudges.HasPendingLoopWakes(sessionID) {
+			return UserTurnSettleOnQuiescence
+		}
 		return l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig)
 	}
 	return UserTurnContinues

@@ -46,6 +46,7 @@ type Progress interface {
 	Snapshot(context.Context, string) (progress.Snapshot, error)
 }
 type Service struct {
+	deliverReport               func(context.Context, *api.Session, deferredTurnSettlement, string) (bool, error)
 	store                       Sessions
 	gate                        Gate
 	prompt                      *promptstate.MutexRegistry

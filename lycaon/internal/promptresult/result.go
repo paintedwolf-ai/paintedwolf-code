@@ -56,6 +56,7 @@ const (
 // report admission through promptloop to turn settlement so settlement receives
 // the exact same decision without reconstructing booleans.
 type EligibilityDisposition struct {
+	TurnTools             []string          `json:"-"`
 	Status                EligibilityStatus `json:"status,omitempty"`
 	BlockReason           string            `json:"block_reason,omitempty"`
 	RemedyCode            string            `json:"remedy_code,omitempty"`
