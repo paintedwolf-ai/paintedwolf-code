@@ -77,6 +77,17 @@ func (p outputReachPublisher) stageBlob(ctx context.Context, req *outputviews.Pu
 	return err == nil && ctx.Err() == nil
 }
 
+// CanProgressReach preflights deferral only. Publication and each reader
+// still verify their own authority against current grants and storage.
+func (p outputReachPublisher) CanProgressReach(ctx context.Context, in sourcenav.EvaluateInput) bool {
+	if ctx.Err() != nil || p.outputViews == nil || p.screenText == nil || strings.TrimSpace(p.dataDir) == "" ||
+		strings.TrimSpace(in.SessionID) == "" || strings.TrimSpace(in.ProjectID) == "" || strings.TrimSpace(in.SessionOutputDir) == "" {
+		return false
+	}
+	reach := toolreach.FromContext(ctx)
+	return reach.CanReadOutputFile() || (reach.CanRecallReach() && p.outputViews.ReachRecallAvailable())
+}
+
 func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 	if ctx.Err() != nil || p.outputViews == nil || p.screenText == nil || strings.TrimSpace(p.dataDir) == "" ||
 		req.SessionID == "" || req.ProjectID == "" || req.ScopeID != req.ProjectID || req.ViewID != "primary" || req.RootID == "" || req.RootPath == "" || req.SessionOutputDir == "" || req.Body == "" {

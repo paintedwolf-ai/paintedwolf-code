@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
@@ -156,8 +157,12 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 	evalCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	if evalCtx.Err() != nil {
+	available := guidance.AdvisoryDeliveryMetaFromContext(evalCtx).Budget.RemainingFor(MaxNoteBytes, true)
+	if !foregroundActive(evalCtx) || available <= 0 {
 		return s.deliveredOnlyPending(in, deliveredReads)
+	}
+	if progress, ok := s.publisher.(progressivePublisher); ok && available == MaxNoteBytes-1 {
+		in.deferColdBatch = progress.CanProgressReach(evalCtx, in)
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.

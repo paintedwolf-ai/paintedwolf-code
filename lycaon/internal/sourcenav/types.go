@@ -76,6 +76,12 @@ type ReachPublisher interface {
 	PublishReach(ctx context.Context, req ReachPublishRequest) PublishedReach
 }
 
+// A publisher may authorize deferral when it can actually issue a usable
+// progressive pointer. Other publishers keep ordinary bounded parsing.
+type progressivePublisher interface {
+	CanProgressReach(context.Context, EvaluateInput) bool
+}
+
 // ManifestProvider supplies the pinned snapshot manifest for an authorized
 // scope and view without launching a synchronous repository walk.
 type ManifestProvider interface {
@@ -85,6 +91,7 @@ type ManifestProvider interface {
 // EvaluateInput binds one post-invoke tool result to its caller, session, turn,
 // typed source observations, and policy enablement state.
 type EvaluateInput struct {
+	deferColdBatch   bool
 	SessionID        string
 	ProjectID        string
 	SessionOutputDir string
