@@ -100,12 +100,20 @@ def test_publication():
 	recordPlaces(t, first)
 	testutil.WaitFor(t, "program timer", func() bool { return slices.Contains(clock.TimersDue(), duration) })
 	clock.Advance(duration)
+	isWake := func(m api.Message) bool {
+		return m.Kind == api.MessageKindHostLoopWake && strings.Contains(m.Content, parked.ProgramID)
+	}
+	testutil.WaitFor(t, "settled program wake persisted", func() bool {
+		messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+		testutil.FailErr(t, "read program wake", err)
+		return slices.ContainsFunc(messages, isWake)
+	})
 	wiring.WaitForSessionIdleGate(t, run.h, t.Context(), run.session)
 	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
 	testutil.FailErr(t, "read settled program", err)
 	count := 0
 	for _, msg := range messages {
-		if msg.Kind != api.MessageKindHostLoopWake || !strings.Contains(msg.Content, parked.ProgramID) {
+		if !isWake(msg) {
 			continue
 		}
 		count++
