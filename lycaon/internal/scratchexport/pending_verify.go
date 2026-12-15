@@ -344,7 +344,7 @@ func (c PendingVerifyCoordinator) settleOnce(
 		Origin:                 origin,
 		AuthorizeWrite:         auth,
 		Frame: func(limit int64) (FramedPayload, error) {
-			return FrameJSONEnvelope(json.RawMessage(settledRaw), limit)
+			return FrameJSONEnvelope(json.RawMessage(settledRaw), limit, true, nil, nil, nil)
 		},
 		FormatResponse: func(rec Receipt) (string, error) {
 			return FormatSavedEnvelope(rec, meta)
@@ -352,9 +352,6 @@ func (c PendingVerifyCoordinator) settleOnce(
 	})
 	if err != nil {
 		return AttachExportFailure(settledRaw, destRel, err)
-	}
-	if strings.TrimSpace(receipt.ResponseBody) != "" {
-		return receipt.ResponseBody
 	}
 	body, fmtErr := FormatSavedEnvelope(receipt, meta)
 	if fmtErr != nil {
