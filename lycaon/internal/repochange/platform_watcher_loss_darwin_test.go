@@ -18,7 +18,7 @@ func newSentinelBatchWatcher() (*fseventsPlatformWatcher, chan struct{}) {
 		sentinelResolved: "/sentinel",
 		sentinels:        map[string]chan struct{}{"token": barrier},
 		done:             make(chan struct{}), wake: make(chan struct{}, 1),
-		resync: make(chan struct{}, 2), events: make(chan fsnotify.Event, 2), errors: make(chan error),
+		resync: make(chan struct{}, 4), events: make(chan fsnotify.Event, 4), errors: make(chan error),
 	}, barrier
 }
 
