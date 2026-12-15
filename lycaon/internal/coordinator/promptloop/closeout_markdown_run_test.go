@@ -625,6 +625,7 @@ func TestCloseoutReferencesScopeToCurrentTurnAndCitations(t *testing.T) {
 // A partial citation repair must never retarget the valid links next to the
 // rejected range. Drive the retained session through rejection and retry.
 func TestMarkdownRunRejectsUnissuedTargetsAtomically(t *testing.T) {
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	const valid = "[config.go:107](config.go#L107) and [loader.go:270](loader.go#L270)"
 	const report = "Changed [types.go:209-212](types.go#L209-L212), callers " + valid + "."
 	const mixed = report + " [cite: c1 => read#8] [cite: c2 => read#8] [cite: c3 => read#8]"

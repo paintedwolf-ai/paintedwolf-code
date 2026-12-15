@@ -381,10 +381,10 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	// 3. Ready catalog with deterministically isolated COLD captures: start with a
 	// fresh empty capture index and service against the ready production manifest
 	// so any possible prior background warming cannot leak into step 3.
-	// This fixture exercises replay before the blocked parser is released.
-	// Reserve one independent replay slot and keep the interactive reserve.
+	// Hold an actual disk read, with only one proactive CPU. Cached
+	// replay must progress without using the interactive reserve.
 	broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-		backgroundwork.ResourceCPU: {Total: 3, InteractiveReserve: 1}, backgroundwork.ResourceIO: {Total: 1},
+		backgroundwork.ResourceCPU: {Total: 2, InteractiveReserve: 1}, backgroundwork.ResourceIO: {Total: 1},
 	})
 	captures := navcapture.NewCaptureIndex(cat.Literals, broker, 0, 0)
 	t.Cleanup(func() { captures.InvalidateScope(sess.ProjectID) })
