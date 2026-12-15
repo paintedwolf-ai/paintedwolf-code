@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -46,6 +47,9 @@ func (e *turnContextAssembler) agentsMDChainInject(ctx context.Context, sess *ap
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.Policies == nil {
 		return AgentsMDPolicyDelivery{}, nil
 	}
+	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
+		ctx = observability.WithPolicyIndexAbsentForAssembly(ctx)
+	}
 	return e.deps.AgentsMD.Policies(ctx, sess, history)
 }
 
@@ -53,6 +57,9 @@ func (e *turnContextAssembler) agentsMDChainInject(ctx context.Context, sess *ap
 func (e *turnContextAssembler) agentsMDRootInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) AgentsMDPolicyDelivery {
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.RootPolicies == nil {
 		return AgentsMDPolicyDelivery{}
+	}
+	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
+		ctx = observability.WithPolicyIndexAbsentForAssembly(ctx)
 	}
 	return e.deps.AgentsMD.RootPolicies(ctx, sess)
 }

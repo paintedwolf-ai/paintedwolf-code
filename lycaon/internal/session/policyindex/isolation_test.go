@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -334,5 +335,101 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	}
 	if _, ok := observability.AsLocalPreparationStalled(context.Cause(prepCtx)); !ok {
 		t.Fatalf("expected LocalPreparationStalled cause, got %v", context.Cause(prepCtx))
+	}
+}
+
+func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.T) {
+	for _, withNested := range []bool{false, true} {
+		name := "overlay-without-nested"
+		if withNested {
+			name = "overlay-with-nested"
+		}
+		t.Run(name, func(t *testing.T) {
+			m, sess, roots := policyFixture(t)
+			t.Cleanup(m.Close)
+			root := roots.roots[0].Path
+			writePolicy(t, root, "AGENTS.md", "ROOT_POLICY_BASE")
+			writePolicy(t, root, ".paintedwolf/AGENTS.md", "OVERLAY_POLICY_BASE")
+			if withNested {
+				writePolicy(t, root, "sub/AGENTS.md", "NESTED_POLICY_BASE")
+			}
+
+			var surveyCalls atomic.Int32
+			surveyEntered := make(chan struct{})
+			releaseSurvey := make(chan struct{})
+			unblockSurvey := sync.OnceFunc(func() { close(releaseSurvey) })
+			t.Cleanup(unblockSurvey)
+			var enterOnce sync.Once
+			m.SetIndexLister(func(ctx context.Context, workspacePath string) ([]governance.ResolvedAgentsMD, error) {
+				surveyCalls.Add(1)
+				enterOnce.Do(func() { close(surveyEntered) })
+				select {
+				case <-releaseSurvey:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return governance.ListIndex(ctx, workspacePath)
+			})
+
+			eng := prefixAssemblyEngine(t, m)
+			intent := api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "inspect"}
+			frame, err := prefixCoordCtx{}.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
+			testutil.FailErr(t, "build frame", err)
+
+			// 1. Cold idle BuildKnownPrefix initiates zero surveys and zero observed mutations.
+			coldKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
+			testutil.FailErr(t, "cold BuildKnownPrefix", err)
+			if got := surveyCalls.Load(); got != 0 {
+				t.Fatalf("idle BuildKnownPrefix initiated %d surveys, want 0", got)
+			}
+			if _, mutated := m.observed.Load(sess.ID); mutated {
+				t.Fatal("idle BuildKnownPrefix mutated observed scopes")
+			}
+
+			// 2. Cold real turn schedules warming without blocking on or joining the held survey,
+			// and matches cold BuildKnownPrefix across Role, Content, and PromptCacheBreakpoint.
+			eng.BeginPromptTurn(sess.ID)
+			eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
+			coldLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
+			testutil.FailErr(t, "cold BuildCompletionMessages", err)
+			select {
+			case <-surveyEntered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("cold real turn did not schedule background policy survey")
+			}
+			if len(coldKnown) == 0 || len(coldLive) < len(coldKnown) {
+				t.Fatalf("unexpected cold lengths: known=%d live=%d", len(coldKnown), len(coldLive))
+			}
+			for i := range coldKnown {
+				if coldKnown[i].Role != coldLive[i].Role || coldKnown[i].Content != coldLive[i].Content || coldKnown[i].PromptCacheBreakpoint != coldLive[i].PromptCacheBreakpoint {
+					t.Fatalf("cold parity diverged at %d (breakpoint known=%q live=%q)", i, coldKnown[i].PromptCacheBreakpoint, coldLive[i].PromptCacheBreakpoint)
+				}
+			}
+
+			// 3. Within-assembly coherence: if a background build publishes between Index
+			// and ProjectRoot/ResolveCurrent, activeRootHasNested stays conservative (true)
+			// for that cold assembly, while the next independent request sees the warm state.
+			unblockSurvey()
+			m.Warm(t.Context(), sess)
+			if !m.activeRootHasNested(observability.WithPolicyIndexAbsentForAssembly(t.Context()), sess.ID, root) {
+				t.Fatal("activeRootHasNested failed to stay conservative under PolicyIndexAbsentForAssembly")
+			}
+			if got := m.activeRootHasNested(t.Context(), sess.ID, root); got != withNested {
+				t.Fatalf("fresh warmed activeRootHasNested = %v, want %v", got, withNested)
+			}
+
+			// 4. Subsequent independent warm requests match BuildKnownPrefix == BuildCompletionMessages.
+			warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
+			testutil.FailErr(t, "warm BuildKnownPrefix", err)
+			eng.BeginPromptTurn(sess.ID)
+			eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
+			warmLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
+			testutil.FailErr(t, "warm BuildCompletionMessages", err)
+			for i := range warmKnown {
+				if warmKnown[i].Role != warmLive[i].Role || warmKnown[i].Content != warmLive[i].Content || warmKnown[i].PromptCacheBreakpoint != warmLive[i].PromptCacheBreakpoint {
+					t.Fatalf("warm parity diverged at %d (breakpoint known=%q live=%q)", i, warmKnown[i].PromptCacheBreakpoint, warmLive[i].PromptCacheBreakpoint)
+				}
+			}
+		})
 	}
 }

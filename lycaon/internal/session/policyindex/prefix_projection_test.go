@@ -348,4 +348,25 @@ func TestCoordinatorPolicyLifecycleTransitions(t *testing.T) {
 			t.Fatalf("known prefix diverged from live completion at %d:\nknown=%+v\nlive=%+v", i, knownPrefix[i], liveFull[i])
 		}
 	}
+
+	// 7. Equal warmed state also preserves exact Role, Content, and PromptCacheBreakpoint parity.
+	m.Warm(t.Context(), sess)
+	m.observed.Delete(sess.ID)
+	warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent, subRead}, knownFrame)
+	testutil.FailErr(t, "BuildKnownPrefix warm", err)
+	if _, mutated := m.observed.Load(sess.ID); mutated {
+		t.Fatal("ProjectRoot mutated observed scope memory during warm idle preparation")
+	}
+	eng.BeginPromptTurn(sess.ID)
+	eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(knownFrame.RunContext, sess, []api.Message{intent, subRead}).SurfaceID)
+	warmLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent, subRead}, &knownFrame)
+	testutil.FailErr(t, "BuildCompletionMessages warm", err)
+	if len(warmKnown) < 4 || len(warmLive) < len(warmKnown) {
+		t.Fatalf("unexpected warm prefix lengths: known=%d full=%d", len(warmKnown), len(warmLive))
+	}
+	for i := range warmKnown {
+		if warmKnown[i].Role != warmLive[i].Role || warmKnown[i].Content != warmLive[i].Content || warmKnown[i].PromptCacheBreakpoint != warmLive[i].PromptCacheBreakpoint {
+			t.Fatalf("warm known prefix diverged from live completion at %d (role/content/breakpoint mismatch)", i)
+		}
+	}
 }

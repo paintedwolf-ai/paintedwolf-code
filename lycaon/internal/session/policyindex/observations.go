@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -168,11 +169,16 @@ func (m *Service) ProjectRoot(ctx context.Context, sess *api.Session) Delivery {
 }
 
 func (m *Service) activeRootHasNested(ctx context.Context, sessionID, rootPath string) bool {
+	if observability.PolicyIndexAbsentForAssembly(ctx) {
+		return true
+	}
 	state, ok := m.publishedState(sessionID, rootPath)
 	if !ok {
 		// Pending nested policy index conservatively disables stable-prefix
 		// promotion without blocking foreground preparation on a recursive walk.
-		m.scheduleWarm(ctx, sessionID, rootPath)
+		if !observability.PolicyIndexReadOnly(ctx) {
+			m.scheduleWarm(ctx, sessionID, rootPath)
+		}
 		return true
 	}
 	overlayRel := settingsoverlay.Rel("AGENTS.md")

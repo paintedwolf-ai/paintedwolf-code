@@ -355,7 +355,9 @@ func (m *Service) Index(ctx context.Context, sess *api.Session) (api.Message, bo
 	}
 	state, ok := m.publishedState(sess.ID, workspacePath)
 	if !ok {
-		m.scheduleWarm(ctx, sess.ID, workspacePath)
+		if !observability.PolicyIndexReadOnly(ctx) {
+			m.scheduleWarm(ctx, sess.ID, workspacePath)
+		}
 		return api.Message{}, false
 	}
 	index := state.Snapshot()
