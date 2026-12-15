@@ -213,6 +213,15 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
 	}
 	if kick == "coordinator-citation-grounding" {
+		// This occurrence simulates a fresh command read. It does not
+		// constrain rejected tokens or records from earlier turns.
+		if data["fixture_command_read"] == true {
+			if !reader.Mints()["read"] || cr.auth.Reach.Status("command") != toolreach.Callable ||
+				!cr.auth.Reach.ProgramInvocation(ctx, "cat", "a.go") {
+				return nil
+			}
+			delete(data, "fixture_command_read")
+		}
 		// The closeout retry sets it from the request's reach (requiring recall.query).
 		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable && cr.auth.Reach.AcceptsField("recall", "query")
 	}
@@ -370,15 +379,17 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		// The empty envelope above has no repair data. A retained draft
 		// carries JSON choices even when the ledger offers no replacement.
 		roots := evidence.CitationRoots{}
-		for _, rows := range [][]evidence.Record{
-			nil,
-			{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", SourceTool: "command"}},
-		} {
+		repair := func(missing string, rows ...evidence.Record) map[string]any {
 			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(rows)}
-			draft := guidance.ParseCloseoutDraft("Observed [read#99].", guidance.DraftParseOptions(roots, ev.Ledger))
-			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
-			out = append(out, guidance.CloseoutRepairHintData(roots, draft, resolved, ev, []string{"read#99"}))
+			draft := guidance.ParseCloseoutDraft("Observed ["+missing+"].", guidance.DraftParseOptions(roots, ev.Ledger))
+			resolved := guidance.ResolveDraftCitations(roots, toolcontract.SurfaceImplementInvestigate, draft, ev, nil)
+			return guidance.CloseoutRepairHintData(roots, draft, resolved, ev, []string{missing})
 		}
+		fresh := repair("read#99", evidence.Record{
+			Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", SourceTool: "command",
+		})
+		fresh["fixture_command_read"] = true
+		out = append(out, repair("unseen.go:7"), fresh)
 		// An invalid report field can be the only rejected occurrence.
 		out = append(out, map[string]any{"document_citation_targets": []string{"Risks: a.go:9"}})
 	}
