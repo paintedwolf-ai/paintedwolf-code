@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -96,12 +97,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
-				ctx = parser.Scope(ctx)
 				execution := request.Invocation.Identity.ExecutionID
 				// A session mutation uses the profile effect ceiling and live
 				// root lease. Product-file scopes apply at source publication.
 				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
-				broker, err := databaseBroker(tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
+				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
 					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
 				}
@@ -177,7 +177,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 
 // databaseBroker is shared by managed command and Portable Python. It never
 // derives an identity, view or storage decision from the guest environment.
-func databaseBroker(tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
+func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
 	if frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
 	}
@@ -189,6 +189,7 @@ func databaseBroker(tc tools.ToolContext, boundary *sandbox.Boundary, catalog *s
 	if err != nil {
 		return nil, err
 	}
+	attach := databaseAnalysis(parent, parser, frame)
 	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
 		for _, r := range tc.Source.Roots {
 			if r.ID != rootID || r.Outside {
@@ -208,11 +209,44 @@ func databaseBroker(tc tools.ToolContext, boundary *sandbox.Boundary, catalog *s
 				disk, err := revisions.CaptureSource(ctx, tc, path)
 				return disk.Content, disk.Close, err
 			}}
-			source := graph.NewSourceWithBudget(cache, view, parser, budget)
+			source := graph.NewScopedSource(cache, view, parser, budget, attach)
 			return source, databaseRelease(func() error { err := source.Close(); view.Close(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})
+}
+
+// One invocation can acquire the same verified root more than once. Each
+// root gets at most one flight group, with no retained tree or source data.
+// Scope creation is lazy and only follows a validated lease. The typed
+// identity fences policy and view changes independently of grammar version.
+func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame *workspace.Frame) func(context.Context, graph.Identity) (context.Context, error) {
+	type cohort struct {
+		id    graph.Identity
+		owner context.Context
+	}
+	var mu sync.Mutex
+	roots := make(map[string]cohort)
+	for _, entry := range frame.Entries() {
+		roots[entry.Key] = cohort{}
+	}
+	version := parser.Version()
+	return func(child context.Context, id graph.Identity) (context.Context, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		current, visible := roots[id.RootID]
+		if !visible || id.SnapshotID == "" || id.Visibility == "" || version != parser.Version() {
+			return nil, graph.ErrRevoked
+		}
+		if current.owner == nil {
+			current = cohort{id, repomap.WithAnalysisScope(parent, version)}
+			roots[id.RootID] = current
+		}
+		if current.id != id {
+			return nil, graph.ErrRevoked
+		}
+		return repomap.AttachAnalysisScope(child, current.owner, version)
+	}
 }
 
 // This account caps retained syntax across all open sessions. Source capture,

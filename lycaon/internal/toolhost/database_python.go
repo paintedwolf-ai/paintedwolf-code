@@ -69,10 +69,10 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		}
 		parser := sourceparse.New()
 		budget := projectpaths.DatabaseBudget{Memory: mem}
-		broker, err := databaseBroker(tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, false)
+		broker, err := databaseBroker(ctx, tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, false)
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Scope: parser.Scope, Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
+		return portablepython.Databases{Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
 	}
 }

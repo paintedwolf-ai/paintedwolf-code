@@ -32,10 +32,6 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	if d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
-	parent := ctx
-	if d.Scope != nil {
-		ctx = d.Scope(ctx)
-	}
 	seen := map[string]bool{}
 	for _, v := range d.Order {
 		if v == "" || len(v) > 256 || d.Roots[v] == "" || seen[v] {
@@ -46,9 +42,8 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	d.Roots = maps.Clone(d.Roots)
 	d.Order = slices.Clone(d.Order)
 	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(parent, cancel)
 	latch.RegisterSealer(cancel)
-	s := &workspaceSession{access: d, cancel: func() { stop(); cancel() }, ctx: ctx, latch: latch, observer: observer}
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer}
 	if !s.valid() {
 		s.cancel()
 		return nil
