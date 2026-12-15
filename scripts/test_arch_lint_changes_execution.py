@@ -99,6 +99,30 @@ class ArchLintChangesTest(unittest.TestCase):
         again = arch_lint_changes.base_checks(self.repo, self.base, self.binary, POLICY, self.work)
         self.assertEqual(list(again), [("dead-func", "x/store.Old")])
 
+    def test_retained_compatibility_fact_is_notice_while_invalid_marker_fails(self):
+        self.write_findings({
+            "reach": [
+                finding("dead-func", "x/store.Old"),
+                finding("retained-compatibility-fact", "paintedwolf.hunk_count", "lycaon/config/packs/oar-profile.yaml"),
+            ],
+        })
+        scope = change_report.Scope(self.base, "test base", ["lycaon/config/packs/oar-profile.yaml"])
+        _, findings, failed = arch_lint_changes.changes(
+            self.repo, scope, POLICY, self.work, self.binary, self.linter)
+        self.assertFalse(failed)
+        self.assertEqual([(f.level, f.area) for f in findings], [("notice", "retained-compatibility-fact")])
+
+        self.write_findings({
+            "reach": [
+                finding("dead-func", "x/store.Old"),
+                finding("invalid-compatibility-fact", "paintedwolf.fake", "lycaon/config/packs/oar-profile.yaml"),
+            ],
+        })
+        _, findings, failed = arch_lint_changes.changes(
+            self.repo, scope, POLICY, self.work, self.binary, self.linter)
+        self.assertTrue(failed)
+        self.assertEqual([(f.level, f.area) for f in findings], [("error", "invalid-compatibility-fact")])
+
     def test_a_change_without_go_runs_only_cross_language_checks(self):
         self.write_findings({
             "reach": [finding("dead-func", "x/store.New")],

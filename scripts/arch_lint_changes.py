@@ -31,6 +31,7 @@ from change_report import Finding
 ROOT = Path(__file__).resolve().parent.parent
 POLICY = ROOT / "scripts" / "arch-lint-policy.json"
 TITLE = "arch-lint"
+NOTICE_KINDS = frozenset({"retained-compatibility-fact"})
 
 
 def run(args, cwd=None):
@@ -242,9 +243,10 @@ def changes(root, scope, policy, work, binary, linter):
     base = base_checks(root, scope.base, binary, policy, work, go)
     new = [f for key, f in sorted(head.items()) if key not in base]
     new += unparam(root, scope.base, linter, host_packages(root, changed_go_packages(root, scope.paths)))
-    findings = [to_finding("error", f) for f in new]
+    findings = [to_finding("notice" if f["kind"] in NOTICE_KINDS else "error", f) for f in new]
+    failed = any(f["kind"] not in NOTICE_KINDS for f in new)
     header = f"{scope.describe()}; {len(head)} finding(s) at the working tree, {len(base)} at the base"
-    return header, findings, bool(findings)
+    return header, findings, failed
 
 
 def den_changes(root, scope, policy, work):
