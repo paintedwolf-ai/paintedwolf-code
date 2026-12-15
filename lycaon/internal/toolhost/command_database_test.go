@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -387,6 +388,9 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context, effective *sandbox.ToolProfile) {
 	t.Helper()
 	tc := *j.latest
+	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
+	ctx, _, err := toolprofiles.NewProfilePolicyEngine(j.f.Boundary).FreezeCommandProfile(ctx, tc.ProfileID())
+	testutil.FailErr(t, "freeze effective command profile", err)
 	for _, probe := range []struct {
 		name, file, query string
 		first             any
