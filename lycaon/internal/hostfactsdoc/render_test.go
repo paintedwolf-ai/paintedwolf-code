@@ -105,6 +105,8 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	if decl == nil {
 		t.Fatal("installed engine declaration is nil")
 	}
+	env, err := decl.Environment()
+	testutil.FailErr(t, "Environment", err)
 	schemaDir := filepath.Join(filepath.Dir(moduleRoot), "schemas")
 	consumers, err := oar.IndexEffectiveConsumers(eff, schemaDir, decl)
 	testutil.FailErr(t, "IndexEffectiveConsumers", err)
@@ -112,34 +114,49 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	raw, err := Generate(context.Background(), moduleRoot, eff)
 	testutil.FailErr(t, "Generate", err)
 
-	rows := map[string][]string{}
-	inHostFacts := false
+	factRows := map[string][]string{}
+	fnRows := map[string][]string{}
+	section := ""
 	for _, line := range strings.Split(string(raw), "\n") {
-		if line == "### Host facts" {
-			inHostFacts = true
+		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
+			section = line
 			continue
 		}
-		if inHostFacts && strings.HasPrefix(line, "## ") {
-			break
-		}
-		if !inHostFacts || !strings.HasPrefix(line, "| `") {
+		if !strings.HasPrefix(line, "| `") {
 			continue
 		}
 		parts := strings.Split(strings.Trim(line, "|"), "|")
 		for i := range parts {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
-		if len(parts) >= 6 {
-			rows[strings.Trim(parts[0], "`")] = parts
+		if len(parts) < 6 {
+			continue
+		}
+		name := strings.Trim(parts[0], "`")
+		switch section {
+		case "### Host facts":
+			factRows[name] = parts
+		case "## Open Agent Rules (OAR) observation functions":
+			fnRows[name] = parts
 		}
 	}
 
-	var compatCount, activeExtOnlyCount int
+	var compatCount, activeExtOnlyCount, fnCount int
 	for _, f := range decl.HostFacts {
-		if f.Observation != "" {
+		if _, isFn := env.Functions[f.Name]; isFn {
+			fnCount++
+			if _, ok := fnRows[f.Name]; !ok {
+				t.Fatalf("missing generated observation-function row for %s", f.Name)
+			}
+			if _, inFacts := factRows[f.Name]; inFacts {
+				t.Fatalf("observation function %s unexpectedly rendered under Host facts", f.Name)
+			}
 			continue
 		}
-		cells, ok := rows[f.Name]
+		if _, isFact := env.Facts[f.Name]; !isFact {
+			t.Fatalf("declared host entry %s missing from both env.Facts and env.Functions", f.Name)
+		}
+		cells, ok := factRows[f.Name]
 		if !ok {
 			t.Fatalf("missing generated reference row for host fact %s", f.Name)
 		}
@@ -175,5 +192,8 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	}
 	if activeExtOnlyCount == 0 {
 		t.Fatal("expected at least one active extension-only host fact with zero shipped consumers")
+	}
+	if fnCount == 0 {
+		t.Fatal("expected at least one host observation function in installed declaration")
 	}
 }
