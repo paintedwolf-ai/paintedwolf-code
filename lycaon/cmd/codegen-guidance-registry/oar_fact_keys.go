@@ -20,7 +20,6 @@ type oarFactKeyEntry struct {
 	goType    string
 	oarType   string
 	profile   string
-	toolProp  string
 	canCall   string
 }
 
@@ -49,12 +48,6 @@ func syncOARFactKeys(moduleRoot string, check bool) error {
 }
 
 func collectOARFactKeyEntries(decl *oar.EngineDeclaration, env *oarcore.Environment) ([]oarFactKeyEntry, error) {
-	toolPropByFact := make(map[string]string)
-	for _, hf := range decl.HostFacts {
-		if hf.ToolProperty != "" {
-			toolPropByFact[hf.Name] = hf.ToolProperty
-		}
-	}
 	hostPrefix := decl.Host + "."
 	names := make([]string, 0, len(env.Facts))
 	for name := range env.Facts {
@@ -98,7 +91,6 @@ func collectOARFactKeyEntries(decl *oar.EngineDeclaration, env *oarcore.Environm
 				goType:    goType,
 				oarType:   oarType,
 				profile:   f.Profile,
-				toolProp:  toolPropByFact[name],
 				canCall:   canCall,
 			})
 		}
@@ -143,15 +135,6 @@ func generateOARFactKeysSource(entries []oarFactKeyEntry) ([]byte, error) {
 		}
 	}
 	b.WriteString(")\n\n")
-
-	b.WriteString("type generatedToolPropertyFactSpec struct {\n\tProperty string\n\tKey      FactKey[bool]\n}\n\n")
-	b.WriteString("var generatedToolPropertyFacts = []generatedToolPropertyFactSpec{\n")
-	for _, e := range entries {
-		if e.toolProp != "" {
-			fmt.Fprintf(&b, "\t{Property: %q, Key: %s},\n", e.toolProp, e.varName)
-		}
-	}
-	b.WriteString("}\n\n")
 
 	b.WriteString("var generatedCanCallFactKeys = map[string]FactKey[bool]{\n")
 	for _, e := range entries {
