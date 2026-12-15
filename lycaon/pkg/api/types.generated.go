@@ -2928,6 +2928,8 @@ type ContributionEditorAction struct {
 	TargetKind     string             `json:"target_kind"`
 	TargetRequired bool               `json:"target_required,omitempty"`
 	Preset         EditorActionPreset `json:"preset"`
+	// True when the preset's boundary lets the action write; a read-only action answers in prose.
+	Writes bool `json:"writes"`
 }
 
 // ContributionFrameResponse One complete projection of a captured contribution frame. Pure projection; never an independent source of truth.
@@ -4715,11 +4717,19 @@ type FileBriefingSection struct {
 	Text string                  `json:"text"`
 }
 
+// FileEditCheckout Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
+type FileEditCheckout struct {
+	WorktreeID string `json:"worktree_id"`
+	RootID     string `json:"root_id"`
+	Path       string `json:"path"`
+}
+
 // FileEditPreview
 type FileEditPreview struct {
 	Path string `json:"path"`
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID       string            `json:"root_id,omitempty"`
+	Checkout     *FileEditCheckout `json:"checkout,omitempty"`
 	Reference    FileEditReference `json:"reference"`
 	Added        int               `json:"added"`
 	Removed      int               `json:"removed"`
@@ -4743,10 +4753,11 @@ type FileEditSnapshot struct {
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID string `json:"root_id,omitempty"`
 	// The write removed the file; its diff has no current file target.
-	Deleted bool    `json:"deleted,omitempty"`
-	Path    string  `json:"path"`
-	Before  *string `json:"before,omitempty"`
-	After   string  `json:"after"`
+	Deleted  bool              `json:"deleted,omitempty"`
+	Path     string            `json:"path"`
+	Checkout *FileEditCheckout `json:"checkout,omitempty"`
+	Before   *string           `json:"before,omitempty"`
+	After    string            `json:"after"`
 }
 
 // FileSummariesSettingsResponse
@@ -11945,10 +11956,12 @@ type ToolResult struct {
 	Action *ActionDescriptor `json:"action,omitempty"`
 	// Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result.
 	CardFacts []ActionFact `json:"card_facts,omitempty"`
-	// Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+	// Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
+	// What an instruct_worker call did.
+	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
@@ -13116,6 +13129,15 @@ type WorkerHistoryRound struct {
 	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
 	CreatedAt     string             `json:"created_at"`
 	SettledAt     string             `json:"settled_at,omitempty"`
+}
+
+// WorkerInstructReceipt
+type WorkerInstructReceipt struct {
+	Outcome WorkerInstructOutcome `json:"outcome"`
+	// The worker round the instruction reached.
+	Round int64 `json:"round,omitempty"`
+	// The instruction's place in the worker conversation.
+	InstructionSeq int64 `json:"instruction_seq"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.
