@@ -271,8 +271,11 @@ func (s *Execution) executeCommand(
 		return s.ExecuteEditorAction(w, r, scope.sess, scope.project, req, in)
 	case wire.ContributionActionMCPTool:
 		return s.executeMCPTool(w, r, scope, in)
-	default:
+	case contribution.ActionNativeUI, contribution.ActionOperation:
 		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "action kind has no executor")
+		return 0, wire.CommandInvokeResponse{}, false
+	default:
+		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "unknown action kind")
 		return 0, wire.CommandInvokeResponse{}, false
 	}
 }

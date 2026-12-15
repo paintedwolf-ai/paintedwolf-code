@@ -46,6 +46,10 @@ func (s WatchRunStatus) Underway() bool {
 	switch s {
 	case RunQueued, RunRunning, RunWaitingForOwner:
 		return true
+	case RunPending, RunCompleted, RunFailed, RunFenced, RunCanceled,
+		RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap,
+		RunSkippedBusy, RunMissed:
+		return false
 	default:
 		return false
 	}

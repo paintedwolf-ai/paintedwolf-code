@@ -18,31 +18,17 @@ import (
 type activityRule struct {
 	role, group, label, subject string
 	phase                       api.CommandActivityPhase
-	headlineTier                int
 	process                     bool
 }
 
 func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
-	return activityRule{
-		role:         entry.RowRole(),
-		group:        entry.Group,
-		label:        entry.Label,
-		phase:        api.CommandActivityPhase(entry.Phase),
-		headlineTier: entry.HeadlineTier,
-		subject:      entry.Subject,
-		process:      entry.Process,
-	}
+	return activityRule{role: entry.RowRole(), group: entry.Group, label: entry.Label, phase: entry.Phase, subject: entry.Subject, process: entry.Process}
 }
 
-func defaultRunActivityRule() activityRule {
-	declared, err := loadActivityDeclarations()
-	if err != nil {
-		return activityRule{role: nativemanifest.ActivityRolePrimary, group: "Running commands", label: "Run command", phase: api.CommandActivityPhaseExecute}
-	}
-	return ruleOf(declared.defaults[nativemanifest.ActivityDefaultRun])
-}
-
-var backgroundOperation = toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
+const (
+	backgroundOperation    = "program &"
+	programConstructPrefix = "program "
+)
 
 // activityDeclarations are the activity entries the command language catalog
 // declares per command and native-operations.yaml per operation, with the
@@ -104,13 +90,13 @@ func activityEntries(declared activityDeclarations, input activityInput) []nativ
 func activityPresentation(input activityInput) activityRule {
 	declared, err := loadActivityDeclarations()
 	if err != nil {
-		return activityRule{role: nativemanifest.ActivityRolePrimary, phase: nativemanifest.ActivityPhaseExecute}
+		return activityRule{role: nativemanifest.ActivityRolePrimary, phase: api.CommandActivityPhaseExecute}
 	}
 	defaults := declared.defaults
 	switch {
 	case input.operation == backgroundOperation:
 		return ruleOf(defaults[nativemanifest.ActivityDefaultBackgroundJob])
-	case toolcontract.IsProgramConstructOperation(input.operation):
+	case strings.HasPrefix(input.operation, programConstructPrefix):
 		return ruleOf(defaults[nativemanifest.ActivityDefaultConstruct])
 	}
 	receipt := input.receipt
@@ -231,10 +217,10 @@ func activitySubject(input activityInput) string {
 			return boundedActivityText(command)
 		}
 	}
-	for _, role := range []string{"write", "read"} {
-		if paths := activityPaths(input.arguments, role); len(paths) > 0 {
-			return boundedActivityText(pathSummary(paths))
-		}
+	if paths, _ := toolcontract.CommandPathsFrom(input.arguments); len(paths.Writes) > 0 {
+		return boundedActivityText(pathSummary(paths.Writes))
+	} else if len(paths.Reads) > 0 {
+		return boundedActivityText(pathSummary(paths.Reads))
 	}
 	return boundedActivityText(input.receipt.Command)
 }

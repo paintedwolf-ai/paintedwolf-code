@@ -50,14 +50,6 @@ func WorkerResultStatusReactable(status string) bool {
 	return status == "" || WorkerSummaryStatus(status).IsReactable()
 }
 
-// ExecutionTarget routes worker jobs to local or remote executors.
-type ExecutionTarget string
-
-const (
-	ExecutionTargetLocal  ExecutionTarget = "local"
-	ExecutionTargetRunner ExecutionTarget = "runner"
-)
-
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
 	SharedContext string   `json:"shared_context,omitempty"`

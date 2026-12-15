@@ -161,7 +161,7 @@ func observeLoopbackEndpointFallback(tctx tools.ToolContext, peer netip.AddrPort
 		}
 		if l.PID <= 0 {
 			holders = append(holders, api.LoopbackListenerHolder{
-				Kind:    "unknown",
+				Kind:    api.LoopbackHolderKindUnknown,
 				Address: addrStr,
 			})
 			continue

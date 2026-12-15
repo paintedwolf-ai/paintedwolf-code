@@ -4,7 +4,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/aymanbagabas/go-udiff"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -12,7 +11,7 @@ import (
 // planRow retains coordinates and source slices, not rendered row objects.
 type planRow struct {
 	Text                          string
-	Kind                          api.SourceReaderRowKind
+	Kind                          string
 	BeforeLine, AfterLine, Column int
 	group, changedOffset, peer    int
 	visible                       bool
@@ -28,18 +27,18 @@ func (d *Document) prepareRows() {
 	oldLines := lines(d.beforeText)
 	oldLine, newLine := 1, 1
 	d.rows = make([]planRow, 0, d.Summary.Rows)
-	appendLine := func(kind api.SourceReaderRowKind, text string, group, offset int) {
+	appendLine := func(kind, text string, group, offset int) {
 		row := planRow{Kind: kind, group: group, changedOffset: offset, peer: -1}
-		if kind != api.SourceReaderRowKindInsert {
+		if kind != "insert" {
 			row.BeforeLine = oldLine
 			oldLine++
 		}
-		if kind != api.SourceReaderRowKindDelete {
+		if kind != "delete" {
 			row.AfterLine = newLine
 			newLine++
 		}
 		if !d.comparable {
-			row.Kind, row.group = api.SourceReaderRowKindEqual, -1
+			row.Kind, row.group = "equal", -1
 		}
 		for {
 			length := fragmentLength(text)
@@ -56,21 +55,19 @@ func (d *Document) prepareRows() {
 	}
 	for _, hunk := range d.unified.Hunks {
 		for oldLine < hunk.FromLine && oldLine <= len(oldLines) {
-			appendLine(api.SourceReaderRowKindEqual, oldLines[oldLine-1], -1, 0)
+			appendLine("equal", oldLines[oldLine-1], -1, 0)
 		}
 		group := changeGroup{start: len(d.rows)}
 		oldOffset, newOffset := 0, 0
 		for _, line := range hunk.Lines {
-			kind := api.SourceReaderRowKindEqual
+			kind := line.Kind.String()
 			groupID, offset := len(d.groups), 0
-			switch line.Kind {
-			case udiff.Delete:
-				kind = api.SourceReaderRowKindDelete
+			switch kind {
+			case "delete":
 				offset = oldOffset
 				oldOffset += width(line.Content)
 				group.beforeBytes += len(line.Content)
-			case udiff.Insert:
-				kind = api.SourceReaderRowKindInsert
+			case "insert":
 				offset = newOffset
 				newOffset += width(line.Content)
 				group.afterBytes += len(line.Content)
@@ -83,7 +80,7 @@ func (d *Document) prepareRows() {
 		d.groups = append(d.groups, group)
 	}
 	for oldLine <= len(oldLines) {
-		appendLine(api.SourceReaderRowKindEqual, oldLines[oldLine-1], -1, 0)
+		appendLine("equal", oldLines[oldLine-1], -1, 0)
 	}
 	d.pairRows()
 	d.beforeRows, d.afterRows = make([]int, d.Summary.Before.Lines), make([]int, d.Summary.After.Lines)
@@ -100,7 +97,7 @@ func (d *Document) prepareRows() {
 			d.rows[i].visible = true
 			continue
 		}
-		if row.Kind != api.SourceReaderRowKindEqual {
+		if row.Kind != "equal" {
 			for j := max(0, i-ContextLines); j < min(len(d.rows), i+ContextLines+1); j++ {
 				d.rows[j].visible = true
 			}
@@ -111,20 +108,20 @@ func (d *Document) prepareRows() {
 
 func (d *Document) pairRows() {
 	for at := 0; at < len(d.rows); {
-		if d.rows[at].Kind == api.SourceReaderRowKindEqual {
+		if d.rows[at].Kind == "equal" {
 			at++
 			continue
 		}
 		start := at
-		for at < len(d.rows) && d.rows[at].Kind != api.SourceReaderRowKindEqual {
+		for at < len(d.rows) && d.rows[at].Kind != "equal" {
 			at++
 		}
 		left, right := start, start
 		for {
-			for left < at && d.rows[left].Kind != api.SourceReaderRowKindDelete {
+			for left < at && d.rows[left].Kind != "delete" {
 				left++
 			}
-			for right < at && d.rows[right].Kind != api.SourceReaderRowKindInsert {
+			for right < at && d.rows[right].Kind != "insert" {
 				right++
 			}
 			if left == at || right == at {
@@ -161,10 +158,10 @@ func (d *Document) changed(index int) []api.SourceReaderSpan {
 	if !ok {
 		var before, after strings.Builder
 		for _, part := range d.rows[group.start:group.end] {
-			if part.Kind == api.SourceReaderRowKindDelete {
+			if part.Kind == "delete" {
 				before.WriteString(part.Text)
 			}
-			if part.Kind == api.SourceReaderRowKindInsert {
+			if part.Kind == "insert" {
 				after.WriteString(part.Text)
 			}
 		}
@@ -172,7 +169,7 @@ func (d *Document) changed(index int) []api.SourceReaderSpan {
 		d.inline.values.Put(row.group, plan, int64(64+16*(len(plan.before)+len(plan.after))))
 	}
 	spans := plan.after
-	if row.Kind == api.SourceReaderRowKindDelete {
+	if row.Kind == "delete" {
 		spans = plan.before
 	}
 	if !d.lineKeepsWord(index, spans) {

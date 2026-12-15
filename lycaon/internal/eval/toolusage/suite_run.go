@@ -236,7 +236,7 @@ func runSuiteCase(ctx context.Context, client *liveClient, opts SuiteOptions, sp
 			return fail(err)
 		}
 	}
-	sess, err := client.createSession(ctx, wire.CreateSessionRequest{ProjectID: proj.ID})
+	sess, err := client.createSession(ctx, evaluationSession(proj.ID))
 	if err != nil {
 		return fail(err)
 	}

@@ -35,6 +35,8 @@ func (s CodeScanStatus) Active() bool {
 	switch s {
 	case CodeScanStatusPending, CodeScanStatusRunning:
 		return true
+	case CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded:
+		return false
 	default:
 		return false
 	}
@@ -93,17 +95,24 @@ func FindingLevelRank(level FindingLevel) int {
 		return 3
 	case FindingLevelInfo:
 		return 4
+	case FindingLevelUnknown:
+		return 5
 	default:
 		return 5
 	}
 }
 
-// FindingLevelAtOrAbove reports whether level meets the configured gate floor.
+// FindingLevelAtOrAbove reports whether level meets a valid configured gate floor.
+// Empty, unknown, and undeclared floors fail closed.
 func FindingLevelAtOrAbove(level, floor FindingLevel) bool {
-	if floor == "" {
-		floor = FindingLevelHigh
+	switch floor {
+	case FindingLevelCritical, FindingLevelHigh, FindingLevelMedium, FindingLevelLow, FindingLevelInfo:
+		return FindingLevelRank(level) <= FindingLevelRank(floor)
+	case FindingLevelUnknown:
+		return false
+	default:
+		return false
 	}
-	return FindingLevelRank(level) <= FindingLevelRank(floor)
 }
 
 // DefaultFindingLevelBucketKeys returns histogram keys for compare response maps.

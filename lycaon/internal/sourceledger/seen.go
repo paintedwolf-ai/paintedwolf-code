@@ -128,8 +128,10 @@ func (s *History) seenFile(ctx context.Context, projectID string, row seenRow, w
 		file.Tip = Tip{State: api.SourceTipStateContent, SHA256: row.contentSHA256}
 	case api.SourceVersionStateAbsent:
 		file.Tip = Tip{State: api.SourceTipStateAbsent}
-	default:
+	case api.SourceVersionStateDirectory, api.SourceVersionStateUnresolved:
 		return SeenFile{}, false, nil
+	default:
+		return SeenFile{}, false, fmt.Errorf("unknown source version state %q", row.state)
 	}
 	file.SeenAt, _ = time.Parse(time.RFC3339Nano, row.seenTS)
 	rows, err := s.queries.ListSourceEffectsForFileRange(ctx, db.ListSourceEffectsForFileRangeParams{
