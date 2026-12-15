@@ -328,7 +328,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
-	if projectpaths.DatabaseMention(d.paths, request.Argv.Values()) {
+	if missingDatabaseNamespace(request.Argv) || projectpaths.DatabaseMention(d.paths, request.Argv.Values()) {
 		return refusedResult("COMMAND_OPERAND_INVALID"), errors.New("managed database cannot be launched on device")
 	}
 	spec := d.run.commands["external"]

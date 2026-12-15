@@ -279,7 +279,7 @@ func requireListingBlockedAtApproval(t *testing.T, raw string, err error, code s
 // A physical target must not include virtual names even for operations
 // whose owners defer opening paths until after policy and person review.
 func TestDatabasePathReview(t *testing.T) {
-	f := newComposedProgramFixture(t)
+	f := newComposedProgramFixture(t, "http_request")
 	for _, name := range []string{"find", "grep", "read"} {
 		testutil.FailErr(t, "register "+name, f.Runtime.Registry.RegisterOperation(name))
 	}
