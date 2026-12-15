@@ -306,7 +306,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	if !strings.Contains(ctrlOut.Stdout, "local project note") {
 		t.Fatalf("control cat notes.txt stdout = %q", ctrlOut.Stdout)
 	}
-	if evidenceStore.SessionUntrustedContent(f.Session) {
+	if sessionstore.NewSQL(f.Database).Evidence.SessionUntrustedContent(f.Session) {
 		t.Fatal("ordinary unaffected project read unexpectedly marked session untrusted")
 	}
 
@@ -325,7 +325,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	if !strings.Contains(copyReadOut.Stdout, "untrusted web body") {
 		t.Fatalf("cat %q stdout = %q", copyRel, copyReadOut.Stdout)
 	}
-	if !evidenceStore.SessionUntrustedContent(f.Session) {
+	if !sessionstore.NewSQL(f.Database).Evidence.SessionUntrustedContent(f.Session) {
 		t.Fatal("reading copied external scratch file in separate invocation must mark session untrusted")
 	}
 	copyCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, copyRel)})

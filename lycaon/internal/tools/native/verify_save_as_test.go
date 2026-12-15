@@ -585,11 +585,11 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 	outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
 	f.Runtime.ScratchExport = exportSvc
-	f.Runtime.SessionScratchDirs = func(sessionID string) (string, string, bool) {
+	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 		if sessionID == f.Session {
-			return scratchDir, metaDir, true
+			return scratchDir, metaDir, true, nil
 		}
-		return "", "", false
+		return "", "", false, nil
 	}
 	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
 

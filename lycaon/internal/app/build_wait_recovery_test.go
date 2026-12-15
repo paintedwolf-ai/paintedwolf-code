@@ -563,8 +563,8 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	insertChildSession := func(id, parentID string) {
 		t.Helper()
 		_, qErr := database.ExecContext(ctx, `
-			INSERT INTO sessions (id, project_id, mode, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at)
-			SELECT ?, 'proj-auth', 'agent', ?, ?, owner_person_id, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+			INSERT INTO sessions (id, project_id, mode, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at)
+			SELECT ?, 'proj-auth', 'agent', posture, ?, ?, owner_person_id, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			FROM sessions WHERE id = ?
 		`, id, parentID, parentID, parentID)
 		testutil.FailErr(t, "insert child session "+id, qErr)
