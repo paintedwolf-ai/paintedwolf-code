@@ -44,6 +44,17 @@ func (d DeleteRemover) RemoveRecoverable(ctx context.Context, tc tools.ToolConte
 	return err
 }
 
+// PlanMode selects whether eligible rg --files and find invocations use the
+// catalog candidate path. Production uses PlanModeAuto; tests may force on or
+// off to assert byte-for-byte parity.
+type PlanMode uint8
+
+const (
+	PlanModeAuto PlanMode = iota
+	PlanModeForceOn
+	PlanModeForceOff
+)
+
 // Owners holds the shared operations behind every search utility. One value
 // serves many programs; per-invocation state lives in Prepared.
 type Owners struct {
@@ -64,9 +75,15 @@ type Owners struct {
 	// Catalog shares validated directory membership and content filters.
 	// Nil uses live traversal and content reads.
 	Catalog *sourcecatalog.Catalog
+	// PlanMode controls indexed candidate planning for rg --files and find.
+	PlanMode PlanMode
 
 	// overrides replaces catalog limits in fixtures that cannot reach them.
 	overrides map[string]int64
+	// indexedPageSize overrides PathCandidateQuery.PageSize in tests.
+	indexedPageSize int
+	// onIndexedPage is a test hook invoked after each non-empty NextPage call.
+	onIndexedPage func(pageNum int)
 
 	catalog toolcontract.LanguageCatalog
 	specs   map[string]toolcontract.CommandSpecification
