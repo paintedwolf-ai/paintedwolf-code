@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -300,6 +301,7 @@ func pendingVerifyCoordinator(r *ProgramRuntime) scratchexport.PendingVerifyCoor
 		OriginLookup:   r.VerifyOrigin,
 		SessionDirs:    r.ScratchExportDirs,
 		AuthorizeWrite: r.AuthorizeScratchWrite,
+		WithSurface:    toolpolicy.ReplaceCoordinatorSurface,
 	}
 }
 
@@ -319,6 +321,7 @@ func persistPendingVerify(ctx context.Context, r *ProgramRuntime, run *programRu
 		ScratchDir:   run.tc.Host.SessionScratchDir,
 		MetaDir:      run.tc.Host.SessionScratchExportMetaDir,
 		SpillCeiling: int64(run.tc.Host.MaxToolSpillBytes),
+		SurfaceID:    run.tc.Turn.TurnSurfaceID,
 	})
 }
 
@@ -347,6 +350,7 @@ func settlePendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun
 		ScratchDir:     run.tc.Host.SessionScratchDir,
 		MetaDir:        run.tc.Host.SessionScratchExportMetaDir,
 		SpillCeiling:   int64(run.tc.Host.MaxToolSpillBytes),
+		SurfaceID:      run.tc.Turn.TurnSurfaceID,
 		SettledRaw:     settledRaw,
 		Meta:           meta,
 		CallAuthorizer: run.tc.Host.AuthorizeScratchWrite,

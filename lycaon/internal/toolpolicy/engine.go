@@ -57,6 +57,25 @@ func RecallViewPolicy(ctx context.Context, eng Engine, sess *api.Session, profil
 	return prov.RecallViewPolicy(ctx, sess, profileID)
 }
 
+// ScratchWriteAuthority evaluates whether a profile and optional coordinator
+// surface admit scratch writes under both profile/surface policy and session
+// rules.
+type ScratchWriteAuthority interface {
+	IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool
+}
+
+// IsScratchWriteAllowed resolves whether sess and profileID (with any
+// coordinator surface carried on ctx) are authorized to write session scratch
+// exports. Fails closed (returns false) when eng is nil or does not implement
+// ScratchWriteAuthority.
+func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) bool {
+	auth, ok := eng.(ScratchWriteAuthority)
+	if !ok || auth == nil {
+		return false
+	}
+	return auth.IsScratchWriteAllowed(ctx, sess, profileID)
+}
+
 // RuleEvaluator evaluates scaffold rules before tool execution.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
@@ -213,6 +232,32 @@ func (e *engine) RecallViewPolicy(ctx context.Context, sess *api.Session, profil
 		return nil, nil, false, false
 	}
 	return source.RecallViewPolicy(ctx, profileID)
+}
+
+// IsScratchWriteAllowed checks both profile/surface scratch write authority
+// (command mutation effect AND no explicit write denial) and session-level
+// operation visibility. Fails closed on missing lister or unresolved policy.
+func (e *engine) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
+	if e == nil || sess == nil || sess.Mode != api.SessionModeAgent || e.deps.ToolLister == nil || strings.TrimSpace(profileID) == "" {
+		return false
+	}
+	if strings.TrimSpace(sess.ID) != "" {
+		ctx = sandbox.WithSessionID(ctx, sess.ID)
+	}
+	source, ok := e.deps.ToolLister.(interface {
+		ProfileScratchWriteAllowed(context.Context, platform.ToolFilter) bool
+	})
+	if !ok {
+		return false
+	}
+	filter := platform.ToolFilter{
+		ProfileID: profileID,
+		SurfaceID: coordinatorSurfaceFromContext(ctx),
+	}
+	if !source.ProfileScratchWriteAllowed(ctx, filter) {
+		return false
+	}
+	return e.IsOperationVisible(ctx, sess, "write")
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.

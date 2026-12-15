@@ -5,10 +5,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,28 +42,55 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 	out.DeferredSchemas = scratchexport.ProjectDeferredSchemas(out.DeferredSchemas, elig)
 }
 
-// hasTurnScratchWriteAuthority checks the turn's real write plan and policy
-// authority. It NEVER infers scratch write authority merely because a command
-// or python reader is callable.
+// hasTurnScratchWriteAuthority checks the turn's effective profile/surface and
+// session scratch write authority via a single fail-closed policy decision. It
+// NEVER infers scratch write authority merely because a command or python
+// reader is callable, NEVER lets profile-less operation visibility override an
+// explicit profile or surface restriction, and fails closed when policy is nil
+// or unresolved.
 func (l *promptContext) hasTurnScratchWriteAuthority(
 	ctx context.Context,
 	sess *api.Session,
-	plan toolsurface.Plan,
-	metas []tools.ToolMeta,
+	profileID string,
 ) bool {
-	if sess == nil || sess.Mode != api.SessionModeAgent {
+	if sess == nil || sess.Mode != api.SessionModeAgent || l == nil || l.Deps.Policy == nil {
 		return false
 	}
-	for _, m := range metas {
-		if m.Name == "write" {
-			return true
+	return toolpolicy.IsScratchWriteAllowed(ctx, l.Deps.Policy, sess, profileID)
+}
+
+// wrapTurnScratchWriteAuthorizer narrows toolCtx.Host.AuthorizeScratchWrite
+// with the turn's effective profile and coordinator surface so runtime
+// execution refuses save_as on read-only surfaces (such as implement_routing),
+// write-denied profiles (such as explore_readonly), or missing/unresolved
+// policy even if a stale save_as argument reaches preflight without
+// TurnOfferedToolSchemas.
+func wrapTurnScratchWriteAuthorizer(pol toolpolicy.Engine, sess *api.Session, toolCtx *tools.ToolContext) {
+	if toolCtx == nil || toolCtx.Host.AuthorizeScratchWrite == nil {
+		return
+	}
+	profileID := ""
+	if sess != nil {
+		profileID = prompts.CoordinatorProfileID
+		if sess.IsWorkerChild() {
+			agent := strings.TrimSpace(toolCtx.Identity.Agent)
+			if agent == "" {
+				agent = strings.TrimSpace(sess.AgentType)
+			}
+			if resolved, err := prompts.ToolProfileForAgent(agent); err == nil {
+				profileID = resolved
+			} else {
+				profileID = ""
+			}
 		}
 	}
-	if plan.Compiled() && plan.Immediate("write") {
-		return true
+	turnSurface := strings.TrimSpace(toolCtx.Turn.TurnSurfaceID)
+	prevAuth := toolCtx.Host.AuthorizeScratchWrite
+	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratchexport.Destination) error {
+		checkCtx := toolpolicy.ReplaceCoordinatorSurface(authCtx, turnSurface)
+		if !toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID) {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		return prevAuth(checkCtx, dest)
 	}
-	if l != nil && l.Deps.Policy != nil {
-		return toolpolicy.IsOperationVisible(ctx, l.Deps.Policy, sess, "write")
-	}
-	return false
 }

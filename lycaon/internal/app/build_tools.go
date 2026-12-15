@@ -573,6 +573,17 @@ func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sess
 	if err != nil || sess == nil {
 		return scratchexport.ErrWriteNotAuthorized
 	}
+	profileID := prompts.CoordinatorProfileID
+	if sess.IsWorkerChild() {
+		resolved, pErr := prompts.ToolProfileForAgent(sess.AgentType)
+		if pErr != nil {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		profileID = resolved
+	}
+	if !toolpolicy.IsScratchWriteAllowed(ctx, policy, sess, profileID) {
+		return scratchexport.ErrWriteNotAuthorized
+	}
 	if sess.IsWorkerChild() {
 		if !toolpolicy.IsOperationVisible(ctx, policy, sess, "write") {
 			return scratchexport.ErrWriteNotAuthorized

@@ -418,3 +418,73 @@ func TestEngineListForPromptFiltersDeniedRecallViewsAndDropsEmptyRecordOnlyRecal
 		t.Fatalf("ListForPrompt mutated original lister catalog RecallViews: %+v", origMetas[0].RecallViews)
 	}
 }
+
+type scratchWriteListInvoker struct {
+	listInvoker
+	gotFilter platform.ToolFilter
+	allowed   bool
+}
+
+func (s *scratchWriteListInvoker) ProfileScratchWriteAllowed(_ context.Context, filter platform.ToolFilter) bool {
+	s.gotFilter = filter
+	return s.allowed
+}
+
+type unsupportedEngineStub struct{}
+
+func (unsupportedEngineStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+	return nil
+}
+
+func (unsupportedEngineStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
+	return nil
+}
+
+func TestIsScratchWriteAllowed(t *testing.T) {
+	sess := &api.Session{ID: "sess-scratch-write", Mode: api.SessionModeAgent}
+	if IsScratchWriteAllowed(t.Context(), nil, sess, "explore_readonly") {
+		t.Fatal("nil engine must fail closed")
+	}
+	if IsScratchWriteAllowed(t.Context(), unsupportedEngineStub{}, sess, "explore_readonly") {
+		t.Fatal("engine without ScratchWriteAuthority must fail closed")
+	}
+	plainEng := NewEngine(EngineDeps{ToolLister: listInvoker{}})
+	if IsScratchWriteAllowed(t.Context(), plainEng, sess, "explore_readonly") {
+		t.Fatal("lister without ProfileScratchWriteAllowed must fail closed")
+	}
+	lister := &scratchWriteListInvoker{allowed: true}
+	eng := NewEngine(EngineDeps{ToolLister: lister})
+	ctx := WithCoordinatorSurface(t.Context(), "implement_routing")
+	if !IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
+		t.Fatal("expected allowed lister to permit scratch write")
+	}
+	if lister.gotFilter.ProfileID != "coordinator" || lister.gotFilter.SurfaceID != "implement_routing" {
+		t.Fatalf("unexpected filter forwarded: %+v", lister.gotFilter)
+	}
+	// ReplaceCoordinatorSurface with blank string clears an inherited ambient surface.
+	clearedCtx := ReplaceCoordinatorSurface(WithCoordinatorSurface(t.Context(), "implement_investigate"), "")
+	if !IsScratchWriteAllowed(clearedCtx, eng, sess, "coordinator") {
+		t.Fatal("expected allowed lister call to execute with cleared surface")
+	}
+	if lister.gotFilter.SurfaceID != "" {
+		t.Fatalf("ReplaceCoordinatorSurface(blank) leaked ambient surface %q", lister.gotFilter.SurfaceID)
+	}
+	lister.allowed = false
+	if IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
+		t.Fatal("denied lister must fail closed")
+	}
+	// Session-level rule denial still overrides an allowed profile.
+	lister.allowed = true
+	engDenyRule := NewEngine(EngineDeps{
+		ToolLister: lister,
+		Rules:      perToolRuleEvaluator{deny: map[string]string{"write": "WRITE_RULE_DENIED"}},
+	})
+	if IsScratchWriteAllowed(ctx, engDenyRule, sess, "coordinator") {
+		t.Fatal("rule-denied write must fail closed")
+	}
+	// Ask mode fails closed.
+	askSess := &api.Session{ID: "sess-ask", Mode: api.SessionModeAsk}
+	if IsScratchWriteAllowed(ctx, eng, askSess, "coordinator") {
+		t.Fatal("Ask mode must fail closed")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/argdiag"
@@ -533,6 +534,10 @@ func (s stubWorkerPolicy) IsOperationVisible(_ context.Context, _ *api.Session, 
 	return false
 }
 
+func (s stubWorkerPolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
+	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
+}
+
 func TestApplySaveAsProjectionGating(t *testing.T) {
 	makeSchema := func() map[string]any {
 		return map[string]any{
@@ -717,5 +722,190 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 	}
 	if !hasSaveAs(turnAllowed.Metas, "recall") || !hasSaveAs(turnAllowed.Metas, "fetch_url") {
 		t.Fatalf("writable Agent-mode worker with callable reader should project save_as")
+	}
+}
+
+type stubScratchWritePolicy struct {
+	stubWorkerPolicy
+	allowProfile map[string]bool
+}
+
+func (s stubScratchWritePolicy) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
+	if sess == nil || sess.Mode != api.SessionModeAgent {
+		return false
+	}
+	if !s.allowProfile[profileID] {
+		return false
+	}
+	return s.IsOperationVisible(ctx, sess, "write")
+}
+
+func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReader(t *testing.T) {
+	makeSchema := func() map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string"},
+			},
+		}
+	}
+	hasSaveAs := func(metas []tools.ToolMeta, name string) bool {
+		for _, m := range metas {
+			if m.Name == name {
+				props, _ := m.ArgsSchema["properties"].(map[string]any)
+				_, ok := props[scratchexport.SaveAsArgName]
+				return ok
+			}
+		}
+		return false
+	}
+
+	frame := inject.CoordinatorTurnFrame{}
+	frame.Machine.Surface.SessionScratchDir = t.TempDir()
+	workerSess := &api.Session{
+		ID:              "worker-profile-authority",
+		ParentSessionID: "parent-1",
+		Mode:            api.SessionModeAgent,
+		AgentType:       "explorer",
+	}
+	baseMetas := []tools.ToolMeta{
+		{Name: "recall", ArgsSchema: makeSchema()},
+		{Name: "python", ArgsSchema: makeSchema()},
+		{Name: "web_search", Deferred: true, ArgsSchema: makeSchema()},
+	}
+
+	// 1. Read-only profile withholds save_as even when IsOperationVisible("write") is true,
+	// and wrapTurnScratchWriteAuthorizer refuses stale save_as even without TurnOfferedToolSchemas.
+	roPolicy := stubScratchWritePolicy{
+		stubWorkerPolicy: stubWorkerPolicy{metas: baseMetas, writeVisible: true},
+		allowProfile:     map[string]bool{"explore_readonly": false},
+	}
+	turnRO, err := (&promptContext{Deps: ContextDeps{Policy: roPolicy}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "explore_readonly", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (explore_readonly): %v", err)
+	}
+	if hasSaveAs(turnRO.Metas, "recall") {
+		t.Fatalf("read-only profile must withhold save_as on callable recall even when IsOperationVisible is true")
+	}
+	if props, _ := turnRO.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] != nil {
+		t.Fatalf("read-only profile must withhold save_as on deferred web_search")
+	}
+	staleTC := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-ro-stale"},
+		Identity:   tools.InvocationIdentity{SessionID: workerSess.ID, Agent: "explorer"},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           frame.Machine.Surface.SessionScratchDir,
+			SessionScratchExportMetaDir: t.TempDir(),
+			ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+		},
+	}
+	wrapTurnScratchWriteAuthorizer(roPolicy, workerSess, &staleTC)
+	var rej *toolrejection.ToolReject
+	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "recall", "stale.json"); !errors.As(err, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+		t.Fatalf("stale save_as on explore_readonly err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
+	}
+
+	// 2. Writable profile with Python-only reader (no command tool) projects save_as.
+	rwPolicy := stubScratchWritePolicy{
+		stubWorkerPolicy: stubWorkerPolicy{metas: baseMetas, writeVisible: true},
+		allowProfile:     map[string]bool{"implement": true},
+	}
+	turnRW, err := (&promptContext{Deps: ContextDeps{Policy: rwPolicy}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "implement", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (implement python-only): %v", err)
+	}
+	if !hasSaveAs(turnRW.Metas, "recall") {
+		t.Fatalf("writable profile with python-only reader should project save_as on recall")
+	}
+	if props, _ := turnRW.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] == nil {
+		t.Fatalf("writable profile with python-only reader should project save_as on deferred web_search")
+	}
+
+	// 3. Unresolved / unsupported policy (lacking ScratchWriteAuthority) and nil policy
+	// both fail closed at projection AND runtime execution.
+	unsupportedPol := stubUnsupportedWorkerPolicy{metas: baseMetas}
+	turnUnresolved, err := (&promptContext{Deps: ContextDeps{Policy: unsupportedPol}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "implement", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (unsupported policy): %v", err)
+	}
+	if hasSaveAs(turnUnresolved.Metas, "recall") {
+		t.Fatalf("unsupported policy without ScratchWriteAuthority must fail closed")
+	}
+	for _, tcCase := range []struct {
+		name string
+		pol  toolpolicy.Engine
+	}{
+		{name: "nil policy", pol: nil},
+		{name: "unsupported policy", pol: unsupportedPol},
+	} {
+		t.Run(tcCase.name, func(t *testing.T) {
+			tcFailClosed := tools.ToolContext{
+				Invocation: tools.Invocation{ID: "inv-fail-closed-" + tcCase.name},
+				Identity:   tools.InvocationIdentity{SessionID: workerSess.ID, Agent: "implementer"},
+				Host: tools.InvocationHost{
+					SessionScratchDir:           frame.Machine.Surface.SessionScratchDir,
+					SessionScratchExportMetaDir: t.TempDir(),
+					ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
+					AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+				},
+			}
+			wrapTurnScratchWriteAuthorizer(tcCase.pol, workerSess, &tcFailClosed)
+			var failRej *toolrejection.ToolReject
+			if _, _, err := tools.PreflightSaveAs(context.Background(), tcFailClosed, "recall", "fail.json"); !errors.As(err, &failRej) || failRej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+				t.Fatalf("%s err = %v, want SCRATCH_EXPORT_WRITE_DENIED", tcCase.name, err)
+			}
+		})
+	}
+}
+
+type stubUnsupportedWorkerPolicy struct {
+	metas []tools.ToolMeta
+}
+
+func (s stubUnsupportedWorkerPolicy) ListForPrompt(_ context.Context, _ *api.Session, _ string) []tools.ToolMeta {
+	return s.metas
+}
+
+func (s stubUnsupportedWorkerPolicy) EvaluateInvoke(_ context.Context, _ *api.Session, _ string, _ map[string]any) error {
+	return nil
+}
+
+func TestWrapTurnScratchWriteAuthorizerPreservesCoordinatorSurface(t *testing.T) {
+	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
+	pol := stubScratchWritePolicy{
+		stubWorkerPolicy: stubWorkerPolicy{writeVisible: true},
+		allowProfile:     map[string]bool{"coordinator": true},
+	}
+	var observedSurface string
+	tctx := tools.ToolContext{
+		Turn: tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
+		Host: tools.InvocationHost{
+			AuthorizeScratchWrite: func(authCtx context.Context, _ scratchexport.Destination) error {
+				// Verify prevAuth receives the captured surface via checkCtx.
+				if !toolpolicy.IsScratchWriteAllowed(authCtx, pol, coordSess, "coordinator") {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+				observedSurface = "preserved"
+				return nil
+			},
+		},
+	}
+	wrapTurnScratchWriteAuthorizer(pol, coordSess, &tctx)
+	dest, err := scratchexport.NormalizeDestination("coord.json")
+	if err != nil {
+		t.Fatalf("NormalizeDestination: %v", err)
+	}
+	if err := tctx.Host.AuthorizeScratchWrite(context.Background(), dest); err != nil {
+		t.Fatalf("AuthorizeScratchWrite with captured surface: %v", err)
+	}
+	if observedSurface != "preserved" {
+		t.Fatalf("expected prevAuth to run with preserved surface context")
 	}
 }

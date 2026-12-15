@@ -35,6 +35,7 @@ type PendingVerifyBinding struct {
 	DestRel      string `json:"dest_rel"`
 	DestBinding  string `json:"dest_binding"`
 	SpillCeiling int64  `json:"spill_ceiling,omitempty"`
+	SurfaceID    string `json:"surface_id,omitempty"`
 }
 
 func pendingVerifyRel(programID string) string {
@@ -127,7 +128,7 @@ func lockPendingVerify(programID string) func() {
 	}
 }
 
-func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel string) string {
+func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel, surfaceID string) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte(strings.TrimSpace(sessionID)))
 	_, _ = h.Write([]byte{0})
@@ -136,6 +137,8 @@ func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel strin
 	_, _ = h.Write([]byte(strings.TrimSpace(argsDigest)))
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(strings.TrimSpace(destRel)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(surfaceID)))
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -147,6 +150,7 @@ type PendingVerifyCoordinator struct {
 	OriginLookup   VerifyOriginLookup
 	SessionDirs    func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
 	AuthorizeWrite func(ctx context.Context, sessionID string, dest Destination) error
+	WithSurface    func(ctx context.Context, surfaceID string) context.Context
 }
 
 // PersistPendingRequest carries the preflighted destination and host paths for
@@ -159,6 +163,7 @@ type PersistPendingRequest struct {
 	ScratchDir   string
 	MetaDir      string
 	SpillCeiling int64
+	SurfaceID    string
 }
 
 // PersistPending durably binds the destination to the authoritative verify
@@ -190,13 +195,15 @@ func (c PendingVerifyCoordinator) PersistPending(ctx context.Context, req Persis
 	if recErr != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
 		return fmt.Errorf("%w: authoritative verify receipt unavailable", ErrOutcomePersistence)
 	}
+	surfaceID := strings.TrimSpace(req.SurfaceID)
 	return SavePendingVerifyBinding(metaDir, PendingVerifyBinding{
 		SessionID:    sessionID,
 		InvocationID: invID,
 		ProgramID:    programID,
 		DestRel:      dest.RelPath,
-		DestBinding:  computeVerifyDestBinding(sessionID, invID, argsDigest, dest.RelPath),
+		DestBinding:  computeVerifyDestBinding(sessionID, invID, argsDigest, dest.RelPath, surfaceID),
 		SpillCeiling: req.SpillCeiling,
+		SurfaceID:    surfaceID,
 	})
 }
 
@@ -209,6 +216,7 @@ type SettleVerifyRequest struct {
 	ScratchDir     string
 	MetaDir        string
 	SpillCeiling   int64
+	SurfaceID      string
 	SettledRaw     string
 	Meta           map[string]any
 	CallAuthorizer func(context.Context, Destination) error
@@ -223,6 +231,9 @@ func (c PendingVerifyCoordinator) SettlePending(ctx context.Context, req SettleV
 	if programID := strings.TrimSpace(req.ProgramID); programID != "" {
 		unlock := lockPendingVerify(programID)
 		defer unlock()
+	}
+	if c.WithSurface != nil {
+		ctx = c.WithSurface(ctx, strings.TrimSpace(req.SurfaceID))
 	}
 	auth := c.resolveAuthorizer(req.SessionID, req.CallAuthorizer)
 	return c.settleOnce(ctx, req.SessionID, req.InvocationID, req.ScratchDir, req.MetaDir, destRel, req.SpillCeiling, req.SettledRaw, req.Meta, auth)
@@ -262,8 +273,11 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 		rec.ProgramID != programID ||
 		strings.TrimSpace(rec.InvocationID) == "" ||
 		rec.InvocationID != parentReceiptID ||
-		!c.verifyBinding(ctx, sessionID, parentReceiptID, dest.RelPath, rec.DestBinding) {
+		!c.verifyBinding(ctx, sessionID, parentReceiptID, dest.RelPath, rec.SurfaceID, rec.DestBinding) {
 		return AttachExportFailure(settledRaw, dest.RelPath, ErrWriteNotAuthorized)
+	}
+	if c.WithSurface != nil {
+		ctx = c.WithSurface(ctx, strings.TrimSpace(rec.SurfaceID))
 	}
 	auth := c.resolveAuthorizer(rec.SessionID, nil)
 	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, settledRaw, map[string]any{"tool": "verify"}, auth)
@@ -288,7 +302,7 @@ func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth f
 	}
 }
 
-func (c PendingVerifyCoordinator) verifyBinding(ctx context.Context, sessionID, receiptID, destRel, gotBinding string) bool {
+func (c PendingVerifyCoordinator) verifyBinding(ctx context.Context, sessionID, receiptID, destRel, surfaceID, gotBinding string) bool {
 	if c.OriginLookup == nil || strings.TrimSpace(gotBinding) == "" {
 		return false
 	}
@@ -296,7 +310,7 @@ func (c PendingVerifyCoordinator) verifyBinding(ctx context.Context, sessionID, 
 	if err != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
 		return false
 	}
-	return gotBinding == computeVerifyDestBinding(sessionID, receiptID, argsDigest, destRel)
+	return gotBinding == computeVerifyDestBinding(sessionID, receiptID, argsDigest, destRel, surfaceID)
 }
 
 func (c PendingVerifyCoordinator) settleOnce(
