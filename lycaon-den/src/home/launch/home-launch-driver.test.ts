@@ -357,4 +357,44 @@ describe("home launch persistence", () => {
     applyHostState(id, { ...host.view(id), phase: "reserved", revision: 3 });
     expect(homeLaunches.record(id)?.hostState).toMatchObject({ phase: "session_bound", revision: 5 });
   });
+
+  it("waits in preparing until the bound session becomes idle and then sends", async () => {
+    const id = launch("Wait while preparing");
+    host.reserved = true;
+    host.phase = "session_bound";
+    host.operation = id;
+    host.revision = 3;
+    host.sessionStatus = "preparing";
+    applyHostState(id, host.view(id));
+
+    let polls = 0;
+    const baseGet = client!.getHomeStart;
+    client!.getHomeStart = vi.fn(async (launchId: string) => {
+      polls++;
+      if (polls === 2) {
+        host.sessionStatus = "idle";
+        host.revision++;
+      }
+      return baseGet(launchId);
+    });
+
+    driveLaunch(id);
+    await vi.waitFor(() => expect(handoffs).toEqual([{ launchId: id, sessionId: SESSION }]));
+    expect(polls).toBeGreaterThanOrEqual(2);
+    expect(host.prompts).toHaveLength(1);
+  });
+
+  it("blocks with chat_failed when the bound session reports error", async () => {
+    const id = launch("Session failed");
+    host.reserved = true;
+    host.phase = "session_bound";
+    host.operation = id;
+    host.revision = 3;
+    host.sessionStatus = "error";
+    applyHostState(id, host.view(id));
+
+    driveLaunch(id);
+    await vi.waitFor(() => expect(homeLaunches.runtime(id)?.blocker).toEqual({ code: "chat_failed" }));
+    expect(host.prompts).toHaveLength(0);
+  });
 });

@@ -2,8 +2,9 @@ package toolcontract
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ExecutionIdentity separates one static node from each dynamic invocation.
@@ -138,6 +139,8 @@ const (
 	ZeroStatusPublication PublicationBasis = iota
 	NativeComparisonPublication
 )
+
+const NoEffect = EffectNone
 
 // OperationEvidence identifies the invoked domain's authoritative terminal and
 // recovery facts. The aggregate records these without settling them again.

@@ -145,8 +145,16 @@ func TestStatedFactsJoinTheCardAndFamilyFactsWin(t *testing.T) {
 	if !reflect.DeepEqual(kinds(d.Facts), []api.ActionFactKind{api.ActionFactResult, api.ActionFactFound, api.ActionFactLoadedBy}) || !reflect.DeepEqual(d.Row, []api.ActionFactKind{api.ActionFactResult, api.ActionFactFound}) {
 		t.Fatalf("loaded tools card %+v", d)
 	}
-	session := api.ToolResult{Tool: "terminal_close", ToolArgs: map[string]any{"id": "t"}, CardFacts: []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "failed"}}}
-	if got, _ := fact(ForResult(ResultInput{Result: session}).Facts, api.ActionFactResult); got.Outcome != "completed" {
+	session := api.ToolResult{Tool: "terminal_close", ToolArgs: map[string]any{"id": "t"}, CardFacts: []api.ActionFact{{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeFailed}}}
+	if got, _ := fact(ForResult(ResultInput{Result: session}).Facts, api.ActionFactResult); got.Outcome != api.ActionResultOutcomeFailed {
+		t.Fatalf("stated failure was lost: %+v", got)
+	}
+	program := api.ToolResult{
+		Tool:           "command",
+		CommandProgram: &api.CommandProgramReceipt{State: api.CommandProgramStateCompleted},
+		CardFacts:      []api.ActionFact{{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeFailed}},
+	}
+	if got, _ := fact(ForResult(ResultInput{Result: program}).Facts, api.ActionFactResult); got.Outcome != api.ActionResultOutcomeCompleted {
 		t.Fatalf("a stated fact replaced the family's: %+v", got)
 	}
 }

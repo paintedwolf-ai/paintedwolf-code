@@ -3,6 +3,7 @@ package approvaloutcome
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -15,6 +16,18 @@ import (
 // Extra overlay entries are not host decisions.
 func RequiredCodes() []string {
 	return policycode.Strings(policycode.ApprovalOutcomes())
+}
+
+// Stable outcome codes identify catalog entries.
+const (
+	CodeApprovalDenied   = "approval_denied"
+	CodeApprovalExpired  = "approval_expired"
+	CodeApprovalCanceled = "approval_canceled"
+)
+
+// IsCode reports whether code is one of the declared approval-outcome codes.
+func IsCode(code string) bool {
+	return slices.Contains(policycode.Strings(policycode.ApprovalOutcomes()), code)
 }
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
