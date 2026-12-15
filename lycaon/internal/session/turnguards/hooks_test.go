@@ -36,18 +36,23 @@ func (stubProfiles) PromptToolProfile(context.Context, *api.Session) (string, er
 }
 
 type stubState struct {
-	state surface.ImplementSessionState
+	state    surface.ImplementSessionState
+	progress Progress
 }
 
 func (s stubState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return s.state
 }
 
-func (s stubState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
-	return workeroutcomes.SessionReading{
+func (s stubState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
+	sr := workeroutcomes.SessionReading{
 		State:  s.state,
 		Parent: readingFromImplementState(s.state),
 	}
+	if s.progress != nil && sess != nil {
+		sr.Progress, sr.ProgressErr = s.progress.Snapshot(ctx, sess.ID)
+	}
+	return sr
 }
 
 func readingFromImplementState(state surface.ImplementSessionState) workeroutcomes.ParentReading {
@@ -204,9 +209,6 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	store := stubSessions{sess: sess}
-	state := stubState{state: surface.ImplementSessionState{
-		ProgressOpenCount: 1,
-	}}
 	closeoutSvc := closeouts.New(store)
 	progressStore := &stubProgress{snap: progress.Snapshot{
 		Rows: []progress.Row{
@@ -214,6 +216,12 @@ func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 			{ID: "p2", State: progress.ProgressStatePending, Label: "Pending item"},
 		},
 	}.WithDocumentVersion(1)}
+	state := stubState{
+		state: surface.ImplementSessionState{
+			ProgressOpenCount: 1,
+		},
+		progress: progressStore,
+	}
 	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(progressStore)
 

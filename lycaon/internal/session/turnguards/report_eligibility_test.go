@@ -24,21 +24,26 @@ import (
 )
 
 type stubParentState struct {
-	state   surface.ImplementSessionState
-	reading workeroutcomes.ParentReading
-	err     error
+	state    surface.ImplementSessionState
+	reading  workeroutcomes.ParentReading
+	err      error
+	progress Progress
 }
 
 func (s stubParentState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return s.state
 }
 
-func (s stubParentState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
-	return workeroutcomes.SessionReading{
+func (s stubParentState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
+	sr := workeroutcomes.SessionReading{
 		State:     s.state,
 		Parent:    s.reading,
 		ParentErr: s.err,
 	}
+	if s.progress != nil && sess != nil {
+		sr.Progress, sr.ProgressErr = s.progress.Snapshot(ctx, sess.ID)
+	}
+	return sr
 }
 
 func newEligibilityTestService(t *testing.T, state State, snap progress.Snapshot) (*Service, *api.Session, *closeouts.Service) {
@@ -58,8 +63,13 @@ func newEligibilityTestService(t *testing.T, state State, snap progress.Snapshot
 	sess := &api.Session{ID: "coord-1", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	store := stubSessions{sess: sess}
 	closeoutSvc := closeouts.New(store)
+	prog := &stubProgress{snap: snap}
+	if ps, ok := state.(stubParentState); ok && ps.progress == nil {
+		ps.progress = prog
+		state = ps
+	}
 	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
-	svc.SetProgress(&stubProgress{snap: snap})
+	svc.SetProgress(prog)
 	return svc, sess, closeoutSvc
 }
 
@@ -270,9 +280,9 @@ func (f *failingProgress) Snapshot(context.Context, string) (progress.Snapshot, 
 }
 
 func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *testing.T) {
-	state := stubParentState{reading: workeroutcomes.ParentReading{Known: true}}
-	svc, sess, _ := newEligibilityTestService(t, state, progress.Snapshot{})
 	fp := &failingProgress{err: errors.New("progress db unavailable")}
+	state := stubParentState{reading: workeroutcomes.ParentReading{Known: true}, progress: fp}
+	svc, sess, _ := newEligibilityTestService(t, state, progress.Snapshot{})
 	svc.SetProgress(fp)
 
 	history := []api.Message{

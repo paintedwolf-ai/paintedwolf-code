@@ -292,12 +292,11 @@ func ParentSessionWorkerCycleIdle(
 // and progress snapshot observed while constructing them, keeping worker
 // generation and progress version coherent across a single read.
 type SessionReading struct {
-	State        surface.ImplementSessionState
-	Parent       ParentReading
-	ParentErr    error
-	Progress     progress.Snapshot
-	ProgressRead bool
-	ProgressErr  error
+	State       surface.ImplementSessionState
+	Parent      ParentReading
+	ParentErr   error
+	Progress    progress.Snapshot
+	ProgressErr error
 }
 
 // ReadParent derives the shared parent-scoped worker reading for sess.
@@ -327,7 +326,7 @@ func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReadin
 	return ReadParent(ctx, ReadParentRequest{
 		ProjectID:            sess.ProjectID,
 		CoordinatorSessionID: sess.ID,
-		WorkerEnabled:        m.workerEnabled && !sess.IsWorkerChild(),
+		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
 		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
@@ -542,28 +541,12 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 // ParentReading and progress snapshot used to compute them, keeping generation
 // and progress version coherent across a single read.
 func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) SessionReading {
-	if sess == nil {
-		return SessionReading{Parent: ParentReading{Known: true}}
-	}
-	if m == nil {
-		if sess.IsWorkerChild() {
-			return SessionReading{Parent: ParentReading{Known: true}}
-		}
-		uerr := &ReadUnknownError{
-			Kind:      ReadUnknownMissingDependencies,
-			ProjectID: sess.ProjectID,
-			SessionID: sess.ID,
-			Detail:    "workeroutcomes state reader is nil",
-		}
+	if m == nil || sess == nil {
+		reading, err := m.ReadParent(ctx, sess)
 		return SessionReading{
-			State: surface.ImplementSessionState{WorkerReadUnknown: true},
-			Parent: ParentReading{
-				ProjectID:            sess.ProjectID,
-				CoordinatorSessionID: sess.ID,
-				Known:                false,
-				Unknown:              uerr,
-			},
-			ParentErr: uerr,
+			State:     surface.ImplementSessionState{WorkerReadUnknown: err != nil || !reading.Known},
+			Parent:    reading,
+			ParentErr: err,
 		}
 	}
 	state := surface.ImplementSessionState{}
@@ -577,10 +560,8 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 		}
 	}
 	var progressSnapshot progress.Snapshot
-	var progressRead bool
 	var progressErr error
 	if m.progress != nil {
-		progressRead = true
 		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
 		snapshot, err := m.progress.Snapshot(ctx, rootID)
 		if err != nil {
@@ -615,11 +596,10 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 		}
 	}
 	return SessionReading{
-		State:        state,
-		Parent:       reading,
-		ParentErr:    readErr,
-		Progress:     progressSnapshot,
-		ProgressRead: progressRead,
-		ProgressErr:  progressErr,
+		State:       state,
+		Parent:      reading,
+		ParentErr:   readErr,
+		Progress:    progressSnapshot,
+		ProgressErr: progressErr,
 	}
 }

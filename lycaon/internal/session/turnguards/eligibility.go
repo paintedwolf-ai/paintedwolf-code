@@ -8,9 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,22 +50,8 @@ func (m *Service) evaluateFinishEligibility(
 	}
 	implState := sr.State
 
-	var snap progress.Snapshot
-	progressReadFailed := false
-	if sr.ProgressRead {
-		if sr.ProgressErr != nil {
-			progressReadFailed = true
-		} else {
-			snap = sr.Progress
-		}
-	} else if m.progress != nil {
-		root := sessiontree.RootID(ctx, m.store, sess.ID)
-		if s, err := m.progress.Snapshot(ctx, root); err != nil {
-			progressReadFailed = true
-		} else {
-			snap = s
-		}
-	}
+	snap := sr.Progress
+	progressReadFailed := sr.ProgressErr != nil
 
 	runID := strings.TrimSpace(snap.RunID)
 	if runID == "" && m.workflows != nil && m.workflows.Runs != nil {

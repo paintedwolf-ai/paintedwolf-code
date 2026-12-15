@@ -21,6 +21,7 @@ import (
 
 type countingState struct {
 	state    surface.ImplementSessionState
+	progress Progress
 	readings int
 }
 
@@ -29,12 +30,16 @@ func (c *countingState) ForSession(context.Context, *api.Session) surface.Implem
 	return c.state
 }
 
-func (c *countingState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+func (c *countingState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
 	c.readings++
-	return workeroutcomes.SessionReading{
+	sr := workeroutcomes.SessionReading{
 		State:  c.state,
 		Parent: readingFromImplementState(c.state),
 	}
+	if c.progress != nil && sess != nil {
+		sr.Progress, sr.ProgressErr = c.progress.Snapshot(ctx, sess.ID)
+	}
+	return sr
 }
 
 // TestGuardEntryTakesExactlyOneStateReading verifies I8: BeforeFinish and
@@ -83,10 +88,12 @@ func TestGuardEntryTakesExactlyOneStateReading(t *testing.T) {
 
 		sess := &api.Session{ID: "coord-i8", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 		store := stubSessions{sess: sess}
-		svc := New(store, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
-		svc.SetProgress(&stubProgress{snap: progress.Snapshot{
+		prog := &stubProgress{snap: progress.Snapshot{
 			Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "open"}},
-		}.WithDocumentVersion(1)})
+		}.WithDocumentVersion(1)}
+		state.progress = prog
+		svc := New(store, policy, nil, nil, state, nil, stubWorkspace{path: "/tmp/ws"}, nil, nil, closeouts.New(store), nil, nil)
+		svc.SetProgress(prog)
 		if rng.IntN(2) == 0 {
 			svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{OK: true}})
 		} else {

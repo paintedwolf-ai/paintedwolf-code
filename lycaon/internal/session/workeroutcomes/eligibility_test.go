@@ -397,7 +397,9 @@ func TestEvaluateReportEligibility_ZeroInputsFailClosed(t *testing.T) {
 func TestBatchFacts_UnidentifiedOutcomesStayDistinct(t *testing.T) {
 	t.Parallel()
 	partialMeta := batchWorkerSummary("", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
+	partialMeta.ChildSessionID = ""
 	completeMeta := batchWorkerSummary("", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
+	completeMeta.ChildSessionID = ""
 	history := []api.Message{
 		{Role: api.MessageRoleUser, Content: "verify all cards"},
 		{Role: api.MessageRoleAssistant, WorkerSummary: partialMeta},
