@@ -2,13 +2,24 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
@@ -66,5 +77,49 @@ func TestReferencePublicationRespectsSessionPolicies(t *testing.T) {
 				t.Fatal("replacement did not supersede the published result and advisory")
 			}
 		})
+	}
+}
+
+func TestParkedReferencePublicationFollowsTheSettledProgram(t *testing.T) {
+	clock := programtest.NewManualClock()
+	run, ref := pythonRecordSession(t, wiring.WithProgramClock(clock))
+	run.seed(t, "test_publication.py", fmt.Sprintf(`import os
+def test_publication():
+    try: os.stat(%q)
+    except FileNotFoundError: pass
+    print(os.environ["GRAFANA_PASS"])
+`, "/"+uuid.NewString()))
+	duration := toolcontract.ProgramParkThreshold + time.Second
+	step := wiring.CitableStep{Command: fmt.Sprintf("pytest -q -s test_publication.py && sleep %d", int(duration.Seconds()))}
+	first := runRecordSteps(t, run, step)[0]
+	_, body, _, ok := hostmarker.SplitToolJSONBody(first.Content)
+	var parked command.ParkedProgramResult
+	if !ok || json.Unmarshal([]byte(body), &parked) != nil || parked.State != "parked" || parked.ProgramID == "" || parked.LeaseID == "" || strings.Contains(first.Content, ref) {
+		t.Fatal("expected a parked lease before publication")
+	}
+	recordPlaces(t, first)
+	testutil.WaitFor(t, "program timer", func() bool { return slices.Contains(clock.TimersDue(), duration) })
+	clock.Advance(duration)
+	wiring.WaitForSessionIdleGate(t, run.h, t.Context(), run.session)
+	messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
+	testutil.FailErr(t, "read settled program", err)
+	count := 0
+	for _, msg := range messages {
+		if msg.Kind != api.MessageKindHostLoopWake || !strings.Contains(msg.Content, parked.ProgramID) {
+			continue
+		}
+		count++
+		result := decodeProgramOutcomeFromWake(t, msg.Content)
+		if result.ProgramID != parked.ProgramID || result.State != "completed" || result.Status != 0 || !strings.Contains(result.Stdout, ref) || strings.Contains(msg.Content, sinkSentinel) {
+			t.Fatal("settled output lost the reference or exposed managed bytes")
+		}
+		for _, code := range []string{toolrejection.SecretReferenceNotResolvedCode, toolrejection.PythonPathOutsideFoldersCode} {
+			if strings.Count(msg.Content, hostmarker.CodeLine+" "+code) != 1 {
+				t.Fatalf("expected one %s advisory on the wake", code)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one settled program wake, got %d", count)
 	}
 }
