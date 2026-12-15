@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerprogress"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -92,6 +93,7 @@ type turnBatchState struct {
 	statusCursorPaths      []string
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
+	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
 	midTurnRepairPending   bool
@@ -113,6 +115,7 @@ type turnCloseoutState struct {
 	closeoutCauseText    string
 	proseFinishDelivered bool
 	closeoutRetry        closeoutRetryState
+	eligibility          *promptresult.EligibilityDisposition
 }
 
 type turnProvenanceState struct {
@@ -275,6 +278,9 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 			return out, err
 		}
 		invokeAllowed := !st.proseTurn(sess, step, maxIter)
+		if !sess.IsWorkerChild() && l.Closeout.Deps.CheckReportEligibility != nil {
+			st.eligibility = l.Closeout.Deps.CheckReportEligibility(ctx, sess, st.history, surfaceID, st.turnTools)
+		}
 		var blocked bool
 		var refusal *guidance.Refusal
 		st.history, refusal, blocked, err = l.Tools.tryRejectNoToolTurn(
@@ -301,7 +307,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 			out.continueLoop = true
 			return out, nil
 		}
-		if read.Draft.HasAnswer() {
+		if read.Draft.HasAnswer() && !st.eligibility.IsSideReply() {
 			st.closeoutRetry.noFurtherTurn = lastTurn
 			return l.Closeout.applyAcceptedCloseoutReport(ctx, sess, sessionID, surfaceID, st, assistantMsg, read)
 		}
@@ -370,7 +376,8 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	if st != nil && !toolreach.FromContext(ctx).Known() {
 		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
-	committed, err := l.Projection.commitGuardedAssistantTurn(ctx, sess, sessionID, st.history, surfaceID, assistantMsg)
+	skipCompletionBarrier := st != nil && st.eligibility.IsSideReply()
+	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, st.history, surfaceID, assistantMsg, skipCompletionBarrier, nil, nil)
 	if err != nil {
 		return out, err
 	}
@@ -462,7 +469,8 @@ func workersIdleForSynthesis(l *promptContext, ctx context.Context, sess *api.Se
 	if l == nil || l.Deps.ImplementSessionState == nil {
 		return true
 	}
-	return l.Deps.ImplementSessionState(ctx, sess).WorkersInFlight == 0
+	state := l.Deps.ImplementSessionState(ctx, sess)
+	return !state.WorkerReadUnknown && state.WorkersInFlight == 0
 }
 
 func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(
@@ -563,6 +571,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 			TasksDispatchedCount: st.tasksDispatchedCount,
 			Outcome:              outcome,
 			OutputTruncated:      st.output.truncatedOutcome,
+			Eligibility:          st.eligibility,
 		}, nil
 	}
 	return &PromptRunResult{
@@ -574,5 +583,6 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		TasksDispatchedCount: st.tasksDispatchedCount,
 		Outcome:              outcome,
 		OutputTruncated:      st.output.truncatedOutcome,
+		Eligibility:          st.eligibility,
 	}, nil
 }

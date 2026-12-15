@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,16 +142,25 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 2; i++ {
-		if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", true); !block {
-			t.Fatalf("delay %d should still block", i)
+		reject, block := mgr.Coordinator.Guards.OpenProgress(ctx, sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+		if !block || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" {
+			t.Fatalf("delay %d should block with PROGRESS_OPEN_BEFORE_CLOSEOUT: block=%v reject=%v", i, block, reject)
+		}
+		if errors.Is(reject, guidance.ErrCloseoutStopped) {
+			t.Fatalf("delay %d must be a normal corrective decision, not stopped", i)
 		}
 	}
-	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", true); block {
-		t.Fatal("the closeout must be let through once the per-prompt delay cap is reached")
+	// On exhaustion (3rd attempt with unchanged pending rows), open progress must
+	// NEVER be waived to success; it settles with ErrCloseoutStopped.
+	reject, block := mgr.Coordinator.Guards.OpenProgress(ctx, sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+	if !block || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("exhaustion must stop rather than waive: block=%v reject=%v", block, reject)
 	}
+	// A new human direction resets the intent allowance.
 	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
-	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", true); !block {
-		t.Fatal("reset should re-arm the push for the next prompt")
+	reject, block = mgr.Coordinator.Guards.OpenProgress(ctx, sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+	if !block || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("reset should re-arm normal corrective recovery for the next intent: block=%v reject=%v", block, reject)
 	}
 }
 

@@ -385,6 +385,18 @@ func offers(auth hoststate.TurnAuthority, tools ...string) string {
 	return b.String()
 }
 
+// toolReachKey distinguishes offered, requestable, and unavailable tools so
+// representative selection keeps profile_can_request profiles separate.
+func toolReachKey(auth hoststate.TurnAuthority, tools ...string) string {
+	canReq, _ := auth.Reader.Facts()["profile_can_request"].(map[string]bool)
+	req := auth.Reader.Requestable()
+	var b strings.Builder
+	for _, t := range tools {
+		fmt.Fprintf(&b, "%s=%t/%t/%t;", t, slices.Contains(auth.Offered, t), canReq[t], slices.Contains(req, t))
+	}
+	return b.String()
+}
+
 func readerFact(r prompts.Reader, name string) bool {
 	v, _ := r.Facts()[name].(bool)
 	return v

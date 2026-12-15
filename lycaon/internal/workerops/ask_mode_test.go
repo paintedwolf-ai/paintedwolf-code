@@ -58,6 +58,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 
 	_, err := f.svc.Instruct(t.Context(), f.coord, op("denied"), workerops.Instruction{
 		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Goal: "Update the implementation", AskMode: true,
+		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, f.enqueue("job-2"))
 	requireAskWorkerRefusal(t, err)
 
@@ -72,6 +73,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 
 	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("allowed"), workerops.Instruction{
 		Worker: "surveyor", Instructions: "Inspect the source", AskMode: true,
+		RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct read-scoped worker", err)
 	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || len(f.enqueued) != 1 {

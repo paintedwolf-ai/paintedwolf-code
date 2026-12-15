@@ -37,67 +37,69 @@ func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (Registe
 	if isTreeStopping(s, normalized.Owner.SessionID) {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
-	initialMatches, err := collectInitialProcessMatches(ctx, s, normalized)
+	baseMatches, err := collectInitialProcessMatches(ctx, s, normalized)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
-	if normalized.Repeat || len(initialMatches) == 0 {
+	if normalized.Repeat || len(baseMatches) == 0 {
 		outMatches, oErr := collectInitialProcessOutputMatches(ctx, s, &normalized)
 		if oErr != nil {
 			return RegisterReceipt{}, oErr
 		}
-		initialMatches = append(initialMatches, outMatches...)
-	}
-	if normalized.Repeat || len(initialMatches) == 0 {
-		coordMatches, coordCursors, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
-		if cErr != nil {
-			return RegisterReceipt{}, cErr
-		}
-		for k, v := range coordCursors {
-			normalized.Cursors[k] = v
-		}
-		initialMatches = append(initialMatches, coordMatches...)
+		baseMatches = append(baseMatches, outMatches...)
 	}
 	initialManifests, gapMatch, sourceLostOnInit, bErr := initFileAndGitBaselines(ctx, s, &normalized)
 	if bErr != nil {
 		return RegisterReceipt{}, bErr
 	}
-	if gapMatch != nil {
-		initialMatches = append(initialMatches, *gapMatch)
-	}
-	if !normalized.Repeat && len(initialMatches) > 1 {
-		initialMatches = initialMatches[:1]
+	baseCursors := make(map[string]string, len(normalized.Cursors))
+	for k, v := range normalized.Cursors {
+		baseCursors[k] = v
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return RegisterReceipt{}, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
-		return RegisterReceipt{}, err
-	}
-	if stopped, err := isStoppedTx(ctx, tx, normalized.Owner.SessionID); err != nil {
-		return RegisterReceipt{}, err
-	} else if stopped {
-		return RegisterReceipt{}, ErrSessionStopped
-	}
-
-	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, s.clock.Now(), initialMatches)
-	if err != nil {
-		return RegisterReceipt{}, err
-	}
-	if !replayed {
-		if err := reserveSampledAlternatives(ctx, tx, reg.Conditions); err != nil {
-			return RegisterReceipt{}, err
+	var (
+		receipt        RegisterReceipt
+		reg            Registration
+		replayed       bool
+		initialMatches []MatchInput
+	)
+	for attempt := range maxWatchGenerationAttempts {
+		normalized.Cursors = make(map[string]string, len(baseCursors))
+		for k, v := range baseCursors {
+			normalized.Cursors[k] = v
 		}
-		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision); err != nil {
-			return RegisterReceipt{}, err
+		initialMatches = append([]MatchInput(nil), baseMatches...)
+		var coordGuard *awaitstore.ParentGenerationGuard
+		if normalized.Repeat || len(initialMatches) == 0 {
+			coordMatches, coordCursors, guard, cErr := collectInitialCoordinatorMatches(ctx, s, normalized)
+			if cErr != nil {
+				return RegisterReceipt{}, cErr
+			}
+			coordGuard = guard
+			for k, v := range coordCursors {
+				normalized.Cursors[k] = v
+			}
+			initialMatches = append(initialMatches, coordMatches...)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return RegisterReceipt{}, err
+		if gapMatch != nil {
+			initialMatches = append(initialMatches, *gapMatch)
+		}
+		if !normalized.Repeat && len(initialMatches) > 1 {
+			initialMatches = initialMatches[:1]
+		}
+
+		var commitErr error
+		receipt, reg, replayed, commitErr = commitRegisteredWatchTx(ctx, s, normalized, now, initialMatches, coordGuard)
+		if errors.Is(commitErr, awaitstore.ErrGenerationMismatch) {
+			if attempt+1 == maxWatchGenerationAttempts {
+				return RegisterReceipt{}, commitErr
+			}
+			continue
+		}
+		if commitErr != nil {
+			return RegisterReceipt{}, commitErr
+		}
+		break
 	}
 	if !replayed {
 		NotifyEvents(s)

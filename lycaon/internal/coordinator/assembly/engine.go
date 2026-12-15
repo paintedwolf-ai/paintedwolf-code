@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -340,7 +341,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	}
 
 	if boardBlock != "" {
-		out = append(out, api.Message{Role: api.MessageRoleSystem, Content: boardBlock})
+		out = append(out, api.Message{ID: hostmarker.BoardBlockID, Role: api.MessageRoleSystem, Content: boardBlock})
 	}
 
 	out = contextAssembler.appendExecutionState(ctx, sess, coordinatorSurface, frame, history, turn, out)

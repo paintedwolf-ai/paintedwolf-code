@@ -82,6 +82,14 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
 		}
+		if !tctx.Turn.TurnWorkerRoster.Unreadable && tctx.Turn.TurnWorkerRoster.Known {
+			if expected, observed := tctx.Turn.TurnWorkerRoster.Rounds[in.Worker]; observed {
+				in.RoundCheck = workerops.RoundCheckExact
+				in.ExpectedRound = expected
+			} else {
+				in.RoundCheck = workerops.RoundCheckAbsent
+			}
+		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
 		}

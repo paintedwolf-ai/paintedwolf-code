@@ -408,6 +408,15 @@ func (w *worktreeWatcher) coveredByRootLocked(path string) bool {
 	return true
 }
 
+func (w *worktreeWatcher) isStarting() bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.starting
+}
+
 func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),

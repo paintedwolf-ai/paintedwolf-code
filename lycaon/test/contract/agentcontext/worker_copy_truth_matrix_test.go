@@ -230,7 +230,9 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 	contractcheck.FailErr(t, "admit r1", err)
 
 	decs["child"] = api.WorkerDecisionRequest{WorkerID: "j1", Question: "port?"}
-	_, err = svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-ask"}, workerops.Instruction{Worker: "w-live", Instructions: "go"}, nil)
+	_, err = svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-ask"}, workerops.Instruction{
+		Worker: "w-live", Instructions: "go", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+	}, nil)
 	var ref *workerops.Refusal
 	if !errors.As(err, &ref) || ref.View.State != workerstate.Asking || !ref.View.Admits(workerstate.OpAnswer) {
 		t.Fatalf("expected asking refusal admitting answer, got %v", err)
@@ -255,7 +257,9 @@ func TestWorkerCopyAdmissionAgreement(t *testing.T) {
 		jobs["j2"] = &api.WorkerTask{ID: "j2", Status: api.WorkerStatusPending}
 		return "j2", "local", e
 	}
-	rec, err := svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-idle"}, workerops.Instruction{Worker: "w-live", Instructions: "next round"}, enqueue)
+	rec, err := svc.Instruct(t.Context(), actor, workerrecords.Op{ID: "i-idle"}, workerops.Instruction{
+		Worker: "w-live", Instructions: "next round", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+	}, enqueue)
 	contractcheck.FailErr(t, "instruct admitted on idle worker", err)
 	if rec.Outcome != workerops.OutcomeStarted {
 		t.Fatalf("outcome = %q, want started", rec.Outcome)

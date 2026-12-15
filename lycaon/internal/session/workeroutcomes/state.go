@@ -3,8 +3,10 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -49,6 +51,9 @@ type StateTranscript interface {
 
 type State struct {
 	workers         CycleLedger
+	boundedLedger   BoundedParentLedger
+	workerFacts     WorkerFactsPort
+	workerEnabled   bool
 	sessionStore    StateSessions
 	transcriptStore StateTranscript
 	workflows       WorkflowVars
@@ -59,6 +64,7 @@ type State struct {
 	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
+	affordances     WorkerAffordances
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
@@ -69,14 +75,132 @@ type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 // delivered workers whose result awaits the coordinator.
 type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
 
+// AffordanceScope carries active intent and progress facts into worker
+// affordance derivation.
+type AffordanceScope struct {
+	ActiveIntentSince  time.Time
+	ActiveIntentJobIDs []string
+	HasPlan            bool
+	HasPendingPlan     bool
+	ResumedAssignment  bool
+}
+
+// AffordanceSnapshot is the per-turn worker-control tool set and observed
+// worker roster returned for a coordinator session.
+type AffordanceSnapshot struct {
+	Tools             []string
+	ObservedKnown     bool
+	ObservationFailed bool
+	ObservedRounds    map[string]int64
+}
+
+// WorkerAffordances derives transient worker-control affordances and observed
+// round ordinals for a coordinator session from its current scoped workers.
+type WorkerAffordances func(ctx context.Context, sessionID string, scope AffordanceScope) (AffordanceSnapshot, error)
+
 // SetDeliveredWorkers sets how delivered workers are counted.
 func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = count }
 
 // SetDeliveredWorkerIDs sets how delivered worker result job IDs are listed.
 func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs = list }
 
+// SetWorkerAffordances sets how transient worker-control tools are derived.
+func (m *State) SetWorkerAffordances(fn WorkerAffordances) { m.affordances = fn }
+
+// AffordancesForSession returns the transient worker-control affordances and
+// observed round ordinals justified by sess's current workers and active intent.
+func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, history []api.Message) AffordanceSnapshot {
+	if m == nil || m.affordances == nil || sess == nil || sess.IsWorkerChild() {
+		return AffordanceSnapshot{}
+	}
+	scope := m.buildAffordanceScope(ctx, sess, history)
+	aff, err := m.affordances(ctx, sess.ID, scope)
+	if err != nil {
+		workerCycleLog.Warn("worker affordances unreadable", "session_id", sess.ID, "error", err)
+		return AffordanceSnapshot{ObservationFailed: true}
+	}
+	aff.ObservedKnown = true
+	return aff
+}
+
+func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, history []api.Message) AffordanceScope {
+	var scope AffordanceScope
+	if m.progress != nil {
+		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		if strings.TrimSpace(rootID) == "" {
+			rootID = sess.ID
+		}
+		if snap, err := m.progress.Snapshot(ctx, rootID); err == nil && len(snap.Rows) > 0 {
+			scope.HasPlan = true
+			scope.HasPendingPlan = progress.Summarize(snap.Rows).Pending > 0
+		}
+	}
+	// If the projected history window is empty or lost the user-intent boundary
+	// (e.g. after compaction), recover the canonical transcript from the store
+	// rather than blindly adopting every settled worker.
+	if m.transcriptStore != nil {
+		if _, hasIntent := api.LastUserIntentMessage(history); len(history) == 0 || !hasIntent {
+			if canonical, err := m.transcriptStore.GetMessages(ctx, sess.ID); err == nil && len(canonical) > 0 {
+				history = canonical
+			}
+		}
+	}
+	if len(history) == 0 {
+		return scope
+	}
+	since := api.UserIntentBoundary(history)
+	if msg, ok := api.LastUserIntentMessage(history); ok {
+		scope.ActiveIntentSince = msg.CreatedAt
+	}
+	// Collect jobs dispatched or reported BEFORE the active user intent so
+	// late-arriving summaries from superseded intents cannot revive controls.
+	priorIntentJobs := make(map[string]bool)
+	for i := 0; i < since; i++ {
+		msg := history[i]
+		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
+			if id := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); id != "" {
+				priorIntentJobs[id] = true
+			}
+		}
+		if msg.WorkerSummary != nil {
+			if id := strings.TrimSpace(msg.WorkerSummary.WorkerID); id != "" {
+				priorIntentJobs[id] = true
+			}
+		}
+	}
+	addActiveJob := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(scope.ActiveIntentJobIDs, id) {
+			return
+		}
+		scope.ActiveIntentJobIDs = append(scope.ActiveIntentJobIDs, id)
+	}
+	for i := since; i < len(history); i++ {
+		msg := history[i]
+		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
+			addActiveJob(msg.ToolResult.Dispatch.WorkerID)
+		}
+		if msg.WorkerSummary != nil {
+			id := strings.TrimSpace(msg.WorkerSummary.WorkerID)
+			if id == "" || priorIntentJobs[id] {
+				continue
+			}
+			if !scope.ActiveIntentSince.IsZero() && m.workers != nil {
+				if task, ok := m.workers.Get(id); ok && !task.CreatedAt.IsZero() && task.CreatedAt.Before(scope.ActiveIntentSince) {
+					continue
+				}
+			}
+			addActiveJob(id)
+		}
+	}
+	return scope
+}
+
 type StatePorts struct {
 	Workers         CycleLedger
+	BoundedLedger   BoundedParentLedger
+	WorkerFacts     WorkerFactsPort
+	WorkerEnabled   bool
 	SessionStore    StateSessions
 	TranscriptStore StateTranscript
 	Workflows       WorkflowVars
@@ -87,9 +211,23 @@ type StatePorts struct {
 }
 
 func NewState(ports StatePorts) *State {
-	return &State{workers: ports.Workers, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	enabled := ports.WorkerEnabled || ports.Workers != nil || ports.WorkerFacts.Records != nil
+	return &State{workers: ports.Workers, boundedLedger: ports.BoundedLedger, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
 }
-func (m *State) SetWorkers(workers CycleLedger)      { m.workers = workers }
+func (m *State) SetWorkers(workers CycleLedger) {
+	m.workers = workers
+	if workers != nil {
+		m.workerEnabled = true
+	}
+}
+func (m *State) SetBoundedLedger(bounded BoundedParentLedger) { m.boundedLedger = bounded }
+func (m *State) SetWorkerFacts(facts WorkerFactsPort) {
+	m.workerFacts = facts
+	if facts.Records != nil {
+		m.workerEnabled = true
+	}
+}
+func (m *State) SetWorkerEnabled(enabled bool)       { m.workerEnabled = enabled }
 func (m *State) SetWorkflows(workflows WorkflowVars) { m.workflows = workflows }
 func (m *State) SetProgress(progress ProgressReader) { m.progress = progress }
 func (m *State) SetProgressReconciliation(reader ProgressReconciliationReader) {
@@ -98,62 +236,35 @@ func (m *State) SetProgressReconciliation(reader ProgressReconciliationReader) {
 
 var workerCycleLog = observability.LazyComponent("worker_cycle")
 
-// ParentSessionInFlightWorkers returns pending and running jobs for a coordinator parent.
-func ParentSessionInFlightWorkers(
+// ParentSessionRuntimeOccupied reports whether active worker execution or
+// pending outcome delivery occupies the parent's runtime. Delivered asking
+// decisions and prerequisite holds are task obligations rather than runtime
+// occupancy.
+func ParentSessionRuntimeOccupied(
 	ctx context.Context,
 	list CycleLedger,
 	projectID, parentSessionID string,
-) ([]api.WorkerTask, error) {
+) (bool, error) {
 	if list == nil {
-		return nil, nil
+		return false, nil
 	}
-	parentSessionID = strings.TrimSpace(parentSessionID)
-	projectID = strings.TrimSpace(projectID)
-	if parentSessionID == "" || projectID == "" {
-		return nil, nil
-	}
-	return list.ListBySession(
-		ctx,
-		projectID,
-		parentSessionID,
-		api.WorkerStatusPending,
-		api.WorkerStatusRunning,
-	)
-}
-
-// ParentSessionPendingOverlayPromote returns completed write workers whose
-// isolated overlays still await a merge decision.
-func ParentSessionPendingOverlayPromote(
-	ctx context.Context,
-	list CycleLedger,
-	projectID, parentSessionID string,
-) ([]api.WorkerTask, error) {
-	if list == nil {
-		return nil, nil
-	}
-	parentSessionID = strings.TrimSpace(parentSessionID)
-	projectID = strings.TrimSpace(projectID)
-	if parentSessionID == "" || projectID == "" {
-		return nil, nil
-	}
-	tasks, err := list.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentSessionID,
+		Ledger:               list,
+	})
 	if err != nil {
-		return nil, err
+		return true, err
 	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
-		}
-		pending = append(pending, task)
+	if !reading.Known {
+		return true, reading.Unknown
 	}
-	return pending, nil
+	return reading.RuntimeOccupied(), nil
 }
 
-// ParentSessionWorkerCycleIdle includes pending terminal delivery.
+// ParentSessionWorkerCycleIdle reports whether whole-set waits are satisfied,
+// including parked work, asking decisions, and pending terminal deliveries,
+// with narrow exclusion only for an exact publishing terminal job.
 func ParentSessionWorkerCycleIdle(
 	ctx context.Context,
 	list CycleLedger,
@@ -162,27 +273,163 @@ func ParentSessionWorkerCycleIdle(
 	if list == nil {
 		return true, nil
 	}
-	active, err := ParentSessionInFlightWorkers(ctx, list, projectID, parentSessionID)
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentSessionID,
+		Ledger:               list,
+	})
 	if err != nil {
 		return false, err
 	}
-	pending, err := list.ListPendingOutcomes(ctx)
+	ws := reading.WholeSetWait(excludingJobID)
+	if !ws.Known {
+		return false, ws.Unknown
+	}
+	return ws.Satisfied, nil
+}
+
+// SessionReading bundles coordinator turn axes with the exact ParentReading
+// and progress snapshot observed while constructing them, keeping worker
+// generation and progress version coherent across a single read.
+type SessionReading struct {
+	State       surface.ImplementSessionState
+	Parent      ParentReading
+	ParentErr   error
+	Progress    progress.Snapshot
+	ProgressErr error
+}
+
+// ReadParent derives the shared parent-scoped worker reading for sess.
+// Worker-enabled coordinator sessions require live worker dependencies and
+// return a typed ReadUnknownError if dependencies are missing; a nil *State
+// fails closed for coordinator sessions rather than returning Known=true.
+// Explicitly worker-disabled states or worker child sessions return an empty
+// known reading.
+func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReading, error) {
+	if sess == nil || sess.IsWorkerChild() {
+		return ParentReading{Known: true}, nil
+	}
+	if m == nil {
+		uerr := &ReadUnknownError{
+			Kind:      ReadUnknownMissingDependencies,
+			ProjectID: sess.ProjectID,
+			SessionID: sess.ID,
+			Detail:    "workeroutcomes state reader is nil",
+		}
+		return ParentReading{
+			ProjectID:            sess.ProjectID,
+			CoordinatorSessionID: sess.ID,
+			Known:                false,
+			Unknown:              uerr,
+		}, uerr
+	}
+	return ReadParent(ctx, ReadParentRequest{
+		ProjectID:            sess.ProjectID,
+		CoordinatorSessionID: sess.ID,
+		WorkerEnabled:        m.workerEnabled,
+		Ledger:               m.workers,
+		BoundedLedger:        m.boundedLedger,
+		Facts:                m.workerFacts,
+	})
+}
+
+// WorkerCycleIdle evaluates whole-set wait idle state for sess using the shared
+// parent reading (including worker records, decisions, approvals, parked work,
+// prerequisites, and pending deliveries).
+func (m *State) WorkerCycleIdle(ctx context.Context, sess *api.Session, excludingJobID string) (bool, error) {
+	if m == nil || sess == nil {
+		return true, nil
+	}
+	reading, err := m.ReadParent(ctx, sess)
 	if err != nil {
 		return false, err
 	}
-	for _, task := range pending {
-		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
-			active = append(active, task)
+	ws := reading.WholeSetWait(excludingJobID)
+	if !ws.Known {
+		return false, ws.Unknown
+	}
+	return ws.Satisfied, nil
+}
+
+// WorkerCycleIdleByID evaluates whole-set wait idle state by project and parent
+// session ID using the same shared parent reading as WorkerCycleIdle,
+// CountsForSession, and ForSession.
+func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessionID, excludingJobID string) (bool, error) {
+	if m == nil {
+		return true, nil
+	}
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentSessionID,
+		WorkerEnabled:        m.workerEnabled,
+		Ledger:               m.workers,
+		BoundedLedger:        m.boundedLedger,
+		Facts:                m.workerFacts,
+	})
+	if err != nil {
+		return false, err
+	}
+	ws := reading.WholeSetWait(excludingJobID)
+	if !ws.Known {
+		return false, ws.Unknown
+	}
+	return ws.Satisfied, nil
+}
+
+func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState, includeOverlayPaths bool) (ParentReading, error) {
+	reading := ParentReading{Known: true}
+	var readErr error
+	if m.workerEnabled || m.workers != nil || m.workerFacts.Records != nil {
+		reading, readErr = m.ReadParent(ctx, sess)
+		if readErr != nil || !reading.Known {
+			state.WorkerReadUnknown = true
+			kind := ReadUnknownNone
+			if uerr, ok := IsReadUnknown(readErr); ok {
+				kind = uerr.Kind
+			} else if reading.Unknown != nil {
+				kind = reading.Unknown.Kind
+			}
+			workerCycleLog.Warn("parent worker reading failed",
+				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", readErr)
+			return reading, readErr
+		}
+		state.WorkerGeneration = reading.Generation
+		work := reading.Work()
+		state.WorkersInFlight = work.OutstandingCount
+		if len(reading.PendingOverlayJobs) > 0 {
+			state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
+			if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
+				var paths []string
+				for _, id := range reading.PendingOverlayJobs {
+					if task, ok := m.workers.Get(id); ok && task != nil {
+						paths = append(paths, m.overlayChanges(ctx, task, nil)...)
+					}
+				}
+				state.PendingOverlayPaths = paths
+			}
+		}
+		if m.workerFacts.Records != nil {
+			ids := reading.DeliveredJobIDs()
+			state.DeliveredJobIDs = ids
+			state.WorkersDelivered = len(ids)
+			return reading, nil
 		}
 	}
-	exclude := strings.TrimSpace(excludingJobID)
-	for _, task := range active {
-		if exclude != "" && task.ID == exclude {
-			continue
+	if m.deliveredIDs != nil {
+		if ids, err := m.deliveredIDs(ctx, sess.ID); err != nil {
+			workerCycleLog.Warn("delivered worker ids failed", "session_id", sess.ID, "err", err)
+		} else {
+			state.DeliveredJobIDs = ids
+			state.WorkersDelivered = len(ids)
 		}
-		return false, nil
+	} else if m.delivered != nil {
+		if n, err := m.delivered(ctx, sess.ID); err != nil {
+			workerCycleLog.Warn("delivered worker count failed", "session_id", sess.ID, "err", err)
+		} else {
+			state.WorkersDelivered = n
+		}
 	}
-	return true, nil
+	return reading, readErr
 }
 
 // ShouldNudge decides whether a terminal job wakes coordination.
@@ -196,16 +443,28 @@ func (m *State) ShouldNudge(
 	completingJobID = strings.TrimSpace(completingJobID)
 	if completingJobID != "" && m.workers != nil {
 		if task, ok := m.workers.Get(completingJobID); ok && task.EffectiveScope().IsWrite() {
-			idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, completingJobID)
-			return err == nil && idle
+			reading, err := ReadParent(ctx, ReadParentRequest{
+				ProjectID:            projectID,
+				CoordinatorSessionID: parentID,
+				Ledger:               m.workers,
+				BoundedLedger:        m.boundedLedger,
+				Facts:                m.workerFacts,
+			})
+			return err == nil && reading.WholeSetWait(completingJobID).Satisfied
 		}
 		return true
 	}
-	if m.workers == nil {
+	if m.workers == nil && m.workerFacts.Records == nil {
 		return true
 	}
-	idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, "")
-	return err == nil && idle
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentID,
+		Ledger:               m.workers,
+		BoundedLedger:        m.boundedLedger,
+		Facts:                m.workerFacts,
+	})
+	return err == nil && reading.WholeSetWait("").Satisfied
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths from merged write workers.
@@ -262,30 +521,7 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 		return surface.ImplementSessionState{}
 	}
 	state := surface.ImplementSessionState{}
-	if m.workers != nil {
-		if active, err := ParentSessionInFlightWorkers(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
-			state.WorkersInFlight = len(active)
-		}
-		if pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
-			ids := make([]string, 0, len(pending))
-			for i := range pending {
-				if id := strings.TrimSpace(pending[i].ID); id != "" {
-					ids = append(ids, id)
-				}
-			}
-			state.PendingOverlayIDs = ids
-		}
-	}
-	if m.deliveredIDs != nil {
-		if ids, err := m.deliveredIDs(ctx, sess.ID); err == nil {
-			state.DeliveredJobIDs = ids
-			state.WorkersDelivered = len(ids)
-		}
-	} else if m.delivered != nil {
-		if n, err := m.delivered(ctx, sess.ID); err == nil {
-			state.WorkersDelivered = n
-		}
-	}
+	m.applyWorkerReading(ctx, sess, &state, false)
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
@@ -296,51 +532,25 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	return state
 }
 
-// ForSession returns coordinator turn axes from the worker job ledger.
+// ForSession returns coordinator turn axes from the shared parent worker reading.
 func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
+	return m.ForSessionWithReading(ctx, sess).State
+}
+
+// ForSessionWithReading returns coordinator turn axes together with the exact
+// ParentReading and progress snapshot used to compute them, keeping generation
+// and progress version coherent across a single read.
+func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) SessionReading {
 	if m == nil || sess == nil {
-		return surface.ImplementSessionState{}
+		reading, err := m.ReadParent(ctx, sess)
+		return SessionReading{
+			State:     surface.ImplementSessionState{WorkerReadUnknown: err != nil || !reading.Known},
+			Parent:    reading,
+			ParentErr: err,
+		}
 	}
 	state := surface.ImplementSessionState{}
-	if m.workers != nil {
-		if active, err := ParentSessionInFlightWorkers(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
-			state.WorkersInFlight = len(active)
-		}
-		pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID)
-		if err != nil {
-			workerCycleLog.Warn("pending overlay list failed",
-				"session_id", sess.ID, "project_id", sess.ProjectID, "err", err)
-		} else {
-			ids := make([]string, 0, len(pending))
-			var paths []string
-			for i := range pending {
-				id := strings.TrimSpace(pending[i].ID)
-				if id == "" {
-					continue
-				}
-				ids = append(ids, id)
-				if m.overlayChanges != nil {
-					paths = append(paths, m.overlayChanges(ctx, &pending[i], nil)...)
-				}
-			}
-			state.PendingOverlayIDs = ids
-			state.PendingOverlayPaths = paths
-		}
-	}
-	if m.deliveredIDs != nil {
-		if ids, err := m.deliveredIDs(ctx, sess.ID); err != nil {
-			workerCycleLog.Warn("delivered worker ids failed", "session_id", sess.ID, "err", err)
-		} else {
-			state.DeliveredJobIDs = ids
-			state.WorkersDelivered = len(ids)
-		}
-	} else if m.delivered != nil {
-		if n, err := m.delivered(ctx, sess.ID); err != nil {
-			workerCycleLog.Warn("delivered worker count failed", "session_id", sess.ID, "err", err)
-		} else {
-			state.WorkersDelivered = n
-		}
-	}
+	reading, readErr := m.applyWorkerReading(ctx, sess, &state, true)
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
@@ -350,9 +560,13 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 		}
 	}
 	var progressSnapshot progress.Snapshot
+	var progressErr error
 	if m.progress != nil {
 		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-		if snapshot, err := m.progress.Snapshot(ctx, rootID); err == nil {
+		snapshot, err := m.progress.Snapshot(ctx, rootID)
+		if err != nil {
+			progressErr = err
+		} else {
 			if m.reconciliation != nil {
 				snapshot.Reconciliation = m.reconciliation.Reconciliation(rootID)
 			}
@@ -394,5 +608,11 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 			state.ProgressGatedToolAttemptedSinceIntent = progress.ProgressGatedToolAttemptedSinceBoundary(msgs, since)
 		}
 	}
-	return state
+	return SessionReading{
+		State:       state,
+		Parent:      reading,
+		ParentErr:   readErr,
+		Progress:    progressSnapshot,
+		ProgressErr: progressErr,
+	}
 }

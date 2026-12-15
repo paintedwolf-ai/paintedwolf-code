@@ -15,11 +15,12 @@ import (
 
 // SelectRequest asks to either claim ready matches/terminal states in-turn or install an armed wait lease.
 type SelectRequest struct {
-	Owner        Owner
-	Handles      []string
-	ParkLease    awaitstore.Lease
-	AllowPark    bool
-	DirectWinner *awaitstore.Condition
+	Owner                 Owner
+	Handles               []string
+	ParkLease             awaitstore.Lease
+	AllowPark             bool
+	DirectWinner          *awaitstore.Condition
+	ParentGenerationGuard *awaitstore.ParentGenerationGuard
 }
 
 // SelectResult describes either an immediate delivery or an armed wait lease.
@@ -91,6 +92,15 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 			}
 		}
 		return immediate, nil
+	}
+	if req.ParentGenerationGuard != nil && strings.TrimSpace(req.ParentGenerationGuard.ParentSessionID) != "" {
+		current, gErr := awaitstore.ParentGenerationFromTx(ctx, tx, req.ParentGenerationGuard.ParentSessionID)
+		if gErr != nil {
+			return SelectResult{}, gErr
+		}
+		if current != req.ParentGenerationGuard.Expected {
+			return SelectResult{}, awaitstore.ErrGenerationMismatch
+		}
 	}
 	if req.DirectWinner != nil {
 		res := SelectResult{

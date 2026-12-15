@@ -45,7 +45,7 @@ func TestUntilCompleteParksReleasesTurnAndDeliversOnce(t *testing.T) {
 	if parked.State != "parked" || !ParkedCompletionEndsCycle(f.out.Completion) {
 		t.Fatalf("unexpected parked result %s completion=%+v", content, f.out.Completion)
 	}
-	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, false) != UserTurnContinues {
+	if f.loop.Waits.OnTurnComplete(t.Context(), f.Session, UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("parked command retained its turn")
 	}
 	// Zero intermediate wakes before the program finishes.

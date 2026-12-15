@@ -170,6 +170,31 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		}
 	}
 
+	// While a worker decision remains unresolved, all_workers_idle intentionally
+	// interrupts immediately with decision_pending instead of parking.
+	interrupted, err := probe.store.Register(ctx, watch.RegisterRequest{
+		Owner:        probe.owner,
+		InvocationID: "ingress-all-workers-idle-decision-interrupt",
+		Conditions:   []awaitstore.Condition{{Kind: "all_workers_idle"}},
+	})
+	testutil.FailErr(t, "register all_workers_idle during pending decision", err)
+	if interrupted.PendingMatches != 1 {
+		t.Fatalf("all_workers_idle pending matches during open decision = %d, want 1", interrupted.PendingMatches)
+	}
+	interruptedView, err := probe.store.Inspect(ctx, probe.owner, interrupted.Handle)
+	testutil.FailErr(t, "inspect decision-interrupted all_workers_idle", err)
+	if interruptedView.LatestMatch == nil ||
+		interruptedView.LatestMatch.SourceKind != "worker_decision_needed" ||
+		interruptedView.LatestMatch.Outcome != "decision_pending" {
+		t.Fatalf("decision-interrupted all_workers_idle match = %+v, want source_kind=worker_decision_needed outcome=decision_pending", interruptedView.LatestMatch)
+	}
+	_, err = probe.store.Cancel(ctx, probe.owner, interrupted.Handle)
+	testutil.FailErr(t, "cancel decision-interrupted all_workers_idle watch", err)
+
+	// Resolve the decision through the real decision lifecycle so the running
+	// worker remains outstanding until its terminal event.
+	testutil.FailErr(t, "clear worker decision", built.Sessions.Decisions.Clear(ctx, child))
+
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
 	built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job})
 	probe.expectMatch(t, notice, "next_worker_done")

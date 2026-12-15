@@ -31,12 +31,23 @@ func DeterministicFitWithReserve(cfg CompactionConfig, messages []ContextMessage
 	defaultFloor := len(body) - recentCompactionStart(body, max(1, cfg.KeepRecentMessages))
 	recent := recentCompactionCount(cfg, body, budget)
 	keepFloor := len(body) - recentCompactionStart(body, recent)
-	drop := fitFrontDropCount(body, keepFloor, defaultFloor, budget, reserve)
+	kickBoundary := liveHostKickBoundary(body)
+	drop := fitFrontDropCount(body, keepFloor, defaultFloor, budget, reserve, kickBoundary)
 	drop = completeFitStart(body, drop)
 
-	pinned := pinnedRows(body[:drop])
+	pinned := retainedDroppedRows(body, drop, kickBoundary)
 	kept := alignCompactionTail(body[drop:])
 	return assembleFit(head, joinRows(pinned, kept), trimmed || drop > 0)
+}
+
+func retainedDroppedRows(body []ContextMessage, drop, kickBoundary int) []ContextMessage {
+	var out []ContextMessage
+	for i := 0; i < drop && i < len(body); i++ {
+		if isRetainedOutsideTail(body[i], i, kickBoundary) {
+			out = append(out, body[i])
+		}
+	}
+	return out
 }
 
 // joinRows concatenates into fresh backing without changing the source slices.
@@ -77,16 +88,6 @@ func splitCompactionCheckpointHead(messages []ContextMessage) (head, body []Cont
 		}
 	}
 	return nil, messages
-}
-
-func pinnedRows(messages []ContextMessage) []ContextMessage {
-	var out []ContextMessage
-	for i := range messages {
-		if messages[i].ContextPinned {
-			out = append(out, messages[i])
-		}
-	}
-	return out
 }
 
 // completeFitStart advances past results whose call the cut would strand,
@@ -154,12 +155,12 @@ func fitAnchorDrop(body []ContextMessage, minimum, target int) int {
 }
 
 // fitFrontDropCount rounds drops to block boundaries within the retention limit.
-// Pinned rows remain in the budget on both sides of the cut.
-func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, reserve int) int {
+// Retained rows (pinned or undecided live host kicks) remain in the budget on both sides of the cut.
+func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, reserve, kickBoundary int) int {
 	if len(body) <= keepFloor {
 		return 0
 	}
-	// remaining[i] is the cost of body[i:]; pinnedPrefix[i] the pinned rows in
+	// remaining[i] is the cost of body[i:]; pinnedPrefix[i] the retained rows in
 	// body[:i], which survive either way.
 	remaining := make([]int, len(body)+1)
 	pinnedPrefix := make([]int, len(body)+1)
@@ -168,7 +169,7 @@ func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, r
 	}
 	for i := range body {
 		pinnedPrefix[i+1] = pinnedPrefix[i]
-		if body[i].ContextPinned {
+		if isRetainedOutsideTail(body[i], i, kickBoundary) {
 			pinnedPrefix[i+1] += EstimateMessagesTokens(body[i : i+1])
 		}
 	}

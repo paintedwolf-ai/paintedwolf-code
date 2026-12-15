@@ -197,21 +197,28 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 
 // UpdateMessage replaces one message.
 func (s *sqlTranscript) UpdateMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, nil)
+}
+
+// PromoteMessageIfCurrent promotes a message inside the immediate SQLite writer
+// transaction only if sessions.worker_generation and session_progress still
+// match guard; otherwise it rolls back and returns ErrStalePromotionVersion.
+func (s *sqlTranscript) PromoteMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message, guard PromotionVersionGuard) (api.Message, error) {
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, false, nil, &guard)
 }
 
 // ReplaceScreenedMessage supersedes undelivered projections of this row before publishing the patch.
 func (s *sqlTranscript) ReplaceScreenedMessage(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, nil, nil)
 }
 
 // ReplaceScreenedMessageIfCurrent reshapes a screened row only at its observed sequence.
 // A zero message means a newer mutation won.
 func (s *sqlTranscript) ReplaceScreenedMessageIfCurrent(ctx context.Context, sessionID, messageID string, msg api.Message) (api.Message, error) {
-	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq)
+	return updateMessageSQL(ctx, s.core, sessionID, messageID, msg, true, &msg.Seq, nil)
 }
 
-func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64) (api.Message, error) {
+func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID string, msg api.Message, rescreen bool, expectedSeq *int64, promoGuard *PromotionVersionGuard) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err
 	}
@@ -224,6 +231,11 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.queries.WithTx(tx)
+	if promoGuard != nil {
+		if err := verifyPromotionVersionsTx(ctx, qtx, sessionID, *promoGuard); err != nil {
+			return api.Message{}, err
+		}
+	}
 	projectID, err := qtx.GetSessionProjectID(ctx, sessionID)
 	if err != nil {
 		return api.Message{}, err
@@ -371,4 +383,37 @@ func observedRowWithOrigin(ctx context.Context, qtx *db.Queries, sessionID strin
 		}
 	}
 	return messageview.TranscriptMessageWithCallOrigin(msg, callOrigin), nil
+}
+
+// verifyPromotionVersionsTx checks the durable worker parent generation and
+// progress document version inside the same immediate SQLite write transaction
+// that promotes the message to the transcript.
+func verifyPromotionVersionsTx(ctx context.Context, qtx *db.Queries, sessionID string, guard PromotionVersionGuard) error {
+	if guard.WorkerGeneration < 0 || guard.ProgressVersion < 0 {
+		return fmt.Errorf("%w: invalid negative guard version (%d, %d)",
+			ErrStalePromotionVersion, guard.WorkerGeneration, guard.ProgressVersion)
+	}
+	gen, err := qtx.GetWorkerParentGeneration(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if gen != guard.WorkerGeneration {
+		return fmt.Errorf("%w: worker generation %d != expected %d", ErrStalePromotionVersion, gen, guard.WorkerGeneration)
+	}
+	progressRoot := strings.TrimSpace(guard.ProgressRootID)
+	if progressRoot == "" {
+		progressRoot = sessionID
+	}
+	var currentProgressVersion int64
+	header, err := qtx.GetSessionProgressHeader(ctx, progressRoot)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		currentProgressVersion = header.DocumentVersion
+	}
+	if currentProgressVersion != guard.ProgressVersion {
+		return fmt.Errorf("%w: progress version %d != expected %d", ErrStalePromotionVersion, currentProgressVersion, guard.ProgressVersion)
+	}
+	return nil
 }

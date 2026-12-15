@@ -98,7 +98,11 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 		return err
 	}
 	for _, fact := range facts {
-		if fact.SourceKind == "all_workers_idle" || fact.SourceKind == "overlay_promote_pending" {
+		if fact.SourceKind == "all_workers_idle" ||
+			fact.SourceKind == "overlay_promote_pending" ||
+			fact.SourceKind == wholeSetInterruptPrerequisiteAction ||
+			fact.Outcome == wholeSetInterruptDecision ||
+			fact.Outcome == wholeSetInterruptPrerequisiteAction {
 			continue
 		}
 		var cursors map[string]string
@@ -111,17 +115,24 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 		}
 	}
 	for i, cond := range reg.Conditions {
-		var satisfied bool
 		switch cond.Kind {
 		case "all_workers_idle":
-			satisfied = snap.HasWorkerCycle && snap.AllWorkersIdle
+			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg.Owner, reg, i, WorkerWatchEvent{
+				Kind:                     "state",
+				AllWorkersIdle:           snap.HasWorkerCycle && snap.AllWorkersIdle,
+				WholeSetUnknown:          strings.TrimSpace(snap.WholeSetInterruptReason) == wholeSetInterruptUnknown,
+				WholeSetInterruptReason:  snap.WholeSetInterruptReason,
+				WholeSetInterruptHandles: snap.WholeSetInterruptHandles,
+				ParentGeneration:         snap.ParentGeneration,
+				HasParentGeneration:      snap.HasParentGeneration,
+			})
+			if err != nil || (matched && !reg.Lifecycle.Repeat) {
+				return err
+			}
 		case "overlay_promote_pending":
-			satisfied = snap.OverlayPromotePending
-		default:
-			continue
-		}
-		if _, err := evaluateLevelCondition(s, ctx, reg, i, cond.Kind, satisfied); err != nil {
-			return err
+			if _, err := evaluateLevelCondition(s, ctx, reg, i, cond.Kind, snap.OverlayPromotePending); err != nil {
+				return err
+			}
 		}
 	}
 	return reconcileDecisionStatus(ctx, s, reg, snap)

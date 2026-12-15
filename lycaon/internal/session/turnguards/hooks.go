@@ -2,14 +2,21 @@ package turnguards
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/closeouts"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -107,22 +114,32 @@ func (m *Service) BeforeFinish(
 			return nil
 		})
 	}
-	implState := m.state.ForSession(ctx, sess)
+	decision, implState := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
+	if decision.Status == promptresult.EligibilityStatusSideReply || decision.Status == promptresult.EligibilityStatusExempt {
+		return nil, false
+	}
+	// An unknown/failed worker reading can never certify settlement, even on
+	// forced closeout (invokeAllowed == false).
+	if decision.Status == promptresult.EligibilityStatusUnknown && !invokeAllowed {
+		cause := guidance.ErrCloseoutStopped
+		if decision.Inputs.Unknown != nil {
+			cause = errors.Join(cause, decision.Inputs.Unknown)
+		}
+		return guidance.NewRefusal(guard.CoordinatorHostTurnRequiresWaitCode, cause.Error()).WithCause(cause), true
+	}
+	implState.ProgressOpenCount = decision.PendingProgressCount
+	if decision.HasUnresolvedOverlays && len(implState.PendingOverlayIDs) == 0 {
+		implState.PendingOverlayIDs = append([]string(nil), decision.Inputs.Obligations.PendingOverlayJobIDs...)
+	}
 	if reject, block := m.PendingOverlays(ctx, sess, implState, invokeAllowed); block {
 		return reject, true
 	}
-	openProgressChecked := false
-	if invokeAllowed && workersIdle && len(implState.PendingOverlayIDs) == 0 && guard.SurfaceFinishesWithUserProse(surfaceID) && implState.ProgressOpenCount > 0 {
-		openProgressChecked = true
-		reject, block, waived := m.openProgressWithWaiver(
-			ctx, sess, history, surfaceID, workersIdle, implState, invokeAllowed,
-		)
-		if block {
+	effectiveWorkersIdle := decision.WorkersIdleForCloseout()
+	trimmedSurface := strings.TrimSpace(surfaceID)
+	if invokeAllowed && decision.BlockReason == workeroutcomes.EligibilityBlockOpenProgress &&
+		trimmedSurface != spawn.SurfaceImplementSynthesis && guard.SurfaceFinishesWithUserProse(trimmedSurface) {
+		if reject, block := m.openProgressForDecision(ctx, sess, surfaceID, decision, invokeAllowed); block {
 			return reject, true
-		}
-		if waived {
-			m.waiveOpenProgress(ctx, sess)
-			implState.ProgressOpenCount = 0
 		}
 	}
 	if invokeAllowed {
@@ -132,14 +149,23 @@ func (m *Service) BeforeFinish(
 		}
 		if reject, block := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 			guard.ObserveCoordinatorHostNoToolTurn(
-				sess, history, lastAssistant, draft, turnTools, surfaceID, workersIdle, implState, batchTurn, gc,
+				sess, history, lastAssistant, draft, turnTools, surfaceID, effectiveWorkersIdle, implState, batchTurn, gc,
 			)
+			if !decision.Eligible && decision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
+				gc.Session.IsHostCycleTurn = true
+			}
 			return nil
 		}); block {
+			if reject != nil && reject.Code() == guard.CoordinatorHostTurnRequiresWaitCode && m.closeouts != nil {
+				root := sessiontree.RootID(ctx, m.store, sess.ID)
+				if _, retry := m.closeouts.DelayForState(sess.ID, root, closeouts.ProgressDelay, decision.SubstantiveKey, true, synthesisDelayMaxPerPrompt); !retry {
+					reject = reject.WithCause(guidance.ErrCloseoutStopped)
+				}
+			}
 			return reject, true
 		}
 	}
-	if reject, block := m.MissingVerdict(ctx, sess, workersIdle, invokeAllowed); block {
+	if reject, block := m.MissingVerdict(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
 		return reject, true
 	}
 	if reject, block := m.BeforeReportPhase(ctx, sess, draft, surfaceID, invokeAllowed); block {
@@ -148,18 +174,13 @@ func (m *Service) BeforeFinish(
 	if reject, block := m.SourceEvidence(ctx, sess, history, draft.Verification, surfaceID, invokeAllowed); block {
 		return reject, true
 	}
-	if reject, block := m.PlanCloseout(ctx, sess, workersIdle, invokeAllowed); block {
+	if reject, block := m.PlanCloseout(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
 		return reject, true
 	}
-	if reject, block := m.OpenGates(ctx, sess, workersIdle, invokeAllowed); block {
+	if reject, block := m.OpenGates(ctx, sess, effectiveWorkersIdle, invokeAllowed); block {
 		return reject, true
 	}
-	if openProgressChecked {
-		return nil, false
-	}
-	return m.OpenProgress(
-		ctx, sess, history, surfaceID, workersIdle, implState, invokeAllowed,
-	)
+	return nil, false
 }
 
 // midTurnEvidenceUnreadable repeats publication's read, so wait feedback can tell a

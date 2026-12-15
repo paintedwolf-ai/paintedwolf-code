@@ -2,8 +2,7 @@ package app
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/workspace"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +15,8 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -25,12 +26,14 @@ import (
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -255,4 +258,59 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	repochange.Notify(t.Context(), repochange.Event{Kind: repochange.WorktreeChanged, ProjectDir: rootDir})
 	testutil.FailErr(t, "close resources", (&ServeApp{resources: res}).Close())
+}
+
+func TestLookupCoordinatorWatchStatePropagatesReadErrorAndInterrupts(t *testing.T) {
+	database := testdbfixture.Open(t, "watch_state_reading.db")
+	rootDir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
+	repos := sessionstore.NewSQL(database)
+
+	parent, err := repos.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+
+	var reading workeroutcomes.ParentReading
+	var readErr error
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: repos.Sessions.Get,
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return reading, readErr
+				},
+			}
+		},
+	})
+	procs := processcontrol.New(database, repos.Sessions, nil, nil, nil)
+	b := newTestWatchProducerBuilder(t, database, repos, procs, rt)
+
+	// 1. Read error propagates instead of fabricating idle.
+	readErr = errors.New("db unavailable")
+	if _, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID); err == nil {
+		t.Fatal("expected error from lookupCoordinatorWatchState on read failure")
+	}
+
+	// 2. Asking worker surfaces decision_pending interrupt reason and handles.
+	readErr = nil
+	reading = workeroutcomes.ParentReading{
+		ProjectID: testdbseed.DefaultProjectID, CoordinatorSessionID: parent.ID, Known: true, Generation: 3,
+		Workers: []workeroutcomes.WorkerReading{
+			{
+				Key:             workeroutcomes.WorkerRoundKey{WorkerID: "w-1", WorkerName: "rev-ask", JobID: "job-ask"},
+				State:           workerstate.Asking,
+				DecisionPending: true,
+			},
+		},
+	}
+	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
+	testutil.FailErr(t, "lookup asking snapshot", err)
+	if snap.AllWorkersIdle || snap.WholeSetInterruptReason != string(workeroutcomes.WaitInterruptDecision) {
+		t.Fatalf("snap = %+v, want AllWorkersIdle=false and decision_pending", snap)
+	}
+	if len(snap.WholeSetInterruptHandles) != 1 || snap.WholeSetInterruptHandles[0] != "rev-ask" {
+		t.Fatalf("handles = %v, want [rev-ask]", snap.WholeSetInterruptHandles)
+	}
+	if !snap.HasParentGeneration || snap.ParentGeneration != 3 {
+		t.Fatalf("generation = (%v, %d), want (true, 3)", snap.HasParentGeneration, snap.ParentGeneration)
+	}
 }
