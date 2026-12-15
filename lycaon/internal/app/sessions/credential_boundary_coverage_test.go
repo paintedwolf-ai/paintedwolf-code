@@ -879,6 +879,16 @@ func observeStartupOverlapTrace(root string, files *credentialFiles) (stop func(
 	return stop, snapshot
 }
 
+// The platform sentinel orders prior native events ahead of the test action.
+// SettleRootStatus also drains both debouncers and joins their publications.
+// Its timeout is only a harness backstop.
+func settleCredentialFixture(t *testing.T, root string) {
+	t.Helper()
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Hour); status != repochange.SettleQuiet {
+		t.Fatalf("could not establish native credential event barrier: %v", status)
+	}
+}
+
 func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
@@ -888,20 +898,26 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	envPath := filepath.Join(buildDir, ".env")
 	testutil.FailErr(t, "write initial env", os.WriteFile(envPath, []byte("TOKEN=startup-init-1111\n"), 0o600))
 
+	// Drain delayed fixture creation events before binding the watcher under
+	// test. The measured startup still runs with real native delivery.
+	if runtime.GOOS == "darwin" {
+		func() {
+			repochange.EnsureRoot(t.Context(), root)
+			defer repochange.CloseRoot(root)
+			testutil.WaitFor(t, "preparatory watcher opened", func() bool { return repochange.Coverage(root).Complete })
+			settleCredentialFixture(t, root)
+		}()
+	}
+
 	// Hold initial opening delivery so the watcher stays Starting=true past scan completion.
 	restore := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
 	t.Cleanup(restore)
 
-	scanDone := make(chan struct{})
 	var allScans []string
-	var fullScans int
 	var scanMu sync.Mutex
 	files.index.onScan = func(_, path string) {
 		scanMu.Lock()
 		allScans = append(allScans, path)
-		if path == "." {
-			fullScans++
-		}
 		scanMu.Unlock()
 	}
 	stopTrace, traceSnapshot := observeStartupOverlapTrace(root, files)
@@ -943,7 +959,6 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	testutil.WaitFor(t, "initial scan overlapped startup", func() bool {
 		return activeCredentialSecrets(files, "proj-1")["startup-init-1111"]
 	})
-	close(scanDone)
 
 	// Confirm the caller reached its wait on r1 while Starting=true, and Current stays false.
 	select {
