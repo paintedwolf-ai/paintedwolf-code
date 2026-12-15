@@ -40,15 +40,24 @@ func TestCI06A2A4DuplicateNotificationsVsGenuineLossControl(t *testing.T) {
 }
 
 func runCI06CoveredDuplicatesMatrix(t *testing.T) {
-	files, root, _ := startCI02Fixture(t)
+	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+	files := credentialFilesFixture(t)
+	attachedRoot := attachCredentialRoot(t, files)
+	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
-
 	var scanCalls atomic.Int64
 	files.index.onScan = func(_, _ string) { scanCalls.Add(1) }
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+		repochange.CloseRoot(attachedRoot)
+	})
 
 	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
-	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+	waitForBounded(t, "credential watcher complete", 15*time.Second, func() bool {
+		return repochange.CredentialCoverage(attachedRoot).Complete
+	})
 	afterBaselineScans := scanCalls.Load()
 	beforeCounters := rootCounters(files, "proj-1", "r1")
 	if beforeCounters.BaselinePasses != 1 || beforeCounters.RepairPasses != 0 {
