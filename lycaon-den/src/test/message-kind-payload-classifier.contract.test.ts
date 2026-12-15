@@ -8,13 +8,6 @@ import {
 } from "./source-corpus.ts";
 import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "./vitest-timeouts.ts";
 
-const EXEMPTIONS: ReadonlyMap<string, string> = new Map([
-  [
-    "lycaon-den/src/chat/transcript/projection/draft-model.ts:isCoordinatorIntermediateStep",
-    "awaiting #3671 to replace tool_calls emptiness check with DraftStatus step",
-  ],
-]);
-
 function propertyNameText(name: ts.PropertyName): string | undefined {
   if (ts.isIdentifier(name) || ts.isStringLiteral(name)) {
     return name.text;
@@ -299,14 +292,13 @@ function scanFunction(
   fn: ts.FunctionLikeDeclaration,
   payloadKeys: ReadonlySet<string>,
   violations: string[],
-  usedExemptions: Set<string>,
 ): void {
   const body = fn.body;
   if (!body) return;
 
   function visitNested(node: ts.Node): void {
     if (node !== body && isFunctionLike(node)) {
-      scanFunction(file, node, payloadKeys, violations, usedExemptions);
+      scanFunction(file, node, payloadKeys, violations);
       return;
     }
     ts.forEachChild(node, visitNested);
@@ -341,10 +333,6 @@ function scanFunction(
   if (!readsKind || testedPayloads.size === 0) return;
 
   const key = `lycaon-den/src/${file.rel}:${functionName(fn)}`;
-  if (EXEMPTIONS.has(key)) {
-    usedExemptions.add(key);
-    return;
-  }
   const { line } = file.ast.getLineAndCharacterOfPosition(fn.getStart(file.ast));
   const sorted = [...testedPayloads].sort().join(", ");
   violations.push(
@@ -376,11 +364,10 @@ describe(
       );
 
       const violations: string[] = [];
-      const usedExemptions = new Set<string>();
       for (const file of files) {
         function walk(node: ts.Node): void {
           if (isFunctionLike(node)) {
-            scanFunction(file, node, payloadKeys, violations, usedExemptions);
+            scanFunction(file, node, payloadKeys, violations);
             return;
           }
           ts.forEachChild(node, walk);
@@ -388,10 +375,6 @@ describe(
         walk(file.ast);
       }
 
-      const staleExemptions = [...EXEMPTIONS.keys()].filter(
-        (key) => !usedExemptions.has(key),
-      );
-      expect(staleExemptions, "stale message-classifier exemptions").toEqual([]);
       expect(violations, "message-classifier violations").toEqual([]);
     });
   },

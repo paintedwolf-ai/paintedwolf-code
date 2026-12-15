@@ -32,20 +32,16 @@ var Family = invariants.Family{
 
 var goExemptions = []invariants.Exemption{
 	{
-		Key:    "lycaon/internal/api/workflowadmin/report_serve.go:isRenderableCompletionReport",
+		Key:    "lycaon/internal/api/workflowadmin/report_serve.go:isRenderableCompletionReport:CompletionReport,Grounding",
 		Reason: "checks citation grounding presence and nil-guards CompletionReport before reading Scope on a completion report",
 	},
 	{
-		Key:    "lycaon/internal/coordinator/loopwake/host_wake_actionable.go:isCloseoutAnswer",
-		Reason: "awaiting #3671 to replace ToolCalls emptiness check with DraftStatus step",
+		Key:    "lycaon/internal/session/transcript/workflow_delivery.go:Service.DeliveredWorkflowPhase:CompletionReport,Grounding",
+		Reason: "checks phase metadata and evidence requirements on a declared completion report",
 	},
 	{
-		Key:    "lycaon/internal/session/transcript/workflow_delivery.go:Service.DeliveredWorkflowPhase",
-		Reason: "routed finding awaiting #3671 follow-up to drop ToolCalls emptiness check alongside MessageKindCompletionReport",
-	},
-	{
-		Key:    "lycaon/internal/workflow/topology_report.go:ReportPhaseCompletion",
-		Reason: "routed finding awaiting #3671 follow-up to drop ToolCalls emptiness check alongside MessageKindCompletionReport",
+		Key:    "lycaon/internal/workflow/topology_report.go:ReportPhaseCompletion:CompletionReport,Grounding",
+		Reason: "requires grounding and validates the phase and scope of a declared completion report",
 	},
 }
 
@@ -215,14 +211,16 @@ func inspectFunc(
 	}
 
 	key := "lycaon/" + f.Rel + ":" + funcName
-	if r.Exempt(key) {
-		return
-	}
 	fields := make([]string, 0, len(testedFields))
 	for name := range testedFields {
 		fields = append(fields, name)
 	}
 	slices.Sort(fields)
+	// A report guard may validate its metadata without admitting other
+	// payload tests such as inferring a tool step from ToolCalls.
+	if r.Exempt(key + ":" + strings.Join(fields, ",")) {
+		return
+	}
 	r.ReportAt(body.Pos(), "%s classifies using api.Message.Kind together with payload presence (%s)", key, strings.Join(fields, ", "))
 }
 
