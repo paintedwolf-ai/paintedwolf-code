@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -329,17 +330,21 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	assertUntrusted("ordinary unaffected project read", false)
 
 	// 2. Real command exact copy using literal savedSummary.RelPath (whitespace + $ sign)!
+	// cp propagates custody metadata without exposing untrusted bytes to the model,
+	// so SessionUntrustedContentResult MUST remain false after cp!
 	const copyRel = "ext copy $1.txt"
+	const wantURL = "https://untrusted.example.test/spec"
 	runCmd("cp " + shellScratchArg(savedSummary.RelPath) + " " + shellScratchArg(copyRel))
 	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, copyRel, true)
 	testutil.FailErr(t, "Inspect "+copyRel, err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted {
 		t.Fatalf("real cp %q -> %q did not preserve origin: %+v", savedSummary.RelPath, copyRel, copiedAssess)
 	}
+	assertUntrusted("after cp before separate read", false)
 
-	// 3. Separate invocation reads the copy -> marks session untrusted on BOTH
-	// the live ProgramRuntime.Provenance store (cache-updated) AND a fresh SQL
-	// reader (durable), and records external custody URL in evidence ledger!
+	// 3. Separate invocation reads the copy -> independently transitions session
+	// untrusted from false -> true on BOTH live ProgramRuntime.Provenance AND
+	// fresh SQL reader, and records the exact expected URL in evidence ledger!
 	copyReadOut, _ := runCmd("cat " + shellScratchArg(copyRel))
 	if !strings.Contains(copyReadOut.Stdout, "untrusted web body") {
 		t.Fatalf("cat %q stdout = %q", copyRel, copyReadOut.Stdout)
@@ -347,12 +352,12 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	assertUntrusted("reading copied external scratch file in separate invocation", true)
 	copyCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/" + copyRel})
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+copyRel, err)
-	if len(copyCustodyURLs) == 0 {
-		t.Fatalf("expected external custody URL recorded for %q", copyRel)
+	if !slices.Contains(copyCustodyURLs, wantURL) {
+		t.Fatalf("expected external custody URL %q recorded for %q, got %v", wantURL, copyRel, copyCustodyURLs)
 	}
 
 	// 4. Real command transformed derivative + separate invocation readback:
-	// retains external custody on redirect/readback AND cannot acquire verified
+	// retains external custody URL on redirect/readback AND cannot acquire verified
 	// source evidence attribution!
 	const transRel = "transformed.txt"
 	runCmd("sed 's/web/edited/' " + shellScratchArg(savedSummary.RelPath) + " > " + shellScratchArg(transRel))
@@ -363,8 +368,8 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	}
 	transCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/" + transRel})
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+transRel, err)
-	if len(transCustodyURLs) == 0 {
-		t.Fatalf("transformed derivative lost external custody classification in evidence ledger")
+	if !slices.Contains(transCustodyURLs, wantURL) {
+		t.Fatalf("transformed derivative lost external custody URL %q in evidence ledger, got %v", wantURL, transCustodyURLs)
 	}
 	transOut, transEffects := runCmd("cat " + shellScratchArg(transRel))
 	if !strings.Contains(transOut.Stdout, "untrusted edited body") {
