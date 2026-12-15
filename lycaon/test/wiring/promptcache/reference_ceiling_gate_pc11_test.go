@@ -5447,16 +5447,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				workflowBoundaryChromeRows = 0
 				heldFitStart = 0
 				viewCoveredThroughOrd = coveredThroughOrd
-				// stable_cutoff.go:271-272,397-410: publishing a new view generation
-				// causes APPLY_VIEW's holdWorkingSetWithAdvance to hit cutoffViewChanged
-				// (clearing st.work to 0) and immediately recompute and persist st.work
-				// on uncompacted originals from UserIntentBoundary.
-				if len(canonTurns) > 1 {
-					wsStartOrd = pc11ResolveWorkingSetStartOrd(canonTurns, 0, nextOrd, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
-					heldWorkOrd = wsStartOrd
-				} else {
-					heldWorkOrd = 0
-				}
+				// stable_cutoff.go:271-272: publishing a new view generation triggers
+				// cutoffViewChanged, clearing st.work so the next BG_PAGE recomputes
+				// activeWorkingSetStart from UserIntentBoundary; keep the current
+				// step's visible splice aligned with the published view's wsStartOrd.
+				heldWorkOrd = 0
 				wsStart = pc11MapWorkingSetIndex(histTurns, wsStartOrd)
 				curHistDriver += repBindTok
 				curHistCap += repWireTok
