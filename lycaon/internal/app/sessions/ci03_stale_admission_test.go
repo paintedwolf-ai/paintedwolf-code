@@ -1048,7 +1048,7 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		if a == nil {
 			t.Fatal("openPinnedRootAnchor returned nil")
 		}
-		raw := a.rawRoot()
+		raw := a.rawHandle()
 		if !a.acquire() {
 			t.Fatal("acquire on live anchor failed")
 		}
@@ -1057,8 +1057,8 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 			t.Fatal("retired owner unexpectedly permitted a fresh reader acquisition")
 		}
 		a.release()
-		if _, statErr := raw.Stat("."); statErr == nil {
-			t.Fatal("underlying *os.Root still open after final release")
+		if _, statErr := raw.Stat(); statErr == nil {
+			t.Fatal("underlying pinned handle still open after final release")
 		}
 		if got := descriptors.Process().Snapshot().ByClass[descriptors.Watch]; got != watchBaseline {
 			t.Fatalf("watch descriptor count after anchor release = %d, want %d", got, watchBaseline)
@@ -1084,11 +1084,11 @@ func (a *pinnedRootAnchor) refCount() int {
 	return a.refs
 }
 
-func (a *pinnedRootAnchor) rawRoot() *os.Root {
+func (a *pinnedRootAnchor) rawHandle() pinnedRootHandle {
 	if a == nil {
 		return nil
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.root
+	return a.handle
 }
