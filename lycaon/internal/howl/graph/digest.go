@@ -28,8 +28,19 @@ func (s *Source) digest(ctx context.Context) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// Changes to binding proofs must invalidate saved approvals and previews,
+// even when the syntax and projected row values happen to be unchanged.
+// This version does not partition immutable syntax or change node IDs.
+func (s *Source) bindingVersion() string {
+	return fingerprint(s.version, "bindings/v2")
+}
+
 func (s *Source) snapshot(data rows, inventory, history bool) relation.Snapshot {
 	live, base := "metadata", "live"
+	version := s.version
+	if inventory || history {
+		version = s.bindingVersion()
+	}
 	if inventory {
 		live = s.inventoryDigest
 	}
@@ -39,6 +50,6 @@ func (s *Source) snapshot(data rows, inventory, history bool) relation.Snapshot 
 	if history {
 		base = "history:" + s.baseDigest
 	}
-	digest := fingerprint("approved-inputs/v1", strconv.Itoa(relation.SchemaVersion), s.id.RootID, s.id.Visibility, s.id.Label, s.version, live, base)
+	digest := fingerprint("approved-inputs/v1", strconv.Itoa(relation.SchemaVersion), s.id.RootID, s.id.Visibility, s.id.Label, version, live, base)
 	return relation.Snapshot{ID: s.id.SnapshotID, Tables: data, ContentDigest: digest}
 }

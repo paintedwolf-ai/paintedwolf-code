@@ -3,7 +3,10 @@ package graph
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/relation"
 )
 
 func TestMetadataAndInventoryDemand(t *testing.T) {
@@ -195,6 +198,26 @@ func TestContentDigestTracksOnlyCommittedInputs(t *testing.T) {
 	for i, digest := range capture() {
 		if digest == first[i] {
 			t.Fatalf("authority escaped digest %d", i)
+		}
+	}
+}
+
+func TestApprovalRejectsPriorBindingsButSharesSyntax(t *testing.T) {
+	c, p := NewCacheWithBudget(nil), &countedParser{}
+	defer c.Close()
+	v := fixture(map[string]string{"module.py": "# unchanged"})
+	for range 2 {
+		s := NewSourceWithBudget(c, v, p, c.memory.external)
+		snap, err := s.Load(t.Context(), []string{"calls"})
+		if err != nil {
+			t.Fatalf("load graph for approval: %v", err)
+		}
+		old := fingerprint("approved-inputs/v1", strconv.Itoa(relation.SchemaVersion), v.id.RootID, v.id.Visibility, v.id.Label, p.Version(), s.inventoryDigest, "live")
+		if snap.ContentDigest == old || snap.ContentDigest == "" || s.version != p.Version() || p.calls.Load() != 1 {
+			t.Fatalf("stale approval or extra parse: %q, %d parses", snap.ContentDigest, p.calls.Load())
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("close graph: %v", err)
 		}
 	}
 }

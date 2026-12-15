@@ -28,7 +28,7 @@ func (u *unit) pythonModule() pythonModule {
 	for i := u.first[0]; i != 0; i = u.next[i] {
 		if u.nodes[i].Kind == "expression_statement" {
 			j := u.first[i]
-			if j != 0 && u.nodes[j].Kind == "string" && strings.IndexAny(u.raw(j), "\"'") == 0 {
+			if j != 0 && u.next[j] == 0 && u.nodes[j].Kind == "string" && strings.IndexAny(u.raw(j), "\"'") == 0 {
 				continue
 			}
 		}

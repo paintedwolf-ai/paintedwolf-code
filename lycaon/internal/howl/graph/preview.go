@@ -165,7 +165,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
-	for _, value := range []any{s.id, s.version, in, q.hunks} {
+	for _, value := range []any{s.id, s.bindingVersion(), in, q.hunks} {
 		if err := enc.Encode(value); err != nil {
 			return relation.Preview{}, err
 		}
