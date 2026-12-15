@@ -3,32 +3,88 @@ package contract
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/testcorpus"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"gopkg.in/yaml.v3"
 )
 
-var allContentAudiences = []transcript.ContentAudience{
-	transcript.AudienceUtility,
-	transcript.AudiencePublisher,
-	transcript.AudiencePrivate,
+var loadContentAudiences = sync.OnceValues(enumvalues.Of[transcript.ContentAudience])
+
+func projectionAudiences(t *testing.T) []transcript.ContentAudience {
+	t.Helper()
+	values, err := loadContentAudiences()
+	contractcheck.FailErr(t, "load typed content audiences", err)
+	return testcorpus.RequireNonEmpty(t, "content audiences", values)
+}
+
+// Read the wire declaration independently of IsInstruction, which controls
+// the production projection for both explicit and inferred message parts.
+func declaredInstructionAuthority(t *testing.T) map[api.ContentAuthority]bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), "docs", "openapi", "vocab", "ContentAuthority.yaml"))
+	contractcheck.FailErr(t, "read content authority", err)
+	var declaration struct {
+		Values []struct {
+			ID     api.ContentAuthority `yaml:"id"`
+			Groups []string             `yaml:"groups"`
+		} `yaml:"values"`
+	}
+	contractcheck.FailErr(t, "decode content authority", yaml.Unmarshal(raw, &declaration))
+	instruction := make(map[api.ContentAuthority]bool)
+	grants := 0
+	for _, row := range declaration.Values {
+		if _, duplicate := instruction[row.ID]; duplicate || row.ID == "" {
+			t.Fatalf("invalid authority declaration %q", row.ID)
+		}
+		instruction[row.ID] = slices.Contains(row.Groups, "instruction")
+		if instruction[row.ID] {
+			grants++
+		}
+	}
+	if grants == 0 || grants == len(instruction) || len(instruction) != len(api.AllContentAuthorityValues()) {
+		t.Fatalf("need matching live instructions and data authorities, got %v", instruction)
+	}
+	for _, authority := range api.AllContentAuthorityValues() {
+		if _, ok := instruction[authority]; !ok {
+			t.Fatalf("undeclared generated authority %q", authority)
+		}
+	}
+	return instruction
+}
+
+func assertDataFrame(t *testing.T, text string, origin api.MessageOrigin, source, body string) {
+	t.Helper()
+	header, payload, ok := strings.Cut(text, "\n")
+	if !ok || payload != body || !strings.Contains(header, string(origin)) || (source != "" && !strings.Contains(header, source)) {
+		t.Fatalf("expected a single provenance line for %s %q and the unchanged body, got %q", origin, source, text)
+	}
 }
 
 func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 	t.Parallel()
+	audiences := projectionAudiences(t)
 
 	sources := hostContentSourceCases(t, "undeclared_host_internal_source")
-	origins := api.AllMessageOriginValues()
+	origins := testcorpus.RequireNonEmpty(t, "message origins", api.AllMessageOriginValues())
+	authorities := testcorpus.RequireNonEmpty(t, "content authorities", api.AllContentAuthorityValues())
 
 	for _, sc := range sources {
 		source := sc.source
 		for _, origin := range origins {
-			for _, authority := range api.AllContentAuthorityValues() {
+			for _, authority := range authorities {
 				sentinel := fmt.Sprintf("SENTINEL_%s_%s_%s", source, origin, authority)
-				wantVisible := expectedPartVisibility(origin, source, sc.declared)
+				wantVisible := expectedPartVisibility(origin, source, sc.visible)
 
 				msg := api.Message{
 					ID:        "msg-1",
@@ -45,7 +101,7 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 					}},
 				}
 
-				for _, audience := range allContentAudiences {
+				for _, audience := range audiences {
 					once := transcript.ProjectFor(audience, []api.Message{msg})
 					gotOnce := containsSentinel(once, sentinel)
 					if gotOnce != wantVisible {
@@ -85,8 +141,10 @@ func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 
 func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T) {
 	t.Parallel()
+	audiences := projectionAudiences(t)
 
-	for _, origin := range api.AllMessageOriginValues() {
+	instructions := declaredInstructionAuthority(t)
+	for _, origin := range testcorpus.RequireNonEmpty(t, "message origins", api.AllMessageOriginValues()) {
 		for _, authority := range api.AllContentAuthorityValues() {
 			sentinel := fmt.Sprintf("NOPARTS_%s_%s", origin, authority)
 			noParts := api.Message{
@@ -111,10 +169,10 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 				}},
 			}
 
-			wantHeader := fmt.Sprintf("Data from %s:\n%s", origin, sentinel)
-			isInstr := authority.IsInstruction()
+			isInstr := instructions[authority]
+			var liveBody string
 
-			for _, audience := range allContentAudiences {
+			for _, audience := range audiences {
 				gotNoParts := transcript.ProjectFor(audience, []api.Message{noParts})
 				gotExplicit := transcript.ProjectFor(audience, []api.Message{explicit})
 				noPartsContent := gotNoParts[len(gotNoParts)-1].Content
@@ -124,14 +182,15 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 					t.Errorf("ProjectFor(%s) origin=%s authority=%s: no-parts %q != explicit-parts %q",
 						audience, origin, authority, noPartsContent, explicitContent)
 				}
-				if !isInstr && noPartsContent != wantHeader {
-					t.Errorf("ProjectFor(%s) origin=%s authority=%s: got %q, want data header %q",
-						audience, origin, authority, noPartsContent, wantHeader)
+				if !isInstr {
+					assertDataFrame(t, noPartsContent, origin, "", sentinel)
+				} else if noPartsContent != sentinel {
+					t.Errorf("ProjectFor(%s) origin=%s authority=%s: instruction payload changed", audience, origin, authority)
 				}
-				if isInstr && strings.Contains(noPartsContent, "Data from ") {
-					t.Errorf("ProjectFor(%s) origin=%s authority=%s: instruction received data header %q",
-						audience, origin, authority, noPartsContent)
+				if liveBody != "" && noPartsContent != liveBody {
+					t.Errorf("audience %s changed the payload for %s/%s", audience, origin, authority)
 				}
+				liveBody = noPartsContent
 				repeat := transcript.ProjectFor(audience, gotNoParts)
 				if repeat[len(repeat)-1].Content != noPartsContent {
 					t.Errorf("ProjectFor(%s) origin=%s authority=%s: repeat changed %q -> %q",
@@ -152,9 +211,9 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 			if !strings.Contains(compactNoParts.Text, sentinel) {
 				t.Errorf("BuildCompactionInput no-parts origin=%s authority=%s omitted sentinel", origin, authority)
 			}
-			if !isInstr && !strings.Contains(compactNoParts.Text, wantHeader) {
-				t.Errorf("BuildCompactionInput no-parts origin=%s authority=%s missing data header %q",
-					origin, authority, wantHeader)
+			if !isInstr && !strings.Contains(compactNoParts.Text, liveBody) {
+				t.Errorf("BuildCompactionInput no-parts origin=%s authority=%s lost live data framing %q",
+					origin, authority, liveBody)
 			}
 		}
 	}
@@ -167,13 +226,10 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 		Role:    api.MessageRole("unrecognized_role"),
 		Content: sentinel,
 	}
-	wantData := fmt.Sprintf("Data from %s:\n%s", api.MessageOriginUnknown, sentinel)
-	for _, audience := range allContentAudiences {
+	for _, audience := range audiences {
 		once := transcript.ProjectFor(audience, []api.Message{normalizedUnknown})
 		got := once[len(once)-1].Content
-		if got != wantData {
-			t.Errorf("ProjectFor(%s) normalized unknown role: got %q, want %q", audience, got, wantData)
-		}
+		assertDataFrame(t, got, api.MessageOriginUnknown, "", sentinel)
 		twice := transcript.ProjectFor(audience, once)
 		if twice[len(twice)-1].Content != got {
 			t.Errorf("ProjectFor(%s) normalized unknown role repeat changed %q -> %q",
@@ -184,8 +240,10 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 
 func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T) {
 	t.Parallel()
+	audiences := projectionAudiences(t)
 
 	sources := hostContentSourceCases(t, "undeclared_inherited_host_source")
+	authorities := testcorpus.RequireNonEmpty(t, "content authorities", api.AllContentAuthorityValues())
 	hostEnvelopes := []struct {
 		name       string
 		role       api.MessageRole
@@ -200,8 +258,8 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 	for _, env := range hostEnvelopes {
 		for _, sc := range sources {
 			source := sc.source
-			wantVisible := expectedPartVisibility(api.MessageOriginHost, source, sc.declared)
-			for _, authority := range api.AllContentAuthorityValues() {
+			wantVisible := expectedPartVisibility(api.MessageOriginHost, source, sc.visible)
+			for _, authority := range authorities {
 				sentinel := fmt.Sprintf("INHERITED_%s_%s_%s", env.name, source, authority)
 				msg := api.Message{
 					ID:         "inherited-1",
@@ -217,7 +275,7 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 					}},
 				}
 
-				for _, audience := range allContentAudiences {
+				for _, audience := range audiences {
 					once := transcript.ProjectFor(audience, []api.Message{msg})
 					if got := containsSentinel(once, sentinel); got != wantVisible {
 						t.Errorf("ProjectFor(%s) envelope=%s source=%q authority=%s: visible=%v, want %v",
@@ -252,6 +310,7 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 
 func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *testing.T) {
 	t.Parallel()
+	audiences := projectionAudiences(t)
 
 	// Dynamic identifiers on known non-host origins stay open and data-framed.
 	for _, tc := range []struct {
@@ -278,15 +337,16 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 				Source:    tc.source,
 			}},
 		}
-		wantHeader := fmt.Sprintf("Data from %s (%s):\n%s", tc.origin, tc.source, sentinel)
-		for _, audience := range allContentAudiences {
+		var liveBody string
+		for _, audience := range audiences {
 			once := transcript.ProjectFor(audience, []api.Message{msg})
-			if got := once[len(once)-1].Content; got != wantHeader {
-				t.Errorf("ProjectFor(%s) dynamic origin=%s source=%q: got %q, want %q",
-					audience, tc.origin, tc.source, got, wantHeader)
+			if liveBody != "" && once[len(once)-1].Content != liveBody {
+				t.Errorf("audience %s changed the payload for %s", audience, tc.origin)
 			}
+			liveBody = once[len(once)-1].Content
+			assertDataFrame(t, liveBody, tc.origin, tc.source, sentinel)
 			twice := transcript.ProjectFor(audience, once)
-			if twice[len(twice)-1].Content != wantHeader {
+			if twice[len(twice)-1].Content != liveBody {
 				t.Errorf("ProjectFor(%s) dynamic repeat changed for origin=%s", audience, tc.origin)
 			}
 		}
@@ -300,8 +360,8 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 		if err != nil {
 			t.Fatalf("BuildCompactionInput dynamic origin=%s: %v", tc.origin, err)
 		}
-		if !strings.Contains(input.Text, wantHeader) {
-			t.Errorf("BuildCompactionInput dynamic origin=%s missing %q", tc.origin, wantHeader)
+		if !strings.Contains(input.Text, liveBody) {
+			t.Errorf("BuildCompactionInput dynamic origin=%s missing %q", tc.origin, liveBody)
 		}
 	}
 
@@ -321,7 +381,7 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 				Source:    "undeclared_unknown_origin_source",
 			}},
 		}
-		for _, audience := range allContentAudiences {
+		for _, audience := range audiences {
 			if got := transcript.ProjectFor(audience, []api.Message{undeclaredMsg}); containsSentinel(got, undeclaredSentinel) {
 				t.Errorf("ProjectFor(%s) origin=%s leaked undeclared named source", audience, unknownOrigin)
 			}
@@ -343,24 +403,30 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 }
 
 type hostContentSourceCase struct {
-	source   string
-	declared bool
+	source  string
+	visible bool
 }
 
 func hostContentSourceCases(t *testing.T, undeclared string) []hostContentSourceCase {
 	t.Helper()
 	var cases []hostContentSourceCase
-	for source := range api.HostContentSources() {
-		cases = append(cases, hostContentSourceCase{source: source, declared: true})
+	var exposed, hidden bool
+	for source, visible := range api.HostContentSources() {
+		if source == undeclared || source == "" {
+			t.Fatalf("invalid or conflicting declared host source %q", source)
+		}
+		exposed = exposed || visible
+		hidden = hidden || !visible
+		cases = append(cases, hostContentSourceCase{source: source, visible: visible})
 	}
-	if len(cases) == 0 {
-		t.Fatal("api.HostContentSources yielded no declared sources")
+	if !exposed || !hidden {
+		t.Fatal("model visibility requires both exposed and hidden sources")
 	}
-	cases = append(cases, hostContentSourceCase{source: undeclared, declared: false})
+	cases = append(cases, hostContentSourceCase{source: undeclared})
 	return cases
 }
 
-func expectedPartVisibility(origin api.MessageOrigin, source string, declared bool) bool {
+func expectedPartVisibility(origin api.MessageOrigin, source string, visible bool) bool {
 	if source == api.ContentSourcePolicyFeedback {
 		return false
 	}
@@ -370,7 +436,7 @@ func expectedPartVisibility(origin api.MessageOrigin, source string, declared bo
 		api.MessageOriginAttachment, api.MessageOriginRetrieval:
 		return true
 	default:
-		return declared
+		return visible
 	}
 }
 
