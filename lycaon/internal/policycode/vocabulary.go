@@ -122,6 +122,9 @@ func ParseRetired(raw []byte) (map[string]api.ToolResultUiVisibility, error) {
 	if err := config.DecodeYAML(raw, &doc); err != nil {
 		return nil, fmt.Errorf("retired policy codes: %w", err)
 	}
+	if doc.RetiredCodes == nil {
+		return nil, fmt.Errorf("missing retired_codes mapping")
+	}
 	out := make(map[string]api.ToolResultUiVisibility, len(doc.RetiredCodes))
 	for id, row := range doc.RetiredCodes {
 		if id == "" || id != strings.TrimSpace(id) {
