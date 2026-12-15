@@ -254,10 +254,10 @@ class InstalledL4bDriversTests(unittest.TestCase):
         self.assertEqual(st_tty, 'unverified')
         self.assertEqual(obs_tty['reason'], 'initial-lock-state-requires-local-graphical-logind-session')
         facts_false = b'Step-away capability facts: ' + json.dumps({
-            'mode': 'logind', 'system_connected': True, 'session': {'locked': False, 'can_lock': True},
+            'mode': 'logind', 'system_connected': True, 'session': {'path': ctx['session_object'], 'locked': False, 'can_lock': True},
         }).encode() + b'\n'
         facts_true = b'Step-away capability facts: ' + json.dumps({
-            'mode': 'logind', 'system_connected': True, 'session': {'locked': True, 'can_lock': True},
+            'mode': 'logind', 'system_connected': True, 'session': {'path': ctx['session_object'], 'locked': True, 'can_lock': True},
         }).encode() + b'\n'
 
         # Positive control: installed app reports locked=False matching logind LockedHint=False
@@ -284,6 +284,32 @@ class InstalledL4bDriversTests(unittest.TestCase):
             status_h, _, _ = security_session.initial_lock_state({})
         self.assertEqual(status_h, 'failed')
 
+    def test_session_observes_drained_stderr_and_only_the_selected_session(self):
+        ctx = {'Active': True, 'Type': 'x11', 'session_object': '/org/freedesktop/login1/session/_33'}
+        for probe, expected in ((security_session.initial_lock_state, 'passed'),
+                                (security_session.lock_during_presence, 'unverified'),
+                                (security_session.provider_loss_and_reconnect, 'unverified')):
+            app = _fake_app()
+            facts = {'mode': 'idle_fallback', 'system_connected': True,
+                     'session': {'locked': False, 'path': ctx['session_object'], 'can_lock': True}}
+            def close(*_):
+                app.streams.return_value['app-stderr'] = b'Step-away capability facts: ' + json.dumps(facts).encode()
+                return False
+            app.streams.side_effect = lambda: dict(app.streams.return_value)
+            app.__exit__.side_effect = close
+            with patch.object(security_session, 'execution_session', return_value=ctx), \
+                    patch.object(security_session, '_bus_property', return_value=False), \
+                    patch.object(security_session, 'InstalledApp', return_value=app):
+                status, observations, streams = probe({})
+                self.assertEqual(status, expected)
+                self.assertEqual(observations['step_away_facts'], facts)
+                self.assertTrue(streams['app-stderr'])
+                facts['session']['path'] = '/org/freedesktop/login1/session/_44'
+                self.assertEqual(security_session.initial_lock_state({})[0], 'failed')
+                app.observations['output_limit'] = True
+                with self.assertRaises(security_session.CaseFailed):
+                    probe({})
+
     def test_session_remaining_drivers_unverified_and_negative_controls(self):
         ctx = {'Active': True, 'session_object': '/org/freedesktop/login1/session/1'}
         facts_can_lock = b'Step-away capability facts: {"mode":"logind","system_connected":true,"session":{"locked":false,"can_lock":true}}\n'
@@ -306,8 +332,10 @@ class InstalledL4bDriversTests(unittest.TestCase):
 
         with patch.object(security_session, 'execution_session', return_value=ctx), \
                 patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_no_lock)):
-            with self.assertRaises(CaseUnavailable):
+            with self.assertRaises(CaseUnavailable) as unavailable:
                 security_session.lock_during_presence({})
+            self.assertEqual(unavailable.exception.observations['reason'], 'session-lock-trigger-unavailable-on-host')
+            self.assertEqual(unavailable.exception.streams['app-stderr'], facts_no_lock)
 
         completed = subprocess.CompletedProcess(['busctl'], 0, b'{"type":"s","data":["yes"]}', b'')
         with patch.object(security_session.subprocess, 'run', return_value=completed):
@@ -576,7 +604,8 @@ class InstalledL4bDriversTests(unittest.TestCase):
         with patch.object(security_session, 'execution_session', return_value=ctx), \
                 patch.object(security_session, '_bus_property', return_value=False), \
                 patch.object(security_session, 'InstalledApp', return_value=_fake_app(stderr=facts_false, capture_complete=False)):
-            self.assertEqual(security_session.initial_lock_state({})[0], 'failed')
+            with self.assertRaises(security_session.CaseFailed):
+                security_session.initial_lock_state({})
         with patch.object(conversation, 'InstalledApp', return_value=_fake_app(pid=3001, capture_complete=False)), \
                 patch.object(conversation, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
@@ -605,7 +634,7 @@ class InstalledL4bDriversTests(unittest.TestCase):
             'Type': 'x11',
             'LockedHint': True,
         }
-        facts_true = b'Step-away capability facts: {"mode":"lock_observed","system_connected":true,"session":{"locked":true,"can_lock":false}}\n'
+        facts_true = b'Step-away capability facts: {"mode":"lock_observed","system_connected":true,"session":{"path":"/org/freedesktop/login1/session/_33","locked":true,"can_lock":false}}\n'
         with patch.object(security_session, 'execution_session', side_effect=original), \
                 patch.object(security_session, 'graphical_session', return_value={'id': '3', 'Type': 'x11', 'Active': 'yes', 'Remote': 'no'}), \
                 patch.object(security_session, '_bus_session_object', return_value='/org/freedesktop/login1/session/_33'), \
