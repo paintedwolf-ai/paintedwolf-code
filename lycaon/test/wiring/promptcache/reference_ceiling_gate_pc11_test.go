@@ -1058,9 +1058,13 @@ func pc11MeasureOmissionNotices(intervals [][2]int64, counter promptcachesim.Uni
 type pc11ScriptedOccurrenceSizes struct {
 	firstUserPrompt            int
 	firstUserPromptBinding     int // canonical EstimateMessagesTokens (no pre-history AGENTS.md)
+	firstUserPromptBytes       int // len(firstPrompt) for estimateSingleMessageBytes
 	requestToolsTask           int
+	requestToolsTaskBytes      int
 	fanoutDispatch3            int
+	fanoutDispatch3Bytes       int
 	updateProgress             int
+	updateProgressBytes        int
 	catModFirstMin             int // step 2: mod001.go WITH hidden sentinel
 	catModFirstCap             int
 	catModFirstBinding         int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
@@ -1085,11 +1089,16 @@ type pc11ScriptedOccurrenceSizes struct {
 	writeImplTurn              int
 	writeImplBinding           int
 	writeImplFitBinding        int
+	writeImplBytes             int
 	restartBoot2Turn           int
 	restartCkptTok             int
+	restartCkptBytes           int
 	restartBoot2PromptTok      int
+	restartBoot2PromptBytes    int
 	recallIndexTurn            int
+	recallIndexBytes           int
 	recallRecordTurn           int
+	recallRecordBytes          int
 	workerPromptTurn           int
 	workerReadTurn             int
 }
@@ -1551,7 +1560,7 @@ func pc11RenderProgressTurnState(state string) (string, error) {
 // taskEnqueueOutput results (scope_mode="read", [task#N] handle binding), and
 // one bound transcript.ProjectFor receipt per invocation with per-block token
 // counting and per-result chunk capping.
-func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptcachesim.UnitCounter) (total, oaiDelta int, err error) {
+func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptcachesim.UnitCounter) (total, oaiDelta, bodyBytes int, err error) {
 	// Tool call IDs follow providerwire/tool_calls.go:155 ("call_" + 8 hex chars).
 	specs := []struct {
 		callID, name, goal, handle, invID, msgID string
@@ -1580,24 +1589,25 @@ func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptca
 		}
 		blocks, pErr := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON), []string{s.handle})
 		if pErr != nil {
-			return 0, 0, pErr
+			return 0, 0, 0, pErr
 		}
 		useTok, cErr := counter.Count("task:" + string(argsJSON))
 		if cErr != nil {
-			return 0, 0, cErr
+			return 0, 0, 0, cErr
 		}
 		resTok, cErr := counter.Count(blocks[0])
 		if cErr != nil {
-			return 0, 0, cErr
+			return 0, 0, 0, cErr
 		}
 		dOAI, dErr := pc11OpenAIToolCallDelta(counter, s.callID, "task", string(argsJSON))
 		if dErr != nil {
-			return 0, 0, dErr
+			return 0, 0, 0, dErr
 		}
 		total += useTok + min(chunkThreshold, resTok)
 		oaiDelta += dOAI
+		bodyBytes += max(1, len(resJSON))
 	}
-	return total, oaiDelta, nil
+	return total, oaiDelta, bodyBytes, nil
 }
 
 func pc11PreviewRunes(s string, maxRunes int) string {
@@ -1846,7 +1856,7 @@ func pc11MeasureRecallIndexTurn(
 	mod001Handles []string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (int, recall.Result, error) {
+) (int, int, recall.Result, error) {
 	const (
 		idxInvID    = "00000000-0000-4000-8000-000000000211"
 		idxResMsgID = "00000000-0000-4000-8000-000000000212"
@@ -1870,7 +1880,7 @@ func pc11MeasureRecallIndexTurn(
 		"history": map[string]any{"search": anchorQuery, "through_ord": 900},
 	})
 	if err != nil {
-		return 0, recall.Result{}, err
+		return 0, 0, recall.Result{}, err
 	}
 	asstPreviewSrc := fmt.Sprintf(`[{"id":"call_h48_rec_idx","name":"recall","arguments":%q}]`, string(idxArgsJSON))
 
@@ -1907,7 +1917,7 @@ func pc11MeasureRecallIndexTurn(
 		})
 	}
 	if err := pc11VerifyRecallIndexFixtureOrder(workload, idxEntries); err != nil {
-		return 0, recall.Result{}, err
+		return 0, 0, recall.Result{}, err
 	}
 	idxBytes := 0
 	for _, e := range idxEntries {
@@ -1915,12 +1925,12 @@ func pc11MeasureRecallIndexTurn(
 	}
 	root := configlayout.FindModuleRoot()
 	if root == "" {
-		return 0, recall.Result{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+		return 0, 0, recall.Result{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
 	}
 	nextAction, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}).
 		RenderGuidance(context.Background(), "recall/record-request", map[string]any{"can_recall_history": true})
 	if err != nil {
-		return 0, recall.Result{}, fmt.Errorf("render recall/record-request guidance: %w", err)
+		return 0, 0, recall.Result{}, fmt.Errorf("render recall/record-request guidance: %w", err)
 	}
 	idxRes := recall.Result{
 		Resolution:  recall.ResolutionMatched,
@@ -1932,17 +1942,17 @@ func pc11MeasureRecallIndexTurn(
 	}
 	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, "recall#1", mod001Handles, idxRes, false, "", "")
 	if err != nil {
-		return 0, recall.Result{}, err
+		return 0, 0, recall.Result{}, err
 	}
 	idxUseTok, err := counter.Count("recall:" + string(idxArgsJSON))
 	if err != nil {
-		return 0, recall.Result{}, err
+		return 0, 0, recall.Result{}, err
 	}
 	idxResTok, err := counter.Count(idxBlocks[0])
 	if err != nil {
-		return 0, recall.Result{}, err
+		return 0, 0, recall.Result{}, err
 	}
-	return idxUseTok + min(chunkThreshold, idxResTok), idxRes, nil
+	return idxUseTok + min(chunkThreshold, idxResTok), max(1, len(idxBlocks[0])), idxRes, nil
 }
 
 // pc11MeasureRecallRecordTurn models step 2 of two-step recall
@@ -1954,13 +1964,13 @@ func pc11MeasureRecallRecordTurn(
 	mod001RawJSON string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (int, error) {
+) (int, int, error) {
 	const (
 		bodyInvID    = "00000000-0000-4000-8000-000000000221"
 		bodyResMsgID = "00000000-0000-4000-8000-000000000222"
 	)
 	if idxRes.History == nil {
-		return 0, fmt.Errorf("recall index result missing history page")
+		return 0, 0, fmt.Errorf("recall index result missing history page")
 	}
 	var selected *recall.HistoryEntry
 	for i := range idxRes.History.Entries {
@@ -1971,11 +1981,11 @@ func pc11MeasureRecallRecordTurn(
 		}
 	}
 	if selected == nil || selected.Record.MessageID == "" || selected.Record.SourceSeq <= 0 {
-		return 0, fmt.Errorf("recall index result missing tool record_request")
+		return 0, 0, fmt.Errorf("recall index result missing tool record_request")
 	}
 	storedEnvelope, err := pc11BuildStoredCommandRecordEnvelope(selected.Record.MessageID, "call_h48_001", mod001RawJSON)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	const bodyRunes = 4096
 	totalRunes := utf8.RuneCountInString(storedEnvelope)
@@ -2006,7 +2016,7 @@ func pc11MeasureRecallRecordTurn(
 		},
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	bodyRes := recall.Result{
 		Resolution:  recall.ResolutionMatched,
@@ -2035,35 +2045,35 @@ func pc11MeasureRecallRecordTurn(
 		bodyRes.Count.Relation = recall.RelationAtLeast
 		root := configlayout.FindModuleRoot()
 		if root == "" {
-			return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+			return 0, 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
 		}
 		contAction, contErr := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}).
 			RenderGuidance(context.Background(), "recall/history-continuation", map[string]any{"can_recall_history": true})
 		if contErr != nil {
-			return 0, fmt.Errorf("render recall/history-continuation guidance: %w", contErr)
+			return 0, 0, fmt.Errorf("render recall/history-continuation guidance: %w", contErr)
 		}
 		bodyRes.NextAction = strings.TrimSpace(contAction)
 	}
 	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, "recall#2", selected.Handles, bodyRes, true, pageContent, "command")
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	bodyUseTok, err := counter.Count("recall:" + string(bodyArgsJSON))
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	bodyResTok, err := counter.Count(bodyBlocks[0])
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return bodyUseTok + min(chunkThreshold, bodyResTok), nil
+	return bodyUseTok + min(chunkThreshold, bodyResTok), max(1, len(bodyBlocks[0])), nil
 }
 
 func pc11MeasureRecallTurns(
 	workload, firstPrompt, mod001RawJSON string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (idxTok, bodyTok int, err error) {
+) (idxTok, idxBytes, bodyTok, bodyBytes int, err error) {
 	const (
 		userMsgID = "00000000-0000-4000-8000-000000000201"
 		toolMsgID = "00000000-0000-4000-8000-000000000202"
@@ -2075,15 +2085,15 @@ func pc11MeasureRecallTurns(
 	if workload == "restart_mid_session" {
 		anchorQuery = "H48RestartAnchor001"
 	}
-	idxTok, idxRes, err := pc11MeasureRecallIndexTurn(workload, anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handles, chunkThreshold, counter)
+	idxTok, idxBytes, idxRes, err := pc11MeasureRecallIndexTurn(workload, anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handles, chunkThreshold, counter)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, 0, err
 	}
-	bodyTok, err = pc11MeasureRecallRecordTurn(idxRes, mod001RawJSON, chunkThreshold, counter)
+	bodyTok, bodyBytes, err = pc11MeasureRecallRecordTurn(idxRes, mod001RawJSON, chunkThreshold, counter)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, 0, err
 	}
-	return idxTok, bodyTok, nil
+	return idxTok, idxBytes, bodyTok, bodyBytes, nil
 }
 
 // pc11ScriptedModReadParams returns the exact scripted (callID, relPath, modIdx,
@@ -2121,12 +2131,13 @@ func pc11ScriptedModReadParams(workload string, step, totalCoord int) (callID, r
 }
 
 // pc11MeasureModReadStep measures one scripted module-read step with its exact
-// per-step callID, module file body, per-read handle number, and source coverage.
+// per-step callID, module file body, per-read handle number, source coverage,
+// and exact stored tool-result body bytes (canonical_window.go:353-369).
 func pc11MeasureModReadStep(
 	workload, windowMode, callID, relPath string,
 	modIdx, readIdx, chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (turnMin, turnCap, turnBinding, turnFitBinding int, err error) {
+) (turnMin, turnCap, turnBinding, turnFitBinding, turnBodyBytes int, err error) {
 	filler := ""
 	if workload == "implementation_long" {
 		if windowMode == "1m_explicit" {
@@ -2153,19 +2164,19 @@ func pc11MeasureModReadStep(
 	modUse := "command:" + modArgs
 	blocks, rawJSON, err := pc11ProjectCommandResultBlocksForRead(callID, relPath, modFile, readIdx)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, err
 	}
 	turnMin, err = pc11CountPair(counter, modFile, modUse)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, err
 	}
 	rawCap, err := pc11CountAnthropicTurn(counter, modUse, blocks...)
 	if err != nil {
-		return 0, 0, 0, 0, err
+		return 0, 0, 0, 0, 0, err
 	}
 	rawBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(modArgs) + tokenest.EstimateDefault(rawJSON)
 	rawFitBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(modArgs) + tokenest.EstimateDefault(blocks[0])
-	return turnMin, min(chunkThreshold, rawCap), min(chunkThreshold, rawBind), min(chunkThreshold, rawFitBind), nil
+	return turnMin, min(chunkThreshold, rawCap), min(chunkThreshold, rawBind), min(chunkThreshold, rawFitBind), max(1, len(rawJSON)), nil
 }
 
 type pc11ModReadSizes struct {
@@ -2408,7 +2419,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	fanoutTok, oaiFanoutDelta, err := pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold, counter)
+	fanoutTok, oaiFanoutDelta, fanoutBodyBytes, err := pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -2449,7 +2460,13 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
-	writeArgs := fmt.Sprintf(`{"command":%q}`, writeCmd)
+	// Use encoding/json.Marshal (matching anthropic_wire.go, openai.go, and
+	// compaction/tokens.go:154), which HTML-escapes '>' as '\u003e' (+5 bytes).
+	writeArgsRaw, err := json.Marshal(map[string]any{"command": writeCmd})
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	writeArgs := string(writeArgsRaw)
 	writeBlocks, writeRaw, err := pc11ProjectCommandResultBlocksWithEffects("call_h48_write_296", "", "", 296, 1)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -2464,7 +2481,7 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	recIdxTok, recBodyTok, err := pc11MeasureRecallTurns(workload, firstPrompt, modSizes.mod001RawJSON, chunkThreshold, counter)
+	recIdxTok, recIdxBytes, recBodyTok, recBodyBytes, err := pc11MeasureRecallTurns(workload, firstPrompt, modSizes.mod001RawJSON, chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -2489,9 +2506,13 @@ func measurePC11ScriptedOccurrences(
 	return pc11ScriptedOccurrenceSizes{
 		firstUserPrompt:            firstTok,
 		firstUserPromptBinding:     tokenest.EstimateDefault(firstPrompt),
+		firstUserPromptBytes:       max(1, len(firstPrompt)),
 		requestToolsTask:           min(chunkThreshold, reqTaskTok),
+		requestToolsTaskBytes:      max(1, len(reqTaskRaw)),
 		fanoutDispatch3:            fanoutTok,
+		fanoutDispatch3Bytes:       fanoutBodyBytes,
 		updateProgress:             min(chunkThreshold, updProgTok),
+		updateProgressBytes:        max(1, len(updProgRaw)),
 		catModFirstMin:             modSizes.firstMin,
 		catModFirstCap:             modSizes.firstCap,
 		catModFirstBinding:         modSizes.firstBinding,
@@ -2516,11 +2537,16 @@ func measurePC11ScriptedOccurrences(
 		writeImplTurn:              min(chunkThreshold, writeImplTok),
 		writeImplBinding:           min(chunkThreshold, writeImplBind),
 		writeImplFitBinding:        min(chunkThreshold, writeImplFitBind),
+		writeImplBytes:             max(1, len(writeRaw)),
 		restartBoot2Turn:           min(chunkThreshold, restartBoot2Tok),
 		restartCkptTok:             min(chunkThreshold, restartCkptTok),
+		restartCkptBytes:           max(1, len(ckptReply)),
 		restartBoot2PromptTok:      min(chunkThreshold, restartBoot2PromptTok),
+		restartBoot2PromptBytes:    max(1, len(boot2Prompt)),
 		recallIndexTurn:            recIdxTok,
+		recallIndexBytes:           recIdxBytes,
 		recallRecordTurn:           recBodyTok,
+		recallRecordBytes:          recBodyBytes,
 		workerPromptTurn:           workerPromptTok,
 		workerReadTurn:             workerReadTok,
 	}, nil
@@ -3991,12 +4017,51 @@ func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step,
 	return pc11EstimateRequestToolCallsSliceDelta(calls)
 }
 
-func pc11ScriptedCoordinatorTurnBindingBytesDelta(workload, windowMode string, step, totalCoord, modIdx int) int {
-	calls := pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode, step, totalCoord, modIdx)
-	if len(calls) == 0 {
-		return 0
+// pc11ScriptedCoordinatorTurnBindingBytes computes estimateSingleMessageBytes
+// (canonical_window.go:353-369: max(1, len(body)) + len(json.Marshal(ToolCalls)))
+// directly from independent scripted fixture bodies and tool calls.
+func pc11ScriptedCoordinatorTurnBindingBytes(workload, windowMode string, step, totalCoord, modIdx, readBodyBytes int, occ pc11ScriptedOccurrenceSizes) int {
+	if step <= 1 {
+		return max(1, occ.firstUserPromptBytes)
 	}
-	return pc11EstimateToolCallsBindingBytesDelta(calls)
+	if workload == "restart_mid_session" && step == 151 {
+		return max(1, occ.restartCkptBytes) + max(1, occ.restartBoot2PromptBytes)
+	}
+	calls := pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode, step, totalCoord, modIdx)
+	tcBytes := pc11EstimateToolCallsMarshalBytes(calls)
+	bodyBytes := readBodyBytes
+	if bodyBytes <= 0 {
+		switch workload {
+		case "worker_fanout":
+			switch step {
+			case 2:
+				bodyBytes = occ.requestToolsTaskBytes
+			case 3:
+				bodyBytes = occ.fanoutDispatch3Bytes
+			default:
+				bodyBytes = occ.updateProgressBytes
+			}
+		case "implementation_long":
+			switch step {
+			case totalCoord - 3:
+				bodyBytes = occ.writeImplBytes
+			case totalCoord - 2:
+				bodyBytes = occ.updateProgressBytes
+			case totalCoord - 1:
+				bodyBytes = occ.recallIndexBytes
+			case totalCoord:
+				bodyBytes = occ.recallRecordBytes
+			}
+		default:
+			switch step {
+			case totalCoord - 1:
+				bodyBytes = occ.recallIndexBytes
+			case totalCoord:
+				bodyBytes = occ.recallRecordBytes
+			}
+		}
+	}
+	return tcBytes + max(1, bodyBytes)
 }
 
 type pc11DeclaredCompactionPolicy struct {
@@ -4633,24 +4698,18 @@ func pc11EstimateRequestToolCallsSliceDelta(calls []api.ToolCall) int {
 	return max(0, tokenest.EstimateDefault(string(rawTC))-compEst)
 }
 
-// pc11EstimateToolCallsBindingBytesDelta computes the exact extra bytes that
-// estimateSingleMessageBytes (canonical_window.go:353-369: len(json.Marshal(ToolCalls)))
-// adds over compaction.EstimateMessagesTokens(calls)*4.
-func pc11EstimateToolCallsBindingBytesDelta(calls []api.ToolCall) int {
-	rawTC, err := json.Marshal(calls)
-	if err != nil {
+// pc11EstimateToolCallsMarshalBytes returns the exact len(json.Marshal(calls))
+// byte count that estimateSingleMessageBytes (canonical_window.go:353-369)
+// charges for an assistant tool-call message.
+func pc11EstimateToolCallsMarshalBytes(calls []api.ToolCall) int {
+	if len(calls) == 0 {
 		return 0
 	}
-	compEst := 0
-	for _, tc := range calls {
-		compEst += tokenest.EstimateDefault(tc.Name)
-		if len(tc.Args) > 0 {
-			if rawArgs, mErr := json.Marshal(tc.Args); mErr == nil {
-				compEst += tokenest.EstimateDefault(string(rawArgs))
-			}
-		}
+	rawTC, err := json.Marshal(calls)
+	if err != nil {
+		return 1
 	}
-	return max(0, len(rawTC)-compEst*4)
+	return max(1, len(rawTC))
 }
 
 // pc11ForegroundFitTriggerCalibratedWithWindow models request_fit.go:95-108,123-162
@@ -5122,17 +5181,18 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepNewFitBinding := pc11ScriptedCoordinatorTurnFitBindingTokens(workload, step, wSpec.coordCalls, src.hostEstOcc)
 		stepModIdx := 0
 		stepReadIdx := 0
+		stepReadBodyBytes := 0
 		if callID, relPath, modIdx, readIdx, isRead := pc11ScriptedModReadParams(workload, step, wSpec.coordCalls); isRead {
-			rMin, rCap, rBind, rFitBind, rErr := pc11MeasureModReadStep(
+			rMin, rCap, rBind, rFitBind, rBodyBytes, rErr := pc11MeasureModReadStep(
 				workload, winSpec.ID, callID, relPath, modIdx, readIdx, cfg.ChunkTokenThreshold, counter,
 			)
 			if rErr != nil {
 				return pc11ScriptedWorkloadPlan{}, rErr
 			}
-			stepNewMin, stepNewCap, stepNewBinding, stepNewFitBinding = rMin, rCap, rBind, rFitBind
+			stepNewMin, stepNewCap, stepNewBinding, stepNewFitBinding, stepReadBodyBytes = rMin, rCap, rBind, rFitBind, rBodyBytes
 			stepNewProviderCap = rCap
 			if providerCounter.Identity != counter.Identity {
-				_, pCap, _, _, pErr := pc11MeasureModReadStep(
+				_, pCap, _, _, _, pErr := pc11MeasureModReadStep(
 					workload, winSpec.ID, callID, relPath, modIdx, readIdx, cfg.ChunkTokenThreshold, providerCounter,
 				)
 				if pErr != nil {
@@ -5144,7 +5204,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			stepReadIdx = readIdx
 		}
 		stepRows := pc11ScriptedStepInputRows(workload, step)
-		stepBindingBytes := stepNewBinding*4 + pc11ScriptedCoordinatorTurnBindingBytesDelta(workload, winSpec.ID, step, wSpec.coordCalls, stepModIdx)
+		stepBindingBytes := pc11ScriptedCoordinatorTurnBindingBytes(workload, winSpec.ID, step, wSpec.coordCalls, stepModIdx, stepReadBodyBytes, src.occ)
 		if workload == "restart_mid_session" && step == 151 {
 			// Boot 2 starts a new human submission, closing Boot 1's active working set
 			// and resetting in-memory cutoffTracker and calibration state.
@@ -5498,8 +5558,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			ckptBind := src.hostEstOcc.restartCkptTok
 			boot2Bind := src.hostEstOcc.restartBoot2PromptTok
 			histTurns = append(histTurns,
-				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptBind, fitBindingTokens: ckptBind, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false},
-				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Bind, fitBindingTokens: boot2Bind, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
+				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptBind, bindingBytes: max(1, src.occ.restartCkptBytes), fitBindingTokens: ckptBind, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false},
+				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Bind, bindingBytes: max(1, src.occ.restartBoot2PromptBytes), fitBindingTokens: boot2Bind, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
 			)
 		} else {
 			histTurns = append(histTurns, pc11HistTurn{
@@ -8604,6 +8664,25 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	if _, hasOutputs := nonEmptyPayload["outputs"]; !hasOutputs {
 		t.Fatalf("non-empty-stdout command receipt must include outputs")
+	}
+	// Tool-call argument serialization control (anthropic_wire.go, openai.go,
+	// compaction/tokens.go:154): json.Marshal HTML-escapes '>' as '\u003e' (+5 bytes
+	// over unescaped %q), and pc11ScriptedCoordinatorTurnBindingBytes computes
+	// len(json.Marshal(calls)) + len(rawBody) directly without tokenest*4 rounding.
+	writeCmdSample := "printf 'package h48pkg\\n// applied 32k_explicit\\n' > pkg/impl_applied.go"
+	marshaledWriteArgs, err := json.Marshal(map[string]any{"command": writeCmdSample})
+	testutil.FailErr(t, "marshal write command args", err)
+	unescapedWriteArgs := fmt.Sprintf(`{"command":%q}`, writeCmdSample)
+	if len(marshaledWriteArgs) != len(unescapedWriteArgs)+5 || !strings.Contains(string(marshaledWriteArgs), `\u003e`) {
+		t.Fatalf("expected json.Marshal to escape '>' as \\u003e (+5 bytes), got marshaled=%d unescaped=%d", len(marshaledWriteArgs), len(unescapedWriteArgs))
+	}
+	sampleCalls := pc11ScriptedCoordinatorTurnToolCalls("restart_mid_session", "32k_auto", 2, 300, 1)
+	rawSampleCalls, err := json.Marshal(sampleCalls)
+	testutil.FailErr(t, "marshal sample read tool calls", err)
+	const sampleBodyBytes = 777
+	gotBindingBytes := pc11ScriptedCoordinatorTurnBindingBytes("restart_mid_session", "32k_auto", 2, 300, 1, sampleBodyBytes, pc11ScriptedOccurrenceSizes{})
+	if wantBindingBytes := len(rawSampleCalls) + sampleBodyBytes; gotBindingBytes != wantBindingBytes {
+		t.Fatalf("pc11ScriptedCoordinatorTurnBindingBytes = %d, want exact len(rawTC)+len(body)=%d", gotBindingBytes, wantBindingBytes)
 	}
 
 	// Working-set post-append + 32-row grid anchor control (stable_cutoff.go:88-113):
