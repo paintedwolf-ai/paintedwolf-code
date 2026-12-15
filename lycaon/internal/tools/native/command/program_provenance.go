@@ -130,6 +130,20 @@ func (r *programRun) normalizeProvenancePath(root, path string) string {
 		return "@" + root
 	}
 	if root == "" {
+		if rel, ok := strings.CutPrefix(path, "$"+projectroot.VirtualOutputLabel+"/"); ok {
+			cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+			if cleanRel != "" && cleanRel != "." {
+				return "@" + projectroot.VirtualOutputLabel + "/" + cleanRel
+			}
+			return "@" + projectroot.VirtualOutputLabel
+		}
+		if rel, ok := strings.CutPrefix(path, "$"+projectroot.VirtualScratchLabel+"/"); ok {
+			cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+			if cleanRel != "" && cleanRel != "." {
+				return "@" + projectroot.VirtualScratchLabel + "/" + cleanRel
+			}
+			return "@" + projectroot.VirtualScratchLabel
+		}
 		if rel, ok := r.scratchRelPath(path); ok {
 			return "@" + projectroot.VirtualScratchLabel + "/" + rel
 		}

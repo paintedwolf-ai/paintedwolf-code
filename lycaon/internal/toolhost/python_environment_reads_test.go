@@ -656,11 +656,12 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	testutil.FailErr(t, "cat large-ext.txt to produce real CT05 @output spill", err)
 	var spillOut command.ProgramOutcome
 	testutil.FailErr(t, "decode spill outcome", json.Unmarshal([]byte(spillRaw), &spillOut))
-	if spillOut.State != "completed" || spillOut.Status != 0 || len(spillOut.Outputs) == 0 || !strings.HasPrefix(spillOut.Outputs[0].OutputPath, "@output/") {
-		t.Fatalf("expected spilled CT05 @output path, got: %+v", spillOut)
+	if spillOut.State != "completed" || spillOut.Status != 0 || len(spillOut.Outputs) == 0 ||
+		(!strings.HasPrefix(spillOut.Outputs[0].OutputPath, "@output/") && !strings.HasPrefix(spillOut.Outputs[0].OutputPath, "$output/")) {
+		t.Fatalf("expected spilled CT05 output path, got: %+v", spillOut)
 	}
-	retainedOutputPath := spillOut.Outputs[0].OutputPath
-	retainedRel := strings.TrimPrefix(retainedOutputPath, "@output/")
+	retainedRel := strings.TrimPrefix(strings.TrimPrefix(spillOut.Outputs[0].OutputPath, "@output/"), "$output/")
+	retainedOutputPath := "@output/" + retainedRel
 	// Verify the retained CT05 @output artifact is materialized on disk BEFORE testing Ask-mode refusal.
 	if st, statErr := os.Stat(filepath.Join(outputDir, filepath.FromSlash(retainedRel))); statErr != nil || st.Size() != int64(len(largePayload)) {
 		t.Fatalf("retained CT05 @output artifact not materialized at %s: st=%v err=%v", retainedRel, st, statErr)
@@ -791,14 +792,16 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	}
 	var stdoutOutputPath, stderrOutputPath string
 	for _, w := range sepOut.Outputs {
-		if strings.Contains(w.OutputPath, "stdout") || w.Stream == "stdout" {
-			stdoutOutputPath = w.OutputPath
-		} else {
-			stderrOutputPath = w.OutputPath
+		norm := "@output/" + strings.TrimPrefix(strings.TrimPrefix(w.OutputPath, "@output/"), "$output/")
+		switch w.Stream {
+		case "stdout":
+			stdoutOutputPath = norm
+		case "stderr":
+			stderrOutputPath = norm
 		}
 	}
-	if stdoutOutputPath == "" || stderrOutputPath == "" {
-		t.Fatalf("expected distinct stdout and stderr @output paths, got: %+v", sepOut.Outputs)
+	if stdoutOutputPath == "" || stderrOutputPath == "" || stdoutOutputPath == stderrOutputPath {
+		t.Fatalf("expected distinct stdout and stderr @output paths by Stream field, got: %+v", sepOut.Outputs)
 	}
 	for _, op := range []string{stdoutOutputPath, stderrOutputPath} {
 		cust, custErr := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{op})
@@ -819,8 +822,7 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	}
 
 	// (b) Actually execute registered cp of the URL-less @output file to @scratch
-	// and verify the conservative custody marker propagates onto the copy and marks
-	// a separate read untrusted!
+	// and verify the conservative custody marker propagates onto the copy!
 	urlLessRel := strings.TrimPrefix(stdoutOutputPath, "@output/")
 	cpURLLessRaw, err := f.Invoke(t, ctx, "command", map[string]any{
 		"command": `cp "$OUTPUT_DIR/` + urlLessRel + `" "$SCRATCH_DIR/urlless-copy.txt"`,

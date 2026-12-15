@@ -124,7 +124,8 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		t.Fatalf("HTTP server hit %d times on stale offer, want 0", hits.Load())
 	}
 
-	// 3. Negative control: untrusted invocation identity (bare ToolCallID without MessageID/Invocation.ID) fails BEFORE fetch.
+	// 3. Negative control: untrusted invocation identity (bare ToolCallID without
+	// MessageID/Invocation.ID) fails BEFORE fetch.
 	untrustedIDCtx := baseCtx
 	untrustedIDCtx.Invocation.ID = ""
 	untrustedIDCtx.Identity.MessageID = ""

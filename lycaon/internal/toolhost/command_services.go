@@ -255,6 +255,7 @@ type ProgramServices struct {
 	GitStartSSH func(context.Context, sshproxy.DialFunc) (*gitexec.AgentSSH, error)
 	// ScratchExport settles pending parked/backgrounded verify save_as exports across restart.
 	ScratchExport         *scratchexport.Service
+	VerifyOrigin          scratchexport.VerifyOriginLookup
 	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
 	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
 }
@@ -289,6 +290,7 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	}
 	programs.ExternalHidden = services.ExternalHidden
 	programs.ScratchExport = services.ScratchExport
+	programs.VerifyOrigin = services.VerifyOrigin
 	programs.ScratchExportDirs = services.ScratchExportDirs
 	programs.AuthorizeScratchWrite = services.AuthorizeScratchWrite
 	programs.Clock = services.Clock

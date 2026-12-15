@@ -230,8 +230,8 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "a8-live.db"))
 	testdbseed.InsertSession(t, sqlDB, "sess-a8-live", testdbseed.DefaultProjectID)
 
-	bg := bgprocess.NewRegistry()
-	bg.SetLiveOutputSink(parityLiveSink{dirs: map[string]string{"sess-a8-live": outputRoot}})
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.SetLiveOutputSink(&parityLiveOutputSink{dirs: map[string]string{"sess-a8-live": outputRoot}})
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 
 	p1 := make(chan struct{})

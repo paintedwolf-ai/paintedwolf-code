@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -794,18 +795,34 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
 
-	// Seed a real verify invocation receipt + program record, then persist a
-	// pending verify binding with a SMALL configured spill ceiling (128 bytes)
-	// and settle via SettleByProgramID (simulating restart with no in-memory state).
+	verifyContract, ok := toolcontract.Lookup("verify")
+	if !ok {
+		t.Fatal("verify contract missing")
+	}
+	beginVerifyReceipt := func(msgID, callID string, args map[string]any) invocation.Receipt {
+		testutil.FailErr(t, "append assistant tool call "+callID, sessionstore.NewSQL(f.Database).Transcript.AppendMessages(ctx, f.Session, api.Message{
+			ID:        msgID,
+			Role:      api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{{ID: callID, Name: "verify", Args: args}},
+		}))
+		rec, err := f.Runtime.Recorder.Begin(ctx, invocation.Start{
+			ProjectID:          testdbseed.DefaultProjectID,
+			SessionID:          f.Session,
+			AssistantMessageID: msgID,
+			ToolCallID:         callID,
+			ToolName:           "verify",
+			Contract:           verifyContract,
+			Args:               args,
+		})
+		testutil.FailErr(t, "Begin verify receipt "+callID, err)
+		return rec
+	}
+
+	// Seed a real verify invocation receipt, then persist a pending verify
+	// binding with a SMALL configured spill ceiling (128 bytes) and settle via
+	// SettleByProgramID (simulating restart with no in-memory state).
 	args := map[string]any{"command": "echo big-verify-output", "save_as": "verify-small-cap.json"}
-	rawArgs, err := json.Marshal(args)
-	testutil.FailErr(t, "marshal verify args", err)
-	rec, err := f.Runtime.Recorder.BeginInvocation(ctx, invocation.BeginParams{
-		SessionID: f.Session,
-		ToolName:  "verify",
-		Arguments: rawArgs,
-	})
-	testutil.FailErr(t, "BeginInvocation verify", err)
+	rec := beginVerifyReceipt("asst-small-cap", "call-small-cap", args)
 
 	coord := scratchexport.PendingVerifyCoordinator{
 		Service:        exportSvc,
@@ -831,11 +848,11 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 
 	// Settle across restart with an oversized whole verify envelope (> 128 bytes):
-	// must refuse atomically without publishing any scratch file!
+	// must refuse atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE without publishing any scratch file!
 	oversizedSettled := `{"program_id":"prog-small-cap","state":"completed","status":0,"stdout":"` + strings.Repeat("v", 256) + `","truncated":false}`
 	settledOut := coord.SettleByProgramID(ctx, f.Session, "prog-small-cap", rec.ID, oversizedSettled)
-	if !strings.Contains(settledOut, `"export_error"`) || !strings.Contains(settledOut, `"SCRATCH_EXPORT_SIZE_LIMIT_EXCEEDED"`) || !strings.Contains(settledOut, `"operation_completed":true`) {
-		t.Fatalf("oversized verify envelope across restart did not fail atomically with size limit: %s", settledOut)
+	if !strings.Contains(settledOut, `"export_error"`) || !strings.Contains(settledOut, `"SCRATCH_EXPORT_RECORD_TOO_LARGE"`) || !strings.Contains(settledOut, `"operation_completed":true`) {
+		t.Fatalf("oversized verify envelope across restart did not fail atomically with SCRATCH_EXPORT_RECORD_TOO_LARGE: %s", settledOut)
 	}
 	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-small-cap.json")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("oversized verify envelope published a scratch file despite configured 128-byte ceiling: %v", statErr)
@@ -844,14 +861,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	// Normal ceiling complete envelope across restart: verify complete=true on
 	// BOTH initial settlement AND replay (789).
 	argsOK := map[string]any{"command": "echo ok-verify-output", "save_as": "verify-complete-cap.json"}
-	rawArgsOK, err := json.Marshal(argsOK)
-	testutil.FailErr(t, "marshal verify ok args", err)
-	recOK, err := f.Runtime.Recorder.BeginInvocation(ctx, invocation.BeginParams{
-		SessionID: f.Session,
-		ToolName:  "verify",
-		Arguments: rawArgsOK,
-	})
-	testutil.FailErr(t, "BeginInvocation verify ok", err)
+	recOK := beginVerifyReceipt("asst-complete-cap", "call-complete-cap", argsOK)
 	testutil.FailErr(t, "PersistPending normal ceiling", coord.PersistPending(ctx, scratchexport.PersistPendingRequest{
 		SessionID:    f.Session,
 		InvocationID: recOK.ID,
