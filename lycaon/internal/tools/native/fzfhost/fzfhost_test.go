@@ -234,14 +234,10 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 
 		// Out-of-root history path refused before touching disk.
 		_, err := StartSession(context.Background(), SessionConfig{
-			Argv: []string{"fzf", "--history", "/etc/passwd"},
-			Cwd:  dir,
-			Authorizer: NewDefaultAuthorizer(PolicyConfig{
-				AllowedRoot:       dir,
-				AllowHistoryRead:  true,
-				AllowHistoryWrite: true,
-			}),
-			Input: strings.NewReader("a\nb\n"),
+			Argv:          []string{"fzf", "--history", "/etc/passwd"},
+			Cwd:           dir,
+			HostAuthority: sessionFileAuthority(t, dir),
+			Input:         strings.NewReader("a\nb\n"),
 		})
 		var ref *RefusalError
 		if !errors.As(err, &ref) || ref.Code != "FZF_HISTORY_REFUSED" {
@@ -250,14 +246,10 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 
 		// In-root history reads and appends on accept.
 		p, err := StartSession(context.Background(), SessionConfig{
-			Argv: []string{"fzf", "--history", "fzf.history"},
-			Cwd:  dir,
-			Authorizer: NewDefaultAuthorizer(PolicyConfig{
-				AllowedRoot:       dir,
-				AllowHistoryRead:  true,
-				AllowHistoryWrite: true,
-			}),
-			Input: strings.NewReader("alpha\nbeta\n"),
+			Argv:          []string{"fzf", "--history", "fzf.history"},
+			Cwd:           dir,
+			HostAuthority: sessionFileAuthority(t, dir),
+			Input:         strings.NewReader("alpha\nbeta\n"),
 		})
 		testutil.FailErr(t, "start history session", err)
 		outCh := drainReader(p)
@@ -448,10 +440,11 @@ func TestFzfHostOptionFileRevisionAndAmbientIsolation(t *testing.T) {
 	testutil.FailErr(t, "write opts file", os.WriteFile(optPath, []byte("--prompt 'BOUND> '"), 0o600))
 
 	p, err := StartSession(context.Background(), SessionConfig{
-		Argv:  []string{"fzf"},
-		Cwd:   dir,
-		Env:   map[string]string{"FZF_DEFAULT_OPTS_FILE": "opts.txt"},
-		Input: strings.NewReader("one\ntwo\n"),
+		Argv:          []string{"fzf"},
+		Cwd:           dir,
+		Env:           map[string]string{"FZF_DEFAULT_OPTS_FILE": "opts.txt"},
+		HostAuthority: sessionFileAuthority(t, dir),
+		Input:         strings.NewReader("one\ntwo\n"),
 	})
 	testutil.FailErr(t, "start with opts file", err)
 	outCh := drainReader(p)
@@ -466,6 +459,7 @@ func TestFzfHostOptionFileRevisionAndAmbientIsolation(t *testing.T) {
 		Argv:           []string{"fzf"},
 		Cwd:            dir,
 		Env:            map[string]string{"FZF_DEFAULT_OPTS_FILE": "opts.txt"},
+		HostAuthority:  sessionFileAuthority(t, dir),
 		ExpectedOptRev: "0000000000000000000000000000000000000000000000000000000000000000",
 		Input:          strings.NewReader("one\n"),
 	})

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,7 +83,7 @@ type HostAuthority struct {
 	receiptsTruncated bool
 }
 
-// NewHostAuthority constructs a host-backed EffectAuthorizer and held-path/exec owner.
+// NewHostAuthority constructs a host-backed effect authorizer and held-path/exec owner.
 func NewHostAuthority(cfg HostAuthorityConfig) *HostAuthority {
 	if cfg.MaxOptionFileBytes <= 0 {
 		cfg.MaxOptionFileBytes = defaultMaxOptionFileBytes
@@ -451,7 +450,7 @@ func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (cre
 	if err != nil {
 		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
 	}
-	parentID, err := reviewedParentIdentity(filepath.Dir(boundWrite.Resolved.Abs))
+	parentID, err := h.reviewedParentIdentity(ctx, filepath.Dir(boundWrite.Resolved.Abs))
 	if err != nil {
 		return false, err
 	}
@@ -473,8 +472,12 @@ func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (cre
 	return true, nil
 }
 
-func reviewedParentIdentity(dir string) (string, error) {
-	f, err := os.Open(dir)
+func (h *HostAuthority) reviewedParentIdentity(ctx context.Context, dir string) (string, error) {
+	parent, err := h.cfg.Paths.Bind(ctx, dir, false)
+	if err != nil {
+		return "", err
+	}
+	f, err := parent.OpenLaunchMetadata(true)
 	if err != nil {
 		return "", err
 	}
@@ -615,138 +618,6 @@ func (h *HostAuthority) AuthorizePopup(ctx context.Context, _ string) error {
 		return &RefusalError{Code: "FZF_POPUP_REFUSED", Effect: "popup", Reason: "popup_not_granted"}
 	}
 	return nil
-}
-
-// AuthorizeWalker binds the requested walker root through the held-path owner.
-func (h *HostAuthority) AuthorizeWalker(ctx context.Context, root string) (string, error) {
-	if err := h.CheckCurrentAuthority(ctx); err != nil {
-		return "", err
-	}
-	if h.cfg.Paths == nil {
-		return "", &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "no_path_owner"}
-	}
-	bound, err := h.cfg.Paths.Bind(ctx, root, false)
-	if err != nil {
-		return "", &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
-	}
-	return bound.Resolved.Abs, nil
-}
-
-// WalkFiles traverses admitted directories through projectpaths.BoundDir
-// (never raw filepath.WalkDir), enforcing host visibility, root attachment,
-// entry count budgets, and output byte budgets.
-func (h *HostAuthority) WalkFiles(ctx context.Context, roots []string, skip []string, wopts fzf.HostWalkerOpts) ([]string, error) {
-	if err := h.CheckCurrentAuthority(ctx); err != nil {
-		return nil, err
-	}
-	if h.cfg.Paths == nil {
-		return nil, &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "no_path_owner"}
-	}
-	if len(roots) == 0 {
-		roots = []string{"."}
-	}
-	skipSet := make(map[string]struct{}, len(skip))
-	for _, s := range skip {
-		if s != "" {
-			skipSet[s] = struct{}{}
-		}
-	}
-	cwdAbs := h.cfg.Paths.Cwd().Abs
-	var out []string
-	var outBytes int64
-
-	appendResult := func(absPath string) error {
-		rel, err := filepath.Rel(cwdAbs, absPath)
-		if err != nil {
-			return nil //nolint:nilerr // skip entries that cannot be expressed relative to cwd
-		}
-		slashed := filepath.ToSlash(rel)
-		if len(out)+1 > h.cfg.MaxWalkerEntries {
-			return &RefusalError{Code: "FZF_WALKER_LIMIT", Effect: "walker", Reason: "entry_budget_exceeded"}
-		}
-		if outBytes+int64(len(slashed))+1 > h.cfg.MaxWalkerOutputBytes {
-			return &RefusalError{Code: "FZF_WALKER_LIMIT", Effect: "walker", Reason: "output_budget_exceeded"}
-		}
-		out = append(out, slashed)
-		outBytes += int64(len(slashed)) + 1
-		return nil
-	}
-
-	var walkDir func(dir *projectpaths.BoundDir) error
-	walkDir = func(dir *projectpaths.BoundDir) error {
-		if err := h.CheckCurrentAuthority(ctx); err != nil {
-			return err
-		}
-		names, err := dir.Names(projectpaths.DirectoryNames{IncludeHidden: wopts.Hidden})
-		if err != nil {
-			return nil //nolint:nilerr // skip unreadable subdirectories without aborting walk
-		}
-		for _, name := range names {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if !wopts.Hidden && strings.HasPrefix(name, ".") {
-				continue
-			}
-			if !dir.VisibleChild(name) {
-				continue
-			}
-			child, stat, statErr := dir.StatChild(name)
-			if statErr != nil {
-				continue
-			}
-			if stat.Mode&os.ModeSymlink != 0 && !wopts.Follow {
-				continue
-			}
-			if protectedpath.IsCredentialFile(child.Resolved.ScopeRel) {
-				continue
-			}
-			if stat.Mode.IsDir() {
-				if _, skipped := skipSet[name]; skipped {
-					continue
-				}
-				if wopts.Dir {
-					if err := appendResult(child.Resolved.Abs); err != nil {
-						return err
-					}
-				}
-				subDir, openErr := dir.OpenChildDirectory(name)
-				if openErr != nil {
-					continue
-				}
-				walkErr := walkDir(subDir)
-				_ = subDir.Close()
-				if walkErr != nil {
-					return walkErr
-				}
-				continue
-			}
-			if wopts.File {
-				if err := appendResult(child.Resolved.Abs); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-
-	for _, root := range roots {
-		bound, err := h.cfg.Paths.Bind(ctx, root, false)
-		if err != nil {
-			return nil, &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
-		}
-		dir, err := bound.OpenDir()
-		if err != nil {
-			return nil, &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_open_refused", Detail: err.Error()}
-		}
-		walkErr := walkDir(dir)
-		_ = dir.Close()
-		if walkErr != nil {
-			return nil, walkErr
-		}
-	}
-	slices.Sort(out)
-	return out, nil
 }
 
 func readBoundFileLimited(bound projectpaths.BoundPath, maxBytes int64) ([]byte, error) {
