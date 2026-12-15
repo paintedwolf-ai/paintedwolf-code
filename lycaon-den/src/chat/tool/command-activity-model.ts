@@ -11,7 +11,9 @@ const ACTIVITY_PHASE_RANK = { inspect: 10, execute: 20, mutate: 30 } as const sa
 /** An absent or unknown phase ranks zero. */
 export function commandActivityRank(fact: CommandActivity): number {
  if (!fact.phase || !Object.hasOwn(ACTIVITY_PHASE_RANK, fact.phase)) return 0;
- return ACTIVITY_PHASE_RANK[fact.phase] + fact.headline_tier;
+ const tier = fact.headline_tier;
+ // Older stored facts may lack a tier. Invalid input must never outrank another phase.
+ return ACTIVITY_PHASE_RANK[fact.phase] + (Number.isInteger(tier) && tier >= 0 && tier <= 2 ? tier : 0);
 }
 
 function activityFacts(entries: readonly ActivitySpanEntry[]): CommandActivity[] {
