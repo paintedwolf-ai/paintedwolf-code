@@ -930,16 +930,16 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	obs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, delivered, mapping, "resp-1", "del-md")
 	testutil.FailErr(t, "confirm delivered guide.md", err)
 
-	// Case A: partial read with a strictly enclosing structural unit skips
-	// lower-priority directory scanning completely so SOURCE_READ_CONTEXT stays
-	// well within the 25ms cap even when directory policy checks would be slow.
+	// Block directory policy checks until the lower-priority area sub-context
+	// expires (bounded <= maxAreaCaptureBudget with a 2s fallback timer) so
+	// SOURCE_READ_CONTEXT still succeeds well before the 25ms cap.
 	policyCalls := 0
 	var deadlineErr error
 	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
 		policyCalls++
 		dl, hasDL := pCtx.Deadline()
-		if !hasDL || time.Until(dl) > sourcenav.DefaultForegroundBudget {
-			deadlineErr = fmt.Errorf("area policy context missing bounded deadline: hasDL=%v remaining=%v", hasDL, time.Until(dl))
+		if !hasDL || time.Until(dl) > maxAreaCaptureBudget {
+			deadlineErr = fmt.Errorf("area policy context missing bounded sub-budget: hasDL=%v remaining=%v", hasDL, time.Until(dl))
 			return deadlineErr
 		}
 		select {
@@ -966,14 +966,14 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	if deadlineErr != nil {
 		t.Fatal(deadlineErr)
 	}
-	if policyCalls != 0 {
-		t.Fatalf("expected enclosing SOURCE_READ_CONTEXT candidate to skip lower-priority area scan, got %d policy calls", policyCalls)
+	if policyCalls == 0 {
+		t.Fatalf("expected bounded area policy callback to be reached at least once")
 	}
 	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
-		t.Fatalf("expected structural ParsedUnits captured before area scan, got %+v", out.Facts.SourceNav.Reads)
+		t.Fatalf("expected structural ParsedUnits captured before slow directory scan, got %+v", out.Facts.SourceNav.Reads)
 	}
 	if len(out.Facts.SourceNav.AreaReads) != 0 {
-		t.Fatalf("expected no AreaReads when enclosing read candidate skipped area scan, got %+v", out.Facts.SourceNav.AreaReads)
+		t.Fatalf("expected slow directory scan on non-callable markdown to time out cleanly, got %+v", out.Facts.SourceNav.AreaReads)
 	}
 
 	svc := sourcenav.NewService(nil, nil, nil)
@@ -984,29 +984,92 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 		Observation: out.Facts.SourceNav,
 	})
 	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("expected SOURCE_READ_CONTEXT within budget, got ok=%v cand=%+v", ok, cand)
+		t.Fatalf("expected SOURCE_READ_CONTEXT within budget after bounded area timeout, got ok=%v cand=%+v", ok, cand)
+	}
+}
+
+func TestRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNestedUnit(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "pkg")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
+	// Nested markdown section: complete ### Inner subsection (lines 6-8) inside a larger ## Outer section (lines 3-13).
+	mdSrc := []byte("# Doc\n\n## Outer\nIntro.\n\n### Inner\nLine 1.\nLine 2.\n\n### Next\nMore outer lines.\nLine A.\nLine B.\n")
+	testutil.FailErr(t, "write doc.md", os.WriteFile(filepath.Join(pkgDir, "doc.md"), mdSrc, 0o600))
+	testutil.FailErr(t, "write sibling.md", os.WriteFile(filepath.Join(pkgDir, "sibling.md"), []byte("# sib\n"), 0o600))
+
+	sum := sha256.Sum256(mdSrc)
+	pin := toolcontract.SourcePin{
+		SourceID:       "disk:r1/pkg/doc.md",
+		Revision:       "rev-nested",
+		Representation: toolcontract.UTF8SourceBytes,
+		SHA256:         hex.EncodeToString(sum[:]),
+		EndByte:        int64(len(mdSrc)),
+	}
+	innerOff := bytes.Index(mdSrc, []byte("### Inner"))
+	innerDelivered := []byte("### Inner\nLine 1.\nLine 2.\n")
+	innerMap := toolcontract.StreamSourceMapping{
+		Source: pin, SourceStartByte: int64(innerOff), SourceEndByte: int64(innerOff + len(innerDelivered)),
+		OutputStartByte: 0, OutputEndByte: int64(len(innerDelivered)),
+	}
+	innerObs, err := evidence.ConfirmDeliveredSource("pkg/doc.md", pin, mdSrc, innerDelivered, innerMap, "resp-1", "del-inner")
+	testutil.FailErr(t, "confirm inner", err)
+
+	runCapture := func(obs evidence.DeliveredSourceObservation) guidance.SourceNavObservation {
+		out := &tools.ToolInvocationOut{}
+		run := &programRun{
+			tc: tools.ToolContext{
+				Source: tools.InvocationSource{
+					Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+					ActiveRootID: "r1",
+				},
+				Effects: tools.InvocationEffects{Out: out},
+			},
+		}
+		recordSourceNavReadDelivery(ctx, run, pin, mdSrc, obs)
+		return out.Facts.SourceNav
 	}
 
-	// Case B: complete file read (no enclosing SOURCE_READ_CONTEXT candidate)
-	// runs lower-priority area scan under a bounded sub-deadline reserving
-	// headroom before the 25ms cap and exits cleanly when the policy check blocks.
-	fullMapping := toolcontract.StreamSourceMapping{
-		Source: pin, SourceStartByte: 0, SourceEndByte: int64(len(mdSrc)),
-		OutputStartByte: 0, OutputEndByte: int64(len(mdSrc)),
+	// 1. Complete inner unit nested in a larger outer section preserves AreaReads and delivers SOURCE_AREA_CONTEXT.
+	nestedNav := runCapture(innerObs)
+	if len(nestedNav.AreaReads) == 0 {
+		t.Fatalf("expected AreaReads preserved for complete inner unit nested inside outer section")
 	}
-	fullObs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, mdSrc, fullMapping, "resp-2", "del-md-full")
-	testutil.FailErr(t, "confirm full guide.md", err)
-	areaOut := &tools.ToolInvocationOut{}
-	areaRun := &programRun{tc: run.tc}
-	areaRun.tc.Effects.Out = areaOut
-	recordSourceNavReadDelivery(slowPolicyCtx, areaRun, pin, mdSrc, fullObs)
-	if deadlineErr != nil {
-		t.Fatal(deadlineErr)
+	svc := sourcenav.NewService(nil, nil, nil)
+	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:   "s-nested",
+		TurnID:      "t1",
+		CallerID:    "coordinator",
+		Observation: nestedNav,
+	})
+	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyAreaContext {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT for complete inner unit, got ok=%v cand=%+v", ok, cand)
 	}
-	if policyCalls == 0 {
-		t.Fatalf("expected area-only read to reach directory policy callback")
+
+	// 2. Arm B (SOURCE_READ_CONTEXT disabled, SOURCE_AREA_CONTEXT enabled) on a
+	// partial slice inside ## Outer still preserves AreaReads and delivers SOURCE_AREA_CONTEXT.
+	partOff := bytes.Index(mdSrc, []byte("## Outer"))
+	partDelivered := []byte("## Outer\nIntro.\n")
+	partMap := toolcontract.StreamSourceMapping{
+		Source: pin, SourceStartByte: int64(partOff), SourceEndByte: int64(partOff + len(partDelivered)),
+		OutputStartByte: 0, OutputEndByte: int64(len(partDelivered)),
 	}
-	if len(areaOut.Facts.SourceNav.AreaReads) != 0 {
-		t.Fatalf("expected blocked directory policy check to time out cleanly, got %+v", areaOut.Facts.SourceNav.AreaReads)
+	partObs, err := evidence.ConfirmDeliveredSource("pkg/doc.md", pin, mdSrc, partDelivered, partMap, "resp-2", "del-part")
+	testutil.FailErr(t, "confirm partial", err)
+	armBNav := runCapture(partObs)
+	if len(armBNav.AreaReads) == 0 {
+		t.Fatalf("expected AreaReads preserved for Arm B partial slice")
+	}
+	candB, okB := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "s-arm-b",
+		TurnID:           "t1",
+		CallerID:         "coordinator",
+		Observation:      armBNav,
+		DisabledPolicies: map[string]bool{sourcenav.PolicyReadContext: true},
+	})
+	if !okB || !candB.HasNote() || candB.Note.Policy != sourcenav.PolicyAreaContext {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT when SOURCE_READ_CONTEXT is disabled (Arm B), got ok=%v cand=%+v", okB, candB)
 	}
 }

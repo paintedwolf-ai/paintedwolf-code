@@ -323,6 +323,7 @@ const (
 	maxAreaSampleNames       = 6
 	maxAreaDirEntries        = 256
 	sourceNavPrepareHeadroom = 10 * time.Millisecond
+	maxAreaCaptureBudget     = 8 * time.Millisecond
 )
 
 // recordSourceNavReadDelivery captures typed CT04 read and area observations
@@ -358,7 +359,7 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 	// Check remaining optional-work budget before reuse lookup or byte copying.
 	// Always record the delivered line span so post-invoke settlement remains intact.
 	nav := &run.tc.Effects.Out.Facts.SourceNav
-	parseCtx, parseCancel, ok := optionalNavWorkContext(ctx, nav, 0)
+	parseCtx, parseCancel, ok := optionalNavWorkContext(ctx, nav, 0, 0)
 	if !ok {
 		nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
 			RootID:    root.ID,
@@ -433,26 +434,11 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		}
 	}
 
-	// Phase 2 (Priority 3: SOURCE_AREA_CONTEXT): defer/skip lower-priority area
-	// work when Phase 1 already found a strictly enclosing structural unit for
-	// higher-priority SOURCE_READ_CONTEXT. For area-only reads, spend only
-	// leftover budget while reserving headroom for post-invoke Prepare.
-	if !hasEnclosingReadCandidate(parsed, fact.StartLine, fact.EndLine) {
-		collectOptionalAreaRead(ctx, run, nav, in, lang, declaredCallables)
-	}
-}
-
-func hasEnclosingReadCandidate(parsed *guidance.SourceNavParsedUnits, firstLine, lastLine int) bool {
-	if parsed == nil || firstLine < 1 || lastLine < firstLine {
-		return false
-	}
-	for _, u := range parsed.Units {
-		if u.FirstLine > 0 && u.FirstLine <= firstLine && u.LastLine >= lastLine &&
-			(u.FirstLine < firstLine || u.LastLine > lastLine) {
-			return true
-		}
-	}
-	return false
+	// Phase 2 (Priority 3: SOURCE_AREA_CONTEXT): always keep area eligibility
+	// intact (including Arm B where SOURCE_READ_CONTEXT is disabled and nested
+	// inner units), spending only a short bounded sub-budget while reserving
+	// headroom before the 25ms cap for post-invoke Prepare.
+	collectOptionalAreaRead(ctx, run, nav, in, lang, declaredCallables)
 }
 
 func collectOptionalAreaRead(
@@ -463,8 +449,22 @@ func collectOptionalAreaRead(
 	lang string,
 	declaredCallables []string,
 ) {
-	areaCtx, areaCancel, ok := optionalNavWorkContext(ctx, nav, sourceNavPrepareHeadroom)
+	areaCtx, areaCancel, ok := optionalNavWorkContext(ctx, nav, sourceNavPrepareHeadroom, maxAreaCaptureBudget)
 	if !ok {
+		if len(declaredCallables) > 0 && in.firstLine >= 1 && in.lastLine >= in.firstLine {
+			nav.AreaReads = append(nav.AreaReads, guidance.SourceNavAreaRead{
+				RootID:            in.rootID,
+				ViewID:            in.viewID,
+				Dir:               in.dirRel,
+				Path:              in.fileRel,
+				Revision:          in.revision,
+				FirstLine:         in.firstLine,
+				LastLine:          in.lastLine,
+				ObservedLines:     in.lastLine - in.firstLine + 1,
+				Language:          lang,
+				DeclaredCallables: declaredCallables,
+			})
+		}
 		return
 	}
 	areaStart := time.Now()
@@ -479,13 +479,16 @@ func collectOptionalAreaRead(
 	}
 }
 
-func optionalNavWorkContext(ctx context.Context, nav *guidance.SourceNavObservation, reserve time.Duration) (context.Context, context.CancelFunc, bool) {
+func optionalNavWorkContext(ctx context.Context, nav *guidance.SourceNavObservation, reserve, capBudget time.Duration) (context.Context, context.CancelFunc, bool) {
 	if nav == nil || ctx.Err() != nil {
 		return nil, nil, false
 	}
 	remaining := sourcenav.DefaultForegroundBudget - nav.CaptureWorkElapsed - reserve
 	if remaining <= 0 {
 		return nil, nil, false
+	}
+	if capBudget > 0 && remaining > capBudget {
+		remaining = capBudget
 	}
 	now := time.Now()
 	if nav.CaptureDeadline.IsZero() {
@@ -554,11 +557,13 @@ func collectAreaDiskMetadata(ctx context.Context, in areaReadInput, lang string,
 		if rootFS, err := os.OpenRoot(in.viewRoot); err == nil {
 			defer func() { _ = rootFS.Close() }()
 			directFiles, directDirs, countsKnown, truncated, samples = collectAuthorizedDirEntries(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
-			if ctx.Err() != nil {
-				return guidance.SourceNavAreaRead{}
+			if ctx.Err() == nil {
+				guides = findNearestGuides(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
 			}
-			guides = findNearestGuides(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
 		}
+	}
+	if !countsKnown && len(guides) == 0 && len(declaredCallables) == 0 {
+		return guidance.SourceNavAreaRead{}
 	}
 
 	return guidance.SourceNavAreaRead{
