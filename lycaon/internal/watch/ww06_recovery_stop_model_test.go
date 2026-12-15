@@ -237,15 +237,15 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 	testutil.FailErr(t, "register watch", err)
 
 	occID := "occ-c19-claim-1"
-	_, inserted, err := store.RecordMatch(t.Context(), rec.WatchID, MatchInput{
-		SourceKind:   ConditionProcessDone,
+	pubOut, err := store.RecordProcessCompletion(t.Context(), owner.SessionID, ProcessCompletionFact{
 		OccurrenceID: occID,
+		Handle:       "cmd-claim-1",
 		Outcome:      "satisfied",
-		Evidence:     map[string]any{"handle": "cmd-claim-1"},
-	}, nil)
-	testutil.FailErr(t, "record match", err)
-	if !inserted {
-		t.Fatal("expected match insertion")
+		Report:       "exit_code=0",
+	})
+	testutil.FailErr(t, "record process completion", err)
+	if len(pubOut.Matches) != 1 {
+		t.Fatalf("expected 1 published match, got %+v", pubOut)
 	}
 
 	// Boundary 3a: Restart BEFORE delivery claim.
