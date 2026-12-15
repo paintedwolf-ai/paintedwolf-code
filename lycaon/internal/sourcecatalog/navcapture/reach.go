@@ -147,7 +147,6 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	prefilterReq := buildPrefilterRequirement(req.Language, req.TargetNames)
 
 	acc := newReachAccumulator(role, normTargets)
-	parsedCount := 0
 	var partialReason string
 
 	if !req.Manifest.Enumerated {
@@ -156,6 +155,22 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 	excludePath := filepath.ToSlash(strings.TrimSpace(req.ExcludePath))
 	excludeSubtree := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/")
+
+	type queuedReachMiss struct {
+		file      PinnedFile
+		rel       string
+		lang      string
+		contentID string
+	}
+
+	var queuedMisses []queuedReachMiss
+	if req.MaxParseFiles > 0 {
+		capHint := req.MaxParseFiles
+		if len(req.Manifest.Files) < capHint {
+			capHint = len(req.Manifest.Files)
+		}
+		queuedMisses = make([]queuedReachMiss, 0, capHint)
+	}
 
 	for i, file := range req.Manifest.Files {
 		rel := filepath.ToSlash(strings.TrimSpace(file.Path))
@@ -172,8 +187,9 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 		if ctx.Err() != nil {
 			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
+				res.Coverage.PendingFiles += len(queuedMisses) + countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
 			}
+			queuedMisses = nil
 			partialReason = firstNonEmpty(partialReason, "canceled")
 			break
 		}
@@ -205,7 +221,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 		// Warm cache hits are folded without consuming the foreground parse budget,
 		// so warm catalogs complete even under tight MaxParseFiles caps and mixed
-		// warm/cold manifests still fold cached files after the miss budget is reached.
+		// warm/cold manifests still fold cached files before cold misses spend deadline.
 		cacheKey := captureCacheKey{
 			scopeID:   req.Manifest.ScopeID,
 			rootPath:  cleanAbs(file.RootPath),
@@ -227,15 +243,25 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			continue
 		}
 
-		if req.MaxParseFiles > 0 && parsedCount >= req.MaxParseFiles {
-			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles++
+		// For capped foreground requests, defer up to MaxParseFiles cold misses
+		// until all available warm hits have been folded within the deadline.
+		if req.MaxParseFiles > 0 {
+			if len(queuedMisses) >= req.MaxParseFiles {
+				if req.Manifest.Enumerated {
+					res.Coverage.PendingFiles++
+				}
+				partialReason = firstNonEmpty(partialReason, "indexing")
+				continue
 			}
-			partialReason = firstNonEmpty(partialReason, "indexing")
+			queuedMisses = append(queuedMisses, queuedReachMiss{
+				file:      file,
+				rel:       rel,
+				lang:      lang,
+				contentID: contentID,
+			})
 			continue
 		}
 
-		parsedCount++
 		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, file, rel, contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {
@@ -260,6 +286,44 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 		res.Coverage.AnalyzedFiles++
 		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
+	}
+
+	for j, miss := range queuedMisses {
+		if ctx.Err() != nil {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles += len(queuedMisses) - j
+			}
+			partialReason = firstNonEmpty(partialReason, "canceled")
+			break
+		}
+		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
+			return invalidatedReachResult(res)
+		}
+
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, miss.file, miss.rel, miss.contentID, maxFileBytes)
+		if err != nil {
+			if errors.Is(err, ErrScopeInvalidated) {
+				return invalidatedReachResult(res)
+			}
+			if ctx.Err() != nil {
+				if req.Manifest.Enumerated {
+					res.Coverage.PendingFiles += len(queuedMisses) - j
+				}
+				partialReason = firstNonEmpty(partialReason, "canceled")
+				break
+			}
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
+			continue
+		}
+		if skipReason != "" {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, skipReason)
+			continue
+		}
+
+		res.Coverage.AnalyzedFiles++
+		acc.foldCapture(miss.file.RootID, miss.rel, miss.contentID, firstNonEmpty(captured.Language, miss.lang), captured)
 	}
 
 	if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {

@@ -1016,3 +1016,172 @@ func TestLookupReachBetweenFileInvalidationFencesStaleRequest(t *testing.T) {
 		t.Fatalf("expected 1 cached entry (scope-alive only), got %d", got)
 	}
 }
+
+func TestLookupReachWarmFirstPreservesCachedCoverageOnEarlyColdCancel(t *testing.T) {
+	root := t.TempDir()
+	// Alphabetically earlier cold files (a01..a04) followed by warm files (z01..z05).
+	coldNames := []string{"a01.go", "a02.go", "a03.go", "a04.go"}
+	warmNames := []string{"z01.go", "z02.go", "z03.go", "z04.go", "z05.go"}
+	for _, name := range append(append([]string(nil), coldNames...), warmNames...) {
+		writeTestFile(t, root, name, "package p\nfunc f() { TargetFn() }\n")
+	}
+
+	buildManifest := func(scopeID string, enumerated bool, incompleteReason string, names []string) navcapture.CaptureManifest {
+		files := make([]navcapture.PinnedFile, 0, len(names))
+		for _, name := range names {
+			files = append(files, pinDiskFile(t, "r1", root, name))
+		}
+		return navcapture.CaptureManifest{
+			ScopeID:          scopeID,
+			ViewID:           "v1",
+			Revision:         1,
+			Enumerated:       enumerated,
+			IncompleteReason: incompleteReason,
+			Files:            files,
+		}
+	}
+
+	t.Run("cold_first_cancel_with_overflow_folds_all_warm_hits_and_accounts_once", func(t *testing.T) {
+		idx := navcapture.NewCaptureIndex()
+		scope := "scope-mixed-overflow"
+		// Pre-warm only z01..z05.
+		warmOnly := idx.LookupReach(t.Context(), navcapture.ReachRequest{
+			Manifest:    buildManifest(scope, true, "", warmNames),
+			Language:    "go",
+			TargetNames: []string{"TargetFn"},
+			Analyzer:    outlineCaptureAnalyzer,
+		})
+		if !warmOnly.Coverage.Complete || warmOnly.DistinctFiles != 5 {
+			t.Fatalf("pre-warm failed: complete=%v files=%d", warmOnly.Coverage.Complete, warmOnly.DistinctFiles)
+		}
+
+		allNames := append(append([]string(nil), coldNames...), warmNames...)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var parseCalls atomic.Int32
+		controlledAnalyzer := func(c context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+			n := parseCalls.Add(1)
+			if n == 2 {
+				cancel()
+				return navcapture.FileCapture{}, c.Err()
+			}
+			return outlineCaptureAnalyzer(c, path, src)
+		}
+
+		res := idx.LookupReach(ctx, navcapture.ReachRequest{
+			Manifest:      buildManifest(scope, true, "", allNames),
+			Language:      "go",
+			TargetNames:   []string{"TargetFn"},
+			MaxParseFiles: 3, // queues a01..a03; a04 is overflow
+			Analyzer:      controlledAnalyzer,
+		})
+
+		if res.Coverage.Complete {
+			t.Fatalf("expected partial coverage, got complete: %+v", res.Coverage)
+		}
+		if res.DistinctFiles != 6 || res.Coverage.AnalyzedFiles != 6 {
+			t.Fatalf("expected 5 warm + 1 parsed cold = 6 files, got distinct=%d analyzed=%d", res.DistinctFiles, res.Coverage.AnalyzedFiles)
+		}
+		// a02 (canceled) + a03 (queued) + a04 (overflow) = 3 pending, accounted once each.
+		if res.Coverage.PendingFiles != 3 || res.Coverage.EligibleFiles != 9 || res.Coverage.SkippedFiles != 0 {
+			t.Fatalf("unexpected accounting: eligible=%d analyzed=%d pending=%d skipped=%d",
+				res.Coverage.EligibleFiles, res.Coverage.AnalyzedFiles, res.Coverage.PendingFiles, res.Coverage.SkippedFiles)
+		}
+		if gotCalls := parseCalls.Load(); gotCalls != 2 {
+			t.Fatalf("expected exactly 2 bounded cold parse attempts, got %d", gotCalls)
+		}
+		if res.Coverage.PartialReason != "indexing" {
+			t.Fatalf("PartialReason = %q, want indexing (overflow recorded before Phase 2 cancel)", res.Coverage.PartialReason)
+		}
+		wantOrder := []string{"a01.go", "z01.go", "z02.go", "z03.go", "z04.go", "z05.go"}
+		if len(res.Rows) != len(wantOrder) {
+			t.Fatalf("row count = %d, want %d", len(res.Rows), len(wantOrder))
+		}
+		for i, want := range wantOrder {
+			if res.Rows[i].Path != want {
+				t.Fatalf("row[%d].Path = %q, want %q", i, res.Rows[i].Path, want)
+			}
+		}
+	})
+
+	t.Run("cold_first_cancel_without_overflow_reports_canceled_and_preserves_incomplete_reason", func(t *testing.T) {
+		idx := navcapture.NewCaptureIndex()
+		scope := "scope-mixed-no-overflow"
+		_ = idx.LookupReach(t.Context(), navcapture.ReachRequest{
+			Manifest:    buildManifest(scope, true, "", warmNames),
+			Language:    "go",
+			TargetNames: []string{"TargetFn"},
+			Analyzer:    outlineCaptureAnalyzer,
+		})
+
+		names := append([]string{"a01.go", "a02.go"}, warmNames...)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var parseCalls atomic.Int32
+		cancelOnFirst := func(c context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+			parseCalls.Add(1)
+			cancel()
+			return navcapture.FileCapture{}, c.Err()
+		}
+
+		res := idx.LookupReach(ctx, navcapture.ReachRequest{
+			Manifest:      buildManifest(scope, true, "", names),
+			Language:      "go",
+			TargetNames:   []string{"TargetFn"},
+			MaxParseFiles: 4,
+			Analyzer:      cancelOnFirst,
+		})
+		if res.DistinctFiles != 5 || res.Coverage.AnalyzedFiles != 5 || res.Coverage.PendingFiles != 2 || res.Coverage.EligibleFiles != 7 {
+			t.Fatalf("unexpected no-overflow cancel accounting: distinct=%d cov=%+v", res.DistinctFiles, res.Coverage)
+		}
+		if res.Coverage.PartialReason != "canceled" {
+			t.Fatalf("PartialReason = %q, want canceled", res.Coverage.PartialReason)
+		}
+		if gotCalls := parseCalls.Load(); gotCalls != 1 {
+			t.Fatalf("parseCalls = %d, want 1", gotCalls)
+		}
+
+		// Incomplete manifest reason must retain precedence over indexing/canceled.
+		ctx2, cancel2 := context.WithCancel(t.Context())
+		defer cancel2()
+		incRes := idx.LookupReach(ctx2, navcapture.ReachRequest{
+			Manifest:      buildManifest(scope, false, "walking", append(append([]string(nil), coldNames...), warmNames...)),
+			Language:      "go",
+			TargetNames:   []string{"TargetFn"},
+			MaxParseFiles: 2,
+			Analyzer: func(c context.Context, _ string, _ []byte) (navcapture.FileCapture, error) {
+				cancel2()
+				return navcapture.FileCapture{}, c.Err()
+			},
+		})
+		if incRes.Coverage.PartialReason != "walking" || incRes.Coverage.PendingFiles != 0 || incRes.DistinctFiles != 5 {
+			t.Fatalf("incomplete manifest precedence failed: distinct=%d cov=%+v", incRes.DistinctFiles, incRes.Coverage)
+		}
+	})
+
+	t.Run("phase2_scope_invalidation_discards_result", func(t *testing.T) {
+		idx := navcapture.NewCaptureIndex()
+		scope := "scope-phase2-inval"
+		_ = idx.LookupReach(t.Context(), navcapture.ReachRequest{
+			Manifest:    buildManifest(scope, true, "", warmNames),
+			Language:    "go",
+			TargetNames: []string{"TargetFn"},
+			Analyzer:    outlineCaptureAnalyzer,
+		})
+
+		names := append([]string{"a01.go"}, warmNames...)
+		res := idx.LookupReach(t.Context(), navcapture.ReachRequest{
+			Manifest:      buildManifest(scope, true, "", names),
+			Language:      "go",
+			TargetNames:   []string{"TargetFn"},
+			MaxParseFiles: 4,
+			Analyzer: func(c context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+				idx.InvalidateScope(scope)
+				return outlineCaptureAnalyzer(c, path, src)
+			},
+		})
+		if res.Coverage.Complete || res.Coverage.PartialReason != "scope_invalidated" || len(res.Rows) != 0 {
+			t.Fatalf("expected invalidated result after Phase 2 scope invalidation, got rows=%d cov=%+v", len(res.Rows), res.Coverage)
+		}
+	})
+}
