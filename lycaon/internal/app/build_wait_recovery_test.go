@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -313,9 +315,9 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	}
 
 	jobDir := filepath.Join(outDir, scratch.JobOutputsSubdir, "job-retain")
-	testutil.FailErr(t, "mkdir job dir", os.MkdirAll(jobDir, 0700))
-	logPath := filepath.Join(jobDir, "stdout.log")
-	testutil.FailErr(t, "write stdout.log", os.WriteFile(logPath, []byte("retained-output-line\n"), 0600))
+	const retainedBody = "retained-output-line\n"
+	wantSum := sha256.Sum256([]byte(retainedBody))
+	wantSHA := hex.EncodeToString(wantSum[:])
 	testutil.FailErr(t, "RetainEndedFiles", sink.RetainEndedFiles(t.Context(), bgprocess.LiveEndedRetention{
 		SessionID: "sess-sink",
 		ProjectID: "proj-sink",
@@ -328,11 +330,41 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 			{
 				Leaf:           "stdout.log",
 				Representation: "text",
-				Content:        []byte("retained-output-line\n"),
+				Content:        []byte(retainedBody),
 				Complete:       true,
 			},
 		},
 	}))
+
+	// Verify observable retention in session_output_views so dropping the
+	// forwarding call fails the test.
+	var (
+		gotSessionID, gotProjectID, gotToolName, gotToolCall, gotRelPath, gotSHA string
+		gotRetainedBytes                                                         int64
+		gotComplete, gotMaterialized                                             int
+	)
+	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:stdout.log"
+	err := database.QueryRowContext(t.Context(), `
+		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, materialized
+		FROM session_output_views
+		WHERE session_id = ? AND occurrence_key = ?`,
+		"sess-sink", wantOccKey,
+	).Scan(&gotSessionID, &gotProjectID, &gotToolName, &gotToolCall, &gotRelPath, &gotSHA, &gotRetainedBytes, &gotComplete, &gotMaterialized)
+	testutil.FailErr(t, "query retained output view", err)
+	if gotSessionID != "sess-sink" || gotProjectID != "proj-sink" || gotToolName != "command" || gotToolCall != "call-retain" {
+		t.Fatalf("retained view identity = (%q, %q, %q, %q), want (sess-sink, proj-sink, command, call-retain)",
+			gotSessionID, gotProjectID, gotToolName, gotToolCall)
+	}
+	if gotSHA != wantSHA || gotRetainedBytes != int64(len(retainedBody)) || gotComplete != 1 || gotMaterialized != 1 {
+		t.Fatalf("retained view metadata = (sha=%q bytes=%d complete=%d materialized=%d), want (sha=%q bytes=%d complete=1 materialized=1)",
+			gotSHA, gotRetainedBytes, gotComplete, gotMaterialized, wantSHA, len(retainedBody))
+	}
+	testutil.FailErr(t, "EnsureSessionViews", views.EnsureSessionViews(t.Context(), "sess-sink", outDir))
+	materialized, err := os.ReadFile(filepath.Join(outDir, gotRelPath))
+	testutil.FailErr(t, "read materialized retained file", err)
+	if string(materialized) != retainedBody {
+		t.Fatalf("materialized retained bytes = %q, want %q", string(materialized), retainedBody)
+	}
 
 	// programOutputDirectory and listSessionIDs fail closed on missing dependencies.
 	if _, err := (&serveBuilder{}).programOutputDirectory(t.Context(), "sess-sink"); err == nil {
