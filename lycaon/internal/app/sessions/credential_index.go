@@ -681,7 +681,7 @@ func (i *credentialIndex) nextStreamStepLocked(
 			if repochange.CredentialEpochCurrentByKey(root.physicalKey, prior) {
 				return credentialStep{}, false, false
 			}
-			if pub := repochange.CredentialPublicationAfter(root.path, prior); pub != nil {
+			if pub := repochange.CredentialPublicationAfterByKey(root.physicalKey, prior); pub != nil {
 				return root.makeCredentialStep(prior, nil, pub, cov, "publication_wait", reasonPublicationWait, prior.Value, 0, 0, 0, frozen.discarded), true, false
 			}
 			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap", stream: "credential"}
@@ -690,7 +690,7 @@ func (i *credentialIndex) nextStreamStepLocked(
 		if repochange.EpochCurrentByKey(root.physicalKey, prior) {
 			return credentialStep{}, false, false
 		}
-		if pub := repochange.PublicationAfter(root.path, prior); pub != nil {
+		if pub := repochange.PublicationAfterByKey(root.physicalKey, prior); pub != nil {
 			return root.makeStep(prior, false, nil, pub, cov, "publication_wait", reasonPublicationWait, prior.Value, 0, 0, 0, frozen.discarded), true, false
 		}
 		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap", stream: "shared"}
@@ -698,13 +698,13 @@ func (i *credentialIndex) nextStreamStepLocked(
 
 	case frozenGap:
 		if isCredStream {
-			if pub := repochange.CredentialPublicationAfter(root.path, prior); pub != nil {
+			if pub := repochange.CredentialPublicationAfterByKey(root.physicalKey, prior); pub != nil {
 				return root.makeCredentialStep(prior, nil, pub, cov, "gap", reasonEpochGap, prior.Value, 0, frozen.qSize, frozen.oldestMS, frozen.discarded), true, false
 			}
 			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: "gap", stream: "credential"}
 			return credentialStep{}, false, true
 		}
-		if pub := repochange.PublicationAfter(root.path, prior); pub != nil {
+		if pub := repochange.PublicationAfterByKey(root.physicalKey, prior); pub != nil {
 			return root.makeStep(prior, false, nil, pub, cov, "gap", reasonEpochGap, prior.Value, 0, frozen.qSize, frozen.oldestMS, frozen.discarded), true, false
 		}
 		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: "gap", stream: "shared"}
