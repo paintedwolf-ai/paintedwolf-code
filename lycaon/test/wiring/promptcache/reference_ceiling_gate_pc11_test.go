@@ -899,20 +899,69 @@ func pc11RenderScriptedCompactionReplacement(
 		return nil, 0, 0, 0, fmt.Errorf("render scripted foreground continuation: %w", err)
 	}
 	// ApplyView (request_fit.go:78, projection.go:271-278) runs after
-	// assembly/engine.go:352 (transcript.ProjectFor), so the 2 compaction
-	// replacement rows (checkpointBridge + rendered continuation) are NOT
-	// re-projected with "Data from host (compaction):\n" before request_fit,
-	// turn_request, or wire serialization.
-	// Keep all three measurement domains strictly separate:
-	//   - bindingTok: schema-less canonical EstimateDefault (compaction.go:76)
-	//   - fitBindingTok: recall-schema foreground EstimateDefault (request_fit.go:103)
-	//   - wireTok: simulator billing counter.Count (never feeds fit boundaries)
+	// assembly/engine.go:352 (transcript.ProjectFor), so foreground request_fit
+	// and turn_request.go:184 see unprojected checkpointBridge + rendered
+	// continuation (fitBindingTok). Right before wire send, internal/llm/registry.go:451
+	// runs transcript.Project(req.Messages), which projects ckptMsg and summaryMsg
+	// for provider wire serialization and fixture usage accounting (wireTok).
 	fitBindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(rendered)
-	wCkpt, err := counter.Count(checkpointBridge)
+	ckptMsg := api.Message{
+		ID:        "00000000-0000-4000-8000-000000000901",
+		Role:      api.MessageRoleUser,
+		Content:   checkpointBridge,
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierTrusted,
+		ContentParts: []api.MessageContentPart{{
+			Content:   checkpointBridge,
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierTrusted,
+			Source:    "compaction",
+		}},
+		CompactionCheckpoint: true,
+	}
+	summaryMsg := api.Message{
+		ID:        "00000000-0000-4000-8000-000000000902",
+		Role:      api.MessageRoleAssistant,
+		Content:   rendered,
+		Origin:    api.MessageOriginModel,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierUntrusted,
+		ContentParts: []api.MessageContentPart{{
+			Content:   rendered,
+			Origin:    api.MessageOriginModel,
+			Authority: api.ContentAuthorityNone,
+			TrustTier: api.ContentTrustTierUntrusted,
+			Source:    messageview.CompactionSummarySource,
+		}},
+	}
+	projected := transcript.Project([]api.Message{ckptMsg, summaryMsg})
+	var projCkpt, projCont string
+	ckptCount, contCount := 0, 0
+	ckptIdx, contIdx := -1, -1
+	for i, m := range projected {
+		switch m.ID {
+		case ckptMsg.ID:
+			ckptCount++
+			ckptIdx = i
+			projCkpt = m.Content
+		case summaryMsg.ID:
+			contCount++
+			contIdx = i
+			projCont = m.Content
+		}
+	}
+	if ckptCount != 1 || contCount != 1 || ckptIdx < 0 || contIdx <= ckptIdx ||
+		strings.TrimSpace(projCkpt) == "" || strings.TrimSpace(projCont) == "" {
+		return nil, 0, 0, 0, fmt.Errorf("transcript.Project continuation replacement invalid (ckptCount=%d idx=%d len=%d, contCount=%d idx=%d len=%d)",
+			ckptCount, ckptIdx, len(projCkpt), contCount, contIdx, len(projCont))
+	}
+	wCkpt, err := counter.Count(projCkpt)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-	wCont, err := counter.Count(rendered)
+	wCont, err := counter.Count(projCont)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
@@ -8296,14 +8345,51 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if pendingTS == doneTS {
 		t.Fatal("expected pending and done progress turn-state projections to differ")
 	}
+	// Behavioral comparison against a full standing-plus-state transcript.ProjectFor
+	// projection: verify the turn-state row carries host-data projection without
+	// duplicating the standing authority notice (no literal wording assertions).
+	standingStub := api.Message{
+		ID:        "00000000-0000-4000-8000-000000000090",
+		Role:      api.MessageRoleSystem,
+		Content:   "standing",
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem,
+		TrustTier: api.ContentTrustTierTrusted,
+	}
+	stateStub := api.Message{
+		ID:        "00000000-0000-4000-8000-000000000091",
+		Role:      api.MessageRoleSystem,
+		Content:   "state-body",
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierTrusted,
+	}
+	fullProj := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{standingStub, stateStub})
+	if len(fullProj) != 2 {
+		t.Fatalf("expected 2 projected rows for standing+state, got %d", len(fullProj))
+	}
+	stateWrapperPrefix := strings.TrimSuffix(fullProj[1].Content, "state-body")
+	if stateWrapperPrefix == "" {
+		t.Fatal("expected non-empty host-data projection prefix from transcript.ProjectFor")
+	}
 	authNotice := transcript.ContentAuthorityNotice(transcript.AudiencePublisher)
 	for label, ts := range map[string]string{"pending": pendingTS, "done": doneTS} {
-		if !strings.HasPrefix(ts, "Data from host:\n") {
-			t.Fatalf("progress turn state (%s) missing host-data projection prefix", label)
+		if !strings.HasPrefix(ts, stateWrapperPrefix) {
+			t.Fatalf("progress turn state (%s) did not match full standing+state ProjectFor framing", label)
 		}
 		if strings.Contains(ts, authNotice) {
 			t.Fatalf("progress turn state (%s) must not duplicate standing authority notice", label)
 		}
+	}
+	// Compaction replacement projection control (request_fit.go:78 vs registry.go:451):
+	// fitBindingTok measures unprojected ApplyView output, whereas wireTok measures
+	// registry.go:451 transcript.Project output (strictly larger under identical host estimator).
+	_, _, repFitEst, repWireEst, err := pc11RenderScriptedCompactionReplacement(
+		24576, nil, []pc11HistTurn{{startOrd: 4, rows: 2, readIdx: 1, modIdx: 1, bindingTokens: 226}}, pc11HostEstimateCounter(),
+	)
+	testutil.FailErr(t, "pc11RenderScriptedCompactionReplacement projection control", err)
+	if repWireEst <= repFitEst {
+		t.Fatalf("expected registry.go:451 wire projection (%d) > unprojected ApplyView fit (%d)", repWireEst, repFitEst)
 	}
 	if strings.TrimSpace(wfBlock) == "" {
 		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
