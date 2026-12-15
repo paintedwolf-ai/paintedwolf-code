@@ -191,12 +191,6 @@ func lockOccurrence(hostMetaRoot, sessionID, invocationID string) func() {
 	}
 }
 
-// Publish validates the destination, checks same-occurrence replay, reserves
-// scratch quota, frames within the effective byte ceiling, stages privately in
-// session scratch, records host-owned publication intent and custody metadata
-// before readable publication, installs the file via atomic no-replace rename,
-// settles quota once, and preserves the durable intent until outcome recording
-// succeeds.
 func (p *Publisher) framePublishPayload(ctx context.Context, req PublishRequest) (FramedPayload, int64, error) {
 	availQuota := int64(-1)
 	if p.Quota != nil {
@@ -224,6 +218,12 @@ func (p *Publisher) framePublishPayload(ctx context.Context, req PublishRequest)
 	return framed, payloadBytes, nil
 }
 
+// Publish checks same-occurrence replay, validates the destination, frames the
+// payload within the effective byte ceiling and available quota, reserves
+// scratch quota, stages privately in session scratch, records host-owned
+// publication intent and custody metadata before readable publication, installs
+// the file via atomic no-replace rename, settles quota once, and preserves the
+// durable intent until outcome recording succeeds.
 func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, error) {
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
