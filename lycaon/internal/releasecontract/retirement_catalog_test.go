@@ -63,7 +63,7 @@ func TestRetiredToolResolvesToDeclaredContentContract(t *testing.T) {
 			if tc.extraTool != "" {
 				candidate[packsRoot+"/painted-wolf/platform/tools/schemas/"+tc.extraTool+".yaml"] = []byte("schema: {}\n")
 			}
-			err := checkAgentVocabulary(released, candidate)
+			err := checkAgentVocabulary(t.Context(), released, candidate)
 			if tc.want == "" {
 				testutil.FailErr(t, "check retirement", err)
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -86,7 +86,7 @@ func TestReleasedContentContractRetirementIsPermanent(t *testing.T) {
 		{name: "AC-COMPAT-03 summary is display copy", candidate: string(retirementCatalog(`"content_contracts":{"paintedwolf.markdown_note":{"version":1,"summary":"Reworded."}},`, `"retired_note":`+noteSuccessor))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkAgentVocabulary(released, contractRelease([]byte(tc.candidate), false))
+			err := checkAgentVocabulary(t.Context(), released, contractRelease([]byte(tc.candidate), false))
 			if tc.want == "" {
 				testutil.FailErr(t, "check released retirement", err)
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -209,7 +209,7 @@ func TestRetiredReceiptsPreserveEachReleasedCatalog(t *testing.T) {
 	}
 	legacy := treeRelease{approvals: []byte("approval_outcomes:\n  consent: {}\n")}
 	candidate := treeRelease{retired: []byte(entries), approvals: []byte(outcomes), vocabulary: []byte(policy)}
-	testutil.FailErr(t, "retain pre-catalog visibility", checkPolicyReceipts(legacy, candidate, before, nil))
+	testutil.FailErr(t, "retain pre-catalog visibility", checkPolicyReceipts(t.Context(), legacy, candidate, before, nil))
 	for name, broken := range map[string]treeRelease{
 		"invalid approval":      {retired: []byte(entries), approvals: []byte(strings.Replace(outcomes, "normal", "other", 1))},
 		"missing stock":         {approvals: []byte(outcomes)},
@@ -218,23 +218,23 @@ func TestRetiredReceiptsPreserveEachReleasedCatalog(t *testing.T) {
 		"guard made noisy":      {approvals: []byte(outcomes), retired: []byte(strings.Replace(entries, "benign", "normal", 1))},
 		"approval also retired": {approvals: []byte(outcomes), retired: []byte(entries + "  consent: {ui_visibility: normal}\n")},
 	} {
-		if err := checkPolicyReceipts(legacy, broken, before, nil); err == nil {
+		if err := checkPolicyReceipts(t.Context(), legacy, broken, before, nil); err == nil {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	if err := checkPolicyReceipts(candidate, treeRelease{approvals: []byte(outcomes)}, nil, nil); err == nil {
+	if err := checkPolicyReceipts(t.Context(), candidate, treeRelease{approvals: []byte(outcomes)}, nil, nil); err == nil {
 		t.Fatal("a later release dropped previously retired codes")
 	}
 	// A frozen policy vocabulary takes precedence over the earlier Go rules.
 	declared := treeRelease{vocabulary: []byte(policy)}
 	live := map[string]codeSignature{"DISPATCH": before["DISPATCH"]}
-	if err := checkPolicyReceipts(declared, candidate, live, nil); err == nil {
+	if err := checkPolicyReceipts(t.Context(), declared, candidate, live, nil); err == nil {
 		t.Fatal("ignored the released vocabulary in favor of pre-catalog semantics")
 	}
 	candidate[retired] = []byte(strings.Replace(entries, "normal", "benign", 1))
-	testutil.FailErr(t, "honor the released vocabulary", checkPolicyReceipts(declared, candidate, live, nil))
+	testutil.FailErr(t, "honor the released vocabulary", checkPolicyReceipts(t.Context(), declared, candidate, live, nil))
 	retiredOnly := treeRelease{retired: []byte("retired_codes:\n  DISPATCH: {ui_visibility: benign}\n")}
-	if err := checkPolicyReceipts(retiredOnly, declared, nil, live); err == nil {
+	if err := checkPolicyReceipts(t.Context(), retiredOnly, declared, nil, live); err == nil {
 		t.Fatal("a previously retired code became live")
 	}
 }
@@ -254,19 +254,19 @@ func TestPolicyReceiptProducerIdentitySurvivesRetirement(t *testing.T) {
 	policy[host+"policy-vocabulary.yaml"] = []byte("categories:\n  blocked: {ui_visibility: normal}\nseverities:\n  error: {ui_visibility: normal}\nemit_channels:\n  rule: {ui_visibility: normal}\n")
 	lookup := contractRelease(retirementCatalog("", ""), false)
 	lookup[host+"retired-policy-codes.yaml"] = []byte("retired_codes:\n  consent: {ui_visibility: normal}\n")
-	testutil.FailErr(t, "unchanged policy", checkAgentVocabulary(policy, policy))
-	testutil.FailErr(t, "unchanged approval", checkAgentVocabulary(approval, approval))
-	testutil.FailErr(t, "approval to historical receipt", checkAgentVocabulary(approval, lookup))
-	testutil.FailErr(t, "retired receipt survives later release", checkAgentVocabulary(lookup, lookup))
-	if checkAgentVocabulary(lookup, approval) == nil || checkAgentVocabulary(approval, policy) == nil {
+	testutil.FailErr(t, "unchanged policy", checkAgentVocabulary(t.Context(), policy, policy))
+	testutil.FailErr(t, "unchanged approval", checkAgentVocabulary(t.Context(), approval, approval))
+	testutil.FailErr(t, "approval to historical receipt", checkAgentVocabulary(t.Context(), approval, lookup))
+	testutil.FailErr(t, "retired receipt survives later release", checkAgentVocabulary(t.Context(), lookup, lookup))
+	if checkAgentVocabulary(t.Context(), lookup, approval) == nil || checkAgentVocabulary(t.Context(), approval, policy) == nil {
 		t.Fatal("same spelling and visibility allowed a different producer")
 	}
 	// Retiring policy guidance to content does not grant an approval identity.
 	next := retirementCatalog(noteContracts, "")
 	next = []byte(strings.Replace(string(next), `"rejection_codes":{}`, `"rejection_codes":{"consent":`+noteSuccessor+`}`, 1))
 	lookup[retirementCatalogPath], approval[retirementCatalogPath] = next, next
-	testutil.FailErr(t, "policy to historical receipt", checkAgentVocabulary(policy, lookup))
-	if checkAgentVocabulary(policy, approval) == nil {
+	testutil.FailErr(t, "policy to historical receipt", checkAgentVocabulary(t.Context(), policy, lookup))
+	if checkAgentVocabulary(t.Context(), policy, approval) == nil {
 		t.Fatal("retired guidance silently became an approval outcome")
 	}
 }
