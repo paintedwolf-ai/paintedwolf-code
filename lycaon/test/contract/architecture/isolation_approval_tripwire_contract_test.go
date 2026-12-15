@@ -41,7 +41,7 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 	registered := map[string]isolation.Outcome{}
 	var terminal []string
 	for _, outcome := range isolation.Outcomes() {
-		if prior, duplicate := registered[outcome.Code]; duplicate {
+		if prior, duplicate := registered[outcome.Code.String()]; duplicate {
 			t.Errorf("duplicate isolation outcome %q (%s and %s)", outcome.Code, prior.Disposition, outcome.Disposition)
 			continue
 		}
@@ -50,8 +50,8 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 			t.Errorf("%s has unknown isolation disposition %q", outcome.Code, outcome.Disposition)
 			continue
 		}
-		registered[outcome.Code] = outcome
-		entry, ok := hints.HintCodes[outcome.Code]
+		registered[outcome.Code.String()] = outcome
+		entry, ok := hints.HintCodes[outcome.Code.String()]
 		if !ok {
 			t.Errorf("%s has no stock guidance", outcome.Code)
 			continue
@@ -61,7 +61,7 @@ func TestIsolationOutcomesAreApprovalTripwires(t *testing.T) {
 				outcome.Code, entry.Category, category, outcome.Disposition)
 		}
 		if outcome.Disposition == isolation.DispositionControlPlane {
-			terminal = append(terminal, outcome.Code)
+			terminal = append(terminal, outcome.Code.String())
 		}
 	}
 
@@ -148,8 +148,8 @@ func TestIsolationCodesHaveOneRegistry(t *testing.T) {
 
 	registered := map[string]bool{}
 	for _, outcome := range isolation.Outcomes() {
-		if isIsolationCodeLiteral(outcome.Code) {
-			registered[outcome.Code] = true
+		if isIsolationCodeLiteral(outcome.Code.String()) {
+			registered[outcome.Code.String()] = true
 		}
 	}
 	retiredRaw, err := config.ReadEmbedded(config.RetiredPolicyCodes)
