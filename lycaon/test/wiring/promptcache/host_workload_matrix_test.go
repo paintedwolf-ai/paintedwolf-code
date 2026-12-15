@@ -1161,6 +1161,9 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("worker_fanout coordinator parked on wait: context terminated (%v) [%s]", err, wfDiag("park"))
 			}
+			if loop.Admission.PromptExecutionActive(sess.ID) || loop.Turns.Active(sess.ID) {
+				return false
+			}
 			if !loop.Waits.IsSleeping(sess.ID) || !slices.Contains(loop.Waits.Triggers(sess.ID), loopwake.WaitTriggerAllWorkersIdle) {
 				return false
 			}

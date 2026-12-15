@@ -9539,11 +9539,11 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	wfManifests, err := BuildAllowanceMatrix(wfCfg)
 	testutil.FailErr(t, "BuildAllowanceMatrix", err)
-	wfManifest, err := lookupAllowanceManifest(wfManifests, "worker_fanout", "32k_auto")
-	testutil.FailErr(t, "lookupAllowanceManifest worker_fanout/32k_auto", err)
+	wfManifest, err := lookupAllowanceManifest(wfManifests, "worker_fanout", "131k_auto")
+	testutil.FailErr(t, "lookupAllowanceManifest worker_fanout/131k_auto", err)
 	wfSched := mustSyntheticTariff(t)
 	wfProf := resolvePairedReplayProfile("direct_claude", "claude-sonnet-4-6", wfSched)
-	wfWin := host48WindowSpec{ID: "32k_auto", WindowTokens: 32768, WindowSource: compaction.WindowSourceAuto}
+	wfWin := host48WindowSpec{ID: "131k_auto", WindowTokens: 131072, WindowSource: compaction.WindowSourceAuto}
 	wfPlan, err := buildPC11ScriptedWorkloadPlanFromManifest("worker_fanout", wfWin, "direct_claude", "claude-sonnet-4-6", wfCfg, wfManifest, wfProf, wfSched, counter)
 	testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest worker_fanout direct_claude", err)
 	wfAligned := make([]pc11AlignedStep, 0, len(wfPlan.steps))
@@ -9620,21 +9620,31 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if len(baseReport.Violations) != 0 {
 		t.Fatalf("expected valid synthetic worker_fanout observations to pass with 0 violations, got %+v", baseReport.Violations)
 	}
+	hasTTLViolationAt := func(rep WorkloadCostReport, wantStep int) bool {
+		for _, v := range rep.Violations {
+			if v.StepIndex == wantStep && v.Invariant == "I10" && (v.Cause == "write_ttl_mismatch" || v.Cause == "write_ttl_exceeded") {
+				return true
+			}
+		}
+		return false
+	}
 	unearnedObs := makeValidObs()
+	unearnedObs[step4Idx].Bins.Read -= 512
 	unearnedObs[step4Idx].Bins.WriteByTTL[time.Hour] = 512
-	unearnedObs[step4Idx].Bins.TotalInput += 512
 	unearnedObs[step4Idx].WrittenEligibleContentUnits += 512
 	unearnedReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, unearnedObs)
-	if len(unearnedReport.Violations) == 0 {
-		t.Fatalf("expected unearned 1h standing write on worker_fanout direct_claude step 4 to be rejected")
+	if !hasTTLViolationAt(unearnedReport, wfRefSteps[step4Idx].StepIndex) {
+		t.Fatalf("expected I10 write_ttl_mismatch/write_ttl_exceeded at worker_fanout direct_claude step %d, got %+v",
+			wfRefSteps[step4Idx].StepIndex, unearnedReport.Violations)
 	}
 	excessWorkerObs := makeValidObs()
+	excessWorkerObs[worker2Idx].Bins.Read -= 256
 	excessWorkerObs[worker2Idx].Bins.WriteByTTL[time.Hour] = 256
-	excessWorkerObs[worker2Idx].Bins.TotalInput += 256
 	excessWorkerObs[worker2Idx].WrittenEligibleContentUnits += 256
 	excessWorkerReport := EvaluateWorkloadCost("worker_fanout/32k_auto/direct_claude", wfRefSteps, excessWorkerObs)
-	if len(excessWorkerReport.Violations) == 0 {
-		t.Fatalf("expected unearned 1h standing write on stable worker_fanout worker step 2 to be rejected")
+	if !hasTTLViolationAt(excessWorkerReport, wfRefSteps[worker2Idx].StepIndex) {
+		t.Fatalf("expected I10 write_ttl_mismatch/write_ttl_exceeded at stable worker_fanout worker step %d, got %+v",
+			wfRefSteps[worker2Idx].StepIndex, excessWorkerReport.Violations)
 	}
 	kickRoot := configlayout.FindModuleRoot()
 	if kickRoot == "" {

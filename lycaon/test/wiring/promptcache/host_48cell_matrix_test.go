@@ -1511,6 +1511,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("%s coordinator parked on wait: context terminated (%v) [%s]", cellID, err, wfDiag("park"))
 			}
+			if loop.Admission.PromptExecutionActive(sess.ID) || loop.Turns.Active(sess.ID) {
+				return false
+			}
 			if !loop.Waits.IsSleeping(sess.ID) || !slices.Contains(loop.Waits.Triggers(sess.ID), loopwake.WaitTriggerAllWorkersIdle) {
 				return false
 			}
