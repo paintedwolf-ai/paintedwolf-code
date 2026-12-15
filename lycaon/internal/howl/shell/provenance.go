@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -20,6 +21,14 @@ type Source struct {
 	Root, Snapshot, Relation, Reason, Digest string
 }
 type proof map[[3]string]Source
+
+func (r *Result) recordSources(p proof) string {
+	sources := p.ordered()
+	r.Evidence = append(r.Evidence, sources...)
+	reason := firstGap(slices.Values(sources))
+	r.IncompleteEvidence = r.IncompleteEvidence || reason != ""
+	return reason
+}
 
 func (p proof) add(src Source) {
 	key := [3]string{src.Root, src.Snapshot, src.Relation}
@@ -41,8 +50,12 @@ func (p proof) ordered() []Source {
 	}
 	return list
 }
-func (p proof) reason() string {
-	for _, src := range p.ordered() {
+
+// Reporting uses ordered sources. A boolean-only decision needs no sort.
+func (p proof) incomplete() bool { return firstGap(maps.Values(p)) != "" }
+
+func firstGap(sources iter.Seq[Source]) string {
+	for src := range sources {
 		if src.Reason != "" {
 			return src.Reason
 		}

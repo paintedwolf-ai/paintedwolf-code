@@ -8,16 +8,25 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"strings"
 )
 
 type observedDatabaseGate struct {
@@ -141,5 +150,74 @@ func TestDatabaseReachAdmission(t *testing.T) {
 	expectBatch()
 	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT COUNT(*) FROM sqlite_schema WHERE name='invoices'"`); got.Status != 0 || got.Stdout != "0\n" {
 		t.Fatalf("authorized drop missing %+v", got)
+	}
+}
+
+// Stock policy observes a settled child of the submitted program. Capture the
+// structured action, then independently run it in the same read-only registry.
+func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture) {
+	t.Helper()
+	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	testutil.FailErr(t, "load", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "policy", err)
+	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "hints", err)
+	f.Runtime.Executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)})
+	defer f.Runtime.Executor.Rejections.SetBlockPlane(nil)
+	var observed []oar.ResolvedSteps
+	oar.ActiveNextStepObservers.Store(t.Name(), oar.NextStepObserver(func(r *oar.Rule, steps oar.ResolvedSteps) {
+		if r.ID == "COMMAND_DATABASE_STOPPED" {
+			observed = append(observed, steps)
+		}
+	}))
+	defer oar.ActiveNextStepObservers.Delete(t.Name())
+	reach := promptstest.StockToolReach(t, "command").WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
+	for _, tc := range []struct {
+		script  string
+		kind    shell.ErrorKind
+		revoke  bool
+		witness string
+	}{
+		{`sqlite3 "$db/root.db" 'create table x(i)'`, shell.ReadOnly, false, ""},
+		{`printf 'select 1;create table y(i);' | sqlite3 "$db/root.db"`, shell.ReadOnly, false, ""},
+		{`sqlite3 "$db/root.db" 'select * from missing'`, shell.UnknownObject, false, "calls"},
+		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, false, "callee_id"},
+		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, true, ""},
+		{`sqlite3 "$db/root.db" 'select 1; select unlisted from calls'`, shell.UnknownObject, false, ""},
+		{`printf 'select unlisted from calls;' | sqlite3 "$db/root.db"`, shell.UnknownObject, false, ""},
+	} {
+		bound := reach
+		if tc.revoke {
+			bound = reach.WithProgramTable(nil)
+		}
+		observed = nil
+		raw, err := f.Call(t, toolreach.WithRequest(ctx, bound), tc.script)
+		testutil.FailErr(t, "settle failed query", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode disposition", json.Unmarshal([]byte(raw), &out))
+		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != "COMMAND_DATABASE_STOPPED" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(observed) != 1 {
+			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, observed)
+		}
+		steps := observed[0]
+		testutil.FailErr(t, "resolve action", steps.Err)
+		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_statement"], out.CompletedEffects, steps.Calls)
+		if tc.witness == "" {
+			if len(steps.Calls) != 0 {
+				t.Fatalf("unsafe action %v", steps.Calls)
+			}
+			continue
+		}
+		if len(steps.Calls) != 1 || steps.Calls[0].Tool != "command" || steps.Calls[0].Program != "sqlite3" || steps.Calls[0].Partial {
+			t.Fatalf("missing action %+v", steps)
+		}
+		script, _ := steps.Calls[0].Args["command"].(string)
+		result := callComposedProgram(t, f, script)
+		if result.Status != 0 || !strings.Contains(result.Stdout, tc.witness) || result.CompletedEffects != 0 || result.UncertainEffects != 0 {
+			t.Fatalf("inspection %q: %+v", script, result)
+		}
 	}
 }

@@ -109,8 +109,8 @@ func (c *command) query(t *testing.T, sql string, status int) string {
 	c.generation++
 	var out, stderr bytes.Buffer
 	res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: &stderr, Broker: c.broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
-	if err != nil || res.Status != status || res.Partial != (status == 3) {
-		t.Fatalf("SQL %s: status %d partial=%t, want %d; err=%v stderr=%s", sql, res.Status, res.Partial, status, err, &stderr)
+	if err != nil || res.Status != status || res.Partial() != (status == 3) {
+		t.Fatalf("SQL %s: status %d partial=%t, want %d; err=%v stderr=%s", sql, res.Status, res.Partial(), status, err, &stderr)
 	}
 	return out.String()
 }

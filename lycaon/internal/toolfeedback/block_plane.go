@@ -133,17 +133,21 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	}
 	ApplyToolRejectObservations(gc, tr)
 	publishPythonOARFacts(gc, tr)
-	if tr.Code == "COMMAND_DATABASE_STOPPED" {
-		delete(gc.ObservationData, "database_discovery")
-		if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
-			if operand := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
-				gc.ObservationData["database_discovery"] = operand
-			}
-		}
-	}
 	if observe != nil {
 		if err := observe(gc); err != nil {
 			return err
+		}
+	}
+	if tr.Code == "COMMAND_DATABASE_STOPPED" {
+		// Discovery is a live host projection. Never replay observations
+		// from historical arguments or stored rejection details.
+		delete(gc.ObservationData, "database_discovery")
+		delete(gc.ObservationData, "database_relation")
+		if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
+			if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
+				gc.ObservationData["database_discovery"] = operand
+				gc.ObservationData["database_relation"] = relation
+			}
 		}
 	}
 	res, err := bp.Pipeline.EvaluateBlock(ctx, anchor, gc)

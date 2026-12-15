@@ -130,7 +130,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				result, err := shell.Run(ctx, in)
 				gate.Finish(ctx, result, err)
-				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial, EffectCertainty: toolcontract.NoEffect}
+				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.NoEffect}
 				if n := len(result.Commits); n != 0 {
 					receipt := result.Commits[n-1]
 					outcome.EffectCertainty = toolcontract.EffectCompleted
@@ -146,29 +146,27 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return outcome, ctx.Err()
 				}
 				if err != nil {
-					if witness := output.closure(err); witness != nil && !result.Partial && outcome.EffectCertainty != toolcontract.EffectUnknown {
+					if witness := output.closure(err); witness != nil && !result.Partial() && outcome.EffectCertainty != toolcontract.EffectUnknown {
 						outcome.Terminal = toolcontract.ProducerFailed
 						outcome.Status = 1
 						return outcome, witness
 					}
 					cause := DatabaseStop(shell.Kind(err), err, result)
-					if scope.Standalone && !result.Partial && len(result.Commits) == 0 {
-						kind := shell.Kind(err)
-						if kind == shell.Syntax || kind == shell.UnknownObject || kind == shell.Unsupported || kind == shell.ReadOnly {
-							cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) string {
-								if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
-									return ""
-								}
-								return "@" + frame.Namespace() + "/" + entry.Name
+					if relation, ok := shell.Discovery(err); ok && scope.Standalone && !result.Partial() && len(result.Commits) == 0 {
+						cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) (string, string) {
+							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
+								return "", ""
 							}
+							return "@" + frame.Namespace() + "/" + entry.Name, relation
 						}
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
 					outcome.StopCode = cause.Code
 					return outcome, cause
 				}
-				if result.Partial {
-					_, err = fmt.Fprintln(streams.Error, "sqlite3: incomplete evidence or output (status 3)")
+				if result.Partial() {
+					// Do not relay diagnostic text from saved or revoked inputs.
+					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t\n", result.IncompleteEvidence, result.OutputTruncated)
 				}
 				return outcome, err
 			}}, nil

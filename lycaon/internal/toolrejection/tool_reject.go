@@ -26,12 +26,12 @@ const (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
-	DatabaseDiscovery     func(context.Context, string, string) string `json:"-"`
-	SecretRequestPosition string                                       `json:"-"`
-	ProtectedRedirect     *ProtectedRedirect                           `json:"-"`
-	CapabilityContract    *toolcontract.ToolCapabilitySnapshot         `json:"-"`
-	ArgumentValidation    bool                                         `json:"-"`
-	BeforeEffect          bool                                         `json:"-"`
+	DatabaseDiscovery     func(context.Context, string, string) (operand, relation string) `json:"-"`
+	SecretRequestPosition string                                                           `json:"-"`
+	ProtectedRedirect     *ProtectedRedirect                                               `json:"-"`
+	CapabilityContract    *toolcontract.ToolCapabilitySnapshot                             `json:"-"`
+	ArgumentValidation    bool                                                             `json:"-"`
+	BeforeEffect          bool                                                             `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling

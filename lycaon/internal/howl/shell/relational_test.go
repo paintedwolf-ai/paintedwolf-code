@@ -118,7 +118,7 @@ func TestManagedRelationLedger(t *testing.T) {
 				}
 			}
 			t.Logf("sql=%s loads=%v evidence=%v work=%+v", tc.query, h.loads, observed, work)
-			if err != nil || s.result.Partial || !slices.Equal(h.loads, strings.Fields(tc.loads)) || !slices.Equal(observed, expected) || work.Validated != h.rows || (work.Visited > 0) != (tc.loads != "") {
+			if err != nil || s.result.Partial() || !slices.Equal(h.loads, strings.Fields(tc.loads)) || !slices.Equal(observed, expected) || work.Validated != h.rows || (work.Visited > 0) != (tc.loads != "") {
 				t.Fatalf("unexpected query settlement %+v err=%v", s.result, err)
 			}
 			if tc.columns == 0 {

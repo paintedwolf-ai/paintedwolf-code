@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 )
@@ -148,4 +149,70 @@ func (e diagnostic) Error() string {
 		return fmt.Sprintf("statement %d: %s", stmt.Index, Kind(e.cause))
 	}
 	return string(Kind(e.cause))
+}
+
+// A lookup failure carries only a canonical public relation or an empty
+// catalog target. In particular, hidden and missing names are indistinguishable.
+type lookupFailure struct {
+	cause    error
+	relation string
+}
+
+func (e *lookupFailure) Error() string { return string(UnknownObject) }
+func (e *lookupFailure) Unwrap() error { return e.cause }
+
+// Discovery identifies a failed, isolated name lookup. Deliberately require
+// Run's exact error chain: a joined cleanup failure cannot inform recovery.
+func Discovery(err error) (string, bool) {
+	d, ok := err.(diagnostic)
+	if !ok {
+		return "", false
+	}
+	st, ok := d.cause.(*StatementError)
+	if !ok || st.Index != 1 {
+		return "", false
+	}
+	e, ok := st.Err.(*lookupFailure)
+	if !ok {
+		return "", false
+	}
+	return e.relation, true
+}
+
+// Use SQLite lexer tokens only to narrow a failed lookup, never to infer
+// authority. Compound statements, expressions and quoted names stay ambiguous.
+func (s *session) lookupFailure(tokens []string, err error) error {
+	if len(tokens) == 5 && tokens[4] == ";" {
+		tokens = tokens[:4]
+	}
+	if len(tokens) != 4 || admit.Fold(tokens[0]) != "select" || admit.Fold(tokens[2]) != "from" {
+		return err
+	}
+	col, name := admit.Fold(tokens[1]), admit.Fold(tokens[3])
+	if (col != "*" && !lookupName(col)) || !lookupName(name) {
+		return err
+	}
+	obj := s.store.policy.Objects[name]
+	if obj.Kind != schema.Graph && obj.Kind != schema.View {
+		return &lookupFailure{cause: err}
+	}
+	if col == "*" || obj.Position(col) >= 0 {
+		return err
+	}
+	// The metadata reader uses LIKE patterns. Never broaden an exact match.
+	for _, r := range obj.Name {
+		if r == '_' || r == '%' {
+			return &lookupFailure{cause: err}
+		}
+	}
+	return &lookupFailure{cause: err, relation: obj.Name}
+}
+
+func lookupName(name string) bool {
+	for i, r := range name {
+		if (r < 'a' || r > 'z') && r != '_' && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return name != ""
 }

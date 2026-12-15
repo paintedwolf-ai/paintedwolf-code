@@ -107,7 +107,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return err
 	}
-	commit := Commit{AffectedKnown: true, Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.reason() != ""}
+	commit := Commit{AffectedKnown: true, Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
 	r, err := s.store.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
 	if err != nil {
 		return err
@@ -133,6 +133,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if err == nil {
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
+			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.store.tx = transaction{}
 		}
 		return err
@@ -142,7 +143,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
-		fmt.Fprintf(s.store.in.Stderr, "committed partial generation %d; inspect SELECT * FROM howl.investigation_sources;\n", commit.Generation)
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }
@@ -265,7 +266,7 @@ func (s *session) checkDelivery(ctx context.Context) error {
 	}
 	s.result.Commits = prior
 	for _, c := range prior {
-		s.result.Partial = s.result.Partial || c.Partial
+		s.result.IncompleteEvidence = s.result.IncompleteEvidence || c.Partial
 	}
 	return &AlreadyCommittedError{s.store.in.OperationID}
 }

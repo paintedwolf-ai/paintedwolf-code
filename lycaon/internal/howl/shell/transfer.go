@@ -189,10 +189,7 @@ func (s *session) restoreImage(ctx context.Context, c *sql.Conn, m imageManifest
 }
 func (s *session) recordTransfer(ctx context.Context, p *admit.Plan, deps proof) error {
 	s.store.tx.mark(deps)
-	if deps.reason() != "" {
-		s.result.Partial = true
-	}
-	s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
+	s.result.recordSources(deps)
 	return s.store.record(ctx, p, deps)
 }
 
@@ -200,7 +197,7 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 	defer func() {
 		if err != nil {
 			result.Status = 1
-		} else if result.Partial {
+		} else if result.Partial() {
 			result.Status = 3
 		}
 	}()
