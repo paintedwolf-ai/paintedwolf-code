@@ -268,6 +268,7 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 	var claimed []RecordedMatch
 	var matchIDs, watchIDs []string
 	var overflow *OverflowSummary
+	seenOccurrences := map[string]bool{}
 	usedBytes := 0
 	for _, reg := range regs {
 		if len(claimed) == 0 && reg.Lifecycle.Delivery != DeliveryWake {
@@ -295,9 +296,18 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 				continue
 			}
 			m.Handle = reg.Handle
+			occ := strings.TrimSpace(m.OccurrenceID)
+			if occ != "" && seenOccurrences[occ] {
+				matchIDs = append(matchIDs, m.MatchID)
+				took = true
+				continue
+			}
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
+			}
+			if occ != "" {
+				seenOccurrences[occ] = true
 			}
 			claimed = append(claimed, m)
 			matchIDs = append(matchIDs, m.MatchID)

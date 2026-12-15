@@ -97,6 +97,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	var matchIDs, watchIDs []string
 	var overflow *OverflowSummary
 	var decisionStatus map[string]map[string]string
+	seenOccurrences := map[string]bool{}
 	usedBytes := 0
 
 	for _, reg := range regs {
@@ -121,9 +122,18 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 			if !allowed || m.Restricted {
 				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
 			}
+			occ := strings.TrimSpace(m.OccurrenceID)
+			if occ != "" && seenOccurrences[occ] {
+				matchIDs = append(matchIDs, m.MatchID)
+				tookFromWatch = true
+				continue
+			}
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
+			}
+			if occ != "" {
+				seenOccurrences[occ] = true
 			}
 			claimed = append(claimed, m)
 			matchIDs = append(matchIDs, m.MatchID)

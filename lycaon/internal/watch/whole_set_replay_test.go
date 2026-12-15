@@ -447,21 +447,23 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 
 	genDec1 := bumpWatchParentGen(t, database, owner.SessionID)
 	req1 := api.WorkerDecisionRequest{Question: "Approve migration?", Options: []string{"yes", "no"}}
+	wantOcc1 := DecisionOccurrenceID("job-dec-1", req1)
 	claimedDec1, err := store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-1", req1)
 	testutil.FailErr(t, "RecordWorkerDecisionOpened ep1", err)
 	if !claimedDec1 {
 		t.Fatal("expected first explicit decision to claim presentation")
 	}
 
-	// Collect and commit the actual delivery batch; this exhausts queued matches and admits the shared presentation claim.
 	batch1, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-1")
 	testutil.FailErr(t, "ReserveCollectBatch ep1", err)
-	if !ok || len(batch1.Matches) == 0 {
-		t.Fatalf("ReserveCollectBatch ep1 = (ok=%v, matches=%+v), want delivered decision", ok, batch1.Matches)
+	if !ok || len(batch1.Matches) != 1 ||
+		batch1.Matches[0].SourceKind != "worker_decision_needed" ||
+		batch1.Matches[0].Outcome != "needs_decision" ||
+		batch1.Matches[0].OccurrenceID != wantOcc1 {
+		t.Fatalf("ReserveCollectBatch ep1 = (ok=%v, matches=%+v), want single match for %q", ok, batch1.Matches, wantOcc1)
 	}
 	testutil.FailErr(t, "CommitCollectBatch ep1", CommitCollectBatch(ctx, store, owner.SessionID, batch1.DeliveryID))
 
-	// Both explicit watches are exhausted after commit, and re-delivering the same decision hits AlreadyAdmitted with zero pending duplicates.
 	selDec1Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches ep1 exhaustion", err)
 	if len(selDec1Again.Matches) != 0 {
@@ -475,7 +477,6 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		t.Fatalf("admitted decision re-appeared as pending = %+v, want 0", selDec1Dup.Matches)
 	}
 
-	// Level interrupts wake both idle watches independently without emitting a second explicit decision notification.
 	claimedInt1, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
 		Kind:                     "state",
 		JobID:                    "job-dec-1",
@@ -511,9 +512,9 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 	})
 	testutil.FailErr(t, "RecordWorkerEvent busy after ep1 resolution", err)
 
-	// A later distinct decision for the same handle is neither suppressed on explicit watches nor on idle watches.
 	genDec2 := bumpWatchParentGen(t, database, owner.SessionID)
 	req2 := api.WorkerDecisionRequest{Question: "Approve rollback?", Options: []string{"yes", "no"}}
+	wantOcc2 := DecisionOccurrenceID("job-dec-2", req2)
 	claimedDec2, err := store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-2", req2)
 	testutil.FailErr(t, "RecordWorkerDecisionOpened ep2", err)
 	if !claimedDec2 {
@@ -521,8 +522,12 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 	}
 	batch2, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-2")
 	testutil.FailErr(t, "ReserveCollectBatch ep2", err)
-	if !ok || len(batch2.Matches) == 0 || batch2.Matches[0].OccurrenceID == batch1.Matches[0].OccurrenceID {
-		t.Fatalf("ReserveCollectBatch ep2 = (ok=%v, matches=%+v), want distinct delivered decision", ok, batch2.Matches)
+	if !ok || len(batch2.Matches) != 1 ||
+		batch2.Matches[0].SourceKind != "worker_decision_needed" ||
+		batch2.Matches[0].Outcome != "needs_decision" ||
+		batch2.Matches[0].OccurrenceID != wantOcc2 ||
+		batch2.Matches[0].OccurrenceID == wantOcc1 {
+		t.Fatalf("ReserveCollectBatch ep2 = (ok=%v, matches=%+v), want single distinct match for %q", ok, batch2.Matches, wantOcc2)
 	}
 	testutil.FailErr(t, "CommitCollectBatch ep2", CommitCollectBatch(ctx, store, owner.SessionID, batch2.DeliveryID))
 	selDec2Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
