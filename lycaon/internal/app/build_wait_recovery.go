@@ -30,7 +30,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
 			}
-			if b.sessions.Manager.Coordinator.Feedback != nil {
+			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Feedback != nil {
 				var commitEvidence func(ctx context.Context, sessionID, projectID, sourceTool, detail string, truncated bool) (string, error)
 				if b.storage.Sessions != nil && b.storage.Sessions.Evidence != nil {
 					commitEvidence = b.storage.Sessions.Evidence.CommitAdvisoryDetail
