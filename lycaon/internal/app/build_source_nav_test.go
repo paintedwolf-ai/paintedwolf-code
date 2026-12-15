@@ -271,6 +271,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	f, _, proj := documentProgram(t)
+	warmNavigationGuidance(t)
 	testutil.FailErr(t, "add second-root nonmatch", os.WriteFile(filepath.Join(f.Dir, "peer.go"), []byte("package peer\nfunc Outside(){ Compute(99) }\n"), 0o600))
 	sess.ID, sess.ProjectID = f.Session, proj.ID
 	writeIn.SessionID, writeIn.ProjectID, writeIn.CallerID, writeIn.SessionOutputDir = sess.ID, proj.ID, sess.ID, f.OutputDir
@@ -570,6 +571,15 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	assertEndToEndReachReadAndControls(t, f, proj, rootRef, outputViews, sess, pointer)
 }
 
+// Exercise the installed renderer before measuring foreground navigation,
+// just as testsetup/guidance does. This loads the shared prompt catalog
+// without touching the navigation templates, source catalog or output views.
+func warmNavigationGuidance(t *testing.T) {
+	t.Helper()
+	_, err := guidance.RenderTodayLine(t.Context(), time.Now(), "")
+	testutil.FailErr(t, "load guidance catalog", err)
+}
+
 func setupEndToEndSourceNavFixture(t *testing.T) (
 	*programtest.Fixture,
 	*project.Project,
@@ -581,6 +591,7 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 ) {
 	t.Helper()
 	f, _, proj := documentProgram(t)
+	warmNavigationGuidance(t)
 	pkgDir := filepath.Join(f.Dir, "pkg")
 	callerDir := filepath.Join(f.Dir, "caller")
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))

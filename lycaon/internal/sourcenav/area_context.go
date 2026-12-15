@@ -248,9 +248,8 @@ func evaluateAreaContext(
 			SampleNames:     best.sampleNames,
 			NearestGuides:   best.nearestGuides,
 		}
-		if reachRes.Coverage.Complete && req.BindCalls {
-			list.bindCalls(evalCtx, captures.PreparedCalls(evalCtx, req))
-		}
+		list.selectWarm(evalCtx, captures, req)
+		reachRes = list.Result
 		view = publish(req, list)
 	}
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {

@@ -49,6 +49,21 @@ type targetEvidence struct {
 	result graph.CallResult
 }
 
+// A complete name selection can miss every alias. Advertise a pending
+// binding pass on the same pointer, only when the host can actually follow it.
+func (l *ReachListInput) selectWarm(ctx context.Context, captures *navcapture.CaptureIndex, req navcapture.ReachRequest) {
+	if !req.BindCalls || !l.Result.Coverage.Complete || len(l.targets) == 0 {
+		return
+	}
+	p := captures.PreparedCalls(ctx, req)
+	if p == nil && captures.MayRecover(req) {
+		cov := &l.Result.Coverage
+		cov.State, cov.Complete, cov.PartialReason = "partial", false, "bindings_pending"
+		return
+	}
+	l.bindCalls(ctx, p)
+}
+
 func (l *ReachListInput) bindCalls(ctx context.Context, p *navcapture.PreparedCalls) {
 	l.bindings = nil
 	l.prepared = p

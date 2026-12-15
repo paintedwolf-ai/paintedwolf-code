@@ -98,6 +98,7 @@ type captureCacheKey struct {
 }
 
 type captureCacheEntry struct {
+	rich    *cachedSyntax
 	key     captureCacheKey
 	capture FileCapture
 	bytes   int64
@@ -114,10 +115,11 @@ type captureFlight struct {
 // CaptureIndex owns the bounded per-scope/per-revision capture cache and shared
 // background preparation flights for source navigation.
 type CaptureIndex struct {
-	mu      sync.Mutex
-	entries map[captureCacheKey]*list.Element
-	order   *list.List
-	flights map[captureCacheKey]*captureFlight
+	attempts map[string]recoveryAttempt
+	mu       sync.Mutex
+	entries  map[captureCacheKey]*list.Element
+	order    *list.List
+	flights  map[captureCacheKey]*captureFlight
 	// scopeInvalidationGens tracks a local scope invalidation generation per
 	// scopeID that advances only on explicit InvalidateScope calls. It is
 	// distinct from repochange filesystem freshness: snapshot/content pins
@@ -451,6 +453,7 @@ func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weigh
 	if existing := idx.entries[key]; existing != nil {
 		old := existing.Value.(*captureCacheEntry)
 		idx.bytes -= old.bytes
+		old.rich = nil
 		old.capture = cap
 		old.bytes = weight
 		idx.bytes += weight

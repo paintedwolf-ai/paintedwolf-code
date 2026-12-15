@@ -129,6 +129,7 @@ func (idx *CaptureIndex) keepPrepared(build *snapshotBuild, v *callSnapshot) boo
 	if len(idx.prepared) >= 8 {
 		retire(oldest)
 	}
+	delete(idx.attempts, build.key)
 	idx.prepared[build.key] = v
 	v.used = time.Now()
 	v.timer = time.AfterFunc(time.Minute, func() { idx.evictBindings(func(other *callSnapshot) bool { return other == v }) })
@@ -160,6 +161,19 @@ func (idx *CaptureIndex) ClearBindings(session string) {
 		return
 	}
 	idx.mu.Lock()
+	for key, attempt := range idx.attempts {
+		if attempt.session == session {
+			delete(idx.attempts, key)
+		}
+	}
+	for _, elem := range idx.entries {
+		ent := elem.Value.(*captureCacheEntry)
+		if ent.rich != nil && ent.rich.session == session {
+			idx.bytes -= ent.rich.bytes
+			ent.bytes -= ent.rich.bytes
+			ent.rich = nil
+		}
+	}
 	var builds []*snapshotBuild
 	for k, b := range idx.builds {
 		if b.manifest.BindingSession == session {

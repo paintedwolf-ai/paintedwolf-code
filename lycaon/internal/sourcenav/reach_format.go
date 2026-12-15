@@ -57,6 +57,9 @@ func FormatReachList(in ReachListInput) string {
 	} else {
 		fmt.Fprintf(&b, "files: analyzed=%d skipped=%d\n", cov.AnalyzedFiles, cov.SkippedFiles)
 	}
+	if len(in.targets) > 0 {
+		b.WriteString("selection: same_name\n")
+	}
 	fmt.Fprintf(&b, "matches: files=%d sites=%d\n", in.Result.DistinctFiles, in.Result.DistinctSites)
 	if cov.PartialReason != "" {
 		fmt.Fprintf(&b, "gap: %s\n", sanitizeDisplay(cov.PartialReason))

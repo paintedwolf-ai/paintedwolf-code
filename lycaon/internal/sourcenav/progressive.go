@@ -93,11 +93,18 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 		go d.withdraw()
 		return nil
 	}
+	s.registerPreparationLocked(d)
+	s.mu.Unlock()
+	return d
+}
+
+// registerPreparationLocked starts the subscriber's independent lifetime.
+// The caller still holds the generation fence. The foreground context ends
+// when Prepare returns and must not cancel a delivered subscriber.
+func (s *Service) registerPreparationLocked(d *reachDelivery) {
 	d.ctx, d.cancel = context.WithTimeout(context.Background(), preparationLifetime)
 	s.activePreps[d] = struct{}{}
 	context.AfterFunc(d.ctx, func() { s.settleReach(d, false) })
-	s.mu.Unlock()
-	return d
 }
 
 func (d *reachDelivery) current(index *navcapture.CaptureIndex) bool {

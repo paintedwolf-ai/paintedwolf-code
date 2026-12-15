@@ -141,6 +141,16 @@ func checkBindingOrder(t *testing.T, first string) {
 	if stats := cat.Captures.Stats(); stats.Parses != 5 || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
+	if first == "alias-only" {
+		// Clear the detached graph and its owned projections while preserving
+		// ordinary same-name captures. The host must offer a pointer for a fresh
+		// authorized occurrence even though its spelling lookup returns zero.
+		cat.Captures.ClearBindings(sess.ID)
+		assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("recover")), true)
+		if st := cat.Captures.Stats(); st.BackgroundBuilds != 2 || st.Parses != 10 {
+			t.Fatalf("unexpected rebind work %+v", st)
+		}
+	}
 	revoked.Store(true)
 	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, pointer); err == nil {
 		t.Fatal("revoked binding remained readable")
