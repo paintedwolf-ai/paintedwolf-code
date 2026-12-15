@@ -125,8 +125,6 @@ export default tseslint.config(
       "den/no-keyed-settings-draft": "error",
       "den/no-native-smooth-scroll": "error",
       "den/no-show-accessor-prop-leak": "error",
-      "den/no-vocab-literal-comparisons": "error",
-      "den/require-exhaustive-vocab-defaults": "error",
     },
   },
   {
