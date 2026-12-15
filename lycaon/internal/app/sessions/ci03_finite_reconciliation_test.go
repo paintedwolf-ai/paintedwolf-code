@@ -366,6 +366,7 @@ func TestCI03UnrelatedContentEventsAcrossColdToolAndWarmAdmission(t *testing.T) 
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	buildEightDirNestedCheckoutFixture(t, rootDir)
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 11}
 	}
@@ -467,6 +468,8 @@ func TestCI03OversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 5}
 	}
@@ -618,6 +621,8 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	testutil.FailErr(t, "attach failing store", files.harvest.RestoreFiles(store))
 
 	rootDir := attachCredentialRoot(t, files)
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 9}
 	}
@@ -662,7 +667,6 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	// a changed payload, and fail the vault commit: root.known MUST retain .env
 	// so the failed deletion does not disappear from the next full reconciliation.
 	files.startCredentialIndex()
-	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	testutil.FailErr(t, "remove .env", os.Remove(envPath))
 	testutil.FailErr(t, "add .env.next", os.WriteFile(filepath.Join(rootDir, ".env.next"), []byte("NEXT=vault-write-trigger-2222\n"), 0o600))
 	store.failSet.Store(true)
@@ -715,6 +719,7 @@ func TestCI03MultiRootRecheckAndRootReplacement(t *testing.T) {
 	testutil.FailErr(t, "seed root A .env", os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-v1-1111\n"), 0o600))
 	testutil.FailErr(t, "seed root B .env", os.WriteFile(filepath.Join(rootB, ".env"), []byte("TOKEN=root-b-v1-2222\n"), 0o600))
 
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 3}
 	}
@@ -753,6 +758,7 @@ func TestCI03AnchoredSymlinksPrivateDirsAndCaseSemantics(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 21}
 	}
@@ -837,6 +843,7 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 	t.Run("swap-before-open-invalidates-and-repairs-without-counting-unproven-open", func(t *testing.T) {
 		files := credentialFilesFixture(t)
 		rootDir := attachCredentialRoot(t, files)
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 31}
@@ -892,6 +899,7 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 	t.Run("swap-dir-before-seed-blocks-uncertain-admission", func(t *testing.T) {
 		files := credentialFilesFixture(t)
 		rootDir := attachCredentialRoot(t, files)
+		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 32}
@@ -949,6 +957,8 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 func runCI03WideDirStreamingSubtest(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
 	}
@@ -1151,6 +1161,7 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 		testutil.FailErr(t, "attach root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 			ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 		}))
+		files.index.register = noNativeCredentialRegistration
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 51}
 		}
@@ -1203,6 +1214,7 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 		rootB := t.TempDir()
 		testutil.FailErr(t, "seed root A", os.WriteFile(filepath.Join(rootA, ".env"), []byte("TOKEN=root-a-1111\n"), 0o600))
 		testutil.FailErr(t, "seed root B", os.WriteFile(filepath.Join(rootB, ".env"), []byte("TOKEN=root-b-2222\n"), 0o600))
+		files.index.register = noNativeCredentialRegistration
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 52}
 		}
@@ -1261,6 +1273,7 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 		testutil.FailErr(t, "attach symlinked root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 			ID: "r1", ProjectID: "proj-1", Path: rootPath, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 		}))
+		files.index.register = noNativeCredentialRegistration
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 53}
 		}
@@ -1309,6 +1322,7 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
 	buildEightDirNestedCheckoutFixture(t, rootDir)
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 61}
 	}
