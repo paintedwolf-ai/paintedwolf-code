@@ -101,13 +101,14 @@ type WatchCoverage struct {
 	stream uint64
 }
 
-// Registration identifies one binding in this process, or zero if unknown.
-// A saved registration is meaningful only with the corresponding boot epoch.
-func (c WatchCoverage) Registration() uint64 { return c.stream }
+// Continuity identifies uninterrupted coverage in this process. Zero means
+// unknown. Replacing a watch or restoring truncated coverage starts a new
+// interval. Persist this token only with its corresponding boot epoch.
+func (c WatchCoverage) Continuity() uint64 { return c.stream }
 
-// SameStream reports whether two snapshots came from the same registration.
+// SameContinuity reports whether snapshots share one coverage interval.
 // Check Complete separately. An alias can move between equal numeric epochs.
-func (c WatchCoverage) SameStream(other WatchCoverage) bool {
+func (c WatchCoverage) SameContinuity(other WatchCoverage) bool {
 	return c.stream != 0 && c.stream == other.stream
 }
 
