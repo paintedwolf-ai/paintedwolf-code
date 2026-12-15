@@ -194,11 +194,13 @@ func TestDualReachDeliveryAndRecall(t *testing.T) {
 		},
 	}
 	manager.SetReachAuthorizer(provider.authorizeReach)
-	raw, err := f.Call(t, t.Context(), "cat pkg/target.go")
+	captureCtx := functionalNavigation(t)
+	raw, err := f.Call(t, captureCtx, "cat pkg/target.go")
 	testutil.FailErr(t, "cat target", err)
 	schemas := reachSchemas(t)
 	reach := toolreach.Offered([]string{"command", "recall"}).WithSchemas(schemas).WithPrograms(func(name string) bool { return name == "cat" }).WithProjectRoots(1, true)
-	ctx := guidance.WithAdvisoryDeliveryMeta(toolreach.WithRequest(t.Context(), reach), guidance.AdvisoryDeliveryMeta{
+	checkCaptureClock(t, captureCtx, last().Facts.SourceNav)
+	ctx := guidance.WithAdvisoryDeliveryMeta(toolreach.WithRequest(captureCtx, reach), guidance.AdvisoryDeliveryMeta{
 		SessionID: sess.ID, ProjectID: proj.ID, TurnID: "turn-dual", CallerID: sess.ID, OccurrenceKey: "dual", SessionOutputDir: f.OutputDir,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})

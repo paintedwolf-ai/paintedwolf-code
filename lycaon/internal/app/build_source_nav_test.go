@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -205,23 +206,34 @@ func checkReachSummaryGrant(t *testing.T, ctx context.Context, provider workspac
 	roots[0] = original
 }
 
-// Keep real SQL, disk, renderer and delivery, controlling only foreground
-// expiration. The deadline ceiling is exercised under virtual time.
-func functionalNavigation(t *testing.T, captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
+// Hold only optional navigation time across the real command, renderer
+// and storage paths. Default clock expiration is tested with synctest.
+func functionalNavigation(t *testing.T) context.Context {
 	t.Helper()
-	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
-		if deadline.IsZero() {
-			t.Errorf("invalid requested navigation deadline %v", deadline)
+	instant := time.Now()
+	return sourcenav.WithForegroundClock(t.Context(), func() time.Time { return instant }, func(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+		if !deadline.After(instant) || deadline.After(instant.Add(sourcenav.DefaultForegroundBudget)) {
+			t.Errorf("invalid foreground deadline %v", deadline)
 		}
 		child, cancel := context.WithCancel(ctx)
-		cancelled := false
+		var released atomic.Bool
 		t.Cleanup(func() {
-			if !cancelled || child.Err() == nil {
+			if !released.Load() || child.Err() == nil {
 				t.Error("foreground navigation context still active")
 			}
 		})
-		return child, func() { cancel(); cancelled = true }
+		return child, func() { cancel(); released.Store(true) }
 	})
+}
+
+// Check the producer actually used the invocation clock. A command silently
+// falling back to the system timer would reintroduce a machine-speed test.
+func checkCaptureClock(t *testing.T, ctx context.Context, nav guidance.SourceNavObservation) {
+	t.Helper()
+	want := sourcenav.ForegroundNow(ctx).Add(sourcenav.DefaultForegroundBudget)
+	if !nav.CaptureDeadline.Equal(want) {
+		t.Fatalf("command capture deadline %v, want %v", nav.CaptureDeadline, want)
+	}
 }
 
 func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectroot.RootRef, sourcenav.EvaluateInput) {
@@ -370,9 +382,9 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	views.SetReachAuthorizer(provider.authorizeReach)
 	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, text string) (string, error) { return text, nil }}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
-	svc := functionalNavigation(t, cat.Captures, provider, publisher)
+	svc := sourcenav.NewService(cat.Captures, provider, publisher)
 
-	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+	ctx := guidance.WithAdvisoryDeliveryMeta(functionalNavigation(t), guidance.AdvisoryDeliveryMeta{
 		SessionID: sess.ID,
 		ProjectID: sess.ProjectID,
 		TurnID:    "turn-1",
@@ -437,7 +449,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gated.release) })
 	defer release()
-	readySvc := functionalNavigation(t, captures, gated, publisher)
+	readySvc := sourcenav.NewService(captures, gated, publisher)
 	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
 
 	ptr, final := checkSharedColdReach(t, ctx, tc, writeIn, rootID, captures, readySvc, gated, release)
@@ -583,7 +595,8 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	f, proj, rootRef, outputViews, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
 
 	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
-	raw1, err := f.Call(t, t.Context(), "cat pkg/target.go")
+	captureCtx := functionalNavigation(t)
+	raw1, err := f.Call(t, captureCtx, "cat pkg/target.go")
 	testutil.FailErr(t, "real command cat pkg/target.go", err)
 	lastOut := getLastOut()
 	if lastOut == nil || len(lastOut.Facts.SourceNav.AreaReads) == 0 {
@@ -591,7 +604,8 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	}
 
 	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
-	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+	checkCaptureClock(t, captureCtx, lastOut.Facts.SourceNav)
+	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(captureCtx, guidance.AdvisoryDeliveryMeta{
 		SessionID:        sess.ID,
 		ProjectID:        proj.ID,
 		TurnID:           "turn-e2e-1",
@@ -679,7 +693,7 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 		outputViews: outputViews,
 		screenText:  func(_ context.Context, _, text string) (string, error) { return text, nil },
 	}
-	navSvc := functionalNavigation(t, cat.Captures, provider, publisher)
+	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
 
 	moduleRoot := configlayout.FindModuleRoot()
@@ -835,7 +849,7 @@ func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
 			t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 			root := t.TempDir()
 			sess := &api.Session{ID: "sess", ProjectID: "project"}
-			ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{SessionID: sess.ID, ProjectID: sess.ProjectID})
+			ctx := guidance.WithAdvisoryDeliveryMeta(functionalNavigation(t), guidance.AdvisoryDeliveryMeta{SessionID: sess.ID, ProjectID: sess.ProjectID})
 			provider := workspaceManifestProvider{
 				getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
 				getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
@@ -893,7 +907,7 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 			release := sync.OnceFunc(func() { close(gated.release) })
 			defer release()
-			service := functionalNavigation(t, captures, gated, publisher)
+			service := sourcenav.NewService(captures, gated, publisher)
 			defer service.ClearSession(input.SessionID)
 			pending, ok := service.Prepare(ctx, input)
 			if !ok || pending.Note.Pointer == "" || pending.Note.CoverageComplete {
@@ -941,7 +955,7 @@ func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceMan
 				request.Observation.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
 			}
 			captures := navcapture.NewCaptureIndex(nil, nil, 0, 0)
-			service := functionalNavigation(t, captures, provider, publisher)
+			service := sourcenav.NewService(captures, provider, publisher)
 			defer service.ClearSession(request.SessionID)
 			candidate, ok := service.Prepare(callCtx, request)
 			stats := captures.Stats()
@@ -1015,7 +1029,7 @@ func TestEditorCommittedWriteDeliveryAndReach(t *testing.T) {
 	if out == nil || len(out.Facts.SourceNav.Writes) != 1 {
 		t.Fatalf("missing or duplicate editor write: %s", raw)
 	}
-	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+	ctx := guidance.WithAdvisoryDeliveryMeta(functionalNavigation(t), guidance.AdvisoryDeliveryMeta{
 		SessionID: sess.ID, ProjectID: proj.ID, TurnID: "turn-write", CallerID: sess.ID, OccurrenceKey: "write", SessionOutputDir: f.OutputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
 	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))

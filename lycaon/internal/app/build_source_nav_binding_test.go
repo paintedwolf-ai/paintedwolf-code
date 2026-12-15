@@ -133,7 +133,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	gate := &heldCallFile{reads: make(map[string]int), workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gate.release) })
 	defer release()
-	svc := functionalNavigation(t, cat.Captures, gate, publisher)
+	svc := sourcenav.NewService(cat.Captures, gate, publisher)
 	t.Cleanup(func() { svc.ClearSession(sess.ID) })
 	pf.SetSourceNav(svc)
 	_, err := cat.Snapshot(t.Context(), proj.ID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
@@ -142,7 +142,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID}, Host: tools.InvocationHost{SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
 	var delayed sourcenav.PendingNote
 	deliver := func(occurrence string) string {
-		ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		ctx := guidance.WithAdvisoryDeliveryMeta(functionalNavigation(t), guidance.AdvisoryDeliveryMeta{
 			SessionID: sess.ID, ProjectID: proj.ID, CallerID: sess.ID, TurnID: occurrence, OccurrenceKey: occurrence, SessionOutputDir: f.OutputDir,
 			Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 		})
@@ -168,6 +168,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 			result, err := f.Call(t, ctx, command)
 			testutil.FailErr(t, "read declaration", err)
 			raw, facts = result, getLast().Facts
+			checkCaptureClock(t, ctx, facts.SourceNav)
 			facts.SourceNav.AreaReads = append(facts.SourceNav.AreaReads, facts.SourceNav.AreaReads...)
 		}
 		out, delivered := pf.AfterTool(ctx, sess, "command", map[string]any{"command": command}, raw, 1, facts)

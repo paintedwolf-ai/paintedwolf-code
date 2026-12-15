@@ -16,7 +16,7 @@ import (
 func TestPrepareReusesAuthorizedParseAcrossInterveningSettlementDelay(t *testing.T) {
 	t.Parallel()
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	src := []byte("package sample\n\nfunc Target() int {\n\treturn 42\n}\n")
 	parsed := &guidance.SourceNavParsedUnits{
 		RootID:   "r1",
@@ -32,7 +32,7 @@ func TestPrepareReusesAuthorizedParseAcrossInterveningSettlementDelay(t *testing
 	// tool/settlement time elapsed past CaptureDeadline. Because CaptureWorkElapsed
 	// is still under the 25ms foreground budget and the authorized parse succeeded,
 	// Prepare must reuse ParsedUnits and still deliver SOURCE_READ_CONTEXT.
-	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+	cand, ok := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 		SessionID: "s-reuse",
 		TurnID:    "t1",
 		CallerID:  "coordinator",
@@ -103,8 +103,8 @@ func TestPrepareExhaustedBudgetAndExpiredDeadlineDoNotRetryAndPreserveSettlement
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := functionalService(nil, nil, nil)
-			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+			svc := sourcenav.NewService(nil, nil, nil)
+			cand, ok := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 				SessionID:   "s-exp",
 				TurnID:      "t1",
 				CallerID:    "coordinator",
@@ -120,7 +120,7 @@ func TestPrepareExhaustedBudgetAndExpiredDeadlineDoNotRetryAndPreserveSettlement
 
 			// Reading the remaining line of Alpha in the same turn must see lines 3-4
 			// as already delivered, so the union now covers 3-6 and suppresses the note.
-			followUp, ok2 := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+			followUp, ok2 := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 				SessionID: "s-exp",
 				TurnID:    "t1",
 				CallerID:  "coordinator",
@@ -173,8 +173,8 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := functionalService(nil, nil, nil)
-			cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+			svc := sourcenav.NewService(nil, nil, nil)
+			cand, ok := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 				SessionID: "s-mismatch",
 				TurnID:    "t1",
 				CallerID:  "coordinator",
@@ -202,7 +202,7 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	t.Parallel()
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	// SourceBytes contains a function that would emit a note if reparsed, but
 	// matching ParsedUnits explicitly records a completed parse with zero units.
 	src := []byte("package sample\n\nfunc WouldEmitIfReparsed() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
@@ -214,7 +214,7 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 		Units:    nil,
 	}
 
-	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+	cand, ok := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 		SessionID: "s-empty-units",
 		TurnID:    "t1",
 		CallerID:  "coordinator",
@@ -243,7 +243,7 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
 	t.Parallel()
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	src := []byte("package sample\n\nfunc Target() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
 	parsed := &guidance.SourceNavParsedUnits{
 		RootID:   "r1",
@@ -258,7 +258,7 @@ func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
 	// Once optional budget is exhausted, Prepare must never perform post-deadline
 	// evaluation even when valid cached ParsedUnits exist; it preserves only
 	// delivered-line settlement.
-	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+	cand, ok := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 		SessionID: "s-no-post-deadline",
 		TurnID:    "t1",
 		CallerID:  "coordinator",
@@ -364,4 +364,80 @@ func checkSettlementLifetime(t *testing.T, mode string) {
 		default:
 		}
 	}
+}
+
+// The same invocation budget governs parser, area scan and post-invoke work.
+// Drive real deadlines under virtual time, independent of machine speed.
+func TestForegroundAdmissionAcrossStages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const total = sourcenav.DefaultForegroundBudget
+		const tick = total / 5
+		now := time.Now()
+		// A deadline can elapse before its cancellation callback runs.
+		// Even then no capture, child timer, or evidence may be admitted.
+		parentBeforeCallback, clear := context.WithTimeout(t.Context(), tick)
+		defer clear()
+		late := sourcenav.WithForegroundClock(parentBeforeCallback, func() time.Time { return now.Add(tick) }, func(context.Context, time.Time) (context.Context, context.CancelFunc) {
+			t.Fatal("started navigation after parent deadline")
+			return nil, nil
+		})
+		unstarted := guidance.SourceNavObservation{}
+		if _, drop, ok := (sourcenav.ForegroundBudget{}).Begin(late, &unstarted); ok {
+			drop()
+			t.Fatal("admitted expired parent")
+		}
+		if !unstarted.CaptureDeadline.IsZero() || late.Err() != nil {
+			t.Fatal("unexpected timer or parent cancellation")
+		}
+		for _, c := range []context.Context{sourcenav.WithForegroundClock(late, nil, context.WithDeadline), sourcenav.WithForegroundClock(late, time.Now, nil)} {
+			if sourcenav.ForegroundActive(c) {
+				t.Fatal("partial clock replaced parent deadline authority")
+			}
+		}
+		parent, stop := context.WithTimeout(t.Context(), tick)
+		defer stop()
+		// A child's configured limit cannot extend a parent's deadline.
+		nav := guidance.SourceNavObservation{}
+		ctx, cancel, ok := (sourcenav.ForegroundBudget{Total: total * 2}).Begin(parent, &nav)
+		if !ok {
+			t.Fatal("initial read refused")
+		}
+		defer cancel()
+		if end, limited := ctx.Deadline(); !limited || !end.Equal(now.Add(tick)) || !nav.CaptureDeadline.Equal(now.Add(total)) {
+			t.Fatalf("parent deadline %v, capture %v", end, nav.CaptureDeadline)
+		}
+		<-ctx.Done()
+		if ctx.Err() != context.DeadlineExceeded || sourcenav.ForegroundActive(ctx) {
+			t.Fatal("expired parse still active")
+		}
+		budget := sourcenav.ForegroundBudget{Total: 4 * tick, Reserve: tick, Limit: tick}
+		nav.CaptureWorkElapsed = tick
+		area, release, ok := budget.Begin(t.Context(), &nav)
+		if !ok {
+			t.Fatal("area scan refused")
+		}
+		defer release()
+		if end, limited := area.Deadline(); !limited || !end.Equal(time.Now().Add(tick)) {
+			t.Fatalf("area deadline %v", end)
+		}
+		<-area.Done()
+		time.Sleep(total)
+		nav.CaptureWorkElapsed = 2 * tick
+		budget.Limit = 0
+		evaluation, finish, ok := budget.Begin(t.Context(), &nav)
+		if !ok {
+			t.Fatal("idle settlement consumed active work")
+		}
+		finish()
+		if end, limited := evaluation.Deadline(); !limited || !end.Equal(time.Now().Add(tick)) || evaluation.Err() != context.Canceled || !nav.CaptureDeadline.Equal(now.Add(total)) {
+			t.Fatalf("lost cancellation, reserve or initial pin: %v %v %+v", end, evaluation.Err(), nav)
+		}
+		for _, charged := range []time.Duration{-tick, 0, 3 * tick, 4 * tick, total} {
+			nav.CaptureWorkElapsed = charged
+			if _, drop, admitted := budget.Begin(t.Context(), &nav); admitted {
+				drop()
+				t.Fatalf("admitted expired or invalid charge %v", charged)
+			}
+		}
+	})
 }
