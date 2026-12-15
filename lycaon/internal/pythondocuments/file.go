@@ -20,6 +20,8 @@ type overlayFile struct {
 	readOpID         string
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
+	readSnapshot     []byte
+	hasReadSnapshot  bool
 
 	mu     sync.Mutex
 	offset int64
@@ -40,6 +42,13 @@ func (f *overlayFile) canWrite() bool {
 	return f.flags&(pythonruntime.OpenWrite|pythonruntime.OpenAppend) != 0
 }
 
+func (f *overlayFile) readableDataLocked() []byte {
+	if f.hasReadSnapshot {
+		return f.readSnapshot
+	}
+	return f.node.data
+}
+
 func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -51,12 +60,13 @@ func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoEISDIR
 	}
-	if f.offset >= int64(len(f.node.data)) {
+	data := f.readableDataLocked()
+	if f.offset >= int64(len(data)) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoSuccess
 	}
 	start := f.offset
-	n := copy(p, f.node.data[f.offset:])
+	n := copy(p, data[f.offset:])
 	f.offset += int64(n)
 	f.node.mu.Unlock()
 
@@ -88,11 +98,18 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 		grown := make([]byte, end)
 		copy(grown, f.node.data)
 		f.node.data = grown
+		f.node.dataShared = false
+	} else if f.node.dataShared {
+		detached := make([]byte, len(f.node.data))
+		copy(detached, f.node.data)
+		f.node.data = detached
+		f.node.dataShared = false
 	}
 	n := copy(f.node.data[f.offset:], p)
 	f.offset += int64(n)
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()
+	f.node.mtimeExplicit = false
 	if f.node.writeOriginFrame == nil && f.writeOriginFrame != nil {
 		f.node.writeOriginFrame = f.writeOriginFrame
 	}
@@ -125,7 +142,7 @@ func (f *overlayFile) SeekGuest(offset int64, whence int) (int64, pythonruntime.
 		base = f.offset
 	case io.SeekEnd:
 		f.node.mu.Lock()
-		base = int64(len(f.node.data))
+		base = int64(len(f.readableDataLocked()))
 		f.node.mu.Unlock()
 	default:
 		return 0, pythonruntime.ErrnoEINVAL
@@ -158,13 +175,16 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	curLen := int64(len(f.node.data))
 	if size < curLen {
 		f.node.data = append([]byte(nil), f.node.data[:size]...)
+		f.node.dataShared = false
 	} else if size > curLen {
 		grown := make([]byte, size)
 		copy(grown, f.node.data)
 		f.node.data = grown
+		f.node.dataShared = false
 	}
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()
+	f.node.mtimeExplicit = false
 	if f.node.parentOpID == "" && f.parentOpID != "" {
 		f.node.parentOpID = f.parentOpID
 	}
@@ -224,9 +244,19 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 	size := int64(len(f.node.data))
 	f.node.mu.Unlock()
 
-	if target.Namespace == pythonruntime.NamespaceWorkspace && f.canWrite() {
+	if target.Namespace == pythonruntime.NamespaceWorkspace {
 		f.adapter.mu.Lock()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame)
+		if f.canWrite() {
+			f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame)
+		} else {
+			k := f.adapter.canonicalKey(target)
+			if ro, ok := f.adapter.readObjects[k]; ok && ro == f.node {
+				ro.openReadHandles--
+				if ro.openReadHandles <= 0 {
+					delete(f.adapter.readObjects, k)
+				}
+			}
+		}
 		f.adapter.mu.Unlock()
 	}
 	return pythonruntime.ErrnoSuccess

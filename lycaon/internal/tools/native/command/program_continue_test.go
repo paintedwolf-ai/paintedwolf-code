@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -64,22 +65,26 @@ func TestProgramContinuationPreservesSequenceAndOutput(t *testing.T) {
 			defer cancel()
 			done := make(chan callResult, 1)
 			go func() {
+				defer close(done)
 				s, e := f.CallArgs(t, caller, map[string]any{"command": "server; later"})
 				done <- callResult{s, e}
 			}()
-			<-approval.entered
+			awaitProgramSignal(t, "approval checkpoint", approval.entered, done)
 			const approvalWait = 50 * time.Second
 			clock.Advance(approvalWait)
 			close(approval.answer)
-			<-entered
+			awaitProgramSignal(t, "evaluator entry", entered, done)
 			clock.Advance(toolcontract.ProgramInlineWait - time.Second)
 			select {
-			case got := <-done:
+			case got, ok := <-done:
+				if !ok {
+					t.Fatal("returned early without result")
+				}
 				t.Fatalf("returned early: %+v", got)
 			default:
 			}
 			clock.Advance(time.Second)
-			got := <-done
+			got := awaitProgramResult(t, done)
 			testutil.FailErr(t, "continue program", got.err)
 			var running command.RunningProgramResult
 			testutil.FailErr(t, "decode handle", json.Unmarshal([]byte(got.content), &running))
@@ -176,12 +181,13 @@ func TestProgramContinuationRegistrationFailureInterruptsOriginal(t *testing.T) 
 	testutil.FailErr(t, "close continuation registry", f.Background.Lifecycle.Close(t.Context()))
 	done := make(chan callResult, 1)
 	go func() {
+		defer close(done)
 		s, e := f.CallArgs(t, t.Context(), map[string]any{"command": "server"})
 		done <- callResult{s, e}
 	}()
-	<-entered
+	awaitProgramSignal(t, "evaluator entry", entered, done)
 	clock.Advance(toolcontract.ProgramInlineWait)
-	got := <-done
+	got := awaitProgramResult(t, done)
 	if got.err == nil {
 		t.Fatal("closed registry returned a running handle")
 	}
@@ -204,11 +210,15 @@ func TestProgramContinuationCallerCancellationStaysInline(t *testing.T) {
 	caller, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan callResult, 1)
-	go func() { s, e := f.CallArgs(t, caller, map[string]any{"command": "server"}); done <- callResult{s, e} }()
-	<-entered
+	go func() {
+		defer close(done)
+		s, e := f.CallArgs(t, caller, map[string]any{"command": "server"})
+		done <- callResult{s, e}
+	}()
+	awaitProgramSignal(t, "evaluator entry", entered, done)
 	cancel()
 	clock.Advance(toolcontract.ProgramInlineWait)
-	got := <-done
+	got := awaitProgramResult(t, done)
 	if strings.Contains(got.content, `"handle"`) {
 		t.Fatalf("canceled call promoted: %s", got.content)
 	}
@@ -228,6 +238,9 @@ func TestProgramContinuationRunsRemainingStatementsOnce(t *testing.T) {
 		prepare := operation.Prepare
 		operation.Prepare = func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 			prepared, err := prepare(ctx, paths, dispatch, request)
+			if err != nil {
+				return command.NativePrepared{}, err
+			}
 			prepared.Invoke = func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				calls++
 				close(entered)
@@ -238,20 +251,24 @@ func TestProgramContinuationRunsRemainingStatementsOnce(t *testing.T) {
 				}
 				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
 			}
-			return prepared, err
+			return prepared, nil
 		}
-		return map[string]command.NativeOperation{"head": operation}
+		return map[string]command.NativeOperation{
+			"echo": echoLineOperation(),
+			"head": operation,
+		}
 	}})
 	clock := programtest.NewManualClock()
 	f.Runtime.Clock = clock
 	done := make(chan callResult, 1)
 	go func() {
+		defer close(done)
 		s, e := f.Call(t, t.Context(), "echo listening; head; echo later; exit 7")
 		done <- callResult{s, e}
 	}()
-	<-entered
+	awaitProgramSignal(t, "head invocation", entered, done)
 	clock.Advance(toolcontract.ProgramInlineWait)
-	got := <-done
+	got := awaitProgramResult(t, done)
 	testutil.FailErr(t, "return continued evaluator", got.err)
 	var running command.RunningProgramResult
 	testutil.FailErr(t, "decode continued evaluator", json.Unmarshal([]byte(got.content), &running))
@@ -295,4 +312,59 @@ func continuationStreams(t *testing.T, f *programtest.Fixture, handle string) (s
 		}
 	}
 	return stdout.String(), stderr.String()
+}
+
+func echoLineOperation() command.NativeOperation {
+	return command.NativeOperation{
+		Tool: "read",
+		Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+			bound, err := commandprogram.CatalogBinder{}.Bind(catalogSpec("echo"), req.Argv)
+			if err != nil {
+				return command.NativePrepared{}, err
+			}
+			line := strings.Join(req.Argv.Values()[1:], " ") + "\n"
+			return command.NativePrepared{
+				Review: bound.Review("read"),
+				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					if _, err := io.WriteString(streams.Output, line); err != nil {
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+					}
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+				},
+			}, nil
+		},
+	}
+}
+
+func awaitProgramSignal[T any](t *testing.T, label string, signal <-chan T, done <-chan callResult) T {
+	t.Helper()
+	select {
+	case v := <-signal:
+		return v
+	case got, ok := <-done:
+		if !ok {
+			t.Fatalf("command call exited before %s without returning a result", label)
+		}
+		t.Fatalf("command call exited before %s: err=%v content=%q", label, got.err, got.content)
+		var zero T
+		return zero
+	case <-t.Context().Done():
+		t.Fatalf("timed out waiting for %s: %v", label, t.Context().Err())
+		var zero T
+		return zero
+	}
+}
+
+func awaitProgramResult(t *testing.T, done <-chan callResult) callResult {
+	t.Helper()
+	select {
+	case got, ok := <-done:
+		if !ok {
+			t.Fatal("command call exited without returning a result")
+		}
+		return got
+	case <-t.Context().Done():
+		t.Fatalf("timed out waiting for command call: %v", t.Context().Err())
+		return callResult{}
+	}
 }

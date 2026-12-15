@@ -67,6 +67,12 @@ Feedback preserves completed and uncertain effects, work that never started, and
 
 Command output reaches the model as printed, split into metadata, stderr and stdout; nothing strips or relabels it, and a JSON object a program prints supplies no host identity.
 
+### Portable Python outside-path advisory
+
+Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses post-activation operations outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Unmatched `stat`/`lstat` return `ENOENT` (recorded except on exact non-root strict ancestors of active mounts so `Path.resolve()` stays quiet; explicit ancestor `stat` is also silent), while open, enumeration, `readlink`, and mutations return `EACCES` and always record.
+
+Facts are bounded before projection: `python_outside_attempts` (saturating 32-bit count across Python runs in the call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes; >4096-byte paths withheld; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or `"its mounted folders"`), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
+
 ## Assistant text beside tool calls
 
 A coordinator's text accompanying tool calls is user-facing on a surface that publishes mid-turn text: the host publishes it as an agent note when it passes the [mid-turn audit](grounding.md#mid-turn-notes), and otherwise withholds it and tells the model why. On every other surface and in every worker it is private working context, and the system notice says which applies. The host never classifies the wording, so a provider with no reasoning channel gets the same rule.

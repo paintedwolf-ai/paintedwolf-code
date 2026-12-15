@@ -32,13 +32,18 @@ type watchLoss struct {
 	regID uint64
 }
 
+type backendEvent struct {
+	event fsnotify.Event
+	regID uint64
+}
+
 type backendStream interface {
 	Add(path string) (uint64, error)
 	Remove(path string) error
 	Has(path string) bool
 	WatchList() []string
 	Close() error
-	Events() <-chan fsnotify.Event
+	Events() <-chan backendEvent
 	Errors() <-chan error
 	Lost() <-chan watchLoss
 }
@@ -288,19 +293,19 @@ func (m *fsnotifyMux) dispatch(fw backendStream) {
 				events = nil
 				continue
 			}
-			m.route(ev)
+			m.route(fw, ev)
 		case err, ok := <-errs:
 			if !ok {
 				errs = nil
 				continue
 			}
-			m.broadcast(err)
+			m.broadcast(fw, err)
 		case loss, ok := <-lost:
 			if !ok {
 				lost = nil
 				continue
 			}
-			m.handleLost(loss)
+			m.handleLost(fw, loss)
 		}
 	}
 }
@@ -308,9 +313,12 @@ func (m *fsnotifyMux) dispatch(fw backendStream) {
 // handleLost delivers a root-scoped watch-loss error only when the loss matches
 // the stream path's active registration ID, so a delayed loss from an older
 // registration never harms a fresh rebind or unrelated surviving roots.
-func (m *fsnotifyMux) handleLost(loss watchLoss) {
+func (m *fsnotifyMux) handleLost(fw backendStream, loss watchLoss) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fw != fw {
+		return
+	}
 	if loss.path == m.sentinelStream {
 		m.interruptSentinelsLocked(SettleUnproven)
 		return
@@ -329,14 +337,23 @@ func (m *fsnotifyMux) handleLost(loss watchLoss) {
 
 // route delivers an event to every root registered on the event's directory or
 // on the named path itself, renamed into that root's spelling.
-func (m *fsnotifyMux) route(ev fsnotify.Event) {
+func (m *fsnotifyMux) route(fw backendStream, be backendEvent) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fw != fw {
+		return
+	}
+	ev := be.event
 	if m.handleSentinelEventLocked(ev.Name) {
 		return
 	}
 	delivered := map[*fsnotifyPlatformWatcher]struct{}{}
 	for _, stream := range []string{filepath.Dir(ev.Name), ev.Name} {
+		if be.regID != 0 {
+			if currentReg, ok := m.routeReg[stream]; !ok || currentReg != be.regID {
+				continue
+			}
+		}
 		for w, path := range m.routes[stream] {
 			if _, ok := delivered[w]; ok {
 				continue
@@ -355,9 +372,12 @@ func (m *fsnotifyMux) route(ev fsnotify.Event) {
 
 // broadcast reports a stream error to every root: a dropped kernel queue or a
 // failed stream may have hidden any root's writes.
-func (m *fsnotifyMux) broadcast(err error) {
+func (m *fsnotifyMux) broadcast(fw backendStream, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fw != fw {
+		return
+	}
 	m.interruptSentinelsLocked(SettleUnproven)
 	for w := range m.roots {
 		w.sendError(err)
