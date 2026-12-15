@@ -16,10 +16,12 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -40,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/history"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -416,7 +419,7 @@ func pc11CheckpointLabel(workload, producer string, coordStep, workerStep int) s
 			return fmt.Sprintf("coord_%d", coordStep)
 		}
 	case "worker_fanout":
-		if producer == string(modelcall.ProducerCoordinator) && (coordStep == 1 || coordStep == 4) {
+		if producer == string(modelcall.ProducerCoordinator) && (coordStep == 1 || coordStep == 5) {
 			return fmt.Sprintf("coord_%d", coordStep)
 		}
 		if producer == string(modelcall.ProducerWorker) && workerStep == 6 {
@@ -1063,6 +1066,10 @@ type pc11ScriptedOccurrenceSizes struct {
 	requestToolsTaskBytes      int
 	fanoutDispatch3            int
 	fanoutDispatch3Bytes       int
+	fanoutWaitWake             int
+	fanoutWaitWakeBytes        int
+	fanoutUpdateProgress       int
+	fanoutUpdateProgressBytes  int
 	updateProgress             int
 	updateProgressBytes        int
 	catModFirstMin             int // step 2: mod001.go WITH hidden sentinel
@@ -1082,6 +1089,8 @@ type pc11ScriptedOccurrenceSizes struct {
 	openaiToolCallDelta        int // command read tool_call JSON framing delta vs Anthropic tool_use
 	openaiRequestToolsDelta    int // request_tools tool_call JSON framing delta
 	openaiFanoutDispatch3Delta int // sum of 3 parallel task tool_call JSON framing deltas
+	openaiWaitDelta            int // wait tool_call JSON framing delta
+	openaiFanoutUpdProgDelta   int // worker_fanout update_progress(acknowledge_results) tool_call JSON framing delta
 	openaiUpdateProgressDelta  int // update_progress tool_call JSON framing delta
 	openaiWriteImplDelta       int // write command tool_call JSON framing delta
 	openaiRecallIndexDelta     int // recall index tool_call JSON framing delta
@@ -2423,6 +2432,101 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
+	// Derive wait park response, 3 durable worker summaries, and host loop-wake
+	// text directly from production protocol builders (wait_tool.go:208-218,
+	// summaries.go:170,207, submissions/dispatch.go:62, watch_selection.go:117).
+	fixedWakeAt := time.Date(2026, 12, 14, 10, 33, 0, 0, time.UTC)
+	waitRaw, err := literaljson.Marshal(loopwake.WaitToolResult{
+		Status:     "parked",
+		LeaseID:    "00000000-0000-4000-8000-000000000051",
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+		WakeAt:     fixedWakeAt.Format(time.RFC3339),
+		TimeoutMS:  60000,
+	})
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	waitBlocks, err := pc11ProjectGenericToolBlocks("wait", "call_wf_wait_workers", string(waitRaw))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	waitArgs := `{"conditions":[{"kind":"all_workers_idle"}]}`
+	waitWakeParts := append([]string(nil), waitBlocks...)
+	waitWakeBodyBytes := len(waitRaw)
+	for _, spec := range []struct {
+		workerName string
+		filePath   string
+		anchor     string
+		jobID      string
+		childID    string
+		msgID      string
+	}{
+		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000071", "00000000-0000-4000-8000-000000000081"},
+		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000072", "00000000-0000-4000-8000-000000000082"},
+		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000083"},
+	} {
+		brief := fmt.Sprintf("Inspected %s and verified %s.", spec.filePath, spec.anchor)
+		report := workercompletion.WorkerCompletionReport{
+			LegStatus:     "complete",
+			Brief:         brief,
+			ObjectivesMet: []string{"inspect " + spec.filePath},
+		}
+		digest := workercompletion.FormatWorkerDigest(
+			orchestration.ProfileRepoResearcher, spec.workerName, string(api.WorkerSummaryStatusComplete), brief, workercompletion.WorkerCompletionProof{}, report,
+		)
+		envText := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+			Worker:         spec.workerName,
+			JobID:          spec.jobID,
+			ChildSessionID: spec.childID,
+			AgentType:      orchestration.ProfileRepoResearcher,
+			State:          string(api.WorkerSummaryStatusComplete),
+			Summary:        brief,
+			Digest:         digest,
+			Report:         report,
+		})
+		projSummary := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
+			ID:         spec.msgID,
+			Role:       api.MessageRoleUser,
+			Origin:     api.MessageOriginHost,
+			Authority:  api.ContentAuthorityNone,
+			TrustTier:  api.ContentTrustTierTrusted,
+			Visibility: api.MessageVisibilityTranscript,
+			Content:    envText,
+			ContentParts: []api.MessageContentPart{{
+				Content:   envText,
+				Origin:    api.MessageOriginHost,
+				Authority: api.ContentAuthorityNone,
+				TrustTier: api.ContentTrustTierTrusted,
+			}},
+		}})
+		matchedSummary := ""
+		for _, pm := range projSummary {
+			if pm.ID == spec.msgID {
+				matchedSummary = pm.Content
+				break
+			}
+		}
+		if matchedSummary == "" {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("project worker summary %s returned empty", spec.workerName)
+		}
+		waitWakeParts = append(waitWakeParts, matchedSummary)
+		waitWakeBodyBytes += len(envText)
+	}
+	wakeText := loopwake.WaitEndedText(awaitstore.Condition{
+		Kind:    "all_workers_idle",
+		Outcome: "satisfied",
+		Report:  "No workers are pending or running.",
+	})
+	waitWakeParts = append(waitWakeParts, wakeText)
+	waitWakeBodyBytes += len(wakeText)
+	waitWakeTok, err := pc11CountAnthropicTurn(counter, "wait:"+waitArgs, waitWakeParts...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	oaiWaitDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(1), "wait", waitArgs)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
 	const synthProgressScopeID = "00000000-0000-4000-8000-000000000041"
 	updProgSnap := progress.ForRequest(
 		synthProgressScopeID,
@@ -2452,6 +2556,47 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	oaiUpdProgDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(1), "update_progress", updProgArgs)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	// worker_fanout step 5 update_progress acknowledges all 3 UUID worker result
+	// handles (workerrecords/rounds.go:297, update_progress.go:66-76).
+	fanoutAckHandles := []string{
+		"00000000-0000-4000-8000-000000000091",
+		"00000000-0000-4000-8000-000000000092",
+		"00000000-0000-4000-8000-000000000093",
+	}
+	fanoutUpdProgRaw, err := literaljson.Marshal(map[string]any{
+		"status":                "updated",
+		"document_changed":      true,
+		"state_changed":         true,
+		"added_item_ids":        []string{},
+		"closed_item_ids":       []string{"p1"},
+		"removed_item_ids":      []string{},
+		"acknowledged_results":  fanoutAckHandles,
+		"reconciliation_status": "reconciled",
+		"snapshot":              updProgSnap,
+	})
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	fanoutUpdProgBlocks, err := pc11ProjectGenericToolBlocks("update_progress", "call_wf_progress_done", string(fanoutUpdProgRaw))
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	fanoutUpdProgArgsBytes, err := json.Marshal(map[string]any{
+		"update":              []any{map[string]any{"id": "p1", "state": "done"}},
+		"acknowledge_results": fanoutAckHandles,
+	})
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	fanoutUpdProgArgs := string(fanoutUpdProgArgsBytes)
+	fanoutUpdProgTok, err := pc11CountAnthropicTurn(counter, "update_progress:"+fanoutUpdProgArgs, fanoutUpdProgBlocks...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	oaiFanoutUpdProgDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(1), "update_progress", fanoutUpdProgArgs)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -2507,6 +2652,10 @@ func measurePC11ScriptedOccurrences(
 		requestToolsTaskBytes:      max(1, len(reqTaskRaw)),
 		fanoutDispatch3:            fanoutTok,
 		fanoutDispatch3Bytes:       fanoutBodyBytes,
+		fanoutWaitWake:             min(chunkThreshold, waitWakeTok),
+		fanoutWaitWakeBytes:        max(1, waitWakeBodyBytes),
+		fanoutUpdateProgress:       min(chunkThreshold, fanoutUpdProgTok),
+		fanoutUpdateProgressBytes:  max(1, len(fanoutUpdProgRaw)),
 		updateProgress:             min(chunkThreshold, updProgTok),
 		updateProgressBytes:        max(1, len(updProgRaw)),
 		catModFirstMin:             modSizes.firstMin,
@@ -2526,6 +2675,8 @@ func measurePC11ScriptedOccurrences(
 		openaiToolCallDelta:        modSizes.openaiToolCallDelta,
 		openaiRequestToolsDelta:    oaiReqTaskDelta,
 		openaiFanoutDispatch3Delta: oaiFanoutDelta,
+		openaiWaitDelta:            oaiWaitDelta,
+		openaiFanoutUpdProgDelta:   oaiFanoutUpdProgDelta,
 		openaiUpdateProgressDelta:  oaiUpdProgDelta,
 		openaiWriteImplDelta:       oaiWriteImplDelta,
 		openaiRecallIndexDelta:     oaiRecIdxDelta,
@@ -3706,7 +3857,12 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 			return occ.requestToolsTask, occ.requestToolsTask
 		case 3:
 			return occ.fanoutDispatch3, occ.fanoutDispatch3
+		case 4:
+			return occ.fanoutWaitWake, occ.fanoutWaitWake
 		default:
+			if occ.fanoutUpdateProgress > 0 {
+				return occ.fanoutUpdateProgress, occ.fanoutUpdateProgress
+			}
 			return occ.updateProgress, occ.updateProgress
 		}
 	case "implementation_long":
@@ -3867,7 +4023,15 @@ func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord i
 				return occ.openaiFanoutDispatch3Delta
 			}
 			return 3 * occ.openaiToolCallDelta
+		case 4:
+			if occ.openaiWaitDelta > 0 {
+				return occ.openaiWaitDelta
+			}
+			return occ.openaiToolCallDelta
 		default:
+			if occ.openaiFanoutUpdProgDelta > 0 {
+				return occ.openaiFanoutUpdProgDelta
+			}
 			if occ.openaiUpdateProgressDelta > 0 {
 				return occ.openaiUpdateProgressDelta
 			}
@@ -3964,9 +4128,18 @@ func pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode string, step, tot
 				{ID: "call_00000002", WireID: "call_wf_b", Name: "task", Args: taskB},
 				{ID: "call_00000003", WireID: "call_wf_c", Name: "task", Args: taskC},
 			}
+		case 4:
+			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_wait_workers", Name: "wait", Args: map[string]any{
+				"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+			}}}
 		default:
 			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_progress_done", Name: "update_progress", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
+				"acknowledge_results": []string{
+					"00000000-0000-4000-8000-000000000091",
+					"00000000-0000-4000-8000-000000000092",
+					"00000000-0000-4000-8000-000000000093",
+				},
 			}}}
 		}
 	case "implementation_long":
@@ -4051,8 +4224,14 @@ func pc11ScriptedCoordinatorTurnBindingBytes(workload, windowMode string, step, 
 				bodyBytes = occ.requestToolsTaskBytes
 			case 3:
 				bodyBytes = occ.fanoutDispatch3Bytes
+			case 4:
+				bodyBytes = occ.fanoutWaitWakeBytes
 			default:
-				bodyBytes = occ.updateProgressBytes
+				if occ.fanoutUpdateProgressBytes > 0 {
+					bodyBytes = occ.fanoutUpdateProgressBytes
+				} else {
+					bodyBytes = occ.updateProgressBytes
+				}
 			}
 		case "implementation_long":
 			switch step {
@@ -5107,8 +5286,13 @@ func pc11ScriptedStepInputRows(workload string, step int) int {
 	if step == 1 {
 		return 1
 	}
-	if workload == "worker_fanout" && step == 3 {
-		return 4
+	if workload == "worker_fanout" {
+		switch step {
+		case 3:
+			return 4
+		case 4:
+			return 6 // wait call + wait result + 3 worker summaries + [host:loop-wake]
+		}
 	}
 	return 2
 }
@@ -5318,12 +5502,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		providerStepVolatile := providerSrc.volatileTailBase + provStepTurnState
 		if workload == "worker_fanout" {
 			switch step {
-			case 2:
+			case 2, 4, 5:
 				stepVolatile = src.volatileTailFanoutP2 + stepTurnState
 				fitStepVolatile = src.fitVolatileTailFanoutP2 + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase2Driver, maxForeground)
 				providerStepVolatile = providerSrc.volatileTailFanoutP2 + provStepTurnState
-			case 3, 4:
+			case 3:
 				stepStandingMin = min(src.fanoutPhase3Min, coordStandingCap)
 				stepVolatile = src.volatileTailWorkers + stepTurnState
 				fitStepVolatile = src.fitVolatileTailWorkers + fitStepTurnState
@@ -5333,7 +5517,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 
-		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
+		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 4)
 		// Foreground fit measures projection.frame (standing prompt + pre-history
 		// AGENTS.md + volatile tail + modelcall/request_budget.go:61-65 fit tool estimate)
 		// using host tokenest.EstimateDefault (strictly independent of billing counter)
@@ -5341,9 +5525,9 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		fitFrameInput := min(src.fitStandingPromptOnly+src.fitPreHistoryAgentsMD+src.coordFitToolsOnly, maxForeground) + fitStepVolatile
 		if workload == "worker_fanout" {
 			switch step {
-			case 2:
+			case 2, 4, 5:
 				fitFrameInput = min(src.fitFanoutPhase2Driver, maxForeground) + fitStepVolatile
-			case 3, 4:
+			case 3:
 				fitFrameInput = min(src.fitFanoutPhase3Driver, maxForeground) + fitStepVolatile
 			default:
 			}
@@ -6073,23 +6257,30 @@ func populatePC11ReferenceStepBins(
 }
 
 // validatePC11WorkloadOrdering enforces causal producer ordering for
-// worker_fanout without requiring synchronous post-worker coordinator synthesis:
+// worker_fanout:
 //   - coord 2 dispatch occurs strictly before every worker exchange,
+//   - coord 3 parks on wait(all_workers_idle) before coord 4 wakes,
+//   - every worker exchange completes strictly before coord 4 (legitimate wake),
 //   - exactly 3 distinct worker sessions each complete 2 strictly ordered turns,
-//   - 4 coordinator, 6 worker, and >=1 utility exchanges are present.
+//   - 5 coordinator, 6 worker, and >=1 utility exchanges are present.
 func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExchange) []PC11ReferenceCeilingViolation {
 	if workload != "worker_fanout" {
 		return nil
 	}
-	var coordCount, coord2Step, workerCount, utilityCount int
+	var coordCount, coord2Step, coord3Step, coord4Step, workerCount, utilityCount int
 	workerTurnsBySess := make(map[string][]int)
 	for i, ex := range exchanges {
 		step := i + 1
 		switch ex.Producer {
 		case string(modelcall.ProducerCoordinator):
 			coordCount++
-			if coordCount == 2 {
+			switch coordCount {
+			case 2:
 				coord2Step = step
+			case 3:
+				coord3Step = step
+			case 4:
+				coord4Step = step
 			}
 		case string(modelcall.ProducerWorker):
 			workerCount++
@@ -6100,13 +6291,22 @@ func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExc
 	}
 
 	var out []PC11ReferenceCeilingViolation
-	if coordCount != 4 || workerCount != 6 || utilityCount < 1 {
+	if coordCount != 5 || workerCount != 6 || utilityCount < 1 {
 		out = append(out, PC11ReferenceCeilingViolation{
 			StepIndex: 0, Invariant: "I18", Metric: "producer_ordering",
 			Observed:     fmt.Sprintf("coord=%d worker=%d utility=%d", coordCount, workerCount, utilityCount),
-			Allowed:      "coord=4 worker=6 utility>=1",
+			Allowed:      "coord=5 worker=6 utility>=1",
 			PrimaryCause: "producer_order_violated",
-			Detail:       "worker_fanout requires 4 coordinator, 6 worker, and >=1 utility exchanges",
+			Detail:       "worker_fanout requires 5 coordinator, 6 worker, and >=1 utility exchanges",
+		})
+	}
+	if coord3Step == 0 || coord4Step == 0 || coord3Step >= coord4Step {
+		out = append(out, PC11ReferenceCeilingViolation{
+			StepIndex: coord4Step, Invariant: "I18", Metric: "producer_ordering",
+			Observed:     fmt.Sprintf("coord3_step=%d coord4_step=%d", coord3Step, coord4Step),
+			Allowed:      "coord3_step<coord4_step",
+			PrimaryCause: "producer_order_violated",
+			Detail:       "worker_fanout requires coord 3 wait park strictly before coord 4 post-worker wake",
 		})
 	}
 	if len(workerTurnsBySess) != 3 {
@@ -6136,6 +6336,15 @@ func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExc
 					Allowed:      fmt.Sprintf("worker_step>%d", coord2Step),
 					PrimaryCause: "producer_order_violated",
 					Detail:       fmt.Sprintf("worker session %q exchange at step %d occurred before coord 2 dispatch at step %d", sessID, wStep, coord2Step),
+				})
+			}
+			if coord4Step > 0 && wStep >= coord4Step {
+				out = append(out, PC11ReferenceCeilingViolation{
+					StepIndex: wStep, Invariant: "I18", Metric: "producer_ordering",
+					Observed:     fmt.Sprintf("worker_step=%d coord4_step=%d", wStep, coord4Step),
+					Allowed:      fmt.Sprintf("worker_step<%d", coord4Step),
+					PrimaryCause: "producer_order_violated",
+					Detail:       fmt.Sprintf("worker session %q exchange at step %d occurred at or after coord 4 wake at step %d", sessID, wStep, coord4Step),
 				})
 			}
 		}
@@ -7180,13 +7389,14 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_a"},
 			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_b"},
 			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_c"},
-			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
 			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_a"},
 			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_b"},
 			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_c"},
+			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
+			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
 		}
 		if vs := validatePC11WorkloadOrdering("worker_fanout", valid); len(vs) != 0 {
-			t.Fatalf("valid async worker_fanout schedule failed causal ordering: %+v", vs)
+			t.Fatalf("valid parked-then-woken worker_fanout schedule failed causal ordering: %+v", vs)
 		}
 
 		earlyWorker := append([]PairedCapturedExchange(nil), valid...)
@@ -7195,9 +7405,15 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 			t.Fatalf("expected I18/producer_order_violated when worker precedes coord 2 dispatch, got %+v", vs)
 		}
 
-		missingTurn := append([]PairedCapturedExchange(nil), valid[:10]...)
+		earlyWake := append([]PairedCapturedExchange(nil), valid...)
+		earlyWake[9], earlyWake[10] = earlyWake[10], earlyWake[9]
+		if vs := validatePC11WorkloadOrdering("worker_fanout", earlyWake); !hasPC11Violation(vs, "I18", "producer_order_violated", 0) {
+			t.Fatalf("expected I18/producer_order_violated when coord 4 wake precedes worker completion, got %+v", vs)
+		}
+
+		missingTurn := append([]PairedCapturedExchange(nil), valid[:11]...)
 		if vs := validatePC11WorkloadOrdering("worker_fanout", missingTurn); !hasPC11Violation(vs, "I18", "producer_order_violated", 0) {
-			t.Fatalf("expected I18/producer_order_violated when worker_c misses turn 2, got %+v", vs)
+			t.Fatalf("expected I18/producer_order_violated when coord 5 closeout is missing, got %+v", vs)
 		}
 	})
 }
@@ -7693,9 +7909,9 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	if d := pc11ScriptedCoordinatorTurnReqEstTCDelta("restart_mid_session", "32k_auto", 151, 300, 0); d != 0 {
 		t.Fatalf("restart step 151 plain checkpoint/prompt must have 0 tool-call delta, got %d", d)
 	}
-	wfReqTools := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 2, 4, 0)
-	wfFanout3 := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 3, 4, 0)
-	wfProg := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 4, 4, 0)
+	wfReqTools := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 2, 5, 0)
+	wfFanout3 := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 3, 5, 0)
+	wfProg := pc11ScriptedCoordinatorTurnReqEstTCDelta("worker_fanout", "32k_auto", 5, 5, 0)
 	implWrite := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 297, 300, 0)
 	implProg := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 298, 300, 0)
 	implRecIdx := pc11ScriptedCoordinatorTurnReqEstTCDelta("implementation_long", "32k_auto", 299, 300, 0)
@@ -7789,7 +8005,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 151, 300, sampleOcc); got != 0 {
 		t.Fatalf("restart Boot 2 (step 151) oaiToolExtra = %d, want 0 (no tool calls)", got)
 	}
-	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("worker_fanout", 3, 4, sampleOcc); got != 69 {
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("worker_fanout", 3, 5, sampleOcc); got != 69 {
 		t.Fatalf("worker_fanout step 3 oaiToolExtra = %d, want 69 (3*23)", got)
 	}
 	visWithReboot := []pc11HistTurn{

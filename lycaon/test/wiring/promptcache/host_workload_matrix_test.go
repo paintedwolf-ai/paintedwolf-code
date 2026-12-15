@@ -1,6 +1,7 @@
 package promptcache
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -771,8 +772,11 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 // manifest (EnforceExactCounts: true), and proves negative controls for a
 // swapped worker result, an extra worker send, and per-job count skew.
 func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
-	// Pre-declared independent expectations (NEVER copied from observed counts).
-	const expectedCoordSends = 2
+	// Pre-declared independent expectations (NEVER copied from observed counts):
+	// (1) dispatch 3 parallel repo-researcher workers, (2) wait(all_workers_idle)
+	// on implement_park, (3) legitimate post-worker wake calling update_progress
+	// to acknowledge all 3 durable worker results and close p1, (4) final closeout.
+	const expectedCoordSends = 4
 	const expectedWorkerSends = 6 // 3 workers × 2 turns each
 	const expectedSendsPerJob = 2
 	expectedHiddenByJob := map[string]string{
@@ -831,8 +835,14 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		firstOverlapSessionID := ""
 		overlapAchieved := make(chan struct{})
 		var overlapOnce sync.Once
+		parkedOnWait := make(chan struct{})
+		var parkedOnce sync.Once
 		releaseHandlers := make(chan struct{})
 		var releaseOnce sync.Once
+		var harnessRef *wiring.Harness
+		var parentSessID string
+		ackHandlesCount := 0
+		var missingWireAckHandles []string
 		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer workloadCancel()
 
@@ -916,7 +926,8 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 
 			switch prod {
 			case modelcall.ProducerCoordinator:
-				if n == 1 {
+				switch n {
+				case 1:
 					taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
 					taskA["name"] = "worker-a"
 					taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
@@ -928,7 +939,57 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 						{ID: "call_wf_b", Name: "task", Args: taskB},
 						{ID: "call_wf_c", Name: "task", Args: taskC},
 					}, "")
-				} else {
+				case 2:
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{
+							ID:   "call_wf_wait_workers",
+							Name: "wait",
+							Args: map[string]any{
+								"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+							},
+						},
+					}, "")
+				case 3:
+					mu.Lock()
+					hCur := harnessRef
+					sCur := parentSessID
+					mu.Unlock()
+					var ackHandles []any
+					var missingWire []string
+					if hCur != nil && sCur != "" {
+						unaccounted := hCur.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sCur)
+						seen := make(map[string]struct{}, len(unaccounted))
+						ackHandles = make([]any, 0, len(unaccounted))
+						for _, u := range unaccounted {
+							hStr := strings.TrimSpace(u.Handle)
+							if hStr == "" {
+								continue
+							}
+							if _, dup := seen[hStr]; dup {
+								continue
+							}
+							seen[hStr] = struct{}{}
+							if !bytes.Contains(raw, []byte(hStr)) {
+								missingWire = append(missingWire, hStr)
+								continue
+							}
+							ackHandles = append(ackHandles, hStr)
+						}
+					}
+					mu.Lock()
+					ackHandlesCount = len(ackHandles)
+					missingWireAckHandles = missingWire
+					mu.Unlock()
+					args := map[string]any{
+						"update": []any{map[string]any{"id": "p1", "state": "done"}},
+					}
+					if len(ackHandles) > 0 {
+						args["acknowledge_results"] = ackHandles
+					}
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{ID: "call_wf_progress_done", Name: "update_progress", Args: args},
+					}, "")
+				default:
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
 				}
 			case modelcall.ProducerWorker:
@@ -963,6 +1024,18 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 						Args: map[string]any{"command": "cat worker_extra.go"},
 					}}, "")
 				} else {
+					select {
+					case <-parkedOnWait:
+					case <-r.Context().Done():
+						http.Error(w, "worker completion barrier aborted: request context canceled", http.StatusRequestTimeout)
+						return
+					case <-workloadCtx.Done():
+						http.Error(w, "worker completion barrier aborted: workload deadline expired", http.StatusGatewayTimeout)
+						return
+					case <-releaseHandlers:
+						http.Error(w, "worker completion barrier aborted: cleanup released handler", http.StatusServiceUnavailable)
+						return
+					}
 					brief := fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor)
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
@@ -981,6 +1054,7 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		// Register srv.Close first so LIFO cleanup releases blocked handlers before srv.Close waits.
 		t.Cleanup(srv.Close)
 		t.Cleanup(func() {
+			parkedOnce.Do(func() { close(parkedOnWait) })
 			releaseOnce.Do(func() { close(releaseHandlers) })
 			workloadCancel()
 		})
@@ -1020,6 +1094,10 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			Model:      client.modelID,
 		}, workspaceDir)
 		testutil.FailErr(t, "create build session", err)
+		mu.Lock()
+		harnessRef = h
+		parentSessID = sess.ID
+		mu.Unlock()
 
 		ctx := h.OwnerCtx(t, workloadCtx)
 		h.SeedProgress(t, ctx, sess.ID)
@@ -1037,6 +1115,48 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				drainErrs[idx] = wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
 			}(i)
 		}
+		t.Cleanup(func() {
+			parkedOnce.Do(func() { close(parkedOnWait) })
+			releaseOnce.Do(func() { close(releaseHandlers) })
+			workloadCancel()
+			drainWG.Wait()
+		})
+
+		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
+		// worker completion, while workers remain in flight.
+		testutil.WaitFor(t, "worker_fanout coordinator parked on wait", func() bool {
+			if !h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+				return false
+			}
+			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
+			if sErr != nil || gotSess == nil || gotSess.Status != api.SessionStatusIdle {
+				return false
+			}
+			tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+			if mErr != nil {
+				return false
+			}
+			for _, m := range tMsgs {
+				if m.ToolResult != nil && m.ToolResult.Tool == "wait" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+					return true
+				}
+			}
+			return false
+		})
+		var completedBeforeRelease int
+		testutil.FailErr(t, "worker_fanout query completed worker jobs before release",
+			h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ? AND status = 'complete'", sess.ID).Scan(&completedBeforeRelease))
+		if completedBeforeRelease != 0 {
+			t.Fatalf("worker_fanout expected 0 completed worker jobs before releasing wait park barrier, got %d", completedBeforeRelease)
+		}
+		mu.Lock()
+		coordBeforeRelease := coordCalls
+		mu.Unlock()
+		if coordBeforeRelease != 2 {
+			t.Fatalf("worker_fanout expected exactly 2 coordinator sends before releasing wait park barrier, got %d", coordBeforeRelease)
+		}
+		parkedOnce.Do(func() { close(parkedOnWait) })
+
 		drainWG.Wait()
 		for i, dErr := range drainErrs {
 			if dErr != nil {
@@ -1065,10 +1185,22 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			}
 		}
 		waitForAssistantText(t, ctx, h, sess.ID, "Worker fanout complete", 30*time.Second)
+		testutil.WaitFor(t, "worker_fanout coordinator quiescent after wake closeout", func() bool {
+			if h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+				return false
+			}
+			if len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID)) != 0 {
+				return false
+			}
+			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
+			return sErr == nil && gotSess != nil && gotSess.Status == api.SessionStatusIdle
+		})
 
 		mu.Lock()
 		observed = append([]ObservedWireAttempt(nil), captured...)
 		reads = totalCacheReads
+		gotAckHandles := ackHandlesCount
+		gotMissingWire := append([]string(nil), missingWireAckHandles...)
 		gotJobSends = make(map[string]int, len(jobSends))
 		for k, v := range jobSends {
 			gotJobSends[k] = v
@@ -1080,9 +1212,29 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		peak := peakDistinctWorkers
 		mu.Unlock()
 		if faultMode == "" {
+			if len(gotMissingWire) > 0 {
+				t.Fatalf("worker_fanout call 3 provider wire input missing worker acknowledgement handle(s): %v", gotMissingWire)
+			}
+			if gotAckHandles != 3 {
+				t.Fatalf("worker_fanout expected update_progress on wake turn to acknowledge 3 distinct wire-visible worker results, got %d", gotAckHandles)
+			}
+			if tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID); mErr == nil {
+				for _, m := range tMsgs {
+					if m.ToolResult != nil && m.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+						t.Fatalf("worker_fanout unexpected rejected tool result %q", m.ToolResult.Tool)
+					}
+					if m.Kind == api.MessageKindCoordinatorGuidance {
+						t.Fatalf("worker_fanout unexpected coordinator guidance rejection")
+					}
+				}
+			} else {
+				testutil.FailErr(t, "worker_fanout read transcript for rejection check", mErr)
+			}
 			var completedJobs, totalJobs int
-			_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ?", sess.ID).Scan(&totalJobs)
-			_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ? AND status = 'complete'", sess.ID).Scan(&completedJobs)
+			testutil.FailErr(t, "worker_fanout query total jobs",
+				h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ?", sess.ID).Scan(&totalJobs))
+			testutil.FailErr(t, "worker_fanout query completed jobs",
+				h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ? AND status = 'complete'", sess.ID).Scan(&completedJobs))
 			if totalJobs != 3 || completedJobs != 3 {
 				t.Fatalf("worker_fanout durable worker_jobs = %d/%d complete, want 3/3", completedJobs, totalJobs)
 			}

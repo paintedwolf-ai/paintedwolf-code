@@ -1,6 +1,7 @@
 package promptcache
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1162,12 +1163,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		return inv
 
 	case "worker_fanout":
-		// 4 coordinator sends in genuine Agent+Build (production deferred-tool
-		// implement_investigate surface via WithDecider, ~15,915 standing tokens):
+		// 5 coordinator sends in genuine Agent+Build (production deferred-tool
+		// implement_investigate surface via WithDecider):
 		// (1) request_tools("task") to load task, (2) fan out 3 parallel
-		// repo-researcher workers, (3) update_progress to close p1 cleanly,
-		// (4) final completion after all 3 finish.
-		const expectedCoordSends = 4
+		// repo-researcher workers, (3) wait(all_workers_idle) on implement_park
+		// to park before workers finish, (4) legitimate post-worker wake calling
+		// update_progress(p1=done, acknowledge_results=[...]) for all 3 durable
+		// worker results, (5) final completion closeout.
+		const expectedCoordSends = 5
 		const expectedWorkerSends = 6
 		const expectedSendsPerJob = 2
 		inv.DeclaredPhysicalSends = expectedCoordSends + expectedWorkerSends + 1
@@ -1188,8 +1191,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		firstOverlapSessionID := ""
 		overlapAchieved := make(chan struct{})
 		var overlapOnce sync.Once
+		parkedOnWait := make(chan struct{})
+		var parkedOnce sync.Once
 		releaseHandlers := make(chan struct{})
 		var releaseOnce sync.Once
+		var harnessRef *wiring.Harness
+		var parentSessID string
+		ackHandlesCount := 0
+		var missingWireAckHandles []string
 		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer workloadCancel()
 
@@ -1291,7 +1300,53 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 					}, "")
 				case 3:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
-						{ID: "call_wf_progress_done", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}},
+						{
+							ID:   "call_wf_wait_workers",
+							Name: "wait",
+							Args: map[string]any{
+								"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+							},
+						},
+					}, "")
+				case 4:
+					mu.Lock()
+					hCur := harnessRef
+					sCur := parentSessID
+					mu.Unlock()
+					var ackHandles []any
+					var missingWire []string
+					if hCur != nil && sCur != "" {
+						unaccounted := hCur.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sCur)
+						seen := make(map[string]struct{}, len(unaccounted))
+						ackHandles = make([]any, 0, len(unaccounted))
+						for _, u := range unaccounted {
+							hStr := strings.TrimSpace(u.Handle)
+							if hStr == "" {
+								continue
+							}
+							if _, dup := seen[hStr]; dup {
+								continue
+							}
+							seen[hStr] = struct{}{}
+							if !bytes.Contains(raw, []byte(hStr)) {
+								missingWire = append(missingWire, hStr)
+								continue
+							}
+							ackHandles = append(ackHandles, hStr)
+						}
+					}
+					mu.Lock()
+					ackHandlesCount = len(ackHandles)
+					missingWireAckHandles = missingWire
+					mu.Unlock()
+					args := map[string]any{
+						"update": []any{map[string]any{"id": "p1", "state": "done"}},
+					}
+					if len(ackHandles) > 0 {
+						args["acknowledge_results"] = ackHandles
+					}
+					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{ID: "call_wf_progress_done", Name: "update_progress", Args: args},
 					}, "")
 				default:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, nil, "H48 worker fanout complete.")
@@ -1326,6 +1381,18 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 						Args: map[string]any{"command": "cat " + filePath},
 					}}, "")
 				} else {
+					select {
+					case <-parkedOnWait:
+					case <-r.Context().Done():
+						http.Error(w, "worker completion barrier aborted: request context canceled", http.StatusRequestTimeout)
+						return
+					case <-workloadCtx.Done():
+						http.Error(w, "worker completion barrier aborted: workload deadline expired", http.StatusGatewayTimeout)
+						return
+					case <-releaseHandlers:
+						http.Error(w, "worker completion barrier aborted: cleanup released handler", http.StatusServiceUnavailable)
+						return
+					}
 					writeResp(w, raw, fmt.Sprintf("msg_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
 						Name: "complete_leg",
@@ -1342,6 +1409,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		}))
 		t.Cleanup(srv.Close)
 		t.Cleanup(func() {
+			parkedOnce.Do(func() { close(parkedOnWait) })
 			releaseOnce.Do(func() { close(releaseHandlers) })
 			workloadCancel()
 		})
@@ -1373,6 +1441,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			Model:      client.modelID,
 		}, workspaceDir)
 		testutil.FailErr(t, "create build session", err)
+		mu.Lock()
+		harnessRef = h
+		parentSessID = sess.ID
+		mu.Unlock()
 
 		ctx := h.OwnerCtx(t, workloadCtx)
 		h.SeedProgress(t, ctx, sess.ID)
@@ -1392,17 +1464,71 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				drainErrs[idx] = wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
 			}(i)
 		}
+		t.Cleanup(func() {
+			parkedOnce.Do(func() { close(parkedOnWait) })
+			releaseOnce.Do(func() { close(releaseHandlers) })
+			workloadCancel()
+			drainWG.Wait()
+		})
+
+		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
+		// worker completion, while workers remain in flight.
+		testutil.WaitFor(t, cellID+" coordinator parked on wait", func() bool {
+			if !h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+				return false
+			}
+			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
+			if sErr != nil || gotSess == nil || gotSess.Status != api.SessionStatusIdle {
+				return false
+			}
+			tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
+			if mErr != nil {
+				return false
+			}
+			for _, m := range tMsgs {
+				if m.ToolResult != nil && m.ToolResult.Tool == "wait" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+					return true
+				}
+			}
+			return false
+		})
+		var completedBeforeRelease int
+		testutil.FailErr(t, cellID+" query completed worker jobs before release",
+			h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ? AND status = 'complete'", sess.ID).Scan(&completedBeforeRelease))
+		if completedBeforeRelease != 0 {
+			t.Fatalf("%s expected 0 completed worker jobs before releasing wait park barrier, got %d", cellID, completedBeforeRelease)
+		}
+		mu.Lock()
+		coordBeforeRelease := coordCalls
+		mu.Unlock()
+		if coordBeforeRelease != 3 {
+			t.Fatalf("%s expected exactly 3 coordinator sends before releasing wait park barrier, got %d", cellID, coordBeforeRelease)
+		}
+		parkedOnce.Do(func() { close(parkedOnWait) })
+
 		drainWG.Wait()
 		for i, dErr := range drainErrs {
 			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
 		}
 		waitForAssistantText(t, ctx, h, sess.ID, "H48 worker fanout complete", 30*time.Second)
+		testutil.WaitFor(t, cellID+" coordinator quiescent after wake closeout", func() bool {
+			if h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+				return false
+			}
+			if len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID)) != 0 {
+				return false
+			}
+			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
+			return sErr == nil && gotSess != nil && gotSess.Status == api.SessionStatusIdle
+		})
 		pairedRec.EndBoot1()
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), captured...)
 		reads := totalCacheReads
 		peak := peakDistinctWorkers
+		gotAckHandles := ackHandlesCount
+		gotMissingWire := append([]string(nil), missingWireAckHandles...)
 		gotSends := make(map[string]int, len(jobSends))
 		for k, v := range jobSends {
 			gotSends[k] = v
@@ -1412,6 +1538,25 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			gotPayloads[k] = v
 		}
 		mu.Unlock()
+
+		if len(gotMissingWire) > 0 {
+			t.Fatalf("%s call 4 provider wire input missing worker acknowledgement handle(s): %v", cellID, gotMissingWire)
+		}
+		if gotAckHandles != 3 {
+			t.Fatalf("%s expected update_progress on wake turn to acknowledge 3 distinct wire-visible worker results, got %d", cellID, gotAckHandles)
+		}
+		if tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID); mErr == nil {
+			for _, m := range tMsgs {
+				if m.ToolResult != nil && m.ToolResult.Outcome == api.ToolResultOutcomeRejected {
+					t.Fatalf("%s unexpected rejected tool result %q during worker_fanout", cellID, m.ToolResult.Tool)
+				}
+				if m.Kind == api.MessageKindCoordinatorGuidance {
+					t.Fatalf("%s unexpected coordinator guidance rejection during worker_fanout", cellID)
+				}
+			}
+		} else {
+			testutil.FailErr(t, cellID+" read transcript for rejection check", mErr)
+		}
 
 		if peak < 2 {
 			t.Fatalf("%s expected concurrent worker overlap >= 2, got %d", cellID, peak)

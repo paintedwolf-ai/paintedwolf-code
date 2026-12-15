@@ -861,7 +861,7 @@ func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bo
 		}, true
 	case "worker_fanout":
 		return independentWorkloadSpec{
-			coordCalls:          4,
+			coordCalls:          5,
 			workerCalls:         6,
 			minUtilityCalls:     1,
 			filesRead:           3,
