@@ -190,7 +190,7 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 	}
 	buildBase := observability.WithoutPrepProgressMonitor(context.WithoutCancel(ctx))
 	buildCtx, cancel := context.WithCancel(buildBase)
-	stopLife := context.AfterFunc(m.lifecycleCtxLocked(), cancel)
+	stopLife := context.AfterFunc(m.lifecycleCtxLocked(), cancel) //nolint:contextcheck // detached background build cancels on manager lifecycle close
 	b := &policyIndexBuild{
 		sessionID:     sessionID,
 		workspacePath: workspacePath,

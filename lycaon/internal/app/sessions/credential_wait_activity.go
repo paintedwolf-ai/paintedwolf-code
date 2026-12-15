@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"math"
 	"strings"
 	"time"
 
@@ -126,10 +127,17 @@ func (a *credentialWaitActivity) finish(ctx context.Context) {
 	a.index.events.PublishActivity(context.WithoutCancel(ctx), a.wait.ProjectID, a.wait.SessionID, *a.event)
 }
 
+func clampUint64ToInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
+}
+
 func (a *credentialWaitActivity) progress() api.CredentialIndexingProgress {
 	a.index.mu.Lock()
 	label := a.root.label
-	stepSeq := int64(a.root.trace.stepSeq)
+	stepSeq := clampUint64ToInt64(a.root.trace.stepSeq)
 	stepReason := a.root.activeStepReason
 	if stepReason == "" && !a.root.ready && a.root.passes == 0 {
 		stepReason = api.CredentialIndexingStepReasonColdAdmit

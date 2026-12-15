@@ -1151,11 +1151,8 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 	}
 }
 
-func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
-	repochangetest.Acquire(t)
-
-	files := credentialFilesFixture(t)
-	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+func setupCI04JoinedProgressBatches(t *testing.T, root string) {
+	t.Helper()
 	buildEightDirFixture(t, root)
 	// Add 7 nonempty batch directories so the real anchored streaming scanner
 	// completes successive real batches and fires production reportWorkUnit calls.
@@ -1164,6 +1161,62 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		testutil.FailErr(t, "mkdir batch dir", os.MkdirAll(dir, 0o755))
 		testutil.FailErr(t, "write batch file", os.WriteFile(filepath.Join(dir, "note.txt"), []byte("ok\n"), 0o644))
 	}
+}
+
+func awaitCI04StalledClearedOnCredentialWait(t *testing.T, pub *events.Publisher, sessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		snap := pub.SessionActivities(sessionID)
+		if len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("real scan batch did not clear stalled flag on active lease: %+v", snap)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func assertCI04JoinedWaitAndUnrelatedStall(
+	t *testing.T,
+	files *credentialFiles,
+	waitEnteredCh <-chan ci04WaitEnteredEvent,
+	fakeClock *ci04FakeClock,
+	stalledCh <-chan observability.PrepStallSnapshot,
+) ci04WaitEnteredEvent {
+	t.Helper()
+	var waitEv ci04WaitEnteredEvent
+	select {
+	case waitEv = <-waitEnteredCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("foreground coordinator did not join background credential_wait via causal barrier")
+	}
+	if waitEv.waitMode != "waiter" || waitEv.owner.role != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.owner.jobSeq == 0 {
+		t.Fatalf("unexpected background join metadata: %+v", waitEv)
+	}
+	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
+	rootEntry := findCI04CredentialRoot(t, files, waitEv.rootID)
+	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq+99, 1)
+	fakeClock.advance(30 * time.Second)
+	var firstSnap observability.PrepStallSnapshot
+	select {
+	case firstSnap = <-stalledCh:
+	case <-time.After(3 * time.Second):
+		t.Fatal("expected stalled snapshot at 30s despite unrelated jobSeq progress")
+	}
+	if firstSnap.Phase != "credential_wait" || firstSnap.JoinedJobID != waitEv.joinedJobID || firstSnap.OwnerJobSeq != waitEv.owner.jobSeq || firstSnap.OwnerRole != string(observability.CallRoleBackground) || firstSnap.Cancel == nil {
+		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
+	}
+	return waitEv
+}
+
+func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	files := credentialFilesFixture(t)
+	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	setupCI04JoinedProgressBatches(t, root)
 
 	bgHold := newCI04Hold("bg_credential_scan")
 	var holdEnabled atomic.Bool
@@ -1248,31 +1301,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		turnDone <- err
 	}()
 
-	var waitEv ci04WaitEnteredEvent
-	select {
-	case waitEv = <-waitEnteredCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("foreground coordinator did not join background credential_wait via causal barrier")
-	}
-	if waitEv.waitMode != "waiter" || waitEv.owner.role != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.owner.jobSeq == 0 {
-		t.Fatalf("unexpected background join metadata: %+v", waitEv)
-	}
-	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
-
-	rootEntry := findCI04CredentialRoot(t, files, waitEv.rootID)
-
-	// Unrelated jobSeq progress must NOT extend the watchdog deadline.
-	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq+99, 1)
-	fakeClock.advance(30 * time.Second)
-	var firstSnap observability.PrepStallSnapshot
-	select {
-	case firstSnap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s despite unrelated jobSeq progress")
-	}
-	if firstSnap.Phase != "credential_wait" || firstSnap.JoinedJobID != waitEv.joinedJobID || firstSnap.OwnerJobSeq != waitEv.owner.jobSeq || firstSnap.OwnerRole != string(observability.CallRoleBackground) || firstSnap.Cancel == nil {
-		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
-	}
+	waitEv := assertCI04JoinedWaitAndUnrelatedStall(t, files, waitEnteredCh, fakeClock, stalledCh)
 
 	// Release initial scan hold so the real background scanner processes
 	// successive nonempty directory batches and fires production reportWorkUnit
@@ -1293,18 +1322,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		}
 		lastCumulative = ev.cumulative
 		if step == 0 {
-			// Real production cumulative progress must clear stalled in the same credential_wait phase.
-			deadline := time.Now().Add(3 * time.Second)
-			for {
-				snap := pub.SessionActivities(sess.ID)
-				if len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("real scan batch did not clear stalled flag on active lease: %+v", snap)
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			awaitCI04StalledClearedOnCredentialWait(t, pub, sess.ID)
 		}
 		fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
 		fakeClock.advance(20 * time.Second)
