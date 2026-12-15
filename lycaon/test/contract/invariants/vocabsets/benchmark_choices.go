@@ -62,7 +62,6 @@ func independentUses() []invariants.Exemption {
 	review("lycaon/internal/testutil/text_encoding.go", "SelfIdentifyingTextEncodings", "slice", "utf-16be-bom utf-16le-bom utf-8 utf-8-bom", "This independent text encoder provides fixtures only for implicitly detectable representations.", "SourceEncoding")
 	review("lycaon/internal/tools/toolstest/registry.go", "NewRegistry", "slice", "read write", "The registry fixture selects a minimal pair of file handlers, independent of scope modes and evidence sources.", "TaskScopeMode", "evidence-kinds")
 	review("lycaon/internal/hostfact/hostfact.go", "AllRoles", "slice", "coordinator worker", "Session topology roles (coordinator, worker) are distinct from LLMCaller usage accounting buckets (which include summarizer).", "LLMCaller")
-	review("lycaon/internal/session/control_plane_review.go", "=controlPlaneTargetKinds", "map", "read write", "Control-plane filesystem access maps confinement read/write modes to approval target kinds, independent of task scope modes and evidence kinds.", "TaskScopeMode", "evidence-kinds")
 	review("lycaon/internal/worker/worker_tools.go", "RegisterWorkerTools", "map", "instruct_worker shelve_overlay worker_history", "This service installs concrete handlers for its three worker operations. The shared tool catalog includes handlers installed by other services.", "tool-names")
 	return reviewed
 }
