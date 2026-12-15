@@ -310,22 +310,29 @@ func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
 						finished <- err
 					}()
 					synctest.Wait()
-					admitted := int64(min(count, 4))
+					admitted := int64(min(count, MaxWorkers))
 					charged := host.bytes.Load()
 					if p.calls.Load() != admitted || v.reads.Load() != admitted || charged <= 0 || c.Stats().Bytes != charged {
 						t.Errorf("blocked work: reads=%d parses=%d charged=%d stats=%+v", v.reads.Load(), p.calls.Load(), charged, c.Stats())
 					}
 					cancel()
 					synctest.Wait()
-					if tail && (len(finished) != 0 || host.bytes.Load() == 0) {
-						t.Error("source released while noninterruptible parser still running")
+					if tail {
+						if len(finished) != 0 || host.bytes.Load() != charged || c.Stats().Bytes != charged {
+							t.Errorf("released outstanding parser work: before=%d after=%d stats=%+v", charged, host.bytes.Load(), c.Stats())
+						}
+					} else if len(finished) != 1 || host.bytes.Load() != 0 || c.Stats().Bytes != 0 {
+						t.Errorf("interruptible work did not drain before gate release: charged=%d stats=%+v", host.bytes.Load(), c.Stats())
+					}
+					if p.calls.Load() != admitted || v.reads.Load() != admitted {
+						t.Errorf("cancellation admitted more work: reads=%d parses=%d", v.reads.Load(), p.calls.Load())
 					}
 					close(p.gate)
 					if err := <-finished; !errors.Is(err, context.Canceled) {
 						t.Fatalf("cancellation: %v", err)
 					}
 					stats := c.Stats()
-					if p.calls.Load() != admitted || v.reads.Load() != admitted || host.bytes.Load() != 0 || stats.Bytes != 0 || stats.HighWater < charged || stats.HighWater > rootCapacity || stats.ModuleMisses != 0 {
+					if p.calls.Load() != admitted || v.reads.Load() != admitted || host.bytes.Load() != 0 || stats.Bytes != 0 || stats.HighWater < charged || stats.HighWater > MaxRootBytes || stats.ModuleMisses != 0 {
 						t.Fatalf("work after cancellation: reads=%d parses=%d charged=%d stats=%+v", v.reads.Load(), p.calls.Load(), host.bytes.Load(), stats)
 					}
 				})

@@ -21,27 +21,62 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 	}
 	c := managed(t, w)
 	const query = "SELECT caller,callee,line,col,returned FROM calls WHERE callee='lib.f';"
-	for _, step := range []struct {
-		text, want string
-		parses     uint64
-	}{
-		{w["lib.py"], "app.g|lib.f|2|17|1\n", 66},
-		{"def other(): return 1\n", "", 67},
-		{"def f(): return 1\ndef f(): return 2\n", "", 68},
-		{"def f(): return 1\nf=other\n", "", 69},
-		{"def f(): return 1\nfrom other import f\n", "", 70},
-		{"def f(): return 1\ninvalid = (\n", "", 71},
-		{w["lib.py"], "app.g|lib.f|2|17|1\n", 71},
+	const target = "app.g|lib.f|2|17|1\n"
+	// The independent work oracle counts syntax nodes once per distinct
+	// input. Cache keys include path even for identical file contents.
+	nodes := map[string]uint64{}
+	known := map[[2]string]bool{}
+	other := "pkg/m0.py"
+	for _, step := range []struct{ path, text, want string }{
+		{"lib.py", w["lib.py"], target},
+		{other, "def local(): return 42\n", target},
+		{"lib.py", "def other(): return 1\n", ""},
+		{"lib.py", "def f(): return 1\ndef f(): return 2\n", ""},
+		{"lib.py", "def f(): return 1\nf=other\n", ""},
+		{"lib.py", "def f(): return 1\nfrom other import f\n", ""},
+		{"lib.py", "def f(): return 1\ninvalid = (\n", ""},
+		{"lib.py", w["lib.py"], target},
+		{other, w[other], target},
 	} {
-		w["lib.py"] = step.text
-		for range 2 {
-			if got := c.query(t, query, 3); got != step.want || c.p.ParseCount() != step.parses {
-				t.Fatalf("stale imported call %q parses=%d stats=%+v", got, c.p.ParseCount(), c.cache.Stats())
+		w[step.path] = step.text
+		var relinked uint64
+		for repeat := range 2 {
+			files, err := w.Files(t.Context())
+			testutil.FailErr(t, "work oracle inventory", err)
+			var input, syntax, parses uint64
+			for _, file := range files {
+				key := [2]string{file.Path, file.Digest}
+				if known[key] {
+					continue
+				}
+				known[key] = true
+				text := w[file.Path]
+				if _, ok := nodes[text]; !ok {
+					isolated, err := New().Parse(t.Context(), file, []byte(text))
+					testutil.FailErr(t, "work oracle parse", err)
+					nodes[text] = uint64(len(isolated.Nodes))
+				}
+				parses++
+				syntax += nodes[text]
+				input += uint64(len(text))
 			}
+			before := c.cache.Stats()
+			prior := c.p.ParseCount()
+			got := c.query(t, query, 3)
+			after := c.cache.Stats()
+			if got != step.want || c.p.ParseCount()-prior != parses || after.ModuleMisses-before.ModuleMisses != parses || after.ModuleHits-before.ModuleHits != uint64(len(w))-parses || after.InputBytes-before.InputBytes != input || after.SyntaxVisited-before.SyntaxVisited != syntax {
+				t.Fatalf("edit %q repeat %d: result %q parses=%d wanted %d files %d bytes %d nodes before=%+v after=%+v", step.text, repeat, got, c.p.ParseCount()-prior, parses, input, syntax, before, after)
+			}
+			visits := after.GraphVisited - before.GraphVisited
+			// Every generation must link its summaries under the fresh
+			// identity, even with no new parsing. Each small module has at
+			// most three definitions and two sites, counting its initializer.
+			if visits < uint64(len(w)) || visits > 5*uint64(len(w)) || repeat > 0 && visits != relinked || after.Bytes <= 0 || after.HighWater < after.Bytes || after.HighWater > graph.MaxRootBytes || after.ModuleEvicted != 0 {
+				t.Fatalf("unexpected relink or cache work on %q repeat %d: %+v -> %+v", step.text, repeat, before, after)
+			}
+			relinked = visits
+			t.Logf("generation=%d parsed=%d bytes=%d syntax=%d linked=%d retained=%d high_water=%d", c.generation, parses, input, syntax, visits, after.Bytes, after.HighWater)
 		}
-	}
-	if c.cache.Stats().ModuleHits < 64*8 {
-		t.Fatalf("streamed summaries rebuilt: %+v", c.cache.Stats())
 	}
 	cache := graph.NewCacheWithBudget(nil)
 	defer cache.Close()

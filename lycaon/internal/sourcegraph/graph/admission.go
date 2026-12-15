@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	rootCapacity = 128 << 20
+	MaxRootBytes = 128 << 20
 	hostCapacity = 256 << 20
 )
 
@@ -27,7 +27,7 @@ func (b *budget) reserve(ctx context.Context, root string, n int64, external rel
 		return nil, err
 	}
 	b.mu.Lock()
-	if n < 0 || n > rootCapacity-b.roots[root] || n > hostCapacity-b.bytes {
+	if n < 0 || n > MaxRootBytes-b.roots[root] || n > hostCapacity-b.bytes {
 		b.mu.Unlock()
 		return nil, ErrLimit
 	}
