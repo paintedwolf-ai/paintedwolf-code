@@ -35,6 +35,7 @@ type deliveryFixture struct {
 	plan       *progress.SQLStore
 	run        db.WorkflowRuns
 	report     api.Message
+	after      []api.Message
 	closeout   string
 	generation int64
 	admitted   promptresult.EligibilityDisposition
@@ -46,7 +47,11 @@ type deliveryFixture struct {
 
 func (f *deliveryFixture) CheckReportEligibility(_ context.Context, _ *api.Session, history []api.Message, surface string, tools []string) *promptresult.EligibilityDisposition {
 	f.rechecks.Add(1)
-	if surface != f.report.CompletionReport.SurfaceID || !slices.Equal(tools, f.admitted.TurnTools) || len(history) == 0 || history[len(history)-1].ID != f.report.ID {
+	lastID := f.report.ID
+	if len(f.after) > 0 {
+		lastID = f.after[len(f.after)-1].ID
+	}
+	if surface != f.report.CompletionReport.SurfaceID || !slices.Equal(tools, f.admitted.TurnTools) || len(history) == 0 || history[len(history)-1].ID != lastID {
 		f.t.Error("lost delivery identity")
 	}
 	if f.atCheck != nil {
@@ -125,7 +130,8 @@ func (f *deliveryFixture) finish(queued bool) {
 	t.Helper()
 	ctx := t.Context()
 	id := f.sess.ID
-	testutil.FailErr(t, "publish report", f.store.AppendMessages(ctx, id, f.report))
+	rows := append([]api.Message{f.report}, f.after...)
+	testutil.FailErr(t, "publish report", f.store.AppendMessages(ctx, id, rows...))
 	loop := f.rt.CoordinatorLoop()
 	release := loop.Admission.BeginPromptExecution(ctx, id)
 	f.svc.Begin(id)
@@ -141,6 +147,10 @@ func (f *deliveryFixture) finish(queued bool) {
 }
 
 func TestBlockedDeliveryOwnership(t *testing.T) {
+	note := api.Message{
+		ID: api.MidTurnNoteID("carrier"), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote,
+		NoteCarrierID: "carrier", Visibility: api.MessageVisibilityTranscript, Content: "Checking the result.",
+	}
 	for _, tc := range []struct {
 		name              string
 		before, atCheck   func(*deliveryFixture)
@@ -149,6 +159,15 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 	}{
 		{name: "direct delivery", rechecks: 1},
 		{name: "consumed phase wake", queued: true, rechecks: 1},
+		{name: "repaired note after report", rechecks: 1, before: func(f *deliveryFixture) {
+			f.after = []api.Message{note}
+		}},
+		{name: "later answer before note", successor: true, before: func(f *deliveryFixture) {
+			f.after = []api.Message{{ID: "later", Role: api.MessageRoleAssistant, Content: "Next result."}, note}
+		}},
+		{name: "later rejected answer", successor: true, before: func(f *deliveryFixture) {
+			f.after = []api.Message{{ID: "later", Role: api.MessageRoleAssistant, Content: "Rejected result.", DraftStatus: api.DraftStatusRejected}}
+		}},
 		{name: "obsolete report", successor: true, before: func(f *deliveryFixture) { f.closeout = "different" }},
 		{name: "earlier run", successor: true, before: func(f *deliveryFixture) {
 			testdbseed.InsertSessionWorkflowRun(f.t, f.store.DB(), "prior", f.sess.ID, string(api.WorkflowRunStatusComplete))

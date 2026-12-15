@@ -76,3 +76,39 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 		t.Error("expected one final delivery without another turn for the unchanged failed objective")
 	}
 }
+
+func requireMixedDelivery(t *testing.T, h *Harness, sessionID, fullID, subsetID string) string {
+	t.Helper()
+	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sessionID)
+	testutil.FailErr(t, "mixed verification transcript", err)
+	var latest *api.Message
+	var reports, wakes int
+	commands := make(map[string]int)
+	for i := range msgs {
+		msg := &msgs[i]
+		if msg.Role == api.MessageRoleAssistant && !api.IsAgentNoteMessage(*msg) {
+			latest = msg
+		}
+		switch msg.Kind {
+		case api.MessageKindCompletionReport:
+			reports++
+		case api.MessageKindHostLoopWake:
+			wakes++
+		}
+		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "command" {
+			commands[msg.ToolResult.ToolCallID]++
+		}
+	}
+	if len(commands) != 2 || commands[fullID] != 1 || commands[subsetID] != 1 || countAgentNotes(msgs) != 1 {
+		t.Fatalf("mixed verification commands=%v notes=%d", commands, countAgentNotes(msgs))
+	}
+	if reports != 1 || wakes != 0 || latest == nil || latest.ID == "" || latest.Kind != api.MessageKindCompletionReport ||
+		latest.DraftStatus != api.DraftStatusCommitted || latest.CompletionReport == nil || len(latest.CompletionReport.Defects) != 0 {
+		t.Fatalf("expected a single committed report without a successor, reports=%d wakes=%d", reports, wakes)
+	}
+	summary := latest.CompletionReport.VerificationSummary
+	if summary == nil || summary.RequestedCheck == nil || summary.RequestedCheck.Decision != "failed" {
+		t.Fatal("the reported verification must remain failed")
+	}
+	return latest.ID
+}
