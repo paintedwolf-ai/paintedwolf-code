@@ -35,13 +35,13 @@ func (d decisions) Get(_ context.Context, child string) (api.WorkerDecisionReque
 }
 
 type fixture struct {
-	db       *db.Store
-	records  *workerrecords.Store
-	jobs     jobs
-	dec      decisions
-	svc      *workerops.Service
-	coord    workerrecords.Actor
-	workerID string
+	db             *db.Store
+	records        *workerrecords.Store
+	jobs           jobs
+	dec            decisions
+	svc            *workerops.Service
+	coord          workerrecords.Actor
+	workerID       string
 	enqueued       []workerops.RoundJob
 	woken          []string
 	released       []string
