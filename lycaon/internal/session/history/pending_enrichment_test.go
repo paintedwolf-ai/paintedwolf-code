@@ -371,10 +371,6 @@ func TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback(t *testing.T) {
 	}
 }
 
-// TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision runs two real
-// runSynthesis executions on the exact same watermark completing out of order
-// and verifies the earlier producer finishing late cannot overwrite the newer
-// staged candidate.
 func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
@@ -406,24 +402,32 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 			close(enteredA)
 			<-releaseA
 		})
-		return `{"facts":["OLDER_PRODUCER_A_FACT"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+		return `{"facts":["OLDER_PRODUCER_A_FACT"],"completed":[],"reacquire":[]}`, nil
 	}}
 	modelB := &synthesisTestModel{callback: func() (string, error) {
-		return `{"facts":["NEWER_PRODUCER_B_FACT"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+		return `{"facts":["NEWER_PRODUCER_B_FACT"],"completed":[],"reacquire":[]}`, nil
 	}}
 	compA := compaction.NewSimpleCompactor(cfg, modelA)
 	compB := compaction.NewSimpleCompactor(cfg, modelB)
 
-	// Start producer A first (captures lower monotonic chunkRevision) on exact watermark.
+	// Start A first so it owns the lower revision.
 	doneA := make(chan struct{})
 	go func() {
 		defer close(doneA)
 		svc.runSynthesis(ctx, token, compA, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
 	}()
-	<-enteredA
+	finishA := sync.OnceFunc(func() {
+		close(releaseA)
+		<-doneA
+	})
+	defer finishA()
+	select {
+	case <-enteredA:
+	case <-doneA:
+		t.Fatal("producer A exited before synthesis")
+	}
 
-	// Clear synthesisAttempts memo so producer B can run on the exact same
-	// unchanged watermark and capture a higher monotonic chunkRevision.
+	// Allow B to synthesize against the same watermark.
 	svc.synthesisAttempts.Delete(sess.ID)
 	svc.runSynthesis(ctx, token, compB, compaction.SessionInfo{ID: sess.ID}, canonical, *view1)
 
@@ -437,9 +441,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	}
 	revB := stagedAfterB.ChunkRevision
 
-	// Release producer A so it finishes late with the exact same watermark.
-	close(releaseA)
-	<-doneA
+	finishA()
 
 	stagedAfterA, ok, err := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
 	testutil.FailErr(t, "get stage after late producer A", err)
