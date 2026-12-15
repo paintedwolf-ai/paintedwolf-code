@@ -1,6 +1,7 @@
 package git
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -23,7 +24,7 @@ func openStore(path string) (localStore, error) {
 	if err != nil {
 		return localStore{}, errLocalTree
 	}
-	defer parent.Close()
+	defer func() { _ = parent.Close() }()
 	dot := gitrepo.WorktreeEntry(".")
 	info, err := parent.Lstat(dot)
 	if err != nil || !info.IsDir() {
@@ -62,16 +63,16 @@ func (s localStore) ReadDir(name string) ([]os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	entries, err := f.Readdir(16385)
+	closeErr := f.Close()
 	if len(entries) > 16384 {
 		return nil, errLocalTree
 	}
-	if err == io.EOF {
+	if errors.Is(err, io.EOF) {
 		err = nil
 	}
 	slices.SortFunc(entries, func(a, b os.FileInfo) int { return strings.Compare(a.Name(), b.Name()) })
-	return entries, err
+	return entries, errors.Join(err, closeErr)
 }
 func (s localStore) Join(parts ...string) string               { return filepath.Join(parts...) }
 func (s localStore) Root() string                              { return s.root.Name() }

@@ -51,7 +51,7 @@ func WorkspaceImportAvailable(ctx context.Context, tc ToolContext, b *sandbox.Bo
 	if err != nil {
 		return false
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for _, name := range candidates {
 		_, err := root.Stat(name, false, func(actual string) error { return b.AssertReachedReadScope(ctx, dir, name, actual, tc.ProfileID()) })
 		if !errors.Is(err, fs.ErrNotExist) {

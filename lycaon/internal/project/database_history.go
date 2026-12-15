@@ -48,7 +48,7 @@ func (r *SQLRegistry) restoreDatabaseHistory(ctx context.Context, records map[st
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	sums := map[string]string{}
 	for rows.Next() {
 		var name, key, raw string
@@ -94,7 +94,7 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	records := map[string]databaseHistory{}
 	for rows.Next() {
 		var project, session string

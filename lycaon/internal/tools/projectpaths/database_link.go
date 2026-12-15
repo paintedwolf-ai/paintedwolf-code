@@ -49,7 +49,7 @@ func (p *ProgramPaths) DeviceDatabaseAllowed(ctx context.Context, operand string
 	if err != nil {
 		return false
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return bound.checkDatabaseLink(root) == nil
 }
 
@@ -69,7 +69,7 @@ func OpenSessionFile(ctx context.Context, tc tools.ToolContext, resolved Resolve
 		if err != nil {
 			return nil, err
 		}
-		defer root.Close()
+		defer func() { _ = root.Close() }()
 	}
 	if err := checkSessionFile(ctx, tc, resolved, root); err != nil {
 		return nil, err
@@ -85,7 +85,7 @@ func checkResolvedLink(ctx context.Context, tc tools.ToolContext, resolved Resol
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	return checkSessionFile(ctx, tc, resolved, root)
 }
 

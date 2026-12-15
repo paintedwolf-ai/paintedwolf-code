@@ -104,8 +104,8 @@ func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, 
 	if err != nil {
 		return nil, errLocalTree
 	}
-	defer r.Close()
 	data, err := io.ReadAll(io.LimitReader(r, size+1))
+	err = errors.Join(err, r.Close())
 	if err != nil || int64(len(data)) != size || plumbing.ComputeHash(kind, data) != id {
 		return nil, errLocalTree
 	}

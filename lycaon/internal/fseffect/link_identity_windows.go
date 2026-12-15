@@ -12,7 +12,7 @@ func (r *ReadRoot) LinkedIdentity(rel string) (func(os.FileInfo) bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, err
