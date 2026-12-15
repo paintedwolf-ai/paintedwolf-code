@@ -154,7 +154,7 @@ def serve(root, executable, home, *, installed=False):
         "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "PATHEXT"}}
     env.update(HOME=str(home), USERPROFILE=str(home), PATH=str(root), GOPROXY="off",
                LYCAON_COMMAND_PATH=str(root), LYCAON_API_TOKEN=token, LYCAON_ADDR=addr,
-               LYCAON_ENGINE_ROOT=str(root / "engine-root"))
+               LYCAON_ENGINE_ROOT=str((executable.parent if installed else root) / "engine-root"))
     if installed:
         env["LYCAON_CONFIG_ROOT"] = str(executable.parent)
     else:
@@ -165,7 +165,7 @@ def serve(root, executable, home, *, installed=False):
     client.store = home / "store.db"
     with (home / "service.log").open("ab") as log:
         proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
-                                cwd=home, env=env, stdout=log, stderr=log)
+                                cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log)
         try:
             while True:
                 if proc.poll() is not None:

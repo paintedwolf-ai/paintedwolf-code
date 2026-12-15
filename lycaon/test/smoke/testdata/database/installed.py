@@ -46,14 +46,18 @@ def baseline(exe, root):
 
 
 def upgrade(root, source, exe, tags, flags):
-    # This local qualification swaps only the sidecar and configuration.
-    # Keep the staged document, git and guest payload fixed across versions.
+    # The prior sidecar needs its own released schemas and Git. It never
+    # executes guest Python. Only the document-core path is shared.
     git = ["git", "-C", str(source)]
     require(not subprocess.check_output([*git, "status", "--porcelain"]), "dirty upgrade source")
     print("prior revision", subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip(), flush=True)
     previous = root / "previous" / "pw"
     shutil.copytree(source / "lycaon/config", previous.parent / "config")
     shutil.copy2(root / "pw-document-core", previous.parent)
+    payload = previous.parent / "engine-root"
+    shutil.copytree(source / "schemas", payload / "schemas")
+    subprocess.run(["bash", "scripts/gitengine-fetch.sh"], cwd=source, check=True,
+                   env={**os.environ, "GITENGINE_DEST": str(payload / "gitengine")})
     subprocess.run(["go", "build", "-trimpath", "-tags=" + tags, flags, "-o", previous, "./cmd/lycaon"],
                    cwd=source / "lycaon", env={**os.environ, "CGO_ENABLED": "1"}, check=True)
     identify(previous, tags)
