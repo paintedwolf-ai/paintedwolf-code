@@ -235,17 +235,22 @@ func workflowRunReportCitationSurface() citationSurface {
 	}
 }
 
+func retainRejectedCitation(roots evidence.CitationRoots, ledger evidence.Ledger, opts citationmd.Options) guidance.RetainedCloseout {
+	draft := guidance.ParseCloseoutDraft("Verified behavior [read#999].", opts)
+	ev := guidance.CloseoutEvidence{Ledger: ledger}
+	resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
+	hints := guidance.CloseoutRepairHintData(roots, draft, resolved, ev, nil)
+	retained := guidance.RetainedCloseout{Active: true}
+	retained.Retain(draft.WithRepairTargets(hints))
+	return retained
+}
+
 func repairDirectiveCitationSurface() citationSurface {
 	return citationSurface{
 		Name: "repair_directive",
 		EvalCitation: func(roots evidence.CitationRoots, ev evidence.Ledger, c surfaceCitation) surfaceVerdict {
 			opts := guidance.DraftParseOptions(roots, ev)
-			initial := guidance.ParseCloseoutDraft("Verified behavior [read#999].", opts)
-			retained := guidance.RetainedCloseout{
-				Active:    true,
-				Draft:     initial,
-				RepairIDs: map[string]int{"c1": 1},
-			}
+			retained := retainRejectedCitation(roots, ev, opts)
 			tok := strings.TrimSuffix(strings.TrimPrefix(formatMarkdownCitation(c), "["), "]")
 			repairInput := "[cite: c1 => " + tok + "]"
 			read := guidance.ReadCloseoutReport(repairInput, retained, false, opts)
@@ -261,12 +266,7 @@ func repairDirectiveCitationSurface() citationSurface {
 		},
 		EvalRawInput: func(roots evidence.CitationRoots, ev evidence.Ledger, raw string) rawClaimOutcome {
 			opts := guidance.DraftParseOptions(roots, ev)
-			initial := guidance.ParseCloseoutDraft("Verified behavior [read#999].", opts)
-			retained := guidance.RetainedCloseout{
-				Active:    true,
-				Draft:     initial,
-				RepairIDs: map[string]int{"c1": 1},
-			}
+			retained := retainRejectedCitation(roots, ev, opts)
 			read := guidance.ReadCloseoutReport(raw, retained, false, opts)
 			if len(read.RepairDefects) > 0 {
 				return rawClaimOutcome{RefusalCode: guidance.CitationRepairInvalidCode}
