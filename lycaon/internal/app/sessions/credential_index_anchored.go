@@ -477,7 +477,7 @@ func (s credentialScanner) resolveCanonicalTargetedPath(
 		if listErr != nil {
 			return "", "", qualifyAnchoredPathError(curRel, listErr)
 		}
-		chosen := ""
+		var chosen string
 		if _, exact := names[seg]; exact {
 			chosen = seg
 		} else {

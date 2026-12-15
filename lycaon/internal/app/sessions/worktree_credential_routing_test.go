@@ -98,7 +98,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	// Escaping paths remain rejected by credential scanning.
 	rootEntry := files.index.roots[testdbseed.DefaultProjectID+"\x00r1"]
-	if err := files.index.scanner().scan(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}); err == nil || !strings.Contains(err.Error(), "leaves root") {
+	if err := files.index.scanner().scanWithCache(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}, nil); err == nil || !strings.Contains(err.Error(), "leaves root") {
 		t.Fatalf("expected escaping path rejection, got %v", err)
 	}
 

@@ -203,147 +203,162 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 
 	t.Run("burst-deduplicates-overlapping-scopes-and-preserves-post-cut", func(t *testing.T) {
 		files, rootDir, r, _ := setup(t)
-		// Enqueue all overlapping events under i.mu before scheduling so they
-		// freeze together as a single finite batch.
-		var evs []repochange.Event
-		for _, ch := range []repochange.WorktreeChange{
-			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
-			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
-			{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
-			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
-		} {
-			ep := repochange.Advance(rootDir)
-			evs = append(evs, repochange.Event{
-				ProjectDir:    rootDir,
-				Kind:          repochange.WorktreeChanged,
-				Source:        repochange.SourceWatcher,
-				Changes:       []repochange.WorktreeChange{ch},
-				EpochBootID:   ep.BootID,
-				WorktreeEpoch: ep.Value,
-			})
-		}
-		files.index.mu.Lock()
-		now := files.index.now()
-		for _, ev := range evs {
-			r.pending.enqueue(ev, now)
-		}
-		files.index.schedule(t.Context(), r)
-		files.index.mu.Unlock()
-
-		awaitReplay(t, "await deduped burst", files, r)
-		got := rootCounters(files, "proj-1", "r1")
-		// 8 baseline + 1 ancestor spelling lookup (".") + 7 subtree dirs ("worktrees" + 3x2).
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 16 {
-			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=16 (8+1+7)", got)
-		}
-		// A later edit after the cut still reconciles.
-		testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "worktrees/b/deep/.env", Kind: repochange.WorktreeChangeContent}},
-		})
-		awaitReplay(t, "await post-cut edit", files, r)
-		found := false
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "post-cut-3333" && !v.Retired {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatal("post-cut rotation was lost")
-		}
-		// Exact-count mid-batch overlapping post-cut edit without competing OS
-		// watcher deliveries: 1 walk of worktrees + exactly 1 subsequent scan
-		// of the rotated candidate.
-		var midWorktreesScans, midPostCutScans atomic.Int32
-		var midTargetMu sync.Mutex
-		var midTarget string
-		atMidHold, releaseMidHoldCh := make(chan struct{}), make(chan struct{})
-		releaseMidHold := sync.OnceFunc(func() { close(releaseMidHoldCh) })
-		t.Cleanup(releaseMidHold)
-		var midHoldOnce sync.Once
-		files.index.onScan = func(_, rel string) {
-			if rel == "worktrees" {
-				midWorktreesScans.Add(1)
-			}
-			midTargetMu.Lock()
-			target := midTarget
-			midTargetMu.Unlock()
-			if target != "" && rel == target {
-				midPostCutScans.Add(1)
-			}
-		}
-		files.index.onAnchoredHook = func(stage, rel string) {
-			if stage == "after_observe" && midWorktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
-				midHoldOnce.Do(func() {
-					midTargetMu.Lock()
-					midTarget = rel
-					midTargetMu.Unlock()
-					close(atMidHold)
-					<-releaseMidHoldCh
-				})
-			}
-		}
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "worktrees", Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.AwaitClosed(t, "deterministic mid-batch candidate observed", atMidHold)
-		midTargetMu.Lock()
-		chosenMid := midTarget
-		midTargetMu.Unlock()
-		testutil.FailErr(t, "mid-batch rotate", os.WriteFile(filepath.Join(rootDir, filepath.FromSlash(chosenMid)), []byte("TOKEN=deterministic-mid-cut-4444\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: chosenMid, Kind: repochange.WorktreeChangeContent}},
-		})
-		releaseMidHold()
-		awaitReplay(t, "await deterministic mid-batch rotation", files, r)
-		if midWorktreesScans.Load() != 1 || midPostCutScans.Load() != 1 {
-			t.Fatalf("deterministic mid-batch counts: worktrees=%d postCut(%q)=%d, want 1/1", midWorktreesScans.Load(), chosenMid, midPostCutScans.Load())
-		}
+		runCI03FiniteBatchBurstOverlap(t, files, rootDir, r, awaitReplay)
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
 		files, rootDir, r, _ := setup(t)
-		var evs []repochange.Event
-		for _, ch := range []repochange.WorktreeChange{
-			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
-			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
-			{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
-			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
-			{Path: ".", Kind: repochange.WorktreeChangeResync},
-		} {
-			ep := repochange.Advance(rootDir)
-			evs = append(evs, repochange.Event{
-				ProjectDir:    rootDir,
-				Kind:          repochange.WorktreeChanged,
-				Source:        repochange.SourceWatcher,
-				Changes:       []repochange.WorktreeChange{ch},
-				EpochBootID:   ep.BootID,
-				WorktreeEpoch: ep.Value,
+		runCI03FiniteBatchResyncFold(t, files, rootDir, r, awaitReplay)
+	})
+}
+
+func runCI03FiniteBatchBurstOverlap(
+	t *testing.T,
+	files *credentialFiles,
+	rootDir string,
+	r *credentialRoot,
+	awaitReplay func(*testing.T, string, *credentialFiles, *credentialRoot),
+) {
+	t.Helper()
+	var evs []repochange.Event
+	for _, ch := range []repochange.WorktreeChange{
+		{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+		{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+		{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
+		{Path: "status.md", Kind: repochange.WorktreeChangeContent},
+	} {
+		ep := repochange.Advance(rootDir)
+		evs = append(evs, repochange.Event{
+			ProjectDir:    rootDir,
+			Kind:          repochange.WorktreeChanged,
+			Source:        repochange.SourceWatcher,
+			Changes:       []repochange.WorktreeChange{ch},
+			EpochBootID:   ep.BootID,
+			WorktreeEpoch: ep.Value,
+		})
+	}
+	files.index.mu.Lock()
+	now := files.index.now()
+	for _, ev := range evs {
+		r.pending.enqueue(ev, now)
+	}
+	files.index.schedule(t.Context(), r)
+	files.index.mu.Unlock()
+
+	awaitReplay(t, "await deduped burst", files, r)
+	got := rootCounters(files, "proj-1", "r1")
+	if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 16 {
+		t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=16 (8+1+7)", got)
+	}
+	testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "worktrees/b/deep/.env", Kind: repochange.WorktreeChangeContent}},
+	})
+	awaitReplay(t, "await post-cut edit", files, r)
+	found := false
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "post-cut-3333" && !v.Retired {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("post-cut rotation was lost")
+	}
+	var midWorktreesScans, midPostCutScans atomic.Int32
+	var midTargetMu sync.Mutex
+	var midTarget string
+	atMidHold, releaseMidHoldCh := make(chan struct{}), make(chan struct{})
+	releaseMidHold := sync.OnceFunc(func() { close(releaseMidHoldCh) })
+	t.Cleanup(releaseMidHold)
+	var midHoldOnce sync.Once
+	files.index.onScan = func(_, rel string) {
+		if rel == "worktrees" {
+			midWorktreesScans.Add(1)
+		}
+		midTargetMu.Lock()
+		target := midTarget
+		midTargetMu.Unlock()
+		if target != "" && rel == target {
+			midPostCutScans.Add(1)
+		}
+	}
+	files.index.onAnchoredHook = func(stage, rel string) {
+		if stage == "after_observe" && midWorktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
+			midHoldOnce.Do(func() {
+				midTargetMu.Lock()
+				midTarget = rel
+				midTargetMu.Unlock()
+				close(atMidHold)
+				<-releaseMidHoldCh
 			})
 		}
-		files.index.mu.Lock()
-		now := files.index.now()
-		for _, ev := range evs {
-			r.pending.enqueue(ev, now)
-		}
-		files.index.schedule(t.Context(), r)
-		files.index.mu.Unlock()
-
-		awaitReplay(t, "await folded resync burst", files, r)
-		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
-			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
-		}
+	}
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "worktrees", Kind: repochange.WorktreeChangeStructural}},
 	})
+	testutil.AwaitClosed(t, "deterministic mid-batch candidate observed", atMidHold)
+	midTargetMu.Lock()
+	chosenMid := midTarget
+	midTargetMu.Unlock()
+	testutil.FailErr(t, "mid-batch rotate", os.WriteFile(filepath.Join(rootDir, filepath.FromSlash(chosenMid)), []byte("TOKEN=deterministic-mid-cut-4444\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: chosenMid, Kind: repochange.WorktreeChangeContent}},
+	})
+	releaseMidHold()
+	awaitReplay(t, "await deterministic mid-batch rotation", files, r)
+	if midWorktreesScans.Load() != 1 || midPostCutScans.Load() != 1 {
+		t.Fatalf("deterministic mid-batch counts: worktrees=%d postCut(%q)=%d, want 1/1", midWorktreesScans.Load(), chosenMid, midPostCutScans.Load())
+	}
+}
+
+func runCI03FiniteBatchResyncFold(
+	t *testing.T,
+	files *credentialFiles,
+	rootDir string,
+	r *credentialRoot,
+	awaitReplay func(*testing.T, string, *credentialFiles, *credentialRoot),
+) {
+	t.Helper()
+	var evs []repochange.Event
+	for _, ch := range []repochange.WorktreeChange{
+		{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+		{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
+		{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
+		{Path: "status.md", Kind: repochange.WorktreeChangeContent},
+		{Path: ".", Kind: repochange.WorktreeChangeResync},
+	} {
+		ep := repochange.Advance(rootDir)
+		evs = append(evs, repochange.Event{
+			ProjectDir:    rootDir,
+			Kind:          repochange.WorktreeChanged,
+			Source:        repochange.SourceWatcher,
+			Changes:       []repochange.WorktreeChange{ch},
+			EpochBootID:   ep.BootID,
+			WorktreeEpoch: ep.Value,
+		})
+	}
+	files.index.mu.Lock()
+	now := files.index.now()
+	for _, ev := range evs {
+		r.pending.enqueue(ev, now)
+	}
+	files.index.schedule(t.Context(), r)
+	files.index.mu.Unlock()
+
+	awaitReplay(t, "await folded resync burst", files, r)
+	got := rootCounters(files, "proj-1", "r1")
+	if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
+		t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
+	}
 }
 
 func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
@@ -912,163 +927,155 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		}
 	})
 
-	t.Run("large-directory-streaming-and-cancellation", func(t *testing.T) {
-		files := credentialFilesFixture(t)
-		rootDir := attachCredentialRoot(t, files)
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
-		}
-		// Create > 2*credentialDirReadBatch (600) ordinary entries with ZERO
-		// candidates to prove sustained cumulative progress across chunks,
-		// followed by a distinct lifetime job ID after root replacement.
-		bigDir := filepath.Join(rootDir, "big")
-		testutil.FailErr(t, "mkdir big", os.MkdirAll(bigDir, 0o700))
-		for idx := range 600 {
-			testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
-		}
+	t.Run("large-directory-streaming-and-cancellation", runCI03WideDirStreamingSubtest)
+	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", runCI03FailedAliasLookupSubtest)
+}
 
-		var workMu sync.Mutex
-		var cumulative []uint64
-		var jobIDs []string
-		files.index.onWorkUnit = func(projectID, rootID, joinedJobID string, total uint64) {
-			if projectID == "proj-1" && rootID == "r1" {
-				workMu.Lock()
-				cumulative = append(cumulative, total)
-				jobIDs = append(jobIDs, joinedJobID)
-				workMu.Unlock()
-			}
-		}
+func runCI03WideDirStreamingSubtest(t *testing.T) {
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
+	}
+	bigDir := filepath.Join(rootDir, "big")
+	testutil.FailErr(t, "mkdir big", os.MkdirAll(bigDir, 0o700))
+	for idx := range 600 {
+		testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
+	}
 
-		// Hold before_list briefly on big to confirm no progress is credited
-		// merely for entering the directory before any chunk completes.
-		atBigBeforeList, releaseBig := make(chan struct{}), make(chan struct{})
-		var bigOnce sync.Once
-		files.index.onAnchoredHook = func(stage, rel string) {
-			if stage == "before_list" && rel == "big" {
-				bigOnce.Do(func() {
-					close(atBigBeforeList)
-					<-releaseBig
-				})
-			}
-		}
-		awaitDone := make(chan error, 1)
-		go func() { awaitDone <- awaitCredentials(t.Context(), files) }()
-		testutil.AwaitClosed(t, "reached big before_list", atBigBeforeList)
-		workMu.Lock()
-		beforeListCount := len(cumulative)
-		workMu.Unlock()
-		close(releaseBig)
-		testutil.FailErr(t, "stream wide directory", testutil.Receive(t, "wide dir await", awaitDone))
-
-		workMu.Lock()
-		gotCum := slices.Clone(cumulative)
-		gotIDs := slices.Clone(jobIDs)
-		workMu.Unlock()
-		// Root dir had 1 entry ("big"), then big had 600 entries across 3 chunks (256+256+88).
-		if len(gotCum) < beforeListCount+3 {
-			t.Fatalf("expected >=3 chunk progress callbacks for 600-file dir, got before=%d total=%d (%v)", beforeListCount, len(gotCum), gotCum)
-		}
-		for idx := 1; idx < len(gotCum); idx++ {
-			if gotCum[idx] <= gotCum[idx-1] {
-				t.Fatalf("cumulative work units did not strictly increase: %v", gotCum)
-			}
-			if gotIDs[idx] != gotIDs[0] || gotIDs[0] == "" {
-				t.Fatalf("inconsistent joinedJobID within one job: %v", gotIDs)
-			}
-		}
-		if gotCum[len(gotCum)-1] < 601 {
-			t.Fatalf("final cumulative work units = %d, want >= 601", gotCum[len(gotCum)-1])
-		}
-		firstJobID := gotIDs[0]
-
-		// Replace the root directory (new lifetime) and verify a distinct joinedJobID.
-		files.index.onAnchoredHook = nil
-		movedAside := rootDir + "-old-stream"
-		testutil.FailErr(t, "rename root aside", os.Rename(rootDir, movedAside))
-		t.Cleanup(func() { _ = os.RemoveAll(movedAside) })
-		testutil.FailErr(t, "recreate root", os.Mkdir(rootDir, 0o700))
-		testutil.FailErr(t, "seed new root file", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=streamed-new-life-5555\n"), 0o600))
-		workMu.Lock()
-		cumulative, jobIDs = nil, nil
-		workMu.Unlock()
-		testutil.FailErr(t, "await replaced root lifetime", awaitCredentials(t.Context(), files))
-		workMu.Lock()
-		if len(jobIDs) == 0 || jobIDs[0] == firstJobID {
+	var workMu sync.Mutex
+	var cumulative []uint64
+	var jobIDs []string
+	files.index.onWorkUnit = func(projectID, rootID, joinedJobID string, total uint64) {
+		if projectID == "proj-1" && rootID == "r1" {
+			workMu.Lock()
+			cumulative = append(cumulative, total)
+			jobIDs = append(jobIDs, joinedJobID)
 			workMu.Unlock()
-			t.Fatalf("replaced root reused joinedJobID %q (got %v)", firstJobID, jobIDs)
 		}
+	}
+
+	atBigBeforeList, releaseBig := make(chan struct{}), make(chan struct{})
+	var bigOnce sync.Once
+	files.index.onAnchoredHook = func(stage, rel string) {
+		if stage == "before_list" && rel == "big" {
+			bigOnce.Do(func() {
+				close(atBigBeforeList)
+				<-releaseBig
+			})
+		}
+	}
+	awaitDone := make(chan error, 1)
+	go func() { awaitDone <- awaitCredentials(t.Context(), files) }()
+	testutil.AwaitClosed(t, "reached big before_list", atBigBeforeList)
+	workMu.Lock()
+	beforeListCount := len(cumulative)
+	workMu.Unlock()
+	close(releaseBig)
+	testutil.FailErr(t, "stream wide directory", testutil.Receive(t, "wide dir await", awaitDone))
+
+	workMu.Lock()
+	gotCum := slices.Clone(cumulative)
+	gotIDs := slices.Clone(jobIDs)
+	workMu.Unlock()
+	if len(gotCum) < beforeListCount+3 {
+		t.Fatalf("expected >=3 chunk progress callbacks for 600-file dir, got before=%d total=%d (%v)", beforeListCount, len(gotCum), gotCum)
+	}
+	for idx := 1; idx < len(gotCum); idx++ {
+		if gotCum[idx] <= gotCum[idx-1] {
+			t.Fatalf("cumulative work units did not strictly increase: %v", gotCum)
+		}
+		if gotIDs[idx] != gotIDs[0] || gotIDs[0] == "" {
+			t.Fatalf("inconsistent joinedJobID within one job: %v", gotIDs)
+		}
+	}
+	if gotCum[len(gotCum)-1] < 601 {
+		t.Fatalf("final cumulative work units = %d, want >= 601", gotCum[len(gotCum)-1])
+	}
+	firstJobID := gotIDs[0]
+
+	files.index.onAnchoredHook = nil
+	movedAside := rootDir + "-old-stream"
+	testutil.FailErr(t, "rename root aside", os.Rename(rootDir, movedAside))
+	t.Cleanup(func() { _ = os.RemoveAll(movedAside) })
+	testutil.FailErr(t, "recreate root", os.Mkdir(rootDir, 0o700))
+	testutil.FailErr(t, "seed new root file", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=streamed-new-life-5555\n"), 0o600))
+	workMu.Lock()
+	cumulative, jobIDs = nil, nil
+	workMu.Unlock()
+	testutil.FailErr(t, "await replaced root lifetime", awaitCredentials(t.Context(), files))
+	workMu.Lock()
+	if len(jobIDs) == 0 || jobIDs[0] == firstJobID {
 		workMu.Unlock()
+		t.Fatalf("replaced root reused joinedJobID %q (got %v)", firstJobID, jobIDs)
+	}
+	workMu.Unlock()
+}
+
+func runCI03FailedAliasLookupSubtest(t *testing.T) {
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
+	}
+	files.index.transientBackoff = time.Millisecond
+	subDir := filepath.Join(rootDir, "aliasdir")
+	testutil.FailErr(t, "mkdir aliasdir", os.MkdirAll(subDir, 0o700))
+	testutil.FailErr(t, "write aliasdir/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=alias-initial-1111\n"), 0o600))
+
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
+
+	testutil.FailErr(t, "rename to .ENV", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
+	testutil.FailErr(t, "write .ENV", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=alias-upper-2222\n"), 0o600))
+
+	probeDir := filepath.Join(rootDir, "permprobe")
+	testutil.FailErr(t, "mkdir permprobe", os.Mkdir(probeDir, 0o700))
+	testutil.FailErr(t, "chmod 0 permprobe", os.Chmod(probeDir, 0))
+	_, permErr := os.ReadDir(probeDir)
+	_ = os.Chmod(probeDir, 0o700)
+	_ = os.Remove(probeDir)
+	if !errors.Is(permErr, os.ErrPermission) {
+		t.Skip("test identity bypasses mode-0 directory permissions")
+	}
+
+	var deniedOnce atomic.Bool
+	files.index.onAnchoredHook = func(stage, rel string) {
+		if stage == "before_alias_lookup" && rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
+			_ = os.Chmod(subDir, 0)
+		}
+	}
+	t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
+
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "aliasdir/.ENV", Kind: repochange.WorktreeChangeStructural}},
 	})
+	err := awaitCredentials(t.Context(), files)
+	var issue *projectroot.CoverageIssue
+	if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonPermissionDenied {
+		t.Fatalf("failed alias lookup error = %v, want CoverageIssue(permission_denied)", err)
+	}
+	files.index.mu.Lock()
+	stillKnown := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.env"]
+	files.index.mu.Unlock()
+	if !stillKnown {
+		t.Fatal("failed alias lookup prematurely retired committed known path")
+	}
 
-	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", func(t *testing.T) {
-		files := credentialFilesFixture(t)
-		rootDir := attachCredentialRoot(t, files)
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
-		}
-		files.index.transientBackoff = time.Millisecond
-		subDir := filepath.Join(rootDir, "aliasdir")
-		testutil.FailErr(t, "mkdir aliasdir", os.MkdirAll(subDir, 0o700))
-		testutil.FailErr(t, "write aliasdir/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=alias-initial-1111\n"), 0o600))
-
-		files.startCredentialIndex()
-		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-		testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
-
-		// Rename .env -> .ENV and make aliasdir unreadable right before alias lookup.
-		testutil.FailErr(t, "rename to .ENV", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
-		testutil.FailErr(t, "write .ENV", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=alias-upper-2222\n"), 0o600))
-
-		// Probe whether chmod 0 enforces permission errors under current user.
-		probeDir := filepath.Join(rootDir, "permprobe")
-		testutil.FailErr(t, "mkdir permprobe", os.Mkdir(probeDir, 0o700))
-		testutil.FailErr(t, "chmod 0 permprobe", os.Chmod(probeDir, 0))
-		_, permErr := os.ReadDir(probeDir)
-		_ = os.Chmod(probeDir, 0o700)
-		_ = os.Remove(probeDir)
-		if !errors.Is(permErr, os.ErrPermission) {
-			t.Skip("test identity bypasses mode-0 directory permissions")
-		}
-
-		var deniedOnce atomic.Bool
-		files.index.onAnchoredHook = func(stage, rel string) {
-			if stage == "before_alias_lookup" && rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
-				_ = os.Chmod(subDir, 0)
-			}
-		}
-		t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
-
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "aliasdir/.ENV", Kind: repochange.WorktreeChangeStructural}},
-		})
-		err := awaitCredentials(t.Context(), files)
-		var issue *projectroot.CoverageIssue
-		if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonPermissionDenied {
-			t.Fatalf("failed alias lookup error = %v, want CoverageIssue(permission_denied)", err)
-		}
-		// Committed membership must NOT have silently dropped aliasdir/.env.
-		files.index.mu.Lock()
-		stillKnown := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.env"]
-		files.index.mu.Unlock()
-		if !stillKnown {
-			t.Fatal("failed alias lookup prematurely retired committed known path")
-		}
-
-		// Restore permissions and retry: must recover, retire aliasdir/.env, and keep aliasdir/.ENV.
-		testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
-		testutil.FailErr(t, "recover after alias permission restore", awaitCredentials(t.Context(), files))
-		files.index.mu.Lock()
-		r := files.index.roots[credentialRootKey("proj-1", "r1")]
-		hasLower := r.known["aliasdir/.env"]
-		hasUpper := r.known["aliasdir/.ENV"]
-		files.index.mu.Unlock()
-		if hasLower || !hasUpper {
-			t.Fatalf("known after recovery: aliasdir/.env=%v aliasdir/.ENV=%v, want false/true", hasLower, hasUpper)
-		}
-	})
+	testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
+	testutil.FailErr(t, "recover after alias permission restore", awaitCredentials(t.Context(), files))
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	hasLower := r.known["aliasdir/.env"]
+	hasUpper := r.known["aliasdir/.ENV"]
+	files.index.mu.Unlock()
+	if hasLower || !hasUpper {
+		t.Fatalf("known after recovery: aliasdir/.env=%v aliasdir/.ENV=%v, want false/true", hasLower, hasUpper)
+	}
 }
 
 func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
@@ -1387,660 +1394,660 @@ func (a *awaitingSignalCredentialFiles) Await(ctx context.Context, wait tools.Cr
 	return a.credentialFiles.Await(ctx, wait)
 }
 
-func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
-	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
-		t.Run(mode, func(t *testing.T) {
-			repochangetest.Acquire(t)
-			t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
-			f := programtest.New(t, programtest.Options{})
-			rootDir := f.Dir
-			buildEightDirNestedCheckoutFixture(t, rootDir)
+type ci03A4ChurnWriter struct {
+	stopOnce         func()
+	done             chan struct{}
+	sendPulse        func(label string)
+	contentEvents    *atomic.Int64
+	structuralEvents *atomic.Int64
+	err              func() error
+}
 
-			files := credentialFilesFixture(t)
-			testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
-				ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
-			}))
-			files.index.coverage = func(p string) repochange.CredentialWatchCoverage {
-				cov := repochange.CredentialCoverage(p)
-				cov.Watching = true
-				cov.Registered = true
-				cov.Complete = true
-				cov.Starting = false
-				if cov.Incarnation == 0 {
-					cov.Incarnation = 62
-				}
-				return cov
-			}
-			files.startCredentialIndex()
-			t.Cleanup(func() {
-				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-			})
-
-			// Register the real command handler on f.Runtime.Registry so
-			// f.Runtime.Executor.Invoke runs both admitCredentialFiles
-			// (CredentialFiles.Await) and real command execution.
-			testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				return f.Runtime.Run(ctx, "command", args, tc)
-			}))
-
-			cmdEnteredAwait := make(chan struct{})
-			var cmdAwaitOnce sync.Once
-			cmdFiles := &awaitingSignalCredentialFiles{
-				credentialFiles: files,
-				onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
-			}
-			prevConfigure := f.Configure
-			f.Configure = func(tc *tools.ToolContext) {
-				if prevConfigure != nil {
-					prevConfigure(tc)
-				}
-				tc.Identity.ProjectID = "proj-1"
-				tc.Effects.CredentialFiles = cmdFiles
-			}
-
-			// Synchronized writer goroutine — ONLY the writer increments counters
-			// and every filesystem write/rename/remove error is checked.
-			stopWriter := make(chan struct{})
-			stopOnce := sync.OnceFunc(func() { close(stopWriter) })
-			writerReady := make(chan struct{})
-			writerDone := make(chan struct{})
-			pulse := make(chan chan struct{}, 8)
-			var contentEvents, structuralEvents atomic.Int64
-			var writerErrMu sync.Mutex
-			var writerErr error
-			setWriterErr := func(err error) {
-				if err == nil {
-					return
-				}
-				writerErrMu.Lock()
-				if writerErr == nil {
-					writerErr = err
-				}
-				writerErrMu.Unlock()
-			}
-			sendPulse := func(label string) {
-				ack := make(chan struct{})
-				select {
-				case pulse <- ack:
-				case <-time.After(5 * time.Second):
-					t.Fatalf("%s: timed out sending writer pulse", label)
-				}
-				select {
-				case <-ack:
-				case <-time.After(5 * time.Second):
-					t.Fatalf("%s: timed out waiting for writer pulse completion", label)
-				}
-			}
-			var readyOnce sync.Once
-			go func() {
-				defer close(writerDone)
-				step := 0
-				emit := func() {
-					repochange.Notify(context.Background(), repochange.Event{
-						ProjectDir: rootDir,
-						Kind:       repochange.WorktreeChanged,
-						Source:     repochange.SourceWatcher,
-						Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-					})
-					contentEvents.Add(1)
-					step++
-					a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
-					b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
-					if err := os.WriteFile(a, []byte("churn"), 0o600); err != nil {
-						setWriterErr(err)
-					} else if err := os.Rename(a, b); err != nil {
-						setWriterErr(err)
-					} else if err := os.Remove(b); err != nil {
-						setWriterErr(err)
-					} else {
-						repochange.Notify(context.Background(), repochange.Event{
-							ProjectDir: rootDir,
-							Kind:       repochange.WorktreeChanged,
-							Source:     repochange.SourceWatcher,
-							Changes: []repochange.WorktreeChange{
-								{Path: filepath.Base(a), Kind: repochange.WorktreeChangeStructural},
-								{Path: filepath.Base(b), Kind: repochange.WorktreeChangeStructural},
-							},
-						})
-						structuralEvents.Add(1)
-					}
-					readyOnce.Do(func() { close(writerReady) })
-				}
-				if mode == "80ms-cadence" {
-					ticker := time.NewTicker(80 * time.Millisecond)
-					defer ticker.Stop()
-					emit()
-					for {
-						select {
-						case <-stopWriter:
-							return
-						case <-ticker.C:
-							emit()
-						}
-					}
-				}
-				// Deterministic mode: emit immediately, then on each pulse until stopped.
-				emit()
-				for {
-					select {
-					case <-stopWriter:
-						return
-					case ack := <-pulse:
-						emit()
-						close(ack)
-					}
-				}
-			}()
-			t.Cleanup(func() {
-				stopOnce()
-				select {
-				case <-writerDone:
-				case <-time.After(5 * time.Second):
-					t.Error("unrelated writer did not stop within cleanup bound")
-				}
-			})
-			testutil.AwaitClosed(t, "writer started", writerReady)
-
-			// 1. Focused control for screened provider admission through llm.Registry +
-			// ModelSecretScreen + recording provider, synchronized on the admission barrier.
-			var withhold atomic.Bool
-			admitted := make(chan struct{})
-			provider, sent := replayProvider(t, files, admitted, &withhold)
-			atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
-			releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
-			t.Cleanup(releaseBaseline)
-
-			atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
-			releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
-			t.Cleanup(releaseCmdHold)
-			var cmdHoldArmed atomic.Bool
-			var holdBaselineOnce, holdCmdOnce sync.Once
-			files.index.onScan = func(_, rel string) {
-				if rel == "." {
-					holdBaselineOnce.Do(func() {
-						close(atBaseline)
-						<-releaseBaselineCh
-					})
-				}
-				if cmdHoldArmed.Load() && rel == "worktrees/b" {
-					holdCmdOnce.Do(func() {
-						close(atCmdHold)
-						<-releaseCmdHoldCh
-					})
-				}
-			}
-
-			req := modelcall.CompletionRequest{
-				Model: "replay-model",
-				Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "coord-a4", RootSessionID: "coord-a4", CallID: "call-a4"},
-				Messages: []api.Message{{
-					Role:    api.MessageRoleUser,
-					Content: "Status check with synthetic secret checkout-a-initial-1111 in prompt.",
-				}},
-			}
-			coordDone := make(chan error, 1)
-			go func() {
-				_, err := provider.Complete(t.Context(), req)
-				coordDone <- err
-			}()
-			testutil.AwaitClosed(t, "provider entered credential admission", admitted)
-			testutil.AwaitClosed(t, "baseline scan active during provider admission", atBaseline)
-			beforeCoordContent := contentEvents.Load()
-			beforeCoordStruct := structuralEvents.Load()
-			if mode == "deterministic-writer" {
-				sendPulse("provider admission overlap")
-			} else {
-				testutil.WaitFor(t, "80ms writer published during provider admission", func() bool {
-					return contentEvents.Load() > beforeCoordContent && structuralEvents.Load() > beforeCoordStruct
-				})
-			}
-			releaseBaseline()
-			testutil.FailErr(t, "screened provider dispatch under active churn", testutil.Receive(t, "provider completion", coordDone))
-			sentReq := testutil.Receive(t, "recorded provider request", sent)
-			if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
-				t.Fatalf("provider request screening failed: %+v", sentReq.Messages)
-			}
-
-			// 2. Real programtest command held inside CredentialFiles.Await while a
-			// writer publication completes INSIDE the command's admission window.
-			cmdHoldArmed.Store(true)
-			repochange.Notify(t.Context(), repochange.Event{
+func startCI03A4ChurnWriter(t *testing.T, mode, rootDir string) ci03A4ChurnWriter {
+	t.Helper()
+	stopWriter := make(chan struct{})
+	stopOnce := sync.OnceFunc(func() { close(stopWriter) })
+	writerReady := make(chan struct{})
+	writerDone := make(chan struct{})
+	pulse := make(chan chan struct{}, 8)
+	var contentEvents, structuralEvents atomic.Int64
+	var writerErrMu sync.Mutex
+	var writerErr error
+	setWriterErr := func(err error) {
+		if err == nil {
+			return
+		}
+		writerErrMu.Lock()
+		if writerErr == nil {
+			writerErr = err
+		}
+		writerErrMu.Unlock()
+	}
+	sendPulse := func(label string) {
+		ack := make(chan struct{})
+		select {
+		case pulse <- ack:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: timed out sending writer pulse", label)
+		}
+		select {
+		case <-ack:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: timed out waiting for writer pulse completion", label)
+		}
+	}
+	var readyOnce sync.Once
+	go func() {
+		defer close(writerDone)
+		step := 0
+		emit := func() {
+			repochange.Notify(context.Background(), repochange.Event{
 				ProjectDir: rootDir,
 				Kind:       repochange.WorktreeChanged,
 				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
+				Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 			})
-			testutil.AwaitClosed(t, "pending reconciliation active for command admission", atCmdHold)
-
-			type cmdResult struct {
-				out string
-				err error
-			}
-			cmdDone := make(chan cmdResult, 1)
-			go func() {
-				out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-					return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
-				})
-				cmdDone <- cmdResult{out: out, err: err}
-			}()
-			select {
-			case <-cmdEnteredAwait:
-			case res := <-cmdDone:
-				t.Fatalf("programtest command exited before reaching CredentialFiles.Await: out=%q err=%v", res.out, res.err)
-			case <-time.After(5 * time.Second):
-				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
-			}
-			beforeCmdContent := contentEvents.Load()
-			beforeCmdStruct := structuralEvents.Load()
-			if mode == "deterministic-writer" {
-				sendPulse("command admission overlap")
+			contentEvents.Add(1)
+			step++
+			a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
+			b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
+			if err := os.WriteFile(a, []byte("churn"), 0o600); err != nil {
+				setWriterErr(err)
+			} else if err := os.Rename(a, b); err != nil {
+				setWriterErr(err)
+			} else if err := os.Remove(b); err != nil {
+				setWriterErr(err)
 			} else {
-				testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
-					return contentEvents.Load() > beforeCmdContent && structuralEvents.Load() > beforeCmdStruct
+				repochange.Notify(context.Background(), repochange.Event{
+					ProjectDir: rootDir,
+					Kind:       repochange.WorktreeChanged,
+					Source:     repochange.SourceWatcher,
+					Changes: []repochange.WorktreeChange{
+						{Path: filepath.Base(a), Kind: repochange.WorktreeChangeStructural},
+						{Path: filepath.Base(b), Kind: repochange.WorktreeChangeStructural},
+					},
 				})
+				structuralEvents.Add(1)
 			}
-			releaseCmdHold()
-			select {
-			case res := <-cmdDone:
-				testutil.FailErr(t, "real command dispatch under active churn", res.err)
-				if !strings.Contains(res.out, "command-probe-ok") {
-					t.Fatalf("command output = %q, want command-probe-ok", res.out)
+			readyOnce.Do(func() { close(writerReady) })
+		}
+		if mode == "80ms-cadence" {
+			ticker := time.NewTicker(80 * time.Millisecond)
+			defer ticker.Stop()
+			emit()
+			for {
+				select {
+				case <-stopWriter:
+					return
+				case <-ticker.C:
+					emit()
 				}
-			case <-time.After(15 * time.Second):
-				t.Fatal("real command did not complete within timeout after releasing admission hold")
 			}
-
-			// Only stop writer AFTER both dispatches finished.
-			stopOnce()
+		}
+		emit()
+		for {
 			select {
-			case <-writerDone:
-			case <-time.After(5 * time.Second):
-				t.Fatal("unrelated writer did not shut down within timeout")
+			case <-stopWriter:
+				return
+			case ack := <-pulse:
+				emit()
+				close(ack)
 			}
+		}
+	}()
+	t.Cleanup(func() {
+		stopOnce()
+		select {
+		case <-writerDone:
+		case <-time.After(5 * time.Second):
+			t.Error("unrelated writer did not stop within cleanup bound")
+		}
+	})
+	testutil.AwaitClosed(t, "writer started", writerReady)
+	return ci03A4ChurnWriter{
+		stopOnce:         stopOnce,
+		done:             writerDone,
+		sendPulse:        sendPulse,
+		contentEvents:    &contentEvents,
+		structuralEvents: &structuralEvents,
+		err: func() error {
 			writerErrMu.Lock()
-			wErr := writerErr
-			writerErrMu.Unlock()
-			testutil.FailErr(t, "unrelated writer filesystem operations", wErr)
+			defer writerErrMu.Unlock()
+			return writerErr
+		},
+	}
+}
 
-			testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
-			counters := rootCounters(files, "proj-1", "r1")
-			if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
-				t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", mode, counters)
-			}
+func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
+	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
+		t.Run(mode, func(t *testing.T) {
+			runCI03A4ChurnMode(t, mode)
 		})
+	}
+}
+
+func runCI03A4ChurnMode(t *testing.T, mode string) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	f := programtest.New(t, programtest.Options{})
+	rootDir := f.Dir
+	buildEightDirNestedCheckoutFixture(t, rootDir)
+
+	files := credentialFilesFixture(t)
+	testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+		ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+	}))
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
+	}
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
+
+	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return f.Runtime.Run(ctx, "command", args, tc)
+	}))
+
+	cmdEnteredAwait := make(chan struct{})
+	var cmdAwaitOnce sync.Once
+	cmdFiles := &awaitingSignalCredentialFiles{
+		credentialFiles: files,
+		onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
+	}
+	prevConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		if prevConfigure != nil {
+			prevConfigure(tc)
+		}
+		tc.Identity.ProjectID = "proj-1"
+		tc.Effects.CredentialFiles = cmdFiles
+	}
+
+	writer := startCI03A4ChurnWriter(t, mode, rootDir)
+
+	var withhold atomic.Bool
+	admitted := make(chan struct{})
+	provider, sent := replayProvider(t, files, admitted, &withhold)
+	atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
+	releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
+	t.Cleanup(releaseBaseline)
+
+	atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
+	releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
+	t.Cleanup(releaseCmdHold)
+	var cmdHoldArmed atomic.Bool
+	var holdBaselineOnce, holdCmdOnce sync.Once
+	files.index.onScan = func(_, rel string) {
+		if rel == "." {
+			holdBaselineOnce.Do(func() {
+				close(atBaseline)
+				<-releaseBaselineCh
+			})
+		}
+		if cmdHoldArmed.Load() && rel == "worktrees/b" {
+			holdCmdOnce.Do(func() {
+				close(atCmdHold)
+				<-releaseCmdHoldCh
+			})
+		}
+	}
+
+	req := modelcall.CompletionRequest{
+		Model: "replay-model",
+		Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "coord-a4", RootSessionID: "coord-a4", CallID: "call-a4"},
+		Messages: []api.Message{{
+			Role:    api.MessageRoleUser,
+			Content: "Status check with synthetic secret checkout-a-initial-1111 in prompt.",
+		}},
+	}
+	coordDone := make(chan error, 1)
+	go func() {
+		_, err := provider.Complete(t.Context(), req)
+		coordDone <- err
+	}()
+	testutil.AwaitClosed(t, "provider entered credential admission", admitted)
+	testutil.AwaitClosed(t, "baseline scan active during provider admission", atBaseline)
+	beforeCoordContent := writer.contentEvents.Load()
+	beforeCoordStruct := writer.structuralEvents.Load()
+	if mode == "deterministic-writer" {
+		writer.sendPulse("provider admission overlap")
+	} else {
+		testutil.WaitFor(t, "80ms writer published during provider admission", func() bool {
+			return writer.contentEvents.Load() > beforeCoordContent && writer.structuralEvents.Load() > beforeCoordStruct
+		})
+	}
+	releaseBaseline()
+	testutil.FailErr(t, "screened provider dispatch under active churn", testutil.Receive(t, "provider completion", coordDone))
+	sentReq := testutil.Receive(t, "recorded provider request", sent)
+	if len(sentReq.Messages) == 0 || strings.Contains(sentReq.Messages[0].Content, "checkout-a-initial-1111") || !strings.Contains(sentReq.Messages[0].Content, "Status check") {
+		t.Fatalf("provider request screening failed: %+v", sentReq.Messages)
+	}
+
+	cmdHoldArmed.Store(true)
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.AwaitClosed(t, "pending reconciliation active for command admission", atCmdHold)
+
+	type cmdResult struct {
+		out string
+		err error
+	}
+	cmdDone := make(chan cmdResult, 1)
+	go func() {
+		out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
+		})
+		cmdDone <- cmdResult{out: out, err: err}
+	}()
+	select {
+	case <-cmdEnteredAwait:
+	case res := <-cmdDone:
+		t.Fatalf("programtest command exited before reaching CredentialFiles.Await: out=%q err=%v", res.out, res.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
+	}
+	beforeCmdContent := writer.contentEvents.Load()
+	beforeCmdStruct := writer.structuralEvents.Load()
+	if mode == "deterministic-writer" {
+		writer.sendPulse("command admission overlap")
+	} else {
+		testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
+			return writer.contentEvents.Load() > beforeCmdContent && writer.structuralEvents.Load() > beforeCmdStruct
+		})
+	}
+	releaseCmdHold()
+	select {
+	case res := <-cmdDone:
+		testutil.FailErr(t, "real command dispatch under active churn", res.err)
+		if !strings.Contains(res.out, "command-probe-ok") {
+			t.Fatalf("command output = %q, want command-probe-ok", res.out)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("real command did not complete within timeout after releasing admission hold")
+	}
+
+	writer.stopOnce()
+	select {
+	case <-writer.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("unrelated writer did not shut down within timeout")
+	}
+	testutil.FailErr(t, "unrelated writer filesystem operations", writer.err())
+
+	testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
+	counters := rootCounters(files, "proj-1", "r1")
+	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
+		t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", mode, counters)
 	}
 }
 
 func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 	repochangetest.Acquire(t)
 
-	t.Run("old-spelling-only-delivery-and-ancestor-case-rename", func(t *testing.T) {
-		files := credentialFilesFixture(t)
-		rootDir := attachCredentialRoot(t, files)
-		// Probe whether temp volume is case-insensitive before running rename assertions.
-		probeLower := filepath.Join(rootDir, "caseprobe")
-		testutil.FailErr(t, "write caseprobe", os.WriteFile(probeLower, []byte("1"), 0o600))
-		_, upperErr := os.Lstat(filepath.Join(rootDir, "CASEPROBE"))
-		_ = os.Remove(probeLower)
-		if upperErr != nil {
-			t.Skip("case-sensitive filesystem: old-spelling rename is tested as absence")
-		}
+	t.Run("old-spelling-only-delivery-and-ancestor-case-rename", runCI03OldSpellingSubtest)
+	t.Run("multiple-targeted-candidates-in-wide-parent-single-enum", runCI03WideParentSubtest)
+	t.Run("unresolved-successful-lookup-fails-closed-and-reconciles", runCI03UnresolvedLookupSubtest)
+	t.Run("unicode-nfc-nfd-alias-resolves-by-identity", runCI03UnicodeAliasSubtest)
+}
 
-		subDir := filepath.Join(rootDir, "sub")
-		testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
-		testutil.FailErr(t, "seed sub/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=old-spell-init-1111\n"), 0o600))
+func runCI03OldSpellingSubtest(t *testing.T) {
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	probeLower := filepath.Join(rootDir, "caseprobe")
+	testutil.FailErr(t, "write caseprobe", os.WriteFile(probeLower, []byte("1"), 0o600))
+	_, upperErr := os.Lstat(filepath.Join(rootDir, "CASEPROBE"))
+	_ = os.Remove(probeLower)
+	if upperErr != nil {
+		t.Skip("case-sensitive filesystem: old-spelling rename is tested as absence")
+	}
 
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 71}
-		}
-		files.startCredentialIndex()
-		t.Cleanup(func() {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-		})
-		testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	subDir := filepath.Join(rootDir, "sub")
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
+	testutil.FailErr(t, "seed sub/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=old-spell-init-1111\n"), 0o600))
 
-		// Rename sub/.env -> sub/.ENV, rotate value, and deliver ONLY old spelling "sub/.env".
-		testutil.FailErr(t, "rename leaf", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
-		testutil.FailErr(t, "rotate renamed leaf", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=old-spell-rot-2222\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.FailErr(t, "await old-spelling-only delivery", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-
-		var sawOldRetired, sawNewActive bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "old-spell-init-1111" && v.Retired {
-				sawOldRetired = true
-			}
-			if v.Secret() == "old-spell-rot-2222" && !v.Retired {
-				sawNewActive = true
-			}
-		}
-		if !sawOldRetired || !sawNewActive {
-			t.Fatalf("old-spelling-only delivery missed rotated value or retirement: %+v", files.harvest.FileValues("proj-1"))
-		}
-		files.index.mu.Lock()
-		r := files.index.roots[credentialRootKey("proj-1", "r1")]
-		hasLower, hasUpper := r.known["sub/.env"], r.known["sub/.ENV"]
-		files.index.mu.Unlock()
-		if hasLower || !hasUpper {
-			t.Fatalf("known after old-spelling leaf rename: sub/.env=%v sub/.ENV=%v, want false/true", hasLower, hasUpper)
-		}
-
-		// Rename ancestor directory sub -> SUB, rotate value, deliver ONLY "sub/.ENV".
-		upperDir := filepath.Join(rootDir, "SUB")
-		testutil.FailErr(t, "rename ancestor", os.Rename(subDir, upperDir))
-		testutil.FailErr(t, "rotate under renamed ancestor", os.WriteFile(filepath.Join(upperDir, ".ENV"), []byte("TOKEN=ancestor-rot-3333\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "sub/.ENV", Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.FailErr(t, "await ancestor-spelling delivery", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-
-		var sawAncestorRot bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "ancestor-rot-3333" && !v.Retired {
-				sawAncestorRot = true
-			}
-		}
-		if !sawAncestorRot {
-			t.Fatalf("ancestor-spelling delivery missed rotated value: %+v", files.harvest.FileValues("proj-1"))
-		}
-		files.index.mu.Lock()
-		hasOldAnc, hasNewAnc := r.known["sub/.ENV"], r.known["SUB/.ENV"]
-		files.index.mu.Unlock()
-		if hasOldAnc || !hasNewAnc {
-			t.Fatalf("known after ancestor rename: sub/.ENV=%v SUB/.ENV=%v, want false/true", hasOldAnc, hasNewAnc)
-		}
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 71}
+	}
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 	})
+	testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
 
-	t.Run("multiple-targeted-candidates-in-wide-parent-single-enum", func(t *testing.T) {
-		files := credentialFilesFixture(t)
-		rootDir := attachCredentialRoot(t, files)
-		wideDir := filepath.Join(rootDir, "wide")
-		testutil.FailErr(t, "mkdir wide", os.MkdirAll(wideDir, 0o700))
-		for idx := range 300 {
-			testutil.FailErr(t, "seed ordinary", os.WriteFile(filepath.Join(wideDir, fmt.Sprintf("item-%03d.txt", idx)), []byte("x"), 0o600))
-		}
-		targets := []string{".env.a", ".env.b", ".env.c", ".env.d"}
-		for _, name := range targets {
-			testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(wideDir, name), []byte("TOKEN=init-"+name+"-1111\n"), 0o600))
-		}
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 72}
-		}
-		files.startCredentialIndex()
-		t.Cleanup(func() {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-		})
-		var lastRetained atomic.Int64
-		lastRetained.Store(-1)
-		files.index.onSpellingRetained = func(retained int) { lastRetained.Store(int64(retained)) }
-		testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-		if got := lastRetained.Load(); got != 0 {
-			t.Fatalf("ordinary-heavy full walk retained %d spelling entries, want 0", got)
-		}
-
-		before := rootCounters(files, "proj-1", "r1")
-		var workCallbacks atomic.Int32
-		files.index.onWorkUnit = func(_, _, _ string, _ uint64) { workCallbacks.Add(1) }
-
-		// Rotate all 4 targeted candidates in wide/ and deliver in one batch.
-		changes := make([]repochange.WorktreeChange, 0, len(targets))
-		for _, name := range targets {
-			testutil.FailErr(t, "rotate "+name, os.WriteFile(filepath.Join(wideDir, name), []byte("TOKEN=rot-"+name+"-2222\n"), 0o600))
-			changes = append(changes, repochange.WorktreeChange{Path: "wide/" + name, Kind: repochange.WorktreeChangeContent})
-		}
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    changes,
-		})
-		testutil.FailErr(t, "await 4 targeted candidates", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-
-		after := rootCounters(files, "proj-1", "r1")
-		// Cached parent listing: at most 2 dir enums ("." + "wide") total for all 4 candidates,
-		// NOT 4 separate wide-dir enumerations.
-		dirDelta := after.TotalDirectories - before.TotalDirectories
-		if dirDelta != 2 {
-			t.Fatalf("directory enumerations for 4 targeted candidates in wide/ = %d, want 2 (1 root + 1 cached wide)", dirDelta)
-		}
-		// Bounded spelling retention: only requested segments ("wide" + 4 targets = 5), never the 300 ordinary names.
-		if got := lastRetained.Load(); got <= 0 || got > int64(len(targets)+1) {
-			t.Fatalf("targeted wide-parent batch retained %d spelling entries, want in [1, %d]", got, len(targets)+1)
-		}
-		if workCallbacks.Load() < 3 {
-			t.Fatalf("expected progress callbacks for wide ReadDir chunks + candidates, got %d", workCallbacks.Load())
-		}
-		active := map[string]bool{}
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if !v.Retired {
-				active[v.Secret()] = true
-			}
-		}
-		for _, name := range targets {
-			want := "rot-" + name + "-2222"
-			if !active[want] {
-				t.Fatalf("missing rotated candidate %q in active bindings: %v", want, active)
-			}
-		}
+	testutil.FailErr(t, "rename leaf", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
+	testutil.FailErr(t, "rotate renamed leaf", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=old-spell-rot-2222\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeStructural}},
 	})
+	testutil.FailErr(t, "await old-spelling-only delivery", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
 
-	t.Run("unresolved-successful-lookup-fails-closed-and-reconciles", func(t *testing.T) {
-		files := credentialFilesFixture(t)
-		rootDir := attachCredentialRoot(t, files)
-		subDir := filepath.Join(rootDir, "sub")
-		testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
-		envPath := filepath.Join(subDir, ".env")
-		testutil.FailErr(t, "seed sub/.env", os.WriteFile(envPath, []byte("TOKEN=unresolved-init-1111\n"), 0o600))
+	var sawOldRetired, sawNewActive bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "old-spell-init-1111" && v.Retired {
+			sawOldRetired = true
+		}
+		if v.Secret() == "old-spell-rot-2222" && !v.Retired {
+			sawNewActive = true
+		}
+	}
+	if !sawOldRetired || !sawNewActive {
+		t.Fatalf("old-spelling-only delivery missed rotated value or retirement: %+v", files.harvest.FileValues("proj-1"))
+	}
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	hasLower, hasUpper := r.known["sub/.env"], r.known["sub/.ENV"]
+	files.index.mu.Unlock()
+	if hasLower || !hasUpper {
+		t.Fatalf("known after old-spelling leaf rename: sub/.env=%v sub/.ENV=%v, want false/true", hasLower, hasUpper)
+	}
 
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 73}
-		}
-		files.index.transientBackoff = time.Millisecond
-		files.startCredentialIndex()
-		t.Cleanup(func() {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-		})
-		testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-
-		// Deterministic unresolved successful lookup: after openAnchoredTarget succeeds
-		// on sub/.env, remove it before canonical resolution so resolveCanonicalTargetedPath
-		// cannot find it. It must fail closed (triggering repair, never silently retiring
-		// or admitting stale state). On the repair scan, restore a rotated value.
-		var hookFired atomic.Bool
-		var repairTriggered atomic.Bool
-		var hookErr atomic.Value
-		files.index.onAnchoredHook = func(stage, rel string) {
-			if stage == "before_canonical_resolve" && rel == "sub/.env" && hookFired.CompareAndSwap(false, true) {
-				if err := os.Remove(envPath); err != nil {
-					hookErr.Store(err)
-				}
-			}
-		}
-		files.index.onScan = func(_, scope string) {
-			if hookFired.Load() && scope == "." && repairTriggered.CompareAndSwap(false, true) {
-				if err := os.WriteFile(envPath, []byte("TOKEN=unresolved-rot-2222\n"), 0o600); err != nil {
-					hookErr.Store(err)
-				}
-			}
-		}
-
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeContent}},
-		})
-		testutil.FailErr(t, "await repair after unresolved lookup", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-		if raw := hookErr.Load(); raw != nil {
-			t.Fatalf("hook error: %v", raw)
-		}
-		if !hookFired.Load() || !repairTriggered.Load() {
-			t.Fatalf("expected unresolved lookup to trigger full repair: hookFired=%v repairTriggered=%v", hookFired.Load(), repairTriggered.Load())
-		}
-		var sawNew bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "unresolved-rot-2222" && !v.Retired {
-				sawNew = true
-			}
-		}
-		if !sawNew {
-			t.Fatalf("expected rotated secret after repair, got %+v", files.harvest.FileValues("proj-1"))
-		}
-
-		// Preserve normal deletion handling when genuinely absent at openAnchoredTarget.
-		files.index.onAnchoredHook = nil
-		files.index.onScan = nil
-		testutil.FailErr(t, "remove sub/.env", os.Remove(envPath))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.FailErr(t, "await genuine deletion", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if !v.Retired {
-				t.Fatalf("expected all values retired after genuine deletion, still active: %+v", v)
-			}
-		}
+	upperDir := filepath.Join(rootDir, "SUB")
+	testutil.FailErr(t, "rename ancestor", os.Rename(subDir, upperDir))
+	testutil.FailErr(t, "rotate under renamed ancestor", os.WriteFile(filepath.Join(upperDir, ".ENV"), []byte("TOKEN=ancestor-rot-3333\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "sub/.ENV", Kind: repochange.WorktreeChangeStructural}},
 	})
+	testutil.FailErr(t, "await ancestor-spelling delivery", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
 
-	t.Run("unicode-nfc-nfd-alias-resolves-by-identity", func(t *testing.T) {
-		files := credentialFilesFixture(t)
-		rootDir := attachCredentialRoot(t, files)
-		// Probe whether temp volume is Unicode normalization-insensitive (e.g. APFS).
-		nfdName := "cafe\u0301"
-		nfcName := "caf\u00e9"
-		probeNFD := filepath.Join(rootDir, nfdName+"-probe")
-		testutil.FailErr(t, "write nfd probe", os.WriteFile(probeNFD, []byte("1"), 0o600))
-		_, nfcErr := os.Lstat(filepath.Join(rootDir, nfcName+"-probe"))
-		_ = os.Remove(probeNFD)
-		if nfcErr != nil {
-			t.Skip("filesystem is Unicode normalization-sensitive")
+	var sawAncestorRot bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "ancestor-rot-3333" && !v.Retired {
+			sawAncestorRot = true
 		}
+	}
+	if !sawAncestorRot {
+		t.Fatalf("ancestor-spelling delivery missed rotated value: %+v", files.harvest.FileValues("proj-1"))
+	}
+	files.index.mu.Lock()
+	hasOldAnc, hasNewAnc := r.known["sub/.ENV"], r.known["SUB/.ENV"]
+	files.index.mu.Unlock()
+	if hasOldAnc || !hasNewAnc {
+		t.Fatalf("known after ancestor rename: sub/.ENV=%v SUB/.ENV=%v, want false/true", hasOldAnc, hasNewAnc)
+	}
+}
 
-		nfdDir := filepath.Join(rootDir, nfdName)
-		testutil.FailErr(t, "mkdir nfd dir", os.MkdirAll(nfdDir, 0o700))
-		envPath := filepath.Join(nfdDir, ".env")
-		testutil.FailErr(t, "seed nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-init-1111\n"), 0o600))
-
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 74}
-		}
-		files.startCredentialIndex()
-		t.Cleanup(func() {
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-		})
-		testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-
-		// Rotate file and deliver ONLY the composed NFC spelling (which EqualFold does not match against NFD).
-		testutil.FailErr(t, "rotate nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-rot-2222\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: nfcName + "/.env", Kind: repochange.WorktreeChangeContent}},
-		})
-		testutil.FailErr(t, "await nfc alias delivery", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-
-		var sawOldRetired, sawNewActive bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "unicode-init-1111" && v.Retired {
-				sawOldRetired = true
-			}
-			if v.Secret() == "unicode-rot-2222" && !v.Retired {
-				sawNewActive = true
-			}
-		}
-		if !sawOldRetired || !sawNewActive {
-			t.Fatalf("unicode NFC->NFD delivery missed rotated value or retirement: %+v", files.harvest.FileValues("proj-1"))
-		}
-
-		// Delete the NFD .env and deliver ONLY the NFC structural event.
-		// Verify the binding retires and known membership clears after admission.
-		testutil.FailErr(t, "remove nfd .env", os.Remove(envPath))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: nfcName + "/.env", Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.FailErr(t, "await nfc deletion of nfd .env", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if !v.Retired {
-				t.Fatalf("expected all values retired after NFC deletion of NFD .env, still active: %+v", v)
-			}
-		}
-		files.index.mu.Lock()
-		r := files.index.roots[credentialRootKey("proj-1", "r1")]
-		knownLen := len(r.known)
-		files.index.mu.Unlock()
-		if knownLen != 0 {
-			t.Fatalf("expected known membership cleared after NFC deletion, got %d entries", knownLen)
-		}
-
-		// Re-seed NFD .env, admit, delete NFD .env, and deliver ONLY the surviving
-		// directory's NFC alias event ("café") to verify canonical directory scope retirement.
-		testutil.FailErr(t, "reseed nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-dir-3333\n"), 0o600))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: nfcName, Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.FailErr(t, "await reseed via nfc dir", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-		var sawDirReseedActive bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "unicode-dir-3333" && !v.Retired {
-				sawDirReseedActive = true
-			}
-		}
-		if !sawDirReseedActive {
-			t.Fatalf("expected unicode-dir-3333 active after NFC dir reseed before deletion, got %+v", files.harvest.FileValues("proj-1"))
-		}
-		files.index.mu.Lock()
-		hasNFDKey := r.known[nfdName+"/.env"]
-		files.index.mu.Unlock()
-		if !hasNFDKey {
-			t.Fatalf("expected NFD key %q present in known after NFC dir reseed before deletion", nfdName+"/.env")
-		}
-		testutil.FailErr(t, "remove reseeded nfd .env", os.Remove(envPath))
-		repochange.Notify(t.Context(), repochange.Event{
-			ProjectDir: rootDir,
-			Kind:       repochange.WorktreeChanged,
-			Source:     repochange.SourceWatcher,
-			Changes:    []repochange.WorktreeChange{{Path: nfcName, Kind: repochange.WorktreeChangeStructural}},
-		})
-		testutil.FailErr(t, "await dir-alias deletion", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if !v.Retired {
-				t.Fatalf("expected all values retired after surviving NFC dir reconciliation, still active: %+v", v)
-			}
-		}
-		files.index.mu.Lock()
-		knownLen = len(r.known)
-		files.index.mu.Unlock()
-		if knownLen != 0 {
-			t.Fatalf("expected known membership cleared after surviving NFC dir reconciliation, got %d entries", knownLen)
-		}
+func runCI03WideParentSubtest(t *testing.T) {
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	wideDir := filepath.Join(rootDir, "wide")
+	testutil.FailErr(t, "mkdir wide", os.MkdirAll(wideDir, 0o700))
+	for idx := range 300 {
+		testutil.FailErr(t, "seed ordinary", os.WriteFile(filepath.Join(wideDir, fmt.Sprintf("item-%03d.txt", idx)), []byte("x"), 0o600))
+	}
+	targets := []string{".env.a", ".env.b", ".env.c", ".env.d"}
+	for _, name := range targets {
+		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(wideDir, name), []byte("TOKEN=init-"+name+"-1111\n"), 0o600))
+	}
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 72}
+	}
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 	})
+	var lastRetained atomic.Int64
+	lastRetained.Store(-1)
+	files.index.onSpellingRetained = func(retained int) { lastRetained.Store(int64(retained)) }
+	testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	if got := lastRetained.Load(); got != 0 {
+		t.Fatalf("ordinary-heavy full walk retained %d spelling entries, want 0", got)
+	}
+
+	before := rootCounters(files, "proj-1", "r1")
+	var workCallbacks atomic.Int32
+	files.index.onWorkUnit = func(_, _, _ string, _ uint64) { workCallbacks.Add(1) }
+
+	changes := make([]repochange.WorktreeChange, 0, len(targets))
+	for _, name := range targets {
+		testutil.FailErr(t, "rotate "+name, os.WriteFile(filepath.Join(wideDir, name), []byte("TOKEN=rot-"+name+"-2222\n"), 0o600))
+		changes = append(changes, repochange.WorktreeChange{Path: "wide/" + name, Kind: repochange.WorktreeChangeContent})
+	}
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    changes,
+	})
+	testutil.FailErr(t, "await 4 targeted candidates", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+
+	after := rootCounters(files, "proj-1", "r1")
+	dirDelta := after.TotalDirectories - before.TotalDirectories
+	if dirDelta != 2 {
+		t.Fatalf("directory enumerations for 4 targeted candidates in wide/ = %d, want 2 (1 root + 1 cached wide)", dirDelta)
+	}
+	if got := lastRetained.Load(); got <= 0 || got > int64(len(targets)+1) {
+		t.Fatalf("targeted wide-parent batch retained %d spelling entries, want in [1, %d]", got, len(targets)+1)
+	}
+	if workCallbacks.Load() < 3 {
+		t.Fatalf("expected progress callbacks for wide ReadDir chunks + candidates, got %d", workCallbacks.Load())
+	}
+	active := map[string]bool{}
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if !v.Retired {
+			active[v.Secret()] = true
+		}
+	}
+	for _, name := range targets {
+		want := "rot-" + name + "-2222"
+		if !active[want] {
+			t.Fatalf("missing rotated candidate %q in active bindings: %v", want, active)
+		}
+	}
+}
+
+func runCI03UnresolvedLookupSubtest(t *testing.T) {
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	subDir := filepath.Join(rootDir, "sub")
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
+	envPath := filepath.Join(subDir, ".env")
+	testutil.FailErr(t, "seed sub/.env", os.WriteFile(envPath, []byte("TOKEN=unresolved-init-1111\n"), 0o600))
+
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 73}
+	}
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.index.transientBackoff = time.Millisecond
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
+	testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+
+	var hookFired atomic.Bool
+	var repairTriggered atomic.Bool
+	var hookErr atomic.Value
+	files.index.onAnchoredHook = func(stage, rel string) {
+		if stage == "before_canonical_resolve" && rel == "sub/.env" && hookFired.CompareAndSwap(false, true) {
+			if err := os.Remove(envPath); err != nil {
+				hookErr.Store(err)
+			}
+		}
+	}
+	files.index.onScan = func(_, scope string) {
+		if hookFired.Load() && scope == "." && repairTriggered.CompareAndSwap(false, true) {
+			if err := os.WriteFile(envPath, []byte("TOKEN=unresolved-rot-2222\n"), 0o600); err != nil {
+				hookErr.Store(err)
+			}
+		}
+	}
+
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeContent}},
+	})
+	testutil.FailErr(t, "await repair after unresolved lookup", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	if raw := hookErr.Load(); raw != nil {
+		t.Fatalf("hook error: %v", raw)
+	}
+	if !hookFired.Load() || !repairTriggered.Load() {
+		t.Fatalf("expected unresolved lookup to trigger full repair: hookFired=%v repairTriggered=%v", hookFired.Load(), repairTriggered.Load())
+	}
+	var sawNew bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "unresolved-rot-2222" && !v.Retired {
+			sawNew = true
+		}
+	}
+	if !sawNew {
+		t.Fatalf("expected rotated secret after repair, got %+v", files.harvest.FileValues("proj-1"))
+	}
+
+	files.index.onAnchoredHook = nil
+	files.index.onScan = nil
+	testutil.FailErr(t, "remove sub/.env", os.Remove(envPath))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.FailErr(t, "await genuine deletion", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if !v.Retired {
+			t.Fatalf("expected all values retired after genuine deletion, still active: %+v", v)
+		}
+	}
+}
+
+func runCI03UnicodeAliasSubtest(t *testing.T) {
+	files := credentialFilesFixture(t)
+	rootDir := attachCredentialRoot(t, files)
+	nfdName := "cafe\u0301"
+	nfcName := "caf\u00e9"
+	probeNFD := filepath.Join(rootDir, nfdName+"-probe")
+	testutil.FailErr(t, "write nfd probe", os.WriteFile(probeNFD, []byte("1"), 0o600))
+	_, nfcErr := os.Lstat(filepath.Join(rootDir, nfcName+"-probe"))
+	_ = os.Remove(probeNFD)
+	if nfcErr != nil {
+		t.Skip("filesystem is Unicode normalization-sensitive")
+	}
+
+	nfdDir := filepath.Join(rootDir, nfdName)
+	testutil.FailErr(t, "mkdir nfd dir", os.MkdirAll(nfdDir, 0o700))
+	envPath := filepath.Join(nfdDir, ".env")
+	testutil.FailErr(t, "seed nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-init-1111\n"), 0o600))
+
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 74}
+	}
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
+	testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+
+	testutil.FailErr(t, "rotate nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-rot-2222\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: nfcName + "/.env", Kind: repochange.WorktreeChangeContent}},
+	})
+	testutil.FailErr(t, "await nfc alias delivery", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+
+	var sawOldRetired, sawNewActive bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "unicode-init-1111" && v.Retired {
+			sawOldRetired = true
+		}
+		if v.Secret() == "unicode-rot-2222" && !v.Retired {
+			sawNewActive = true
+		}
+	}
+	if !sawOldRetired || !sawNewActive {
+		t.Fatalf("unicode NFC->NFD delivery missed rotated value or retirement: %+v", files.harvest.FileValues("proj-1"))
+	}
+
+	testutil.FailErr(t, "remove nfd .env", os.Remove(envPath))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: nfcName + "/.env", Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.FailErr(t, "await nfc deletion of nfd .env", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if !v.Retired {
+			t.Fatalf("expected all values retired after NFC deletion of NFD .env, still active: %+v", v)
+		}
+	}
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	knownLen := len(r.known)
+	files.index.mu.Unlock()
+	if knownLen != 0 {
+		t.Fatalf("expected known membership cleared after NFC deletion, got %d entries", knownLen)
+	}
+
+	testutil.FailErr(t, "reseed nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-dir-3333\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: nfcName, Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.FailErr(t, "await reseed via nfc dir", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	var sawDirReseedActive bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "unicode-dir-3333" && !v.Retired {
+			sawDirReseedActive = true
+		}
+	}
+	if !sawDirReseedActive {
+		t.Fatalf("expected unicode-dir-3333 active after NFC dir reseed before deletion, got %+v", files.harvest.FileValues("proj-1"))
+	}
+	files.index.mu.Lock()
+	hasNFDKey := r.known[nfdName+"/.env"]
+	files.index.mu.Unlock()
+	if !hasNFDKey {
+		t.Fatalf("expected NFD key %q present in known after NFC dir reseed before deletion", nfdName+"/.env")
+	}
+	testutil.FailErr(t, "remove reseeded nfd .env", os.Remove(envPath))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: rootDir,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Changes:    []repochange.WorktreeChange{{Path: nfcName, Kind: repochange.WorktreeChangeStructural}},
+	})
+	testutil.FailErr(t, "await dir-alias deletion", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if !v.Retired {
+			t.Fatalf("expected all values retired after surviving NFC dir reconciliation, still active: %+v", v)
+		}
+	}
+	files.index.mu.Lock()
+	knownLen = len(r.known)
+	files.index.mu.Unlock()
+	if knownLen != 0 {
+		t.Fatalf("expected known membership cleared after surviving NFC dir reconciliation, got %d entries", knownLen)
+	}
 }

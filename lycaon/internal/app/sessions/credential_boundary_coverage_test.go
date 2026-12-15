@@ -649,6 +649,7 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 		defer covMu.Unlock()
 		return cov
 	}
+	files.index.register = func(context.Context, string) func() { return func() {} }
 
 	// 1. Initial registration failure (with a rotation behind the walker during
 	// enumeration): Await must fail closed after bounded retries (zero silent

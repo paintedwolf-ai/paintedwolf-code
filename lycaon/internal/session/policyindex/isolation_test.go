@@ -5,6 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/governance"
@@ -128,7 +129,7 @@ func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 		return []governance.ResolvedAgentsMD{{Path: "FRESH_NEW.md"}}, nil
 	})
 
-	oldBuild, _ := m.startOrJoinBuild(observability.CallIdentity{}, sess.ID, rootPath)
+	oldBuild, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
 	testutil.AwaitClosed(t, "old build entered", oldEntered)
 
 	// Forget while old build is in flight, then immediately re-admit the same session ID.
@@ -199,12 +200,139 @@ func TestPolicyIndexConcurrentAdmissionAndCloseDrainsBeforeReturn(t *testing.T) 
 
 	// No new starts may occur after Close.
 	before := starts.Load()
-	b, _ := m.startOrJoinBuild(observability.CallIdentity{}, sess.ID, rootPath)
+	b, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
 	<-b.done
 	if b.err == nil {
 		t.Fatal("build admitted after Close unexpectedly succeeded")
 	}
 	if starts.Load() != before {
 		t.Fatalf("worker started after Close: before=%d after=%d", before, starts.Load())
+	}
+}
+
+type policyFakeTimer struct {
+	deadline time.Time
+	ch       chan time.Time
+	fired    bool
+}
+
+type policyFakeClock struct {
+	mu     sync.Mutex
+	now    time.Time
+	timers []*policyFakeTimer
+	armed  chan struct{}
+}
+
+func newPolicyFakeClock(start time.Time) *policyFakeClock {
+	return &policyFakeClock{now: start, armed: make(chan struct{}, 32)}
+}
+
+func (c *policyFakeClock) phaseClock() observability.PhaseClock {
+	return observability.PhaseClock{
+		Now: func() time.Time {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			return c.now
+		},
+		After: func(d time.Duration) <-chan time.Time {
+			c.mu.Lock()
+			tm := &policyFakeTimer{deadline: c.now.Add(d), ch: make(chan time.Time, 1)}
+			c.timers = append(c.timers, tm)
+			c.mu.Unlock()
+			select {
+			case c.armed <- struct{}{}:
+			default:
+			}
+			return tm.ch
+		},
+	}
+}
+
+func (c *policyFakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	now := c.now
+	var due []*policyFakeTimer
+	for _, tm := range c.timers {
+		if !tm.fired && !tm.deadline.After(now) {
+			tm.fired = true
+			due = append(due, tm)
+		}
+	}
+	c.mu.Unlock()
+	for _, tm := range due {
+		tm.ch <- now
+	}
+}
+
+func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
+	m, sess, roots := policyFixture(t)
+	defer m.Close()
+	writePolicy(t, roots.roots[0].Path, "AGENTS.md", "ROOT_POLICY")
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
+	var enteredOnce sync.Once
+	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		enteredOnce.Do(func() { close(entered) })
+		select {
+		case <-release:
+			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+
+	clk := newPolicyFakeClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	stalledCh := make(chan string, 8)
+	baseCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+		CallID: "coord-call-1", Role: observability.CallRoleCoordinator, SessionID: sess.ID,
+	})
+	baseCtx = observability.WithPrepStallObserver(baseCtx, func(phase string, _ time.Duration) {
+		stalledCh <- phase
+	})
+	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clk.phaseClock())
+	defer mon.Stop()
+	<-clk.armed
+
+	// Active foreground child being monitored.
+	fgCtx, fgSpan := observability.BeginBlockingPhase(prepCtx, "history_read", nil)
+	defer fgSpan.End(nil)
+
+	// Cold Index from monitored coordinator WITHOUT pre-starting Warm.
+	if _, err := m.Index(fgCtx, sess); err != nil {
+		t.Fatalf("cold Index returned error: %v", err)
+	}
+	testutil.AwaitClosed(t, "background policy_index_build entered", entered)
+
+	// Advance 25s (below 30s stall), release background build so it completes,
+	// then advance 6s (total 31s from original start): stall must still fire
+	// for "history_read" at the original 30s deadline (not reset or relabeled).
+	clk.advance(25 * time.Second)
+	releaseOnce()
+	testutil.WaitFor(t, "background build published", func() bool {
+		_, ok := m.publishedState(sess.ID, roots.roots[0].Path)
+		return ok
+	})
+	clk.advance(6 * time.Second)
+	select {
+	case phase := <-stalledCh:
+		if phase != "history_read" {
+			t.Fatalf("stalled phase = %q, want history_read (background build hijacked monitor)", phase)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected stall callback at original 30s deadline after background build completed")
+	}
+	// Advance 60s more (total 91s from original start): must cancel at original 90s deadline.
+	clk.advance(60 * time.Second)
+	select {
+	case <-prepCtx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected prepCtx cancellation at original 90s deadline")
+	}
+	if _, ok := observability.AsLocalPreparationStalled(context.Cause(prepCtx)); !ok {
+		t.Fatalf("expected LocalPreparationStalled cause, got %v", context.Cause(prepCtx))
 	}
 }

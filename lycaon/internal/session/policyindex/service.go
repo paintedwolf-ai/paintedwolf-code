@@ -158,7 +158,8 @@ func (m *Service) lifecycleCtxLocked() context.Context {
 	return m.lifeCtx
 }
 
-func (m *Service) startOrJoinBuild(caller observability.CallIdentity, sessionID, workspacePath string) (*policyIndexBuild, bool) {
+func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath string) (*policyIndexBuild, bool) {
+	caller := observability.CallIdentityFromContext(ctx)
 	rootHash := observability.OpaqueRootHash(workspacePath)
 	m.buildMu.Lock()
 	if m.closed {
@@ -187,8 +188,9 @@ func (m *Service) startOrJoinBuild(caller observability.CallIdentity, sessionID,
 		}
 		delete(m.inflight, sessionID)
 	}
-	buildBase := observability.WithCallIdentity(m.lifecycleCtxLocked(), caller)
+	buildBase := observability.WithoutPrepProgressMonitor(context.WithoutCancel(ctx))
 	buildCtx, cancel := context.WithCancel(buildBase)
+	stopLife := context.AfterFunc(m.lifecycleCtxLocked(), cancel)
 	b := &policyIndexBuild{
 		sessionID:     sessionID,
 		workspacePath: workspacePath,
@@ -205,6 +207,7 @@ func (m *Service) startOrJoinBuild(caller observability.CallIdentity, sessionID,
 
 	go func() {
 		defer m.bgWG.Done()
+		defer stopLife()
 		defer cancel()
 		spanCtx, buildSpan := observability.BeginBlockingPhase(buildCtx, "policy_index_build", nil,
 			"wait_mode", "owner",
@@ -257,7 +260,7 @@ func (m *Service) scheduleWarm(ctx context.Context, sessionID, workspacePath str
 	if _, ok := m.publishedState(sessionID, workspacePath); ok {
 		return
 	}
-	_, _ = m.startOrJoinBuild(observability.CallIdentityFromContext(ctx), sessionID, workspacePath)
+	_, _ = m.startOrJoinBuild(ctx, sessionID, workspacePath)
 }
 
 func (m *Service) publishedState(sessionID, workspacePath string) (*governance.AgentsMDSessionState, bool) {
@@ -284,7 +287,7 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 		return &governance.AgentsMDSessionState{}
 	}
 	rootHash := observability.OpaqueRootHash(workspacePath)
-	b, joining := m.startOrJoinBuild(observability.CallIdentityFromContext(ctx), sessionID, workspacePath)
+	b, joining := m.startOrJoinBuild(ctx, sessionID, workspacePath)
 	waitMode := "owner"
 	if joining {
 		waitMode = "waiter"
