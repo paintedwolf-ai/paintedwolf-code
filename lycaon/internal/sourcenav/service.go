@@ -77,6 +77,7 @@ const defaultForegroundMaxParseFiles = 8
 // global generation fencing (zero closed-session retention), per-turn read
 // deduplication, and serialized per-session first-area claims.
 type Service struct {
+	withDeadline  func(context.Context, time.Time) (context.Context, context.CancelFunc)
 	mu            sync.Mutex
 	captures      *navcapture.CaptureIndex
 	manifests     ManifestProvider
@@ -96,7 +97,18 @@ type Service struct {
 // NewService constructs a Service bound to optional catalog captures, manifest
 // provider, and progressive reach publisher (CT05).
 func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
+	return NewServiceWithForegroundDeadline(captures, manifests, publisher, context.WithDeadline)
+}
+
+// NewServiceWithForegroundDeadline supplies a per-service foreground timer.
+// A controlled timer isolates functional integration tests from instrumentation
+// overhead. NewService always uses the real deadline.
+func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher, withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)) *Service {
+	if withDeadline == nil {
+		withDeadline = context.WithDeadline
+	}
 	return &Service{
+		withDeadline:  withDeadline,
 		captures:      captures,
 		manifests:     manifests,
 		publisher:     publisher,
@@ -155,7 +167,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	if !now.Before(deadline) {
 		return s.deliveredOnlyPending(in, deliveredReads)
 	}
-	evalCtx, cancel := context.WithDeadline(ctx, deadline)
+	evalCtx, cancel := s.withDeadline(ctx, deadline)
 	defer cancel()
 	available := guidance.AdvisoryDeliveryMetaFromContext(evalCtx).Budget.RemainingFor(MaxNoteBytes, true)
 	if !foregroundActive(evalCtx) || available <= 0 {

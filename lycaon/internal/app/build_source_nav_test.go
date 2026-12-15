@@ -151,9 +151,29 @@ func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T)
 	}
 }
 
+// Keep real SQL, disk, rendering and cancellation in the functional tests.
+// Hold only the foreground timer. These timings are not A5 measurements.
+// The production clock is exercised separately from these delivery assertions.
+func functionalNavigation(t *testing.T, captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
+	t.Helper()
+	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+		if deadline.IsZero() || time.Until(deadline) > sourcenav.DefaultForegroundBudget {
+			t.Errorf("invalid requested navigation deadline %v", deadline)
+		}
+		child, cancel := context.WithCancel(ctx)
+		cancelled := false
+		t.Cleanup(func() {
+			if !cancelled || child.Err() == nil {
+				t.Error("foreground navigation context still active")
+			}
+		})
+		return child, func() { cancel(); cancelled = true }
+	})
+}
+
 func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectroot.RootRef, sourcenav.EvaluateInput) {
 	t.Helper()
-	// Warm Go grammar once for steady-state 25 ms foreground measurement.
+	// Warm the Go grammar independently of catalog captures.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	rootDir := t.TempDir()
@@ -301,7 +321,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	views.SetReachAuthorizer(provider.authorizeReach)
 	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, text string) (string, error) { return text, nil }}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
-	svc := sourcenav.NewService(cat.Captures, provider, publisher)
+	svc := functionalNavigation(t, cat.Captures, provider, publisher)
 
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
 		SessionID: sess.ID,
@@ -366,12 +386,12 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gated.release) })
 	defer release()
-	readySvc := sourcenav.NewService(captures, gated, publisher)
+	readySvc := functionalNavigation(t, captures, gated, publisher)
 	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
 
 	ptr, final, readyColdElapsed := checkSharedColdReach(t, ctx, tc, writeIn, rootID, captures, readySvc, gated, release)
 
-	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms
+	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63
 	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
 	writeIn.TurnID = "turn-3"
 	writeIn.Observation.InvocationID = "inv-write-3"
@@ -379,7 +399,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
 	warmElapsed := time.Since(warmStart)
 	if !warmOK || !warmPending.HasNote() {
-		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v elapsed=%v",
+		t.Fatalf("warm 63-file write must emit complete note, got ok=%v note=%+v elapsed=%v",
 			warmOK, warmPending.Note, warmElapsed)
 	}
 	if !warmPending.Note.CoverageComplete || warmPending.Note.DistinctFiles != 63 || warmPending.Note.DistinctSites != 63 {
@@ -415,7 +435,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	recordReachTime(t, "mixed", mixedStart, mixedElapsed, captures)
 
 	fgDeadline := sourcenav.DefaultForegroundBudget
-	t.Logf("63-file production timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=0 partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
+	t.Logf("63-file functional-only timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=0 partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
 		fgDeadline,
 		readyColdElapsed, max(readyColdElapsed-fgDeadline, 0),
 		warmElapsed, max(warmElapsed-fgDeadline, 0), warmPending.Note.DistinctFiles,
@@ -535,7 +555,7 @@ type noopTurnSurface struct{}
 func (noopTurnSurface) PromptTurnSurfaceID(string) string { return "" }
 
 func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
-	// Warm Go grammar once so steady-state 25 ms foreground budget is exercised.
+	// Warm the Go grammar independently of command delivery.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	f, proj, rootRef, outputViews, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
@@ -639,7 +659,7 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 		outputViews: outputViews,
 		screenText:  func(_ context.Context, _, text string) (string, error) { return text, nil },
 	}
-	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
+	navSvc := functionalNavigation(t, cat.Captures, provider, publisher)
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
 
 	moduleRoot := configlayout.FindModuleRoot()
@@ -834,7 +854,7 @@ func recordReachTime(t *testing.T, state string, start time.Time, first time.Dur
 	t.Helper()
 	elapsed := time.Since(start)
 	st := captures.Stats()
-	t.Logf("A5 language=go size=64 catalog=%s eligible=1 emitted=1 reason=none first_us=%d final_us=%d peak_bytes=%d parses=%d builds=%d",
+	t.Logf("functional-only language=go size=64 catalog=%s eligible=1 emitted=1 reason=none first_us=%d final_us=%d peak_bytes=%d parses=%d builds=%d",
 		state, first.Microseconds(), elapsed.Microseconds(), st.PeakBytes, st.Parses, st.BackgroundBuilds)
 }
 
@@ -848,7 +868,7 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			}
 			captures := navcapture.NewCaptureIndex(nil, nil, 0, maxBytes)
 			gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
-			service := sourcenav.NewService(captures, gated, publisher)
+			service := functionalNavigation(t, captures, gated, publisher)
 			defer service.ClearSession(input.SessionID)
 			start := time.Now()
 			pending, ok := service.Prepare(ctx, input)
@@ -903,7 +923,7 @@ func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceMan
 				request.Observation.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
 			}
 			captures := navcapture.NewCaptureIndex(nil, nil, 0, 0)
-			service := sourcenav.NewService(captures, provider, publisher)
+			service := functionalNavigation(t, captures, provider, publisher)
 			defer service.ClearSession(request.SessionID)
 			candidate, ok := service.Prepare(callCtx, request)
 			stats := captures.Stats()

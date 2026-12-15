@@ -851,6 +851,14 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	}
 }
 
+// Match the production publisher's ability to finish a cold lookup in the
+// background rather than spending the foreground budget on eight misses.
+type progressiveStub struct{ *stubPublisher }
+
+func (p progressiveStub) CanProgressReach(context.Context, sourcenav.EvaluateInput) bool {
+	return p.ok && p.pointer != ""
+}
+
 func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T) {
 	warmGoGrammar(t)
 	before := "package pkg\nfunc Compute(x int) int { return x + 1 }\n"
@@ -888,7 +896,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	}
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	pub := &stubPublisher{ok: true, pointer: "@output/reach/test.txt"}
+	pub := progressiveStub{&stubPublisher{ok: true, pointer: "@output/reach/test.txt"}}
 	svc := sourcenav.NewService(captures, manifests, pub)
 
 	writeIn := sourcenav.EvaluateInput{
