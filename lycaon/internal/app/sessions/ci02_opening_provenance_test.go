@@ -58,7 +58,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		root := attachCredentialRoot(t, files)
 		testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-det-init-1111\n"), 0o600))
 		openedEp := repochange.Advance(root)
-		files.index.registerWatch = func(string) func() { return func() {} }
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{
 				Root: root, Watching: true, Registered: true, Complete: true,
@@ -94,7 +94,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 			Source:             repochange.SourceWatcher,
 			ProducerCause:      repochange.CauseOpeningBind,
 			OpenedEpoch:        openedEp.Value,
-			OpeningProvenance:  &repochange.OpeningProvenance{Incarnation: 7, Epoch: openedEp},
+			Opening:            repochange.OpeningProvenance{Incarnation: 7, Epoch: openedEp},
 			Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 			FirstWorktreeEpoch: dupEp.Value,
 			WorktreeEpoch:      dupEp.Value,
@@ -119,14 +119,27 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		}
 	})
 
-	// Native watcher control: write .env before starting the index so cold startup
-	// does not race a post-bind write. If macOS FSEvents legitimately delivers a
-	// native watcher_event past Opened.Value during startup, verify every extra
-	// cold step is exclusively a post-opening watcher_event (never resync/opening/gap).
+	// Native watcher control: preserve the strict passes == 1 baseline whenever
+	// no qualifying root-scope structural watcher event arrives after the
+	// baseline cut. On Darwin, FSEvents can deliver a delayed pre-bind root
+	// structural event ({Path:".", Kind:WorktreeChangeStructure}) past the
+	// baseline cut; only a correlated root-scope structural event justifies an
+	// additional full enumeration.
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-opening-init-1111\n"), 0o600))
+
+	var evMu sync.Mutex
+	var sharedEvs []repochange.Event
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) {
+			return
+		}
+		evMu.Lock()
+		sharedEvs = append(sharedEvs, ev)
+		evMu.Unlock()
+	}))
 
 	var stepMu sync.Mutex
 	var steps []credentialStepRecord
@@ -148,12 +161,35 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	stepMu.Lock()
 	coldSteps := append([]credentialStepRecord(nil), steps...)
 	stepMu.Unlock()
-	if beforeResyncPasses < 1 || len(coldSteps) == 0 || coldSteps[0].CoverageCause != "cold" {
+	evMu.Lock()
+	coldSharedEvs := append([]repochange.Event(nil), sharedEvs...)
+	evMu.Unlock()
+	if beforeResyncPasses < 1 || len(coldSteps) == 0 || coldSteps[0].CoverageCause != "cold" || coldSteps[0].Counts.Enumerations != 1 {
 		t.Fatalf("after cold await passes=%d steps=%+v cov=%+v", beforeResyncPasses, coldSteps, coldCov)
 	}
-	for idx, rec := range coldSteps[1:] {
-		if rec.FullFlag && (rec.ProducerReason != "watcher_event" || rec.EndEpoch <= coldCov.Opened.Value) {
-			t.Fatalf("unexpected redundant cold full pass[%d] under unchanged coverage: rec=%+v cov=%+v", idx+1, rec, coldCov)
+	if beforeResyncPasses > 1 {
+		for idx, rec := range coldSteps[1:] {
+			if !rec.FullFlag {
+				continue
+			}
+			correlatedRootStruct := false
+			for _, ev := range coldSharedEvs {
+				if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher ||
+					ev.ProducerCause != repochange.CauseWatcherEvent || ev.WorktreeEpoch <= rec.InputEpoch ||
+					ev.FirstWorktreeEpoch > rec.EndEpoch {
+					continue
+				}
+				for _, ch := range ev.Changes {
+					if ch.Path == "." && ch.Kind == repochange.WorktreeChangeStructure {
+						correlatedRootStruct = true
+						break
+					}
+				}
+			}
+			if !correlatedRootStruct {
+				t.Fatalf("unjustified extra cold full pass[%d] without qualifying root-scope structural watcher event: rec=%+v cov=%+v events=%+v",
+					idx+1, rec, coldCov, coldSharedEvs)
+			}
 		}
 	}
 
