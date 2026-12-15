@@ -196,24 +196,10 @@ func (m *Context) Build() promptloop.ContextDeps {
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
-			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) []string {
-				if m == nil || m.Loading == nil {
-					return nil
-				}
-				return m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
+			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
+				m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
 			},
-			ProposeSpeculativeTools: func(ctx context.Context, sess *api.Session, proposed map[string]float64) ([]string, []string) {
-				if m == nil || m.Loading == nil {
-					return nil, nil
-				}
-				return m.Loading.ProposeSpeculativeTools(ctx, sess, proposed)
-			},
-			OnModelFailover: func(ctx context.Context, sess *api.Session, fromProvider, fromModel, toProvider, toModel string) []string {
-				if m == nil || m.Loading == nil {
-					return nil
-				}
-				return m.Loading.RecordModelFailover(ctx, sess, fromProvider, fromModel, toProvider, toModel)
-			},
+			OnModelFailover: m.Loading.RecordModelFailover,
 		},
 	}
 	deps.RefreshToolContext = func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error) {
