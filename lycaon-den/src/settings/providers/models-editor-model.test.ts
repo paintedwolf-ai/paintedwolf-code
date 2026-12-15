@@ -2,7 +2,7 @@ import { providerKindProperties } from "../../test/provider-kind-properties.ts";
 import { describe, expect, it } from "vitest";
 import { coordinatorModelVisionSupport } from "../../chat/composer/composer-vision.ts";
 import { thinkingOptions } from "./thinking-overrides.ts";
-import type { ModelPolicy, ProviderKindTemplate, ProviderMeta } from "../../api/types.ts";
+import type { LocalRuntimeState, ModelPolicy, ProviderKindTemplate, ProviderMeta } from "../../api/types.ts";
 import {
   addPoolRow,
   assignmentPatch,
@@ -155,17 +155,23 @@ describe("models-editor-model", () => {
         selected_model: selected,
       },
     };
-    expect(modelAssignmentOptions([local]).map((model) => model.model)).toEqual([selected]);
+    const available = modelAssignmentOptions(providers);
+    expect(available.length).toBeGreaterThan(0);
+    for (const state of ["idle", "loading", "insufficient_memory"] as const) {
+      const pending = { ...local, local_runtime: { ...local.local_runtime!, state } };
+      expect(modelAssignmentOptions([pending, ...providers]).map((model) => model.model))
+        .toEqual([selected, ...available.map((model) => model.model)]);
+    }
+    for (const state of ["ready", "repair_required", "unfamiliar" as LocalRuntimeState] as const) {
+      const blocked = { ...local, local_runtime: { ...local.local_runtime!, state } };
+      expect(modelAssignmentOptions([blocked, ...providers])).toEqual(available);
+    }
     const repair = { ...local, configured: true, local_runtime: { ...local.local_runtime!, state: "repair_required" as const } };
     const options = modelAssignmentOptions([repair]);
     expect(options.map(option => option.model)).toEqual([selected]);
     expect(options[0]?.title).toContain("Repair needed");
     expect(providerIsReady(local)).toBe(false);
     expect(modelAssignmentOptions([{ ...local, discovery_status: "error" }])).toEqual([]);
-    expect(modelAssignmentOptions([{
-      ...local,
-      local_runtime: { ...local.local_runtime!, state: "repair_required" },
-    }])).toEqual([]);
     expect(modelAssignmentOptions([{
       ...local,
       local_runtime: { ...local.local_runtime!, memory_kind: "gpu" },

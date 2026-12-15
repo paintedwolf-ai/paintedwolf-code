@@ -470,7 +470,9 @@ export async function sendChatPrompt(
         "This prompt was interrupted. Review its recorded actions before continuing.",
       canceled: "This prompt was canceled. Send it again to retry.",
     } as const satisfies Record<typeof accepted.status, string | null>;
-    const failureHint = retryHint[accepted.status];
+    // A newer host can return an unfamiliar status. Wait for its session
+    // revision instead of inventing a failure or releasing the hold.
+    const failureHint = Object.hasOwn(retryHint, accepted.status) ? retryHint[accepted.status] : null;
     if (failureHint !== null) {
       throw new Error(failureHint);
     }
