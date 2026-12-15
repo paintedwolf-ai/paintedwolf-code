@@ -1,5 +1,9 @@
 import { localGenerationView, localModelDisplayName } from "./local-generation-model.ts";
-import { PROVIDER_PICKER_GROUP } from "../../api/vocab.generated.ts";
+import {
+  LOCAL_MODEL_SELECTION_STATE,
+  LOCAL_RUNTIME_STATE,
+  PROVIDER_PICKER_GROUP,
+} from "../../api/vocab.generated.ts";
 import type {
   ModelPolicy,
   ModelPolicyPatch,
@@ -339,17 +343,27 @@ function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined
     !isIncludedProvider(provider) ||
     provider.discovery_status !== "ok" ||
     local?.memory_kind !== "system" ||
-    local.selection_state !== "selected"
+    local.selection_state !== LOCAL_MODEL_SELECTION_STATE.SELECTED
   ) {
     return undefined;
   }
   switch (local.state) {
-    case "idle":
-    case "loading":
-    case "insufficient_memory":
+    case LOCAL_RUNTIME_STATE.IDLE:
+    case LOCAL_RUNTIME_STATE.LOADING:
+    case LOCAL_RUNTIME_STATE.INSUFFICIENT_MEMORY:
       return local.selected_model;
-    default:
+    case LOCAL_RUNTIME_STATE.READY:
+    case LOCAL_RUNTIME_STATE.REPAIRING:
+    case LOCAL_RUNTIME_STATE.UNAVAILABLE:
+    case LOCAL_RUNTIME_STATE.REPAIR_REQUIRED:
+    case LOCAL_RUNTIME_STATE.DOWNLOADING:
+    case LOCAL_RUNTIME_STATE.OPTED_OUT:
+    case LOCAL_RUNTIME_STATE.STOPPED:
       return undefined;
+    default: {
+      const _exhaustive: never = local.state;
+      throw new Error(`Unsupported local runtime state: ${String(_exhaustive)}`);
+    }
   }
 }
 
@@ -375,7 +389,7 @@ export function modelAssignmentOptions(
     for (const model of models) {
       if (installed && model.id !== installed) continue;
       const name = localModelDisplayName(provider, model.id) ?? shortModelId(model.id);
-      const state = installed && provider.local_runtime?.state !== "ready" ? localGenerationView(provider).label : "";
+      const state = installed && provider.local_runtime?.state !== LOCAL_RUNTIME_STATE.READY ? localGenerationView(provider).label : "";
       out.push({
         provider_id: provider.id,
         model: model.id,

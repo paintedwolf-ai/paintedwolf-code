@@ -78,8 +78,8 @@ var caseEntries = map[string]caseEntry{
 // Case selection, knob generation, and rejected-rule cell deduplication all
 // share this single dependency decision.
 var surfaceDependentFacts = []string{
-	"paintedwolf.surface",
-	"paintedwolf.surface_execution_mode",
+	oar.KeySurface.Name,
+	oar.KeySurfaceExecutionMode.Name,
 }
 
 func isSurfaceDependentFact(name string) bool {

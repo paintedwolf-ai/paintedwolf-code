@@ -9020,7 +9020,7 @@ export interface components {
             action?: components["schemas"]["ActionDescriptor"];
             /** @description Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result. */
             card_facts?: components["schemas"]["ActionFact"][];
-            /** @description Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
+            /** @description Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
@@ -11395,11 +11395,8 @@ export interface components {
         SecretInputMeta: {
             name: string;
             purpose?: string;
-            /**
-             * @description Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
-             * @enum {string}
-             */
-            scope: "chat" | "project";
+            /** @description Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too. */
+            scope: components["schemas"]["ManagedSecretScope"];
             /**
              * Format: int64
              * @description Optional lifetime before the agent can no longer substitute the capability. Authenticated human reveal remains available for recovery, and this does not alter an external credential.
@@ -12445,6 +12442,11 @@ export interface components {
          * @enum {string}
          */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
+        /**
+         * @description Where a managed secret may be used.
+         * @enum {string}
+         */
+        ManagedSecretScope: "chat" | "project";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
             phase_id?: string;
@@ -12658,6 +12660,26 @@ export interface components {
             skip_reason?: string;
         };
         /**
+         * @description The kind of effect a tool call has, which decides how it recovers.
+         * @enum {string}
+         */
+        InvocationLifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
+        /**
+         * @description Whether a tool call's effect can be undone.
+         * @enum {string}
+         */
+        InvocationReversibility: "reversible" | "recoverable" | "irreversible";
+        /**
+         * @description The proof a settled tool call keeps.
+         * @enum {string}
+         */
+        InvocationEvidencePolicy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
+        /**
+         * @description How a tool call left unfinished is settled after a restart.
+         * @enum {string}
+         */
+        InvocationRecoveryPolicy: "none" | "owner" | "journal" | "resume" | "abandon";
+        /**
          * @description Durable state of one registered tool call.
          * @enum {string}
          */
@@ -12697,14 +12719,10 @@ export interface components {
             contract_digest: string;
             args_digest: string;
             owner: string;
-            /** @enum {string} */
-            lifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
-            /** @enum {string} */
-            reversibility: "reversible" | "recoverable" | "irreversible";
-            /** @enum {string} */
-            evidence_policy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
-            /** @enum {string} */
-            recovery_policy: "none" | "owner" | "journal" | "resume" | "abandon";
+            lifecycle: components["schemas"]["InvocationLifecycle"];
+            reversibility: components["schemas"]["InvocationReversibility"];
+            evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
+            recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
             invoked: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
@@ -14109,11 +14127,6 @@ export interface components {
             previews: components["schemas"]["PreviewAttachment"][];
         };
         /**
-         * @description Where a managed secret may be used.
-         * @enum {string}
-         */
-        ManagedSecretScope: "chat" | "project";
-        /**
          * @description How a managed secret came to be held.
          * @enum {string}
          */
@@ -14469,6 +14482,16 @@ export interface components {
             /** @description The new credential. Never echoed back. Named so the host's own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked. */
             secret_value: string;
         };
+        /**
+         * @description What happened to a managed secret's value on one use.
+         * @enum {string}
+         */
+        ManagedSecretDelivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+        /**
+         * @description How one use of a managed secret resolved.
+         * @enum {string}
+         */
+        ManagedSecretUseOutcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
         ManagedSecretUseRecipient: {
             label: string;
             surface: string;
@@ -14477,19 +14500,13 @@ export interface components {
         ManagedSecretUse: {
             /** @description Invocation identity shared with authorization history; absent for non-tool resolution. */
             tool_call_id?: string;
-            /**
-             * @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
-             * @enum {string}
-             */
-            delivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+            /** @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded. */
+            delivery: components["schemas"]["ManagedSecretDelivery"];
             /** Format: date-time */
             used_at: string;
             tool_name: string;
-            /**
-             * @description `resolved` means the host substituted the value. Other outcomes are refusals.
-             * @enum {string}
-             */
-            outcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
+            /** @description `resolved` means the host substituted the value. Other outcomes are refusals. */
+            outcome: components["schemas"]["ManagedSecretUseOutcome"];
             /** @description Stored value the attempt reached; absent when it was refused before one was read. */
             version?: number;
             /** Format: uuid */
@@ -34884,6 +34901,7 @@ export type ProgressChange = components["schemas"]["ProgressChange"];
 export type ProgressUpdateSummary = components["schemas"]["ProgressUpdateSummary"];
 export type ProgressUpdateMeta = components["schemas"]["ProgressUpdateMeta"];
 export type FeedbackResponseType = components["schemas"]["FeedbackResponseType"];
+export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
 export type WorkflowFeedbackMeta = components["schemas"]["WorkflowFeedbackMeta"];
 export type WorkflowExplainFullPass = components["schemas"]["WorkflowExplainFullPass"];
 export type WorkflowExplainTopology = components["schemas"]["WorkflowExplainTopology"];
@@ -34907,6 +34925,10 @@ export type IndexWarmingTrigger = components["schemas"]["IndexWarmingTrigger"];
 export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
 export type IndexWarmingSkipKind = components["schemas"]["IndexWarmingSkipKind"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
+export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
+export type InvocationReversibility = components["schemas"]["InvocationReversibility"];
+export type InvocationEvidencePolicy = components["schemas"]["InvocationEvidencePolicy"];
+export type InvocationRecoveryPolicy = components["schemas"]["InvocationRecoveryPolicy"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
 export type InvocationFailure = components["schemas"]["InvocationFailure"];
@@ -35049,7 +35071,6 @@ export type RewindSessionRequest = components["schemas"]["RewindSessionRequest"]
 export type RewindSessionResponse = components["schemas"]["RewindSessionResponse"];
 export type BackgroundProcessListResponse = components["schemas"]["BackgroundProcessListResponse"];
 export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
-export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
 export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
 export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
@@ -35088,6 +35109,8 @@ export type ManagedSecretList = components["schemas"]["ManagedSecretList"];
 export type CreateManagedSecretRequest = components["schemas"]["CreateManagedSecretRequest"];
 export type UpdateManagedSecretRequest = components["schemas"]["UpdateManagedSecretRequest"];
 export type ReplaceManagedSecretValueRequest = components["schemas"]["ReplaceManagedSecretValueRequest"];
+export type ManagedSecretDelivery = components["schemas"]["ManagedSecretDelivery"];
+export type ManagedSecretUseOutcome = components["schemas"]["ManagedSecretUseOutcome"];
 export type ManagedSecretUseRecipient = components["schemas"]["ManagedSecretUseRecipient"];
 export type ManagedSecretUse = components["schemas"]["ManagedSecretUse"];
 export type ManagedSecretUseList = components["schemas"]["ManagedSecretUseList"];

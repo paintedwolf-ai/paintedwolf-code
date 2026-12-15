@@ -216,17 +216,24 @@ function formatMissingPreview(missing) {
 }
 
 const DECLARATIONS = `
-import type { SessionStatus } from "./types.ts";
+import type {
+  ProviderCapabilityEvidence,
+  SessionStatus,
+  ThinkingCapabilityState,
+} from "./types.ts";
 const PREPARING = "preparing" as const satisfies SessionStatus;
 const IDLE = "idle" as const satisfies SessionStatus;
 const BUSY = "busy" as const satisfies SessionStatus;
 const ERROR = "error" as const satisfies SessionStatus;
+const THINK_SUPPORTED = "supported" as const satisfies ThinkingCapabilityState;
 class FakeError { readonly label = "not an Error"; }
 class DomainError extends Error {}
 function assertNever(_x: unknown): void {}
 function failUnreachable(x: never): never { throw new DomainError(String(x)); }
 declare const status: SessionStatus;
 declare const maybeStatus: SessionStatus | undefined;
+declare const thinkingState: ThinkingCapabilityState;
+declare const capabilityEvidence: ProviderCapabilityEvidence;
 declare const debug: boolean;
 `;
 
@@ -239,6 +246,8 @@ export const cases = [
   { code: "function f(): SessionStatus { switch (status) { case IDLE: return IDLE; default: return BUSY; } }", errors: 1 },
   { code: "export const x = maybeStatus ?? IDLE;", errors: 1 },
   { code: "export const y = maybeStatus || BUSY;", errors: 1 },
+  { code: "switch (thinkingState) { case THINK_SUPPORTED: break; }", errors: 1, marker: "ThinkingCapabilityState" },
+  { code: "switch (capabilityEvidence.state) { case 'supported': break; }", errors: 0 },
   { code: "switch (status) { case PREPARING: case IDLE: case BUSY: case ERROR: break; }", errors: 0 },
   { code: "function f() { switch (status) { case IDLE: return 'ok'; default: if (debug) return failUnreachable(status as never); else return new DomainError('bad'); } }", errors: 0 },
   { code: "switch (status) { case IDLE: break; default: try { throw new Error('a'); } catch { throw new DomainError('b'); } }", errors: 0 },

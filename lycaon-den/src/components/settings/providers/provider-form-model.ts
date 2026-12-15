@@ -12,7 +12,7 @@ import {
 } from "../../../settings/providers/models-editor-model.ts";
 import { kindIsAmbientOnly, kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
-import { PROVIDER_ENDPOINT_STYLE, THINKING_CAPABILITY_STATE } from "../../../api/vocab.generated.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 /** Provider labels share the project label limit. */
 export const PROVIDER_LABEL_MAX = 64;
@@ -160,7 +160,7 @@ export function formShowsApiKeyField(
 /** Copy for a provider whose tool-call support is not `supported`. */
 
 export function toolCallStateCopy(provider: ProviderMeta): string {
-  if (providerToolCallSupport(provider) === THINKING_CAPABILITY_STATE.UNSUPPORTED) {
+  if (providerToolCallSupport(provider) === "unsupported") {
     return MODELS_SETTINGS_COPY.noToolCallsWarning;
   }
   if (provider.models.length === 0) {
