@@ -3,6 +3,7 @@ import type { SourceWalkEffect } from "../../api/types.ts";
 import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
 import {
   SOURCE_CHANGE_OP,
+  SOURCE_CHANGE_ORIGIN,
   SOURCE_HEAD_MATCH,
   SOURCE_TIP_STATE,
 } from "../../api/vocab.generated.ts";
@@ -48,15 +49,15 @@ type Props = {
 
 function contributorTitle(contributor: ReviewContributor): string {
   switch (contributor.kind) {
-    case "agent":
+    case SOURCE_CHANGE_ORIGIN.AGENT:
       return `From ${contributorLabel(contributor)}`;
-    case "user":
+    case SOURCE_CHANGE_ORIGIN.USER:
       return isCallerPerson(contributor.personId)
         ? "Your contribution"
         : "Another person's contribution";
     case "command":
       return "Changed while a command ran";
-    case "external":
+    case SOURCE_CHANGE_ORIGIN.EXTERNAL:
       return "Changed outside the app";
   }
 }
