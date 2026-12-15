@@ -26,22 +26,69 @@ type VerificationObjective struct {
 	Predicate VerificationPredicate `json:"predicate"`
 }
 
+// VerificationArtifactKind names what an objective's artifact is. The
+// update_progress tool schema offers these values.
+type VerificationArtifactKind string
+
+const (
+	ArtifactFile       VerificationArtifactKind = "file"
+	ArtifactSourceTree VerificationArtifactKind = "source_tree"
+	ArtifactDeployment VerificationArtifactKind = "deployment"
+)
+
+// verificationArtifactKinds are every artifact kind an objective may name.
+var verificationArtifactKinds = []VerificationArtifactKind{ArtifactFile, ArtifactSourceTree, ArtifactDeployment}
+
+// VerificationPredicateKind names an objective's check. The update_progress
+// tool schema offers these values.
+type VerificationPredicateKind string
+
+const (
+	PredicatePageCount  VerificationPredicateKind = "page_count"
+	PredicateTransition VerificationPredicateKind = "transition"
+	PredicateSuite      VerificationPredicateKind = "suite"
+	PredicateExitStatus VerificationPredicateKind = "exit_status"
+)
+
+// VerificationMethod names the host adapter that produced an observation.
+type VerificationMethod string
+
+const (
+	MethodManualInspection  VerificationMethod = "manual_inspection"
+	MethodStructuralPDF     VerificationMethod = "structural_pdf"
+	MethodBrowserTransition VerificationMethod = "browser_transition"
+	MethodTestSuite         VerificationMethod = "test_suite"
+	MethodChildExit         VerificationMethod = "child_exit"
+)
+
+// verificationPredicates declares each check: the adapter whose observation
+// can satisfy it and the reason recorded when none did.
+var verificationPredicates = map[VerificationPredicateKind]struct {
+	method     VerificationMethod
+	unobserved string
+}{
+	PredicatePageCount:  {MethodStructuralPDF, "no_structural_measurement"},
+	PredicateTransition: {MethodBrowserTransition, "no_transition_observed"},
+	PredicateSuite:      {MethodTestSuite, "no_tests_executed"},
+	PredicateExitStatus: {MethodChildExit, "no_child_exit_status"},
+}
+
 type VerificationArtifact struct {
-	Kind     string `json:"kind"`
-	Identity string `json:"identity"`
-	Version  string `json:"version"`
+	Kind     VerificationArtifactKind `json:"kind"`
+	Identity string                   `json:"identity"`
+	Version  string                   `json:"version"`
 }
 
 // Selector names the specific transition or suite. For page_count it is empty;
 // page count requires structural measurement. An exit expectation is explicit.
 type VerificationPredicate struct {
-	Checker        string `json:"checker,omitempty"`
-	ActionSelector string `json:"action_selector,omitempty"`
-	Kind           string `json:"kind"`
-	Selector       string `json:"selector,omitempty"`
-	Expected       string `json:"expected,omitempty"`
-	Minimum        int    `json:"minimum,omitempty"`
-	Maximum        int    `json:"maximum,omitempty"`
+	Checker        string                    `json:"checker,omitempty"`
+	ActionSelector string                    `json:"action_selector,omitempty"`
+	Kind           VerificationPredicateKind `json:"kind"`
+	Selector       string                    `json:"selector,omitempty"`
+	Expected       string                    `json:"expected,omitempty"`
+	Minimum        int                       `json:"minimum,omitempty"`
+	Maximum        int                       `json:"maximum,omitempty"`
 }
 
 // VerificationObservation is produced by a host-owned adapter. Caller prose
@@ -51,7 +98,7 @@ type VerificationObservation struct {
 	Mismatch       bool                  `json:"mismatch,omitempty"`
 	ReceiptID      string                `json:"receipt_id"`
 	Objective      VerificationObjective `json:"objective"`
-	Method         string                `json:"method"`
+	Method         VerificationMethod    `json:"method"`
 	Selector       string                `json:"selector,omitempty"`
 	Observed       string                `json:"observed,omitempty"`
 	Count          int                   `json:"count,omitempty"`
@@ -59,41 +106,49 @@ type VerificationObservation struct {
 	Skipped        bool                  `json:"skipped,omitempty"`
 }
 
+// VerificationStatus is the outcome of one verification objective.
+type VerificationStatus string
+
+const (
+	VerificationUnverified VerificationStatus = "unverified"
+	VerificationSkipped    VerificationStatus = "skipped"
+	VerificationFailed     VerificationStatus = "failed"
+	VerificationVerified   VerificationStatus = "verified"
+)
+
 // VerificationDecision records the outcome for the exact requested subject.
 type VerificationDecision struct {
-	ReceiptID string `json:"receipt_id,omitempty"`
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
+	ReceiptID string             `json:"receipt_id,omitempty"`
+	Status    VerificationStatus `json:"status"`
+	Reason    string             `json:"reason,omitempty"`
 }
 
 func (o VerificationObjective) Validate() error {
 	if o.SessionID == "" || o.TurnID == "" || !IsValidRowID(o.ItemID) || o.Artifact.Identity == "" || o.Artifact.Version == "" {
 		return errors.New("verification requires scoped item and versioned artifact")
 	}
-	switch o.Artifact.Kind {
-	case "file", "source_tree", "deployment":
-	default:
+	if !slices.Contains(verificationArtifactKinds, o.Artifact.Kind) {
 		return errors.New("unknown verification artifact kind")
 	}
 	p := o.Predicate
 	if len(o.Artifact.Identity) > 2048 || len(o.Artifact.Version) > 512 || len(p.Expected) > 2048 || len(p.Selector) > 2048 || len(p.ActionSelector) > 2048 {
 		return errors.New("verification subject or assertion exceeds its limit")
 	}
-	if p.Kind == "exit_status" {
+	if p.Kind == PredicateExitStatus {
 		n, err := strconv.Atoi(p.Expected)
 		if err != nil || n < 0 || n > 255 || strconv.Itoa(n) != p.Expected {
 			return errors.New("exit_status expects an integer from 0 through 255")
 		}
 	}
-	if p.Kind == "suite" && p.Expected != "pass" && p.Expected != "fail" {
+	if p.Kind == PredicateSuite && p.Expected != "pass" && p.Expected != "fail" {
 		return errors.New("a suite expects pass or fail")
 	}
 	switch p.Kind {
-	case "page_count":
-		if o.Artifact.Kind != "file" || p.Minimum < 1 || p.Maximum < p.Minimum || p.Selector != "" || p.Expected != "" {
+	case PredicatePageCount:
+		if o.Artifact.Kind != ArtifactFile || p.Minimum < 1 || p.Maximum < p.Minimum || p.Selector != "" || p.Expected != "" {
 			return errors.New("page count requires a positive inclusive range and a file")
 		}
-	case "transition", "suite", "exit_status":
+	case PredicateTransition, PredicateSuite, PredicateExitStatus:
 		if strings.TrimSpace(p.Selector) == "" || strings.TrimSpace(p.Expected) == "" || p.Minimum != 0 || p.Maximum != 0 {
 			return errors.New("verification requires a specific selector and expected result")
 		}
@@ -104,7 +159,7 @@ func (o VerificationObjective) Validate() error {
 }
 
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
-	d := VerificationDecision{Status: "unverified"}
+	d := VerificationDecision{Status: VerificationUnverified}
 	if o.Validate() != nil || current != o.Artifact {
 		d.Reason = "unavailable_or_stale_subject"
 		return d
@@ -114,59 +169,54 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		return d
 	}
 	d.ReceiptID = observed.ReceiptID
-	if observed.Method == "manual_inspection" {
+	if observed.Method == MethodManualInspection {
 		d.Reason = "manual_inspection"
 		return d
 	}
 	if observed.Skipped {
-		d.Status = "skipped"
+		d.Status = VerificationSkipped
 		return d
 	}
 	if !observed.Executed || observed.Selector != o.Predicate.Selector {
 		d.Reason = "assertion_not_executed"
 		return d
 	}
-	if observed.Method == "child_exit" && o.Predicate.Kind != "exit_status" && observed.Executed {
+	if observed.Method == MethodChildExit && o.Predicate.Kind != PredicateExitStatus && observed.Executed {
 		if observed.Observed != "0" {
-			d.Status = "failed"
+			d.Status = VerificationFailed
 			d.Reason = "checker_failed"
 		} else {
 			d.Reason = "exit_without_assertion"
 		}
 		return d
 	}
-	passed := false
-	switch o.Predicate.Kind {
-	case "page_count":
-		if observed.Method != "structural_pdf" || observed.Count < 1 {
-			d.Reason = "no_structural_measurement"
-			return d
-		}
-		passed = observed.Count >= o.Predicate.Minimum && observed.Count <= o.Predicate.Maximum
-	case "transition":
-		if observed.Method != "browser_transition" || (!observed.Mismatch && observed.Observed == "") {
-			d.Reason = "no_transition_observed"
-			return d
-		}
-		passed = !observed.Mismatch && observed.Observed == o.Predicate.Expected
-	case "suite":
-		if observed.Method != "test_suite" || observed.Count < 1 {
-			d.Reason = "no_tests_executed"
-			return d
-		}
-		passed = !observed.Mismatch && observed.Observed == o.Predicate.Expected
-	case "exit_status":
-		if observed.Method != "child_exit" || observed.Observed == "" {
-			d.Reason = "no_child_exit_status"
-			return d
-		}
-		passed = !observed.Mismatch && observed.Observed == o.Predicate.Expected
+	declared := verificationPredicates[o.Predicate.Kind]
+	if observed.Method != declared.method || !verificationObserved(o.Predicate.Kind, observed) {
+		d.Reason = declared.unobserved
+		return d
 	}
-	d.Status = "failed"
+	passed := !observed.Mismatch && observed.Observed == o.Predicate.Expected
+	if o.Predicate.Kind == PredicatePageCount {
+		passed = observed.Count >= o.Predicate.Minimum && observed.Count <= o.Predicate.Maximum
+	}
+	d.Status = VerificationFailed
 	if passed {
-		d.Status = "verified"
+		d.Status = VerificationVerified
 	}
 	return d
+}
+
+// verificationObserved reports whether the observation measured the check:
+// a page or test count, a transition result or mismatch, or an exit status.
+func verificationObserved(kind VerificationPredicateKind, observed VerificationObservation) bool {
+	switch kind {
+	case PredicatePageCount, PredicateSuite:
+		return observed.Count >= 1
+	case PredicateTransition:
+		return observed.Mismatch || observed.Observed != ""
+	default:
+		return observed.Observed != ""
+	}
 }
 
 // ObjectiveSpec contains only caller-declared subject and expectation.
@@ -287,5 +337,5 @@ func (v *VerificationRecord) summary() *api.ProgressVerification {
 	if v == nil {
 		return nil
 	}
-	return &api.ProgressVerification{Status: v.Decision.Status, Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: v.Objective.Predicate.Kind}
+	return &api.ProgressVerification{Status: string(v.Decision.Status), Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: string(v.Objective.Predicate.Kind)}
 }

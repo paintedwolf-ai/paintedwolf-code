@@ -72,6 +72,7 @@
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
+      "codegen:toolchain-catalog:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -470,6 +471,9 @@
     ],
     "codegen:tool-command-equivalence:check": [
       "codegen:tool-command-equivalence:check"
+    ],
+    "codegen:toolchain-catalog:check": [
+      "codegen:toolchain-catalog:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -916,6 +920,10 @@
       "workers": "shared"
     },
     "codegen:tool-command-equivalence:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:toolchain-catalog:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1829,6 +1837,17 @@
     }
   },
   "ready_drift": {
+    "codegen:toolchain-catalog:check": {
+      "run": [
+        "codegen:toolchain-catalog:check"
+      ],
+      "generator": "./cmd/codegen-toolchain-catalog",
+      "inputs": [
+        "lycaon/internal/toolchain/catalog.yaml",
+        "lycaon/internal/toolchain/catalog.generated.go",
+        "lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml"
+      ]
+    },
     "codegen:wire-enums:check": {
       "run": [
         "codegen:wire-enums:check"
@@ -2018,6 +2037,7 @@
         "lycaon-den/package.json",
         "lycaon-den/src/api/types.ts",
         "lycaon-den/src/api/operations.generated.ts",
+        "lycaon-den/src/api/vocab.generated.ts",
         "lycaon/internal/api/operations.generated.go",
         "lycaon/pkg/api/types.generated.go"
       ]
@@ -2326,7 +2346,7 @@
           "internal/exec/pty_test.go:TestStartPTYUnsupportedOnWindows",
           "internal/fseffect/ownership_windows_test.go:TestWindowsOwnershipIsAnExplicitUnavailableCapability",
           "internal/pagedview/storage_windows_test.go:TestStorageFullWindowsErrors",
-          "internal/confine/package_cache_roots_windows_test.go:TestStandardCacheDataRootsWindows"
+          "internal/confine/cache_data_roots_windows_test.go:TestStandardCacheDataRootsWindows"
         ],
         "rust": [
           "lycaon-den/src-tauri/src/protected_launch/none.rs:non_unix_targets_are_never_protected",
@@ -2342,7 +2362,7 @@
       {
         "reason": "builds only for operating systems the product does not ship on",
         "go": [
-          "internal/confine/package_cache_roots_other_test.go:TestStandardCacheDataRootsOther"
+          "internal/confine/cache_data_roots_other_test.go:TestStandardCacheDataRootsOther"
         ]
       }
     ]

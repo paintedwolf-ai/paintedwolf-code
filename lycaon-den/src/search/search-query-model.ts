@@ -9,9 +9,11 @@ import {
 import type { SearchResultType } from "./search-result-types.ts";
 import grammar from "../../../lycaon/config/runtime/search/grammar.json";
 
-const QUERY_LINT_KINDS = ["syntax", "empty_value", "invalid_value"] as const;
+/** Parse-error kinds the host compiler reports. */
+const HOST_QUERY_LINT_KINDS = ["syntax", "empty_value", "invalid_value"] as const;
 
-type QueryLintKind = (typeof QUERY_LINT_KINDS)[number];
+/** An empty query is caught before the host sees it; a host kind this version does not know is unknown. */
+type QueryLintKind = (typeof HOST_QUERY_LINT_KINDS)[number] | "empty_query" | "unknown";
 
 export type QueryLintError = {
   offset: number;
@@ -38,7 +40,7 @@ export function lintFromApiError(err: {
     typeof details.field === "string" && details.field
       ? details.field
       : undefined;
-  const kind = QUERY_LINT_KINDS.find((k) => k === details.kind) ?? "syntax";
+  const kind = HOST_QUERY_LINT_KINDS.find((k) => k === details.kind) ?? "unknown";
   return { offset, kind, message: err.message, ...(field ? { field } : {}) };
 }
 
@@ -72,7 +74,7 @@ export function lintSearchQuery(query: string): QueryLintError | null {
   if (!trimmed) {
     return {
       offset: 0,
-      kind: "syntax",
+      kind: "empty_query",
       message: "empty query",
     };
   }
@@ -109,12 +111,12 @@ export function formatLintMessage(error: QueryLintError): string {
   switch (error.kind) {
     case "empty_value":
       return `Add a value after ${error.field}: (e.g. ${error.field}:finding)`;
+    case "empty_query":
+      return "Enter keywords or filters to search";
     case "invalid_value":
-      return error.message;
     case "syntax":
-      return error.message === "empty query"
-        ? "Enter keywords or filters to search"
-        : error.message;
+    case "unknown":
+      return error.message;
   }
 }
 

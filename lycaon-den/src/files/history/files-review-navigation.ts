@@ -1,6 +1,7 @@
 import type { ComparisonSnapshot } from "../../api/source-reader.ts";
 import { createEffect, untrack } from "solid-js";
 import type { SourceWalkEffect } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP, SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import { type FileBriefingTarget } from "../components/file-briefing-target.ts";
 import { recordInventoryOpen } from "../tree/file-inventory.ts";
 import { walkVersionFromComparison } from "./file-version.ts";
@@ -125,7 +126,7 @@ export function createFilesReviewNavigation(options: ReviewNavigationOptions) {
     }
     setSelectedEntry({ rootId, path, kind: "file" });
     const change = scopeEffectFor(projectId(), rootId, path);
-    const deleted = change?.tip.state === "absent" || change?.entryOp === "delete" || change?.commit?.op === "delete" || scopeChangeKindFor(projectId(), rootId, path) === "deleted";
+    const deleted = change?.tip.state === SOURCE_TIP_STATE.ABSENT || change?.entryOp === SOURCE_CHANGE_OP.DELETE || change?.commit?.op === SOURCE_CHANGE_OP.DELETE || scopeChangeKindFor(projectId(), rootId, path) === "deleted";
     const key = openFilesBuffer(projectId(), {
       rootId,
       rootLabel: root?.label ?? rootLabelFor(rootId),

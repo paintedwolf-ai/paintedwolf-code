@@ -57,7 +57,7 @@ func (activityProfile) Resolve(context.Context, briefing.Target) (briefing.Reque
 
 func request(projectID string) briefing.Request {
 	manifest := briefing.Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "change", Template: briefing.Template{ID: "change", Version: "1"}, Contract: briefing.OneSentence,
-		Items: []briefing.Item{{Key: "receipt", Role: briefing.RoleObservation, SourceKind: "receipt", Inclusion: briefing.IncludedWhole, Text: "go build failed"}}}
+		Items: []briefing.Item{{Key: "receipt", Role: briefing.RoleObservation, SourceKind: "receipt", TextForm: wire.BriefingTextFormLiteral, Inclusion: briefing.IncludedWhole, Text: "go build failed"}}}
 	section := briefing.SectionPlan{ID: "change", Mode: briefing.Generated, Manifest: manifest, Prompt: briefing.Prompt{System: "s", User: "u", MaxTokens: 40}}
 	return briefing.Request{ProjectID: projectID, ProfileID: "tool_activity", Version: "1", TargetKey: "card", TargetKind: "activity", Policy: briefing.QueuedPolicy, Sections: []briefing.SectionPlan{section}}
 }

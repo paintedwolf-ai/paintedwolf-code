@@ -1,4 +1,5 @@
 import type { ProjectRoot, SourceTreeFrame, SourceTreeRow } from "../../api/types.ts";
+import { SOURCE_TREE_SECTION_KIND, WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 import type { DisplayRow, DisplayRowModel } from "./files-tree-display-model.ts";
 import type { FlatTreeRow } from "./project-files-tree-flat.ts";
 import type { StickyAncestor } from "./files-tree-sticky.ts";
@@ -39,7 +40,7 @@ function treeEntry(row: SourceTreeRow, labels: Map<string, string>): FlatTreeRow
     path: row.address.path,
     name: row.name,
     depth: row.depth,
-    isDir: row.kind === "directory" || (isWorkspace && row.workspace_state === "ready"),
+    isDir: row.kind === "directory" || (isWorkspace && row.workspace_state === WORKER_WORKSPACE_STATE.READY),
     isRoot: !isWorkspace && row.address.path === ".",
     expanded: row.expanded,
     deleted: row.deleted,
@@ -73,9 +74,9 @@ export function buildPagedTreeModel(roots: readonly TreeRoot[], count: number,
     frame.rows.forEach((row, offset) => source.set(frame.span.start + offset, row));
   }
   const sections = frames.flatMap(frame => frame.sections);
-  const outsideStart = sections.find(section => section.kind === "outside")?.start;
+  const outsideStart = sections.find(section => section.kind === SOURCE_TREE_SECTION_KIND.OUTSIDE)?.start;
   const workersUnavailable = Boolean(options?.workersUnavailable) || frames.some(frame => frame.workers_unavailable === true);
-  const workersStart = sections.find(section => section.kind === "workers")?.start ?? (workersUnavailable ? count : undefined);
+  const workersStart = sections.find(section => section.kind === SOURCE_TREE_SECTION_KIND.WORKERS)?.start ?? (workersUnavailable ? count : undefined);
   const firstExtraStart = [outsideStart, workersStart].filter((v): v is number => v !== undefined).sort((a, b) => a - b)[0];
   if (roots.length === 1 && source.get(0)?.address.path === "." && !source.get(0)?.address.workspace_key) {
     ends.set(0, firstExtraStart ?? count);

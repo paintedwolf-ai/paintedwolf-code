@@ -1,4 +1,5 @@
 import type { LocalGenerationStatus, ProviderMeta } from "../../api/types.ts";
+import { LOCAL_RUNTIME_STATE } from "../../api/vocab.generated.ts";
 
 const STATES = {
   downloading: { label: "Installing", detail: "The model is being installed on this device." },
@@ -13,28 +14,45 @@ const STATES = {
   stopped: { label: "Stopped", detail: "The local model service has stopped." },
 } satisfies Record<LocalGenerationStatus["state"], { label: string; detail: string }>;
 
+const ABSENT_PRESENTATION = {
+  label: "Unavailable",
+  detail: "The local model could not start.",
+};
+
+const UNKNOWN_PRESENTATION = {
+  label: "Unknown",
+  detail: "The local model status is unknown.",
+};
+
 export function localModelWaitingForMemory(status?: LocalGenerationStatus): boolean {
-  return status?.state === "insufficient_memory" && status.recovery_action === "none";
+  return status?.state === LOCAL_RUNTIME_STATE.INSUFFICIENT_MEMORY && status.recovery_action === "none";
 }
 
 export function localGenerationView(provider: Pick<ProviderMeta, "local_runtime">) {
   const status = provider.local_runtime;
-  const state = status?.state ?? "unavailable";
-  const replace = state === "repair_required" && status?.recovery_action !== "repair";
+  const state = status?.state;
+  const replace = state === LOCAL_RUNTIME_STATE.REPAIR_REQUIRED && status?.recovery_action !== "repair";
   const action = replace ? "none" : status?.recovery_action ?? "none";
   const waitingForMemory = localModelWaitingForMemory(status);
   const presentation = waitingForMemory
     ? { label: "Waiting for memory", detail: "The local model will load when enough memory is available." }
-    : STATES[state];
+    : state === undefined
+      ? ABSENT_PRESENTATION
+      : Object.hasOwn(STATES, state)
+        ? STATES[state]
+        : UNKNOWN_PRESENTATION;
   return {
     ...presentation,
     detail: replace ? "Download the model again or import a signed offline bundle." : presentation.detail,
     waitingForMemory,
-    ready: state === "ready",
+    ready: state === LOCAL_RUNTIME_STATE.READY,
     action,
-    actionLabel: action === "repair" ? "Repair model" : state === "idle" ? "Load model" : "Try again",
+    actionLabel: action === "repair" ? "Repair model" : state === LOCAL_RUNTIME_STATE.IDLE ? "Load model" : "Try again",
     reinstall: action === "reinstall",
-    busy: state === "loading" || state === "repairing" || state === "downloading",
+    busy:
+      state === LOCAL_RUNTIME_STATE.LOADING ||
+      state === LOCAL_RUNTIME_STATE.REPAIRING ||
+      state === LOCAL_RUNTIME_STATE.DOWNLOADING,
   };
 }
 

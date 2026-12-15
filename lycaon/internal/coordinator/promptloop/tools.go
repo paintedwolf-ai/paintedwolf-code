@@ -61,6 +61,7 @@ type toolCaptures struct {
 	listener                 *api.LoopbackListenerFact
 	cardFacts                []api.ActionFact
 	dispatch                 *api.WorkerDispatch
+	instruction              *api.WorkerInstructReceipt
 	workerReport             *api.WorkerReportAcceptance
 	completion               *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
@@ -365,7 +366,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
 		}
-		if program := captures.commandProgram; program != nil && program.State == "completed" && program.StatusCode != nil {
+		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateCompleted && program.StatusCode != nil {
 			result.facts.CommandExitedZero = *program.StatusCode == 0
 		}
 		// Every returned result, including failures, crosses policy before logging or delivery.
@@ -457,7 +458,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		sourceRun:        out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
+		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
 		retrievedFrom: out.RetrievedFrom,

@@ -1,11 +1,13 @@
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
+import { classifyToolKind } from "../../chat/tool/tool-part-model.ts";
+import { isFormProgramTool } from "../../chat/tool/tool-transcript-visibility.ts";
 import {
   approvalCommand,
   approvalHeadline,
   approvalIdentity,
   approvalToolName,
 } from "../../chat/checkpoint/approval-display.ts";
-import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
+import { checkpointKindKnown, type PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 
 /** Labels both queue rows and minimized cards. */
 export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
@@ -14,16 +16,20 @@ export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
     const s = subject?.trim();
     return s ? `${action} · ${s}` : action;
   };
+  if (!checkpointKindKnown(checkpoint.kind)) return copy.unknown;
   switch (checkpoint.kind) {
     case "content_apply":
       return join(copy.applyChanges, checkpoint.content_apply?.path);
-    default: {
+    case "tool_approval": {
       if (checkpoint.tool_approval?.plan.subject.kind === "secret") {
         return approvalIdentity(checkpoint.tool_approval);
       }
       const tool = approvalToolName(checkpoint.tool_approval);
+      const isCommandProgram = Boolean(
+        tool && classifyToolKind(tool) === "command" && isFormProgramTool(tool),
+      );
       const action =
-        tool && tool !== "command" ? copy.useTool(tool) : copy.runCommand;
+        tool && !isCommandProgram ? copy.useTool(tool) : copy.runCommand;
       return join(
         action,
         approvalCommand(checkpoint.tool_approval) ||

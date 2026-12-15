@@ -6,6 +6,7 @@ import { loadSourceComparison } from "../source/source-comparison-cache.ts";
 import { comparisonEndpoints } from "../source/source-comparison.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { fileVersionBeforeDeletion, fileVersionFromComparison, type FileVersionView } from "./file-version.ts";
+import { SOURCE_CONTENT_AVAILABILITY, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
 
 const committedFileFailure = {
   code: "files_committed_file_unavailable",
@@ -32,7 +33,7 @@ export type LastDeletion =
 
 /** The removed side restores only when its bytes were kept. */
 function restorableRemovedSide(availability: SourceReaderEndpoint["availability"]): boolean {
-  return availability === "available" || availability === "binary";
+  return availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE || availability === SOURCE_CONTENT_AVAILABILITY.BINARY;
 }
 
 /** The ledger's retained deletion at this path, from the buffer's own read. */
@@ -77,7 +78,7 @@ export function createLastDeletion(args: {
     void loadSourceComparison(client, projectId, target, sessionId).then((diff) => {
       if (cancelled) return;
       const endpoints = comparisonEndpoints(diff);
-      const version = endpoints?.after.state === "absent"
+      const version = endpoints?.after.state === SOURCE_VERSION_STATE.ABSENT
         ? fileVersionFromComparison({ versionId: "", fileId: fileId ?? "", rootId: target.rootId, path: target.path, op: "delete", ts: "", initialComparison: "before" }, diff)
         : null;
       if (!version) {
@@ -86,7 +87,7 @@ export function createLastDeletion(args: {
         return;
       }
       // The commit never held the file either: nothing was removed to show.
-      if (version.beforeAvailability === "absent") { setCommitted({ kind: "unrecorded" }); return; }
+      if (version.beforeAvailability === SOURCE_CONTENT_AVAILABILITY.ABSENT) { setCommitted({ kind: "unrecorded" }); return; }
       setCommitted({ kind: "deleted", version, restore: restorableRemovedSide(version.beforeAvailability) ? { kind: "commit" } : null });
     }, (err) => {
       if (cancelled) return;

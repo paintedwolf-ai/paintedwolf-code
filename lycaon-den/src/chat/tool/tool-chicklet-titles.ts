@@ -2,22 +2,20 @@
 
 import { isDiscoveryRequest } from "./structured/discovery.ts";
 import { titleArgument, truncateTitle, compositeToolTitle } from "./tool-title-format.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   FALLBACK_CHICKLET_TITLE_KEYS,
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
+  TOOL_TITLE_FORMATS,
 } from "./tool-presentation.generated.ts";
-
-const RECALL_TOOL = "recall";
-const PAGE_ACT_TOOL = "page_act";
 
 /** Returns declared keys or the catalog fallback for runtime tools. */
 function chickletKeysForTool(tool: string): {
   keys: readonly string[];
   declared: boolean;
 } {
-  const mapped = TOOL_CHICKLET_TITLE_KEYS[presentedToolName(tool)];
+  const mapped = catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presentedToolName(tool));
   if (mapped) return { keys: mapped, declared: true };
   return { keys: FALLBACK_CHICKLET_TITLE_KEYS, declared: false };
 }
@@ -51,8 +49,6 @@ function recallToolChickletTitle(
   if (scope) return scope;
   return query ? truncateTitle(query) : undefined;
 }
-
-const WAIT_TOOL = "wait";
 
 const WAIT_CHICKLET_PRIORITY = [
   "process_done",
@@ -99,14 +95,11 @@ function waitConditionTitle(
   }
 }
 
-/** Named reasons win; default "Waiting" yields to condition details. */
+/** Subscribed conditions are typed and win; the authored reason titles a wait without one. */
 function waitToolChickletTitle(
   args: Record<string, unknown>,
 ): string | undefined {
   const reason = titleArgument(args.reason);
-  if (reason && reason.toLowerCase() !== "waiting") {
-    return truncateTitle(reason);
-  }
   const conditions = Array.isArray(args.conditions) ? args.conditions : [];
   for (const kind of WAIT_CHICKLET_PRIORITY) {
     for (const raw of conditions) {
@@ -184,22 +177,23 @@ export function resolveChickletTitle(
 ): string | undefined {
   args ??= {};
   if (isDiscoveryRequest(tool, args)) return "Available catalog";
-  if (tool.toLowerCase() === RECALL_TOOL) {
+  const format = catalogOwn(TOOL_TITLE_FORMATS, presentedToolName(tool));
+  if (format === "recall") {
     return recallToolChickletTitle(args);
   }
-  if (tool.toLowerCase() === WAIT_TOOL) {
+  if (format === "wait") {
     return waitToolChickletTitle(args);
   }
-  if (tool.toLowerCase() === PAGE_ACT_TOOL) {
+  if (format === "page_act") {
     return pageActChickletTitle(args);
   }
-  const composite = compositeToolTitle(tool.toLowerCase(), args);
+  const composite = compositeToolTitle(tool, args);
   if (composite !== null) return composite ? truncateTitle(composite) : undefined;
   const { keys, declared } = chickletKeysForTool(tool);
   const primary = firstStringArg(args, keys);
   if (primary) return truncateTitle(primary);
   // Declared tools use only their named title arguments.
-  if (declared) return TOOL_TITLE_FALLBACKS[presentedToolName(tool)];
+  if (declared) return catalogOwn(TOOL_TITLE_FALLBACKS, presentedToolName(tool));
   const loose = titleArgument(args.description);
   return loose ? truncateTitle(loose) : undefined;
 }

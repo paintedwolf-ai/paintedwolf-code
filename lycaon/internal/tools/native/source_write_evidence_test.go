@@ -124,7 +124,7 @@ func TestDeleteRecordsPreImageAndRenameRecordsTip(t *testing.T) {
 	testutil.FailErr(t, "query deletion", err)
 	diff, err := st.Comparisons.CompareEffect(t.Context(), "p1", deletedChanges.Files[0].Effects[0].ID)
 	testutil.FailErr(t, "diff deletion", err)
-	if diff.Before.Content != "gone\n" || diff.After.Availability != sourceledger.ContentAbsent {
+	if diff.Before.Content != "gone\n" || diff.After.Availability != wire.SourceContentAvailabilityAbsent {
 		t.Fatalf("delete diff = %+v", diff)
 	}
 

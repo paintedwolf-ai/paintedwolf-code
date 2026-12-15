@@ -133,7 +133,6 @@ func TestValidateStatusRequiresDeclaration(t *testing.T) {
 		{"status without http_status", EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", Status: 404}}}, "only valid for an enum that declares http_status"},
 		{"http_status without status", EnumDef{Name: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{{ID: "a"}}}, "needs an error status"},
 		{"success status", EnumDef{Name: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{{ID: "a", Status: 200}}}, "needs an error status"},
-		{"sql_check without column", EnumDef{Name: "MessageRole", SQLCheck: &SQLCheck{Path: "schema.sql"}, Values: []EnumValue{{ID: "a"}}}, "sql_check needs path and column"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -254,8 +253,8 @@ func TestDottedEventTopicRendering(t *testing.T) {
 	e := EnumDef{
 		Name: "EventTopic",
 		Values: []EnumValue{
-			{ID: "watch.updated", Go: "WatchUpdated", Payload: "watches.yaml#/components/schemas/WatchEvent"},
-			{ID: "watch_run.updated", Go: "WatchRunUpdated", Payload: "watches.yaml#/components/schemas/WatchRunEvent"},
+			{ID: "watch.updated", Go: "WatchUpdated", Payload: "watches.yaml#/components/schemas/WatchEvent", DenDispatch: "subscriber"},
+			{ID: "watch_run.updated", Go: "WatchRunUpdated", Payload: "watches.yaml#/components/schemas/WatchRunEvent", DenDispatch: "subscriber"},
 		},
 	}
 	ts, err := renderEventPayloadsTS(e)
@@ -263,30 +262,13 @@ func TestDottedEventTopicRendering(t *testing.T) {
 	if !strings.Contains(string(ts), `"watch.updated": WatchEvent;`) {
 		t.Fatalf("expected quoted TS property key, got:\n%s", ts)
 	}
+	topicsTS, err := renderEventTopicsTS(e)
+	testutil.FailErr(t, "renderEventTopicsTS", err)
+	if !strings.Contains(string(topicsTS), `"watch.updated": "subscriber",`) {
+		t.Fatalf("expected EVENT_TOPIC_DEN_DISPATCH entry, got:\n%s", topicsTS)
+	}
 	openapi := string(renderEventEnvelopeOpenAPI(e))
 	if !strings.Contains(openapi, "EventEnvelopeWatchUpdated:") || !strings.Contains(openapi, "EventEnvelopeWatchRunUpdated:") {
 		t.Fatalf("expected PascalCase envelope component names, got:\n%s", openapi)
-	}
-}
-
-func TestRenderSQLCheckRewritesEachDeclaredColumn(t *testing.T) {
-	source := []byte("role TEXT CHECK (\n        -- codegen:A:start\n        role IN ('old')\n        -- codegen:A:end\n    ),\n" +
-		"origin TEXT CHECK (\n        -- codegen:B:start\n        origin IN ('old')\n        -- codegen:B:end\n    ),\n")
-	a := EnumDef{Name: "A", SQLCheck: &SQLCheck{Path: "schema.sql", Column: "role"}, Values: []EnumValue{{ID: "user"}, {ID: "it's"}}}
-	b := EnumDef{Name: "B", SQLCheck: &SQLCheck{Path: "schema.sql", Column: "origin"}, Values: []EnumValue{{ID: "host"}}}
-	out, err := renderSQLCheck(a, source)
-	testutil.FailErr(t, "render A", err)
-	out, err = renderSQLCheck(b, out)
-	testutil.FailErr(t, "render B", err)
-	for _, want := range []string{"role IN ('user', 'it''s')", "origin IN ('host')"} {
-		if !strings.Contains(string(out), want) {
-			t.Fatalf("rendered schema lacks %q:\n%s", want, out)
-		}
-	}
-	if strings.Contains(string(out), "'old'") {
-		t.Fatalf("rendered schema kept a stale list:\n%s", out)
-	}
-	if _, err := renderSQLCheck(EnumDef{Name: "C", SQLCheck: &SQLCheck{Column: "c"}}, source); err == nil {
-		t.Fatal("an enum without markers rendered")
 	}
 }

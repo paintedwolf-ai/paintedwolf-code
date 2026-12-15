@@ -42,7 +42,7 @@ func TestProgramActivityObserverSeesCommittedSettlement(t *testing.T) {
 		}
 		observed++
 	}})
-	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle observed child", f.recorder.SettleChild(ctx, child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	if observed != 1 {
 		t.Fatalf("updates = %d", observed)
@@ -53,13 +53,13 @@ func TestProgramActivityObserverSeesCommittedProgramSettlement(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	child := f.child(t)
 	f.start(t, child)
-	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	var settled []string
 	ctx := invocation.WithActivityObserver(t.Context(), invocation.ActivityObserver{Settled: func(ctx context.Context, program string) {
 		summary, err := f.recorder.ActivitySummary(ctx, f.session, program)
 		testutil.FailErr(t, "read settled program", err)
-		settled = append(settled, summary.State)
+		settled = append(settled, string(summary.State))
 	}})
 	status := 0
 	testutil.FailErr(t, "settle program", f.recorder.SettleProgram(ctx, f.program, toolcontract.ProgramSettlement{State: "completed", Status: &status, DetailReference: "output:program"}))
@@ -98,6 +98,43 @@ func TestActivitySummaryCountsRepetitionsBeyondReceiptPage(t *testing.T) {
 	}
 	if _, err := f.recorder.ReadProgramActivityPage(t.Context(), f.session, f.program, "another-activity", first.NextCursor, 6); err == nil {
 		t.Fatal("cursor crossed activity boundary")
+	}
+}
+
+func TestActivitySummarySeparatesBackgroundLaunchesAndFoldsOrdinaryRows(t *testing.T) {
+	f := newProgramReceiptFixture(t)
+	child := f.child(t)
+	f.start(t, child)
+	id := child.Invocation().Identity.ExecutionID
+	_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_program_executions SET state='completed',status_code=0,effect_certainty='none' WHERE id=?`, id)
+	testutil.FailErr(t, "settle representative", err)
+	_, err = f.database.ExecContext(t.Context(), `INSERT INTO invocation_program_executions (id,program_id,node_id,ordinal,parent_execution_id,actor_id,scope_json,operation_id,definition_digest,arguments_representation,arguments_digest,arguments_ref,reviewed_arguments_ref,canonical,state,owner,lifecycle,native_command,effect_mode,effect_classes_json,started_at,status_code,effect_certainty)
+ SELECT 'ordinary-repeat',program_id,node_id,2,parent_execution_id,actor_id,scope_json,operation_id,definition_digest,arguments_representation,arguments_digest,arguments_ref,reviewed_arguments_ref,canonical,'completed',owner,lifecycle,native_command,effect_mode,effect_classes_json,started_at,0,'none'
+ FROM invocation_program_executions WHERE id=?`, id)
+	testutil.FailErr(t, "record folded ordinary execution", err)
+	bgOp := toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
+	for i, launch := range []struct{ id, handle string }{
+		{"bg-launch-1", "job:one"},
+		{"bg-launch-2", "job:two"},
+	} {
+		_, err = f.database.ExecContext(t.Context(), `INSERT INTO invocation_program_executions (id,program_id,node_id,ordinal,parent_execution_id,actor_id,scope_json,operation_id,definition_digest,arguments_representation,arguments_digest,arguments_ref,reviewed_arguments_ref,canonical,state,owner,lifecycle,native_command,effect_mode,effect_classes_json,job_handle,started_at,status_code,effect_certainty)
+ SELECT ?,program_id,'untaken-node',?,parent_execution_id,actor_id,scope_json,?,definition_digest,arguments_representation,arguments_digest,arguments_ref,reviewed_arguments_ref,canonical,'completed',owner,lifecycle,'',effect_mode,effect_classes_json,?,started_at,0,'none'
+ FROM invocation_program_executions WHERE id=?`, launch.id, 3+i, bgOp, launch.handle, id)
+		testutil.FailErr(t, "record background launch "+launch.id, err)
+	}
+	summary, err := f.recorder.ActivitySummary(t.Context(), f.session, f.program)
+	testutil.FailErr(t, "read activity summary", err)
+	if len(summary.Activities) != 3 {
+		t.Fatalf("activities = %+v, want 3 (1 folded ordinary + 2 distinct background launches)", summary.Activities)
+	}
+	if summary.Activities[0].ID != id || summary.Activities[0].ExecutionCount != 2 || summary.Activities[0].Repetitions != 2 {
+		t.Fatalf("folded ordinary activity = %+v", summary.Activities[0])
+	}
+	if summary.Activities[1].ID != "bg-launch-1" || summary.Activities[1].JobHandle != "job:one" || summary.Activities[1].ExecutionCount != 1 {
+		t.Fatalf("first background launch = %+v", summary.Activities[1])
+	}
+	if summary.Activities[2].ID != "bg-launch-2" || summary.Activities[2].JobHandle != "job:two" || summary.Activities[2].ExecutionCount != 1 {
+		t.Fatalf("second background launch = %+v", summary.Activities[2])
 	}
 }
 

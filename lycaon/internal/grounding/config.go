@@ -2,7 +2,6 @@ package grounding
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,17 +22,39 @@ type AmbientGroundingConfig struct {
 	PostTurn GroundingModeConfig `yaml:"post_turn"`
 }
 
+// Mode is how a grounding gap is handled.
+type Mode string
+
+// Grounding modes.
+const (
+	ModeOff   Mode = "off"
+	ModeWarn  Mode = "warn"
+	ModeBlock Mode = "block"
+)
+
+// EscalateMode is what the circuit breaker does once it trips.
+type EscalateMode string
+
+// Circuit-breaker escalations: flag the session, or block its claims.
+const (
+	EscalateFlag  EscalateMode = "flag"
+	EscalateBlock EscalateMode = "block"
+)
+
 // GroundingModeConfig is warn, block, or off.
 type GroundingModeConfig struct {
-	Mode string `yaml:"mode"`
+	Mode Mode `yaml:"mode"`
 }
 
 // CircuitBreakerConfig limits repeated ungrounded claims.
 type CircuitBreakerConfig struct {
-	MaxUngroundedWarnings    int    `yaml:"max_ungrounded_warnings"`
-	MaxConsecutiveUngrounded int    `yaml:"max_consecutive_ungrounded"`
-	EscalateMode             string `yaml:"escalate_mode"`
+	MaxUngroundedWarnings    int          `yaml:"max_ungrounded_warnings"`
+	MaxConsecutiveUngrounded int          `yaml:"max_consecutive_ungrounded"`
+	EscalateMode             EscalateMode `yaml:"escalate_mode"`
 }
+
+// Blocks reports whether a tripped breaker blocks claims.
+func (c CircuitBreakerConfig) Blocks() bool { return c.EscalateMode == EscalateBlock }
 
 var (
 	bundledGroundingOnce sync.Once
@@ -80,26 +101,35 @@ func LoadGroundingConfig() (GroundingConfig, error) {
 	if cfg.CircuitBreaker.MaxConsecutiveUngrounded <= 0 {
 		return GroundingConfig{}, fmt.Errorf("grounding config: circuit_breaker.max_consecutive_ungrounded must be positive")
 	}
-	if cfg.CircuitBreaker.EscalateMode == "" {
-		return GroundingConfig{}, fmt.Errorf("grounding config: circuit_breaker.escalate_mode required")
+	switch cfg.CircuitBreaker.EscalateMode {
+	case EscalateFlag, EscalateBlock:
+	default:
+		return GroundingConfig{}, fmt.Errorf("grounding config: unknown circuit_breaker.escalate_mode %q", cfg.CircuitBreaker.EscalateMode)
+	}
+	for name, mode := range map[string]Mode{"post_turn": cfg.PostTurn.Mode, "closeout": cfg.Closeout.Mode, "write": cfg.Write.Mode, "ambient.post_turn": cfg.Ambient.PostTurn.Mode} {
+		switch mode {
+		case ModeOff, ModeWarn, ModeBlock:
+		default:
+			return GroundingConfig{}, fmt.Errorf("grounding config: unknown %s.mode %q", name, mode)
+		}
 	}
 	return cfg, nil
 }
 
 // WriteGroundingMode returns write.mode when set, otherwise post_turn.mode.
-func (c GroundingConfig) WriteGroundingMode() string {
-	if mode := strings.TrimSpace(c.Write.Mode); mode != "" {
-		return mode
+func (c GroundingConfig) WriteGroundingMode() Mode {
+	if c.Write.Mode != "" {
+		return c.Write.Mode
 	}
-	return strings.TrimSpace(c.PostTurn.Mode)
+	return c.PostTurn.Mode
 }
 
 // AmbientPostTurnMode returns ambient post_turn.mode, defaulting to post_turn.mode.
-func (c GroundingConfig) AmbientPostTurnMode() string {
-	if mode := strings.TrimSpace(c.Ambient.PostTurn.Mode); mode != "" {
-		return mode
+func (c GroundingConfig) AmbientPostTurnMode() Mode {
+	if c.Ambient.PostTurn.Mode != "" {
+		return c.Ambient.PostTurn.Mode
 	}
-	return strings.TrimSpace(c.PostTurn.Mode)
+	return c.PostTurn.Mode
 }
 
 // GroundingVerdict correlates coordinator output with ledger evidence.

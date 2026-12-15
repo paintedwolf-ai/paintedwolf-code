@@ -12,21 +12,12 @@ import (
 )
 
 const (
-	TierReversible             = "reversible"
-	TierRecoverable            = "recoverable"
-	TierIrreversible           = "irreversible"
-	BatchSerial                = "serial"
-	BatchShared                = "shared"
-	BatchSameTool              = "same_tool"
-	TurnOrderNormal            = "normal"
-	TurnOrderLate              = "late"
-	TurnOrderTerminal          = "terminal"
-	LifecycleReadOnly          = "read_only"
-	LifecycleDBTransaction     = "db_transaction"
-	LifecycleJournaledMutation = "journaled_mutation"
-	LifecycleDurableJob        = "durable_job"
-	LifecycleEffectAttempt     = "effect_attempt"
-	LifecycleEphemeralControl  = "ephemeral_control"
+	BatchSerial       = "serial"
+	BatchShared       = "shared"
+	BatchSameTool     = "same_tool"
+	TurnOrderNormal   = "normal"
+	TurnOrderLate     = "late"
+	TurnOrderTerminal = "terminal"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
@@ -100,6 +91,8 @@ type Config struct {
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
+	// CommandActivity presents executions in command activity rows.
+	CommandActivity CommandActivity `yaml:"command_activity"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
 }
@@ -147,6 +140,14 @@ func (c *Config) absorb(part Config) error {
 					return fmt.Errorf("%s declared in both manifests", key)
 				}
 			}
+		case reflect.Struct:
+			if src.IsZero() {
+				continue
+			}
+			if !dst.IsZero() {
+				return fmt.Errorf("%s declared in both manifests", into.Type().Field(i).Name)
+			}
+			dst.Set(src)
 		default:
 			return fmt.Errorf("unsupported manifest field kind %s", dst.Kind())
 		}

@@ -8,6 +8,7 @@ import type {
   ProjectBackgroundProcessListResponse,
   SessionEvent,
 } from "../api/types.ts";
+import { SESSION_EVENT_ACTION } from "../api/vocab.generated.ts";
 
 export type ProjectBackgroundChatGroup = {
   readonly sessionId: string;
@@ -394,7 +395,7 @@ export function applyProjectBackgroundSessionEvent(
     });
   }
 
-  if (client && event.action === "updated") {
+  if (client && event.action === SESSION_EVENT_ACTION.UPDATED) {
     void refreshProjectBackgroundMetadata(client, projectId);
   }
 }

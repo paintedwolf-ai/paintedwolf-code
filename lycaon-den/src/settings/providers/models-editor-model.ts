@@ -1,4 +1,9 @@
 import { localGenerationView, localModelDisplayName } from "./local-generation-model.ts";
+import {
+  LOCAL_MODEL_SELECTION_STATE,
+  LOCAL_RUNTIME_STATE,
+  THINKING_CAPABILITY_STATE,
+} from "../../api/vocab.generated.ts";
 import type {
   ModelPolicy,
   ModelPolicyPatch,
@@ -194,8 +199,12 @@ export function providerObservedStatusHints(provider: ProviderMeta): string[] {
       case "unreachable":
         hints.push(MODELS_SETTINGS_COPY.observedTestUnreachable(lastTest.checked_at));
         break;
-      default:
+      case "failed":
         hints.push(MODELS_SETTINGS_COPY.observedTestFailed(lastTest.checked_at));
+        break;
+      default:
+        lastTest.status satisfies never;
+        hints.push(MODELS_SETTINGS_COPY.observedTestUnknown(lastTest.checked_at));
         break;
     }
   } else if (provider.credential_verified_at) {
@@ -379,16 +388,25 @@ function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined
     !isIncludedProvider(provider) ||
     provider.discovery_status !== "ok" ||
     local?.memory_kind !== "system" ||
-    local.selection_state !== "selected"
+    local.selection_state !== LOCAL_MODEL_SELECTION_STATE.SELECTED
   ) {
     return undefined;
   }
   switch (local.state) {
-    case "idle":
-    case "loading":
-    case "insufficient_memory":
+    case LOCAL_RUNTIME_STATE.IDLE:
+    case LOCAL_RUNTIME_STATE.LOADING:
+    case LOCAL_RUNTIME_STATE.INSUFFICIENT_MEMORY:
       return local.selected_model;
+    case LOCAL_RUNTIME_STATE.DOWNLOADING:
+    case LOCAL_RUNTIME_STATE.OPTED_OUT:
+    case LOCAL_RUNTIME_STATE.READY:
+    case LOCAL_RUNTIME_STATE.REPAIRING:
+    case LOCAL_RUNTIME_STATE.UNAVAILABLE:
+    case LOCAL_RUNTIME_STATE.REPAIR_REQUIRED:
+    case LOCAL_RUNTIME_STATE.STOPPED:
+      return undefined;
     default:
+      local.state satisfies never;
       return undefined;
   }
 }
@@ -415,7 +433,7 @@ export function modelAssignmentOptions(
     for (const model of models) {
       if (installed && model.id !== installed) continue;
       const name = localModelDisplayName(provider, model.id) ?? shortModelId(model.id);
-      const state = installed && provider.local_runtime?.state !== "ready" ? localGenerationView(provider).label : "";
+      const state = installed && provider.local_runtime?.state !== LOCAL_RUNTIME_STATE.READY ? localGenerationView(provider).label : "";
       out.push({
         provider_id: provider.id,
         model: model.id,
@@ -648,8 +666,8 @@ export function providerToolCallSupport(
   let allUnsupported = true;
   for (const model of provider.models) {
     const state = model.capabilities?.tools.state;
-    if (state === "supported") return "supported";
-    if (state !== "unsupported") allUnsupported = false;
+    if (state === THINKING_CAPABILITY_STATE.SUPPORTED) return THINKING_CAPABILITY_STATE.SUPPORTED;
+    if (state !== THINKING_CAPABILITY_STATE.UNSUPPORTED) allUnsupported = false;
   }
   return allUnsupported ? "unsupported" : "unknown";
 }

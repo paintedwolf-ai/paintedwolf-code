@@ -6,6 +6,7 @@ import type {
   SourceTip,
   SourceVersionRestoreResponse,
 } from "../../api/types.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import { fileBasename } from "../review/review-model.ts";
 
 /** Refusals that mean the file changed or left since the caller read it. */
@@ -62,7 +63,7 @@ type FileMutationFailure =
   | { ok: false; conflict: false; error: string };
 
 export type FileMutationOutcome =
-  | { ok: true; undo: FileUndo; label: string }
+  | { ok: true; undo?: FileUndo; label: string }
   | FileMutationFailure;
 
 type FilePutResult =
@@ -326,12 +327,15 @@ async function applyDelete(
         rootId: member.rootId || undefined,
         sessionId,
       });
+      if (!live.encoding) {
+        return { ok: false, conflict: false, error: "Could not determine the file encoding." };
+      }
       nextUndo = {
         kind: "create",
         rootId: member.rootId,
         path: member.path,
         content: live.content ?? "",
-        encoding: live.encoding ?? "utf-8",
+        encoding: live.encoding,
       };
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
@@ -424,7 +428,7 @@ export async function applyFileUndo(
             fileId: response.file_id,
             rootId: response.root_id,
             path: response.path,
-            base: response.state === "content"
+            base: response.state === SOURCE_TIP_STATE.CONTENT
               ? { state: "content", sha256: response.sha256 }
               : { state: "absent" },
           }

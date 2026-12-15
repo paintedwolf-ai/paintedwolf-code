@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const reasoningAudience = "session-a"
@@ -16,7 +17,7 @@ func reasoningRequest(excerpt string) briefing.Request {
 	reasoning := briefing.ReasoningItem(briefing.ReasoningInput{Excerpt: &briefing.Reasoning{Text: excerpt, Ref: "message:out", Truncated: true}}, reasoningAudience)
 	manifest := briefing.Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: "purpose", Template: briefing.Template{ID: "action_purpose", Version: "2"},
 		Contract: briefing.OneSentence, Items: []briefing.Item{
-			{Key: "action", Role: briefing.RoleAction, SourceKind: "tool_call", Inclusion: briefing.IncludedWhole, Text: "tool=command", Audience: reasoningAudience},
+			{Key: "action", Role: briefing.RoleAction, SourceKind: "tool_call", TextForm: api.BriefingTextFormLiteral, Inclusion: briefing.IncludedWhole, Text: "tool=command", Audience: reasoningAudience},
 			reasoning.Item,
 		}}.Sealed()
 	plan := briefing.SectionPlan{ID: "purpose", Mode: briefing.Generated, Manifest: manifest, Prompt: briefing.Prompt{System: "s", User: reasoning.Text, MaxTokens: 60}, Quality: reasoning.Quality}

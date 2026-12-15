@@ -46,6 +46,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsecrets"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func tb09CanaryDigest(token string) string {
@@ -700,7 +701,7 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	opened := presence.NewUnlock("chat-a13", presence.Verified{
 		ChallengeID:   uuid.NewString(),
 		PersonID:      ownerID,
-		Authenticator: presence.AuthenticatorMacOS,
+		Authenticator: string(api.PresenceAuthenticatorMacOS),
 		WindowLabel:   "tb09-window",
 		VerifiedAt:    clk.Now(),
 	})
@@ -719,10 +720,10 @@ func TestWEATB09_A13_PresenceUnlockRevealReplaceRevokeRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginReveal: %v", err)
 	}
-	sig := ed25519.Sign(privKey, presence.SigningMessage(challenge.ProofPayload, presence.AuthenticatorMacOS))
+	sig := ed25519.Sign(privKey, presence.SigningMessage(challenge.ProofPayload, string(api.PresenceAuthenticatorMacOS)))
 	proof := presence.Proof{
 		ChallengeID:   challenge.ID,
-		Authenticator: presence.AuthenticatorMacOS,
+		Authenticator: string(api.PresenceAuthenticatorMacOS),
 		Signature:     base64.RawURLEncoding.EncodeToString(sig),
 	}
 	revealRes, err := svc.Reveals.CompleteReveal(ctx, "proj-a13", heldSecret.Reference, ownerID, proof)

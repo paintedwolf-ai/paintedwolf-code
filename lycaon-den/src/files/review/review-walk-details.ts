@@ -4,6 +4,7 @@ import type {
   SourceReaderEndpoint,
   SourceWalkEffect,
 } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP, SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { countLabel } from "./review-model.ts";
 import {
   comparisonEndpoints,
@@ -33,7 +34,7 @@ type ReviewWalkFileProgress = {
 };
 
 function readable(side: SourceReaderEndpoint): boolean {
-  return side.availability === "available" || side.availability === "absent";
+  return side.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE || side.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT;
 }
 
 function areaLocation(start: number, end: number): string {
@@ -65,20 +66,20 @@ function summary(
   afterLines: number | null,
 ): string {
   switch (effect.op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return afterLines === null
         ? "Created this file."
         : `Created a file with ${countLabel(afterLines, "line")}.`;
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return beforeLines === null
         ? "Deleted this file."
         : `Deleted a file with ${countLabel(beforeLines, "line")}.`;
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       if (added === 0 && removed === 0) {
         return "Renamed this file without changing its contents.";
       }
       break;
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
       break;
   }
   if (added === 0 && removed === 0) {
@@ -94,13 +95,13 @@ function summary(
 
 function basicSummary(effect: SourceWalkEffect): string {
   switch (effect.op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return "Created this file.";
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return "Deleted this file.";
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       return "Renamed this file.";
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
       return "Modified this file.";
   }
 }

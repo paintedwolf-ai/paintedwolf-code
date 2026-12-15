@@ -9,6 +9,7 @@ import type {
   NavigationTarget,
   VisualArtifact,
   WorkerSummaryMeta,
+  WorkerInstructReceipt,
   ExternalAccess,
   SkillActivation,
   ToolProcessHandle,
@@ -28,8 +29,13 @@ import {
 import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { skillReadResource, skillResourceTitle } from "../skill/skill-read.ts";
-import { TOOL_CARD_KINDS } from "./tool-presentation.generated.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import {
+  STATUS_FROM_ACTION_TOOLS,
+  TOOL_CARD_KINDS,
+  type ToolCardKind,
+} from "./tool-presentation.generated.ts";
+import { MESSAGE_ORIGIN_EXTERNALLY_AUTHORED } from "../../api/message-origin.generated.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
@@ -45,21 +51,9 @@ export function toolPartStableId(
 }
 
 /** Host-native tool card view. */
-export type ToolPartKind =
-  | "read"
-  | "write"
-  | "command"
-  | "skill"
-  | "generic";
+export type ToolPartKind = ToolCardKind;
 
 export type ToolPartStatus = "running" | "completed" | "error";
-
-/** Message origins written outside this machine. */
-const EXTERNALLY_AUTHORED_ORIGINS: ReadonlySet<string> = new Set([
-  "retrieval",
-  "peer_agent",
-  "attachment",
-]);
 
 export interface ToolPartView {
   /** Assistant-row and tool-call identity. */
@@ -100,6 +94,8 @@ export interface ToolPartView {
   skill?: SkillActivation | null;
   /** Persisted worker lifecycle and grounding. */
   workerSummary?: WorkerSummaryMeta;
+  /** What an instruct_worker call did. */
+  instruction?: WorkerInstructReceipt | null;
   completion?: ToolCompletion | null;
   /** Host-stamped live process handle. */
   process?: ToolProcessHandle | null;
@@ -127,18 +123,11 @@ export interface ToolPartView {
   foldMembers?: ToolPartView[];
 }
 
-const TOOL_PART_KINDS = new Set<string>([
-  "read",
-  "write",
-  "command",
-  "skill",
-  "generic",
-]);
+const STATUS_FROM_ACTION_TOOL_SET = new Set<string>(STATUS_FROM_ACTION_TOOLS);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  const kind = TOOL_CARD_KINDS[presentedToolName(toolName)];
-  return kind && TOOL_PART_KINDS.has(kind) ? (kind as ToolPartKind) : "generic";
+  return catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName)) ?? "generic";
 }
 
 function toolOutputText(msg?: Message): string | null {
@@ -271,7 +260,7 @@ export function toolPartFromCall(
   const output = toolOutputText(resultMsg);
   const resultAction = resultMsg?.tool_result?.action;
   const status =
-    call.name === "python" && resultAction
+    STATUS_FROM_ACTION_TOOL_SET.has(presentedToolName(call.name)) && resultAction
       ? descriptorPartStatus(resultAction)
       : statusFromToolResult(resultMsg, output);
   const jobId = resultMsg?.tool_result?.dispatch?.worker_id?.trim();
@@ -300,12 +289,13 @@ export function toolPartFromCall(
     fileEditsOmitted: resultMsg?.tool_result?.file_edits_omitted ?? 0,
     visual: resultMsg?.tool_result?.visual ?? null,
     externalAccess: resultMsg?.tool_result?.external_access ?? null,
-    externallyAuthored: EXTERNALLY_AUTHORED_ORIGINS.has(resultMsg?.origin ?? ""),
+    externallyAuthored: MESSAGE_ORIGIN_EXTERNALLY_AUTHORED.has(resultMsg?.origin ?? ""),
     // Result-row provenance identifies host redaction.
     redaction: resultMsg?.host_secret_redaction ?? null,
     argsRedaction: argsRedactionFor(resultMsg, assistantCall),
     skill: resultMsg?.tool_result?.skill ?? null,
     workerSummary: resultMsg?.worker_summary,
+    instruction: resultMsg?.tool_result?.instruction ?? null,
     completion: resultMsg?.tool_result?.completion ?? null,
     process: resultMsg?.tool_result?.process ?? null,
     invocation: resultMsg?.tool_result?.invocation ?? null,
@@ -390,11 +380,7 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host.startsWith("127.")
     );
   } catch {
-    const lower = rawUrl.toLowerCase();
-    return (
-      lower.includes("localhost") ||
-      lower.includes("127.0.0.1") ||
-      lower.includes("::1")
-    );
+    // An address that does not parse names no host, so it is not called local.
+    return false;
   }
 }
