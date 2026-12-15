@@ -154,7 +154,7 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 	}
 	for _, r := range rs.All() {
 		// Every resolved anchor is a local catalog id.
-		if IsCoreAnchor(r.Anchor) && !local[r.Anchor] {
+		if oarcore.IsCoreAnchor(r.Anchor) && !local[r.Anchor] {
 			t.Errorf("rule %s resolved to core anchor %q, which no local anchor implements", r.ID, r.Anchor)
 		}
 		if err := anchorcatalog.Require(r.Anchor); err != nil {

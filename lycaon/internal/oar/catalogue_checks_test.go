@@ -2,6 +2,8 @@ package oar
 
 import (
 	"sort"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // portabilityReport lists the non-portable references in a rule.
@@ -17,7 +19,7 @@ func lintPortability(r *Rule) portabilityReport {
 		return portabilityReport{}
 	}
 	rep := portabilityReport{RuleID: r.ID, Portable: true}
-	if !IsCoreAnchor(r.Anchor) {
+	if !oarcore.IsCoreAnchor(r.Anchor) {
 		// A resolved anchor is a local id; a local id implementing a core anchor
 		// still came from a portable rule.
 		if InstalledEngineDeclaration().CoreAnchorFor(r.Anchor) == "" {
