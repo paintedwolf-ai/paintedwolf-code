@@ -3144,15 +3144,15 @@ func parseOptionsWithHost(index *int, opts *Options, allArgs []string, host *hos
 			}
 		case "--history":
 			str, err := nextString("history file path required")
-			if err != nil {
-				return err
-			}
-			if host != nil {
+			if host != nil && err == nil {
 				host.historyEnv = host.parsingEnv
 				host.historyArg = 0
 				if host.parsingArgv {
 					host.historyArg = i + 1
 				}
+			}
+			if err != nil {
+				return err
 			}
 			if err := setHistory(str); err != nil {
 				return err
