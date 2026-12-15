@@ -56,9 +56,9 @@ type SessionConfig struct {
 	Launch             lycexec.LaunchPlan
 	ExpectedOptRev     string // Optional revision digest bound at prepare time.
 	WriteClipboard     func(ctx context.Context, text string) error
-	PopupRunner        func(ctx context.Context, tmuxPath string, args []string, env map[string]string) ([]byte, int, error)
+	popupRunner        func(ctx context.Context, tmuxPath string, args []string, env map[string]string) ([]byte, int, error)
 	OnRefusal          func(kind string, reason string, err error)
-	StaticHelperLookup func(name string, env map[string]string) (string, error)
+	staticHelperLookup func(name string, env map[string]string) (string, error)
 }
 
 // NativePTY adapts *fzf.HostSession to lycexec.PTY for the held-terminal path
@@ -84,20 +84,20 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 		return nil, errors.New("fzf session requires an admitted cwd")
 	}
 
-	runCtx, runCancel := context.WithCancel(ctx)
 	hostAuth := cfg.HostAuthority
+	if hostAuth != nil && (cfg.Authorizer != nil || cfg.ExecCommand != nil || cfg.WriteClipboard != nil) {
+		return nil, &RefusalError{Code: "FZF_AUTHORITY_CONFLICT", Effect: "session", Reason: "multiple_effect_owners"}
+	}
+	runCtx, runCancel := context.WithCancel(ctx)
 	var auth effectAuthorizer
-	if cfg.Authorizer != nil {
-		auth = cfg.Authorizer
-	}
-	if hostAuth != nil {
+	switch {
+	case hostAuth != nil:
 		hostAuth.AttachCancel(runCancel)
-		if auth == nil {
-			auth = hostAuth
-		}
-	}
-	if auth == nil {
-		// Fail closed: never enable capabilities via default booleans.
+		auth = hostAuth
+		cfg.Launch = hostAuth.cfg.Launch
+	case cfg.Authorizer != nil:
+		auth = cfg.Authorizer
+	default:
 		auth = NewDefaultAuthorizer(PolicyConfig{AllowedRoot: cwd})
 	}
 
@@ -137,14 +137,10 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 	context.AfterFunc(runCtx, func() { _ = temps.Close() })
 
 	execFn := cfg.ExecCommand
-	if execFn == nil {
-		if hostAuth != nil {
-			execFn = hostAuth.ExecCommand
-		} else {
-			execFn = defaultConfinedExec(cwd, cfg.Launch)
-		}
+	if hostAuth == nil && execFn == nil {
+		execFn = defaultConfinedExec(cwd, cfg.Launch)
 	}
-	lookupHelper := cfg.StaticHelperLookup
+	lookupHelper := cfg.staticHelperLookup
 	if lookupHelper == nil {
 		lookupHelper = lookupInEnvPath
 	}
@@ -191,7 +187,7 @@ func buildHostCallbacks(
 ) fzf.HostCallbacks {
 	return fzf.HostCallbacks{
 		ExecCommand: func(callCtx context.Context, kind string, command string, callEnv map[string]string) ([]byte, []byte, int, error) {
-			if hostAuth != nil && cfg.ExecCommand == nil {
+			if hostAuth != nil {
 				return hostAuth.ExecCommand(callCtx, kind, command, callEnv)
 			}
 			if err := auth.AuthorizeCommand(callCtx, kind, command); err != nil {
@@ -222,7 +218,7 @@ func buildHostCallbacks(
 				return err
 			}
 			sink := cfg.WriteClipboard
-			if sink == nil && hostAuth != nil {
+			if hostAuth != nil {
 				sink = hostAuth.cfg.ClipboardSink
 			}
 			if sink == nil {
@@ -383,8 +379,8 @@ func runTmuxPopupHelper(
 		err  error
 	)
 	switch {
-	case cfg.PopupRunner != nil:
-		out, code, err = cfg.PopupRunner(pCtx, tmuxPath, popupArgs, env)
+	case cfg.popupRunner != nil:
+		out, code, err = cfg.popupRunner(pCtx, tmuxPath, popupArgs, env)
 	case cfg.Launch.Confinement == nil && cfg.Launch.Kind == "":
 		ref := &RefusalError{
 			Code:   "FZF_POPUP_REFUSED",

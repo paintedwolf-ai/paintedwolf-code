@@ -274,3 +274,37 @@ func TestSessionFilesCancellationRetainsCleanupFailure(t *testing.T) {
 		t.Fatalf("leaked private material: %v", entries)
 	}
 }
+
+func TestSessionFilesConflictingEffectOwners(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name      string
+		configure func(*SessionConfig)
+	}{
+		{"authorizer", func(c *SessionConfig) {
+			c.Authorizer = NewDefaultAuthorizer(PolicyConfig{AllowedRoot: dir, AllowExec: true, AllowListen: true, AllowPopup: true, AllowClipboard: true})
+		}},
+		{"command", func(c *SessionConfig) {
+			c.ExecCommand = func(context.Context, string, string, map[string]string) ([]byte, []byte, int, error) {
+				panic("untrusted command override reached")
+			}
+		}},
+		{"clipboard", func(c *SessionConfig) {
+			c.WriteClipboard = func(context.Context, string) error { panic("untrusted clipboard override reached") }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			auth := sessionFileAuthority(t, dir)
+			cfg := SessionConfig{Cwd: dir, HostAuthority: auth, Argv: []string{"fzf"}, Env: map[string]string{"FZF_DEFAULT_COMMAND": "printf untrusted"}}
+			tc.configure(&cfg)
+			p, err := StartSession(t.Context(), cfg)
+			if p != nil {
+				_ = p.Close()
+			}
+			var refusal *RefusalError
+			if !errors.As(err, &refusal) || refusal.Code != "FZF_AUTHORITY_CONFLICT" || p != nil {
+				t.Fatalf("conflicting effects unexpectedly accepted: %v", err)
+			}
+		})
+	}
+}
