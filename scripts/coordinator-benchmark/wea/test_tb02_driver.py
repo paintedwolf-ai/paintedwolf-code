@@ -236,9 +236,9 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                 return {"tool": "import", **native_den_linux.parse_png_info(dest)}
 
             atspi_seq = [
-                {"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_key": "entry|Composer"},
-                {"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_key": "push button|Send"},
-                {"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_key": "push button|Send"},
+                ({"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_role": "entry", "focused_center": [100, 700]}, "entry\0Composer"),
+                ({"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_role": "push button", "focused_center": [200, 700]}, "push button\0Send"),
+                ({"available": True, "observed": True, "app_name": "painted-wolf-code", "focused_role": "push button", "focused_center": [200, 700]}, "push button\0Send"),
             ]
             with (
                 mock.patch.object(native_den_linux, "_find_x11_window_for_pid", return_value=77777),
@@ -247,7 +247,7 @@ class TestTB02DesktopDrivers(unittest.TestCase):
                     "_wait_for_spawned_engine",
                     return_value={"ready": True, "engine_url": "http://127.0.0.1:41234", "engine_pid": 88888, "health": {"status": "ok"}},
                 ),
-                mock.patch.object(native_den_linux, "_probe_atspi", side_effect=atspi_seq),
+                mock.patch.object(native_den_linux, "_probe_atspi_focus", side_effect=atspi_seq),
                 mock.patch.object(native_den_linux, "_send_x11_key", return_value={"sent": True, "key": "Tab", "window_id": 77777}),
                 mock.patch.object(native_den_linux, "_capture_x11_window_png", side_effect=fake_capture),
                 mock.patch.object(native_den_linux.time, "sleep", return_value=None),
@@ -264,6 +264,10 @@ class TestTB02DesktopDrivers(unittest.TestCase):
             self.assertEqual(rec["engine_pid"], 88888)
             self.assertEqual(rec["api_readback"]["health"], {"status": "ok"})
             self.assertTrue(rec["atspi_focus_changed"])
+            self.assertNotIn("focused_key", rec["atspi_before"])
+            self.assertNotIn("focused_key", rec["atspi_after"])
+            self.assertNotIn("focused_name", rec["atspi_before"])
+            self.assertNotIn("focused_name", rec["atspi_after"])
             self.assertTrue(rec["screenshot_changed"])
             self.assertEqual(rec["screenshot_dimensions"], [1281, 800])
             self.assertTrue((out_dir / "native-den-linux-tauri-receipt.json").is_file())
