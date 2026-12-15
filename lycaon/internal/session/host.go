@@ -282,6 +282,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Profiles.SetPostureObserver(m.ProjectControl.ObserveSessionPosture)
 	m.Profiles.SetExternalObserver(m.ProjectControl.ObserveSessionCommandExternal)
 	m.Coordinator.Guards = turnguards.New(store.Sessions, m.ToolPolicy, m.Verification, m.Coordinator.Feedback, workerState, m.Workers, m.Workspace, m.Coordinator.Batch, m.Coordinator.ProgressClosure, turnCloseouts, m.Profiles, m.Limits)
+	turnSettlement.BindReportDelivery(store.Sessions, m.Coordinator.Guards)
 	m.Coordinator.Guards.PythonSource = m.Workers.Workspaces.PythonSource
 	m.Coordinator.Loading.SetPolicy(m.Coordinator.Guards.Policy)
 	m.Resources.State.Settlement = turnSettlement

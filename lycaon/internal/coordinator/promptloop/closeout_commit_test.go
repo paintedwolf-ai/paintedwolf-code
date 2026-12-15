@@ -697,7 +697,7 @@ func TestProcessPromptLoopAssistantTurn_SideReplyPromotesAsDraftWithoutCompletio
 	projection.Nudges = nudges
 	closeout := &turnCloseout{
 		Deps: CloseoutDeps{
-			AssertCompletion: func(context.Context, *api.Session) error {
+			AssertCompletion: func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
 				assertCompletionCalled++
 				return nil
 			},
@@ -840,4 +840,155 @@ func TestHandleAcceptedCloseoutReport_WriterStaleVersionAbortsPromotion(t *testi
 	if resumeCalled != 1 {
 		t.Fatalf("expected obsolete repair state retired once, got %d", resumeCalled)
 	}
+}
+
+func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t *testing.T) {
+	newLoop := func(
+		check func() *promptresult.EligibilityDisposition,
+		assertCompletion func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error,
+		promoteCalls *int,
+		resumeCalled *int,
+	) *PromptLoop {
+		return NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{
+				AssertCompletion: assertCompletion,
+				CloseoutTrackingDeps: CloseoutTrackingDeps{
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
+						return check()
+					},
+					ResumeCloseoutWork: func(context.Context, string) { *resumeCalled++ },
+				},
+			},
+			Projection: ProjectionDeps{
+				PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, _ store.PromotionVersionGuard) error {
+					*promoteCalls++
+					return nil
+				},
+			},
+		})
+	}
+
+	blockedReportDisp := func() *promptresult.EligibilityDisposition {
+		return &promptresult.EligibilityDisposition{
+			Status:               promptresult.EligibilityStatusBlockedReport,
+			BlockReason:          "open_progress",
+			RemedyCode:           "PROGRESS_OPEN_BEFORE_CLOSEOUT",
+			WorkerGeneration:     5,
+			ProgressVersion:      2,
+			PendingProgressCount: 1,
+			PendingRows:          []string{"p2"},
+			SubstantiveKey:       "blocked_report:p2",
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		md   string
+	}{
+		{name: "ordinary draft", md: "All done."},
+		{name: "successful verify draft", md: "All done.\n[verify: project - go test passed]"},
+		{name: "invalid blocked draft without reason", md: "Gate failed.\n[verify: blocked]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			promoteCalls, resumeCalled := 0, 0
+			loop := newLoop(blockedReportDisp, nil, &promoteCalls, &resumeCalled)
+			draft := guidance.ParseCloseoutDraft(tc.md, citationmd.Options{})
+			msg := api.Message{ID: "a-1", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+			out, err := loop.Closeout.handleAcceptedCloseoutReport(
+				t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
+				&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
+			)
+			testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
+			if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
+				t.Fatalf("%s must not commit under blocked_report: out=%+v promoteCalls=%d", tc.name, out, promoteCalls)
+			}
+		})
+	}
+
+	t.Run("valid blocked draft invokes barrier in blocked-report mode and commits", func(t *testing.T) {
+		promoteCalls, resumeCalled, barrierCalls := 0, 0, 0
+		var sawMode promptresult.CompletionBarrierMode
+		loop := newLoop(blockedReportDisp, func(_ context.Context, _ *api.Session, mode promptresult.CompletionBarrierMode) error {
+			barrierCalls++
+			sawMode = mode
+			return nil
+		}, &promoteCalls, &resumeCalled)
+		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
+		msg := api.Message{ID: "a-2", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+		out, err := loop.Closeout.handleAcceptedCloseoutReport(
+			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
+			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
+		)
+		testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
+		if !out.committed || promoteCalls != 1 || barrierCalls != 1 || sawMode != promptresult.CompletionBarrierBlockedReport {
+			t.Fatalf("valid blocked draft must pass through barrier in blocked-report mode: out=%+v promoteCalls=%d barrierCalls=%d mode=%v", out, promoteCalls, barrierCalls, sawMode)
+		}
+	})
+
+	t.Run("independent gate in barrier beats valid blocked draft", func(t *testing.T) {
+		promoteCalls, resumeCalled, barrierCalls := 0, 0, 0
+		gateRefusal := guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "open gate").WithCause(guidance.ErrCloseoutStopped)
+		loop := newLoop(blockedReportDisp, func(_ context.Context, _ *api.Session, mode promptresult.CompletionBarrierMode) error {
+			barrierCalls++
+			if mode != promptresult.CompletionBarrierBlockedReport {
+				t.Fatalf("barrier mode = %v, want CompletionBarrierBlockedReport", mode)
+			}
+			return gateRefusal
+		}, &promoteCalls, &resumeCalled)
+		var archivedCode string
+		drafts := &inPlaceStore{}
+		loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
+			archivedCode = code
+			return 1, nil
+		}
+		loop.Projection.Deps.UpdateMessage = drafts.Update
+		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
+		msg := api.Message{ID: "a-gate", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+		drafts.Append(msg)
+		out, err := loop.Closeout.handleAcceptedCloseoutReport(
+			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
+			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
+		)
+		retracted := drafts.Find(msg.ID)
+		if archivedCode != gateRefusal.Code() || retracted.Visibility != api.MessageVisibilityInternal || retracted.DraftStatus != api.DraftStatusRejected {
+			t.Fatalf("retracted draft = %+v, archive code = %q", retracted, archivedCode)
+		}
+		reject, ok := guidance.RefusalFromError(err)
+		if !ok || reject.Code() != "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" || out.committed || promoteCalls != 0 || barrierCalls != 1 {
+			t.Fatalf("independent barrier gate must block valid blocked report: err=%v out=%+v promoteCalls=%d barrierCalls=%d", err, out, promoteCalls, barrierCalls)
+		}
+	})
+
+	t.Run("stale drift at promotion aborts", func(t *testing.T) {
+		gateChecked := false
+		promoteCalls, resumeCalled := 0, 0
+		loop := newLoop(func() *promptresult.EligibilityDisposition {
+			if !gateChecked {
+				return blockedReportDisp()
+			}
+			return &promptresult.EligibilityDisposition{
+				Status:               promptresult.EligibilityStatusBlocked,
+				BlockReason:          "open_progress",
+				RemedyCode:           "PROGRESS_OPEN_BEFORE_CLOSEOUT",
+				WorkerGeneration:     5,
+				ProgressVersion:      2,
+				PendingProgressCount: 1,
+				PendingRows:          []string{"p2"},
+				SubstantiveKey:       "blocked:p2",
+			}
+		}, func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
+			gateChecked = true
+			return nil
+		}, &promoteCalls, &resumeCalled)
+		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
+		msg := api.Message{ID: "a-3", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+		out, err := loop.Closeout.handleAcceptedCloseoutReport(
+			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
+			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
+		)
+		testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
+		if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
+			t.Fatalf("blocked_report drift to blocked at promotion must abort: out=%+v promoteCalls=%d barrier=%v", out, promoteCalls, gateChecked)
+		}
+	})
 }

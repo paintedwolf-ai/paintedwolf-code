@@ -20,6 +20,7 @@ type completionRetryState struct {
 	mu               sync.Mutex
 	timer            *time.Timer
 	armed            bool
+	recheck          bool
 	inFlight         int
 	episode          uint64
 	exhaustedEpisode uint64
@@ -30,22 +31,38 @@ type completionRetryState struct {
 	pending          []pendingLoopWake
 }
 
-// deferForReadRetry preserves a wake after a transient live-state read failure
-// in an episode-scoped retry buffer (separate from ordinary worker-cycle
-// deferrals) and schedules a bounded-backoff automatic retry. On exhaustion, it
-// drops only the failed episode's wakes (including in-flight siblings from the
-// same batch), fires OnReadRecoveryExhausted once, preserves unrelated worker
-// deferrals, and allows a later independent wake to open a new recovery episode.
 func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error) {
+	l.scheduleReadRetry(ctx, sessionID, &d, causeErr, l.loopDeps().OnReadRecoveryExhausted)
+}
+
+type readRetryResult uint8
+
+const (
+	readRetryDiscarded readRetryResult = iota
+	readRetryScheduled
+	readRetryExhausted
+)
+
+// A report read retries the settlement decision without starting another prompt.
+func (l *Nudges) RetrySettlementCheck(ctx context.Context, sessionID string, cause error) UserTurnContinuation {
+	return l.retrySettlementRead(ctx, sessionID, nil, cause)
+}
+
+// Settlement handles synchronous exhaustion under its own lock.
+func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error)) readRetryResult {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
-		return
+		return readRetryDiscarded
 	}
-	if d.wake == "" {
-		return
-	}
-	if d.seq == 0 {
-		d.seq = l.nextSequence()
+	var d pendingLoopWake
+	if wake != nil {
+		d = *wake
+		if d.wake == "" {
+			return readRetryDiscarded
+		}
+		if d.seq == 0 {
+			d.seq = l.nextSequence()
+		}
 	}
 	retryCtx := context.WithoutCancel(ctx)
 	q := d.queue
@@ -65,12 +82,12 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		}
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
-		return
+		return readRetryDiscarded
 	}
 	if d.retryEpisode != 0 && d.retryEpisode <= st.exhaustedEpisode {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-		return
+		return readRetryDiscarded
 	}
 	maxAttempts := l.effectiveMaxReadRetryAttempts()
 	if d.retryEpisode == 0 {
@@ -87,7 +104,10 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		attempts := st.attempt
 		dropped := st.pending
 		st.pending = nil
-		dropped = append(dropped, d)
+		st.recheck = false
+		if wake != nil {
+			dropped = append(dropped, d)
+		}
 		st.mu.Unlock()
 		for _, item := range dropped {
 			item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
@@ -98,10 +118,10 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 			"attempts", attempts,
 			"error", lastErr,
 		)
-		if onExhausted := l.loopDeps().OnReadRecoveryExhausted; onExhausted != nil {
+		if onExhausted != nil {
 			onExhausted(retryCtx, sessionID, lastErr)
 		}
-		return
+		return readRetryExhausted
 	}
 	// Deduplicate identical owed wakes within the same retry buffer.
 	dup := false
@@ -116,13 +136,17 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 	if dup {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
-		return
+		return readRetryScheduled
 	}
-	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
-	st.pending = append(st.pending, d)
+	if wake == nil {
+		st.recheck = true
+	} else {
+		d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
+		st.pending = append(st.pending, d)
+	}
 	if st.armed {
 		st.mu.Unlock()
-		return
+		return readRetryScheduled
 	}
 	base := l.retryBaseDelay
 	if base <= 0 {
@@ -138,60 +162,80 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 	st.attempt++
 	st.armed = true
 	st.timer = time.AfterFunc(delay, func() {
-		finish, open := l.lifetimes.enter(sessionID)
-		if !open {
-			return
+		l.deliverReadRetries(retryCtx, sessionID, st)
+	})
+	st.mu.Unlock()
+	return readRetryScheduled
+}
+
+func (l *Nudges) deliverReadRetries(retryCtx context.Context, sessionID string, st *completionRetryState) {
+	finish, open := l.lifetimes.enter(sessionID)
+	if !open {
+		return
+	}
+	defer finish()
+	st.mu.Lock()
+	st.armed = false
+	st.timer = nil
+	stopped := st.stopped
+	batch := st.pending
+	st.pending = nil
+	if !stopped {
+		st.inFlight++
+	}
+	st.mu.Unlock()
+	if stopped {
+		cancelReason := st.cancelReason
+		if cancelReason == "" {
+			cancelReason = api.WakeReasonTurnSettled
 		}
-		defer finish()
+		for _, item := range batch {
+			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+		}
+		return
+	}
+	for _, item := range batch {
 		st.mu.Lock()
-		st.armed = false
-		st.timer = nil
-		stopped := st.stopped
-		batch := st.pending
-		st.pending = nil
-		if !stopped {
-			st.inFlight++
-		}
+		itemStopped := st.stopped
+		cancelReason := st.cancelReason
+		exhausted := item.retryEpisode != 0 && item.retryEpisode <= st.exhaustedEpisode
 		st.mu.Unlock()
-		if stopped {
-			cancelReason := st.cancelReason
+		if itemStopped {
 			if cancelReason == "" {
 				cancelReason = api.WakeReasonTurnSettled
 			}
-			for _, item := range batch {
-				item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
-			}
-			return
+			item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+			continue
 		}
-		for _, item := range batch {
-			st.mu.Lock()
-			itemStopped := st.stopped
-			cancelReason := st.cancelReason
-			exhausted := item.retryEpisode != 0 && item.retryEpisode <= st.exhaustedEpisode
-			st.mu.Unlock()
-			if itemStopped {
-				if cancelReason == "" {
-					cancelReason = api.WakeReasonTurnSettled
-				}
-				item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
-				continue
-			}
-			if exhausted {
-				item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-				continue
-			}
-			l.deliverNudge(retryCtx, sessionID, item)
+		if exhausted {
+			item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+			continue
 		}
-		l.schedulePendingDrain(retryCtx, sessionID, false)
-		st.mu.Lock()
-		st.inFlight--
-		quiesceCheck := !st.stopped && st.inFlight == 0 && !st.armed && len(st.pending) == 0
-		st.mu.Unlock()
-		if quiesceCheck {
-			l.notifyLoopQuiescent(retryCtx, sessionID)
-		}
-	})
+		l.deliverNudge(retryCtx, sessionID, item)
+	}
+	l.schedulePendingDrain(retryCtx, sessionID, false)
+	st.mu.Lock()
+	st.inFlight--
+	quiesceCheck := !st.stopped && st.inFlight == 0 && !st.armed && len(st.pending) == 0
 	st.mu.Unlock()
+	if quiesceCheck {
+		l.notifyLoopQuiescent(retryCtx, sessionID)
+	}
+}
+
+func (l *Nudges) takeSettlementCheck(sessionID string) bool {
+	value, ok := l.pendingQueues.Load(sessionID)
+	if !ok {
+		return false
+	}
+	st := &value.(*sessionNudgeQueue).retry
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.recheck || st.stopped || st.armed || st.inFlight > 0 {
+		return false
+	}
+	st.recheck = false
+	return true
 }
 
 func (l *Nudges) effectiveMaxReadRetryAttempts() int {
@@ -201,15 +245,7 @@ func (l *Nudges) effectiveMaxReadRetryAttempts() int {
 	return defaultMaxReadRetryAttempts
 }
 
-func (l *Nudges) hasReadRetryPending(sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
-	if !ok {
-		return false
-	}
-	st := &val.(*sessionNudgeQueue).retry
+func (st *completionRetryState) hasPending() bool {
 	st.mu.Lock()
 	has := st.armed || len(st.pending) > 0 || st.inFlight > 0
 	st.mu.Unlock()
@@ -228,6 +264,7 @@ func (l *Nudges) resetReadRetryAttempts(sessionID string) {
 	st.mu.Lock()
 	if !st.armed && len(st.pending) == 0 {
 		st.attempt = 0
+		st.recheck = false
 		st.lastErr = nil
 	}
 	st.mu.Unlock()

@@ -60,7 +60,7 @@ stateDiagram-v2
     closed --> pre_dispatch: next visible human request
 ```
 
-Host wakes and worker completions belong to the existing batch. An open repair condition (failed verification, a partial worker, a merge problem) routes back to investigation. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
+Host wakes and worker completions belong to the existing batch. A partial worker or merge problem routes back to investigation. Failed verification calls for repair unless the coordinator can report the blocker at synthesis. Once synthesis is accepted the batch closes, and no later wake can create a second answer.
 
 ---
 
@@ -99,7 +99,7 @@ The coordinator writes one progress item per deliverable before dispatch. A depe
 
 Kicks and wakes are decided at delivery, not when the worker finished. When a turn opens, the host asks whether the completion is still owed (not acknowledged, not dispositioned, no open decision) and renders the result and live worker counts as they are then. The same question decides whether a queued completion ends a parked wait, so a completion both wakes and informs, or does neither.
 
-The root checklist is the single human-visible account. Until the coordinator accounts for a completed result, by acknowledging its handle or acting on it, further dispatch and source changes are refused with `PROGRESS_RECONCILIATION_REQUIRED`.
+The root checklist is the single human-visible account. Until the coordinator accounts for a completed result, by acknowledging its handle or acting on it, further dispatch and source changes are refused with `PROGRESS_RECONCILIATION_REQUIRED`. A committed review verdict accounts only for the worker results it accepts and leaves their changes unlanded.
 
 ## Decisions and human checkpoints
 
@@ -126,7 +126,7 @@ A worker returns one bounded result, never its transcript. The host commits the 
 
 ## Synthesis
 
-The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and verification and grounding obligations pass. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.
+The batch closes only when no worker is working or asking, every write result is landed, rejected or shelved, every completed result is accounted for, and grounding and other closeout gates pass. Verification must pass for a successful closeout. A blocked report may leave a failed verification row open only when a host receipt confirms that failure on the current source. A child observation never becomes the parent's first-hand read. If no valid closeout comes after bounded repair, the host may assemble a conservative result from the ledger, so a formatting failure never erases work or leaves the batch open.
 
 ## Invariants
 

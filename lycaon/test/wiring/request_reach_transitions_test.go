@@ -163,6 +163,7 @@ func runMidTurnAskUpgradeScenario(t *testing.T, oracle *reachOracle) {
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	bgTC.Identity.ToolCallID = "deny-escalate-in-ask"
+	bgTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	if _, escErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": "ask-scout", "instructions": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
 	}, bgTC); escErr == nil {
@@ -216,6 +217,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 
 	// Continuing ask-scout as repo-researcher after root upgrade keeps it in read scope.
 	agentTC.Identity.ToolCallID = "continue-ask-scout-readonly"
+	agentTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	_, contErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": scoutName, "instructions": "Read note.txt in Ask mode. Follow-up check.",
 	}, agentTC)
@@ -227,6 +229,7 @@ func verifyPostUpgradeChildRetentionAndRequests(
 	WaitForSessionIdleGate(t, h, ctx, sess.ID)
 
 	bgTC.Identity.ToolCallID = "deny-escalate-after-upgrade"
+	bgTC.Turn.TurnWorkerRoster = ObserveTurnWorkerRoster(t, ctx, h, sess.ID)
 	if _, escErr := h.ToolRegistry.Run(ctx, "instruct_worker", map[string]any{
 		"worker": scoutName, "instructions": "Rewrite note.txt.", "agent_type": orchestration.ProfileImplementer,
 	}, bgTC); escErr == nil {

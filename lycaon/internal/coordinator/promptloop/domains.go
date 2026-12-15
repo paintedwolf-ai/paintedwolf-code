@@ -127,7 +127,7 @@ type ToolsDeps struct {
 }
 
 type CloseoutDeps struct {
-	AssertCompletion       func(context.Context, *api.Session) error
+	AssertCompletion       func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error
 	RejectFmt              *guidance.StaticRejectFormatter
 	HintConfig             *guidance.HintConfig
 	HintNextSteps          guidance.NextStepsResolver
