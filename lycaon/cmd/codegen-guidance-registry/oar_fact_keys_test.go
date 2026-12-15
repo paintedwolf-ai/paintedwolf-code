@@ -30,13 +30,23 @@ func TestSyncOARFactKeysMatchesCommittedAndDetectsStaleness(t *testing.T) {
 	if err != nil || !bytes.Equal(generated, committed) {
 		t.Fatalf("committed keys diverge from bundled profile: %v", err)
 	}
+	assertUnchanged := func(want []byte) {
+		t.Helper()
+		got, err := os.ReadFile(path) // #nosec G304 -- temporary output
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("check-only projection altered the %d-byte artifact: %v", len(want), err)
+		}
+	}
 	if err := syncOARFactKeys(tmp, true); err != nil {
 		t.Fatalf("check fresh projection: %v", err)
 	}
-	if err := os.WriteFile(path, generated[:len(generated)/2], 0o600); err != nil {
+	assertUnchanged(generated)
+	truncated := generated[:len(generated)/2]
+	if err := os.WriteFile(path, truncated, 0o600); err != nil {
 		t.Fatalf("truncate projection: %v", err)
 	}
 	if err := syncOARFactKeys(tmp, true); err == nil {
 		t.Fatal("accepted truncated fact keys")
 	}
+	assertUnchanged(truncated)
 }

@@ -141,12 +141,21 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 		}
 	}
 
-	var compatCount, activeExtOnlyCount, fnCount int
+	var compatCount, activeExtOnlyCount, extensionFunctions int
 	for _, f := range decl.HostFacts {
 		if _, isFn := env.Functions[f.Name]; isFn {
-			fnCount++
-			if _, ok := fnRows[f.Name]; !ok {
+			cells, ok := fnRows[f.Name]
+			if !ok || len(cells) != 7 {
 				t.Fatalf("missing generated observation-function row for %s", f.Name)
+			}
+			if f.CompatibilityOnly || cells[3] == compatibilityOnlySourceNote {
+				t.Errorf("active function %s marked compatibility-only", f.Name)
+			}
+			if len(consumers.ConsumersForFunction(f.Name)) == 0 {
+				extensionFunctions++
+				if cells[6] != extensionOnlyLabel {
+					t.Errorf("function %s without shipped consumers has status %q", f.Name, cells[6])
+				}
 			}
 			if _, inFacts := factRows[f.Name]; inFacts {
 				t.Fatalf("observation function %s unexpectedly rendered under Host facts", f.Name)
@@ -156,8 +165,11 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 		if _, isFact := env.Facts[f.Name]; !isFact {
 			t.Fatalf("declared host entry %s missing from both env.Facts and env.Functions", f.Name)
 		}
+		if _, inFunctions := fnRows[f.Name]; inFunctions {
+			t.Errorf("fact %s unexpectedly rendered as an observation function", f.Name)
+		}
 		cells, ok := factRows[f.Name]
-		if !ok {
+		if !ok || len(cells) != 6 {
 			t.Fatalf("missing generated reference row for host fact %s", f.Name)
 		}
 		typeCell, sourceCell, captureCell, consumerCell := cells[1], cells[2], cells[4], cells[5]
@@ -193,7 +205,7 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	if activeExtOnlyCount == 0 {
 		t.Fatal("expected at least one active extension-only host fact with zero shipped consumers")
 	}
-	if fnCount == 0 {
-		t.Fatal("expected at least one host observation function in installed declaration")
+	if extensionFunctions == 0 {
+		t.Fatal("no installed observation function exercised extension-only publication")
 	}
 }
