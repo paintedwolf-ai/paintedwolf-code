@@ -306,6 +306,8 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 self.assertTrue(streams['app-stderr'])
                 facts['session']['path'] = '/org/freedesktop/login1/session/_44'
                 self.assertEqual(security_session.initial_lock_state({})[0], 'failed')
+                facts['session'] = ['malformed']
+                self.assertEqual(security_session.initial_lock_state({})[0], 'failed')
                 app.observations['output_limit'] = True
                 with self.assertRaises(security_session.CaseFailed):
                     probe({})

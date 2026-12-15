@@ -142,7 +142,9 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
             'step_away_facts': facts,
             'health_status': health.get('status'),
         }, streams
-    session_facts = facts.get('session') or {}
+    session_facts = facts.get('session')
+    if not isinstance(session_facts, dict):
+        return 'failed', {'reason': 'invalid-step-away-session', 'execution_session': context}, streams
     locked_observed = session_facts.get('locked')
     mode = facts.get('mode')
     passed = (
