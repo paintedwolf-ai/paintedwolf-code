@@ -1,6 +1,6 @@
 import { providerKindProperties } from "../../test/provider-kind-properties.ts";
 import { describe, expect, it } from "vitest";
-import type { ModelPolicy, ProviderMeta } from "../../api/types.ts";
+import type { ModelPolicy, ProviderKindTemplate, ProviderMeta } from "../../api/types.ts";
 import {
   addPoolRow,
   assignmentPatch,
@@ -393,6 +393,52 @@ describe("models-editor-model", () => {
       }
     }
     expect(providerPickerGroup({})).toBe("other");
+    expect(providerPickerGroup({ picker_group: "future-tier" as ProviderMeta["picker_group"] })).toBe("other");
+    expect(providerPickerGroup({ picker_group: "__proto__" as ProviderMeta["picker_group"] })).toBe("other");
+
+    const absentGroupProvider: ProviderMeta = {
+      ...providers[0]!,
+      id: "absent-group",
+      label: "Absent group",
+      picker_group: undefined,
+      models: [providerModel("m-absent")],
+    };
+    const unknownGroupProvider: ProviderMeta = {
+      ...providers[0]!,
+      id: "unknown-group",
+      label: "Unknown group",
+      picker_group: "future-tier" as ProviderMeta["picker_group"],
+      models: [providerModel("m-unknown")],
+    };
+    const groupedOptions = modelAssignmentOptionGroups([absentGroupProvider, unknownGroupProvider]);
+    expect(groupedOptions).toHaveLength(1);
+    expect(groupedOptions[0]?.group).toBe("other");
+    expect(groupedOptions[0]?.options.map((o) => o.provider_id)).toEqual([
+      "absent-group",
+      "unknown-group",
+    ]);
+
+    const groupedTemplates = providerKindTemplateGroups([
+      {
+        kind: "absent-kind",
+        label: "Absent kind",
+        base_url: "",
+        requires_api_key: false,
+      },
+      {
+        kind: "future-kind",
+        label: "Future kind",
+        picker_group: "future-tier" as ProviderKindTemplate["picker_group"],
+        base_url: "",
+        requires_api_key: false,
+      },
+    ]);
+    expect(groupedTemplates).toHaveLength(1);
+    expect(groupedTemplates[0]?.group).toBe("other");
+    expect(groupedTemplates[0]?.templates.map((t) => t.kind)).toEqual([
+      "absent-kind",
+      "future-kind",
+    ]);
   });
 
   it("keeps self-hosted LiteLLM local in model pickers without conflating pricing, inference location, or endpoint trust", () => {
