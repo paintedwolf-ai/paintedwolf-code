@@ -2711,9 +2711,11 @@ func pc11ProjectAmbientHostResourcesForInventory(reader prompts.Reader, mutation
 		if !available[def.ID] {
 			continue
 		}
+		// hostresources/discovery.go:100-106 (realizationForPlatform): an empty
+		// Platforms slice applies to every platform (e.g. gh-cli's keyring_auth use).
 		var uses []hostresources.Use
 		for _, r := range def.Realizations {
-			if slices.Contains(r.Platforms, "linux") {
+			if len(r.Platforms) == 0 || slices.Contains(r.Platforms, "linux") {
 				uses = r.Uses
 				break
 			}
@@ -3133,9 +3135,12 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 		Shell:           true,
 		Toolchains:      []string{"go 1.27.5"},
 	}
+	// host_48cell_matrix_test.go runs in a temp workspace with no .git directory,
+	// so packboard populates Git with Available=false (orientation.go:551-560).
 	snap := api.BoardSnapshot{
 		Repo:        repo,
 		Host:        hostSlice,
+		Git:         &api.BoardGitSlice{Available: false},
 		DetailLevel: api.BoardDetailLevelCompact,
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
@@ -8605,6 +8610,16 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if len(askHostRes.HostResources) != 0 {
 		t.Fatalf("expected empty ambient host resources for Ask (mutationCapable=false), got %d", len(askHostRes.HostResources))
 	}
+	// hostresources/discovery.go:102: realizations with empty Platforms apply on
+	// every platform, so gh-cli retains its declared capability uses.
+	ghHostRes, err := pc11ProjectAmbientHostResourcesForInventory(buildRdr, true, []string{"gh-cli"})
+	testutil.FailErr(t, "pc11ProjectAmbientHostResourcesForInventory gh-cli", err)
+	if len(ghHostRes.HostResources) != 1 || len(ghHostRes.HostResources[0].Uses) == 0 {
+		t.Fatalf("expected gh-cli platform-agnostic realization to project uses, got %+v", ghHostRes.HostResources)
+	}
+	if usesVar := prompts.AgentPromptSurfaceTemplateVars(ghHostRes)["agent_host_resource_uses"]; usesVar == nil {
+		t.Fatal("expected non-nil agent_host_resource_uses for gh-cli")
+	}
 	askPromptDiag, err := pc11RenderCoordinatorStandingPrompt(
 		counter, "observe_investigate", "agents/coordinator-surface-ask.md",
 		[]string{"agents/coordinator-mode-observe-investigate.md"},
@@ -8676,6 +8691,9 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "pc11RenderBoardOrientationInject ask", err)
 	buildBoard, err := pc11RenderBoardOrientationInject("implementation_long", "implement_investigate", false, buildList)
 	testutil.FailErr(t, "pc11RenderBoardOrientationInject build", err)
+	if !strings.Contains(buildBoard, packboard.GitNoneOrientationLine) {
+		t.Fatalf("expected non-git workspace board inject to include %q", packboard.GitNoneOrientationLine)
+	}
 	_, _, _, workerList, err := pc11LoadActiveToolLists()
 	testutil.FailErr(t, "pc11LoadActiveToolLists worker", err)
 	workerBoard, err := pc11RenderBoardOrientationInject("worker_fanout", "", true, workerList)
