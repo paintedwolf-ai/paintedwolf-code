@@ -821,58 +821,8 @@ func buildReplaySideReport(s PairedCaptureSummary, m PairedSideMetrics) *PairedR
 	}
 }
 
-type independentWorkloadSpec struct {
-	coordCalls          int
-	workerCalls         int
-	minUtilityCalls     int
-	filesRead           int
-	requireWrite        bool
-	workerJobsCompleted int
-	minWorkerOverlap    int
-	requireWorkerCheck  bool
-	restartBoots        int
-	requireRecall       bool
-}
-
-func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bool) {
-	switch workload {
-	case "review_short":
-		return independentWorkloadSpec{
-			coordCalls:      40,
-			minUtilityCalls: 1,
-			filesRead:       37,
-			requireRecall:   true,
-		}, true
-	case "implementation_long":
-		return independentWorkloadSpec{
-			coordCalls:      300,
-			minUtilityCalls: 1,
-			filesRead:       296,
-			requireWrite:    true,
-			requireRecall:   true,
-		}, true
-	case "restart_mid_session":
-		return independentWorkloadSpec{
-			coordCalls:      300,
-			minUtilityCalls: 1,
-			filesRead:       296,
-			restartBoots:    2,
-			requireRecall:   true,
-		}, true
-	case "worker_fanout":
-		return independentWorkloadSpec{
-			coordCalls:          5,
-			workerCalls:         6,
-			minUtilityCalls:     1,
-			filesRead:           3,
-			workerJobsCompleted: 3,
-			minWorkerOverlap:    2,
-			requireWorkerCheck:  true,
-		}, true
-	default:
-		return independentWorkloadSpec{}, false
-	}
-}
+// independentWorkloadSpec and independentReplayWorkloadSpec are owned
+// canonically in workload_schedule_pc11_test.go.
 
 // validateReplayIndependentWorkloadCounts cross-checks actual captured
 // exchanges and completion counts against independent PC03 workload script
