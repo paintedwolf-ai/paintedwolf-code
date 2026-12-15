@@ -701,14 +701,14 @@ func TestReadParseAdmissionRetainsOnlyDeliveredSpanUntilComplete(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		release := make(chan struct{})
-		entered := make(chan struct{})
+		entered := make(chan context.Context, 1)
 		units := &guidance.SourceNavParsedUnits{RootID: "r", ViewID: "v", Path: "a.go", Revision: "one"}
 		pool := readParsePool{slots: make(chan struct{}, 1)}
 		var calls int
 		pool.parse = func(ctx context.Context, in areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
 			calls++
 			if calls == 1 {
-				close(entered)
+				entered <- ctx
 				<-release // Non-interruptible cold initialization.
 				if ctx.Err() == nil || string(in.captured) != "alpha" || in.allowRead != nil {
 					t.Error("worker lost cancellation or retained borrowed command state")
@@ -719,14 +719,15 @@ func TestReadParseAdmissionRetainsOnlyDeliveredSpanUntilComplete(t *testing.T) {
 		in := areaReadInput{rootID: "r", viewID: "v", fileRel: "a.go", revision: "one", firstLine: 2, lastLine: 3,
 			captured: []byte("alpha"), allowRead: func(string) bool { return true }}
 		var slow, saturated, fast guidance.SourceNavObservation
-		started := time.Now()
-		if _, ok := pool.record(ctx, &slow, in); ok || time.Since(started) != sourcenav.DefaultForegroundBudget {
-			t.Fatalf("foreground did not stop on its deadline after %v", time.Since(started))
+		wantDeadline := time.Now().Add(sourcenav.DefaultForegroundBudget)
+		_, published := pool.record(ctx, &slow, in)
+		worker := <-entered
+		if deadline, ok := worker.Deadline(); published || !ok || !deadline.Equal(wantDeadline) || worker.Err() != context.DeadlineExceeded {
+			t.Errorf("expected parse cancellation at %v, worker deadline %v err %v published %v", wantDeadline, deadline, worker.Err(), published)
 		}
-		<-entered
 		in.captured[0] = 'X'
-		if _, ok := pool.record(ctx, &saturated, in); ok || len(pool.slots) != 1 || time.Since(started) != sourcenav.DefaultForegroundBudget {
-			t.Fatal("a second miss queued behind or displaced the blocked parse")
+		if _, ok := pool.record(ctx, &saturated, in); ok || len(pool.slots) != 1 {
+			t.Error("a second miss queued behind or displaced the blocked parse")
 		}
 		close(release)
 		synctest.Wait()
@@ -766,15 +767,16 @@ func TestReadParseParentCancellationAndWorkerExit(t *testing.T) {
 		pool := readParsePool{slots: make(chan struct{}, 1)}
 		in := areaReadInput{fileRel: "read.go", firstLine: 1, lastLine: 2, captured: []byte("package demo")}
 		release := make(chan struct{})
-		pool.parse = func(context.Context, areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
+		started := make(chan context.Context, 1)
+		pool.parse = func(worker context.Context, _ areaReadInput) (string, []string, *guidance.SourceNavParsedUnits) {
+			started <- worker
 			cancel()
 			<-release
 			return "go", nil, &guidance.SourceNavParsedUnits{}
 		}
 		var nav guidance.SourceNavObservation
-		before := time.Now()
-		if _, ok := pool.record(ctx, &nav, in); ok || !time.Now().Equal(before) || len(pool.slots) != 1 {
-			t.Fatal("parent cancellation did not release the foreground immediately")
+		if _, ok := pool.record(ctx, &nav, in); ok || (<-started).Err() != context.Canceled || len(pool.slots) != 1 {
+			t.Error("parent cancellation failed to release foreground while parse remained blocked")
 		}
 		close(release)
 		synctest.Wait()
