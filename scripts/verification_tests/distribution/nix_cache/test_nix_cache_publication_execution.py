@@ -253,10 +253,11 @@ class CachePublicationTests(unittest.TestCase):
 
 class CachePublicHTTPTests(unittest.TestCase):
     def test_ordinary_url_refuses_cached_misses_tampering_and_stale_metadata(self):
-        state = {"status": 404, "data": b"missing", "cache": "public, max-age=300", "age": "10", "paths": []}
+        paths: list[str] = []
+        state = {"status": 404, "data": b"missing", "cache": "public, max-age=300", "age": "10"}
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                state["paths"].append(self.path)
+                paths.append(self.path)
                 self.send_response(state["status"])
                 self.send_header("Cache-Control", state["cache"])
                 self.send_header("Age", state["age"])
@@ -283,7 +284,7 @@ class CachePublicHTTPTests(unittest.TestCase):
                 with self.subTest(changes=changes), self.assertRaises(ValueError):
                     transport.verify_public("object.narinfo", record)
                 state.update(original)
-            self.assertTrue(all(path == "/nix-cache/object.narinfo" for path in state["paths"]))
+            self.assertTrue(all(path == "/nix-cache/object.narinfo" for path in paths))
         finally:
             server.shutdown()
             server.server_close()
