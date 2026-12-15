@@ -25,7 +25,14 @@ class Runtime:
             return {"backend": self.script.get("backend", "mlx"), "physical_device": {"kind": "apple_silicon"}, "artifact_id": "a" * 64}
         if method == "inspect":
             return {"plan": {"device_reservation_bytes": 1, "host_reservation_bytes": 1}}
+        if method == "begin":
+            request = fields["request"]
+            assert request["output_contract"] == {"allowed_tools": []}
+            assert request["checkpoint_tokens"] == 0
+            assert request["temperature"] == 0
+            self.request_id = request["request_id"]
         if method == "advance":
+            assert fields["request_id"] == self.request_id
             token = next(self.steps, None)
             return {"progress": {"token": token, "stop_reason": None if token is not None else "max_tokens"}}
         return {}

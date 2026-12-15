@@ -32,7 +32,7 @@ var enumRules = []invariants.Invariant{
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
 	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
 	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
-	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml")}, Check: verdictCoverageMatchesTheWire},
+	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
 // apiEnums are the string enums pkg/api declares, read once per corpus.
@@ -98,10 +98,14 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	}
 }
 
-// Both scanner pickers use the slot order in ScanCategory. Den tests the
-// live picker against the same declaration in vocab-groups.test.ts.
+// Both scanner pickers use the slot order in ScanCategory.
 func scannerSlotsMatchGo(r *invariants.Run) {
-	var doc groupedVocabDecl
+	var doc struct {
+		Values []struct {
+			ID     string   `yaml:"id"`
+			Groups []string `yaml:"groups"`
+		} `yaml:"values"`
+	}
 	must(r, "decode scanner categories", yaml.Unmarshal(r.Bytes(scannerSlotsPath), &doc))
 	var slots []string
 	for _, value := range doc.Values {
@@ -153,17 +157,27 @@ func waitTriggersAgree(r *invariants.Run) {
 func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	cfg, err := toolschema.LoadSchemaDir(r.Path(toolSchemasDir))
 	must(r, "load tool schemas", err)
-	meta, ok := cfg.ToolMeta("submit_verdict")
-	if !ok {
-		r.Fatalf("submit_verdict has no schema")
-	}
-	defs, _ := meta.ArgsSchema["$defs"].(map[string]any)
-	review, _ := defs["coverage_review"].(map[string]any)
-	assessment := schemaChild(schemaChild(review, "assessments"), "items")
 	wire := invariantDoc(r).Components.Schemas
-	sameMembers(r, "coverage_review", review, wire["CoverageReview"])
-	sameMembers(r, "coverage_review.assessments[]", assessment, wire["CoverageAssessment"])
-	r.Diff("coverage dispositions", stringList(schemaChild(wire["CoverageAssessment"], "disposition")["enum"]), stringList(schemaChild(assessment, "disposition")["enum"]))
+	if schemaChild(wire["CoverageAssessment"], "disposition")["$ref"] != "#/components/schemas/CoverageDisposition" {
+		r.Report("coverage assessment does not reference the disposition vocabulary")
+	}
+	values := stringList(wire["CoverageDisposition"]["enum"])
+	r.Expect(len(values), "coverage dispositions")
+	for _, name := range []string{"submit_verdict", "complete_leg"} {
+		meta, ok := cfg.ToolMeta(name)
+		if !ok {
+			r.Fatalf("%s has no schema", name)
+		}
+		group := "properties"
+		if name == "submit_verdict" {
+			group = "$defs"
+		}
+		review := asMap(asMap(meta.ArgsSchema[group])["coverage_review"])
+		assessment := schemaChild(schemaChild(review, "assessments"), "items")
+		sameMembers(r, name+".coverage_review", review, wire["CoverageReview"])
+		sameMembers(r, name+".coverage_review.assessments[]", assessment, wire["CoverageAssessment"])
+		r.Diff(name+" coverage dispositions", values, stringList(schemaChild(assessment, "disposition")["enum"]))
+	}
 }
 
 func sameMembers(r *invariants.Run, name string, fragment, wire map[string]any) {

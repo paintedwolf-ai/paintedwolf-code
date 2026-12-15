@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -16,13 +17,23 @@ func TestBundledCatalogGeneratesTheTableCredentialnameReads(t *testing.T) {
 	testutil.FailErr(t, "config.Read failed", err)
 	entries, err := parse(raw)
 	testutil.FailErr(t, "parse failed", err)
-	got := credentialname.Bundled().Entries()
-	if len(got) != len(entries) {
-		t.Fatalf("generated table has %d entries, catalog %d", len(got), len(entries))
+	bundled := credentialname.Bundled()
+	for _, ctx := range credentialname.Contexts() {
+		var want []string
+		for _, e := range entries {
+			if slices.Contains(e.In, ctx) {
+				want = append(want, e.Name)
+			}
+		}
+		if got := bundled.Names(ctx); !slices.Equal(got, want) {
+			t.Fatalf("%s names: generated %v, catalog %v", ctx, got, want)
+		}
 	}
-	for i := range entries {
-		if got[i].Name != entries[i].Name || got[i].Match != entries[i].Match || len(got[i].In) != len(entries[i].In) {
-			t.Fatalf("entry %d: generated %+v, catalog %+v", i, got[i], entries[i])
+	for _, e := range entries {
+		for _, ctx := range e.In {
+			if !bundled.Matches(ctx, e.Name) {
+				t.Fatalf("bundled catalog did not match %q in %s", e.Name, ctx)
+			}
 		}
 	}
 }

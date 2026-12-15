@@ -45,14 +45,6 @@ const (
 	ApprovalSubjectPackageSet      ApprovalSubjectKind = "package_set"
 )
 
-// approvalSubjectKinds is the closed reviewed-unit vocabulary.
-var approvalSubjectKinds = []ApprovalSubjectKind{
-	ApprovalSubjectAction, ApprovalSubjectActionSet, ApprovalSubjectSocketSet, ApprovalSubjectDirectIP, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution,
-	ApprovalSubjectLocalPort, ApprovalSubjectDestinationSet,
-	ApprovalSubjectPathAccess, ApprovalSubjectSecret,
-	ApprovalSubjectPackageSet,
-}
-
 const secretGenericShapeDetail = "generic_shape"
 
 // secretScreeningGapDetail names content the secret screen could not read.

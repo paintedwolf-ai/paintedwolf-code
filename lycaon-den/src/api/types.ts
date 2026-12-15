@@ -6450,8 +6450,6 @@ export interface components {
         /** @enum {string} */
         WatchGateKind: "file_change" | "git_ref";
         /** @enum {string} */
-        StandingWatchTargetKind: "new_chat" | "existing_chat";
-        /** @enum {string} */
         WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
         /** @enum {string} */
         TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
@@ -9046,12 +9044,10 @@ export interface components {
             action?: components["schemas"]["ActionDescriptor"];
             /** @description Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result. */
             card_facts?: components["schemas"]["ActionFact"][];
-            /** @description Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
+            /** @description Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
-            /** @description What an instruct_worker call did. */
-            instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
@@ -11374,11 +11370,7 @@ export interface components {
             phase_id: string;
             /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
-            /**
-             * @description Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-             * @enum {string}
-             */
-            response_type?: "text" | "single_choice" | "multi_choice" | "secret";
+            response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
             options?: string[];
             /** @description Whether a free-text answer outside options is accepted (choice asks). */
@@ -12468,7 +12460,10 @@ export interface components {
             summary?: components["schemas"]["ProgressUpdateSummary"];
             initial: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+         * @enum {string}
+         */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
@@ -12683,26 +12678,6 @@ export interface components {
             skip_reason?: string;
         };
         /**
-         * @description The kind of effect a tool call has, which decides how it recovers.
-         * @enum {string}
-         */
-        InvocationLifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
-        /**
-         * @description Whether a tool call's effect can be undone.
-         * @enum {string}
-         */
-        InvocationReversibility: "reversible" | "recoverable" | "irreversible";
-        /**
-         * @description The proof a settled tool call keeps.
-         * @enum {string}
-         */
-        InvocationEvidencePolicy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
-        /**
-         * @description How a tool call left unfinished is settled after a restart.
-         * @enum {string}
-         */
-        InvocationRecoveryPolicy: "none" | "owner" | "journal" | "resume" | "abandon";
-        /**
          * @description Durable state of one registered tool call.
          * @enum {string}
          */
@@ -12742,10 +12717,14 @@ export interface components {
             contract_digest: string;
             args_digest: string;
             owner: string;
-            lifecycle: components["schemas"]["InvocationLifecycle"];
-            reversibility: components["schemas"]["InvocationReversibility"];
-            evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
-            recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
+            /** @enum {string} */
+            lifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
+            /** @enum {string} */
+            reversibility: "reversible" | "recoverable" | "irreversible";
+            /** @enum {string} */
+            evidence_policy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
+            /** @enum {string} */
+            recovery_policy: "none" | "owner" | "journal" | "resume" | "abandon";
             status: components["schemas"]["InvocationStatus"];
             invoked: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
@@ -12791,24 +12770,6 @@ export interface components {
             delegation_id?: string;
             leg_id?: string;
         };
-        /**
-         * @description What an instruction to a worker did.
-         * @enum {string}
-         */
-        WorkerInstructOutcome: "queued" | "started";
-        WorkerInstructReceipt: {
-            outcome: components["schemas"]["WorkerInstructOutcome"];
-            /**
-             * Format: int64
-             * @description The worker round the instruction reached.
-             */
-            round?: number;
-            /**
-             * Format: int64
-             * @description The instruction's place in the worker conversation.
-             */
-            instruction_seq: number;
-        };
         /** @description A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message. */
         ToolCompletion: {
             operation: string;
@@ -12836,6 +12797,11 @@ export interface components {
             reason: string;
             paths?: string[];
         };
+        /**
+         * @description A reviewer's assessment of a coverage obligation or gap.
+         * @enum {string}
+         */
+        CoverageDisposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
         CitationGroundingCitedEvidence: {
             /** @description Host-minted evidence handle resolved from the session ledger. */
             handle?: string;
@@ -12852,8 +12818,7 @@ export interface components {
         };
         CoverageAssessment: {
             id: string;
-            /** @enum {string} */
-            disposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
+            disposition: components["schemas"]["CoverageDisposition"];
             reason: string;
             obligations?: string[];
             cited_evidence: components["schemas"]["CitationGroundingCitedEvidence"][];
@@ -12938,14 +12903,6 @@ export interface components {
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
         };
-        /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
-        FileEditCheckout: {
-            /** Format: uuid */
-            worktree_id: string;
-            /** Format: uuid */
-            root_id: string;
-            path: string;
-        };
         /**
          * @description The tool result list a file edit reference indexes. `file_edit` is file_edits; `overlay_promotion` is the promoted files.
          * @enum {string}
@@ -12966,7 +12923,6 @@ export interface components {
              * @description Attached folder containing the file. Absent for edits outside attached folders.
              */
             root_id?: string;
-            checkout?: components["schemas"]["FileEditCheckout"];
             reference: components["schemas"]["FileEditReference"];
             added: number;
             removed: number;
@@ -12984,7 +12940,6 @@ export interface components {
             /** @description The write removed the file; its diff has no current file target. */
             deleted?: boolean;
             path: string;
-            checkout?: components["schemas"]["FileEditCheckout"];
             before?: string | null;
             after: string;
         };
@@ -14506,16 +14461,6 @@ export interface components {
             /** @description The new credential. Never echoed back. Named so the host's own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked. */
             secret_value: string;
         };
-        /**
-         * @description What happened to a managed secret's value on one use.
-         * @enum {string}
-         */
-        ManagedSecretDelivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
-        /**
-         * @description How one use of a managed secret resolved.
-         * @enum {string}
-         */
-        ManagedSecretUseOutcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
         ManagedSecretUseRecipient: {
             label: string;
             surface: string;
@@ -14524,13 +14469,19 @@ export interface components {
         ManagedSecretUse: {
             /** @description Invocation identity shared with authorization history; absent for non-tool resolution. */
             tool_call_id?: string;
-            /** @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded. */
-            delivery: components["schemas"]["ManagedSecretDelivery"];
+            /**
+             * @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
+             * @enum {string}
+             */
+            delivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
             /** Format: date-time */
             used_at: string;
             tool_name: string;
-            /** @description `resolved` means the host substituted the value. Other outcomes are refusals. */
-            outcome: components["schemas"]["ManagedSecretUseOutcome"];
+            /**
+             * @description `resolved` means the host substituted the value. Other outcomes are refusals.
+             * @enum {string}
+             */
+            outcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
             /** @description Stored value the attempt reached; absent when it was refused before one was read. */
             version?: number;
             /** Format: uuid */
@@ -18019,10 +17970,7 @@ export interface components {
          * @enum {string}
          */
         ContributionInvocationScope: "den" | "project" | "session";
-        /**
-         * @description What a contributed command does when invoked.
-         * @enum {string}
-         */
+        /** @enum {string} */
         ContributionActionKind: "editor_action" | "workflow_start" | "mcp_tool" | "composer_prefill" | "navigate" | "external_link" | "native_ui" | "operation";
         /** @description Structured predicate tree over the closed fact vocabulary. Exactly one of all, any, not, or fact is set per node. */
         ContributionCondition: {
@@ -18149,8 +18097,6 @@ export interface components {
             target_kind: string;
             target_required?: boolean;
             preset: components["schemas"]["EditorActionPreset"];
-            /** @description True when the preset's boundary lets the action write; a read-only action answers in prose. */
-            writes: boolean;
         };
         /** @description One compiled syntax scope. Colors are literal; the three flags are the complete typography surface of a theme. */
         ContributionSyntaxStyle: {
@@ -19354,6 +19300,8 @@ export interface components {
             id: string;
             view: components["schemas"]["SourceView"];
         };
+        /** @enum {string} */
+        StandingWatchTargetKind: "new_chat" | "existing_chat";
         /** @enum {string} */
         EventScopeKind: "device" | "project" | "session";
         /** @description Closed, attributable delivery scope for an event. */
@@ -34413,7 +34361,6 @@ export type NoticeCopy = components["schemas"]["NoticeCopy"];
 export type WakeState = components["schemas"]["WakeState"];
 export type WatchConditionKind = components["schemas"]["WatchConditionKind"];
 export type WatchGateKind = components["schemas"]["WatchGateKind"];
-export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type WakeReason = components["schemas"]["WakeReason"];
 export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
 export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
@@ -34997,10 +34944,6 @@ export type IndexWarmingTrigger = components["schemas"]["IndexWarmingTrigger"];
 export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
 export type IndexWarmingSkipKind = components["schemas"]["IndexWarmingSkipKind"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
-export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
-export type InvocationReversibility = components["schemas"]["InvocationReversibility"];
-export type InvocationEvidencePolicy = components["schemas"]["InvocationEvidencePolicy"];
-export type InvocationRecoveryPolicy = components["schemas"]["InvocationRecoveryPolicy"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
 export type InvocationFailure = components["schemas"]["InvocationFailure"];
@@ -35012,11 +34955,10 @@ export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
 export type ToolFeedback = components["schemas"]["ToolFeedback"];
 export type ToolResultUiVisibility = components["schemas"]["ToolResultUiVisibility"];
 export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
-export type WorkerInstructOutcome = components["schemas"]["WorkerInstructOutcome"];
-export type WorkerInstructReceipt = components["schemas"]["WorkerInstructReceipt"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
+export type CoverageDisposition = components["schemas"]["CoverageDisposition"];
 export type CitationGroundingCitedEvidence = components["schemas"]["CitationGroundingCitedEvidence"];
 export type CoverageAssessment = components["schemas"]["CoverageAssessment"];
 export type CoverageReview = components["schemas"]["CoverageReview"];
@@ -35028,7 +34970,6 @@ export type WorkerCompletionReport = components["schemas"]["WorkerCompletionRepo
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
-export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
 export type FileEditPreview = components["schemas"]["FileEditPreview"];
@@ -35181,8 +35122,6 @@ export type ManagedSecretList = components["schemas"]["ManagedSecretList"];
 export type CreateManagedSecretRequest = components["schemas"]["CreateManagedSecretRequest"];
 export type UpdateManagedSecretRequest = components["schemas"]["UpdateManagedSecretRequest"];
 export type ReplaceManagedSecretValueRequest = components["schemas"]["ReplaceManagedSecretValueRequest"];
-export type ManagedSecretDelivery = components["schemas"]["ManagedSecretDelivery"];
-export type ManagedSecretUseOutcome = components["schemas"]["ManagedSecretUseOutcome"];
 export type ManagedSecretUseRecipient = components["schemas"]["ManagedSecretUseRecipient"];
 export type ManagedSecretUse = components["schemas"]["ManagedSecretUse"];
 export type ManagedSecretUseList = components["schemas"]["ManagedSecretUseList"];
@@ -35637,6 +35576,7 @@ export type SourceComparisonSearchPage = components["schemas"]["SourceComparison
 export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"];
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
+export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];

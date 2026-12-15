@@ -226,13 +226,13 @@ func executionOperation(identity SourceIdentity, execution api.CommandExecutionR
 		op.SemanticOutcome = OutcomeFailure
 	case api.CommandExecutionStatePrepared, api.CommandExecutionStateWaiting, api.CommandExecutionStateRunning, api.CommandExecutionStateInterrupted:
 	}
+	op.EffectState = EffectsUnknown
 	switch toolcontract.EffectCertainty(execution.EffectCertainty) {
 	case toolcontract.EffectNone:
 		op.EffectState = EffectsNone
 	case toolcontract.EffectCompleted:
 		op.EffectState = EffectsKnown
-	default:
-		op.EffectState = EffectsUnknown
+	case toolcontract.EffectAttempted, toolcontract.EffectUnknown:
 	}
 	return op
 }

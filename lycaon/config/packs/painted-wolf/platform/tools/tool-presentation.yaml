@@ -141,6 +141,7 @@ tools:
     # The reader needs to see which way a worker's question went.
     activity: {headline: "resolving decisions", salience: defining, role: coordination}
     title_fallback: "Worker decision"
+    suppress_subject_detail: true
   ask_user:
     label: "Ask you"
     running_label: "Asking you…"
@@ -158,6 +159,7 @@ tools:
     watch_role: source
     title_format: command_pipeline
     activity: {headline: "running commands", salience: primary, role: command}
+    noun: command
   command_output:
     label: "Read command output"
     title_keys: []
@@ -165,12 +167,14 @@ tools:
     output_read: true
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Output from a command"
+    noun: command
   command_stop:
     label: "Stop command"
     title_keys: []
     running_label: "Stopping process…"
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Command process"
+    noun: command
   complete_leg:
     label: "Complete leg"
     title_keys: [brief]
@@ -182,6 +186,7 @@ tools:
     running_label: "Reading a held call…"
     activity: {headline: "reading files", salience: incidental, role: investigation}
     title_fallback: "Held tool call"
+    noun: path
   held_stop:
     label: "Held call"
     title_keys: []
@@ -193,36 +198,43 @@ tools:
     title_keys: [caption, url, project_dir]
     running_label: "Capturing page…"
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
+    noun: url
   chmod:
     label: "Change permissions"
     running_label: "Changing permissions…"
     title_keys: [paths, mode]
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   chown:
     label: "Change owner"
     title_keys: [paths, owner]
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   code_rewrite:
     label: "Rewrite code"
     running_label: "Rewriting code…"
     title_keys: [pattern, paths, path]
     program_activity: form
     activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: pattern
   copy:
     label: "Copy"
     title_keys: [copies]
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   delete:
     label: "Delete"
     running_label: "Deleting files…"
     title_keys: [paths]
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   diff:
     label: "Compare files"
     running_label: "Comparing files…"
     title_keys: [path_a, path_b]
     title_format: pair
     activity: {headline: "comparing changes", salience: supporting, role: investigation}
+    noun: path
   edit:
     label: "Edit file"
     running_label: "Editing…"
@@ -230,11 +242,13 @@ tools:
     title_keys: [path]
     path_entry: file
     activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   extract_archive:
     label: "Extract archive"
     title_keys: [path, dest]
     path_entry: file
     activity: {headline: "archiving files", salience: defining, role: mutation}
+    noun: path
   fanout_plan:
     label: "Plan fan-out"
     running_label: "Splitting up the work…"
@@ -246,21 +260,25 @@ tools:
     title_keys: [url]
     running_label: "Fetching URL…"
     activity: {headline: "researching", salience: primary, role: research}
+    noun: url
   http_request:
     label: "HTTP request"
     title_keys: [url, response_path]
     running_label: "Sending HTTP request…"
     activity: {headline: "connecting to services", salience: primary, role: endpoint}
+    noun: request
   find:
     label: "Find files"
     running_label: "Finding files…"
     title_keys: [name_glob, path]
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
+    noun: pattern
   git_blame:
     label: "Blame"
     title_keys: [path]
     running_label: "Loading blame…"
     activity: {headline: "inspecting Git", salience: supporting, role: investigation}
+    noun: path
   shelve_overlay:
     label: "Shelve changes"
     running_label: "Shelving changes…"
@@ -272,6 +290,7 @@ tools:
     title_fallback: "Session changes"
     running_label: "Loading file history…"
     activity: {headline: "inspecting Git", salience: supporting, role: investigation}
+    noun: path
   git_branches:
     label: "Branches"
     title_keys: []
@@ -282,6 +301,7 @@ tools:
     title_keys: [message]
     running_label: "Committing…"
     activity: {headline: "recording Git changes", salience: defining, role: mutation}
+    noun: message
   git_diff:
     label: "Git diff"
     title_keys: [paths]
@@ -320,6 +340,7 @@ tools:
     running_label: "Searching…"
     title_keys: [pattern, path]
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
+    noun: pattern
   handoff_release:
     label: "Release files"
     title_keys: [paths]
@@ -338,6 +359,7 @@ tools:
     title_keys: [query, path]
     path_entry: file
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
+    noun: query
   jq_edit:
     label: "Edit JSON"
     running_label: "Updating document…"
@@ -345,25 +367,30 @@ tools:
     title_keys: [path, dest]
     path_entry: file
     activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   list_dir:
     label: "List folder"
     running_label: "Listing files…"
     title_keys: [path]
     path_entry: folder
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
+    noun: path
   measure_page:
     label: "Measure page"
     title_keys: [caption, url, project_dir, selectors]
     running_label: "Measuring page…"
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
+    noun: url
   mkdir:
     label: "Make folder"
     title_keys: [paths]
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   move:
     label: "Move"
     title_keys: [moves]
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   pack_board:
     label: "Coordination board"
     # detail_level is a closed enum.
@@ -377,23 +404,27 @@ tools:
     running_label: "Driving page…"
     title_format: page_act
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
+    session_step: act
   page_close:
     label: "Close page"
     # snapshot: true attaches a final still, which the caption labels.
     title_keys: [caption]
     running_label: "Closing page…"
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
+    session_step: close
   page_open:
     label: "Open page"
     title_keys: [url, project_dir]
     running_label: "Opening page…"
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
+    noun: url
   page_snapshot:
     label: "Page snapshot"
     # The caption is the only arg that says which state was shot.
     title_keys: [caption]
     running_label: "Snapshotting page…"
     activity: {headline: "testing the interface", salience: defining, role: interface_test}
+    session_step: snapshot
   plan_from_blueprint:
     label: "Plan workers"
     running_label: "Seeding planned workers…"
@@ -419,12 +450,14 @@ tools:
     visibility: long_running
     status_from_action: true
     activity: {headline: "running Python", salience: primary, role: command}
+    preview_title_keys: [purpose, module, script]
   read:
     label: "Read file"
     kind: read
     title_keys: [symbol, path]
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
+    noun: path
   read_findings:
     label: "Read findings"
     title_keys: []
@@ -460,12 +493,14 @@ tools:
     title_keys: [path]
     path_entry: file
     activity: {headline: "editing files", salience: defining, role: mutation}
+    noun: path
   restore_version:
     label: "Restore version"
     running_label: "Restoring file…"
     title_keys: [path]
     path_entry: file
     activity: {headline: "managing files", salience: defining, role: mutation}
+    noun: path
   message_coordinator:
     label: "Message coordinator"
     title_keys: [text]
@@ -481,6 +516,7 @@ tools:
     title_keys: [need]
     discovery: true
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+    noun: need
   secret_generate:
     label: "Create secret"
     title_keys: [variable, name]
@@ -501,6 +537,7 @@ tools:
     running_label: "Checking files…"
     title_keys: [paths]
     activity: {headline: "checking file metadata", salience: supporting, role: investigation}
+    noun: path
   state_start:
     label: "Workflow state"
     title_keys: [workflow_id, blueprint_path]
@@ -511,6 +548,7 @@ tools:
     # verdict is an object; no key here can produce a display string.
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
+    noun: phase
   summarize:
     label: "Summarize"
     title_keys: [task, path]
@@ -518,6 +556,7 @@ tools:
     visibility: long_running
     program_activity: form
     activity: {headline: "summarizing source", salience: primary, role: investigation}
+    noun: path
   survey_repo:
     label: "Map codebase"
     title_keys: [bundle, path]
@@ -525,6 +564,7 @@ tools:
     visibility: long_running
     program_activity: form
     activity: {headline: "mapping codebase", salience: primary, role: investigation}
+    noun: path
   skills_read:
     label: "Load skill"
     kind: skill
@@ -532,12 +572,14 @@ tools:
     running_label: "Reading skill…"
     discovery: true
     activity: {headline: "coordinating", salience: incidental, role: coordination}
+    noun: skill
   recall:
     label: "Recall"
     title_keys: [query]
     running_label: "Recalling…"
     title_format: recall
     activity: {headline: "recalling context", salience: supporting, role: investigation}
+    noun: query
   task:
     label: "Start worker"
     title_keys: [name]
@@ -552,28 +594,38 @@ tools:
     running_label: "Closing terminal…"
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Terminal session"
+    noun: command
+    session_step: close
   terminal_open:
     label: "Terminal session"
     title_keys: [command, cwd]
     running_label: "Opening terminal…"
     activity: {headline: "running commands", salience: primary, role: command}
+    noun: command
+    session_step: open
   terminal_read:
     label: "Terminal session"
     title_keys: []
     running_label: "Reading terminal…"
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Terminal session"
+    noun: command
+    session_step: read
   terminal_send:
     label: "Terminal session"
     title_keys: []
     running_label: "Sending to terminal…"
     activity: {headline: "running commands", salience: primary, role: command}
     title_fallback: "Terminal session"
+    noun: command
+    session_step: send
   terminal_snapshot:
     label: "Terminal session"
     title_keys: [caption]
     running_label: "Snapshotting terminal…"
     activity: {headline: "running commands", salience: primary, role: command}
+    noun: command
+    session_step: snapshot
   update_progress:
     label: "Update progress"
     title_keys: [replace, add, update, remove, acknowledge_results]
@@ -589,17 +641,20 @@ tools:
     program_activity: plain
     title_format: command_pipeline
     activity: {headline: "checking work", salience: defining, role: automated_test}
+    noun: command
   view_image:
     label: "View image"
     title_keys: [path]
     running_label: "Viewing image…"
     activity: {headline: "viewing images", salience: supporting, role: inspection}
     title_fallback: "Image artifact"
+    noun: path
   view_video:
     label: "View video"
     title_keys: [path]
     running_label: "Viewing video…"
     activity: {headline: "viewing videos", salience: supporting, role: inspection}
+    noun: path
   wait:
     label: "Wait"
     title_keys: [reason]
@@ -627,12 +682,14 @@ tools:
     running_label: "Counting lines…"
     title_keys: [paths]
     activity: {headline: "checking file metadata", salience: supporting, role: investigation}
+    noun: path
   web_search:
     label: "Search the web"
     # period adds the declared search window to the summary.
     title_keys: [query, period]
     running_label: "Searching…"
     activity: {headline: "researching", salience: primary, role: research}
+    noun: query
   worker_cancel:
     label: "Cancel worker"
     running_label: "Stopping a worker…"
@@ -649,6 +706,7 @@ tools:
     running_label: "Moving to the next phase…"
     title_keys: []
     activity: {headline: "managing workflow", salience: primary, role: coordination}
+    noun: transition
   workflow_catalog_summaries:
     label: "Workflow catalog"
     running_label: "Reading the workflow catalog…"
@@ -674,6 +732,7 @@ tools:
     label: "Workflow step"
     title_keys: [transition_id]
     activity: {headline: "managing workflow", salience: primary, role: coordination}
+    noun: transition
   write:
     label: "Write file"
     kind: write
@@ -681,34 +740,40 @@ tools:
     path_entry: file
     activity: {headline: "editing files", salience: defining, role: mutation}
 
+    noun: path
   scan_pack:
     label: "Scan pack"
     running_label: "Running scanners…"
     title_keys: [categories]
     activity: {headline: "scanning security", salience: primary, role: security_scan}
+    noun: scan
   scan_query:
     label: "Scan findings"
     running_label: "Querying findings…"
     title_keys: [path, rule_id]
     activity: {headline: "scanning security", salience: primary, role: security_scan}
     title_fallback: "Scan findings"
+    noun: scan
   scan_list:
     label: "Scan list"
     running_label: "Listing scans…"
     title_keys: []
     activity: {headline: "scanning security", salience: primary, role: security_scan}
+    noun: scan
   scan_summary:
     label: "Scan results"
     running_label: "Reading the scan…"
     title_keys: []
     activity: {headline: "scanning security", salience: primary, role: security_scan}
     title_fallback: "Scan results"
+    noun: scan
   scan_compare:
     label: "Compare scans"
     running_label: "Comparing scans…"
     title_keys: []
     activity: {headline: "scanning security", salience: primary, role: security_scan}
     title_fallback: "Baseline → current scan"
+    noun: scan
   git_compare:
     label: "Compare refs"
     title_keys: [base_ref, head_ref]
@@ -725,11 +790,13 @@ tools:
     title_keys: [ref, message]
     running_label: "Merging\u2026"
     activity: {headline: "managing Git branches", salience: defining, role: mutation}
+    noun: message
   git_stash:
     label: "Stash"
     title_keys: [ref, paths, message]
     running_label: "Updating stash\u2026"
     activity: {headline: "managing Git branches", salience: defining, role: mutation}
+    noun: message
   git_stash_list:
     label: "Stash list"
     title_keys: []

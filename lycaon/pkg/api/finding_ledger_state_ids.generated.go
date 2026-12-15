@@ -43,6 +43,18 @@ func AllFindingLedgerStateValues() []FindingLedgerState {
 	return append([]FindingLedgerState(nil), allFindingLedgerStateValues...)
 }
 
+// FindingLedgerStateByStateSort returns current values in ascending rank order. Order of the ledger's state column, most actionable first.
+func FindingLedgerStateByStateSort() []FindingLedgerState {
+	return []FindingLedgerState{
+		FindingLedgerReopened,
+		FindingLedgerOpen,
+		FindingLedgerUnverified,
+		FindingLedgerNotObserved,
+		FindingLedgerIgnored,
+		FindingLedgerFixed,
+	}
+}
+
 // IsAbsent reports whether the value is in the absent group: The finding is no
 // longer reported by the latest observation.
 func (v FindingLedgerState) IsAbsent() bool {

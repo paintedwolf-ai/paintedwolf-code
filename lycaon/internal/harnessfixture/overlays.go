@@ -75,6 +75,17 @@ type Evidence struct {
 	Overlays []PreparedOverlay `json:"overlays"`
 }
 
+func (o Overlay) completionStatus() (api.CompletionLegStatus, error) {
+	switch api.CompletionLegStatus(o.ResultStatus) {
+	case "", api.CompletionLegStatusComplete:
+		return api.CompletionLegStatusComplete, nil
+	case api.CompletionLegStatusPartial:
+		return api.CompletionLegStatusPartial, nil
+	case api.CompletionLegStatusBlocked:
+	}
+	return "", fmt.Errorf("prepared worker result must be complete or partial")
+}
+
 func (s Setup) Validate() error {
 	if s.Policy != "" && s.Policy != WorkerPolicyScripted {
 		return fmt.Errorf("unknown worker policy %q", s.Policy)
@@ -94,8 +105,9 @@ func (s Setup) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, overlay := range s.Overlays {
-		if status := api.WorkerSummaryStatus(overlay.ResultStatus); status != "" && status != api.WorkerSummaryStatusComplete && status != api.WorkerSummaryStatusPartial {
-			return fmt.Errorf("prepared worker result must be complete or partial")
+		status, err := overlay.completionStatus()
+		if err != nil {
+			return err
 		}
 		if (overlay.Verify == "") != (overlay.VerificationVerdict == "") || (overlay.VerificationVerdict != "" && overlay.VerificationVerdict != api.SourceVerdictPassed && overlay.VerificationVerdict != api.SourceVerdictFailed) {
 			return fmt.Errorf("prepared verification requires its command and passed or failed verdict")
@@ -104,7 +116,7 @@ func (s Setup) Validate() error {
 			return fmt.Errorf("overlay requires a unique label and file changes")
 		}
 		if overlay.Script != nil {
-			if api.WorkerSummaryStatus(overlay.ResultStatus) != api.WorkerSummaryStatusPartial {
+			if status != api.CompletionLegStatusPartial {
 				return fmt.Errorf("a worker script continues a partial return")
 			}
 			if err := overlay.Script.Validate(); err != nil {
@@ -172,6 +184,10 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 }
 
 func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, verify VerifyWorker) (PreparedOverlay, error) {
+	status, err := overlay.completionStatus()
+	if err != nil {
+		return PreparedOverlay{}, err
+	}
 	id := uuid.NewString()
 	paths := sortedPaths(overlay.Files)
 	child, err := enqueueFixtureWorker(ctx, queue, sessions, parent, root, overlay, id, paths)
@@ -211,10 +227,6 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 		return PreparedOverlay{}, err
 	}
 	branch.ClaimToken = claimed.ClaimToken
-	status := api.CompletionLegStatus(overlay.ResultStatus)
-	if status == "" {
-		status = api.CompletionLegStatusComplete
-	}
 	completed, err := queue.Complete(ctx, branch, api.WorkerResult{
 		Status: string(status), Summary: overlay.Label,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: status, FilesModified: paths,

@@ -192,7 +192,7 @@ def restore(api, name, image, features, root, temp_root):
 
 def publication(root, assets, env):
     sha = env["GITHUB_SHA"]
-    head = decide_sidecar.output(["git", "rev-parse", "HEAD"], root).decode().strip()
+    head = decide_sidecar.head_commit(root)
     if not GIT_SHA.fullmatch(sha) or head != sha:
         return {}
     name, _, features = checkout_inputs(root, env)

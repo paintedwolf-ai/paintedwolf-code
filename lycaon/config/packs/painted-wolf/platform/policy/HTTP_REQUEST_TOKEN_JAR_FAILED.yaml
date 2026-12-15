@@ -3,7 +3,7 @@ id: HTTP_REQUEST_TOKEN_JAR_FAILED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.token_jar_name]
+requires_facts: [paintedwolf.operation, paintedwolf.rejection_code]
 when: (paintedwolf.operation == "http_request" || paintedwolf.operation == "command") && paintedwolf.rejection_code == "HTTP_REQUEST_TOKEN_JAR_FAILED"
 effect: block
 x-paintedwolf-category: recoverable

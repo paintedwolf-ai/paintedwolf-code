@@ -95,9 +95,7 @@ const (
 )
 
 var (
-	urgencies    = map[string]bool{"critical": true, "high": true, "moderate": true, "low": true}
 	frictions    = map[string]bool{"high": true, "moderate": true, "low": true}
-	updateRules  = map[string]bool{updatesHold: true, updatesNoMajor: true, updatesPatchOnly: true}
 	manifests    = map[string]bool{manifestGoMod: true, manifestBun: true, manifestCargo: true}
 	rowIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
@@ -184,13 +182,13 @@ func (p *policy) validate() error {
 
 func (j judgement) validate(where string, dependabot bool) error {
 	var errs []error
-	if j.Urgency != "" && !urgencies[j.Urgency] {
+	if _, valid := urgencyRank[j.Urgency]; j.Urgency != "" && !valid {
 		errs = append(errs, fmt.Errorf("%s: urgency %q is not critical, high, moderate, or low", where, j.Urgency))
 	}
 	if j.Friction != "" && !frictions[j.Friction] {
 		errs = append(errs, fmt.Errorf("%s: friction %q is not high, moderate, or low", where, j.Friction))
 	}
-	if j.Updates != "" && (!dependabot || !updateRules[j.Updates]) {
+	if _, valid := updateDisplay[j.Updates]; j.Updates != "" && (!dependabot || !valid) {
 		errs = append(errs, fmt.Errorf("%s: updates %q needs a manifest package and hold, no-major, or patch-only",
 			where, j.Updates))
 	}

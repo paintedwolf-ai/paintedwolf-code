@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - measure_page
-requires_facts: [paintedwolf.count, paintedwolf.max, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.count, paintedwolf.max, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "MEASURE_SELECTORS_BOUNDS"
 effect: block
 x-paintedwolf-category: recoverable

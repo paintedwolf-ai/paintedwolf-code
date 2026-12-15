@@ -20,6 +20,7 @@ import socket
 import subprocess
 import tempfile
 
+from ..installed_evidence import command_output
 from .records import CaseFailed, CaseUnavailable, retain
 
 CAPABILITY = "networking"
@@ -28,11 +29,6 @@ CASE = "inherited-and-immutable-kconfig"
 _INSTALLED_PW_CANDIDATES = (
     "/opt/painted-wolf-code/bin/pw",
     "/usr/bin/pw",
-)
-
-_PROXY_ENV_KEYS = (
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
 )
 
 
@@ -69,8 +65,6 @@ def _isolated_kconfig_env(
         "XDG_CONFIG_HOME": str(user_config),
         "XDG_CONFIG_DIRS": ":".join(str(d) for d in config_dirs),
     }
-    for key in _PROXY_ENV_KEYS:
-        env.pop(key, None)
     if extra:
         env.update(extra)
     return env
@@ -101,11 +95,7 @@ def _run_pw_system_proxy(pw_bin: str, target_url: str, env: dict[str, str]) -> d
         raise CaseUnavailable(
             f"installed-pw-system-proxy-exec-failed: {type(exc).__name__}: {exc}"
         ) from exc
-    return {
-        "exit_code": proc.returncode,
-        "stdout": proc.stdout.decode("utf-8", "replace").strip(),
-        "stderr": proc.stderr.decode("utf-8", "replace").strip(),
-    }
+    return command_output(proc, trim=True)
 
 
 def _assert_proxy(result: dict, expected: str, label: str) -> None:

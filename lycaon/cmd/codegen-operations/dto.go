@@ -346,7 +346,7 @@ func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node, kind string) (string,
 		}
 		return n.goTypeName(strings.TrimPrefix(ref, prefix)), nil
 	}
-	for _, union := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, union := range wireschema.Combinators() {
 		if mappingValue(schema, union) != nil {
 			return "", fmt.Errorf("%s needs an explicit Go representation", union)
 		}

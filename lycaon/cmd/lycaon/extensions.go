@@ -135,7 +135,7 @@ func runExtInspectCommand(ctx context.Context, args []string) error {
 	inspection := commandInspection{
 		ID: command.ID, Provider: id.Provider, Palette: command.InPalette(), When: command.When,
 		Enablement: command.Enablement, Input: resolved.Input, Output: resolved.Output, Interaction: command.Interaction,
-		Executor: contribution.ExecutorFor(resolved.Action.Kind), Invocation: contribution.InvocationScopeFor(resolved.Action.Kind),
+		Executor: api.ContributionExecutor(contribution.ExecutorFor(contribution.ActionKind(resolved.Action.Kind))), Invocation: api.ContributionInvocationScope(contribution.InvocationScopeFor(contribution.ActionKind(resolved.Action.Kind))),
 		Action: resolved.Action, Result: resolved.Result, Icon: resolved.Icon, OperationChain: chain,
 		OperationConsumers: consumers, CatalogRevision: eff.Revision,
 		Menus: []*contribution.Menu{}, Keybindings: []*contribution.Keybinding{},
@@ -758,12 +758,16 @@ func printPackageChanges(changes []extpacks.PackageChange) {
 	}
 	for _, c := range changes {
 		switch c.Kind {
-		case "added":
+		case api.ExtensionPackageChangeKindAdded:
 			fmt.Printf("  + %s %s\n", c.PackID, c.CandidateVersion)
-		case "removed":
+		case api.ExtensionPackageChangeKindRemoved:
 			fmt.Printf("  - %s %s\n", c.PackID, c.CurrentVersion)
-		default:
+		case api.ExtensionPackageChangeKindUnchanged:
+			fmt.Printf("  = %s %s\n", c.PackID, c.CurrentVersion)
+		case api.ExtensionPackageChangeKindUpgraded, api.ExtensionPackageChangeKindDowngraded, api.ExtensionPackageChangeKindRevised:
 			fmt.Printf("  ~ %s %s → %s\n", c.PackID, c.CurrentVersion, c.CandidateVersion)
+		default:
+			fmt.Printf("  ? %s (unknown change %q)\n", c.PackID, c.Kind)
 		}
 	}
 }

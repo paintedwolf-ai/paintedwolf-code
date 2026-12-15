@@ -5,13 +5,23 @@ import { addReceiptScope, commandActivityStatus, FORM_PROGRAM_TOOLS, isOutputRea
 import { createCommandActivityMemory, type ActivityCallMemory, type CommandActivityMemory } from "./command-activity-memory.ts";
 import { COMMAND_ACTIVITY_PHASE } from "../../api/vocab.generated.ts";
 
-/** Groups rank within their host phase by the tier the host declares. */
+/** Groups rank within their host phase. */
 const ACTIVITY_PHASE_RANK = { inspect: 10, execute: 20, mutate: 30 } as const satisfies Record<NonNullable<CommandActivity["phase"]>, number>;
+
+const ACTIVITY_GROUP_TIER: Readonly<Record<string, number>> = {
+ "Processing output": 0, "Inspecting environment": 0, "Inspecting processes": 0, "Checking file metadata": 0,
+ "Searching codebase": 1, "Reading files": 1, "Comparing files": 1, "Inspecting Git": 1, "Exploring project files": 1, "Inspecting version history": 1,
+ "Mapping codebase": 2, "Summarizing source": 2,
+ "Running commands": 0, "Controlling processes": 0, "Accessing the network": 0, "Syncing Git remote": 0,
+ "Running programs": 1, "Following a running program": 1, "Running tests": 1,
+ "Managing files": 0, "Archiving files": 0, "Managing Git branches": 0,
+ "Editing files": 1, "Recording Git changes": 1, "Changing files": 1, "Recording changes": 1,
+};
 
 /** An absent or unknown phase ranks zero. */
 export function commandActivityRank(fact: CommandActivity): number {
  if (!fact.phase || !Object.hasOwn(ACTIVITY_PHASE_RANK, fact.phase)) return 0;
- return ACTIVITY_PHASE_RANK[fact.phase] + fact.headline_tier;
+ return ACTIVITY_PHASE_RANK[fact.phase] + (ACTIVITY_GROUP_TIER[fact.group] ?? (fact.phase === COMMAND_ACTIVITY_PHASE.INSPECT ? 1 : 0));
 }
 
 function activityFacts(entries: readonly ActivitySpanEntry[]): CommandActivity[] {
@@ -230,7 +240,7 @@ function projectOutputRead(
 
   state.output = { handle, rowKey: part.id };
   const fact: CommandActivity = {
-    id: part.id, group: "Following a running program", headline_tier: 1, label: "Read process output",
+    id: part.id, group: "Following a running program", label: "Read process output",
     subject: handle, job_handle: handle, phase: "execute",
     state: part.status === "error" ? "failed" : part.status,
     outcome: { running: "Reading", error: "Read failed", completed: "Completed" }[part.status],

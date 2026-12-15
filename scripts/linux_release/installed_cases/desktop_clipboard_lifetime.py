@@ -1,6 +1,7 @@
 """Real installed-product drivers for clipboard/no-clipboard-manager and clipboard/ownership-lifetime."""
 from __future__ import annotations
 
+import ctypes
 import os
 from pathlib import Path
 import shutil
@@ -22,19 +23,6 @@ CLIPBOARD_LIFETIME_CASES = frozenset({
     ("clipboard", "no-clipboard-manager"),
     ("clipboard", "ownership-lifetime"),
 })
-
-_CLIPBOARD_MANAGER_COMMS = frozenset({
-    "clipit",
-    "copyq",
-    "diodon",
-    "gpaste-daemon",
-    "klipper",
-    "parcellite",
-    "wl-paste",
-    "xclip-manager",
-    "xfce4-clipman",
-})
-
 
 def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> list[int]:
     children: dict[int, list[int]] = {}
@@ -71,22 +59,28 @@ def _descendant_pids(root_pids: list[int], proc_root: Path = Path("/proc")) -> l
     return ordered
 
 
-def _detect_clipboard_managers(proc_root: Path = Path("/proc")) -> list[str]:
-    found: list[str] = []
+def _detect_clipboard_managers(display: str) -> list[int]:
+    """The ICCCM clipboard manager owns CLIPBOARD_MANAGER on this X server."""
     try:
-        entries = list(proc_root.iterdir())
-    except OSError:
-        return found
-    for entry in entries:
-        if not entry.name.isdigit():
-            continue
-        try:
-            comm = (entry / "comm").read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            continue
-        if comm in _CLIPBOARD_MANAGER_COMMS and comm not in found:
-            found.append(comm)
-    return sorted(found)
+        x11 = ctypes.CDLL("libX11.so.6")
+    except OSError as exc:
+        raise CaseUnavailable("clipboard-manager-selection-library-unavailable") from exc
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x11.XInternAtom.restype = ctypes.c_ulong
+    x11.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XGetSelectionOwner.restype = ctypes.c_ulong
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    connection = x11.XOpenDisplay(display.encode())
+    if not connection:
+        raise CaseUnavailable("clipboard-manager-selection-display-unavailable")
+    try:
+        atom = x11.XInternAtom(connection, b"CLIPBOARD_MANAGER", 1)
+        owner = x11.XGetSelectionOwner(connection, atom) if atom else 0
+        return [owner] if owner else []
+    finally:
+        x11.XCloseDisplay(connection)
 
 
 def _find_x11_window_id(env: dict[str, str], xdotool_bin: str, pids: list[int]) -> str | None:
@@ -388,21 +382,9 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             {"reason": f"{missing}-unavailable"},
         )
 
-    managers = _detect_clipboard_managers()
-    if case == "no-clipboard-manager" and managers:
-        return retain(
-            binding,
-            "clipboard",
-            case,
-            root,
-            "unverified",
-            {"reason": "clipboard-manager-present-in-session", "clipboard_managers": managers},
-        )
-
     canary = f"PW-CLIPBOARD-{uuid.uuid4().hex[:12].upper()}"
     replacement = f"PW-REPLACEMENT-{uuid.uuid4().hex[:12].upper()}"
     observations: dict = {
-        "clipboard_managers_detected": managers,
         "canary_length": len(canary),
     }
     app = InstalledApp(binding)
@@ -423,6 +405,10 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             env = dict(os.environ)
             env.update(session_environment(session))
             env["LC_ALL"] = "C"
+            managers = _detect_clipboard_managers(env["DISPLAY"])
+            observations["clipboard_managers_detected"] = managers
+            if case == "no-clipboard-manager" and managers:
+                raise CaseUnavailable("clipboard-manager-present-in-session")
 
             with DesktopUI(app) as ui:
                 observations["copy_interaction"] = _copy_canary_from_installed_app(

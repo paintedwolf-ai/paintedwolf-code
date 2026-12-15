@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // renderCatalogNames emits one constant per contract owner and control family,
@@ -118,4 +120,24 @@ func camelIdent(name string) string {
 		out.WriteString(part[1:])
 	}
 	return out.String()
+}
+
+// The scan roster is useful for discovery but does not accept scan IDs.
+func renderScanInspectionTools(cfg nativemanifest.Config, schemas *toolschema.Config) ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteString("\n// ScanInspectionTools lists scan drilldowns that accept scan identifiers.\n")
+	b.WriteString("func ScanInspectionTools() []string { return []string{")
+	for _, name := range cfg.ToolClasses["scan_drilldown"] {
+		entry, ok := schemas.Tools[name]
+		if !ok {
+			return nil, fmt.Errorf("scan drilldown %q has no tool schema", name)
+		}
+		required, optional := toolschema.ArgFieldSummary(entry.Schema)
+		if slices.Contains(required, "scan_ids") || slices.Contains(optional, "scan_ids") {
+			b.WriteString(strconv.Quote(name))
+			b.WriteString(",")
+		}
+	}
+	b.WriteString("} }\n")
+	return b.Bytes(), nil
 }

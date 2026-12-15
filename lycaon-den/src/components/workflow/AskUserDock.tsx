@@ -1,5 +1,4 @@
 import { ASK_COMPARE_LABELS } from "../../chat/host-markers.generated.ts";
-import { MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { PromptSecretReferencePart, WorkflowFeedbackMeta } from "../../api/types.ts";
@@ -500,7 +499,7 @@ export function AskUserDock(props: Props) {
               {(purpose) => <p class="den-ask-user-dock-secret-purpose">{purpose()}</p>}
             </Show>
             <p class="den-ask-user-dock-secret-purpose" data-testid="workflow-secret-policy">
-              {props.meta.secret?.scope === MANAGED_SECRET_SCOPE.PROJECT
+              {props.meta.secret?.scope === "project"
                 ? "Available to later chats in this project"
                 : "Available only to this chat"}
               {" · "}

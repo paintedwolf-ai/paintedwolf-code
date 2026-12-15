@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -47,7 +48,7 @@ func requestRecord(o options) (record map[string]any, represented map[string]boo
 		represented["-H"] = true
 	}
 	if name, password, ok := secretmatch.CutBasicCredentials(o.user); ok {
-		record["auth"] = map[string]any{"scheme": "basic", "username": name, "password": password}
+		record["auth"] = httpaction.BasicAuthArgs(name, password)
 		represented["-u"] = true
 	}
 	if o.unixSocket != "" {

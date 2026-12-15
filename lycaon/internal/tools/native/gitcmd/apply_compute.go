@@ -236,7 +236,7 @@ func (r *applyRun) merge(s *applySection) (bool, error) {
 		writeLine(r.stderr, "Falling back to direct application...")
 		return false, nil
 	}
-	merged, conflicts, err := git.MergeFile(r.ctx, s.before, base, theirs.Content, [3]string{"ours", "base", "theirs"})
+	merged, conflicts, err := git.MergeFile(r.ctx, s.before, base, theirs.Content)
 	if err != nil {
 		return false, err
 	}

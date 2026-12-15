@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -65,11 +68,13 @@ func renderGo(e EnumDef) ([]byte, error) {
 		b.WriteString("type " + tn + " string\n\n")
 	}
 	b.WriteString("const (\n")
-	for _, v := range e.Values {
+	names := make([]string, len(e.Values))
+	for i, v := range e.Values {
 		name, err := e.constName(v)
 		if err != nil {
 			return nil, err
 		}
+		names[i] = name
 		if c := v.Comment; c != "" {
 			for _, line := range wrapComment(name+" "+c, 76) {
 				fmt.Fprintf(&b, "\t// %s\n", line)
@@ -82,17 +87,20 @@ func renderGo(e EnumDef) ([]byte, error) {
 	}
 	b.WriteString(")\n")
 	if e.GoUntyped {
+		// Wire and tool projections need the same group checks in Go.
+		// Storage-only declarations still emit plain constants.
+		if e.projectsToOpenAPI() || len(e.ToolSchemas) > 0 {
+			if err := renderGoGroups(&b, e); err != nil {
+				return nil, err
+			}
+		}
 		return format.Source(b.Bytes())
 	}
 	b.WriteString("\n")
 	allFn := "All" + tn + "Values"
 	allVar := "all" + tn + "Values"
 	fmt.Fprintf(&b, "var %s = []%s{\n", allVar, tn)
-	for _, v := range e.Values {
-		name, err := e.constName(v)
-		if err != nil {
-			return nil, err
-		}
+	for _, name := range names {
 		fmt.Fprintf(&b, "\t%s,\n", name)
 	}
 	b.WriteString("}\n\n")
@@ -100,6 +108,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 	fmt.Fprintf(&b, "func %s() []%s {\n", allFn, tn)
 	fmt.Fprintf(&b, "\treturn append([]%s(nil), %s...)\n", tn, allVar)
 	b.WriteString("}\n")
+	renderGoRanks(&b, e, names)
 	deprecated := make([]EnumValue, 0)
 	for _, value := range e.Values {
 		if value.Deprecated {
@@ -138,6 +147,9 @@ func renderGo(e EnumDef) ([]byte, error) {
 	if err := renderGoGroups(&b, e); err != nil {
 		return nil, err
 	}
+	if err := renderGoEffective(&b, e); err != nil {
+		return nil, err
+	}
 	if e.HTTPStatus {
 		if err := renderGoHTTPStatus(&b, e); err != nil {
 			return nil, err
@@ -149,9 +161,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 		}
 	}
 	if e.Name == "MessageKind" {
-		if err := renderGoMessageKindProperties(&b, e); err != nil {
-			return nil, err
-		}
+		renderGoMessageKindProperties(&b, e, names)
 	}
 	formatted, err := format.Source(b.Bytes())
 	if err != nil {
@@ -176,15 +186,11 @@ func renderGoErrorRecovery(b *bytes.Buffer, e EnumDef) error {
 	return nil
 }
 
-func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef) error {
+func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef, names []string) {
 	b.WriteString("\n// messageKindExcludedFromModelHistory holds each kind's declared model_history.\n")
 	b.WriteString("var messageKindExcludedFromModelHistory = map[MessageKind]bool{\n")
-	for _, value := range e.Values {
-		constant, err := e.constName(value)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "\t%s: %t,\n", constant, value.ModelHistory == modelHistoryExcluded)
+	for i, value := range e.Values {
+		fmt.Fprintf(b, "\t%s: %t,\n", names[i], value.ModelHistory == modelHistoryExcluded)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// ExcludedFromModelHistory reports whether rows of kind k stay out of model\n")
@@ -192,18 +198,13 @@ func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef) error {
 	b.WriteString("func (k MessageKind) ExcludedFromModelHistory() bool {\n\treturn messageKindExcludedFromModelHistory[k]\n}\n")
 	b.WriteString("\n// messageKindHiddenFromPerson holds each kind's declared den_presentation.\n")
 	b.WriteString("var messageKindHiddenFromPerson = map[MessageKind]bool{\n")
-	for _, value := range e.Values {
-		constant, err := e.constName(value)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "\t%s: %t,\n", constant, value.DenPresentation == denPresentationHidden)
+	for i, value := range e.Values {
+		fmt.Fprintf(b, "\t%s: %t,\n", names[i], value.DenPresentation == denPresentationHidden)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// HiddenFromPerson reports whether rows of kind k are kept from people: Den\n")
 	b.WriteString("// draws nothing for them and exports omit them. A row without a kind is shown.\n")
 	b.WriteString("func (k MessageKind) HiddenFromPerson() bool {\n\treturn messageKindHiddenFromPerson[k]\n}\n")
-	return nil
 }
 
 func renderMessageKindsTS(e EnumDef) []byte {
@@ -394,6 +395,9 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 			return err
 		}
 		method := "Is" + snakeToExported(group)
+		if e.GoUntyped {
+			method += e.goTypeName()
+		}
 		b.WriteString("\n")
 		for _, line := range wrapComment(method+" reports whether the value is in the "+group+" group: "+strings.TrimSpace(e.Groups[group]), 76) {
 			b.WriteString("// " + line + "\n")
@@ -407,12 +411,97 @@ func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
 			names[i] = name
 		}
 		list := strings.Join(names, ", ")
-		fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.goTypeName(), method)
+		if e.GoUntyped {
+			fmt.Fprintf(b, "func %s(v string) bool {\n", method)
+		} else {
+			fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.goTypeName(), method)
+		}
 		fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n", list)
+		if e.GoUntyped {
+			continue
+		}
 		valuesFn := e.goTypeName() + snakeToExported(group) + "Values"
 		fmt.Fprintf(b, "\n// %s returns the %s group in vocab order.\n", valuesFn, group)
 		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{%s}\n}\n", valuesFn, e.goTypeName(), e.goTypeName(), list)
 	}
+	return nil
+}
+
+// A tool schema can project the full domain or one named group. Each
+// marked flow sequence follows declaration order and excludes retired values.
+func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
+	marker := "# codegen:" + e.Name
+	lines := strings.SplitAfter(string(source), "\n")
+	marked := 0
+	for i, line := range lines {
+		at := strings.Index(line, marker)
+		if at < 0 {
+			continue
+		}
+		suffix := strings.TrimSuffix(line[at+len(marker):], "\n")
+		if suffix != "" && !strings.HasPrefix(suffix, ".") {
+			continue
+		}
+		if suffix == "." {
+			return nil, fmt.Errorf("line %d: missing tool schema group", i+1)
+		}
+		selected, err := e.groupValues(strings.TrimPrefix(suffix, "."))
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", i+1, err)
+		}
+		var values []string
+		for _, value := range selected {
+			if !value.Retired {
+				values = append(values, value.ID)
+			}
+		}
+		if len(values) == 0 {
+			return nil, fmt.Errorf("line %d: %s has no active values", i+1, marker)
+		}
+		sequence := "[" + strings.Join(values, ", ") + "]"
+		head := line[:at]
+		open := strings.Index(head, "[")
+		end := strings.LastIndex(head, "]")
+		if open < 0 || end < open {
+			return nil, fmt.Errorf("line %d: %s marks no flow sequence", i+1, marker)
+		}
+		lines[i] = head[:open] + sequence + head[end+1:] + line[at:]
+		marked++
+	}
+	if marked == 0 {
+		return nil, fmt.Errorf("no line marked %s", marker)
+	}
+	return []byte(strings.Join(lines, "")), nil
+}
+
+// renderGoEffective emits the accessor security decisions read a restrictive
+// vocabulary through: a current value is itself, anything else is the
+// declared restrictive value.
+func renderGoEffective(b *bytes.Buffer, e EnumDef) error {
+	if e.Restrictive == "" {
+		return nil
+	}
+	var current []string
+	restrictive := ""
+	for _, value := range e.Values {
+		name, err := e.constName(value)
+		if err != nil {
+			return err
+		}
+		if value.ID == e.Restrictive {
+			restrictive = name
+		}
+		if !value.Retired {
+			current = append(current, name)
+		}
+	}
+	tn := e.goTypeName()
+	b.WriteString("\n")
+	for _, line := range wrapComment("Effective returns v when the vocabulary currently declares it, and "+restrictive+" for the zero value, a retired value or an undeclared one. Security decisions read the value only through it.", 76) {
+		b.WriteString("// " + line + "\n")
+	}
+	fmt.Fprintf(b, "func (v %s) Effective() %s {\n", tn, tn)
+	fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn v\n\t}\n\treturn %s\n}\n", strings.Join(current, ", "), restrictive)
 	return nil
 }
 
@@ -705,4 +794,74 @@ func renderGroupsTS(enums []EnumDef) ([]byte, bool) {
 		}
 	}
 	return b.Bytes(), true
+}
+
+type wireVocabCatalogJSON struct {
+	GeneratedBy  string                        `json:"generated_by"`
+	Source       string                        `json:"source"`
+	Vocabularies map[string]wireVocabEntryJSON `json:"vocabularies"`
+}
+
+type wireVocabEntryJSON struct {
+	Values []string            `json:"values"`
+	Groups map[string][]string `json:"groups,omitempty"`
+}
+
+// renderVocabCatalogJSON emits the complete wire vocabulary and group catalog
+// as JSON so non-Go consumers read declared values and groups without parsing YAML.
+func renderVocabCatalogJSON(enums []EnumDef) ([]byte, error) {
+	catalog := wireVocabCatalogJSON{
+		GeneratedBy:  "codegen-wire-enums",
+		Source:       "docs/openapi/vocab/*.yaml",
+		Vocabularies: make(map[string]wireVocabEntryJSON, len(enums)),
+	}
+	for _, e := range enums {
+		values := make([]string, len(e.Values))
+		for i, v := range e.Values {
+			values[i] = v.ID
+		}
+		entry := wireVocabEntryJSON{Values: values}
+		if groupNames := e.groupNames(); len(groupNames) > 0 {
+			entry.Groups = make(map[string][]string, len(groupNames))
+			for _, group := range groupNames {
+				members, err := e.groupValues(group)
+				if err != nil {
+					return nil, err
+				}
+				ids := make([]string, len(members))
+				for i, m := range members {
+					ids[i] = m.ID
+				}
+				entry.Groups[group] = ids
+			}
+		}
+		catalog.Vocabularies[e.Name] = entry
+	}
+	body, err := json.MarshalIndent(catalog, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(body, '\n'), nil
+}
+
+// Ranks are total orders validated independently from vocabulary order.
+func renderGoRanks(b *bytes.Buffer, e EnumDef, names []string) {
+	for _, rank := range slices.Sorted(maps.Keys(e.Ranks)) {
+		indices := make([]int, 0, len(e.Values))
+		for i, value := range e.Values {
+			if !value.Retired {
+				indices = append(indices, i)
+			}
+		}
+		slices.SortFunc(indices, func(i, j int) int {
+			return cmp.Compare(e.Values[i].Rank[rank], e.Values[j].Rank[rank])
+		})
+		fn := e.goTypeName() + "By" + snakeToExported(rank)
+		fmt.Fprintf(b, "\n// %s returns current values in ascending rank order. %s\n", fn, e.Ranks[rank])
+		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{\n", fn, e.goTypeName(), e.goTypeName())
+		for _, i := range indices {
+			fmt.Fprintf(b, "\t\t%s,\n", names[i])
+		}
+		b.WriteString("\t}\n}\n")
+	}
 }

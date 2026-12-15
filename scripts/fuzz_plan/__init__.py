@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 import change_report
-from fuzz_plan.findings import MANIFEST_NAME, finding_rel_path
+from fuzz_plan.findings import MANIFEST_NAME, Finding, finding_rel_path
 from verification_plan import FUZZ_TARGET, GO_MODULE, catalog
 
 MODULE = GO_MODULE.name
@@ -124,16 +124,11 @@ def _record_crashers(package, target, new_files, failure_output, flags, findings
             continue
         finding_id = crasher.name
         replay = go("test", *flags, f"-run=^{target}$/{finding_id}", package, capture=True)
-        entry = {
-            "package": package,
-            "target": target,
-            "id": finding_id,
-            "commit": source_sha,
-            "run_id": run_id,
-            "failure_output": failure_output,
-            "reproduced": replay.returncode != 0,
-        }
-        records.append(entry)
+        entry = Finding(
+            package=package, target=target, id=finding_id, commit=source_sha, run_id=run_id,
+            failure_output=failure_output, reproduced=replay.returncode != 0,
+        )
+        records.append(entry._asdict())
         if findings_dir:
             dest = Path(findings_dir) / finding_rel_path(package, target, finding_id)
             dest.parent.mkdir(parents=True, exist_ok=True)
