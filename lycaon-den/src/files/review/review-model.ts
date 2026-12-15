@@ -1,5 +1,6 @@
 import type {
   SourceChangeOp,
+  SourceChangeOrigin,
   SourceHeadMatch,
   SourceSeenFile,
   SourceTip,
@@ -255,7 +256,7 @@ export function lensPickerLabel(
 }
 
 export type ReviewContributor = {
-  kind: "user" | "agent" | "command" | "external";
+  kind: SourceChangeOrigin | "command";
   sessionId: string;
   /** Person behind a user contribution; empty otherwise. */
   personId: string;
@@ -273,10 +274,10 @@ export function effectContributors(effect: SourceWalkEffect): ReviewContributor[
 
 export function contributorLabel(contributor: ReviewContributor): string {
   switch (contributor.kind) {
-    case "user": return personLabel(contributor.personId);
-    case "agent": return contributor.label || "Agent";
+    case SOURCE_CHANGE_ORIGIN.USER: return personLabel(contributor.personId);
+    case SOURCE_CHANGE_ORIGIN.AGENT: return contributor.label || "Agent";
     case "command": return "Command";
-    case "external": return "Outside app";
+    case SOURCE_CHANGE_ORIGIN.EXTERNAL: return "Outside app";
   }
 }
 
@@ -338,7 +339,16 @@ function dominantOp(effects: SourceWalkEffect[]): SourceChangeOp {
   return "write";
 }
 
-const CONTRIBUTOR_ORDER = ["user", "agent", "command", "external"] as const;
+const ORIGIN_CONTRIBUTOR_RANK: Readonly<Record<SourceChangeOrigin, number>> = {
+  user: 0,
+  agent: 1,
+  external: 3,
+};
+
+const CONTRIBUTOR_RANK: Readonly<Record<ReviewContributor["kind"], number>> = {
+  ...ORIGIN_CONTRIBUTOR_RANK,
+  command: 2,
+};
 
 function contributorsOf(effects: SourceWalkEffect[]): ReviewContributor[] {
   const authors = new Map<string, ReviewContributor>();
@@ -347,7 +357,7 @@ function contributorsOf(effects: SourceWalkEffect[]): ReviewContributor[] {
       authors.set(`${author.kind}:${author.sessionId}:${author.personId}`, author);
     }
   }
-  return [...authors.values()].sort((a, b) => CONTRIBUTOR_ORDER.indexOf(a.kind) - CONTRIBUTOR_ORDER.indexOf(b.kind)
+  return [...authors.values()].sort((a, b) => CONTRIBUTOR_RANK[a.kind] - CONTRIBUTOR_RANK[b.kind]
     || contributorLabel(a).localeCompare(contributorLabel(b)) || a.sessionId.localeCompare(b.sessionId));
 }
 
