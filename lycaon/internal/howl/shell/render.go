@@ -190,12 +190,18 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 	if len(cols) == 0 {
 		return out, rows.Err()
 	}
+	delivery := rowDelivery{emit: emit}
 	if f.mode == "column" {
 		out, err := f.columns(ctx, rows, cols, left, remaining)
 		if err != nil {
 			return nil, err
 		}
-		return out, emit(out.Bytes())
+		for line := range bytes.Lines(out.Bytes()) {
+			if err := delivery.row(line); err != nil {
+				return nil, err
+			}
+		}
+		return out, delivery.flush()
 	}
 	values := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
@@ -245,14 +251,14 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 			break
 		}
 		chunk := []byte(prefix + row)
-		if err := emit(chunk); err != nil {
+		if err := delivery.row(chunk); err != nil {
 			return nil, err
 		}
 		left -= len(chunk)
 		out.rows++
 	}
 	if out.rows != 0 && f.mode == "json" {
-		if err := emit([]byte("]\n")); err != nil {
+		if err := delivery.row([]byte("]\n")); err != nil {
 			return nil, err
 		}
 	}
