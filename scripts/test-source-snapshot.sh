@@ -196,7 +196,7 @@ acquire_snapshot_slot() {
     SNAPSHOT_LEASE="${SNAPSHOT_DIR}.lock"
     slot=$((slot + 1))
     [[ ! -L "$SNAPSHOT_LEASE" && ( ! -e "$SNAPSHOT_LEASE" || -f "$SNAPSHOT_LEASE" ) ]] || continue
-    exec 7<>"$SNAPSHOT_LEASE"
+    exec 7>>"$SNAPSHOT_LEASE"
     if python3 "$TEST_RUN_LEASE_HELPER" try-lock 7; then
       # A free lease can still belong to an interrupted Git worktree add.
       # Never unlock a registration or delete an unrecognized directory.
@@ -220,7 +220,7 @@ acquire_snapshot_slot() {
 
 cleanup_snapshot() {
   exec 7>&-
-  exec 7<>"$SNAPSHOT_LEASE"
+  exec 7>>"$SNAPSHOT_LEASE"
   # Descendants retain their lease. Only this live supervisor can discard
   # test-created outputs. Later orphan recovery requires a clean worktree.
   if python3 "$TEST_RUN_LEASE_HELPER" try-lock 7 && [[ "$(snapshot_slot_state snapshot-cleanup "$SNAPSHOT_OWNER")" == owned ]]; then
