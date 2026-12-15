@@ -310,19 +310,47 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 		ProjectID: "proj-1", SessionID: "sess-native-seam", CallID: "call-native-1", Role: string(observability.CallRoleCoordinator),
 	}))
 
-	credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value
+	credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root))
+	credEventCh := make(chan repochange.Event, 1)
+	unregCredObs := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) {
+			return
+		}
+		fresh := (credBefore.BootID != "" && ev.EpochBootID != "" && ev.EpochBootID != credBefore.BootID) || ev.WorktreeEpoch > credBefore.Value
+		if !fresh {
+			return
+		}
+		matched := len(ev.Changes) == 0 && len(ev.Paths) == 0
+		for _, ch := range ev.Changes {
+			if filepath.ToSlash(ch.Path) == "build/.env" || ch.Path == "." {
+				matched = true
+				break
+			}
+		}
+		for _, p := range ev.Paths {
+			if filepath.ToSlash(p) == "build/.env" || p == "." {
+				matched = true
+				break
+			}
+		}
+		if matched {
+			select {
+			case credEventCh <- ev:
+			default:
+			}
+		}
+	})
+	t.Cleanup(unregCredObs)
 	// Real filesystem write ONLY — zero synthetic NotifyCredential calls.
 	testutil.FailErr(t, "rotate build env natively", os.WriteFile(envPath, []byte("TOKEN=native-seam-after-2222\n"), 0o600))
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value > credBefore {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	select {
+	case <-credEventCh:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for fresh native boundary rotation event on build/.env (credBefore=%d)", credBefore.Value)
 	}
-	if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value <= credBefore {
-		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore)
+	if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value <= credBefore.Value {
+		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore.Value)
 	}
 
 	testutil.FailErr(t, "await native rotation", files.Await(ctx, tools.CredentialWait{
