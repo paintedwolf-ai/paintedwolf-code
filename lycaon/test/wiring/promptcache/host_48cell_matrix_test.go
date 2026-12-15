@@ -1200,7 +1200,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ackHandlesCount := 0
 		var missingWireAckHandles []string
 		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer workloadCancel()
+		defer func() {
+			parkedOnce.Do(func() { close(parkedOnWait) })
+			releaseOnce.Do(func() { close(releaseHandlers) })
+			workloadCancel()
+		}()
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
@@ -1472,18 +1476,47 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		})
 
 		// Prove the coordinator parked on wait(all_workers_idle) BEFORE releasing
-		// worker completion, while workers remain in flight.
+		// worker completion, while workers remain in flight. Under host-owned sleep
+		// (SleepMoverHost / loopwake.UserTurnContinues in turn_lifecycle.go:142-145),
+		// the user turn stays open so SessionStatus remains SessionStatusBusy until
+		// the post-wake turn closes out.
+		wfDiag := func(phase string) string {
+			mu.Lock()
+			cCalls := coordCalls
+			mu.Unlock()
+			sleeping := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
+			unacc := len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID))
+			sessStatus := "<err>"
+			if gs, gErr := h.Store.Sessions.Get(context.Background(), sess.ID); gErr == nil && gs != nil {
+				sessStatus = string(gs.Status)
+			}
+			waitOutcome := "<none>"
+			if ms, mErr := h.Store.Transcript.GetMessages(context.Background(), sess.ID); mErr == nil {
+				for _, m := range ms {
+					if m.ToolResult != nil && m.ToolResult.Tool == "wait" {
+						waitOutcome = string(m.ToolResult.Outcome)
+					}
+				}
+			}
+			return fmt.Sprintf("phase=%s sleeping=%v status=%s coord_calls=%d wait_outcome=%s unaccounted=%d", phase, sleeping, sessStatus, cCalls, waitOutcome, unacc)
+		}
 		testutil.WaitFor(t, cellID+" coordinator parked on wait", func() bool {
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("%s coordinator parked on wait: context terminated (%v) [%s]", cellID, err, wfDiag("park"))
+			}
 			if !h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
 				return false
 			}
 			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
-			if sErr != nil || gotSess == nil || gotSess.Status != api.SessionStatusIdle {
+			if sErr != nil {
+				t.Fatalf("%s coordinator parked on wait: read session failed (%v) [%s]", cellID, sErr, wfDiag("park"))
+			}
+			if gotSess == nil || gotSess.Status != api.SessionStatusBusy {
 				return false
 			}
 			tMsgs, mErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
 			if mErr != nil {
-				return false
+				t.Fatalf("%s coordinator parked on wait: read transcript failed (%v) [%s]", cellID, mErr, wfDiag("park"))
 			}
 			for _, m := range tMsgs {
 				if m.ToolResult != nil && m.ToolResult.Tool == "wait" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
@@ -1512,6 +1545,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		}
 		waitForAssistantText(t, ctx, h, sess.ID, "H48 worker fanout complete", 30*time.Second)
 		testutil.WaitFor(t, cellID+" coordinator quiescent after wake closeout", func() bool {
+			if err := ctx.Err(); err != nil {
+				t.Fatalf("%s coordinator quiescent after wake closeout: context terminated (%v) [%s]", cellID, err, wfDiag("quiesce"))
+			}
 			if h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
 				return false
 			}
@@ -1519,7 +1555,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				return false
 			}
 			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
-			return sErr == nil && gotSess != nil && gotSess.Status == api.SessionStatusIdle
+			if sErr != nil {
+				t.Fatalf("%s coordinator quiescent after wake closeout: read session failed (%v) [%s]", cellID, sErr, wfDiag("quiesce"))
+			}
+			return gotSess != nil && gotSess.Status == api.SessionStatusIdle
 		})
 		pairedRec.EndBoot1()
 

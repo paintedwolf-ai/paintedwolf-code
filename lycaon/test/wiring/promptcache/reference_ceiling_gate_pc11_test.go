@@ -2439,9 +2439,10 @@ func measurePC11ScriptedOccurrences(
 	waitRaw, err := literaljson.Marshal(loopwake.WaitToolResult{
 		Status:     "parked",
 		LeaseID:    "00000000-0000-4000-8000-000000000051",
+		Reason:     "Waiting",
 		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
 		WakeAt:     fixedWakeAt.Format(time.RFC3339),
-		TimeoutMS:  60000,
+		TimeoutMS:  loopwake.DefaultWaitSeconds * 1000,
 	})
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
