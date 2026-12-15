@@ -298,11 +298,7 @@ func hasVerificationObjective(rows []progress.Row) bool {
 	return false
 }
 
-// CurrentFailedVerificationRowIDs returns the set of pending progress row IDs
-// whose host-recorded source_tree verification objective has a positive,
-// current (non-stale) failed decision backed by both a receipt identity and a
-// matching current failed durable settlement. Missing settlement reader, lookup
-// errors, unrecognized artifacts, or stale evidence all fail closed.
+// CurrentFailedVerificationRowIDs requires a matching failed settlement on the current source.
 func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api.Session, snap progress.Snapshot) map[string]struct{} {
 	if m == nil || sess == nil || m.settlements == nil || len(snap.Rows) == 0 {
 		return nil
@@ -328,8 +324,8 @@ func (m *Service) CurrentFailedVerificationRowIDs(ctx context.Context, sess *api
 	if len(candidates) == 0 {
 		return nil
 	}
-	currentRev, currentRoot := m.Revision(ctx, m.SourceEvidenceRoot(ctx, sess))
-	if strings.TrimSpace(currentRev) == "" && strings.TrimSpace(currentRoot) == "" {
+	currentRev, currentRoot := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	if strings.TrimSpace(currentRev) == "" || strings.TrimSpace(currentRoot) == "" {
 		return nil
 	}
 	rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)

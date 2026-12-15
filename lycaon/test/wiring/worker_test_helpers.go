@@ -18,9 +18,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ObserveTurnWorkerRoster snapshots the session's live non-closed worker rounds
-// through workerops.Reader.SessionAffordances, matching how promptloop freezes
-// TurnWorkerRoster at turn compilation.
+// ObserveTurnWorkerRoster freezes the rounds visible at turn start.
 func ObserveTurnWorkerRoster(t *testing.T, ctx context.Context, h *Harness, sessionID string) tools.TurnWorkerRoster {
 	t.Helper()
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}

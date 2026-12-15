@@ -78,7 +78,7 @@ func (f *workerFlow) wantPrimary(rel, content string) {
 	}
 }
 
-// invoke executes one coordinator tool call with an explicit frozen turn roster.
+// The supplied roster stays frozen for the simulated turn.
 func (f *workerFlow) invoke(tool string, args map[string]any, roster tools.TurnWorkerRoster) (string, error) {
 	f.t.Helper()
 	call := f.call
@@ -87,8 +87,6 @@ func (f *workerFlow) invoke(tool string, args map[string]any, roster tools.TurnW
 	return f.h.ToolRegistry.Run(f.ctx, tool, args, call)
 }
 
-// run makes one coordinator tool call that must succeed, freezing the live
-// turn worker roster at the start of the simulated coordinator turn.
 func (f *workerFlow) run(tool string, args map[string]any) string {
 	f.t.Helper()
 	out, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))
@@ -96,8 +94,6 @@ func (f *workerFlow) run(tool string, args map[string]any) string {
 	return out
 }
 
-// refused makes one coordinator tool call that must be rejected with code,
-// freezing the live turn worker roster at the start of the simulated turn.
 func (f *workerFlow) refused(tool string, args map[string]any, code string) *toolrejection.ToolReject {
 	f.t.Helper()
 	_, err := f.invoke(tool, args, wiring.ObserveTurnWorkerRoster(f.t, f.ctx, f.h, f.sess.ID))

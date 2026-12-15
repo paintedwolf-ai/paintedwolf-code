@@ -578,9 +578,7 @@ func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, 
 	return nil
 }
 
-// AccountVerdictJobs accounts for each worker job accepted by a committed
-// workflow review verdict, failing closed if dependencies or settled results
-// are missing so verdict publication retries idempotently.
+// Publish the whole accepted set to the progress latch after all receipts are durable.
 func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID string, jobIDs []string) error {
 	if len(jobIDs) == 0 {
 		return nil
@@ -604,34 +602,20 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 		if jobID == "" {
 			return fmt.Errorf("verdict worker accounting received empty job id")
 		}
-		round, ok, err := s.Reader.Records.RoundByJob(ctx, jobID)
+		names, ok, err := s.Reader.Records.NamesByJob(ctx, jobID)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return fmt.Errorf("accepted verdict worker job %s has no worker round", jobID)
-		}
-		rounds, err := s.Reader.Records.Rounds(ctx, actor, round.WorkerID)
-		if err != nil {
-			return err
-		}
-		resultID := ""
-		for _, r := range rounds {
-			if r.JobID == jobID {
-				resultID = strings.TrimSpace(r.ResultID)
-				break
-			}
-		}
-		if resultID == "" {
+		if !ok || names.Handle == "" {
 			return fmt.Errorf("accepted verdict worker job %s has no settled worker result", jobID)
 		}
 		op := workerrecords.Op{ID: "verdict:" + toolCallID + ":" + jobID}
-		if _, err := s.Reader.Records.AccountResult(ctx, actor, op, resultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+		if _, err := s.Reader.Records.AccountResult(ctx, actor, op, names.Handle); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
 			return err
 		}
 		accounted = append(accounted, jobID)
 	}
-	if len(accounted) > 0 && s.Accounted != nil {
+	if s.Accounted != nil {
 		s.Accounted(sessionID, accounted)
 	}
 	return nil

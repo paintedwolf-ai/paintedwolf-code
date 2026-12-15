@@ -64,9 +64,7 @@ func (r Assignments) retainAccepted(ctx context.Context, active *api.WorkflowRun
 	return validated, nil
 }
 
-// acceptedCoverageWorkerJobs derives the exact worker job IDs covered by an
-// accepted verdict from validated coverage facts and current-phase review
-// bindings, excluding unfinished or unreferenced jobs.
+// Coverage can bind earlier work as well as the current reviewers.
 func acceptedCoverageWorkerJobs(facts reviewcoverage.Facts, workers []api.WorkerTask, reviewResultJobs []string) []string {
 	completedByID := make(map[string]struct{}, len(workers))
 	for _, task := range workers {
