@@ -25,10 +25,10 @@ func (c saveCommitter) Recover(ctx context.Context) error {
 	for _, mutation := range mutations {
 		p, err := s.projectBranch(ctx, mutation.ProjectID, mutation.BranchID)
 		if err != nil {
-			if mutation.Status == "prepared" && isCheckoutGone(err) {
+			if mutation.Status == MutationPrepared && isCheckoutGone(err) {
 				document, getErr := s.store.Get(ctx, mutation.DocumentID)
 				if getErr == nil {
-					if settleErr := s.settlePublicationFailure(ctx, document, mutation, "failed", err); settleErr == nil {
+					if settleErr := s.settlePublicationFailure(ctx, document, mutation, MutationFailed, err); settleErr == nil {
 						continue
 					}
 				}
@@ -61,7 +61,7 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 	if err != nil {
 		return err
 	}
-	if mutation.Status == "prepared" {
+	if mutation.Status == MutationPrepared {
 		// Recovery follows the root's current path.
 		root, rootErr := s.liveRootPath(ctx, mutation.ProjectID, mutation.BranchID, mutation.RootID)
 		if rootErr != nil {
@@ -86,7 +86,7 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 		}
 		switch current {
 		case mutation.AfterSHA256:
-			mutation.Status = "file_applied"
+			mutation.Status = MutationFileApplied
 			mutation.UpdatedAt = time.Now().UTC()
 			if err := s.store.UpdateMutation(ctx, mutation); err != nil {
 				return err
@@ -104,7 +104,7 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 	if readErr != nil {
 		return errors.Join(err, readErr)
 	}
-	if settled.Status == "failed" || settled.Status == "conflict" {
+	if settled.Status == MutationFailed || settled.Status == MutationConflict {
 		return nil
 	}
 	return err
@@ -112,7 +112,7 @@ func (c saveCommitter) recoverMutation(ctx context.Context, p *project.Project, 
 
 // An unavailable or changed target ends the intent, not the durable draft.
 func (c saveCommitter) abandonRecovery(ctx context.Context, d *Document, m *Mutation, cause error) error {
-	return c.s.settlePublicationFailure(ctx, d, m, "conflict", cause)
+	return c.s.settlePublicationFailure(ctx, d, m, MutationConflict, cause)
 }
 
 func (c saveCommitter) mutationMatchesDisk(ctx context.Context, m *Mutation) bool {

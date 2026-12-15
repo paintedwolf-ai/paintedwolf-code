@@ -194,7 +194,7 @@ def launch(queue, members, environment, lock_file):
 def request_admissions(queue, plan, requested):
     """One admission per distinct stage declaration, with the shortest estimate among the stages sharing it."""
     from verification_plan import catalog
-    from verification_resources import demand, profile
+    from verification_resources import admission_identity, demand, profile
     data = catalog()
     history = read_history(queue)
     found = {}
@@ -202,7 +202,7 @@ def request_admissions(queue, plan, requested):
         spec = profile(stage, data)
         admission = {"locks": spec["locks"], "shared_locks": spec.get("shared_locks", []),
                      "workers": demand(spec, requested), "estimate": estimate(history, stage["name"])}
-        key = json.dumps({k: admission[k] for k in ("locks", "shared_locks", "workers")}, sort_keys=True)
+        key = json.dumps(admission_identity(admission), sort_keys=True)
         known = found.get(key)
         if known is None or (admission["estimate"] is not None
                              and (known["estimate"] is None or admission["estimate"] < known["estimate"])):

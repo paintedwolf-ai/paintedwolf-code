@@ -1,4 +1,5 @@
 spec_version: "1.0"
 id: PLAN_OUTCOME_COVERAGE
 kind: hint
+x-paintedwolf-category: informational
 message: Which planned outcomes does the evidence so far support?

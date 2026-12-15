@@ -1,9 +1,12 @@
 # Agent-facing approval outcomes render when the tool result is emitted.
-# User notices and guard rejects use separate catalogs.
+# User notices and guard rejects use separate catalogs. ui_visibility is how
+# Den shows a tool result carrying the outcome: the person decided it, so it
+# stays visible.
 
 approval_outcomes:
   # Attached direction arrives separately as user-authority content.
   approval_denied:
+    ui_visibility: normal
     message: >-
       approval denied by the user — the action did not run. Follow attached user
       direction before requesting approval for a corrected action; otherwise wait
@@ -12,6 +15,7 @@ approval_outcomes:
       - id: denied
 
   approval_expired:
+    ui_visibility: normal
     message: >-
       tool approval request expired — no response within the approval window;
       the action did not run. This is a timeout, not a denial: retry the call if
@@ -20,6 +24,7 @@ approval_outcomes:
       - id: expired
 
   approval_canceled:
+    ui_visibility: normal
     message: >-
       tool approval request canceled because the user stopped the session; the
       action did not run. Continue only after a new user request.

@@ -22,8 +22,6 @@ type ErrHistoryCoordinates struct {
 
 func (e *ErrHistoryCoordinates) Error() string { return "recall: " + e.Reason }
 
-const historyVisible = `visibility = 'transcript' AND (kind != 'draft' OR draft_status = 'committed')`
-
 const historyText = `COALESCE(NULLIF(content,''),json_extract(NULLIF(tool_result_json,''),'$.content'),'')`
 
 const historyPreview = `COALESCE(NULLIF(` + historyText + `,''),NULLIF(` + historyCalls + `,'[]'),'')`
@@ -122,7 +120,7 @@ func (s *Service) history(ctx context.Context, req Request) (*Result, error) {
 	if len(page.Entries) == 0 {
 		out.Resolution = ResolutionNoMatchInScope
 		var present bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ? AND "+historyVisible+" LIMIT 1)", req.Caller.SessionID).Scan(&present); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM messages WHERE session_id = ? AND search_visible LIMIT 1)", req.Caller.SessionID).Scan(&present); err != nil {
 			return nil, err
 		}
 		if !present {
@@ -164,7 +162,7 @@ func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *HistoryReq
 	limit = min(limit, MaxLimit)
 	const historyTermMatch = `instr(lower(` + historyPreview + ` || ' ' || ` + historySearchEnvelope + `), ?) > 0`
 	query := `SELECT id, ord, role, substr(` + historyPreview + `,1,120), length(` + historyPreview + `), COALESCE(evidence_handles_json,'[]'), seq
-  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND ` + historyVisible + ` ORDER BY ord LIMIT ?`
+  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND search_visible ORDER BY ord LIMIT ?`
 	args := []any{session, h.AfterOrd, h.ThroughOrd, limit + 1}
 	if terms := strings.Fields(h.Search); len(terms) > 0 {
 		ftsTerms := make([]string, len(terms))
@@ -177,7 +175,7 @@ func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *HistoryReq
 		}
 		args = append(args, limit+1)
 		query = `SELECT id, ord, role, substr(` + historyPreview + `,1,120), length(` + historyPreview + `), COALESCE(evidence_handles_json,'[]'), seq
-  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND ` + historyVisible + `
+  FROM messages WHERE session_id = ? AND ord > ? AND ord <= ? AND search_visible
   AND (rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?) OR (` +
 			historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + ` AND ` +
 			historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + ` AND ` + historyTermMatch + `))
@@ -215,7 +213,7 @@ func historyBody(ctx context.Context, tx *sql.Tx, session string, h *HistoryRequ
 		width = h.BodyRunes
 	}
 	row := tx.QueryRowContext(ctx, `SELECT id, ord, role, substr(`+text+`,?,?), length(`+text+`), COALESCE(evidence_handles_json,'[]'), seq
-  FROM messages WHERE session_id = ? AND id = ? AND ord > ? AND (? = 0 OR ord <= ?) AND `+historyVisible, h.Offset+1, width, session, h.MessageID, h.AfterOrd, h.ThroughOrd, h.ThroughOrd)
+  FROM messages WHERE session_id = ? AND id = ? AND ord > ? AND (? = 0 OR ord <= ?) AND search_visible`, h.Offset+1, width, session, h.MessageID, h.AfterOrd, h.ThroughOrd, h.ThroughOrd)
 	entry, err := scanHistoryEntry(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

@@ -8,12 +8,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
-var requestSlots = []string{"headers.[].value", "auth.username", "auth.password", "body_json", "body_form.[].value", "body_text"}
+// requestSlots are the http_request arguments the schema declares as secret
+// reference slots.
+var requestSlots = secretmatch.HTTPSecretSlots()
 
 type preparedHTTP struct {
 	args map[string]any
@@ -69,7 +72,7 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 				buf, err := base64.StdEncoding.DecodeString(strings.TrimSpace(encoded))
 				user, password, valid := secretmatch.CutBasicCredentials(string(buf))
 				if err == nil && valid && secretmatch.ContainsReferenceToken(string(buf)) {
-					args["auth"] = map[string]any{"scheme": "basic", "username": user, "password": password}
+					args["auth"] = httpaction.BasicAuthArgs(user, password)
 					continue
 				}
 				if secretmatch.ContainsReferenceToken(value) || secretmatch.ContainsReferenceToken(string(buf)) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -287,15 +288,22 @@ func TestHTTPDebugMiddlewareDetectsAResponseThatCrossesTheCapInAnotherWrite(t *t
 	}
 }
 
-func TestRedactHTTPBodyCoversEverySecretFieldName(t *testing.T) {
-	for _, name := range SecretFieldNames() {
-		body := `{"provider":"anthropic","` + name + `":"sk-live-must-not-appear"}`
-		got := RedactCaptureText(body)
-		if strings.Contains(got, "sk-live-must-not-appear") {
-			t.Errorf("RedactCaptureText left %q in cleartext: %s", name, got)
-		}
-		if !strings.Contains(got, `"provider":"anthropic"`) {
-			t.Errorf("RedactCaptureText for %q destroyed non-secret context: %s", name, got)
+func TestRedactHTTPBodyCoversEveryCredentialName(t *testing.T) {
+	names := credentialname.Bundled().Names(credentialname.Field)
+	if len(names) == 0 {
+		t.Fatal("no credential fields selected")
+	}
+	// Equal, ordinary values distinguish key-based redaction from token detection.
+	const value = "ordinary-field-value"
+	for _, name := range names {
+		raw, err := json.Marshal(map[string]string{"provider": value, name: value})
+		testutil.FailErr(t, "encode capture", err)
+		for _, capture := range []string{RedactCaptureText(string(raw)), RedactCaptureJSON(raw)} {
+			var fields map[string]string
+			testutil.FailErr(t, "decode capture", json.Unmarshal([]byte(capture), &fields))
+			if fields[name] != redacted || fields["provider"] != value || len(fields) != 2 {
+				t.Errorf("credential field %q was not selectively redacted", name)
+			}
 		}
 	}
 }

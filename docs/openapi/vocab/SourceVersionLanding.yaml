@@ -1,0 +1,12 @@
+# SourceVersionLanding: where a retained file state's bytes landed. Stored in
+# source_versions.landing.
+name: SourceVersionLanding
+go_package: lycaon/internal/sourceledger
+go_untyped: true
+go_const_prefix: Landing
+description: Where a retained file state's bytes landed.
+values:
+  - id: working_file
+    comment: marks a state the file itself held.
+  - id: editor_document
+    comment: marks a retained, unsaved agent edit.

@@ -68,9 +68,7 @@ func screenVisual(ctx context.Context, gate *visualscreen.Gate, tool string, tct
 func imageRejectFor(err error, data map[string]any) error {
 	var dims *visualscreen.DimensionsError
 	if errors.As(err, &dims) {
-		return &toolrejection.ToolReject{Code: "IMAGE_DIMENSIONS_EXCEEDED", Data: withImageFacts(data, map[string]any{
-			"width": dims.Width, "height": dims.Height, "max_dimension": dims.Max,
-		})}
+		return &toolrejection.ToolReject{Code: "IMAGE_DIMENSIONS_EXCEEDED", Data: withImageFacts(data, dims.Facts())}
 	}
 	if errors.Is(err, visualscreen.ErrImageUndecodable) {
 		return &toolrejection.ToolReject{Code: "IMAGE_CORRUPTED", Data: withImageFacts(data, map[string]any{

@@ -346,7 +346,7 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 				return ownerFailure(err), err
 			}
 			if len(matches) == 0 {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: false, EffectCertainty: toolcontract.NoEffect}, nil
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: false, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 			if newest || oldest {
 				matches = selectProcessAge(matches, newest)

@@ -1,5 +1,6 @@
 """Re-evaluate repository control packages against independently selected release authority."""
 
+from scripts.release_semver import release_channels
 import hashlib
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import stat
 import tempfile
 from urllib.parse import urlsplit
 
+from .native_package_records import SetupFile, SetupPackage, SetupReceipt
+from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_transaction import configuration
 from .repository_setup import package_identity
@@ -34,7 +37,7 @@ def admit_setup(package: Path, checksums: Path, signature: Path, catalog: Path, 
                 source_commit, version, channel, repository_generation, inventory_sha256,
                 base_url, signing_generation, key_fingerprint, rehearsal=False):
     """The controller supplies authority facts after verifying retained server artifact provenance."""
-    if (family not in {"deb", "rpm"} or channel not in {"stable", "preview"}
+    if (family not in setup_packages() or channel not in release_channels()
             or not isinstance(source_commit, str) or not re.fullmatch("[0-9a-f]{40}", source_commit)
             or any(not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
                    for value in [repository_generation, inventory_sha256])):
@@ -85,10 +88,10 @@ def admit_setup(package: Path, checksums: Path, signature: Path, catalog: Path, 
         else:
             deb(retained, native["version"], expected, config)
         size = retained.stat().st_size
-    return {"format_version": 1, "family": family, "source_commit": source_commit, "version": version,
-            "channel": channel, "repository_generation": repository_generation,
-            "inventory_sha256": inventory_sha256, "signing_generation": signing_generation,
-            "key_fingerprint": key_fingerprint, "rehearsal": rehearsal, "published": False,
-            "package": {"file": filename, "sha256": sha, "bytes": size},
-            "installed_files": [{"path": path, "sha256": hashlib.sha256(data).hexdigest()}
-                                for path, data in sorted(expected.items())]}
+    return SetupReceipt(format_version=1, family=family, source_commit=source_commit, version=version,
+            channel=channel, repository_generation=repository_generation,
+            inventory_sha256=inventory_sha256, signing_generation=signing_generation,
+            key_fingerprint=key_fingerprint, rehearsal=rehearsal, published=False,
+            package=SetupPackage(file=filename, sha256=sha, bytes=size),
+            installed_files=[SetupFile(path=path, sha256=hashlib.sha256(data).hexdigest())
+                                for path, data in sorted(expected.items())])

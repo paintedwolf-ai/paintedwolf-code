@@ -7,15 +7,14 @@ import type {
   SecurityFinding,
   SecurityFindingLocation,
 } from "../api/types.ts";
+import {
+  ADVISORY_KIND,
+  CODE_SCAN_STATUS,
+  FINDING_LEVEL,
+  SCAN_COVERAGE_STATUS,
+} from "../api/vocab.generated.ts";
 
-const LEVEL_ORDER: FindingLevel[] = [
-  "critical",
-  "high",
-  "medium",
-  "low",
-  "info",
-  "unknown",
-];
+const LEVEL_ORDER = Object.values(FINDING_LEVEL);
 
 const LEVEL_LABEL: Record<FindingLevel, string> = {
   critical: "Critical",
@@ -33,15 +32,20 @@ export function levelLabel(level?: FindingLevel): string {
 
 export function levelChipClass(level?: FindingLevel): string {
   switch (level) {
-    case "critical":
+    case FINDING_LEVEL.CRITICAL:
       return "den-scans-level--critical";
-    case "high":
+    case FINDING_LEVEL.HIGH:
       return "den-scans-level--high";
-    case "medium":
+    case FINDING_LEVEL.MEDIUM:
       return "den-scans-level--medium";
-    case "low":
+    case FINDING_LEVEL.LOW:
       return "den-scans-level--low";
+    case FINDING_LEVEL.INFO:
+    case FINDING_LEVEL.UNKNOWN:
+    case undefined:
+      return "den-scans-level--info";
     default:
+      level satisfies never;
       return "den-scans-level--info";
   }
 }
@@ -112,7 +116,7 @@ export function formatAdvisory(adv?: AdvisoryRef): string {
 }
 
 export function advisoryKindLabel(adv?: AdvisoryRef): string {
-  return adv?.kind === "malicious_package" ? "Malicious package" : "";
+  return adv?.kind === ADVISORY_KIND.MALICIOUS_PACKAGE ? "Malicious package" : "";
 }
 
 /** Zero-count levels remain visible. */
@@ -165,37 +169,44 @@ export function formatScanTimestamp(iso?: string): string {
 
 export function formatScanStatus(status?: CodeScan["status"], longRunning = false): string {
   switch (status) {
-    case "complete":
+    case CODE_SCAN_STATUS.COMPLETE:
       return "Completed";
-    case "running":
+    case CODE_SCAN_STATUS.RUNNING:
       return longRunning ? "Running longer than usual" : "Running";
-    case "pending":
+    case CODE_SCAN_STATUS.PENDING:
       return "Pending";
-    case "failed":
+    case CODE_SCAN_STATUS.FAILED:
       return "Failed";
-    case "timed_out":
+    case CODE_SCAN_STATUS.TIMED_OUT:
       return "Timed out";
-    case "canceled":
+    case CODE_SCAN_STATUS.CANCELED:
       return "Canceled";
-    case "superseded":
+    case CODE_SCAN_STATUS.SUPERSEDED:
       return "Superseded";
     default:
       return "Unknown";
   }
 }
 
+const COVERAGE_HAS_LIMITATIONS = {
+  complete: false,
+  bounded: true,
+  partial: true,
+  unavailable: true,
+} as const satisfies Record<NonNullable<CodeScan["coverage_status"]>, boolean>;
+
 export function scanHasLimitations(scan: CodeScan): boolean {
-  return scan.coverage_status === "partial" || scan.coverage_status === "bounded" || scan.coverage_status === "unavailable" ||
+  return (scan.coverage_status !== undefined && COVERAGE_HAS_LIMITATIONS[scan.coverage_status]) ||
     (scan.warning_summary?.length ?? 0) > 0 || (scan.warnings?.length ?? 0) > 0;
 }
 
 export function scanEmptyState(scan: CodeScan | null): { title: string; description?: string } {
   if (!scan) return { title: "Select a scan to review findings" };
   if (scan.detail_pruned_at) return { title: "Scan details were pruned", description: "Retention removed this run’s detailed findings. Its summary remains; run a new scan to inspect current findings." };
-  if (scan.status === "pending") {
+  if (scan.status === CODE_SCAN_STATUS.PENDING) {
     return { title: "Scan queued", description: "Waiting to start. Results will load automatically when the run finishes." };
   }
-  if (scan.status === "running") {
+  if (scan.status === CODE_SCAN_STATUS.RUNNING) {
     return { title: scan.long_running ? "Scan is taking longer than usual" : "Scan running",
       description: scan.progress
         ? `${scan.progress.completed} of ${scan.progress.chunks} chunks analyzed · ${scan.progress.files} files. Results will load when the run finishes.`
@@ -206,11 +217,11 @@ export function scanEmptyState(scan: CodeScan | null): { title: string; descript
   } as const;
   if (scan.status in stopped) {
     const title = stopped[scan.status as keyof typeof stopped];
-    return { title, description: scan.error || (scan.status === "superseded"
+    return { title, description: scan.error || (scan.status === CODE_SCAN_STATUS.SUPERSEDED
       ? "A newer run replaced this scan. Select another run to review its results."
       : "This run did not finish. Select another run or start a full scan.") };
   }
-  if (scan.status !== "complete" || scan.coverage_status === "unavailable") {
+  if (scan.status !== CODE_SCAN_STATUS.COMPLETE || scan.coverage_status === SCAN_COVERAGE_STATUS.UNAVAILABLE) {
     return { title: "No findings available", description: scan.error || "This run did not produce a complete analysis. Review the run status and any analysis limitations." };
   }
   if (scanHasLimitations(scan)) {
@@ -220,8 +231,8 @@ export function scanEmptyState(scan: CodeScan | null): { title: string; descript
 }
 
 export function scanFindingsCounts(scan: CodeScan): string {
-  if (scan.status === "pending" || scan.status === "running") return "Results pending";
-  if (scan.status !== "complete") return "No completed results";
+  if (scan.status === CODE_SCAN_STATUS.PENDING || scan.status === CODE_SCAN_STATUS.RUNNING) return "Results pending";
+  if (scan.status !== CODE_SCAN_STATUS.COMPLETE) return "No completed results";
   const raw = scan.findings_count ?? 0;
   const stored = scan.findings_stored ?? scan.findings?.length ?? 0;
   if (raw > 0 && stored > 0 && raw !== stored) {
@@ -256,7 +267,19 @@ export function hintOverlaySnippet(finding: SecurityFinding): string {
     `  ${JSON.stringify(rule)}: ${code}`,
   ].join("\n");
 }
-const ACTIVE_SCAN_STATUSES = new Set<CodeScan["status"]>(["pending", "running"]);
+const SCAN_STATUS_LIFECYCLE = {
+  pending: { active: true, terminal: false },
+  running: { active: true, terminal: false },
+  complete: { active: false, terminal: true },
+  failed: { active: false, terminal: true },
+  timed_out: { active: false, terminal: true },
+  canceled: { active: false, terminal: true },
+  superseded: { active: false, terminal: true },
+} as const satisfies Record<CodeScan["status"], { active: boolean; terminal: boolean }>;
+
+export function isActiveScanStatus(status: CodeScan["status"] | undefined): boolean {
+  return status !== undefined && SCAN_STATUS_LIFECYCLE[status].active;
+}
 
 export function scansWantLiveRefresh(
   history: CodeScan[],
@@ -264,10 +287,10 @@ export function scansWantLiveRefresh(
   selected?: CodeScan | null,
 ): boolean {
   const observed = selected ? [selected, ...history.filter((scan) => scan.id !== selected.id)] : history;
-  if (observed.some((scan) => ACTIVE_SCAN_STATUSES.has(scan.status))) {
+  if (observed.some((scan) => isActiveScanStatus(scan.status))) {
     return true;
   }
-  return !!liveScan && !observed.some((scan) => scan.id === liveScan.scan_id) && ACTIVE_SCAN_STATUSES.has(liveScan.status);
+  return !!liveScan && !observed.some((scan) => scan.id === liveScan.scan_id) && isActiveScanStatus(liveScan.status);
 }
 
 export const SCANS_LIVE_REFRESH_MS = 3000;
@@ -328,14 +351,8 @@ export function liveScanWantsListRefresh(
   return isTerminalScanStatus(status);
 }
 
-function isTerminalScanStatus(status: CodeScan["status"]): boolean {
-  return (
-    status === "complete" ||
-    status === "failed" ||
-    status === "timed_out" ||
-    status === "canceled" ||
-    status === "superseded"
-  );
+export function isTerminalScanStatus(status: CodeScan["status"]): boolean {
+  return SCAN_STATUS_LIFECYCLE[status].terminal;
 }
 
 export function pickDefaultScanId(
@@ -347,7 +364,7 @@ export function pickDefaultScanId(
     return preferLatest;
   }
   return (
-    rows.find((row) => row.status === "complete")?.id ??
+    rows.find((row) => row.status === CODE_SCAN_STATUS.COMPLETE)?.id ??
     rows[0]?.id ??
     null
   );

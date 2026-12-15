@@ -18,7 +18,8 @@ func (m *Service) DeliveredWorkflowPhase(ctx context.Context, sessionID, runID, 
 	since := api.UserIntentBoundary(messages)
 	for i := len(messages) - 1; i >= 0 && i >= since; i-- {
 		msg := messages[i]
-		if msg.Role == api.MessageRoleAssistant && msg.Kind == api.MessageKindCompletionReport && len(msg.ToolCalls) == 0 &&
+		if msg.Role == api.MessageRoleAssistant && msg.Kind == api.MessageKindCompletionReport &&
+			(msg.DraftStatus == "" || msg.DraftStatus == api.DraftStatusCommitted) &&
 			msg.Visibility == api.MessageVisibilityTranscript && msg.WorkflowRunID == runID &&
 			msg.CompletionReport != nil && msg.CompletionReport.Scope == api.CompletionReportScopePhase &&
 			msg.CompletionReport.Phase == phase && (msg.Grounding == nil || !msg.Grounding.EvidenceOptional) {
