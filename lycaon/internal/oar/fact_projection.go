@@ -48,6 +48,11 @@ func activation(gc *GuardContext) map[string]any {
 		for name, value := range gc.Published {
 			out[name] = value
 		}
+		// Enforce the coupled nonblank-summary invariant on the final effective
+		// source-navigation pair after ObservationData and Published overlays.
+		effPolicy, _ := out["paintedwolf.source_nav_policy"].(string)
+		effSummary, _ := out["paintedwolf.source_nav_summary"].(string)
+		out["paintedwolf.source_nav_policy"] = projectedSourceNavPolicy(effPolicy, effSummary)
 		// The operation is the reached native operation beneath command, otherwise
 		// the actual tool. Selectors name it without impersonating a tool call.
 		operation, _ := out["paintedwolf.native_operation"].(string)
@@ -245,11 +250,8 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_path":              gc.Source.ReproducedSourcePath,
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
-		"source_nav_policy":                   gc.Source.SourceNavPolicy,
-		"source_nav_variant":                  gc.Source.SourceNavVariant,
+		"source_nav_policy":                   projectedSourceNavPolicy(gc.Source.SourceNavPolicy, gc.Source.SourceNavSummary),
 		"source_nav_summary":                  gc.Source.SourceNavSummary,
-		"source_nav_path":                     gc.Source.SourceNavPath,
-		"source_nav_pointer":                  gc.Source.SourceNavPointer,
 	}
 	maps.Copy(out, counterActivation(gc))
 	maps.Copy(out, mcpActivation(gc))
@@ -258,6 +260,15 @@ func bareActivation(gc *GuardContext) map[string]any {
 	maps.Copy(out, sessionActivation(gc))
 	maps.Copy(out, workflowActivation(gc))
 	return out
+}
+
+// projectedSourceNavPolicy suppresses source-navigation policy routing when no
+// non-empty summary is present, preserving empty-summary suppression in OAR.
+func projectedSourceNavPolicy(policy, summary string) string {
+	if strings.TrimSpace(summary) == "" {
+		return ""
+	}
+	return policy
 }
 
 // counterActivation projects the per-session counts the engine maintains.

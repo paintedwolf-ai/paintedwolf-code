@@ -1001,3 +1001,22 @@ func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(
 	}
 	svc.Settle(cand, true, true)
 }
+
+func TestPendingNoteHasNoteRequiresNonblankSummary(t *testing.T) {
+	t.Parallel()
+
+	for _, policy := range []string{sourcenav.PolicyAreaContext, sourcenav.PolicyReadContext, sourcenav.PolicyWriteCalls} {
+		empty := sourcenav.PendingNote{Note: sourcenav.Note{Policy: policy, Summary: ""}}
+		if empty.HasNote() {
+			t.Fatalf("%s with empty summary must report HasNote()=false", policy)
+		}
+		whitespace := sourcenav.PendingNote{Note: sourcenav.Note{Policy: policy, Summary: "   \t\n"}}
+		if whitespace.HasNote() {
+			t.Fatalf("%s with whitespace summary must report HasNote()=false", policy)
+		}
+		valid := sourcenav.PendingNote{Note: sourcenav.Note{Policy: policy, Summary: "valid note"}}
+		if !valid.HasNote() {
+			t.Fatalf("%s with nonblank summary must report HasNote()=true", policy)
+		}
+	}
+}

@@ -376,10 +376,20 @@ func (p *testDiskReachPublisher) PublishReach(_ context.Context, req sourcenav.R
 	return "@output/reach/" + name, true
 }
 
-func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
-	ctx := context.Background()
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
+type producerReachFixture struct {
+	root   string
+	outDir string
+	aSrc   []byte
+	ar1    guidance.SourceNavAreaRead
+	ar2    guidance.SourceNavAreaRead
+	ar3    guidance.SourceNavAreaRead
+	docAR  guidance.SourceNavAreaRead
+	pub    *testDiskReachPublisher
+	svc    *sourcenav.Service
+}
 
+func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFixture {
+	t.Helper()
 	root := t.TempDir()
 	pkgDir := filepath.Join(root, "pkg")
 	callerDir := filepath.Join(root, "caller")
@@ -398,7 +408,6 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 	testutil.FailErr(t, "write use.go", os.WriteFile(filepath.Join(callerDir, "use.go"), callerSrc, 0o644))
 	testutil.FailErr(t, "write guide.md", os.WriteFile(filepath.Join(docsDir, "guide.md"), docSrc, 0o644))
 
-	start := time.Now()
 	ar1 := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
 		revision: "rev-a", firstLine: 1, lastLine: 5, captured: aSrc, allowDiskMetadata: true,
@@ -415,7 +424,6 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "docs", fileRel: "docs/guide.md",
 		revision: "rev-doc", firstLine: 1, lastLine: 4, captured: docSrc, allowDiskMetadata: true,
 	})
-
 	if len(docAR.DeclaredCallables) != 0 {
 		t.Fatalf("non-callable control produced DeclaredCallables: %v", docAR.DeclaredCallables)
 	}
@@ -436,114 +444,25 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 	outDir := t.TempDir()
 	pub := &testDiskReachPublisher{dir: outDir}
 	svc := sourcenav.NewService(captures, testAreaManifestProvider{manifest: manifest}, pub)
+	return producerReachFixture{
+		root: root, outDir: outDir, aSrc: aSrc,
+		ar1: ar1, ar2: ar2, ar3: ar3, docAR: docAR, pub: pub, svc: svc,
+	}
+}
 
-	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: outDir,
-		TurnID:           "turn-1",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-1",
-			TurnID:       "turn-1",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{ar1, ar2, ar3},
-		},
-	})
-	elapsed := time.Since(start)
-	t.Logf("producer + Prepare (area reach) elapsed=%v", elapsed)
-	if !ok {
-		t.Fatalf("expected SOURCE_AREA_CONTEXT candidate")
-	}
-	if cand.Note.Policy != sourcenav.PolicyAreaContext {
-		t.Fatalf("policy = %q, want %q", cand.Note.Policy, sourcenav.PolicyAreaContext)
-	}
-	if cand.Note.DistinctFiles != 1 || cand.Note.DistinctSites != 2 || !cand.Note.CoverageComplete {
-		t.Fatalf("unexpected reach counts: files=%d sites=%d complete=%v summary=%q",
-			cand.Note.DistinctFiles, cand.Note.DistinctSites, cand.Note.CoverageComplete, cand.Note.Summary)
-	}
-	if !strings.HasPrefix(cand.Note.Pointer, "@output/reach/") {
-		t.Fatalf("expected @output/reach/ pointer, got %q", cand.Note.Pointer)
-	}
-	bodyBytes, err := os.ReadFile(pub.last)
-	testutil.FailErr(t, "read published reach output", err)
-	body := string(bodyBytes)
-	if !strings.Contains(body, "caller/use.go") || !strings.Contains(body, "Alpha") || !strings.Contains(body, "Beta") {
-		t.Fatalf("published reach output missing expected caller or merged declarations:\n%s", body)
-	}
-
-	// Suppressed/disabled policy control: lines delivered, note suppressed (true, false)
-	// must leave the area unclaimed for retry; subsequent real delivery (true, true)
-	// must claim the area and deduplicate a third request in the same session.
-	svc.Settle(cand, true, false)
-	cand2, ok2 := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: outDir,
-		TurnID:           "turn-2",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-2",
-			TurnID:       "turn-2",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{ar1, ar3},
-		},
-	})
-	if !ok2 {
-		t.Fatalf("expected area to remain available after suppressed note delivery")
-	}
-	svc.Settle(cand2, true, true)
-	if dupCand, okDup := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: outDir,
-		TurnID:           "turn-2b",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-2b",
-			TurnID:       "turn-2b",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{ar1, ar3},
-		},
-	}); okDup {
-		t.Fatalf("expected area to be deduplicated after real delivery, got %+v", dupCand.Note)
-	}
-
-	// Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
-	docCand, okDoc := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID:        "sess-1",
-		ProjectID:        "proj1",
-		SessionOutputDir: outDir,
-		TurnID:           "turn-3",
-		CallerID:         "coordinator",
-		Observation: guidance.SourceNavObservation{
-			InvocationID: "inv-3",
-			TurnID:       "turn-3",
-			CallerID:     "coordinator",
-			AreaReads:    []guidance.SourceNavAreaRead{docAR},
-		},
-	})
-	if !okDoc {
-		t.Fatalf("expected area note for non-callable control")
-	}
-	if docCand.Note.DistinctFiles != 0 || docCand.Note.DistinctSites != 0 || docCand.Note.Pointer != "" {
-		t.Fatalf("non-callable control should not publish reach: %+v", docCand.Note)
-	}
-	svc.Settle(docCand, true, true)
-
-	// 3. Rendered overlay control: unknown counts (CountsKnown=false) must be omitted
-	// from both the note summary and reach header while preserving actual caller evidence.
+func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, fx producerReachFixture) {
+	t.Helper()
 	overlayAR := collectBoundedAreaRead(ctx, areaReadInput{
-		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
-		revision: "rev-a", firstLine: 1, lastLine: 5, captured: aSrc, allowDiskMetadata: false,
+		rootID: "r1", viewRoot: fx.root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
+		revision: "rev-a", firstLine: 1, lastLine: 5, captured: fx.aSrc, allowDiskMetadata: false,
 	})
 	if overlayAR.CountsKnown {
 		t.Fatalf("expected CountsKnown=false when allowDiskMetadata=false")
 	}
-	ovCand, okOv := svc.Prepare(ctx, sourcenav.EvaluateInput{
+	ovCand, okOv := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        "sess-overlay",
 		ProjectID:        "proj1",
-		SessionOutputDir: outDir,
+		SessionOutputDir: fx.outDir,
 		TurnID:           "turn-ov",
 		CallerID:         "coordinator",
 		Observation: guidance.SourceNavObservation{
@@ -562,13 +481,114 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 	if ovCand.Note.DistinctFiles != 1 || ovCand.Note.DistinctSites != 1 || !strings.HasPrefix(ovCand.Note.Pointer, "@output/reach/") {
 		t.Fatalf("overlay note lost caller evidence: %+v", ovCand.Note)
 	}
-	ovBodyBytes, err := os.ReadFile(pub.last)
+	ovBodyBytes, err := os.ReadFile(fx.pub.last)
 	testutil.FailErr(t, "read overlay reach output", err)
 	ovBody := string(ovBodyBytes)
 	if strings.Contains(ovBody, "direct_files=0") || !strings.Contains(ovBody, "caller/use.go") {
 		t.Fatalf("overlay reach header leaked zero count or missed caller:\n%s", ovBody)
 	}
-	svc.Settle(ovCand, true, true)
+	fx.svc.Settle(ovCand, true, true)
+}
+
+func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
+	ctx := context.Background()
+	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	start := time.Now()
+	fx := seedProducerReachFixture(t, ctx)
+
+	cand, ok := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "sess-1",
+		ProjectID:        "proj1",
+		SessionOutputDir: fx.outDir,
+		TurnID:           "turn-1",
+		CallerID:         "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-1",
+			TurnID:       "turn-1",
+			CallerID:     "coordinator",
+			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar2, fx.ar3},
+		},
+	})
+	t.Logf("producer + Prepare (area reach) elapsed=%v", time.Since(start))
+	if !ok || cand.Note.Policy != sourcenav.PolicyAreaContext {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT candidate, got ok=%v policy=%q", ok, cand.Note.Policy)
+	}
+	if cand.Note.DistinctFiles != 1 || cand.Note.DistinctSites != 2 || !cand.Note.CoverageComplete {
+		t.Fatalf("unexpected reach counts: files=%d sites=%d complete=%v summary=%q",
+			cand.Note.DistinctFiles, cand.Note.DistinctSites, cand.Note.CoverageComplete, cand.Note.Summary)
+	}
+	if !strings.HasPrefix(cand.Note.Pointer, "@output/reach/") {
+		t.Fatalf("expected @output/reach/ pointer, got %q", cand.Note.Pointer)
+	}
+	bodyBytes, err := os.ReadFile(fx.pub.last)
+	testutil.FailErr(t, "read published reach output", err)
+	body := string(bodyBytes)
+	if !strings.Contains(body, "caller/use.go") || !strings.Contains(body, "Alpha") || !strings.Contains(body, "Beta") {
+		t.Fatalf("published reach output missing expected caller or merged declarations:\n%s", body)
+	}
+
+	// Suppressed/disabled policy control: lines delivered, note suppressed (true, false)
+	// must leave the area unclaimed for retry; subsequent real delivery (true, true)
+	// must claim the area and deduplicate a third request in the same session.
+	fx.svc.Settle(cand, true, false)
+	cand2, ok2 := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "sess-1",
+		ProjectID:        "proj1",
+		SessionOutputDir: fx.outDir,
+		TurnID:           "turn-2",
+		CallerID:         "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-2",
+			TurnID:       "turn-2",
+			CallerID:     "coordinator",
+			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar3},
+		},
+	})
+	if !ok2 {
+		t.Fatalf("expected area to remain available after suppressed note delivery")
+	}
+	fx.svc.Settle(cand2, true, true)
+	if dupCand, okDup := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "sess-1",
+		ProjectID:        "proj1",
+		SessionOutputDir: fx.outDir,
+		TurnID:           "turn-2b",
+		CallerID:         "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-2b",
+			TurnID:       "turn-2b",
+			CallerID:     "coordinator",
+			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar3},
+		},
+	}); okDup {
+		t.Fatalf("expected area to be deduplicated after real delivery, got %+v", dupCand.Note)
+	}
+
+	// Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
+	docCand, okDoc := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "sess-1",
+		ProjectID:        "proj1",
+		SessionOutputDir: fx.outDir,
+		TurnID:           "turn-3",
+		CallerID:         "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-3",
+			TurnID:       "turn-3",
+			CallerID:     "coordinator",
+			AreaReads:    []guidance.SourceNavAreaRead{fx.docAR},
+		},
+	})
+	if !okDoc {
+		t.Fatalf("expected area note for non-callable control")
+	}
+	if docCand.Note.DistinctFiles != 0 || docCand.Note.DistinctSites != 0 || docCand.Note.Pointer != "" {
+		t.Fatalf("non-callable control should not publish reach: %+v", docCand.Note)
+	}
+	fx.svc.Settle(docCand, true, true)
+
+	// Rendered overlay control: unknown counts omitted while preserving actual caller evidence.
+	assertOverlayUnknownCountsPreserveReach(t, ctx, fx)
 }
 
 func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
