@@ -129,29 +129,37 @@ func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []delive
 
 type foregroundClockKey struct{}
 type foregroundClock struct {
+	started      time.Time
 	now          func() time.Time
 	withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)
 }
 
-// WithForegroundClock keeps capture, rendering and optional publication on
-// one clock for the invocation. It does not govern background subscriptions.
+// WithForegroundClock starts a foreground stage on one clock for admission,
+// elapsed work, and the deadline. Background subscriptions use their own budget.
 // An incomplete pair would mix clock domains, so leave the parent unchanged.
 func WithForegroundClock(ctx context.Context, now func() time.Time, withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)) context.Context {
 	if now == nil || withDeadline == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, foregroundClockKey{}, foregroundClock{now, withDeadline})
+	return context.WithValue(ctx, foregroundClockKey{}, foregroundClock{now: now, withDeadline: withDeadline, started: now()})
 }
 
 func clockFor(ctx context.Context) foregroundClock {
 	if c, ok := ctx.Value(foregroundClockKey{}).(foregroundClock); ok {
 		return c
 	}
-	return foregroundClock{time.Now, context.WithDeadline}
+	return foregroundClock{now: time.Now, withDeadline: context.WithDeadline}
 }
 
 // ForegroundNow measures only active navigation work on this invocation.
 func ForegroundNow(ctx context.Context) time.Time { return clockFor(ctx).now() }
+
+// ForegroundElapsed measures a stage admitted by ForegroundBudget.Begin,
+// including deadline setup but excluding idle time between stages.
+func ForegroundElapsed(ctx context.Context) time.Duration {
+	clock := clockFor(ctx)
+	return clock.now().Sub(clock.started)
+}
 
 // ForegroundActive also detects expiration before a timer callback runs.
 func ForegroundActive(ctx context.Context) bool {
@@ -186,7 +194,8 @@ func (b ForegroundBudget) Begin(ctx context.Context, nav *guidance.SourceNavObse
 		remaining = min(remaining, b.Limit)
 	}
 	clock := clockFor(ctx)
-	now := clock.now()
+	ctx = WithForegroundClock(ctx, clock.now, clock.withDeadline)
+	now := clockFor(ctx).started
 	if nav.CaptureDeadline.IsZero() {
 		nav.CaptureDeadline = now.Add(available)
 	}

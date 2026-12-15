@@ -418,12 +418,11 @@ func collectOptionalAreaRead(
 		}
 		return
 	}
-	areaStart := sourcenav.ForegroundNow(ctx)
 	in.allowRead = func(targetAbs string) bool {
 		return run.tc.CheckPathPolicy(areaCtx, targetAbs, false) == nil
 	}
 	area := collectAreaDiskMetadata(areaCtx, in, lang, declaredCallables)
-	nav.CaptureWorkElapsed += sourcenav.ForegroundNow(ctx).Sub(areaStart)
+	nav.CaptureWorkElapsed += sourcenav.ForegroundElapsed(areaCtx)
 	areaCancel()
 	if area.ObservedLines > 0 {
 		nav.AreaReads = append(nav.AreaReads, area)
@@ -478,12 +477,11 @@ func (pool readParsePool) record(ctx context.Context, nav *guidance.SourceNavObs
 		return readParseResult{}, false
 	}
 	defer cancel()
-	started := sourcenav.ForegroundNow(ctx)
 	if source, parsed, ok := nav.LookupReadCache(in.rootID, in.viewID, in.fileRel, in.revision); ok {
 		in.captured, in.reusedParsed = source, parsed
 	}
 	result, completed := pool.capture(parseCtx, in)
-	nav.CaptureWorkElapsed += sourcenav.ForegroundNow(ctx).Sub(started)
+	nav.CaptureWorkElapsed += sourcenav.ForegroundElapsed(parseCtx)
 	if !sourcenav.ForegroundActive(parseCtx) {
 		nav.CaptureWorkElapsed = max(nav.CaptureWorkElapsed, sourcenav.DefaultForegroundBudget)
 		return readParseResult{}, false

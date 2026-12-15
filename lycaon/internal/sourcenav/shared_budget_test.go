@@ -411,7 +411,7 @@ func TestForegroundAdmissionAcrossStages(t *testing.T) {
 			t.Fatal("expired parse still active")
 		}
 		budget := sourcenav.ForegroundBudget{Total: 4 * tick, Reserve: tick, Limit: tick}
-		nav.CaptureWorkElapsed = tick
+		nav.CaptureWorkElapsed = sourcenav.ForegroundElapsed(ctx)
 		area, release, ok := budget.Begin(t.Context(), &nav)
 		if !ok {
 			t.Fatal("area scan refused")
@@ -421,8 +421,8 @@ func TestForegroundAdmissionAcrossStages(t *testing.T) {
 			t.Fatalf("area deadline %v", end)
 		}
 		<-area.Done()
+		nav.CaptureWorkElapsed += sourcenav.ForegroundElapsed(area)
 		time.Sleep(total)
-		nav.CaptureWorkElapsed = 2 * tick
 		budget.Limit = 0
 		evaluation, finish, ok := budget.Begin(t.Context(), &nav)
 		if !ok {
