@@ -22,6 +22,7 @@ var databaseTopologies = [][]databaseAxis{
 	{{"Draft", "db", "Draft.db", `"$db/Draft.db"`, true, false}},
 	{{"Agent Folder", "db", "Agent Folder.db", `"$db/Agent Folder.db"`, true, false}},
 	{{"restricted", "db", "restricted.db", `"$db/restricted.db"`, false, true}, {"src", "db", "src.db", `"$db/src.db"`, false, false}, {"lib", "db", "lib.db", `"$db/lib.db"`, true, false}},
+	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, false, false}},
 	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, true, false}},
 	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false}},
 	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
@@ -134,7 +135,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 
 				first := true
-				inline, fallback := false, false
+				inline, fallback, query := false, false, false
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
 					code := claim.PythonOperand
@@ -165,9 +166,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					if code != expected || claim.PythonHelp != (want && !example) {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
-					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != claim.Example {
-						return fmt.Errorf("database projection %s omitted executable example", label)
-					}
+					query = query || claim.Example
 					if claim.Purpose != (shown && first && arm == prompts.DatabasePurpose) {
 						return fmt.Errorf("database purpose mismatched %s", label)
 					}
@@ -175,10 +174,10 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample)
-				if len(roots) > 0 && strings.Contains(rendered, `ls "$`+roots[0].namespace+`"/*.db`) != (taught && pk.list) {
-					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
+				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list, query); err != nil {
+					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
 				}
-				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
+				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
 				}
 				sum.DatabaseCells++
