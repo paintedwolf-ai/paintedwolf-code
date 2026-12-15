@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/execution"
+	"github.com/lycaon/lycaon/internal/session/limits"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -48,11 +49,12 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	folders := scratch.New(t.TempDir())
 	execMgr := &execution.Lifetime{}
 	execMgr.SetScratch(folders)
+	limSvc := &limits.Service{}
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 	dest := scratchexport.Destination{RelPath: "out.json", DisplayPath: "@scratch/out.json"}
 
 	// 1. Nil session store fails closed.
-	svcNoStore := New(nil, nil, nil, nil, nil, nil, execMgr)
+	svcNoStore := New(nil, nil, nil, limSvc, nil, nil, execMgr)
 	svcNoStore.SetScratchExport(exportSvc)
 	if svcNoStore.ScratchExport() != exportSvc {
 		t.Fatal("ScratchExport did not return installed service")
@@ -70,7 +72,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 		stubSessionStore: stubSessionStore{sessions: map[string]*api.Session{"worker-1": worker}},
 		auth:             sessionstore.RootAuthority{RootSessionID: "root-1", Mode: api.SessionModeAsk},
 	}
-	svcAsk := New(askStore, nil, nil, nil, nil, nil, execMgr)
+	svcAsk := New(askStore, nil, nil, limSvc, nil, nil, execMgr)
 	svcAsk.SetScratchExport(exportSvc)
 	tcAsk, err := svcAsk.Build(ctx, worker, "implementer", inject.Machine{})
 	testutil.FailErr(t, "Build under Ask root", err)
@@ -79,7 +81,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	}
 
 	errStore := stubResolverStore{err: errors.New("db unavailable")}
-	svcErr := New(errStore, nil, nil, nil, nil, nil, execMgr)
+	svcErr := New(errStore, nil, nil, limSvc, nil, nil, execMgr)
 	svcErr.SetScratchExport(exportSvc)
 	tcErr, err := svcErr.Build(ctx, worker, "implementer", inject.Machine{})
 	testutil.FailErr(t, "Build with resolver error", err)
@@ -91,7 +93,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 		stubSessionStore: stubSessionStore{sessions: map[string]*api.Session{"worker-1": worker}},
 		auth:             sessionstore.RootAuthority{RootSessionID: "root-1", Mode: api.SessionModeAgent},
 	}
-	svcAgent := New(agentStore, nil, nil, nil, nil, nil, execMgr)
+	svcAgent := New(agentStore, nil, nil, limSvc, nil, nil, execMgr)
 	svcAgent.SetScratchExport(exportSvc)
 	tcAgent, err := svcAgent.Build(ctx, worker, "implementer", inject.Machine{})
 	testutil.FailErr(t, "Build under Agent root", err)
@@ -105,7 +107,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 		"root-agent": {ID: "root-agent", Mode: api.SessionModeAgent},
 		"child-ok":   {ID: "child-ok", ParentSessionID: "root-agent", Mode: api.SessionModeAgent},
 	}}
-	svcFallback := New(fallbackAsk, nil, nil, nil, nil, nil, execMgr)
+	svcFallback := New(fallbackAsk, nil, nil, limSvc, nil, nil, execMgr)
 	svcFallback.SetScratchExport(exportSvc)
 
 	tcChildAsk, err := svcFallback.Build(ctx, fallbackAsk.sessions["child-ask"], "implementer", inject.Machine{})

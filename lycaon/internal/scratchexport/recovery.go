@@ -32,11 +32,7 @@ type RecoveryReport struct {
 // outcomes, settles quota exactly once, and removes ONLY abandoned temp files
 // matching the exact validated private path and entry identity. When cleanup or
 // outcome persistence fails, recovery evidence is preserved on disk.
-//nolint:contextcheck // defensive nil-context fallback at public API boundary
 func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string) (RecoveryReport, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	var report RecoveryReport
 	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
 	scratchRoot = strings.TrimSpace(scratchRoot)
