@@ -168,6 +168,24 @@ def settle_startup_overview(user_session_env: list[str], home: Path) -> str:
     raise OSError(f'hosted GNOME startup Overview did not become inactive: {last_state!r}') from last_error
 
 
+def prepare_software_motion(home: Path, account) -> None:
+    """Keep the software desktop still by default but let the motion case opt in."""
+    # Shell inhibits animations on software renderers, even when the user
+    # enables them. Its X11 launch option removes that inhibition while
+    # St.Settings still honors the real enable-animations preference.
+    config = home / '.config'
+    unit = config / 'systemd/user/org.gnome.Shell@x11.service.d'
+    config.mkdir(mode=0o700)
+    fresh(unit / 'paintedwolf-motion.conf',
+          '[Service]\nExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
+    os.chown(config, account.pw_uid, account.pw_gid)
+    # Seed only this new account, before GDM starts. Never inherit the
+    # runner's D-Bus, dconf or XDG paths.
+    run(['runuser', '-u', USER, '--', 'env', '-i', 'PATH=/usr/bin:/bin', 'HOME=' + str(home),
+         'dbus-run-session', '--', 'gsettings', 'set', 'org.gnome.desktop.interface',
+         'enable-animations', 'false'], cwd=home, timeout=15)
+
+
 def prepare(checkout: Path, output: Path, controller_commit: str | None = None) -> dict:
     validate_host(os.environ, os.getuid(), platform.machine(), release())
     selected = selected_controller(os.environ, controller_commit)
@@ -231,6 +249,7 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
     fresh(Path('/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override'),
           GNOME_NO_LOCK_SCHEMA_OVERRIDE)
     run(['glib-compile-schemas', '/usr/share/glib-2.0/schemas'], timeout=60)
+    prepare_software_motion(home, account)
     run(['systemctl', 'restart', 'gdm3'])
     probe = ('import json; from linux_release.campaign.environment import graphical_session; '
              'print(json.dumps(graphical_session()))')
@@ -303,6 +322,7 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
     fresh(marker, json.dumps({'format_version': 1, 'desktop': 'gnome', 'package': '/opt/painted-wolf-code'}) + '\n')
     result = desktop_record(os.environ, selected, controller, session, account)
     result['session_lock_state'] = session_lock_state
+    result['software_motion'] = {'shell_option': '--force-animations', 'initial_enable_animations': False}
     result['install_parent_preparation'] = install_parent
     result['shared_parent_preparation'] = shared_parent
     result['desktop_parent_preparation'] = desktop_parents

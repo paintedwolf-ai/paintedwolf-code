@@ -156,7 +156,7 @@ class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'runuser', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
@@ -164,21 +164,24 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(host.calls[5][0][-2:], [str(host.checkout), str(host.controller)])
             self.assertEqual(host.calls[7][0], ['chown', '-R', '1001:1001', str(host.controller)])
             self.assertEqual(host.calls[8][0], ['glib-compile-schemas', '/usr/share/glib-2.0/schemas'])
-            self.assertEqual(host.calls[9][0], ['systemctl', 'restart', 'gdm3'])
-            self.assertEqual(host.calls[10][0][:3], ['runuser', '-u', USER])
-            self.assertEqual(host.calls[10][2], host.home)
-            gsettings_calls = [args[-3:] for args, _, _ in host.calls[11:15]]
+            self.assertEqual(host.calls[9][0], ['runuser', '-u', USER, '--', 'env', '-i', 'PATH=/usr/bin:/bin',
+                'HOME=' + str(host.home), 'dbus-run-session', '--', 'gsettings', 'set',
+                'org.gnome.desktop.interface', 'enable-animations', 'false'])
+            self.assertEqual(host.calls[10][0], ['systemctl', 'restart', 'gdm3'])
+            self.assertEqual(host.calls[11][0][:3], ['runuser', '-u', USER])
+            self.assertEqual(host.calls[11][2], host.home)
+            gsettings_calls = [args[-3:] for args, _, _ in host.calls[12:16]]
             self.assertEqual(gsettings_calls, [
                 ['org.gnome.desktop.session', 'idle-delay', 'uint32 0'],
                 ['org.gnome.desktop.screensaver', 'lock-enabled', 'false'],
                 ['org.gnome.desktop.screensaver', 'idle-activation-enabled', 'false'],
                 ['org.gnome.desktop.lockdown', 'disable-lock-screen', 'true'],
             ])
-            self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[15][0])
-            self.assertIn('org.gnome.Shell', host.calls[16][0])
-            self.assertIn('OverviewActive', host.calls[16][0])
-            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[16][0])
-            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[17][0])
+            self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[16][0])
+            self.assertIn('org.gnome.Shell', host.calls[17][0])
+            self.assertIn('OverviewActive', host.calls[17][0])
+            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[17][0])
+            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[18][0])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
@@ -192,6 +195,10 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(written['/etc/sudoers.d/paintedwolf-qualification'], (USER + ' ALL=(ALL) NOPASSWD: ALL\n', 0o440))
             self.assertEqual(written['/etc/X11/xorg.conf.d/20-paintedwolf-qualification.conf'][0], desktop.XORG)
             self.assertIn('Session=gnome-xorg\n', written['/var/lib/AccountsService/users/' + USER][0])
+            dropin = host.home / '.config/systemd/user/org.gnome.Shell@x11.service.d/paintedwolf-motion.conf'
+            self.assertEqual(written[str(dropin)][0].splitlines(),
+                             ['[Service]', 'ExecStart=', 'ExecStart=/usr/bin/gnome-shell --force-animations'])
+            self.assertFalse(result['software_motion']['initial_enable_animations'])
             self.assertEqual(written[str(host.home / '.dmrc')][0], '[Desktop]\nSession=gnome-xorg\n')
             self.assertEqual(json.loads(written['/etc/paintedwolf-qualification.json'][0]),
                              {'format_version': 1, 'desktop': 'gnome', 'package': '/opt/painted-wolf-code'})
@@ -207,6 +214,13 @@ class PrepareTests(unittest.TestCase):
             apt_install = [args for args, _, _ in host.calls if args[:2] == ['apt-get', 'install']]
             self.assertTrue(apt_install and 'libxres1' in apt_install[0])
             self.assertIn('gir1.2-gtk-3.0', apt_install[0])
+
+    def test_existing_account_settings_are_never_replaced(self):
+        with Host() as host:
+            (host.home / '.config').mkdir()
+            with self.assertRaises(FileExistsError):
+                host.prepare()
+            self.assertNotIn('systemctl', host.commands())
 
     def test_prepare_unlocks_session_when_session_id_is_present(self):
         with Host(session={**SESSION, 'id': '2'}) as host:

@@ -36,7 +36,7 @@ def _solid_png(rgb: tuple[int, int, int], size: tuple[int, int] = (40, 20)) -> b
 
 def _fake_app(session: dict | None = None):
     app = MagicMock()
-    app.observations = {"session": session or {"Type": "x11", "Display": ":0"}}
+    app.observations = {"capture_complete": True, "session": session or {"Type": "x11", "Display": ":0"}}
     app.__enter__.return_value = app
     app.__exit__.return_value = False
     app.streams.return_value = {"stdout": b"", "stderr": b""}
@@ -60,7 +60,7 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
                 patch.object(media, "_run_reduced_motion", side_effect=CaseFailed("motion baseline unavailable")):
             with self.assertRaises(CaseFailed) as captured:
                 contrast._run_contrast_and_reduced_motion(BINDING)
-        self.portal_session.assert_called_once_with({"User": "1000"}, binding=BINDING, restart_portal=True)
+        self.portal_session.assert_called_once_with({"User": "1000"}, binding=BINDING, restart_service=True, restart_portal=True)
         self.assertEqual(captured.exception.observations["contrast"], measured)
         self.assertFalse(captured.exception.observations["sub_assertions"]["reduced_motion_comparison_verified"])
 
@@ -205,6 +205,29 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
             self.assertEqual(obs["reduced_motion"]["interaction_source"], "binding_animator")
             self.assertEqual(hc_state["value"], "false")
             self.assertEqual(anim_state["value"], "true")
+
+    def test_motion_requires_both_live_surfaces_and_restores_the_original_preference(self):
+        binding = {**BINDING, "reduced_motion_animator": lambda _app: nullcontext()}
+        for missing, changed, restored in ((True, False, "false"), (False, True, "false"), (False, False, "true")):
+            events = []
+            app_on, app_off = _fake_app(), _fake_app()
+            if changed:
+                app_off.observations["capture_complete"] = False
+            with (
+                self.subTest(missing=missing, incomplete=changed, restored=restored),
+                patch.object(a11y, "require_owned_guest"),
+                patch.object(a11y, "graphical_session", return_value={"Type": "x11"}),
+                patch.object(a11y, "_gsettings_get", side_effect=["false", restored]),
+                patch.object(a11y, "_gsettings_set", side_effect=lambda *a, **kw: events.append(a[-1])),
+                patch.object(a11y, "_portal_read", side_effect=["(<true>,)", "(<false>,)"]),
+                patch.object(a11y, "InstalledApp", side_effect=[app_on, app_off]),
+                patch.object(a11y, "interactive_window", side_effect=lambda _: events.append("surface")),
+                patch.object(a11y, "_capture_frame_diffs",
+                             side_effect=[[{"changed_pixels": 2}], [] if missing else [{"changed_pixels": 0}]]),
+            ):
+                with self.assertRaises(CaseFailed):
+                    media._run_reduced_motion(binding)
+                self.assertEqual(events, ["true", "surface", "false", "surface", "false"])
 
     def test_contrast_negative_controls_fail_closed(self):
         hc_state = {"value": "false"}
