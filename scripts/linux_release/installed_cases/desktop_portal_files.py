@@ -300,20 +300,35 @@ def _click_open_folder(ui: DesktopUI) -> str:
     raise failure
 
 
-def _atspi_node_actionable(node: object, pyatspi_mod: object) -> bool:
-    if hasattr(node, "getState"):
-        state = node.getState()
-        for attr, expected in (
-            ("STATE_DEFUNCT", False),
-            ("STATE_SHOWING", True),
-            ("STATE_SENSITIVE", True),
-            ("STATE_ENABLED", True),
-        ):
-            flag = getattr(pyatspi_mod, attr, None)
-            if flag is not None and bool(state.contains(flag)) != expected:
-                return False
-        return True
-    return bool(getattr(node, "_visible", True))
+def _gtk4_portal_pid(app) -> int | None:
+    if (str(getattr(app, "toolkitName", "")).lower() != "gtk"
+            or not re.fullmatch(r"4\.\d+(?:\.\d+)?", str(getattr(app, "toolkitVersion", "")))):
+        return None
+    pid = app.get_process_id()
+    if type(pid) is not int or pid <= 0:
+        return None
+    proc = Path("/proc") / str(pid)
+    try:
+        if (proc.stat().st_uid == os.getuid()
+                and (proc / "exe").readlink() == Path("/usr/libexec/xdg-desktop-portal-gnome")):
+            return pid
+    except OSError:
+        pass
+    return None
+
+
+def _atspi_node_actionable(node, api, gtk4_pid: int | None = None) -> bool:
+    if not hasattr(node, "getState"):
+        return False
+    state = node.getState()
+    if (state.contains(api.STATE_DEFUNCT) or not state.contains(api.STATE_SHOWING)
+            or not state.contains(api.STATE_SENSITIVE)):
+        return False
+    # GTK4 reports disabled buttons by clearing SENSITIVE. Its AT-SPI
+    # context does not export ENABLED, unlike the legacy GTK3 backend.
+    if gtk4_pid is not None:
+        return node.get_process_id() == gtk4_pid and state.contains(api.STATE_VISIBLE)
+    return state.contains(api.STATE_ENABLED)
 
 
 def _click_portal_atspi_cancel() -> bool:
@@ -323,8 +338,15 @@ def _click_portal_atspi_cancel() -> bool:
 
         desktop = pyatspi.Registry.getDesktop(0)
         for i in range(desktop.childCount):
-            app = desktop.getChildAtIndex(i)
-            if app is None or "portal" not in (app.name or "").lower():
+            try:
+                app = desktop.getChildAtIndex(i)
+                if app is None:
+                    continue
+                gtk4_pid = _gtk4_portal_pid(app)
+                if gtk4_pid is None and "portal" not in (app.name or "").lower():
+                    continue
+            except Exception:
+                # A stale, unrelated desktop entry must not hide the chooser.
                 continue
             stack = [app]
             seen = 0
@@ -334,7 +356,7 @@ def _click_portal_atspi_cancel() -> bool:
                     continue
                 seen += 1
                 is_cancel = cur.getRole() == pyatspi.ROLE_PUSH_BUTTON and (cur.name or "").strip() in _PORTAL_CANCEL_LABELS
-                if is_cancel and _atspi_node_actionable(cur, pyatspi):
+                if is_cancel and _atspi_node_actionable(cur, pyatspi, gtk4_pid):
                     action = cur.queryAction()
                     if getattr(action, "nActions", 1) >= 1 and action.doAction(0) is True:
                         return True
@@ -442,7 +464,7 @@ def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_di
         portal_app = None
         for i in range(desktop.childCount):
             cand = desktop.getChildAtIndex(i)
-            if cand is not None and "portal" in (cand.name or "").lower():
+            if cand is not None and (_gtk4_portal_pid(cand) is not None or "portal" in (cand.name or "").lower()):
                 portal_app = cand
                 break
         if portal_app is not None:
@@ -457,8 +479,9 @@ def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_di
                 (n for n in nodes2 if target_dir.name == (getattr(n, "name", "") or "").strip()),
                 None,
             )
-            if folder_node is not None and _click_atspi_extents(env, folder_node, pyatspi):
-                time.sleep(0.4)
+            if folder_node is None or not _click_atspi_extents(env, folder_node, pyatspi):
+                raise CaseFailed("small-screen fixture folder was not selected")
+            time.sleep(0.4)
             select_btn = next(
                 (
                     n for n in nodes2
@@ -478,11 +501,6 @@ def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_di
                     clicked_btn = btn_label
     except Exception:
         pass
-    if clicked_btn is None:
-        subprocess.run(
-            ["xdotool", "key", "--clearmodifiers", "Return"],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False,
-        )
     return {"clicked_button": clicked_btn, "target_dir": str(target_dir)}
 
 
@@ -543,7 +561,7 @@ def _verify_small_screen_geometry_and_folder_return(binding: dict) -> dict:
                 deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline:
                     w_res = subprocess.run(
-                        [xdotool_bin, "search", "--onlyvisible", "--class", "xdg-desktop-portal-gtk"],
+                        [xdotool_bin, "search", "--onlyvisible", "--class", "^xdg-desktop-portal-(gtk|gnome)$"],
                         env=env, capture_output=True, text=True, timeout=5, check=False,
                     )
                     wids = [w.strip() for w in w_res.stdout.splitlines() if w.strip()]
@@ -648,11 +666,15 @@ def execute_small_screen_folder_picker(binding: dict, root: Path) -> dict:
                 if not first["directory"] or not first["modal"] or not first["parent_window"]:
                     raise CaseFailed(f"portal OpenFile call omitted required directory/modal/parent_window fields: {first}")
 
-                dismissed = _dismiss_portal_dialog(env)
+                path = first["request_path"]
+                if not path:
+                    raise CaseUnavailable("portal-request-path-unattributed")
+                dismissed, count = _dismiss_portal_and_wait_for_cancel(monitor, env, 1, request_path=path)
                 observations["portal_dismissed"] = dismissed
                 if not dismissed:
                     raise CaseFailed("failed to dismiss active xdg-desktop-portal file chooser dialog")
-                time.sleep(0.5)
+                if count != 1:
+                    raise CaseFailed("missing or ambiguous cancellation for the exact portal request")
                 observations["after_close"] = _verify_app_alive_and_focused(app)
                 observations["sub_assertions"]["portal_open_file_and_cancel"] = "passed"
 

@@ -332,6 +332,7 @@ class PortalFileDriverTests(unittest.TestCase):
         self.assertIn("unverified", partial["observations"]["sub_assertions"]["small_screen_geometry_and_folder_return"])
 
     def test_small_screen_folder_picker_negative_controls_fail_closed(self):
+        self.assertEqual(self._run_case("small-screen-folder-picker", emit_cancel_response=False)["status"], "failed")
         # Zero portal D-Bus call -> failed
         self.assertEqual(self._run_case("small-screen-folder-picker", emit_open_call=False)["status"], "failed")
         # App crashes with SIGABRT on click -> failed
@@ -553,6 +554,28 @@ class PortalFileDriverTests(unittest.TestCase):
         self.assertTrue(invoked["called"])
         run_mock.assert_not_called()
 
+        # GTK4 maps sensitivity but does not emit ENABLED. Only a verified
+        # desktop portal process can use that representation.
+        fake_pyatspi.STATE_VISIBLE = 4
+        portal_app.toolkitName, portal_app.toolkitVersion = "GTK", "4.14.2"
+        portal_app.get_process_id = lambda: 1771
+        cancel_btn.get_process_id = lambda: 1771
+        cancel_btn._states = {1, 2, 4}
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": fake_pyatspi}),
+            mock.patch.object(Path, "stat", return_value=SimpleNamespace(st_uid=desktop_portal_files.os.getuid())),
+            mock.patch.object(Path, "readlink", return_value=Path("/usr/libexec/xdg-desktop-portal-gnome")) as exe,
+        ):
+            self.assertTrue(desktop_portal_files._dismiss_portal_dialog({}))
+            cancel_btn._states = {1, 4}
+            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({}))
+            cancel_btn._states = {1, 2, 4}
+            cancel_btn.get_process_id = lambda: 1772
+            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({}))
+            cancel_btn.get_process_id = lambda: 1771
+            exe.return_value = Path("/tmp/xdg-desktop-portal-gnome")
+            self.assertFalse(desktop_portal_files._dismiss_portal_dialog({}))
+
         # AT-SPI exception returns False without invoking xdotool or global Escape
         broken_pyatspi = SimpleNamespace(
             ROLE_PUSH_BUTTON=1,
@@ -715,6 +738,7 @@ class PortalFileDriverTests(unittest.TestCase):
             if state["poll"] < 3:
                 return _FakeNode(0, "desktop", children=[])
             cancel_btn = _FakeNode(1, "Cancel", on_action=on_cancel)
+            cancel_btn.getState = lambda: SimpleNamespace(contains=lambda flag: flag in {1, 2, 3})
             portal_app = _FakeNode(0, "xdg-desktop-portal-gtk", children=[cancel_btn])
             return _FakeNode(0, "desktop", children=[portal_app])
 
@@ -736,6 +760,7 @@ class PortalFileDriverTests(unittest.TestCase):
 
         fake_pyatspi = SimpleNamespace(
             ROLE_PUSH_BUTTON=1,
+            STATE_SHOWING=1, STATE_SENSITIVE=2, STATE_ENABLED=3, STATE_DEFUNCT=9,
             Registry=SimpleNamespace(getDesktop=get_desktop),
         )
 
@@ -914,14 +939,14 @@ class PortalFileDriverTests(unittest.TestCase):
                 self.assertEqual(positions, ["24", "84"] if accept_action else ["24", "84", "124"])
                 self.assertEqual(result, {"clicked_button": "Select", "target_dir": "/tmp/probe"})
 
-    def test_picker_with_no_accessible_accept_button_uses_the_portal_keyboard(self):
+    def test_picker_with_no_accessible_accept_button_never_sends_global_return(self):
         atspi = SimpleNamespace(Registry=SimpleNamespace(getDesktop=lambda _: _FakeNode(0, "Desktop")))
         with mock.patch.dict(sys.modules, {"pyatspi": atspi}), \
                 mock.patch.object(desktop_portal_files.subprocess, "run") as run, \
                 mock.patch.object(desktop_portal_files.time, "sleep"):
             result = desktop_portal_files._select_portal_folder_via_ui({}, "42", Path("/tmp/probe"))
         self.assertIsNone(result["clicked_button"])
-        self.assertEqual(run.call_args.args[0], ["xdotool", "key", "--clearmodifiers", "Return"])
+        self.assertFalse(any(call.args[0][1] == "key" for call in run.call_args_list))
 
     def test_parse_accepted_folder_uris_and_small_screen_return_driver(self):
         accepted_log = (
