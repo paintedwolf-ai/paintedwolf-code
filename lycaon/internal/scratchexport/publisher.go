@@ -100,6 +100,8 @@ type Publisher struct {
 
 	// faultHook is a package-private test hook for simulating crashes between stages.
 	faultHook func(stage string) error
+	// stageReplace is a package-private test seam overriding fseffect.Replace during staging.
+	stageReplace func(fseffect.ReplaceRequest) (fseffect.Result, error)
 }
 
 // sessionLocks coordinate live publishers (RLock) against Recover (Lock) per
@@ -275,7 +277,11 @@ func (p *Publisher) stageAndPrepareReadyIntent(
 	}
 
 	// 6. Stage privately inside session scratch with atomic no-replace creation.
-	stagedResult, err := fseffect.Replace(fseffect.ReplaceRequest{
+	replaceFn := p.stageReplace
+	if replaceFn == nil {
+		replaceFn = fseffect.Replace
+	}
+	stagedResult, err := replaceFn(fseffect.ReplaceRequest{
 		Location:  fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
 		Source:    bytes.NewReader(framed.Bytes),
 		Mode:      0o600,
