@@ -99,6 +99,15 @@ if [[ "${PHASE}" == package ]]; then
 else
   bash "${ROOT}/scripts/stage-engine.sh" --release
   BUNDLED_OPENGREP="$(bash "${ROOT}/scripts/stage-bundled-opengrep.sh" --verify "${ENGINE_ROOT}" "${TARGET}" "${SIDECAR_BIN}")"
+  # The unsigned preparation jobs already own the scheduler lease and the
+  # native payload. Never run a qualification server during signing.
+  case "${GITHUB_ACTIONS:-}:${GITHUB_JOB:-}:${HOST_KIND}:${PHASE}" in
+    true:linux-packages:linux:all|true:macos-app:darwin:compile)
+      (cd "${ROOT}" && env -i HOME="${HOME}" PATH="${PATH}" TMPDIR="${TMPDIR:-/tmp}" \
+        python3 -B lycaon/test/smoke/testdata/database/installed.py \
+          --payload "${ENGINE_ROOT}" --core "${DOCUMENT_CORE_BIN}" --shipping "${SIDECAR_BIN}")
+      ;;
+  esac
   if [[ ! -f "${ROOT}/THIRD-PARTY-NOTICES.md" ]]; then
     echo "den:bundle — generating THIRD-PARTY-NOTICES.md" >&2
     bash "${ROOT}/scripts/licenses-notices.sh"

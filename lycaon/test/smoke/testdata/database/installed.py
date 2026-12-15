@@ -69,14 +69,17 @@ def run(root, core, payload, shipping):
     print("installed guest files", len(expected), flush=True)
 
     exe = root / "pw"
+    flags = "-ldflags=-X github.com/lycaon/lycaon/internal/pythonruntime.engineBuildIdentityBase64=" + identity
+    if shipping is None:
+        # A standalone scheduler run has no prepared release binary.
+        shipping = root / "shipping"
+        go("build", "-tags=paintedwolf_release", flags, "-o", shipping, "./cmd/lycaon")
+    released = identify(shipping, "paintedwolf_release")
     tags = "paintedwolf_release,paintedwolf_performance"
-    go("build", "-tags=" + tags, "-ldflags=-X github.com/lycaon/lycaon/internal/pythonruntime.engineBuildIdentityBase64=" + identity,
-       "-o", exe, "./cmd/lycaon")
-    isolated = identify(exe, tags)
-    if shipping:
-        require(identify(shipping, "paintedwolf_release") == isolated, "isolated dependencies differ")
-        current = baseline(shipping, root)
-        require(current and current == baseline(exe, root), "isolated schema baseline differs")
+    go("build", "-tags=" + tags, flags, "-o", exe, "./cmd/lycaon")
+    require(identify(exe, tags) == released, "isolated dependencies differ")
+    current = baseline(shipping, root)
+    require(current and current == baseline(exe, root), "isolated schema baseline differs")
     subprocess.run([str(exe), "diagnostics", "document-core"], cwd=root, check=True,
                    env={"HOME": str(root), "PATH": str(root)})
     exercise(root, exe, installed=True)
