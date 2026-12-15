@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -145,7 +147,8 @@ func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T)
 	}
 }
 
-func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
+func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectroot.RootRef, sourcenav.EvaluateInput) {
+	t.Helper()
 	// Warm Go grammar once for steady-state 25 ms foreground measurement.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
@@ -162,24 +165,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		testutil.FailErr(t, "write caller", os.WriteFile(p, []byte(src), 0o644))
 	}
 
-	cat := sourcecatalog.New()
-	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
-
 	sess := &api.Session{ID: "sess-63", ProjectID: "proj-63"}
 	roots := []projectroot.RootRef{{ID: "r1", Path: rootDir}}
-	provider := workspaceManifestProvider{
-		getSession:      func(context.Context, string) (*api.Session, error) { return sess, nil },
-		getRoots:        func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
-		currentSnapshot: cat.Current,
-	}
-	svc := sourcenav.NewService(cat.Captures, provider, nil)
-
-	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-		SessionID: sess.ID,
-		ProjectID: sess.ProjectID,
-		TurnID:    "turn-1",
-		CallerID:  sess.ID,
-	})
 	writeIn := sourcenav.EvaluateInput{
 		SessionID: sess.ID,
 		ProjectID: sess.ProjectID,
@@ -198,9 +185,41 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 			}},
 		},
 	}
+	return rootDir, sess, roots, writeIn
+}
 
-	// 1. Cold catalog: SnapshotManifest reports partial (indexing) without blocking.
-	coldManifest, ok := provider.SnapshotManifest(ctx, "r1", "primary")
+func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
+	rootDir, sess, roots, writeIn := setup63FileSourceNavFixture(t)
+
+	cat := sourcecatalog.New()
+	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+
+	provider := workspaceManifestProvider{
+		getSession:      func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots:        func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
+		currentSnapshot: cat.Current,
+	}
+	svc := sourcenav.NewService(cat.Captures, provider, nil)
+
+	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID: sess.ID,
+		ProjectID: sess.ProjectID,
+		TurnID:    "turn-1",
+		CallerID:  sess.ID,
+	})
+
+	// 1. Cold catalog: SnapshotManifest and Prepare each observe a genuinely cold
+	// catalog on their first Current call (the first Current call starts background
+	// catalog warming, so using a dedicated coldCat for the SnapshotManifest check
+	// keeps svc.Prepare on a fresh catalog).
+	coldCat := sourcecatalog.New()
+	t.Cleanup(func() { _ = coldCat.Drain(context.Background()) })
+	coldProvider := workspaceManifestProvider{
+		getSession:      provider.getSession,
+		getRoots:        provider.getRoots,
+		currentSnapshot: coldCat.Current,
+	}
+	coldManifest, ok := coldProvider.SnapshotManifest(ctx, "r1", "primary")
 	if !ok || coldManifest.Enumerated {
 		t.Fatalf("cold catalog must be partial, got ok=%v enumerated=%v", ok, coldManifest.Enumerated)
 	}
@@ -209,6 +228,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
 	}
 	svc.Settle(coldPending, true, true)
+	svc.ClearSession(sess.ID)
 
 	// 2. Warm the real sourcecatalog background snapshot -> entries carry real FileObservation pins.
 	snap, err := cat.Snapshot(t.Context(), sess.ProjectID, []sourcecatalog.Root{{ID: "r1", Path: rootDir}})
@@ -227,13 +247,18 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		}
 	}
 
-	// 3. Ready catalog with COLD captures: production svc.Prepare bounds foreground
-	// parsing (<=8 files within 25 ms), returns a truthful partial result, and
-	// automatically kicks off shared background StartPreparation (no test warming!).
+	// 3. Ready catalog with deterministically isolated COLD captures: start with a
+	// fresh empty capture index and service against the ready production manifest
+	// so any possible prior background warming cannot leak into step 3.
+	captures := navcapture.NewCaptureIndex(cat.Literals, backgroundwork.Process(), 0, 0)
+	t.Cleanup(func() { captures.InvalidateScope(sess.ProjectID) })
+	readySvc := sourcenav.NewService(captures, provider, nil)
+	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
+
 	writeIn.TurnID = "turn-2"
 	writeIn.Observation.InvocationID = "inv-write-2"
 	readyColdStart := time.Now()
-	readyColdPending, readyColdOK := svc.Prepare(ctx, writeIn)
+	readyColdPending, readyColdOK := readySvc.Prepare(ctx, writeIn)
 	readyColdElapsed := time.Since(readyColdStart)
 	if !readyColdOK || !readyColdPending.HasNote() || readyColdPending.Note.CoverageComplete {
 		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v elapsed=%v",
@@ -242,19 +267,19 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if readyColdPending.Note.DistinctFiles > 8 {
 		t.Fatalf("foreground cold parse must stay bounded <=8 files, got %d", readyColdPending.Note.DistinctFiles)
 	}
-	svc.Settle(readyColdPending, true, true)
+	readySvc.Settle(readyColdPending, true, true)
 
 	// Wait deterministically for the production-started background build to finish
 	// (BackgroundBuilds >= 1 and ActiveBuildBytes == 0 confirms build completion).
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		st := cat.Captures.Stats()
+		st := captures.Stats()
 		if st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 && st.Entries >= 63 {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	stDone := cat.Captures.Stats()
+	stDone := captures.Stats()
 	if stDone.BackgroundBuilds < 1 || stDone.ActiveBuildBytes != 0 || stDone.Entries < 63 {
 		t.Fatalf("production background StartPreparation did not complete: stats=%+v", stDone)
 	}
@@ -264,7 +289,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	writeIn.TurnID = "turn-3"
 	writeIn.Observation.InvocationID = "inv-write-3"
 	warmStart := time.Now()
-	warmPending, warmOK := svc.Prepare(ctx, writeIn)
+	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
 	warmElapsed := time.Since(warmStart)
 	if !warmOK || !warmPending.HasNote() {
 		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v elapsed=%v",
@@ -274,7 +299,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63 (elapsed=%v)",
 			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
 	}
-	svc.Settle(warmPending, true, true)
+	readySvc.Settle(warmPending, true, true)
 
 	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
 	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
@@ -282,11 +307,11 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	for i := 1; i <= 10; i++ {
 		invalPaths = append(invalPaths, fmt.Sprintf("callers/f%02d.go", i))
 	}
-	cat.Captures.InvalidateRoot(rootDir, invalPaths...)
+	captures.InvalidateRoot(rootDir, invalPaths...)
 	writeIn.TurnID = "turn-4"
 	writeIn.Observation.InvocationID = "inv-write-4"
 	mixedStart := time.Now()
-	mixedPending, mixedOK := svc.Prepare(ctx, writeIn)
+	mixedPending, mixedOK := readySvc.Prepare(ctx, writeIn)
 	mixedElapsed := time.Since(mixedStart)
 	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
 		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
@@ -296,21 +321,25 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("mixed warm+cold expected 53..61 distinct files (53 warm + <=8 cold misses), got %d",
 			mixedPending.Note.DistinctFiles)
 	}
-	svc.Settle(mixedPending, true, true)
+	readySvc.Settle(mixedPending, true, true)
 
-	t.Logf("63-file production timing: ready_cold_fg=%v (files=%d partial), warm_fg=%v (files=%d complete), mixed_fg=%v (files=%d partial), bg_builds=%d",
-		readyColdElapsed, readyColdPending.Note.DistinctFiles, warmElapsed, warmPending.Note.DistinctFiles,
-		mixedElapsed, mixedPending.Note.DistinctFiles, cat.Captures.Stats().BackgroundBuilds)
+	fgDeadline := sourcenav.DefaultForegroundBudget
+	t.Logf("63-file production timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=%d partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
+		fgDeadline,
+		readyColdElapsed, max(readyColdElapsed-fgDeadline, 0), readyColdPending.Note.DistinctFiles,
+		warmElapsed, max(warmElapsed-fgDeadline, 0), warmPending.Note.DistinctFiles,
+		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
+		captures.Stats().BackgroundBuilds)
 
 	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
 	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != "r1" {
 		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
 	}
-	cat.Captures.InvalidateScope(sess.ProjectID)
-	if cat.Captures.Stats().Entries != 0 {
-		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, cat.Captures.Stats().Entries)
+	captures.InvalidateScope(sess.ProjectID)
+	if captures.Stats().Entries != 0 {
+		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
 	}
-	svc.ClearSession(sess.ID)
+	readySvc.ClearSession(sess.ID)
 }
 
 var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
