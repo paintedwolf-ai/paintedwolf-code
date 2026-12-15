@@ -851,7 +851,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	if step.full {
 		paths = []string{"."}
 	}
-	err = i.refresh(stepCtx, root, paths, stats)
+	err = i.scanner().refresh(stepCtx, root, paths, stats)
 	if err == nil {
 		i.reportWorkUnit(root, 1)
 	}
