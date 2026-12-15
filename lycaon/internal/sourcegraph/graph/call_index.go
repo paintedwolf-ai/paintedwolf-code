@@ -83,7 +83,8 @@ type callIndex struct {
 func (s *Source) PrepareCalls(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.valid(ctx); err != nil {
+	ctx, err := s.acquisition(ctx)
+	if err != nil {
 		return err
 	}
 	if s.calls != nil {

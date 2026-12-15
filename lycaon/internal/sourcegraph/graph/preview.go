@@ -78,7 +78,8 @@ func refusal(reason string) (relation.Preview, error) { return relation.Preview{
 func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Preview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.valid(ctx); err != nil {
+	ctx, err := s.acquisition(ctx)
+	if err != nil {
 		return relation.Preview{}, err
 	}
 	if in.SnapshotID != s.id.SnapshotID || in.RootID != s.id.RootID {
@@ -143,7 +144,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 	}
 	after := NewSourceWithBudget(s.cache, staged, s.parser, s.transient)
 	defer func() { _ = after.Close() }()
-	if _, err := after.Load(ctx, required); err != nil {
+	if _, err := after.Load(s.freshScope(ctx), required); err != nil {
 		return relation.Preview{}, err
 	}
 	if err := after.charge(ctx, after.live.editBytes()); err != nil {

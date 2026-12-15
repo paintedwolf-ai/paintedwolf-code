@@ -58,6 +58,27 @@ func WithinAnalysisScope(ctx context.Context) bool {
 	return g != nil
 }
 
+// AttachAnalysisScope carries only an existing cohort into a sibling
+// operation context. The lease owner must verify the same authority and pass
+// its exact identity token (including root incarnation, visibility, revision
+// and parser version). A mismatched or retired cohort is never substituted.
+func AttachAnalysisScope(child, owner context.Context, version string) (context.Context, error) {
+	if err := child.Err(); err != nil {
+		return nil, err
+	}
+	if err := owner.Err(); err != nil {
+		return nil, err
+	}
+	g, _ := owner.Value(analysisKey{}).(*analysisScope)
+	if g == nil || version == "" || g.version != version {
+		return nil, errors.New("repomap: analysis scope mismatch")
+	}
+	if err := g.parent.Err(); err != nil {
+		return nil, err
+	}
+	return context.WithValue(child, analysisKey{}, g), nil
+}
+
 // BorrowFacts supplies a read-only, exclusively borrowed tree during visit.
 // Never edit, release or keep tree, its source or any node. Facts are detached.
 // Without a scope this owns a single parse. Concurrent scoped readers can
@@ -92,6 +113,9 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 }
 
 func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, src []byte, slot *taggerSlot, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+	if err := s.parent.Err(); err != nil {
+		return err
+	}
 	if len(src) > maxAnalysisBytes {
 		return pressure(entry.Name, len(src))
 	}
@@ -102,6 +126,8 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	}
 	defer s.drop(key, w, len(src))
 	select {
+	case <-s.parent.Done():
+		return s.parent.Err()
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-w.done:
@@ -112,12 +138,20 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	// The cohort is sealed before callbacks run. No new request (including
 	// recursive visits from this callback) can wait for its own tree.
 	select {
+	case <-s.parent.Done():
+		return s.parent.Err()
 	case <-ctx.Done():
 		return ctx.Err()
 	case w.visit <- struct{}{}:
 	}
 	defer func() { <-w.visit }()
-	return w.consume(ctx, entry.Name, slot, scope, visit)
+	if err := s.parent.Err(); err != nil {
+		return err
+	}
+	if err := w.consume(ctx, entry.Name, slot, scope, visit); err != nil {
+		return err
+	}
+	return s.parent.Err()
 }
 
 func pressure(name string, size int) *tsparse.Failure {

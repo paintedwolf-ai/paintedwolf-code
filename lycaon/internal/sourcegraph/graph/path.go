@@ -22,7 +22,8 @@ var _ relation.PathSource = (*Source)(nil)
 func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.valid(ctx); err != nil {
+	ctx, err := s.acquisition(ctx)
+	if err != nil {
 		return relation.Snapshot{}, err
 	}
 	if !fs.ValidPath(path) || path == "." || len(path) > 4096 || strings.ContainsAny(path, "\\\x00") {
