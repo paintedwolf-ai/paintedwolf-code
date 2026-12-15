@@ -44,6 +44,7 @@ func TestFreezeTurnAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
 	base := hoststate.CoordinatorState{
 		ID:          "save-as/coord",
 		SessionMode: api.SessionModeAgent,
+		Posture:     api.SessionPostureBuild,
 		RootCount:   1,
 		ProjectChat: true,
 		HasGit:      true,
@@ -108,6 +109,7 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 		ID:                "save-as/worker",
 		AgentID:           orchestration.ProfileImplementer,
 		ToolProfile:       orchestration.ProfileImplementer,
+		Posture:           api.SessionPostureBuild,
 		ParentSessionMode: api.SessionModeAgent,
 		BranchView:        hoststate.BranchMainGit,
 		RootCount:         1,
