@@ -232,26 +232,9 @@ func TestUtilityCallsPolicyOverridesEnvDefault(t *testing.T) {
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_LLM_MANUAL", "")
 
-	// Boot two actual differently configured hosts concurrently under the same
-	// process environment to verify startup feed registration and utility-call
-	// gating are strictly host-scoped with zero cross-host leakage.
-	svcDefault, err := NewService(t.Context(), nil, nil, nil, UtilityCallsDefault)
-	if err != nil {
-		t.Fatalf("NewService(default): %v", err)
-	}
-	t.Cleanup(func() { _ = svcDefault.Close(context.Background()) })
-
-	svcEnabled, err := NewService(t.Context(), nil, nil, nil, UtilityCallsEnabled)
-	if err != nil {
-		t.Fatalf("NewService(enabled): %v", err)
-	}
-	t.Cleanup(func() { _ = svcEnabled.Close(context.Background()) })
-
-	svcDisabled, err := NewService(t.Context(), nil, nil, nil, UtilityCallsDisabled)
-	if err != nil {
-		t.Fatalf("NewService(disabled): %v", err)
-	}
-	t.Cleanup(func() { _ = svcDisabled.Close(context.Background()) })
+	svcDefault := startServiceWithFeed(t, nil, UtilityCallsDefault, false)
+	svcEnabled := startServiceWithFeed(t, nil, UtilityCallsEnabled, true)
+	svcDisabled := startServiceWithFeed(t, nil, UtilityCallsDisabled, false)
 
 	if svcDefault.UtilityCallsEnabled() || svcDefault.modelFeedRefreshCancel != nil {
 		t.Fatal("default host should respect LYCAON_LLM_MOCK=1 and skip model-feed refresh startup")
