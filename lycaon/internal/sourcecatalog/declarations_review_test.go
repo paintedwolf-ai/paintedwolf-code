@@ -399,9 +399,9 @@ func TestDeclarationsCancellationAfterInvalidationPreservesDirtyState(t *testing
 	cancelCtx, cancel := context.WithCancel(ctx)
 	cancelExt := &stubDeclExtractor{
 		version: "test-v1",
-		extract: func(c context.Context, relPath string, content []byte) DeclarationExtraction {
+		extract: func(c context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 			cancel()
-			return DeclarationExtraction{Supported: true}
+			return declindex.DeclarationExtraction{Supported: true}
 		},
 	}
 	_, err = cat.Trees.EnumerateDeclarations(cancelCtx, DeclarationQuery{
@@ -801,7 +801,7 @@ func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog
 		Root:      root,
 		Prefix:    "TargetTen_",
 		Extractor: ext,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"d000/f000000.go": []byte("DECL function TargetTen_Drafted\n"),
 		},
 	})
@@ -824,14 +824,14 @@ func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog
 }
 
 type recordingDeclExtractor struct {
-	inner DeclarationExtractor
+	inner declindex.DeclarationExtractor
 	mu    sync.Mutex
 	seen  []string
 }
 
 func (r *recordingDeclExtractor) ParserVersion() string { return r.inner.ParserVersion() }
 
-func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	r.mu.Lock()
 	r.seen = append(r.seen, relPath)
 	r.mu.Unlock()
@@ -919,7 +919,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 		SubtreePrefix: "secret",
 		Admits:        admits,
 		AdmitsDir:     admitsDir,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"secret/cred.go": []byte("DECL function DraftSecretSym\n"),
 			"denied_file.go": []byte("DECL function DraftDeniedSym\n"),
 		},
@@ -1084,7 +1084,7 @@ type statefulNonConcurrentExtractor struct {
 
 func (e *statefulNonConcurrentExtractor) ParserVersion() string { return "stateful-seq-v1" }
 
-func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.total++
 	e.calls[relPath]++
 	return e.inner.ExtractDeclarations(ctx, relPath, content)
@@ -1100,7 +1100,7 @@ type concurrentSafeStubExtractor struct {
 func (e *concurrentSafeStubExtractor) ParserVersion() string { return "concurrent-safe-v1" }
 func (e *concurrentSafeStubExtractor) ConcurrentSafe() bool  { return true }
 
-func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	cur := e.inFly.Add(1)
 	for {
 		prev := e.maxFly.Load()
@@ -1203,7 +1203,7 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 	// Two simultaneous queries with tight MaxFileBytes must both observe oversized
 	// file as incomplete and return identical deterministic rows.
 	var wg sync.WaitGroup
-	results := make([]DeclarationResult, 2)
+	results := make([]declindex.DeclarationResult, 2)
 	errs := make([]error, 2)
 	for i := range 2 {
 		wg.Add(1)
@@ -1280,4 +1280,13 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	if _, ok := storedFiles["ok_dir/a.go"]; !ok || len(storedFiles) != 1 {
 		t.Fatalf("expected only ok_dir/a.go published before revocation, stored=%v", storedFiles)
 	}
+}
+
+func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declindex.Store, error) {
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, err
+	}
+	root = cleaned[0]
+	return c.declManager().StoreFor(rootKey(projectID, root), projectID, root.ID, root.Path)
 }

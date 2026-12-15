@@ -241,37 +241,6 @@ func (c *Catalog) ObserveDependencyScope(ctx context.Context, root Root) (Snapsh
 
 const declarationStoreDirName = "declarations-v1"
 
-// Declaration inventory types re-exported from declindex for sourcecatalog callers.
-type (
-	DeclarationState               = declindex.DeclarationState
-	ExtractedDeclaration           = declindex.ExtractedDeclaration
-	DeclarationExtraction          = declindex.DeclarationExtraction
-	DeclarationExtractor           = declindex.DeclarationExtractor
-	ConcurrentDeclarationExtractor = declindex.ConcurrentDeclarationExtractor
-	DeclarationDraftOverlay        = declindex.DeclarationDraftOverlay
-	DeclarationRow                 = declindex.DeclarationRow
-	DeclarationFileError           = declindex.DeclarationFileError
-	DeclarationResult              = declindex.DeclarationResult
-	WarmDeclarationPrefixResult    = declindex.WarmDeclarationPrefixResult
-)
-
-const (
-	DeclarationStateComplete  = declindex.DeclarationStateComplete
-	DeclarationStateEmpty     = declindex.DeclarationStateEmpty
-	DeclarationStateError     = declindex.DeclarationStateError
-	DeclarationStateOversized = declindex.DeclarationStateOversized
-)
-
-// DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
-func DeclarationRowBytes(r DeclarationRow) int64 {
-	return declindex.DeclarationRowBytes(r)
-}
-
-// CompareDeclarationOrder compares two declarations by canonical readtags order.
-func CompareDeclarationOrder(a, b DeclarationRow) int {
-	return declindex.CompareDeclarationOrder(a, b)
-}
-
 // FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode)
 // for a live os.FileInfo so callers can verify cached declaration freshness.
 func FileRevisionKey(info os.FileInfo) string {
@@ -289,8 +258,8 @@ type DeclarationQuery struct {
 	Prefix           string
 	Subseq           string
 	FoldCase         bool
-	Drafts           DeclarationDraftOverlay
-	Extractor        DeclarationExtractor
+	Drafts           declindex.DeclarationDraftOverlay
+	Extractor        declindex.DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
 	AdmitsCacheKey   string
@@ -374,21 +343,12 @@ func (c *TreeStores) isRootFenced(projectID, rootPath string) bool {
 
 // SetDeclarationExtractor installs the default extractor used when a
 // DeclarationQuery omits Extractor.
-func (c *TreeStores) SetDeclarationExtractor(extractor DeclarationExtractor) {
+func (c *TreeStores) SetDeclarationExtractor(extractor declindex.DeclarationExtractor) {
 	c.declManager().SetExtractor(extractor)
 }
 
-func (c *TreeStores) defaultDeclarationExtractor() DeclarationExtractor {
+func (c *TreeStores) defaultDeclarationExtractor() declindex.DeclarationExtractor {
 	return c.declManager().DefaultExtractor()
-}
-
-func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declindex.Store, error) {
-	cleaned, err := cleanRoots([]Root{root})
-	if err != nil {
-		return nil, err
-	}
-	root = cleaned[0]
-	return c.declManager().StoreFor(rootKey(projectID, root), projectID, root.ID, root.Path)
 }
 
 type cleanDeclIndex struct {
@@ -448,7 +408,7 @@ func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]d
 
 // WarmDeclarations starts or coalesces a lazy background declaration scan for
 // the given root. It returns immediately and never blocks the caller.
-func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, root Root, scope FileScope, extractor DeclarationExtractor) {
+func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, root Root, scope FileScope, extractor declindex.DeclarationExtractor) {
 	if c == nil {
 		return
 	}
@@ -578,16 +538,16 @@ func nestedDeclarationWatched(root Root) bool {
 }
 
 // EnumerateDeclarations returns verified source declarations for req.Root.
-func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
+func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (declindex.DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
-		return DeclarationResult{}, err
+		return declindex.DeclarationResult{}, err
 	}
 	if c == nil {
-		return DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
+		return declindex.DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
 	}
 	cleaned, err := cleanRoots([]Root{req.Root})
 	if err != nil {
-		return DeclarationResult{}, err
+		return declindex.DeclarationResult{}, err
 	}
 	root := cleaned[0]
 	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
@@ -599,16 +559,16 @@ func (c *TreeStores) QueryWarmDeclarationsWithSummary(
 	ctx context.Context,
 	req DeclarationQuery,
 	extFields, lineNumber bool,
-) (WarmDeclarationPrefixResult, bool, error) {
+) (declindex.WarmDeclarationPrefixResult, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return WarmDeclarationPrefixResult{}, false, err
+		return declindex.WarmDeclarationPrefixResult{}, false, err
 	}
 	if c == nil {
-		return WarmDeclarationPrefixResult{}, false, nil
+		return declindex.WarmDeclarationPrefixResult{}, false, nil
 	}
 	cleaned, err := cleanRoots([]Root{req.Root})
 	if err != nil {
-		return WarmDeclarationPrefixResult{}, false, err
+		return declindex.WarmDeclarationPrefixResult{}, false, err
 	}
 	root := cleaned[0]
 	return c.declManager().QueryWarmWithSummary(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), extFields, lineNumber)
