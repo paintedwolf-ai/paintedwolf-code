@@ -124,7 +124,8 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		out, _ := literaljson.Marshal(payload)
 		if hasSaveAs {
 			origin := scratchexport.OriginInput{
-				Custody:           scratchexport.CustodyLocal,
+				Custody:           scratchexport.CustodyMixed,
+				ExternalUntrusted: true,
 				SourceTool:        SnapshotToolName,
 				ExactMappingValid: false,
 			}

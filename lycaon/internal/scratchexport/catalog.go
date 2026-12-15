@@ -24,9 +24,9 @@ var EligibleTools = map[string]ProducerSpec{
 	"recall":            {Name: "recall", DefaultFormat: FormatJSON, DedicatedSelector: true, DefaultCustody: CustodyMixed},
 	"fetch_url":         {Name: "fetch_url", DefaultFormat: FormatText, DedicatedSelector: true, DefaultCustody: CustodyExternal},
 	"web_search":        {Name: "web_search", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
-	"terminal_snapshot": {Name: "terminal_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"terminal_snapshot": {Name: "terminal_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
 	"page_snapshot":     {Name: "page_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
-	"verify":            {Name: "verify", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"verify":            {Name: "verify", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
 }
 
 // RecordViewSpecs declares producer semantics for recall.record views.

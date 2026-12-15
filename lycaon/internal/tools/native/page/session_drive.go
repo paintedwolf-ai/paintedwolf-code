@@ -83,6 +83,12 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 	}
 }
 
+// snapshotHeldPage invokes the held page capture; overridable in package tests
+// to exercise SnapshotHandler with a controlled capture source without Chrome.
+var snapshotHeldPage = func(ctx context.Context, entry *pagesession.Entry, opts browser.SnapshotOpts) (browser.CaptureResult, error) {
+	return entry.Held.Snapshot(ctx, opts)
+}
+
 // SnapshotHandler builds the page_snapshot handler.
 func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandler {
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
@@ -112,7 +118,7 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 			return "", err
 		}
 		entry.Held.SetLoopbackPolicy(loopbackPolicy(tctx))
-		out, err := entry.Held.Snapshot(ctx, browser.SnapshotOpts{Selector: in.Selector, Caption: in.Caption})
+		out, err := snapshotHeldPage(ctx, entry, browser.SnapshotOpts{Selector: in.Selector, Caption: in.Caption})
 		if err != nil {
 			return "", mapBrowserReject(err)
 		}

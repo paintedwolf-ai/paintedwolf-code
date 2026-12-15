@@ -3,8 +3,11 @@ package native_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -36,53 +39,59 @@ func (s *verifyOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, i
 	return rec, ok, nil
 }
 
-func TestVerifySaveAsSingleRunPreservesExecutionReceiptAndReplays(t *testing.T) {
+func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t *testing.T) {
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
 	scratchDir := t.TempDir()
 	hostMetaDir := t.TempDir()
 	outcomes := &verifyOutcomeStore{records: make(map[string]scratchexport.ExportOutcome)}
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
-	// Counter file incremented each time the verify command actually executes.
-	var declaredCalls int
-	tool := &native.VerifyTool{
-		Programs: f.Runtime,
-		DeclaredCommand: func(string) string {
-			declaredCalls++
-			return "printf 'verify-ok'"
-		},
+	countExecutions := func() int {
+		t.Helper()
+		var n int
+		testutil.FailErr(t, "count invocation_programs", f.Database.QueryRowContext(t.Context(), "SELECT COUNT(*) FROM invocation_programs").Scan(&n))
+		return n
 	}
 
-	out := &tools.ToolInvocationOut{}
+	tool := &native.VerifyTool{
+		Programs:        f.Runtime,
+		DeclaredCommand: func(string) string { return "printf 'verify-ok'" },
+	}
+
+	var curInvID string
+	var curMaxSpill int
+	var curOut *tools.ToolInvocationOut
 	f.Configure = func(tc *tools.ToolContext) {
-		tc.Invocation.ID = "inv-verify-1"
-		tc.Effects.Out = out
+		tc.Invocation.ID = curInvID
+		tc.Effects.Out = curOut
 		tc.Host.SessionScratchDir = scratchDir
 		tc.Host.SessionScratchExportMetaDir = hostMetaDir
 		tc.Host.ScratchExport = svc
-		tc.Host.MaxToolSpillBytes = 64 << 20
+		tc.Host.MaxToolSpillBytes = curMaxSpill
 		tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
 	}
 
-	// 1. Preflight traversal refusal rejects BEFORE executing verify.
+	// 1. Preflight traversal refusal rejects BEFORE executing verify (0 persistent execution records).
+	curInvID, curMaxSpill, curOut = "inv-verify-bad", 64<<20, &tools.ToolInvocationOut{}
 	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tool.Run)
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
 		t.Fatalf("traversal err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 	}
-	if declaredCalls != 0 {
-		t.Fatalf("preflight refusal still executed verify (%d calls)", declaredCalls)
+	if n := countExecutions(); n != 0 {
+		t.Fatalf("preflight refusal recorded %d execution(s), want 0", n)
 	}
 
 	// 2. Single synchronous verify run exports JSON to scratch while preserving
-	// out.SourceRun execution receipt and CustodyLocal / ExactMappingValid=false.
+	// out.SourceRun execution receipt and conservative CustodyMixed (opaque subprocess).
+	curInvID, curMaxSpill, curOut = "inv-verify-1", 64<<20, &tools.ToolInvocationOut{}
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
 	testutil.FailErr(t, "verify save_as", err)
-	if declaredCalls != 1 {
-		t.Fatalf("expected 1 verify execution, got %d", declaredCalls)
+	if n := countExecutions(); n != 1 {
+		t.Fatalf("persistent invocation_programs count = %d, want 1", n)
 	}
-	if out.SourceRun == nil || !out.SourceRun.IsCheck || out.SourceRun.Verdict != api.SourceVerdictPassed {
-		t.Fatalf("verify save_as lost execution receipt: %+v", out.SourceRun)
+	if curOut.SourceRun == nil || !curOut.SourceRun.IsCheck || curOut.SourceRun.Verdict != api.SourceVerdictPassed {
+		t.Fatalf("verify save_as lost execution receipt: %+v", curOut.SourceRun)
 	}
 	var env struct {
 		Tool    string                     `json:"tool"`
@@ -95,24 +104,68 @@ func TestVerifySaveAsSingleRunPreservesExecutionReceiptAndReplays(t *testing.T) 
 	}
 	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify.json"))
 	testutil.FailErr(t, "read verify.json", err)
-	if len(savedBytes) == 0 {
-		t.Fatalf("expected non-empty saved verify.json")
+	if !strings.Contains(string(savedBytes), "verify-ok") {
+		t.Fatalf("saved verify.json missing stdout: %s", string(savedBytes))
 	}
 	assess, err := svc.Inspect(hostMetaDir, scratchDir, f.Session, "verify.json", true)
 	testutil.FailErr(t, "inspect verify.json custody", err)
-	if !assess.Found || assess.Custody != scratchexport.CustodyLocal || assess.ExactMappingValid {
-		t.Fatalf("unexpected verify.json custody: %+v", assess)
+	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || assess.ExactMappingValid {
+		t.Fatalf("verify.json must bind conservative CustodyMixed + ExternalUntrusted + ExactMappingValid=false: %+v", assess)
 	}
 
 	// 3. Same-occurrence replay after removing verify.json returns the recorded
-	// bounded response WITHOUT re-executing verify or recreating the file!
+	// bounded response WITHOUT re-executing verify (persistent count stays 1!) or recreating the file!
 	testutil.FailErr(t, "remove verify.json", os.Remove(filepath.Join(scratchDir, "verify.json")))
 	replayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
 	testutil.FailErr(t, "verify save_as replay", err)
 	if replayed != raw {
 		t.Fatalf("replayed verify response differed:\ngot:  %s\nwant: %s", replayed, raw)
 	}
-	if declaredCalls != 1 {
-		t.Fatalf("replay re-executed verify: calls=%d, want 1", declaredCalls)
+	if n := countExecutions(); n != 1 {
+		t.Fatalf("replay re-executed verify: persistent invocation_programs count = %d, want 1", n)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("replay recreated removed verify.json: %v", statErr)
+	}
+
+	// 4. Late publication failure (tiny ceiling) preserves the original verify
+	// outcome with export_error attached AND keeps out.SourceRun intact!
+	curInvID, curMaxSpill, curOut = "inv-verify-late", 16, &tools.ToolInvocationOut{}
+	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
+	testutil.FailErr(t, "verify late publication failure must preserve original outcome", err)
+	if !strings.Contains(lateRaw, "verify-ok") || !strings.Contains(lateRaw, `"export_error"`) {
+		t.Fatalf("late publication failure lost original verify result or export_error: %s", lateRaw)
+	}
+	if curOut.SourceRun == nil || curOut.SourceRun.Verdict != api.SourceVerdictPassed {
+		t.Fatalf("late publication failure lost execution receipt: %+v", curOut.SourceRun)
+	}
+
+	// 5. Background/parked verify response must NEVER be published as completed
+	// save_as success: preserve handle with pending status and write no scratch file!
+	bgTool := &native.VerifyTool{
+		Programs:        f.Runtime,
+		DeclaredCommand: func(string) string { return "sleep 5 &" },
+	}
+	curInvID, curMaxSpill, curOut = "inv-verify-bg", 64<<20, &tools.ToolInvocationOut{}
+	bgRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-bg.json"}, bgTool.Run)
+	testutil.FailErr(t, "background verify save_as", err)
+	var bgEnv struct {
+		ProgramID     string `json:"program_id"`
+		SaveAsPending *struct {
+			Path   string `json:"path"`
+			Status string `json:"status"`
+			Handle string `json:"handle"`
+		} `json:"save_as_pending"`
+		Saved *scratchexport.SavedSummary `json:"saved"`
+	}
+	testutil.FailErr(t, "unmarshal bg verify response", json.Unmarshal([]byte(bgRaw), &bgEnv))
+	if bgEnv.Saved != nil {
+		t.Fatalf("background/parked verify must NEVER publish start receipt as completed save_as success: %s", bgRaw)
+	}
+	if bgEnv.SaveAsPending == nil || bgEnv.SaveAsPending.Status != "pending" || bgEnv.SaveAsPending.Path != "@scratch/verify-bg.json" || bgEnv.SaveAsPending.Handle == "" {
+		t.Fatalf("expected save_as_pending with preserved handle, got: %s", bgRaw)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-bg.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("background/parked verify must not write scratch file before settlement: %v", statErr)
 	}
 }

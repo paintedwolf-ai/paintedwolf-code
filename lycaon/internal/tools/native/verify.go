@@ -2,6 +2,7 @@ package native
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // VerifyTool runs the selected project check through the command program runtime.
@@ -80,8 +82,16 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 }
 
 func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw string) (string, error) {
+	// Never publish a parked, held, or background start receipt as a completed
+	// save_as export! Preserve the handle with explicit pending status so
+	// write-once settlement can publish when the operation actually settles.
+	var prog command.ProgramOutcome
+	if err := json.Unmarshal([]byte(raw), &prog); err == nil && isUnsettledVerifyOutcome(prog, tc) {
+		return attachPendingVerifySaveAs(raw, saveAs, prog.ProgramID), nil
+	}
 	origin := scratchexport.OriginInput{
-		Custody:           scratchexport.CustodyLocal,
+		Custody:           scratchexport.CustodyMixed,
+		ExternalUntrusted: true,
 		SourceTool:        "verify",
 		ExactMappingValid: false,
 	}
@@ -91,6 +101,50 @@ func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw 
 		meta["exit_code"] = tc.Effects.Out.SourceRun.ExitCode
 	}
 	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta)
+}
+
+func isUnsettledVerifyOutcome(prog command.ProgramOutcome, tc tools.ToolContext) bool {
+	state := strings.ToLower(strings.TrimSpace(prog.State))
+	switch state {
+	case "parked", "held", "running", "background", "pending":
+		return true
+	}
+	if len(prog.BackgroundJobs) > 0 {
+		return true
+	}
+	if tc.Effects.Out != nil {
+		if tc.Effects.Out.Completion != nil {
+			cs := strings.ToLower(strings.TrimSpace(tc.Effects.Out.Completion.State))
+			if cs == "parked" || cs == "held" || cs == "running" {
+				return true
+			}
+		}
+		if tc.Effects.Out.CommandProgram != nil {
+			ps := strings.ToLower(strings.TrimSpace(string(tc.Effects.Out.CommandProgram.State)))
+			if ps == "parked" || ps == "held" || ps == "running" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func attachPendingVerifySaveAs(raw, relDest, handle string) string {
+	pending := map[string]any{
+		"path":   "@scratch/" + strings.TrimPrefix(strings.TrimSpace(relDest), "@scratch/"),
+		"status": "pending",
+	}
+	if strings.TrimSpace(handle) != "" {
+		pending["handle"] = handle
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err == nil && obj != nil {
+		obj["save_as_pending"] = pending
+		if encoded, mErr := literaljson.Marshal(obj); mErr == nil {
+			return string(encoded)
+		}
+	}
+	return raw
 }
 
 func rejectDeclaredCommandOverride(declared string, args map[string]any) error {
