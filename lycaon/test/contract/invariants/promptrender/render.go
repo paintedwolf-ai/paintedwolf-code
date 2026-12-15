@@ -370,7 +370,7 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		}
 	}
 
-	if err := verifyWarmColdSkillSchemaNarrowing(ctx, stock, loaded, &audit); err != nil {
+	if err := verifyWarmColdSkillSchemaNarrowing(stock, loaded, &audit); err != nil {
 		return audit, err
 	}
 	return audit, nil

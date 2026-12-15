@@ -1,7 +1,6 @@
 package promptrender
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -45,7 +44,7 @@ func schemaWithoutProperty(schema map[string]any, prop string) map[string]any {
 	return out
 }
 
-func verifyWarmColdSkillSchemaNarrowing(_ context.Context, stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
+func verifyWarmColdSkillSchemaNarrowing(stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
 	var resourceSkills []skills.Skill
 	for i := range loaded {
 		sk := &loaded[i]

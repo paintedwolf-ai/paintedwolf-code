@@ -54,7 +54,7 @@ sizes:
         worker_personas:
             implementer:
                 cap: 36500
-                reason: The worker that implements changes; it alone carries the implement shell archetype, the implement addenda playbook, and long-lived worker coordination guidance while keeping 34% static-token headroom.
+                reason: The worker that implements changes; it carries the implement shell archetype, the implement addenda playbook, long-lived worker coordination guidance, shared conduct and execution units, and the full applicable skill catalog (bodies remain on demand) while obeying the static model window.
         kicks:
             coordinator-process-finished:
                 cap: 6000
