@@ -67,6 +67,15 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 				testutil.FailErr(t, "workspace", err)
+				// An optional lesson must never consume the first word of the
+				// following block, even when the lesson has no trailing line break.
+				address, err := engine.Render(ctx, "partials/multi-root-addressing.md", vars)
+				testutil.FailErr(t, "addressing", err)
+				block := strings.TrimSpace(address)
+				prefix, _, found := strings.Cut(text, block)
+				if !found || block == "" || !strings.HasSuffix(prefix, "\n") {
+					t.Fatalf("%s: merged addressing block", arm)
+				}
 				kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, "src")
 				noticeVars, err := prompts.Vars(reader, kick)
 				testutil.FailErr(t, "notice vars", err)
