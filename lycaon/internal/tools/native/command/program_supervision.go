@@ -490,6 +490,7 @@ func (s *ProgramSupervisor) DisposeSession(ctx context.Context, sessionID string
 	s.mu.Unlock()
 	return nil
 }
+
 // Missing or malformed effect reports cannot prove whether an effect happened.
 func reportedEffectCertainty(observed toolcontract.EffectCertainty) toolcontract.EffectCertainty {
 	switch observed {

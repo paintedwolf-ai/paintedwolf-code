@@ -141,6 +141,7 @@ const (
 )
 
 const NoEffect = EffectNone
+
 // OperationEvidence identifies the invoked domain's authoritative terminal and
 // recovery facts. The aggregate records these without settling them again.
 type OperationEvidence struct {

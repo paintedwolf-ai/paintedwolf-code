@@ -7,12 +7,12 @@ import { isProjectedAttachmentKind, isReferenceKind, type ComposerPendingKind } 
 import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
 import { isWorkerTaskActive } from "../chat/session/session-activity.ts";
 import { canCancelWorker } from "../chat/worker/workers-model.ts";
-import type { WorkerTask } from "./types.ts";
+import type { SearchHitKind, WorkerTask } from "./types.ts";
 import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKind } from "../chat/transcript/projection/transcript-item-model.ts";
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
 import { isActiveScanStatus, isTerminalScanStatus } from "../lib/scan-display.ts";
 import { isBackendReachable, isSidecarDisconnected, isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
-import { SEARCH_HIT_KIND_META, normalizeSearchHitKind, type SearchHitKind } from "../search/search-result-types.ts";
+import { SEARCH_HIT_KIND_META, normalizeSearchHitKind } from "../search/search-result-types.ts";
 import { webResearchKindRequiresCredential } from "../settings/research/web-research-providers-model.ts";
 import { DEVICE_TO_MIRROR_SECTION, isProjectSettingsMirrorSection } from "../settings/security/project-settings-overlay-copy.ts";
 import { isStandingWatchAlertPaused } from "../watches/watches-store.ts";
