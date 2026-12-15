@@ -589,7 +589,7 @@
  		case "--scheme":
  			str, err := nextString("scoring scheme required (default|path|history)")
  			if err != nil {
-@@ -3103,6 +3137,11 @@
+@@ -3103,6 +3137,18 @@
  			opts.Sync = false
  		case "--no-history":
  			opts.History = nil
@@ -600,15 +600,14 @@
 +			}
  		case "--history":
  			str, err := nextString("history file path required")
- 			if err != nil {
-@@ -3110,0 +3150,7 @@
-+			if host != nil {
++			if host != nil && err == nil {
 +				host.historyEnv = host.parsingEnv
 +				host.historyArg = 0
 +				if host.parsingArgv {
 +					host.historyArg = i + 1
 +				}
 +			}
+ 			if err != nil {
 @@ -3430,16 +3476,25 @@
  			if opts.WalkerOpts, err = parseWalkerOpts(str); err != nil {
  				return err

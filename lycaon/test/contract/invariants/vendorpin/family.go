@@ -19,6 +19,7 @@ const rulesDir = "lycaon/config/runtime/scanners/rules"
 
 // Family is the vendor-pin rule table.
 var Family = invariants.Family{Name: "vendor-pin", Invariants: []invariants.Invariant{
+	{Name: "fzf-patch-reproduces-vendored-sources", Anchors: []invariants.Anchor{invariants.File("third_party/fzf/fzf.patch"), invariants.File("third_party/fzf/UPSTREAM-MANIFEST.json")}, Check: fzfPinnedPatch},
 	{Name: "scan-rule-vendors-are-pinned", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsArePinned},
 	{Name: "scan-rule-patches-are-pinned", Anchors: []invariants.Anchor{provenance}, Check: scanRulePatchesArePinned},
 	{Name: "scan-rule-vendors-carry-rule-files", Anchors: []invariants.Anchor{provenance}, Check: scanRuleVendorsCarryRuleFiles},

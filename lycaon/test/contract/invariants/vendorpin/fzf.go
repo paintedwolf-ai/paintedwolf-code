@@ -1,32 +1,25 @@
-package vendorpin_test
+package vendorpin
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
-	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
-	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
 // Reconstruct the pinned source without network access and reapply the
 // published adapter patch. Neither an omitted hunk nor an unpatched edit
 // elsewhere in the included upstream sources may silently change the tree.
-func TestFzfPinnedPatch(t *testing.T) {
-	root := filepath.Join(contractcheck.RepoRoot(t), "third_party", "fzf")
+func fzfPinnedPatch(r *invariants.Run) {
 	read := func(name string) []byte {
-		t.Helper()
 		if !filepath.IsLocal(name) {
-			t.Fatalf("nonlocal source name %q", name)
+			r.Must(fmt.Errorf("nonlocal source name %q", name))
 		}
-		data, err := os.ReadFile(filepath.Join(root, name))
-		testutil.FailErr(t, name, err)
-		return data
+		return r.Bytes("third_party/fzf/" + name)
 	}
 	var manifest struct {
 		Files []struct {
@@ -35,47 +28,44 @@ func TestFzfPinnedPatch(t *testing.T) {
 			Included bool
 		}
 	}
-	testutil.FailErr(t, "manifest", json.Unmarshal(read("UPSTREAM-MANIFEST.json"), &manifest))
+	r.Must(json.Unmarshal(read("UPSTREAM-MANIFEST.json"), &manifest))
 	pins := map[string]string{}
 	for _, entry := range manifest.Files {
 		if entry.Included {
 			pins[entry.Path] = entry.SHA256
 		}
 	}
-	if len(pins) == 0 {
-		t.Fatal("missing upstream files")
-	}
+	r.Expect(len(pins), "upstream files")
 	verify := func(name string, data []byte) {
-		t.Helper()
 		if fmt.Sprintf("%x", sha256.Sum256(data)) != pins[name] {
-			t.Errorf("%s differs from the pinned upstream bytes", name)
+			r.Report("%s differs from the pinned upstream bytes", name)
 		}
 	}
 	patch, err := patchapply.Parse(read("fzf.patch"))
-	testutil.FailErr(t, "parse vendored changes", err)
+	r.Must(err)
 	for _, file := range patch.Files {
 		old, name, err := file.Names(1)
-		testutil.FailErr(t, "patch paths", err)
+		r.Must(err)
 		current := read(name)
 		reverse, err := patchapply.Reverse(file)
-		testutil.FailErr(t, "reverse "+name, err)
+		r.Must(err)
 		original, err := reverse.Apply(current, patchapply.Options{})
-		testutil.FailErr(t, "reconstruct "+name, err)
+		r.Must(err)
 		if original.Failed != 0 {
-			t.Fatalf("%s failed to reverse %d hunks", name, original.Failed)
+			r.Report("%s failed to reverse %d hunks", name, original.Failed)
 		}
 		if old == "" {
 			if len(original.Content) != 0 {
-				t.Errorf("%s: added file has a nonempty preimage", name)
+				r.Report("%s: added file has a nonempty preimage", name)
 			}
 		} else {
 			verify(old, original.Content)
 			delete(pins, old)
 		}
 		replayed, err := file.Apply(original.Content, patchapply.Options{})
-		testutil.FailErr(t, "reapply "+name, err)
+		r.Must(err)
 		if replayed.Failed != 0 || !bytes.Equal(replayed.Content, current) {
-			t.Fatalf("%s cannot be reproduced from its pinned source", name)
+			r.Report("%s cannot be reproduced from its pinned source", name)
 		}
 	}
 	for name := range pins {
