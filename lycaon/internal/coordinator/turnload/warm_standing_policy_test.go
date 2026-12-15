@@ -191,7 +191,7 @@ func TestWarmTurnAbstentionEmptyOpeningAndLastLoadableRevocation(t *testing.T) {
 	t.Run("ReconcileCatalog enforces authoritative empty loadable set and records withdrawal", func(t *testing.T) {
 		l := NewLedger()
 		l.BeginTurn("s-rec", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, "edit"), predict("edit"))
-		if !l.ReconcileCatalog("s-rec", Surface{}, "") {
+		if !l.ReconcileCatalog("s-rec", "opening", Surface{}, "") {
 			t.Fatal("expected ReconcileCatalog to report removal of edit")
 		}
 		l.Activate("s-rec", []string{"edit"}, "attempt resurrect")

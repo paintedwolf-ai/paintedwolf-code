@@ -99,7 +99,7 @@ func TestContinuationVisibilityRecordsOnlyChangedSurfaces(t *testing.T) {
 	if !restored.FullCatalog(sess.ID) || len(restored.Standing(sess.ID).Tools) != 2 || len(restored.Active(sess.ID)) != 0 || len(restored.Needed(sess.ID)) != 0 {
 		t.Fatalf("restored visibility before reconciliation = %+v active=%v", restored.Standing(sess.ID), restored.Active(sess.ID))
 	}
-	restored.ReconcileCatalog(sess.ID, turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, "")
+	restored.ReconcileCatalog(sess.ID, "opening", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, "")
 	if len(restored.Active(sess.ID)) != 2 {
 		t.Fatalf("restored active after reconciliation = %v", restored.Active(sess.ID))
 	}

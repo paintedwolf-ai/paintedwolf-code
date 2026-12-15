@@ -159,13 +159,14 @@ func (s *sessionLoads) activeSet() map[string]bool {
 // ReconcileCatalog applies current permission filtering and surface visibility
 // before a continuation, preserving standing requests across temporary floor
 // promotions or hidden surfaces while pruning revoked or mismatched tools.
-func (l *Ledger) ReconcileCatalog(sessionID string, surface Surface, failure RankingFailure) bool {
+func (l *Ledger) ReconcileCatalog(sessionID, openingMessageID string, surface Surface, failure RankingFailure) bool {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	s.openingMessageID = strings.TrimSpace(openingMessageID)
 	wasRestored := s.restored && !s.surfaceKnown
 	prevActive := s.activeSet()
 	visibilityChanged := s.applySurface(surface)

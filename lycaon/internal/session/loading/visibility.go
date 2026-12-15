@@ -10,7 +10,7 @@ import (
 
 // reconcileVisibility records changed continuation surfaces independently of decisions.
 func (m *Service) reconcileVisibility(ctx context.Context, sess *api.Session, opening, surfaceID string, surf turnload.Surface, failure turnload.RankingFailure) {
-	if !m.Ledger.ReconcileCatalog(sess.ID, surf, failure) {
+	if !m.Ledger.ReconcileCatalog(sess.ID, opening, surf, failure) {
 		return
 	}
 	m.recordTurnLoad(ctx, sess, sess.ID, store.TurnLoadReceipt{
