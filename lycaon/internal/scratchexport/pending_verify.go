@@ -34,6 +34,7 @@ type PendingVerifyBinding struct {
 	ProgramID    string `json:"program_id"`
 	DestRel      string `json:"dest_rel"`
 	DestBinding  string `json:"dest_binding"`
+	SpillCeiling int64  `json:"spill_ceiling,omitempty"`
 }
 
 func pendingVerifyRel(programID string) string {
@@ -157,6 +158,7 @@ type PersistPendingRequest struct {
 	DestRel      string
 	ScratchDir   string
 	MetaDir      string
+	SpillCeiling int64
 }
 
 // PersistPending durably binds the destination to the authoritative verify
@@ -194,6 +196,7 @@ func (c PendingVerifyCoordinator) PersistPending(ctx context.Context, req Persis
 		ProgramID:    programID,
 		DestRel:      dest.RelPath,
 		DestBinding:  computeVerifyDestBinding(sessionID, invID, argsDigest, dest.RelPath),
+		SpillCeiling: req.SpillCeiling,
 	})
 }
 
@@ -263,7 +266,7 @@ func (c PendingVerifyCoordinator) SettleByProgramID(ctx context.Context, session
 		return AttachExportFailure(settledRaw, dest.RelPath, ErrWriteNotAuthorized)
 	}
 	auth := c.resolveAuthorizer(rec.SessionID, nil)
-	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, scratchDir, metaDir, dest.RelPath, 0, settledRaw, map[string]any{"tool": "verify"}, auth)
+	return c.settleOnce(ctx, rec.SessionID, rec.InvocationID, scratchDir, metaDir, dest.RelPath, rec.SpillCeiling, settledRaw, map[string]any{"tool": "verify"}, auth)
 }
 
 func (c PendingVerifyCoordinator) resolveAuthorizer(sessionID string, callAuth func(context.Context, Destination) error) func(context.Context, Destination) error {
@@ -334,6 +337,10 @@ func (c PendingVerifyCoordinator) settleOnce(
 	if meta == nil {
 		meta = map[string]any{"tool": "verify"}
 	}
+	var settledProbe struct {
+		Truncated bool `json:"truncated"`
+	}
+	_ = json.Unmarshal([]byte(settledRaw), &settledProbe)
 	receipt, err := c.Service.Publish(ctx, ServiceRequest{
 		SessionID:              sessionID,
 		InvocationID:           invocationID,
@@ -344,7 +351,7 @@ func (c PendingVerifyCoordinator) settleOnce(
 		Origin:                 origin,
 		AuthorizeWrite:         auth,
 		Frame: func(limit int64) (FramedPayload, error) {
-			return FrameJSONEnvelope(json.RawMessage(settledRaw), limit, true, nil, nil, nil)
+			return FrameJSONEnvelope(json.RawMessage(settledRaw), limit, settledProbe.Truncated, nil, nil, nil)
 		},
 		FormatResponse: func(rec Receipt) (string, error) {
 			return FormatSavedEnvelope(rec, meta)

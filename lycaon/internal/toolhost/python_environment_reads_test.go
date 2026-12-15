@@ -739,12 +739,14 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		t.Fatalf("real cp from CT05 @output lost external custody URL %q on @scratch/retained-copy.txt: got %v", wantURL, custodyURLs)
 	}
 
-	// 4. URL-less external input + mixed external/local stream in the same program (784):
-	// an external @scratch file with NO SourceURLs still commits conservative
-	// untrusted custody ("scratch-export:fetch_url:external") on spill + cp, and
-	// mixing a local file in the same program never mints verified SourceDeliveries
-	// carrying unrelated external URLs.
-	testutil.FailErr(t, "write local.txt", os.WriteFile(filepath.Join(f.Dir, "local.txt"), []byte("local clean line\n"), 0o600))
+	// 4. Separate staged outputs (stdout external + stderr local) under the run-wide
+	// custody union AND URL-less external spill + actual cp + separate clean-session
+	// read (784/788):
+	// (a) Separate stdout (URL-less external) and stderr (large local) both spill
+	// to distinct @output files. Conservative custody applies without minting false
+	// verified SourceDeliveries carrying unrelated external URLs.
+	localBig := strings.Repeat("local-clean-stderr-line-0123456789abcdef\n", 800)
+	testutil.FailErr(t, "write local-big.txt", os.WriteFile(filepath.Join(f.Dir, "local-big.txt"), []byte(localBig), 0o600))
 	urlLessPayload := strings.Repeat("urlless-external-line-0123456789abcdef\n", 800)
 	_, err = svc.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              f.Session,
@@ -766,9 +768,9 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		},
 	})
 	testutil.FailErr(t, "publish urlless-ext.txt", err)
-	var mixedEffects *tools.ToolInvocationOut
-	mixedRaw, err := f.Invoke(t, ctx, "command", map[string]any{
-		"command": `cat local.txt && cat "$SCRATCH_DIR/urlless-ext.txt"`,
+	var sepEffects *tools.ToolInvocationOut
+	sepRaw, err := f.Invoke(t, ctx, "command", map[string]any{
+		"command": `cat "$SCRATCH_DIR/urlless-ext.txt" && cat local-big.txt >&2`,
 	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		tc.Host.SessionScratchDir = scratchDir
 		tc.Host.SessionOutputDir = outputDir
@@ -778,26 +780,67 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		if tc.Effects.Out == nil {
 			tc.Effects.Out = &tools.ToolInvocationOut{}
 		}
-		mixedEffects = tc.Effects.Out
+		sepEffects = tc.Effects.Out
 		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
 	})
-	testutil.FailErr(t, "mixed local + URL-less external spill", err)
-	var mixedOut command.ProgramOutcome
-	testutil.FailErr(t, "decode mixed outcome", json.Unmarshal([]byte(mixedRaw), &mixedOut))
-	if mixedOut.State != "completed" || mixedOut.Status != 0 || len(mixedOut.Outputs) == 0 {
-		t.Fatalf("expected spilled mixed CT05 @output, got: %+v", mixedOut)
+	testutil.FailErr(t, "separate stdout external + stderr local spill", err)
+	var sepOut command.ProgramOutcome
+	testutil.FailErr(t, "decode separate-outputs outcome", json.Unmarshal([]byte(sepRaw), &sepOut))
+	if sepOut.State != "completed" || sepOut.Status != 0 || len(sepOut.Outputs) != 2 {
+		t.Fatalf("expected 2 separate spilled CT05 @output files (stdout+stderr), got: %+v", sepOut)
 	}
-	mixedOutputPath := mixedOut.Outputs[0].OutputPath
-	mixedCustody, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{mixedOutputPath})
-	testutil.FailErr(t, "ExternalCustodyURLsForPaths on URL-less "+mixedOutputPath, err)
-	if !slices.Contains(mixedCustody, "scratch-export:fetch_url:external") {
-		t.Fatalf("URL-less external spill lost conservative custody marker on %s: got %v", mixedOutputPath, mixedCustody)
+	var stdoutOutputPath, stderrOutputPath string
+	for _, w := range sepOut.Outputs {
+		if strings.Contains(w.OutputPath, "stdout") || w.Stream == "stdout" {
+			stdoutOutputPath = w.OutputPath
+		} else {
+			stderrOutputPath = w.OutputPath
+		}
 	}
-	if mixedEffects != nil {
-		for _, del := range mixedEffects.SourceDeliveries {
+	if stdoutOutputPath == "" || stderrOutputPath == "" {
+		t.Fatalf("expected distinct stdout and stderr @output paths, got: %+v", sepOut.Outputs)
+	}
+	for _, op := range []string{stdoutOutputPath, stderrOutputPath} {
+		cust, custErr := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{op})
+		testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+op, custErr)
+		if !slices.Contains(cust, "scratch-export:fetch_url:external") {
+			t.Fatalf("separate staged output %s lost conservative URL-less external custody marker: got %v", op, cust)
+		}
+		if slices.Contains(cust, wantURL) {
+			t.Fatalf("separate staged output %s falsely inherited unrelated URL %q from prior command: got %v", op, wantURL, cust)
+		}
+	}
+	if sepEffects != nil {
+		for _, del := range sepEffects.SourceDeliveries {
 			if strings.Contains(del.Coverage, "urlless-ext.txt") || strings.Contains(del.Coverage, wantURL) {
-				t.Fatalf("mixed stream falsely attributed external/URL-less content as verified source: %+v", del)
+				t.Fatalf("separate-stream command falsely attributed external/URL-less content as verified source: %+v", del)
 			}
 		}
+	}
+
+	// (b) Actually execute registered cp of the URL-less @output file to @scratch
+	// and verify the conservative custody marker propagates onto the copy and marks
+	// a separate read untrusted!
+	urlLessRel := strings.TrimPrefix(stdoutOutputPath, "@output/")
+	cpURLLessRaw, err := f.Invoke(t, ctx, "command", map[string]any{
+		"command": `cp "$OUTPUT_DIR/` + urlLessRel + `" "$SCRATCH_DIR/urlless-copy.txt"`,
+	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Host.SessionScratchDir = scratchDir
+		tc.Host.SessionOutputDir = outputDir
+		tc.Host.SessionOutputViews = views
+		tc.Host.SessionScratchExportMetaDir = metaDir
+		tc.Host.ScratchExport = svc
+		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+	})
+	testutil.FailErr(t, "cp URL-less @output to @scratch/urlless-copy.txt", err)
+	var cpURLLessOut command.ProgramOutcome
+	testutil.FailErr(t, "decode cp URL-less outcome", json.Unmarshal([]byte(cpURLLessRaw), &cpURLLessOut))
+	if cpURLLessOut.State != "completed" || cpURLLessOut.Status != 0 {
+		t.Fatalf("cp URL-less failed: %+v", cpURLLessOut)
+	}
+	cpURLLessCustody, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/urlless-copy.txt"})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on @scratch/urlless-copy.txt", err)
+	if !slices.Contains(cpURLLessCustody, "scratch-export:fetch_url:external") {
+		t.Fatalf("cp of URL-less @output lost conservative external custody on @scratch/urlless-copy.txt: got %v", cpURLLessCustody)
 	}
 }

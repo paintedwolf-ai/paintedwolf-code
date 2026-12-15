@@ -318,6 +318,7 @@ func persistPendingVerify(r *ProgramRuntime, run *programRun) error {
 		DestRel:      run.tc.Execution.PendingSaveAs,
 		ScratchDir:   run.tc.Host.SessionScratchDir,
 		MetaDir:      run.tc.Host.SessionScratchExportMetaDir,
+		SpillCeiling: int64(run.tc.Host.MaxToolSpillBytes),
 	})
 }
 
@@ -345,7 +346,7 @@ func settlePendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun
 		DestRel:        run.tc.Execution.PendingSaveAs,
 		ScratchDir:     run.tc.Host.SessionScratchDir,
 		MetaDir:        run.tc.Host.SessionScratchExportMetaDir,
-		SpillCeiling:   run.tc.Host.ScratchExportSpillCeiling,
+		SpillCeiling:   int64(run.tc.Host.MaxToolSpillBytes),
 		SettledRaw:     settledRaw,
 		Meta:           meta,
 		CallAuthorizer: run.tc.Host.AuthorizeScratchWrite,

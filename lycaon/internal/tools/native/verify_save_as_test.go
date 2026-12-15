@@ -777,3 +777,105 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 		t.Fatalf("settled verify-bg.json invalid or missing output: %s", string(savedBGBytes))
 	}
 }
+
+func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+	f.Runtime.ScratchExport = exportSvc
+	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+		if sessionID == f.Session {
+			return scratchDir, metaDir, true, nil
+		}
+		return "", "", false, nil
+	}
+	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
+
+	// Seed a real verify invocation receipt + program record, then persist a
+	// pending verify binding with a SMALL configured spill ceiling (128 bytes)
+	// and settle via SettleByProgramID (simulating restart with no in-memory state).
+	args := map[string]any{"command": "echo big-verify-output", "save_as": "verify-small-cap.json"}
+	rawArgs, err := json.Marshal(args)
+	testutil.FailErr(t, "marshal verify args", err)
+	rec, err := f.Runtime.Recorder.BeginInvocation(ctx, invocation.BeginParams{
+		SessionID: f.Session,
+		ToolName:  "verify",
+		Arguments: rawArgs,
+	})
+	testutil.FailErr(t, "BeginInvocation verify", err)
+
+	coord := scratchexport.PendingVerifyCoordinator{
+		Service:        exportSvc,
+		OriginLookup:   invocation.NewReceiptOriginReader(f.Database),
+		SessionDirs:    f.Runtime.ScratchExportDirs,
+		AuthorizeWrite: f.Runtime.AuthorizeScratchWrite,
+	}
+	testutil.FailErr(t, "PersistPending with small ceiling", coord.PersistPending(ctx, scratchexport.PersistPendingRequest{
+		SessionID:    f.Session,
+		InvocationID: rec.ID,
+		ProgramID:    "prog-small-cap",
+		DestRel:      "verify-small-cap.json",
+		ScratchDir:   scratchDir,
+		MetaDir:      metaDir,
+		SpillCeiling: 128,
+	}))
+
+	// Verify persisted binding actually carries SpillCeiling == 128 on disk.
+	loaded, found, err := scratchexport.LoadPendingVerifyBinding(metaDir, "prog-small-cap")
+	testutil.FailErr(t, "LoadPendingVerifyBinding", err)
+	if !found || loaded.SpillCeiling != 128 {
+		t.Fatalf("persisted pending binding lost SpillCeiling: found=%v rec=%+v", found, loaded)
+	}
+
+	// Settle across restart with an oversized whole verify envelope (> 128 bytes):
+	// must refuse atomically without publishing any scratch file!
+	oversizedSettled := `{"program_id":"prog-small-cap","state":"completed","status":0,"stdout":"` + strings.Repeat("v", 256) + `","truncated":false}`
+	settledOut := coord.SettleByProgramID(ctx, f.Session, "prog-small-cap", rec.ID, oversizedSettled)
+	if !strings.Contains(settledOut, `"export_error"`) || !strings.Contains(settledOut, `"SCRATCH_EXPORT_SIZE_LIMIT_EXCEEDED"`) || !strings.Contains(settledOut, `"operation_completed":true`) {
+		t.Fatalf("oversized verify envelope across restart did not fail atomically with size limit: %s", settledOut)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-small-cap.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("oversized verify envelope published a scratch file despite configured 128-byte ceiling: %v", statErr)
+	}
+
+	// Normal ceiling complete envelope across restart: verify complete=true on
+	// BOTH initial settlement AND replay (789).
+	argsOK := map[string]any{"command": "echo ok-verify-output", "save_as": "verify-complete-cap.json"}
+	rawArgsOK, err := json.Marshal(argsOK)
+	testutil.FailErr(t, "marshal verify ok args", err)
+	recOK, err := f.Runtime.Recorder.BeginInvocation(ctx, invocation.BeginParams{
+		SessionID: f.Session,
+		ToolName:  "verify",
+		Arguments: rawArgsOK,
+	})
+	testutil.FailErr(t, "BeginInvocation verify ok", err)
+	testutil.FailErr(t, "PersistPending normal ceiling", coord.PersistPending(ctx, scratchexport.PersistPendingRequest{
+		SessionID:    f.Session,
+		InvocationID: recOK.ID,
+		ProgramID:    "prog-complete-cap",
+		DestRel:      "verify-complete-cap.json",
+		ScratchDir:   scratchDir,
+		MetaDir:      metaDir,
+		SpillCeiling: 1 << 20,
+	}))
+	completeSettled := `{"program_id":"prog-complete-cap","state":"completed","status":0,"stdout":"ok-verify-output\n","truncated":false}`
+	firstOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, completeSettled)
+	replayOut := coord.SettleByProgramID(ctx, f.Session, "prog-complete-cap", recOK.ID, completeSettled)
+	var firstEnv, replayEnv struct {
+		Saved *struct {
+			Path     string `json:"path"`
+			Complete bool   `json:"complete"`
+		} `json:"saved"`
+	}
+	testutil.FailErr(t, "decode first settled envelope", json.Unmarshal([]byte(firstOut), &firstEnv))
+	testutil.FailErr(t, "decode replay settled envelope", json.Unmarshal([]byte(replayOut), &replayEnv))
+	if firstEnv.Saved == nil || !firstEnv.Saved.Complete || firstEnv.Saved.Path != "@scratch/verify-complete-cap.json" {
+		t.Fatalf("initial complete verify settlement did not report complete=true: %s", firstOut)
+	}
+	if replayEnv.Saved == nil || !replayEnv.Saved.Complete || replayOut != firstOut {
+		t.Fatalf("replayed complete verify settlement lost complete=true or diverged:\nfirst:  %s\nreplay: %s", firstOut, replayOut)
+	}
+}

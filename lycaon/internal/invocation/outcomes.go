@@ -184,11 +184,11 @@ func (s *OutcomeStore) SetBeforeCommitHook(fn func()) {
 // ReceiptOriginReader is a narrow read-side owner for authoritative invocation
 // receipt origin lookup without coupling callers to the write-side SQLRecorder.
 type ReceiptOriginReader struct {
-	database db.ReadHandle
+	database db.DBTX
 }
 
 // NewReceiptOriginReader returns a read-side receipt origin reader backed by database.
-func NewReceiptOriginReader(database db.ReadHandle) ReceiptOriginReader {
+func NewReceiptOriginReader(database db.DBTX) ReceiptOriginReader {
 	return ReceiptOriginReader{database: database}
 }
 
