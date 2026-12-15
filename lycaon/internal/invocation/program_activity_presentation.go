@@ -214,10 +214,10 @@ func activitySubject(input activityInput) string {
 			return boundedActivityText(command)
 		}
 	}
-	for _, role := range []string{"write", "read"} {
-		if paths := activityPaths(input.arguments, role); len(paths) > 0 {
-			return boundedActivityText(pathSummary(paths))
-		}
+	if paths, _ := toolcontract.CommandPathsFrom(input.arguments); len(paths.Writes) > 0 {
+		return boundedActivityText(pathSummary(paths.Writes))
+	} else if len(paths.Reads) > 0 {
+		return boundedActivityText(pathSummary(paths.Reads))
 	}
 	return boundedActivityText(input.receipt.Command)
 }

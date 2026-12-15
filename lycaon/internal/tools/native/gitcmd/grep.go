@@ -26,7 +26,7 @@ import (
 // grepOperands requires a pattern and at most one matcher.
 func grepOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	matchers := 0
-	for _, key := range []string{"-E", "-F", "-P", "-G"} {
+	for key := range textsearch.GrepMatchers() {
 		if has(bound, key) {
 			matchers++
 		}
@@ -106,7 +106,7 @@ func (p Prepared) grep(ctx context.Context, tc tools.ToolContext, streams comman
 		return status, err
 	}
 	spec := textsearch.Spec{Patterns: patterns, Dialect: textsearch.Basic, IgnoreCase: has(p.Argv, "-i"), Word: has(p.Argv, "-w")}
-	for key, dialect := range map[string]textsearch.Dialect{"-E": textsearch.Extended, "-F": textsearch.Fixed, "-P": textsearch.Perl} {
+	for key, dialect := range textsearch.GrepMatchers() {
 		if has(p.Argv, key) {
 			spec.Dialect = dialect
 		}

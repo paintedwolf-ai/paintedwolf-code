@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
-
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -99,7 +98,7 @@ func IsProgressGatedTool(name string) bool {
 }
 
 // SurfaceMissingUpdateProgress reports whether tools include any progress-gated
-// tool but omit update_progress, using the same gated set as
+// tool but omit AuthoringToolID (update_progress), using the same gated set as
 // session host gating.
 func SurfaceMissingUpdateProgress(tools []string) bool {
 	gated := false

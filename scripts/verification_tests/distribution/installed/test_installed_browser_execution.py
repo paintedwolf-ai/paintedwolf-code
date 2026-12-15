@@ -65,6 +65,7 @@ class InstalledBrowserTests(unittest.TestCase):
             self.assertEqual(arguments[:4], ['/usr/bin/sudo', '-n', '/usr/bin/python3', '-c'])
             self.assertEqual(arguments[4], browser_boundary.OBSERVER)
             self.assertEqual(json.loads(arguments[5]), {'engine': ENGINE, 'image': [1, 2, 3]})
+            self.assertCountEqual(json.loads(arguments[6]), HOST.keys())
             self.assertEqual(probe.call_count, 2)
         with patch.object(browser_boundary, 'probe_path', return_value=path), \
                 patch.object(browser_boundary, 'process_identity', return_value=dict(ENGINE, start_time_ticks=31)), \

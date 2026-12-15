@@ -29,12 +29,26 @@ type Metadata struct {
 	Emit     string
 }
 
-// LoadVocabulary reads the shipped policy vocabulary.
+// LoadVocabulary reads the active policy vocabulary, honoring runtime config overlays.
 var LoadVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
 	raw, err := config.Read(config.PolicyVocabulary)
 	if err != nil {
 		return nil, err
 	}
+	return parseVocabulary(raw)
+})
+
+// LoadEmbeddedVocabulary reads the stock embedded policy vocabulary, ignoring
+// runtime config overlays so stock code generation stays checkout-consistent.
+var LoadEmbeddedVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
+	raw, err := config.ReadEmbedded(config.PolicyVocabulary)
+	if err != nil {
+		return nil, err
+	}
+	return parseVocabulary(raw)
+})
+
+func parseVocabulary(raw []byte) (*Vocabulary, error) {
 	var v Vocabulary
 	if err := config.DecodeYAML(raw, &v); err != nil {
 		return nil, fmt.Errorf("policy vocabulary: %w", err)
@@ -43,7 +57,7 @@ var LoadVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
 		return nil, err
 	}
 	return &v, nil
-})
+}
 
 func (v *Vocabulary) validate() error {
 	for key, values := range map[string]map[string]VocabularyValue{"categories": v.Categories, "severities": v.Severities, "emit_channels": v.EmitChannels} {
@@ -59,10 +73,12 @@ func (v *Vocabulary) validate() error {
 	return nil
 }
 
-// Visibility returns the result visibility m implies: benign when its
-// category, severity or emit channel declares benign, otherwise normal. It
-// refuses any undeclared value. Installed packs from released builds may omit
-// the category; such a code shows its results, the restrictive visibility.
+// Visibility returns the result visibility m implies: benign when any present
+// field (category, severity, or emit channel) declares benign, otherwise
+// normal. It refuses any undeclared value. Installed packs from released
+// builds may omit category; when category is omitted, visibility is still
+// decided by any present severity or emit channel, defaulting to normal only
+// when none of the present fields declare benign.
 func (v *Vocabulary) Visibility(m Metadata) (api.ToolResultUiVisibility, error) {
 	category := strings.TrimSpace(m.Category)
 	values := []api.ToolResultUiVisibility{}

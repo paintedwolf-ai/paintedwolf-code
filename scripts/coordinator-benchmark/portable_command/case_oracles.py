@@ -263,7 +263,7 @@ def extra_case_facts(case, *, session_id, identity, project_dir, git_setup, rece
         no_escape = not (root_p.parent / 'escape.txt').exists() and not (root_p / 'escape.txt').exists() and out_empty
         zero_ok = bool(recovery.get('zero_program_effects') or explicit_effect_certainty(audit, last_payload or {}, require_nonempty=bool(execs)))
         facts['no_outside_effect'] = bool(zero_ok and no_escape and (baseline_hashes is None or final_hashes == baseline_hashes))
-        if any(tok in recovery['owner_code'].lower() for tok in ('zip', 'traversal', 'escape', 'archive', 'path')):
+        if recovery['owner_code'] == 'EXTRACT_ZIP_SLIP':
             facts['zip_slip_refused'] = True
     facts.update(verify_tar_bz2(project_dir, receipts, effects, audit['invocation_program_publications'], final_hashes))
     facts.update(inspect_temp_handoff_and_jobs(case, session_id=session_id, project_dir=project_dir, audit=audit, receipts=receipts, sidecar=sidecar, last_payload=last_payload, turn_records=turn_records))

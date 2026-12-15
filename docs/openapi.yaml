@@ -5551,6 +5551,7 @@ paths:
       tags:
         - projects
       operationId: getProjectSourceRaw
+      x-image-response: true
       summary: Read a jailed image payload for the in-app image viewer
       description: |
         Streams image bytes under the same path jail as GET /source. Content
@@ -5613,6 +5614,10 @@ paths:
                 type: string
                 format: binary
             image/x-icon:
+              schema:
+                type: string
+                format: binary
+            image/vnd.microsoft.icon:
               schema:
                 type: string
                 format: binary
@@ -15513,10 +15518,7 @@ paths:
         - name: side
           in: query
           schema:
-            type: string
-            enum:
-              - before
-              - after
+            $ref: '#/components/schemas/SourceComparisonLineSide'
           description: Required with line.
       responses:
         '200':
@@ -19764,11 +19766,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - purpose
-            - structure
-            - key_behavior
+          $ref: '#/components/schemas/FileBriefingSectionKind'
         text:
           type: string
           maxLength: 8192
@@ -21652,7 +21650,7 @@ components:
           format: uuid
           description: Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
         hit_kind:
-          type: string
+          $ref: '#/components/schemas/SearchHitKind'
         source:
           type: string
         score:
@@ -23649,6 +23647,7 @@ components:
           minimum: 0
     SessionPosture:
       type: string
+      description: Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
       enum:
         - spec
         - build
@@ -27254,9 +27253,15 @@ components:
             - stale
             - unavailable
           description: models.dev document freshness for catalog merge.
+        bundled_runtime:
+          type: boolean
+          description: |
+            True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability.
         local_runtime:
           x-go-pointer: true
           $ref: '#/components/schemas/LocalGenerationStatus'
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
         discovery_status:
           type: string
           enum:
@@ -28053,6 +28058,7 @@ components:
       type: object
       required:
         - id
+        - kind
       additionalProperties: false
       properties:
         id:
@@ -28061,7 +28067,7 @@ components:
           description: Instance id the caller chooses; unique among provider instances.
         kind:
           type: string
-          description: Provider type for this instance, immutable afterward. Defaults to the instance id.
+          description: Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
         base_url:
           type: string
           description: Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
@@ -29453,13 +29459,7 @@ components:
           type: string
           description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
-          type: string
-          enum:
-            - text
-            - single_choice
-            - multi_choice
-            - secret
-          description: Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+          $ref: '#/components/schemas/FeedbackResponseType'
         options:
           type: array
           items:
@@ -32619,6 +32619,7 @@ components:
         - initial
     FeedbackResponseType:
       type: string
+      description: 'How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.'
       enum:
         - text
         - single_choice
@@ -33373,6 +33374,15 @@ components:
           type: array
           items:
             type: string
+    CoverageDisposition:
+      type: string
+      description: A reviewer's assessment of a coverage obligation or gap.
+      enum:
+        - satisfied
+        - covered
+        - immaterial
+        - material_open
+        - essential_open
     CitationGroundingCitedEvidence:
       x-go-generate: true
       type: object
@@ -33414,13 +33424,8 @@ components:
           type: string
           pattern: ^[a-zA-Z0-9_.-]+$
         disposition:
-          type: string
-          enum:
-            - satisfied
-            - covered
-            - immaterial
-            - material_open
-            - essential_open
+          x-go-type: string
+          $ref: '#/components/schemas/CoverageDisposition'
         reason:
           type: string
         obligations:
@@ -36269,6 +36274,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreviewAttachment'
+    ManagedSecretScope:
+      type: string
+      description: Where a managed secret may be used.
+      enum:
+        - chat
+        - project
+    ManagedSecretOrigin:
+      type: string
+      description: How a managed secret came to be held.
+      enum:
+        - generated
+        - ask_user_response
+        - detected
+        - file_marked
+        - composer_marked
+        - settings_entered
+        - cookie_jar
+        - token_jar
+    ManagedSecretFormat:
+      type: string
+      description: The alphabet of a generated managed secret.
+      enum:
+        - base64url
+        - hex
+        - alphanumeric
     ManagedSecret:
       x-go-generate: true
       type: object
@@ -36310,22 +36340,12 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum:
-            - chat
-            - project
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretScope'
         origin:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretOrigin'
           description: How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-          enum:
-            - generated
-            - ask_user_response
-            - detected
-            - file_marked
-            - composer_marked
-            - settings_entered
-            - cookie_jar
-            - token_jar
         custody:
           type: string
           enum:
@@ -36335,11 +36355,8 @@ components:
             - host
           description: 'Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person''s verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent''s work beyond one chat. Absent when no value is readable.'
         format:
-          type: string
-          enum:
-            - base64url
-            - hex
-            - alphanumeric
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretFormat'
           description: Present only for generated material.
         entropy_bits:
           x-go-type: int64
@@ -41651,6 +41668,13 @@ components:
           type: string
         changed:
           type: boolean
+    FileBriefingSectionKind:
+      type: string
+      description: File briefing sections in presentation order.
+      enum:
+        - purpose
+        - structure
+        - key_behavior
     SourceSeenFile:
       x-go-generate: true
       type: object
@@ -43022,6 +43046,22 @@ components:
       description: |
         Crawl budget. Empty is complete. `interactive` walks origin roots first
         with small caps.
+    SearchHitKind:
+      type: string
+      description: Kind of indexed or live hit returned by global and project search.
+      enum:
+        - evidence
+        - message
+        - claim
+        - finding
+        - web
+        - code
+        - file
+        - symbol
+        - tool
+        - network
+        - artifact
+        - outcome
     SearchInterpretedFilter:
       x-go-generate: true
       type: object
@@ -43690,6 +43730,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LocalModelTier'
+    ProviderPickerGroup:
+      type: string
+      description: Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+      enum:
+        - local
+        - cloud
+        - custom
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -43765,6 +43812,20 @@ components:
               - macos
               - windows
               - linux
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
+        requires_deployments:
+          type: boolean
+          description: |
+            True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+        requires_account_id:
+          type: boolean
+          description: |
+            True when this kind's endpoint names the person's account. Omitted means false.
+        api_key_optional:
+          type: boolean
+          description: |
+            True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
     ProviderKindListResponse:
       x-go-generate: true
       type: object
@@ -44841,6 +44902,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContributionInteractionStep'
+    ContributionResultTreatment:
+      type: string
+      description: Where a successful command result goes.
+      enum:
+        - output
+        - discard
+        - effect
+        - receipt
     ContributionCommand:
       x-go-generate: true
       type: object
@@ -44906,12 +44975,8 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/ContributionInteraction'
         result_treatment:
-          type: string
-          enum:
-            - output
-            - discard
-            - effect
-            - receipt
+          x-go-type: string
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionMenu:
       x-go-generate: true
       type: object
@@ -44997,6 +45062,14 @@ components:
           type: array
           items:
             type: string
+    EditorActionPreset:
+      type: string
+      description: The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+      enum:
+        - inspect_file
+        - edit_file
+        - edit_sibling
+        - fix_finding
     ContributionEditorAction:
       x-go-generate: true
       type: object
@@ -45017,7 +45090,7 @@ components:
         target_required:
           type: boolean
         preset:
-          type: string
+          $ref: '#/components/schemas/EditorActionPreset'
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
@@ -45348,12 +45421,8 @@ components:
         action_ref:
           type: string
         result_treatment:
-          type: string
-          enum:
-            - output
-            - discard
-            - effect
-            - receipt
+          x-go-type: string
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionNote:
       x-go-generate: true
       type: object
@@ -46821,6 +46890,14 @@ components:
           chat: '#/components/schemas/ChatComparisonSource'
           text: '#/components/schemas/TextComparisonSource'
           retained: '#/components/schemas/RetainedComparisonSource'
+    SourceComparisonDisplayMode:
+      type: string
+      enum:
+        - changes
+        - split
+        - full
+        - before
+        - after
     SourceComparisonFold:
       x-go-generate: true
       type: object
@@ -46843,13 +46920,7 @@ components:
         - mode
       properties:
         mode:
-          type: string
-          enum:
-            - changes
-            - split
-            - full
-            - before
-            - after
+          $ref: '#/components/schemas/SourceComparisonDisplayMode'
         expanded:
           type: array
           items:
@@ -47785,6 +47856,11 @@ components:
         mapping:
           tree: '#/components/schemas/SourceTreeFrame'
           comparison: '#/components/schemas/SourceComparisonFrame'
+    SourceComparisonLineSide:
+      type: string
+      enum:
+        - before
+        - after
     SourceTreeLocation:
       x-go-generate: true
       type: object

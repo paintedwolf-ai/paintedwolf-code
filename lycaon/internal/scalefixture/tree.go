@@ -9,13 +9,8 @@ import (
 	"strings"
 )
 
-const (
-	// LargeFiles is the size of one project in the scale fixture.
-	LargeFiles = 500_000
-	// FilesPerDirectory and DirectoriesPerGroup fix the tree's shape.
-	FilesPerDirectory   = 500
-	DirectoriesPerGroup = 50
-)
+// LargeFiles is the size of one project in the scale fixture.
+const LargeFiles = 500_000
 
 // Shape is what WriteTree wrote.
 type Shape struct {
@@ -24,13 +19,11 @@ type Shape struct {
 	Bytes       int64 `json:"bytes"`
 }
 
-var extensions = [...]string{".go", ".ts", ".sql", ".py", ".md"}
-
 // Path is file index's slash-separated path under the root.
 func Path(index int) string {
-	directory := index / FilesPerDirectory
-	return fmt.Sprintf("g%03d/d%03d/f%03d%s", directory/DirectoriesPerGroup, directory%DirectoriesPerGroup,
-		index%FilesPerDirectory, extensions[index%len(extensions)])
+	directory := index / layout.FilesPerDirectory
+	return fmt.Sprintf("g%03d/d%03d/f%03d%s", directory/layout.DirectoriesPerGroup, directory%layout.DirectoriesPerGroup,
+		index%layout.FilesPerDirectory, layout.Extensions[index%len(layout.Extensions)])
 }
 
 // Body is file index's content: 128 to 511 bytes that vary with the index.
@@ -51,7 +44,7 @@ func WriteTree(root string, files int) (Shape, error) {
 	shape := Shape{Files: files}
 	for index := range files {
 		path := filepath.Join(root, filepath.FromSlash(Path(index)))
-		if index%FilesPerDirectory == 0 {
+		if index%layout.FilesPerDirectory == 0 {
 			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 				return Shape{}, err
 			}

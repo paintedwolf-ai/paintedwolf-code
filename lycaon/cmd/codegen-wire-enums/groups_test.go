@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+)
 
 func TestValidateGroupsRefusesMalformedDeclarations(t *testing.T) {
 	declared := map[string]string{"open": "Still running."}
@@ -31,5 +35,45 @@ func TestGroupValuesRefusesAnUndeclaredGroup(t *testing.T) {
 	members, err := def.groupValues("open")
 	if err != nil || len(members) != 1 || members[0].ID != "a" {
 		t.Fatalf("groupValues(open) = %v, %v", members, err)
+	}
+}
+
+func TestRenderVocabCatalogJSONEmitsValuesAndGroups(t *testing.T) {
+	enums := []EnumDef{
+		{
+			Name:   "WorkerStatus",
+			Groups: map[string]string{"executing": "Running.", "terminal": "Done."},
+			Values: []EnumValue{
+				{ID: "pending", Groups: []string{"executing"}},
+				{ID: "complete", Groups: []string{"terminal"}},
+				{ID: "canceled", Groups: []string{"terminal"}},
+			},
+		},
+		{
+			Name:   "PlainEnum",
+			Values: []EnumValue{{ID: "alpha"}, {ID: "beta"}},
+		},
+	}
+	raw, err := renderVocabCatalogJSON(enums)
+	if err != nil {
+		t.Fatalf("renderVocabCatalogJSON: %v", err)
+	}
+	var got wireVocabCatalogJSON
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal catalog json: %v", err)
+	}
+	ws := got.Vocabularies["WorkerStatus"]
+	if !slices.Equal(ws.Values, []string{"pending", "complete", "canceled"}) {
+		t.Fatalf("WorkerStatus values = %v", ws.Values)
+	}
+	if !slices.Equal(ws.Groups["terminal"], []string{"complete", "canceled"}) {
+		t.Fatalf("WorkerStatus terminal = %v", ws.Groups["terminal"])
+	}
+	if !slices.Equal(ws.Groups["executing"], []string{"pending"}) {
+		t.Fatalf("WorkerStatus executing = %v", ws.Groups["executing"])
+	}
+	pe := got.Vocabularies["PlainEnum"]
+	if !slices.Equal(pe.Values, []string{"alpha", "beta"}) || len(pe.Groups) != 0 {
+		t.Fatalf("PlainEnum = %+v", pe)
 	}
 }

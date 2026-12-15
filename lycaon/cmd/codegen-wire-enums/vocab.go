@@ -30,6 +30,9 @@ type EnumDef struct {
 	// same membership as the host.
 	TSGroups     *TSGroups     `yaml:"ts_groups"`
 	StateMachine *StateMachine `yaml:"state_machine"`
+	// ToolSchemas are repository paths of pack tool schemas whose lines marked
+	// "# codegen:<Name>" carry the complete value list as a flow sequence.
+	ToolSchemas []string `yaml:"tool_schemas"`
 	// GoPackage is the repository directory of the package that owns a
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.
@@ -57,7 +60,7 @@ type EnumDef struct {
 	Values      []EnumValue `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
-	PolicyFamily  string `yaml:"policy_family"`
+	PolicyFamily string `yaml:"policy_family"`
 	sourcePath    string
 	goPackageName string
 }
@@ -95,10 +98,13 @@ type EnumValue struct {
 	ModelHistory string `yaml:"model_history"`
 	// DenPresentation names the Den transcript item drawn for rows of a
 	// MessageKind, or hidden.
-	DenPresentation string   `yaml:"den_presentation"`
-	Deprecated      bool     `yaml:"deprecated"`
-	Successor       string   `yaml:"successor"`
-	Groups          []string `yaml:"groups"`
+	DenPresentation string `yaml:"den_presentation"`
+	// DenDispatch declares how Den routes an EventTopic: "store" applies it to
+	// AppStoreActions; "subscriber" delivers it only to per-topic handlers.
+	DenDispatch string   `yaml:"den_dispatch"`
+	Deprecated  bool     `yaml:"deprecated"`
+	Successor   string   `yaml:"successor"`
+	Groups      []string `yaml:"groups"`
 	// Retired marks a value with no writer, kept so values a published build
 	// stored stay readable. Groups and value regions, which writers use, refuse
 	// it.
@@ -143,6 +149,10 @@ func loadVocabDir(dir string) ([]EnumDef, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+func (e EnumDef) projectsToOpenAPI() bool {
+	return e.GoPackage == "" || e.OpenAPI
 }
 
 func (e *EnumDef) validate(fileName string) error {
@@ -203,6 +213,9 @@ func (e *EnumDef) validate(fileName string) error {
 		if err := e.validateDenPresentation(i); err != nil {
 			return err
 		}
+		if err := e.validateDenDispatch(i); err != nil {
+			return err
+		}
 	}
 	for i, value := range e.Values {
 		if value.Deprecated && value.Successor == "" {
@@ -228,6 +241,13 @@ func (e *EnumDef) validate(fileName string) error {
 	}
 	if err := e.validateTSLabels(); err != nil {
 		return err
+	}
+	for i, path := range e.ToolSchemas {
+		path = strings.TrimSpace(path)
+		if path == "" || filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
+			return fmt.Errorf("tool_schemas[%d]: repository-relative path required", i)
+		}
+		e.ToolSchemas[i] = path
 	}
 	if err := e.validateGroups(); err != nil {
 		return err
@@ -304,7 +324,27 @@ const denPresentationHidden = "hidden"
 const (
 	modelHistoryIncluded = "included"
 	modelHistoryExcluded = "excluded"
+	denDispatchStore     = "store"
+	denDispatchSub       = "subscriber"
 )
+
+// validateDenDispatch requires every EventTopic value to declare whether Den
+// routes it through AppStoreActions ("store") or subscriber handlers only
+// ("subscriber"), and rejects the declaration anywhere else.
+func (e *EnumDef) validateDenDispatch(i int) error {
+	e.Values[i].DenDispatch = strings.TrimSpace(e.Values[i].DenDispatch)
+	declared := e.Values[i].DenDispatch
+	if e.Name != "EventTopic" {
+		if declared != "" {
+			return fmt.Errorf("values[%d]: den_dispatch is only valid for EventTopic", i)
+		}
+		return nil
+	}
+	if declared != denDispatchStore && declared != denDispatchSub {
+		return fmt.Errorf("values[%d]: den_dispatch must be %s or %s, got %q", i, denDispatchStore, denDispatchSub, declared)
+	}
+	return nil
+}
 
 // validateStatus requires one HTTP error status per value of an enum that
 // declares http_status, and rejects statuses anywhere else.

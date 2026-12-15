@@ -14,25 +14,27 @@ ts_labels:
     Chip labels for the ledger's state vocabulary.
 groups:
   recorded: The ledger stores this state; the others are derived at read time.
+  open: The finding is currently active and needs attention.
+  absent: The finding is no longer reported by the latest observation.
   present: The scanner still reports the finding, so an unexpired ignore entry displaces it.
 ranks:
   state_sort: Order of the ledger's state column, most actionable first.
 values:
   - id: open
     rank: {state_sort: 1}
-    groups: [recorded, present]
+    groups: [recorded, open, present]
     comment: >-
       the scanner's authoritative set still reports the finding.
     label: Open
   - id: reopened
     rank: {state_sort: 0}
-    groups: [recorded, present]
+    groups: [recorded, open, present]
     comment: >-
       the series recorded the finding as fixed and then observed it again.
     label: Reopened
   - id: fixed
     rank: {state_sort: 5}
-    groups: [recorded]
+    groups: [recorded, absent]
     comment: >-
       the finding left under complete coverage and an unchanged scanner
       execution identity. Engine evidence of a change, never proof of
@@ -40,6 +42,7 @@ values:
     label: Fixed
   - id: not_observed
     rank: {state_sort: 3}
+    groups: [absent]
     comment: >-
       the finding left under bounded or partial coverage, so its absence
       establishes nothing.
@@ -52,6 +55,7 @@ values:
     label: Ignored
   - id: unverified
     rank: {state_sort: 2}
+    groups: [absent]
     comment: >-
       the finding left while the scanner's execution identity was moving, so
       the pass behind its absence no longer applies. The next full pass

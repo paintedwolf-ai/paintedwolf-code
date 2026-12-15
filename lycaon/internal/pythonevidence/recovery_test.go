@@ -99,8 +99,8 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		t.Fatalf("expected direct python, got %+v", f1)
 	}
 	form := f1.ReachableDirectPython
-	if len(form.ModeArgs) == 0 || len(form.OptionalArgs) == 0 {
-		t.Fatalf("python call form names no mode or optional arguments: %+v", form)
+	if len(form.ModeArgs) == 0 || len(form.OptionalArgs) == 0 || strings.Contains(form.CallableForm, "mode=") {
+		t.Fatalf("python call form must match real schema, got %+v", form)
 	}
 	for _, arg := range append(slices.Clone(form.ModeArgs), form.OptionalArgs...) {
 		if !strings.Contains(form.CallableForm, arg+"=") || slices.Contains(toolcontract.GrantIdentityNeutralArgs("python"), arg) {

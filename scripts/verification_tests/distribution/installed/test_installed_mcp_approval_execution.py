@@ -96,7 +96,7 @@ class OperationTests(unittest.TestCase):
                 patch.object(case,"program_receipt",return_value={"state":"completed","status":0,"ref_in_stdout":True}), \
                 patch.object(case,"pending_review",return_value=pending), patch.object(case.time,"sleep"), \
                 patch.object(case,"choose_review",return_value={"id":"checkpoint"}), \
-                patch.object(case,"_wait_session_idle",return_value=(True,"idle")):
+                patch.object(case,"wait_session_idle",return_value=(True,"idle")):
             return case.settled_operation(turn,provider,fixture,name,args,{})
 
     def test_installed_exact_matching_result_and_human_resolution(self):

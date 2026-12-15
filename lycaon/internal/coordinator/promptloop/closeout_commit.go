@@ -246,10 +246,10 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 
 // Rendering failures retain the host marker for the requested kick.
 func (l *turnCloseout) hostKickRenderer(ctx context.Context, st *promptLoopTurnState) guard.HostKickRenderer {
-	if l == nil || l.Deps.RenderHostKick == nil {
+	if l == nil || l.Deps.RenderRepairKick == nil {
 		return nil
 	}
-	render := l.Deps.RenderHostKick
+	render := l.Deps.RenderRepairKick
 	reader := turnReader(st)
 	return func(kickID string, data map[string]any) string {
 		if !reader.Valid() {

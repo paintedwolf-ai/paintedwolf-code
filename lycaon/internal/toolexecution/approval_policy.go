@@ -161,9 +161,6 @@ func toolPathEntry(tool string) *toolschema.Entry {
 	return &entry
 }
 
-// commandStreamTools bind stream files through a command plan.
-var commandStreamTools = map[string]bool{"command": true, "verify": true, "terminal_open": true}
-
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
 func filesFromArgs(tool string, args map[string]any) []string {
@@ -177,7 +174,7 @@ func filesFromArgs(tool string, args map[string]any) []string {
 		}
 		return files
 	}
-	if commandStreamTools[tool] {
+	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return commandStreamFiles(args)
 	}
 	switch tool {
@@ -193,18 +190,19 @@ func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePa
 	if tool == "capture_page" {
 		return capturePathTargets(args)
 	}
-	raw, present := args["path_targets"]
+	paths, present := toolcontract.CommandPathsFrom(args)
 	if !present {
 		return nil
 	}
-	targets := []hitl.NativePathTarget{}
-	groups, _ := raw.(map[string]any)
-	for _, direction := range []string{"read", "write"} {
-		paths, _ := groups[direction].([]any)
-		for _, item := range paths {
-			if path, _ := item.(string); path != "" {
-				targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
-			}
+	targets := make([]hitl.NativePathTarget, 0, len(paths.Reads)+len(paths.Writes))
+	for _, path := range paths.Reads {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path})
+		}
+	}
+	for _, path := range paths.Writes {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
 		}
 	}
 	return targets

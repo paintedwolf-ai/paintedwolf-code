@@ -53,13 +53,13 @@ func prepareTransition(ctx context.Context, stores []progress.Store, registry *p
 			break
 		}
 	}
-	if o.Predicate.Kind != progress.PredicateTransition || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
+	if o.Predicate.Kind != progress.VerificationPredicateTransition || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
 		return nil, fmt.Errorf("transition does not address this session and page")
 	}
 	if o.Predicate.ActionSelector == "" || len(actions) != 1 || actions[0].Type != browser.ActionClick || actions[0].Selector != o.Predicate.ActionSelector || actions[0].Testid != "" {
 		return nil, fmt.Errorf("transition requires its declared click selector")
 	}
-	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: progress.MethodBrowserTransition, Selector: o.Predicate.Selector}}
+	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: progress.VerificationMethodBrowserTransition, Selector: o.Predicate.Selector}}
 	if check.currentArtifact(ctx) != o.Artifact {
 		return nil, fmt.Errorf("transition requires the declared document version")
 	}
@@ -105,17 +105,17 @@ func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDeci
 func (p *pageTransition) currentArtifact(ctx context.Context) progress.VerificationArtifact {
 	loader := documentVersion(ctx, p.entry)
 	switch p.objective.Artifact.Kind {
-	case progress.ArtifactDeployment:
-		return progress.VerificationArtifact{Kind: progress.ArtifactDeployment, Identity: p.entry.ID, Version: loader}
-	case progress.ArtifactSourceTree:
+	case progress.VerificationArtifactDeployment:
+		return progress.VerificationArtifact{Kind: progress.VerificationArtifactDeployment, Identity: p.entry.ID, Version: loader}
+	case progress.VerificationArtifactSourceTree:
 		rev, root, path := p.registry.DocumentSource(p.tc.Identity.SessionID, p.entry.ID, loader)
 		if rev != "" && root != "" {
 			current, identity := sourceledger.VerificationState(ctx, p.tc.Source.Observations, path)
 			if rev == current && root == identity {
-				return progress.VerificationArtifact{Kind: progress.ArtifactSourceTree, Identity: root, Version: rev}
+				return progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: root, Version: rev}
 			}
 		}
-	case progress.ArtifactFile:
+	case progress.VerificationArtifactFile:
 		// A page carries no file version, so a file objective matches nothing.
 	}
 	return progress.VerificationArtifact{}

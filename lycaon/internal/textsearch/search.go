@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"regexp"
 	"unicode/utf8"
 
@@ -26,6 +28,10 @@ const (
 	RE2      Dialect = "re2"
 )
 
+var grepMatchers = map[string]Dialect{"-E": Extended, "-F": Fixed, "-P": Perl, "-G": Basic}
+
+// GrepMatchers yields the explicit pattern grammar options shared by grep and git grep.
+func GrepMatchers() iter.Seq2[string, Dialect] { return maps.All(grepMatchers) }
 // Spec is one search pattern set. Each pattern may hold LF-separated
 // alternatives, as grep -e does.
 type Spec struct {

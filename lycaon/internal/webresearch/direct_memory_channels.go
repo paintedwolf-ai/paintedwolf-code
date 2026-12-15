@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 )
@@ -178,7 +179,7 @@ func ingestProviderHits(ctx context.Context, index *webindex.Store, outcomes []p
 		return
 	}
 	for _, o := range outcomes {
-		if !o.ok || o.providerID == directWireProviderID || o.providerID == memoryWireProviderID {
+		if !o.ok || o.providerID == string(api.WebSearchProviderDirect) || o.providerID == memoryWireProviderID {
 			continue
 		}
 		if _, ok := soft[o.providerID]; ok {

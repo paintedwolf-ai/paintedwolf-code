@@ -160,8 +160,10 @@ func observeCoordinatorTaskScope(
 		data["agent_type"] = agentType
 	}
 	if active != nil {
-		data["active_count"] = len(active)
 		gc.Workers.ActiveWorkerCount = int64(len(active))
+		// Keep the released occurrence field alongside the typed stock binding.
+		data["active_count"] = len(active)
+		data["active_worker_count"] = gc.Workers.ActiveWorkerCount
 		gc.Workers.WorkersIdle = len(active) == 0
 	}
 	if code == policycode.CoordinatorWorkerInFlight.String() {

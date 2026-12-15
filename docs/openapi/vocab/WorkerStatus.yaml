@@ -7,14 +7,15 @@ groups:
   unsuccessful: The worker ended without a result, so work waiting on it cannot proceed.
   unleased: No process holds the worker, so a cancellation settles it at once.
   executing: The worker is queued for or running its leg, so the host stays awake for it.
+  in_progress: The worker is actively running, waiting on a wake, or held for follow-up.
   started_unsettled: The worker has started and not settled, so stopping its workflow asks it to cancel.
 values:
   - id: pending
     groups: [unleased, contends, executing, unsettled]
   - id: running
-    groups: [executing, started_unsettled, contends, unsettled]
+    groups: [executing, in_progress, started_unsettled, contends, unsettled]
   - id: waiting
-    groups: [unleased, started_unsettled, unsettled]
+    groups: [in_progress, unleased, started_unsettled, unsettled]
   - id: complete
     groups: [terminal]
   - id: failed
@@ -22,4 +23,4 @@ values:
   - id: canceled
     groups: [terminal, unsuccessful]
   - id: held
-    groups: [unleased, unsettled]
+    groups: [in_progress, unleased, unsettled]

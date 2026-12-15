@@ -2279,9 +2279,9 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     workflow_work_id TEXT NOT NULL DEFAULT '',
     execution_target TEXT NOT NULL DEFAULT 'local' CHECK (
         execution_target IN (
-        -- values:pkg/api.ExecutionTarget
-        'local', 'runner'
-    )
+            -- values:pkg/api.ExecutionTarget
+            'local', 'runner'
+        )
     ),
     runner_id TEXT,
     claimed_by TEXT,
@@ -2299,9 +2299,9 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     ),
     spawn_reason TEXT CHECK (
         spawn_reason IS NULL OR spawn_reason IN (
-        -- values:pkg/api.SpawnReason
-        'initial', 'retry', 'human_request', 'closeout'
-    )
+            -- values:pkg/api.SpawnReason
+            'initial', 'retry', 'human_request', 'closeout'
+        )
     ),
     prompt TEXT NOT NULL,
     brief TEXT NOT NULL,
@@ -2485,10 +2485,9 @@ CREATE TABLE IF NOT EXISTS code_scans (
     lease_expires_at TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (
         status IN (
-        -- codegen:CodeScanStatus:start
-        'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
-        -- codegen:CodeScanStatus:end
-    )
+            -- values:pkg/api.CodeScanStatus
+            'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+        )
     ),
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
     created_at TEXT NOT NULL,

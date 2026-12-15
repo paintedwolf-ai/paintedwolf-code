@@ -173,6 +173,9 @@ func evalCondition(holder *evalHolder, when string, gc *GuardContext) (bool, err
 	if err != nil {
 		return false, err
 	}
+	if mcpBindingsErr != nil {
+		return false, mcpBindingsErr
+	}
 	act, err := activationWithDeclaration(gc, decl)
 	if err != nil {
 		return false, err
@@ -194,6 +197,9 @@ func evalRuleWhen(ctx context.Context, holder *evalHolder, r *Rule, gc *GuardCon
 		err error
 	)
 	if r.document != nil {
+		if mcpBindingsErr != nil {
+			return false, mcpBindingsErr
+		}
 		decl := holder.decl
 		if decl == nil {
 			decl = gc.effectiveDeclaration()

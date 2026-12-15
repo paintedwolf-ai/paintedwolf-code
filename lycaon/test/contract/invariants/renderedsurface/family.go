@@ -101,7 +101,7 @@ func resolveAPIProvenance(r *invariants.Run, prog *invariants.Program) apiProven
 		if !ok {
 			continue
 		}
-		if strings.HasPrefix(name, "ContentSource") && c.Type().Underlying() == types.Typ[types.String] {
+		if basic, ok := c.Type().Underlying().(*types.Basic); ok && strings.HasPrefix(name, "ContentSource") && basic.Info()&types.IsString != 0 {
 			out.hostSources[c] = true
 		}
 		if c != out.hostOrigin && types.Identical(c.Type(), originNamed) {

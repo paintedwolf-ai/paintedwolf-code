@@ -54,7 +54,7 @@ func TestVerificationKindsMatchTheToolSchema(t *testing.T) {
 	declaredPredicates := []string{}
 	for kind := range verificationPredicates {
 		declaredPredicates = append(declaredPredicates, string(kind))
-		if verificationPredicates[kind].method == "" || verificationPredicates[kind].unobserved == "" {
+		if verificationPredicates[kind].method == "" || verificationPredicates[kind].unmeasured == "" {
 			t.Errorf("check %q declares no adapter or unobserved reason", kind)
 		}
 	}

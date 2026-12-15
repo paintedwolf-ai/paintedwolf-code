@@ -10,6 +10,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 func parseWaitRequest(args map[string]any) (waitRequest, error) {
@@ -127,21 +128,8 @@ func resolveConditions(raw any) (waitSubscription, error) {
 }
 
 func validateConditionShape(trigger WaitTrigger, obj map[string]any) error {
-	allowed := map[string]bool{"kind": true}
-	switch trigger {
-	case WaitTriggerProcessDone, WaitTriggerNextWorkerDone, WaitTriggerWatchMatch:
-		allowed["handles"] = true
-	case WaitTriggerHTTPReady:
-		for _, field := range []string{"url", "method", "status_min", "status_max", "port"} {
-			allowed[field] = true
-		}
-	case WaitTriggerPortReady:
-		allowed["host"] = true
-		allowed["port"] = true
-	case WaitTriggerTimer, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProgramDone:
-	}
 	for field := range obj {
-		if !allowed[field] {
+		if field != "kind" && !watchkind.Accepts(string(trigger), field) {
 			return fmt.Errorf("%s does not accept %s", trigger, field)
 		}
 	}

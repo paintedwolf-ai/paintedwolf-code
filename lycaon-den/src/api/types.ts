@@ -7328,8 +7328,7 @@ export interface components {
             kind?: string;
         };
         FileBriefingSection: {
-            /** @enum {string} */
-            kind: "purpose" | "structure" | "key_behavior";
+            kind: components["schemas"]["FileBriefingSectionKind"];
             text: string;
         };
         FileBriefingResponse: {
@@ -8030,7 +8029,7 @@ export interface components {
              * @description Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
              */
             hit_id: string;
-            hit_kind: string;
+            hit_kind: components["schemas"]["SearchHitKind"];
             source: string;
             score?: number;
             /** Format: uuid */
@@ -8848,7 +8847,10 @@ export interface components {
             compaction_generation: number;
             oversized_chunks: number;
         };
-        /** @enum {string} */
+        /**
+         * @description Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
+         * @enum {string}
+         */
         SessionPosture: "spec" | "build" | "orchestrate" | "vet";
         /**
          * @description Capability ceiling for a root chat and its workers.
@@ -10444,7 +10446,10 @@ export interface components {
              * @enum {string}
              */
             catalog_status?: "ok" | "stale" | "unavailable";
+            /** @description True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability. */
+            bundled_runtime?: boolean;
             local_runtime?: components["schemas"]["LocalGenerationStatus"];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
             /**
              * @description Live /models discovery outcome for this list projection.
              * @enum {string}
@@ -10773,8 +10778,8 @@ export interface components {
         CreateProviderRequest: {
             /** @description Instance id the caller chooses; unique among provider instances. */
             id: string;
-            /** @description Provider type for this instance, immutable afterward. Defaults to the instance id. */
-            kind?: string;
+            /** @description Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward. */
+            kind: string;
             /** @description Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived. */
             base_url?: string;
             /** @description Human-facing display name. Empty displays the instance id. */
@@ -11330,11 +11335,7 @@ export interface components {
             phase_id: string;
             /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
-            /**
-             * @description Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-             * @enum {string}
-             */
-            response_type?: "text" | "single_choice" | "multi_choice" | "secret";
+            response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
             options?: string[];
             /** @description Whether a free-text answer outside options is accepted (choice asks). */
@@ -12423,7 +12424,10 @@ export interface components {
             summary?: components["schemas"]["ProgressUpdateSummary"];
             initial: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+         * @enum {string}
+         */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
@@ -12757,6 +12761,11 @@ export interface components {
             reason: string;
             paths?: string[];
         };
+        /**
+         * @description A reviewer's assessment of a coverage obligation or gap.
+         * @enum {string}
+         */
+        CoverageDisposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
         CitationGroundingCitedEvidence: {
             /** @description Host-minted evidence handle resolved from the session ledger. */
             handle?: string;
@@ -12773,8 +12782,7 @@ export interface components {
         };
         CoverageAssessment: {
             id: string;
-            /** @enum {string} */
-            disposition: "satisfied" | "covered" | "immaterial" | "material_open" | "essential_open";
+            disposition: components["schemas"]["CoverageDisposition"];
             reason: string;
             obligations?: string[];
             cited_evidence: components["schemas"]["CitationGroundingCitedEvidence"][];
@@ -14026,6 +14034,21 @@ export interface components {
         PreviewListResponse: {
             previews: components["schemas"]["PreviewAttachment"][];
         };
+        /**
+         * @description Where a managed secret may be used.
+         * @enum {string}
+         */
+        ManagedSecretScope: "chat" | "project";
+        /**
+         * @description How a managed secret came to be held.
+         * @enum {string}
+         */
+        ManagedSecretOrigin: "generated" | "ask_user_response" | "detected" | "file_marked" | "composer_marked" | "settings_entered" | "cookie_jar" | "token_jar";
+        /**
+         * @description The alphabet of a generated managed secret.
+         * @enum {string}
+         */
+        ManagedSecretFormat: "base64url" | "hex" | "alphanumeric";
         /** @description Metadata for protected material. Ordinary reads are value-free. A person using the installed desktop app may reveal the current value through fresh, challenge-bound operating-system authentication. */
         ManagedSecret: {
             /** @description Provider-safe token accepted by supported outbound agent tools. */
@@ -14043,23 +14066,16 @@ export interface components {
             /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
             variable?: string;
             purpose?: string;
-            /** @enum {string} */
-            scope: "chat" | "project";
-            /**
-             * @description How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-             * @enum {string}
-             */
-            origin: "generated" | "ask_user_response" | "detected" | "file_marked" | "composer_marked" | "settings_entered" | "cookie_jar" | "token_jar";
+            scope: components["schemas"]["ManagedSecretScope"];
+            /** @description How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses. */
+            origin: components["schemas"]["ManagedSecretOrigin"];
             /**
              * @description Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person's verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent's work beyond one chat. Absent when no value is readable.
              * @enum {string}
              */
             custody?: "person" | "file" | "chat" | "host";
-            /**
-             * @description Present only for generated material.
-             * @enum {string}
-             */
-            format?: "base64url" | "hex" | "alphanumeric";
+            /** @description Present only for generated material. */
+            format?: components["schemas"]["ManagedSecretFormat"];
             /** @description Present only for generated material. */
             entropy_bits?: number;
             /** Format: date-time */
@@ -16545,6 +16561,11 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description File briefing sections in presentation order.
+         * @enum {string}
+         */
+        FileBriefingSectionKind: "purpose" | "structure" | "key_behavior";
         /** @description A file whose latest look is still current, with the effects that look covered. */
         SourceSeenFile: {
             /** Format: uuid */
@@ -17140,6 +17161,11 @@ export interface components {
          * @enum {string}
          */
         SearchBudget: "complete" | "interactive";
+        /**
+         * @description Kind of indexed or live hit returned by global and project search.
+         * @enum {string}
+         */
+        SearchHitKind: "evidence" | "message" | "claim" | "finding" | "web" | "code" | "file" | "symbol" | "tool" | "network" | "artifact" | "outcome";
         /** @description One recognized filter with its polarity preserved */
         SearchInterpretedFilter: {
             field: string;
@@ -17435,6 +17461,11 @@ export interface components {
             seed_available?: boolean;
             available_models?: components["schemas"]["LocalModelTier"][];
         };
+        /**
+         * @description Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+         * @enum {string}
+         */
+        ProviderPickerGroup: "local" | "cloud" | "custom";
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
         };
@@ -17459,6 +17490,13 @@ export interface components {
             ambient_auth?: string;
             /** @description Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT. */
             platforms?: ("macos" | "windows" | "linux")[];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
+            /** @description True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false. */
+            requires_deployments?: boolean;
+            /** @description True when this kind's endpoint names the person's account. Omitted means false. */
+            requires_account_id?: boolean;
+            /** @description True when the person chooses whether this kind's endpoint needs an API key. Omitted means false. */
+            api_key_optional?: boolean;
         };
         ProviderKindListResponse: {
             kinds: components["schemas"]["ProviderKindTemplate"][];
@@ -17897,6 +17935,11 @@ export interface components {
         ContributionInteraction: {
             steps: components["schemas"]["ContributionInteractionStep"][];
         };
+        /**
+         * @description Where a successful command result goes.
+         * @enum {string}
+         */
+        ContributionResultTreatment: "output" | "discard" | "effect" | "receipt";
         ContributionCommand: {
             id: string;
             provider: string;
@@ -17918,8 +17961,7 @@ export interface components {
             enablement?: components["schemas"]["ContributionCondition"];
             input?: components["schemas"]["ContributionInputField"][];
             interaction?: components["schemas"]["ContributionInteraction"];
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionMenu: {
             id: string;
@@ -17953,12 +17995,17 @@ export interface components {
             active?: string;
             candidates: string[];
         };
+        /**
+         * @description The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+         * @enum {string}
+         */
+        EditorActionPreset: "inspect_file" | "edit_file" | "edit_sibling" | "fix_finding";
         ContributionEditorAction: {
             id: string;
             title: string;
             target_kind: string;
             target_required?: boolean;
-            preset: string;
+            preset: components["schemas"]["EditorActionPreset"];
         };
         /** @description One compiled syntax scope. Colors are literal; the three flags are the complete typography surface of a theme. */
         ContributionSyntaxStyle: {
@@ -18073,8 +18120,7 @@ export interface components {
             output?: components["schemas"]["ContributionInputField"][];
             action_kind: components["schemas"]["ContributionActionKind"];
             action_ref?: string;
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionNote: {
             code: string;
@@ -18686,13 +18732,14 @@ export interface components {
             path?: string;
         };
         SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
+        /** @enum {string} */
+        SourceComparisonDisplayMode: "changes" | "split" | "full" | "before" | "after";
         SourceComparisonFold: {
             start: number;
             end: number;
         };
         SourceComparisonIntent: {
-            /** @enum {string} */
-            mode: "changes" | "split" | "full" | "before" | "after";
+            mode: components["schemas"]["SourceComparisonDisplayMode"];
             expanded?: components["schemas"]["SourceComparisonFold"][];
         };
         SourceComparisonViewCreate: {
@@ -19073,6 +19120,8 @@ export interface components {
             rows: components["schemas"]["SourceReaderRow"][];
         };
         SourceViewFrame: components["schemas"]["SourceTreeFrame"] | components["schemas"]["SourceComparisonFrame"];
+        /** @enum {string} */
+        SourceComparisonLineSide: "before" | "after";
         SourceTreeLocation: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -25016,6 +25065,7 @@ export interface operations {
                     "image/svg+xml": string;
                     "image/bmp": string;
                     "image/x-icon": string;
+                    "image/vnd.microsoft.icon": string;
                     "image/avif": string;
                 };
             };
@@ -33502,7 +33552,7 @@ export interface operations {
                 /** @description One-based source line; comparison views only. */
                 line?: number;
                 /** @description Required with line. */
-                side?: "before" | "after";
+                side?: components["schemas"]["SourceComparisonLineSide"];
             };
             header?: never;
             path: {
@@ -34763,6 +34813,7 @@ export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
+export type CoverageDisposition = components["schemas"]["CoverageDisposition"];
 export type CitationGroundingCitedEvidence = components["schemas"]["CitationGroundingCitedEvidence"];
 export type CoverageAssessment = components["schemas"]["CoverageAssessment"];
 export type CoverageReview = components["schemas"]["CoverageReview"];
@@ -34882,6 +34933,9 @@ export type RewindSessionRequest = components["schemas"]["RewindSessionRequest"]
 export type RewindSessionResponse = components["schemas"]["RewindSessionResponse"];
 export type BackgroundProcessListResponse = components["schemas"]["BackgroundProcessListResponse"];
 export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
+export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
+export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
+export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
@@ -35069,6 +35123,7 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type FileBriefingSectionKind = components["schemas"]["FileBriefingSectionKind"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
 export type SourcePresentationCompletion = components["schemas"]["SourcePresentationCompletion"];
@@ -35132,6 +35187,7 @@ export type CacheSavings = components["schemas"]["CacheSavings"];
 export type CostEstimateCoverage = components["schemas"]["CostEstimateCoverage"];
 export type CostPricingProvenance = components["schemas"]["CostPricingProvenance"];
 export type SearchBudget = components["schemas"]["SearchBudget"];
+export type SearchHitKind = components["schemas"]["SearchHitKind"];
 export type SearchInterpretedFilter = components["schemas"]["SearchInterpretedFilter"];
 export type SearchReplacePreviewRequest = components["schemas"]["SearchReplacePreviewRequest"];
 export type SearchReplacePreviewState = components["schemas"]["SearchReplacePreviewState"];
@@ -35165,6 +35221,7 @@ export type LocalRuntimeState = components["schemas"]["LocalRuntimeState"];
 export type LocalModelSelectionState = components["schemas"]["LocalModelSelectionState"];
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
+export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];
@@ -35226,10 +35283,12 @@ export type ContributionChoiceSource = components["schemas"]["ContributionChoice
 export type ContributionInteractionPredicate = components["schemas"]["ContributionInteractionPredicate"];
 export type ContributionInteractionStep = components["schemas"]["ContributionInteractionStep"];
 export type ContributionInteraction = components["schemas"]["ContributionInteraction"];
+export type ContributionResultTreatment = components["schemas"]["ContributionResultTreatment"];
 export type ContributionCommand = components["schemas"]["ContributionCommand"];
 export type ContributionMenu = components["schemas"]["ContributionMenu"];
 export type ContributionKeybinding = components["schemas"]["ContributionKeybinding"];
 export type ContributionBindingDefault = components["schemas"]["ContributionBindingDefault"];
+export type EditorActionPreset = components["schemas"]["EditorActionPreset"];
 export type ContributionEditorAction = components["schemas"]["ContributionEditorAction"];
 export type ContributionSyntaxStyle = components["schemas"]["ContributionSyntaxStyle"];
 export type ContributionIconNode = components["schemas"]["ContributionIconNode"];
@@ -35305,6 +35364,7 @@ export type ChatComparisonSource = components["schemas"]["ChatComparisonSource"]
 export type TextComparisonSource = components["schemas"]["TextComparisonSource"];
 export type RetainedComparisonSource = components["schemas"]["RetainedComparisonSource"];
 export type SourceComparisonSelector = components["schemas"]["SourceComparisonSelector"];
+export type SourceComparisonDisplayMode = components["schemas"]["SourceComparisonDisplayMode"];
 export type SourceComparisonFold = components["schemas"]["SourceComparisonFold"];
 export type SourceComparisonIntent = components["schemas"]["SourceComparisonIntent"];
 export type SourceComparisonViewCreate = components["schemas"]["SourceComparisonViewCreate"];
@@ -35346,6 +35406,7 @@ export type SourceReaderToken = components["schemas"]["SourceReaderToken"];
 export type SourceReaderSpan = components["schemas"]["SourceReaderSpan"];
 export type SourceComparisonFrame = components["schemas"]["SourceComparisonFrame"];
 export type SourceViewFrame = components["schemas"]["SourceViewFrame"];
+export type SourceComparisonLineSide = components["schemas"]["SourceComparisonLineSide"];
 export type SourceTreeLocation = components["schemas"]["SourceTreeLocation"];
 export type SourceComparisonLocation = components["schemas"]["SourceComparisonLocation"];
 export type SourceViewLocation = components["schemas"]["SourceViewLocation"];

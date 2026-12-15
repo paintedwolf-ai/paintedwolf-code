@@ -2,17 +2,19 @@ package session_test
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -332,6 +334,67 @@ func TestParallelReadScoutsAllowedUnderReadCap(t *testing.T) {
 	}
 	if gc.Workers.MaxReadWorkers != 3 || gc.Workers.ActiveReadCount != 3 {
 		t.Fatalf("read cap facts = %d/%d, want 3/3", gc.Workers.ActiveReadCount, gc.Workers.MaxReadWorkers)
+	}
+	checkWorkerCapacityPublication(t, gc)
+}
+
+func checkWorkerCapacityPublication(t *testing.T, gc *oar.GuardContext) {
+	t.Helper()
+	ctx := t.Context()
+	// Extensions published against the string occurrence field can still
+	// compare it with the typed total without relying on stock copy.
+	policy, err := loadSessionTestPolicy()
+	testutil.FailErr(t, "load session rules", err)
+	compat, err := policy.loader.LoadRuleJSON([]byte(`{
+		"spec_version":"1.0", "id":"CHECK_DISPATCH_TOTALS", "namespace":"example.capacity",
+		"kind":"policy", "on":"coordinator.pre_invoke", "selector":{}, "effect":"block",
+		"requires_facts":["paintedwolf.active_count","paintedwolf.active_worker_count"],
+		"when":"paintedwolf.active_count == '3' && paintedwolf.active_worker_count == 3",
+		"what":"{{ paintedwolf.active_count }}"
+	}`))
+	testutil.FailErr(t, "load extension using both count contracts", err)
+	extension := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{compat}), policy.loader, oar.NewCounterStore())
+	extension.EnableAnchor(oar.AnchorCoordinatorPreInvoke)
+	check, err := extension.EvaluateBlock(ctx, oar.AnchorCoordinatorPreInvoke, gc)
+	testutil.FailErr(t, "evaluate extension with ledger counts", err)
+	if check.Decision == nil || check.Decision.Copy["what"] != "3" {
+		t.Fatalf("extension did not see both ledger counts: %+v", check.Decision)
+	}
+
+	// Neither occurrence metadata nor a legacy count may displace ledger facts.
+	const code = workeradmission.CoordinatorWorkerInFlightCode
+	data := gc.RejectData[code]
+	if data["active_count"] != 3 || data["active_worker_count"] != int64(3) {
+		t.Fatalf("worker count data = %v", data)
+	}
+	stock, ok := policy.rules.Get(code)
+	if !ok {
+		t.Fatalf("stock rule %s is missing", code)
+	}
+	want := oar.RenderRuleCopy(stock, oarcopy.FactsFromData(data))
+	if want["message"] == "" || want["what"] == "" {
+		t.Fatalf("dispatch data cannot render stock capacity fields: %v", want)
+	}
+	gc.ObservationData["active_count"] = 101
+	gc.ObservationData["active_worker_count"] = int64(102)
+	gc.ObservationData["active_read_count"] = int64(103)
+	gc.ObservationData["active_write_count"] = int64(104)
+	gc.ObservationData["worker_spawn_blocked"] = false
+	result, err := sessionTestOARPipeline(t).EvaluateBlock(ctx, oar.AnchorCoordinatorPreInvoke, gc)
+	testutil.FailErr(t, "evaluate dispatch with conflicting diagnostics", err)
+	if result.Decision == nil || result.Decision.Code != code || !maps.Equal(result.Decision.Copy, want) {
+		t.Fatalf("metadata changed the capacity decision: %+v, want %v", result.Decision, want)
+	}
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load dispatch formatter", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	formatter := guidance.NewStaticRejectFormatter(cfg)
+	formatted, err := formatter.Format(code, result.Decision.Data)
+	testutil.FailErr(t, "format dispatch from public data", err)
+	block, err := formatter.Parse(formatted)
+	testutil.FailErr(t, "parse dispatch block", err)
+	if block.What != want["what"] {
+		t.Fatalf("stock and public-data formatters disagree about capacity: %v vs %v", block.What, want["what"])
 	}
 }
 
