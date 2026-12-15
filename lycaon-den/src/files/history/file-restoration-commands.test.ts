@@ -4,7 +4,16 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { loadedBuffer, resetProjectFilesViewTest } from "../components/project-files-view-test-harness.ts";
 import { createFileRestoration } from "./file-restoration-commands.ts";
 import { getFileUndoToast } from "./file-undo-toast.ts";
+import { restoreRetainedVersion } from "./file-version-restore.ts";
 import type { FileVersionHistory, FileVersionView } from "./file-version.ts";
+
+vi.mock("./file-version-restore.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./file-version-restore.ts")>();
+  return {
+    ...actual,
+    restoreRetainedVersion: vi.fn(actual.restoreRetainedVersion),
+  };
+});
 
 function versionFixture(): FileVersionView {
   return {
@@ -75,22 +84,16 @@ describe("createFileRestoration undo toast handling", () => {
     await commandsWithUndo.runSelectedVersionRestore(bufferWithEncoding, versionFixture());
     expect(getFileUndoToast("project-with-undo")?.undo).toHaveLength(1);
 
-    const bufferNoEncoding = { ...loadedBuffer(), fileId: "file-main", encoding: null };
-    const restoreWithoutUndo = vi.fn().mockResolvedValue({
-      version_id: "version-old",
-      file_id: bufferNoEncoding.fileId,
-      root_id: bufferNoEncoding.rootId,
-      path: bufferNoEncoding.path,
-      state: "content",
-      sha256: "older-sha",
-      changed: true,
+    vi.mocked(restoreRetainedVersion).mockResolvedValueOnce({
+      ok: true,
+      label: "Restored main.ts from version history",
     });
     const commandsWithoutUndo = createFileRestoration({
       projectId: () => "project-no-undo",
-      client: () => stubClient({ restoreProjectSourceVersion: restoreWithoutUndo }),
+      client: () => stubClient(),
       sourceSessionId: () => undefined,
-      activeBuffer: () => bufferNoEncoding,
-      versionHistoryForBuffer: () => readyHistory(bufferNoEncoding.baseSha256),
+      activeBuffer: () => bufferWithEncoding,
+      versionHistoryForBuffer: () => readyHistory(bufferWithEncoding.baseSha256),
       restoringVersion: () => false,
       setRestoringVersion,
       setSaveError,
@@ -98,9 +101,11 @@ describe("createFileRestoration undo toast handling", () => {
       reloadBuffer,
       refreshScopeMarks,
     });
-    await commandsWithoutUndo.runSelectedVersionRestore(bufferNoEncoding, versionFixture());
+    await commandsWithoutUndo.runSelectedVersionRestore(bufferWithEncoding, versionFixture());
     expect(getFileUndoToast("project-no-undo")).toBeNull();
     expect(setSaveError).toHaveBeenCalledWith(null);
     expect(setSaveError).not.toHaveBeenCalledWith(expect.any(String));
+    expect(returnToCurrent).toHaveBeenCalledWith(bufferWithEncoding.key);
+    expect(reloadBuffer).toHaveBeenCalledWith(bufferWithEncoding.key);
   });
 });

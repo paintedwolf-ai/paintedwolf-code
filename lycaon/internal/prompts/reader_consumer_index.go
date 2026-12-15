@@ -27,11 +27,6 @@ func (idx ReaderFactConsumerIndex) ConsumersForScalar(name string) []string {
 	return append([]string(nil), idx.Scalars[name]...)
 }
 
-// ConsumersForFamily returns the sorted stock template/skill unit IDs reading pattern.
-func (idx ReaderFactConsumerIndex) ConsumersForFamily(pattern string) []string {
-	return append([]string(nil), idx.Families[pattern]...)
-}
-
 // RawConsumersFor returns the sorted stock template/skill unit IDs whose parsed
 // template expressions reference ref (exact match or dotted child path ref.*),
 // before declared-only Reader filtering.
