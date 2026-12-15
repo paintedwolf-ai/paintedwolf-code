@@ -5,12 +5,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // The command receipt proves the displayed row, not the source it describes.
@@ -86,11 +90,31 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 			t.Fatalf("unexpected citation authority %+v %+v", probe, got)
 		}
 	}
+	sess, err := sessions.Sessions.Get(ctx, f.Session)
+	testutil.FailErr(t, "load live coordinator session", err)
+	route := surface.ResolveTurnProfile(api.CoordinatorRunContext{}, sess, nil)
+	if route.SessionMode != api.SessionModeAsk || !surface.SurfaceDeliversReport(route.SurfaceID) {
+		t.Fatalf("missing Ask reporting surface %s", route.SurfaceID)
+	}
+	reader := closeoutevidence.New(sessions.Sessions, sessions.Evidence)
+	evaluate := func(id string) guard.CloseoutGroundingVerdict {
+		t.Helper()
+		draft := guidance.ParseCloseoutDraft("Report ["+id+"]", guidance.DraftParseOptions(roots, ledger))
+		verdict, err := guard.EvaluateCoordinatorCloseoutGrounding(ctx, reader, sess, nil, route.SurfaceID, draft, roots)
+		testutil.FailErr(t, "evaluate Ask closeout", err)
+		return verdict
+	}
 	for _, id := range append(handles, handle) {
-		draft := guidance.ParseCloseoutDraft("["+id+"]", guidance.DraftParseOptions(roots, ledger))
-		resolution := guidance.ResolveDraftCitations(roots, "implement_synthesis", draft, guidance.CloseoutEvidence{Ledger: ledger}, nil)
-		if len(resolution.Issues) != 0 || len(resolution.Occurrences) != 1 || resolution.Occurrences[0].Outcome != guidance.CitationGrounded || resolution.Occurrences[0].Resolution.Verdict != evidence.VerdictTraced {
-			t.Fatalf("lost historical command trace %s: %+v", id, resolution)
+		verdict := evaluate(id)
+		resolution := verdict.Resolved
+		if verdict.Code != "" || verdict.Grounding == nil || !verdict.Grounding.Traced || len(resolution.Issues) != 0 || len(resolution.Occurrences) != 1 || resolution.Occurrences[0].Outcome != guidance.CitationGrounded || resolution.Occurrences[0].Resolution.Verdict != evidence.VerdictTraced {
+			t.Fatalf("lost historical command trace %s: %+v", id, verdict)
+		}
+	}
+	for _, id := range []string{handle + ":2-3", "command#999999"} {
+		verdict := evaluate(id)
+		if verdict.Code == "" || !(verdict.CitationUnverifiable || len(verdict.UnobservedHandles) > 0) {
+			t.Fatalf("accepted absent or line-qualified command trace %s: %+v", id, verdict)
 		}
 	}
 	// A bare citation traces the receipt. A quoted excerpt must have
