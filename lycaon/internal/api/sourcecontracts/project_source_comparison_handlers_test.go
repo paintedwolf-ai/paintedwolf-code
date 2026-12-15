@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -191,6 +192,64 @@ func TestReviewedComparisonUsesTheNamedLook(t *testing.T) {
 	code, unread = contractfixture.GetSourceComparison(t, srv, p.ID, url.Values{"file_id": {fileID}})
 	if code != http.StatusOK || unread.InRange || unread.Before != nil || unread.After != nil {
 		t.Fatalf("fully reviewed response = %d %+v", code, unread)
+	}
+}
+
+func TestSeedRewrittenReadmeResumesInventoryWithoutSyntheticDrift(t *testing.T) {
+	_, _, withLedger := contractfixture.TestSourceLedger(t)
+	srv := contractfixture.NewTestServer(t, withLedger)
+	p, _, fileID := contractfixture.SeedRewrittenReadme(t, srv)
+	ledger := srv.Sources.Workspace.SourceLedger
+	roots := []sourceledger.RootSpec{{ID: p.Roots[0].ID, Path: p.Roots[0].Path}}
+	req := sourceledger.InventoryRequest{
+		ProjectID: p.ID, RootsGeneration: p.RootsGeneration, Roots: roots, Force: true, Wait: true,
+	}
+	// Pass 1 seeds tracking; Pass 2 reconciles tracked heads against disk.
+	// Both must succeed (inventory resumed) and record no synthetic drift.
+	testutil.FailErr(t, "pass 1 inventory", ledger.Inventory.EnsureInventory(t.Context(), req))
+	testutil.FailErr(t, "pass 2 inventory", ledger.Inventory.EnsureInventory(t.Context(), req))
+
+	walk, err := ledger.Walk.QueryWalk(t.Context(), p.ID,
+		sourceledger.Baseline{Kind: sourceledger.BaselinePresentation}, 10, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "query walk after inventory", err)
+	if len(walk.Files) != 1 || len(walk.Files[0].Effects) != 3 {
+		t.Fatalf("effects after settled inventory = %+v, want 3 agent effects", walk.Files)
+	}
+	for i, eff := range walk.Files[0].Effects {
+		if eff.Origin != wire.SourceChangeOriginAgent {
+			t.Fatalf("effect[%d] origin = %q, want %q", i, eff.Origin, wire.SourceChangeOriginAgent)
+		}
+	}
+
+	look := walk.Files[0].Effects[1]
+	testutil.FailErr(t, "acknowledge V2 look", ledger.Checkpoints.CompletePresentation(t.Context(), p.ID, fileID, look.ID, look.Ordinal))
+	reviewedQuery := url.Values{"file_id": {fileID}, "reviewed_through_ordinal": {strconv.FormatInt(look.Ordinal, 10)}}
+	code, reviewed := contractfixture.GetSourceComparison(t, srv, p.ID, reviewedQuery)
+	if code != http.StatusOK || reviewed.Before.Content != contractfixture.DiffReadmeV0 || reviewed.After.Content != contractfixture.DiffReadmeV2 {
+		t.Fatalf("reviewed response = %d %+v", code, reviewed)
+	}
+
+	// Ordinary inventory remains active after seeding and observes real edits
+	// without disturbing the already-acknowledged reviewed comparison.
+	const externalV4 = contractfixture.DiffReadmeV3 + "\n## External\n\nuser edit\n"
+	testutil.FailErr(t, "write external README edit", os.WriteFile(filepath.Join(p.Roots[0].Path, "README.md"), []byte(externalV4), 0o600))
+	testutil.FailErr(t, "observe external edit", ledger.Inventory.EnsureInventory(t.Context(), req))
+
+	walkAfterExternal, err := ledger.Walk.QueryWalk(t.Context(), p.ID,
+		sourceledger.Baseline{Kind: sourceledger.BaselinePresentation}, 10, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "query walk after external edit", err)
+	if len(walkAfterExternal.Files) != 1 || len(walkAfterExternal.Files[0].Effects) != 2 {
+		t.Fatalf("unpresented effects after external edit = %+v, want 2 (external V4 and unread agent V3)", walkAfterExternal.Files)
+	}
+	if got := walkAfterExternal.Files[0].Effects[0].Origin; got != wire.SourceChangeOriginExternal {
+		t.Fatalf("newest effect origin = %q, want %q", got, wire.SourceChangeOriginExternal)
+	}
+	if got := walkAfterExternal.Files[0].Effects[1].Origin; got != wire.SourceChangeOriginAgent {
+		t.Fatalf("prior unread effect origin = %q, want %q", got, wire.SourceChangeOriginAgent)
+	}
+	code, reviewedAfterExternal := contractfixture.GetSourceComparison(t, srv, p.ID, reviewedQuery)
+	if code != http.StatusOK || reviewedAfterExternal.Before.Content != contractfixture.DiffReadmeV0 || reviewedAfterExternal.After.Content != contractfixture.DiffReadmeV2 {
+		t.Fatalf("reviewed response after external edit = %d %+v", code, reviewedAfterExternal)
 	}
 }
 
