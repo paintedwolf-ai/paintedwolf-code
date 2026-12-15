@@ -143,7 +143,10 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		// from historical arguments or stored rejection details.
 		delete(gc.ObservationData, "database_discovery")
 		delete(gc.ObservationData, "database_relation")
-		if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "query") {
+		// The live resolver checks the session, profile and root grant.
+		// The next-step evaluator alone checks whether the recipient can
+		// invoke the complete proposed program before emitting any call.
+		if tr.DatabaseDiscovery != nil {
 			if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
 				gc.ObservationData["database_discovery"] = operand
 				gc.ObservationData["database_relation"] = relation

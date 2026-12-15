@@ -74,7 +74,7 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 		}
 	case DatabaseWorked:
 		f.Namespace = c.Namespace
-		f.List = reader.CanReachProgram("ls")
+
 		if c.Python && c.Basename != "" && slices.Contains(reader.Offered(), "python") {
 			// Long encoded names are still available through targeted help.
 			if len(c.Operand) <= 24 {
@@ -118,6 +118,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 	out := make([]map[string]any, len(rows))
 	first := -1
 	anyWrite := false
+	visibleDatabases := 0
 	for i, src := range rows {
 		row := maps.Clone(src)
 		out[i] = row
@@ -128,14 +129,17 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		}
 		claim := c.claim(reader, writable, standing && first < 0)
 		row["database"] = claim
+		visibleDatabases++
 		if first < 0 {
 			first = i
 		}
 		anyWrite = anyWrite || claim.Writable
 	}
-	if first >= 0 && anyWrite {
+	if first >= 0 {
 		f := out[first]["database"].(DatabaseClaim)
-		f.Save = f.Namespace != ""
+		f.Save = f.Namespace != "" && anyWrite
+		// Listing sibling databases is useful only with multiple visible bindings.
+		f.List = f.Namespace != "" && visibleDatabases > 1 && reader.CanReachProgram("ls")
 		out[first]["database"] = f
 	}
 	return out

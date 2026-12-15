@@ -139,12 +139,16 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 
 				first := true
+				visibleDatabases := 0
 				inline, fallback, query := false, false, false
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
 					code := claim.PythonOperand
 					if strings.Contains(rendered, roots[i].operand) != shown {
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
+					}
+					if disclose && !roots[i].hidden {
+						visibleDatabases++
 					}
 					want := shown && first && worked && py && pk.python
 					example := want && len(roots[i].operand) <= 24
@@ -178,7 +182,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
-				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list, query); err != nil {
+				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query); err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
 				}
 				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {
