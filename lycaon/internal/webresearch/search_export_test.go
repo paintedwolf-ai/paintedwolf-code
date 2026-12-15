@@ -65,8 +65,10 @@ func TestWebSearchSaveAsControlledSelectionReplayAndPreflight(t *testing.T) {
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 
-	// 1. Preflight rejections (invalid path and denied write) must not invoke search.
-	if _, err := reg.Run(ctx, SearchToolName, map[string]any{"query": "widget", "save_as": "../escape.json"}, baseCtx); err == nil {
+	// 1. Preflight rejections (invalid path and denied write) use distinct occurrences and must not invoke search.
+	traversalCtx := baseCtx
+	traversalCtx.Invocation.ID = "inv-search-traversal"
+	if _, err := reg.Run(ctx, SearchToolName, map[string]any{"query": "widget", "save_as": "../escape.json"}, traversalCtx); err == nil {
 		t.Fatal("expected traversal save_as rejection")
 	}
 	deniedCtx := baseCtx

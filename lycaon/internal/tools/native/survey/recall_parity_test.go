@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -222,7 +223,7 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		t.Fatalf("replay mismatch or extra call: calls=%d replayed=%s", calls.Load(), replayed)
 	}
 
-	// 3. Unavailable evidence (unknown version_id) emits structured rejection without publishing a file.
+	// 3. Unknown version rejects with SOURCE_VERSION_NOT_FOUND without publishing a file.
 	missingCtx := tctx
 	missingCtx.Invocation.ID = "inv-source-history-missing"
 	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
@@ -233,10 +234,35 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		"save_as": "missing.json",
 	}, missingCtx)
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || strings.TrimSpace(rej.Code) == "" {
-		t.Fatalf("expected structured ToolReject for unavailable version_id, got %v", err)
+	if !errors.As(err, &rej) || rej.Code != "SOURCE_VERSION_NOT_FOUND" {
+		t.Fatalf("expected SOURCE_VERSION_NOT_FOUND for unknown version_id, got %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(scratchDir, "missing.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unknown version must not publish scratch file, stat err = %v", statErr)
+	}
+
+	// 4. Actual unavailable evidence (retained blobs dropped for recorded v2) rejects with
+	// SOURCE_VERSION_UNAVAILABLE without publishing a file.
+	testutil.FailErr(t, "drop retained blobs", filepath.WalkDir(h.blobs, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return walkErr
+		}
+		return os.Remove(path)
+	}))
+	unavailCtx := tctx
+	unavailCtx.Invocation.ID = "inv-source-history-unavail"
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{
+			"view":   "source.history",
+			"params": map[string]any{"mode": "version", "path": "app.go", "version_id": v2},
+		},
+		"save_as": "unavail.json",
+	}, unavailCtx)
+	rej = nil
+	if !errors.As(err, &rej) || rej.Code != "SOURCE_VERSION_UNAVAILABLE" {
+		t.Fatalf("expected SOURCE_VERSION_UNAVAILABLE for dropped blob version, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(scratchDir, "unavail.json")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("unavailable evidence must not publish scratch file, stat err = %v", statErr)
 	}
 }
