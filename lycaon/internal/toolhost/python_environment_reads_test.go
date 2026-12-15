@@ -421,3 +421,130 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		t.Fatalf("real Python readback lost external custody RetrievedFrom: %+v", pyEffects)
 	}
 }
+
+func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
+	ctx := t.Context()
+	f := newComposedProgramFixture(t)
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+
+	const srcRel = "installed-src.txt"
+	const wantURL = "https://untrusted.example.test/installed"
+	_, err := svc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              f.Session,
+		InvocationID:           "inv-installed-1",
+		ScratchRoot:            scratchDir,
+		HostMetaRoot:           metaDir,
+		Destination:            srcRel,
+		ConfiguredSpillCeiling: 1024,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{wantURL},
+			ExactMappingValid: true,
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted installed body\n"), Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "publish installed-src.txt", err)
+
+	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}
+	testutil.FailErr(t, "register command", f.Runtime.Registry.Register("command", cmdTool.Run))
+
+	runCmd := func(cmd string) (command.ProgramOutcome, *tools.ToolInvocationOut) {
+		t.Helper()
+		var capturedOut *tools.ToolInvocationOut
+		raw, invokeErr := f.Invoke(t, ctx, "command", map[string]any{"command": cmd}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Host.SessionScratchDir = scratchDir
+			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.ScratchExport = svc
+			if tc.Effects.Out == nil {
+				tc.Effects.Out = &tools.ToolInvocationOut{}
+			}
+			capturedOut = tc.Effects.Out
+			return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+		})
+		testutil.FailErr(t, "run command: "+cmd, invokeErr)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode command outcome: "+cmd, json.Unmarshal([]byte(raw), &out))
+		if out.State != "completed" || out.Status != 0 {
+			t.Fatalf("command %q failed: state=%s status=%d stderr=%s", cmd, out.State, out.Status, out.Stderr)
+		}
+		return out, capturedOut
+	}
+
+	// 1. Installed external program obscures byte correspondence via input/output
+	// redirection into a new @scratch file WITHOUT exposing bytes to the model yet:
+	// session untrusted flag MUST remain false (not sticky!), and the derivative
+	// MUST NOT acquire ExactMappingValid!
+	type untrustedReader interface {
+		SessionUntrustedContentResult(context.Context, string) (bool, error)
+	}
+	liveEvidence, ok := f.Runtime.Provenance.(untrustedReader)
+	if !ok {
+		t.Fatalf("f.Runtime.Provenance (%T) does not expose SessionUntrustedContentResult", f.Runtime.Provenance)
+	}
+	assertUntrusted := func(label string, want bool) {
+		t.Helper()
+		liveGot, liveErr := liveEvidence.SessionUntrustedContentResult(ctx, f.Session)
+		testutil.FailErr(t, label+" live SessionUntrustedContentResult", liveErr)
+		if liveGot != want {
+			t.Fatalf("%s: live SessionUntrustedContentResult = %v, want %v", label, liveGot, want)
+		}
+		freshGot, freshErr := sessionstore.NewSQL(f.Database).Evidence.SessionUntrustedContentResult(ctx, f.Session)
+		testutil.FailErr(t, label+" fresh SessionUntrustedContentResult", freshErr)
+		if freshGot != want {
+			t.Fatalf("%s: fresh SessionUntrustedContentResult = %v, want %v", label, freshGot, want)
+		}
+	}
+	assertUntrusted("clean baseline before installed program", false)
+
+	const opaqueRel = "opaque-subproc.txt"
+	runCmd(`external -- /bin/sh -c 'tr a-z A-Z' < "$SCRATCH_DIR/installed-src.txt" > "$SCRATCH_DIR/opaque-subproc.txt"`)
+	assertUntrusted("after installed-program redirect before model read", false)
+	opaqueAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, opaqueRel, true)
+	testutil.FailErr(t, "Inspect opaque-subproc.txt", err)
+	if opaqueAssess.ExactMappingValid {
+		t.Fatalf("opaque subprocess output must never acquire ExactMappingValid: %+v", opaqueAssess)
+	}
+	evidenceStore := sessionstore.NewSQL(f.Database).Evidence
+	opaqueCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/" + opaqueRel})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on opaque-subproc.txt", err)
+	if !slices.Contains(opaqueCustodyURLs, wantURL) {
+		t.Fatalf("opaque subprocess derivative missing external custody URL %q, got %v", wantURL, opaqueCustodyURLs)
+	}
+
+	// 2. Separate invocation reads the opaque derivative -> independently transitions
+	// session untrusted from false -> true (not relying on a sticky flag!) and
+	// produces ZERO verified SourceDeliveries.
+	opaqueOut, opaqueEffects := runCmd(`cat "$SCRATCH_DIR"/opaque-subproc.txt`)
+	if !strings.Contains(opaqueOut.Stdout, "UNTRUSTED INSTALLED BODY") {
+		t.Fatalf("cat opaque-subproc.txt stdout = %q", opaqueOut.Stdout)
+	}
+	assertUntrusted("separate invocation reading opaque subprocess derivative", true)
+	if opaqueEffects != nil {
+		for _, del := range opaqueEffects.SourceDeliveries {
+			if strings.Contains(del.Coverage, opaqueRel) {
+				t.Fatalf("opaque subprocess output acquired false verified source delivery: %+v", del)
+			}
+		}
+	}
+
+	// 3. Direct installed external program read of the @scratch export via $SCRATCH_DIR
+	// returns the literal bytes and never mints false verified source deliveries.
+	readOut, readEffects := runCmd(`external -- /bin/sh -c 'cat "$SCRATCH_DIR/installed-src.txt"'`)
+	if !strings.Contains(readOut.Stdout, "untrusted installed body") {
+		t.Fatalf("installed program read stdout = %q", readOut.Stdout)
+	}
+	if readEffects != nil {
+		for _, del := range readEffects.SourceDeliveries {
+			if strings.Contains(del.Coverage, srcRel) {
+				t.Fatalf("installed program read acquired false verified source delivery: %+v", del)
+			}
+		}
+	}
+}
