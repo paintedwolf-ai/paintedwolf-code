@@ -45,7 +45,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 		t.Fatal("nil Service.ScratchExport must return nil")
 	}
 
-	folders := scratch.NewFolders(t.TempDir())
+	folders := scratch.New(t.TempDir())
 	execMgr := &execution.Lifetime{}
 	execMgr.SetScratch(folders)
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
