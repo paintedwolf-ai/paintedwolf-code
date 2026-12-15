@@ -64,13 +64,15 @@ type Variables struct {
 const defaultIFS = " \t\n"
 
 type variable struct {
-	value    string
-	elements map[int64]string
-	ordered  []string
-	array    bool
-	set      bool
-	exported bool
-	release  func()
+	missingFolder  string
+	value          string
+	elements       map[int64]scalarAssignment
+	ordered        []string
+	orderedFolders []string
+	array          bool
+	set            bool
+	exported       bool
+	release        func()
 }
 
 var _ ExpansionScope = (*Variables)(nil)
@@ -146,13 +148,7 @@ func isLetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 
 
 // Assign sets a variable in this frame, keeping its export mark.
 func (v *Variables) Assign(ctx context.Context, name, value string) error {
-	if v.values[name].array {
-		return v.AssignIndex(ctx, name, 0, value, false)
-	}
-	if err := assignable(v.bounds, name, value); err != nil {
-		return err
-	}
-	return v.store(ctx, name, variable{value: value, set: true, exported: v.values[name].exported})
+	return v.assignScalar(ctx, name, scalarAssignment{value: value}, false)
 }
 
 // SecretLoadError returns any store error encountered by the lazy secret
@@ -217,9 +213,9 @@ func (v *Variables) Unset(name string) {
 	}
 }
 
-// Environment is the exported, set variables sorted by name, with overrides
+// environment returns the exported, set variables sorted by name, with overrides
 // (a NAME=value prefix of one dispatch) applied without changing the frame.
-func (v *Variables) Environment(ctx context.Context, overrides map[string]string) ([]string, func(), error) {
+func (v *Variables) environment(ctx context.Context, overrides map[string]scalarAssignment) ([]string, []string, func(), error) {
 	var count, size int64
 	for name, entry := range v.values {
 		if _, overridden := overrides[name]; entry.exported && entry.set && !entry.array && !overridden {
@@ -228,19 +224,19 @@ func (v *Variables) Environment(ctx context.Context, overrides map[string]string
 		}
 	}
 	for name, value := range overrides {
-		if err := assignable(v.bounds, name, value); err != nil {
-			return nil, nil, err
+		if err := assignable(v.bounds, name, value.value); err != nil {
+			return nil, nil, nil, err
 		}
 		count++
-		size += int64(len(name) + len(value) + 1)
+		size += int64(len(name) + len(value.value) + 1)
 	}
 	if size > v.bounds.maximum["environment_bytes"] {
-		return nil, nil, v.bounds.exceeded("environment_bytes", size, toolcontract.SourceSpan{})
+		return nil, nil, nil, v.bounds.exceeded("environment_bytes", size, toolcontract.SourceSpan{})
 	}
 	// Names, output string headers and NAME=value text coexist with the frame.
 	release, err := v.memory.Reserve(ctx, count*32+size)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	names := make([]string, 0, count)
 	for name, entry := range v.values {
@@ -253,14 +249,21 @@ func (v *Variables) Environment(ctx context.Context, overrides map[string]string
 	}
 	sort.Strings(names)
 	out := make([]string, 0, len(names))
+	// Reuse the metered names backing array for the sorted subset
+	// whose effective values contain missing folder expansions.
+	missing := names[:0]
 	for _, name := range names {
 		value, overridden := overrides[name]
 		if !overridden {
-			value = v.values[name].value
+			entry := v.values[name]
+			value = scalarAssignment{value: entry.value, missingFolder: entry.missingFolder}
 		}
-		out = append(out, name+"="+value)
+		if value.missingFolder != "" {
+			missing = append(missing, name)
+		}
+		out = append(out, name+"="+value.value)
 	}
-	return out, release, nil
+	return out, missing, release, nil
 }
 
 // Clone copies the frame for an isolated group or substitution unit.
@@ -339,7 +342,7 @@ func (v *Variables) Variable(name string) (string, bool) {
 	}
 	if entry.array {
 		val, ok := entry.elements[0]
-		return val, ok
+		return val.value, ok
 	}
 	return entry.value, entry.set
 }
@@ -358,7 +361,7 @@ func (v *Variables) VariableElement(name string, index int64) (string, bool) {
 	entry := v.values[name]
 	if entry.array {
 		val, ok := entry.elements[index]
-		return val, ok
+		return val.value, ok
 	}
 	if entry.set && index == 0 {
 		return entry.value, true
@@ -436,7 +439,7 @@ func (v *Variables) store(ctx context.Context, name string, entry variable) erro
 func variableSize(name string, entry variable) int64 {
 	bytes := int64(len(name) + len(entry.value) + variableBytes)
 	for _, elem := range entry.elements {
-		bytes += int64(len(elem) + arrayElementBytes)
+		bytes += int64(len(elem.value) + arrayElementBytes)
 	}
 	return bytes
 }

@@ -315,8 +315,25 @@ func TestDatabasePathReview(t *testing.T) {
 		if collision.Status != 0 || collision.Stdout != out.Stdout {
 			t.Fatalf("data expansion contaminated another path: %+v", collision)
 		}
+		for _, script := range []string{
+			`p="${db_2}./@db/root.db"; p=./@db/root.db; cat "$p"`,
+			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[1]}"`,
+			`p=("${db_2}./@db/root.db" ./@db/root.db); p[0]=./@db/root.db; cat "${p[0]}"`,
+			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[@]:1:1}"`,
+		} {
+			read := callComposedProgram(t, f, script)
+			if read.Status != 0 || read.Stdout != out.Stdout {
+				t.Fatalf("independent ordinary scalar or array path %s: %+v", script, read)
+			}
+		}
 		gate.take()
 		probes := []string{
+			`p="${db_2}./@db/root.db"; cat "$p"`,
+			`p="${db_2}./@db"; p+=/root.db; cat "$p"`,
+			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[0]}"`,
+			`p=(./@db/root.db); p+=("${db_2}./@db/root.db"); cat "${p[@]}"`,
+			`p[4]="${db_2}./@db/root.db"; cat "${p[@]:0:1}"`,
+			`p[4]="${db_2}./@db/root.db"; other="${p[4]}"; cat "$other"`,
 			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
 			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`, `find "${db_2}./@db/"*.db`,
 			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,

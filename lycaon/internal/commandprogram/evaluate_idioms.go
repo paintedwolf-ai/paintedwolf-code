@@ -369,7 +369,10 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			if err != nil {
 				return nil, err
 			}
-			a.array, a.items = true, fields.Values()
+			a.array, a.items = true, make([]scalarAssignment, len(fields))
+			for i, field := range fields {
+				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.missingFolder(field)}
+			}
 			out = append(out, a)
 			continue
 		}
@@ -389,6 +392,7 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			return nil, err
 		}
 		a.value, a.unset = field.Value, field.UnsetExpansions()
+		a.missingFolder = f.missingFolder(field)
 		out = append(out, a)
 	}
 	return out, nil
@@ -397,11 +401,11 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 func (a assignment) apply(ctx context.Context, vars *Variables) error {
 	switch {
 	case a.array:
-		return vars.AssignArray(ctx, a.name, a.items, a.appendMode)
+		return vars.assignArray(ctx, a.name, a.items, a.appendMode)
 	case a.hasIndex:
-		return vars.AssignIndex(ctx, a.name, a.index, a.value, a.appendMode)
+		return vars.assignIndex(ctx, a.name, a.index, a.scalar(), a.appendMode)
 	default:
-		return vars.AssignScalar(ctx, a.name, a.value, a.appendMode)
+		return a.scalar().apply(ctx, vars, a.name, a.appendMode)
 	}
 }
 

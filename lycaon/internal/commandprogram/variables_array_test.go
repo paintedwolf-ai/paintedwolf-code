@@ -18,14 +18,14 @@ func TestArrayAssignmentsAdmitBeforeCopyAndKeepOldState(t *testing.T) {
 	vars, err := NewVariables(t.Context(), memory, "inline", nil, nil)
 	testutil.FailErr(t, "create variables", err)
 	defer vars.Close()
-	testutil.FailErr(t, "seed sparse array", vars.AssignIndex(t.Context(), "a", 4, "old", false))
+	testutil.FailErr(t, "seed sparse array", vars.assignIndex(t.Context(), "a", 4, scalarAssignment{value: "old"}, false))
 	held := memory.InUse().State
 	release, err := memory.ReserveProgramState(t.Context(), (1<<20)-held)
 	testutil.FailErr(t, "occupy state", err)
 	for _, change := range []func() error{
-		func() error { return vars.AssignIndex(t.Context(), "a", 2, "new", false) },
-		func() error { return vars.AssignArray(t.Context(), "a", []string{"new"}, false) },
-		func() error { return vars.AssignArray(t.Context(), "a", []string{"new"}, true) },
+		func() error { return vars.assignIndex(t.Context(), "a", 2, scalarAssignment{value: "new"}, false) },
+		func() error { return vars.assignArray(t.Context(), "a", []scalarAssignment{{value: "new"}}, false) },
+		func() error { return vars.assignArray(t.Context(), "a", []scalarAssignment{{value: "new"}}, true) },
 	} {
 		var refused *toolcontract.ProgramMemoryLimitError
 		if err := change(); !errors.As(err, &refused) {
@@ -40,16 +40,16 @@ func TestArrayAssignmentsAdmitBeforeCopyAndKeepOldState(t *testing.T) {
 	if memory.InUse().State != held {
 		t.Fatalf("refusal leaked charge: %+v", memory.InUse())
 	}
-	testutil.FailErr(t, "append sparse array", vars.AssignArray(t.Context(), "a", []string{"next"}, true))
+	testutil.FailErr(t, "append sparse array", vars.assignArray(t.Context(), "a", []scalarAssignment{{value: "next"}}, true))
 	if value, ok := vars.VariableElement("a", 5); !ok || value != "next" {
 		t.Fatalf("append lost sparse index: %q %v", value, ok)
 	}
-	testutil.FailErr(t, "set maximum index", vars.AssignIndex(t.Context(), "a", math.MaxInt64, "last", false))
+	testutil.FailErr(t, "set maximum index", vars.assignIndex(t.Context(), "a", math.MaxInt64, scalarAssignment{value: "last"}, false))
 	var overflow *ExpansionError
-	if err := vars.AssignArray(t.Context(), "a", []string{"overflow"}, true); !errors.As(err, &overflow) || overflow.Limit != "array_index" || overflow.Maximum != math.MaxInt64 || overflow.ObservedValue() != uint64(math.MaxInt64)+1 {
+	if err := vars.assignArray(t.Context(), "a", []scalarAssignment{{value: "overflow"}}, true); !errors.As(err, &overflow) || overflow.Limit != "array_index" || overflow.Maximum != math.MaxInt64 || overflow.ObservedValue() != uint64(math.MaxInt64)+1 {
 		t.Fatalf("append overflow facts: %+v, error=%v", overflow, err)
 	}
-	testutil.FailErr(t, "empty append at maximum index", vars.AssignArray(t.Context(), "a", nil, true))
+	testutil.FailErr(t, "empty append at maximum index", vars.assignArray(t.Context(), "a", nil, true))
 	if _, ok := vars.VariableElement("a", math.MaxInt64); !ok {
 		t.Fatal("maximum index lost")
 	}
@@ -58,19 +58,19 @@ func TestArrayAssignmentsAdmitBeforeCopyAndKeepOldState(t *testing.T) {
 func TestVariableMutationRefusesBeforeLargeAllocation(t *testing.T) {
 	memory := testMemory(t)
 	vars := testScope(t, memory, nil)
-	items := make([]string, 8192)
+	items := make([]scalarAssignment, 8192)
 	for i := range items {
-		items[i] = "value"
+		items[i].value = "value"
 	}
-	testutil.FailErr(t, "seed large array", vars.AssignArray(t.Context(), "a", items, false))
+	testutil.FailErr(t, "seed large array", vars.assignArray(t.Context(), "a", items, false))
 	testutil.FailErr(t, "seed scalar", vars.Assign(t.Context(), "s", strings.Repeat("v", 1<<15)))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	before := memory.InUse()
 	operations := map[string]func() error{
-		"index":  func() error { return vars.AssignIndex(ctx, "a", 0, "x", true) },
-		"array":  func() error { return vars.AssignArray(ctx, "a", items, true) },
-		"scalar": func() error { return vars.AssignScalar(ctx, "s", "x", true) },
+		"index":  func() error { return vars.assignIndex(ctx, "a", 0, scalarAssignment{value: "x"}, true) },
+		"array":  func() error { return vars.assignArray(ctx, "a", items, true) },
+		"scalar": func() error { return vars.assignScalar(ctx, "s", scalarAssignment{value: "x"}, true) },
 		"clone":  func() error { _, err := vars.Clone(ctx); return err },
 	}
 	for name, operation := range operations {
@@ -98,7 +98,7 @@ func TestVariableProjectionsAdmitOverlapBeforeAllocation(t *testing.T) {
 	defer vars.Close()
 	held := memory.InUse()
 	var refused *toolcontract.ProgramMemoryLimitError
-	if values, release, err := vars.Environment(t.Context(), nil); !errors.As(err, &refused) || values != nil || release != nil {
+	if values, _, release, err := vars.environment(t.Context(), nil); !errors.As(err, &refused) || values != nil || release != nil {
 		t.Fatalf("environment projection admission: %q %v", values, err)
 	}
 	release, err := memory.ReserveProgramState(t.Context(), (1<<20)-held.State)
