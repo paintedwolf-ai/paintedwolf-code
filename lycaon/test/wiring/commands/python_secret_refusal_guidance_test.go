@@ -59,26 +59,43 @@ func requireCommandRefusal(t *testing.T, out *api.ToolResult, code string) map[s
 	if !ok || result.Refusal == nil || result.Refusal.Code != code || strings.TrimSpace(result.Refusal.Feedback) == "" {
 		t.Fatalf("expected a receipt-bound refusal for %s", code)
 	}
-	if suffix != "" {
-		// Round-trip the host envelope against a separate, recorded advisory.
-		banner := strings.TrimSpace(suffix)
-		lines := strings.Split(banner, "\n")
-		valid := false
-		if len(lines) >= 3 && strings.Count(banner, hostmarker.GuidanceBlockOpen) == 1 && strings.Count(banner, "\n"+hostmarker.CodeLine) == 1 {
-			message := strings.Join(lines[1:len(lines)-1], "\n")
-			for _, fb := range out.Feedback {
-				if fb.Code != code && guidance.AppendOutputBanner("", fb.Code, message) == banner {
-					valid = true
-				}
-			}
-		}
-		if !valid {
-			t.Fatal("unexpected data after command result")
-		}
-	}
+	requireRefusalAdvisories(t, out, code, suffix)
 	var details map[string]any
 	testutil.FailErr(t, "decode command refusal details", json.Unmarshal(result.Refusal.Details, &details))
 	return details
+}
+
+func requireRefusalAdvisories(t *testing.T, out *api.ToolResult, refusal, suffix string) {
+	t.Helper()
+	pending := map[string]bool{}
+	for _, fb := range out.Feedback {
+		if fb.Code != refusal {
+			pending[fb.Code] = true
+		}
+	}
+	// Round-trip each banner with the host renderer and its persisted code.
+	remaining := strings.TrimSpace(suffix)
+	for remaining != "" {
+		frame, tail, more := strings.Cut(remaining, "\n"+hostmarker.GuidanceBlockOpen)
+		frame = strings.TrimSpace(frame)
+		lines := strings.Split(frame, "\n")
+		if len(lines) < 3 || strings.Count(frame, "\n"+hostmarker.CodeLine) != 1 {
+			t.Fatal("malformed advisory after command result")
+		}
+		code := strings.TrimPrefix(lines[len(lines)-1], hostmarker.CodeLine+" ")
+		message := strings.Join(lines[1:len(lines)-1], "\n")
+		if !pending[code] || guidance.AppendOutputBanner("", code, message) != frame {
+			t.Fatal("unbound or malformed command advisory")
+		}
+		delete(pending, code)
+		if !more {
+			break
+		}
+		remaining = hostmarker.GuidanceBlockOpen + tail
+	}
+	if len(pending) != 0 {
+		t.Fatalf("%d recorded advisories missing after command refusal", len(pending))
+	}
 }
 
 func TestPythonSecretRefusalReadoutsAtBothEntries(t *testing.T) {
