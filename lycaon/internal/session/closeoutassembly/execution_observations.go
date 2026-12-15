@@ -18,7 +18,7 @@ type executionObservations struct {
 }
 
 type SourceVerification interface {
-	SourceObservations(context.Context, *api.Session, []api.Message) *verification.SourceCheckObservations
+	AssemblySourceObservations(context.Context, *api.Session, []api.Message) *verification.SourceCheckObservations
 }
 
 func (m *Service) SetSourceVerification(source SourceVerification) { m.sourceVerification = source }
@@ -35,7 +35,7 @@ func (m *Service) executionObservations(ctx context.Context, sessionID string) s
 	if m.sourceVerification != nil {
 		sess, err := m.sessionStore.Get(ctx, sessionID)
 		if err == nil && sess != nil {
-			checks = m.sourceVerification.SourceObservations(ctx, sess, messages)
+			checks = m.sourceVerification.AssemblySourceObservations(ctx, sess, messages)
 		}
 	}
 	var snapshot *progress.Snapshot

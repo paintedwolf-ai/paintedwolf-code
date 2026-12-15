@@ -120,6 +120,10 @@ A window or tab is a client (`client_id`); presence and editing leases are per c
 
 ## 7. Evidence file layout
 
+### Source check history
+
+Turn preparation displays recorded check verdicts without starting or joining a source snapshot. The source match remains `unknown` unless an observed invalidation establishes `different_source`. A historical pass cannot satisfy a workflow gate by itself. Authoritative verification independently settles the source and checks the receipt against the current content and root.
+
 ### Agent-visible host spill paths
 
 Host-managed bytes stay readable to tools as jailed relative namespaces, never absolute config paths. The namespaces in `internal/tooloutput` (oversized output, promotion previews, prompt attachments) are the complete agent-visible set; file operations resolve them through the project host-data provider and cannot reach configuration, credentials, or another project. Converting one to a host path grants nothing. Durable references stay relative, so moving the config root or restoring a backup bakes in no absolute path.
