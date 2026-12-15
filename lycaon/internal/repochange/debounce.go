@@ -1,7 +1,9 @@
 package repochange
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -238,6 +240,11 @@ func NotifyWorktreeDebounced(ctx context.Context, dir string, paths []string, so
 // NotifyWorktreeChangesDebouncedWithCause merges structured path changes with an explicit diagnostic cause.
 func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
 	return processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
+}
+
+// NotifyCredentialChangesDebouncedWithCause merges structured credential-stream path changes with an explicit diagnostic cause.
+func NotifyCredentialChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
+	return processWatchers().credDebounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
 }
 
 // NotifyWorktree schedules a coalesced WorktreeChanged for dir.
@@ -504,6 +511,86 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 		}
 	}
 	return pending
+}
+
+// PendingDebounceChanges reports whether every generation in (since, live] on
+// the shared worktree stream is contiguously accounted for by active debounced
+// bursts with explicit, non-collapsed, non-resync path changes. Any gap,
+// resync, collapse, or non-debounced generation returns ok=false.
+func PendingDebounceChanges(dir string, since Epoch) (Epoch, []WorktreeChange, bool) {
+	return processWatchers().debounce.pendingChangesAfter(dir, since, CurrentEpoch)
+}
+
+// PendingCredentialDebounceChanges is the credential-only stream counterpart of
+// PendingDebounceChanges.
+func PendingCredentialDebounceChanges(dir string, since Epoch) (Epoch, []WorktreeChange, bool) {
+	return processWatchers().credDebounce.pendingChangesAfter(dir, since, CurrentCredentialEpoch)
+}
+
+func (d *debouncer) pendingChangesAfter(dir string, since Epoch, currentEpoch func(string) Epoch) (Epoch, []WorktreeChange, bool) {
+	live := currentEpoch(dir)
+	if since == live {
+		return live, nil, true
+	}
+	if d == nil || since.BootID == "" || since.BootID != live.BootID || live.Value < since.Value {
+		return live, nil, false
+	}
+	key := physicalDir(dir)
+	if key == "" {
+		return live, nil, false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	// Re-read live under d.mu so no new debounced burst can advance epoch
+	// without also being present in d.active.
+	live = currentEpoch(dir)
+	if since == live {
+		return live, nil, true
+	}
+	if since.BootID != live.BootID || live.Value < since.Value {
+		return live, nil, false
+	}
+	type span struct {
+		first uint64
+		last  uint64
+		ent   *debounceEntry
+	}
+	var spans []span
+	for ent := range d.active {
+		if ent.root != key {
+			continue
+		}
+		if ent.epoch.BootID != since.BootID || ent.epoch.Value <= since.Value {
+			continue
+		}
+		if ent.collapsed || ent.resyncEpoch.Value != 0 || ent.epochGap || ent.afterGap || len(ent.changes) == 0 {
+			return live, nil, false
+		}
+		spans = append(spans, span{first: ent.firstEpoch.Value, last: ent.epoch.Value, ent: ent})
+	}
+	if len(spans) == 0 {
+		return live, nil, false
+	}
+	slices.SortFunc(spans, func(a, b span) int {
+		return cmp.Compare(a.first, b.first)
+	})
+	covered := since.Value
+	var out []WorktreeChange
+	for _, sp := range spans {
+		if sp.first > covered+1 {
+			return live, nil, false
+		}
+		if sp.last > covered {
+			covered = sp.last
+		}
+		for path, kind := range sp.ent.changes {
+			out = append(out, WorktreeChange{Path: path, Kind: kind})
+		}
+	}
+	if covered < live.Value {
+		return live, nil, false
+	}
+	return live, out, true
 }
 
 // retire seals new bursts and settles every accepted delivery.
