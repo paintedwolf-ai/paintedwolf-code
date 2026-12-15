@@ -425,6 +425,7 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	payloadSHA := hex.EncodeToString(sum[:])
 
 	intentDoc := map[string]any{
+		"intent_id":     "interrupted-a",
 		"session_id":    "sess-a",
 		"invocation_id": "inv-interrupted-a",
 		"dest_rel":      "interrupted.txt",
@@ -551,16 +552,20 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	testdbseed.InsertProject(t, database, "proj-auth")
 	testdbseed.InsertSession(t, database, "sess-agent", "proj-auth")
 	testdbseed.InsertSession(t, database, "sess-ask", "proj-auth")
-	testdbseed.InsertSession(t, database, "sess-worker-under-ask", "proj-auth")
-	testdbseed.InsertSession(t, database, "sess-worker-ro-scope", "proj-auth")
-	testdbseed.InsertSession(t, database, "sess-worker-rw-scope", "proj-auth")
-	testdbseed.InsertSession(t, database, "sess-worker-missing-job", "proj-auth")
 	_, err := database.ExecContext(ctx, `UPDATE sessions SET mode = 'ask' WHERE id = 'sess-ask'`)
 	testutil.FailErr(t, "set ask mode", err)
-	_, err = database.ExecContext(ctx, `UPDATE sessions SET mode = 'agent', parent_session_id = 'sess-ask' WHERE id = 'sess-worker-under-ask'`)
-	testutil.FailErr(t, "set worker under ask root", err)
-	_, err = database.ExecContext(ctx, `UPDATE sessions SET mode = 'agent', parent_session_id = 'sess-agent' WHERE id IN ('sess-worker-ro-scope', 'sess-worker-rw-scope', 'sess-worker-missing-job')`)
-	testutil.FailErr(t, "set workers under agent root", err)
+	insertChildSession := func(id, parentID string) {
+		t.Helper()
+		_, qErr := database.ExecContext(ctx, `
+			INSERT INTO sessions (id, project_id, mode, parent_session_id, agent_type, created_at, updated_at)
+			VALUES (?, 'proj-auth', 'agent', ?, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+		`, id, parentID)
+		testutil.FailErr(t, "insert child session "+id, qErr)
+	}
+	insertChildSession("sess-worker-under-ask", "sess-ask")
+	insertChildSession("sess-worker-ro-scope", "sess-agent")
+	insertChildSession("sess-worker-rw-scope", "sess-agent")
+	insertChildSession("sess-worker-missing-job", "sess-agent")
 
 	seedWorkerJob := func(jobID, childSessionID, scopeJSON string) {
 		t.Helper()

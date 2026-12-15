@@ -283,36 +283,36 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		t.Fatal("ordinary unaffected project read unexpectedly marked session untrusted")
 	}
 
-	// 2. Real command exact copy using offered $scratch/ spelling: cp $scratch/ext.txt $scratch/ext-copy.txt
-	runCmd("cp $scratch/ext.txt $scratch/ext-copy.txt")
+	// 2. Real command exact copy using offered $SCRATCH_DIR spelling: cp "$SCRATCH_DIR/ext.txt" "$SCRATCH_DIR/ext-copy.txt"
+	runCmd(`cp "$SCRATCH_DIR/ext.txt" "$SCRATCH_DIR/ext-copy.txt"`)
 	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, "ext-copy.txt", true)
-	testutil.FailErr(t, "Inspect $scratch/ext-copy.txt", err)
+	testutil.FailErr(t, "Inspect $SCRATCH_DIR/ext-copy.txt", err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted {
-		t.Fatalf("real cp $scratch/ext.txt $scratch/ext-copy.txt did not preserve origin: %+v", copiedAssess)
+		t.Fatalf("real cp $SCRATCH_DIR/ext.txt $SCRATCH_DIR/ext-copy.txt did not preserve origin: %+v", copiedAssess)
 	}
 
-	// 3. Separate invocation reads the copy (`cat $scratch/ext-copy.txt`) ->
+	// 3. Separate invocation reads the copy (`cat "$SCRATCH_DIR/ext-copy.txt"`) ->
 	// marks session untrusted in evidence ledger!
-	copyReadOut, _ := runCmd("cat $scratch/ext-copy.txt")
+	copyReadOut, _ := runCmd(`cat "$SCRATCH_DIR/ext-copy.txt"`)
 	if !strings.Contains(copyReadOut.Stdout, "untrusted web body") {
-		t.Fatalf("cat $scratch/ext-copy.txt stdout = %q", copyReadOut.Stdout)
+		t.Fatalf("cat $SCRATCH_DIR/ext-copy.txt stdout = %q", copyReadOut.Stdout)
 	}
 	if !evidenceStore.SessionUntrustedContent(f.Session) {
 		t.Fatal("reading copied external scratch file in separate invocation must mark session untrusted")
 	}
 
-	// 4. Real command transformed derivative (`sed 's/web/edited/' $scratch/ext.txt > $scratch/transformed.txt`)
-	// + separate invocation `cat $scratch/transformed.txt`: cannot acquire verified
+	// 4. Real command transformed derivative (`sed 's/web/edited/' "$SCRATCH_DIR/ext.txt" > "$SCRATCH_DIR/transformed.txt"`)
+	// + separate invocation `cat "$SCRATCH_DIR/transformed.txt"`: cannot acquire verified
 	// source evidence attribution (no SourceDeliveries for transformed.txt)!
-	runCmd("sed 's/web/edited/' $scratch/ext.txt > $scratch/transformed.txt")
+	runCmd(`sed 's/web/edited/' "$SCRATCH_DIR/ext.txt" > "$SCRATCH_DIR/transformed.txt"`)
 	transAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, "transformed.txt", true)
-	testutil.FailErr(t, "Inspect $scratch/transformed.txt", err)
+	testutil.FailErr(t, "Inspect $SCRATCH_DIR/transformed.txt", err)
 	if transAssess.ExactMappingValid {
 		t.Fatalf("transformed derivative must not have ExactMappingValid: %+v", transAssess)
 	}
-	transOut, transEffects := runCmd("cat $scratch/transformed.txt")
+	transOut, transEffects := runCmd(`cat "$SCRATCH_DIR/transformed.txt"`)
 	if !strings.Contains(transOut.Stdout, "untrusted edited body") {
-		t.Fatalf("cat $scratch/transformed.txt stdout = %q", transOut.Stdout)
+		t.Fatalf("cat $SCRATCH_DIR/transformed.txt stdout = %q", transOut.Stdout)
 	}
 	if transEffects != nil {
 		for _, del := range transEffects.SourceDeliveries {

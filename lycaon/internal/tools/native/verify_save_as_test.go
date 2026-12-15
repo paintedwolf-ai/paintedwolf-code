@@ -547,8 +547,10 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	// 6. Interrupted persistence of pending record BEFORE relinquishing control:
 	// reports actual parked state + export_error with operation_completed=false,
 	// NO save_as_pending promise, and NO raw host paths!
-	blockedMeta := filepath.Join(t.TempDir(), "not-a-dir")
-	testutil.FailErr(t, "create blocking file for metaDir", os.WriteFile(blockedMeta, []byte("block"), 0o600))
+	// Place a regular file at <metaDir>/pending-verify so PreflightSaveAs succeeds
+	// while persistPendingVerifySaveAs fails when creating pending-verify/<id>.json.
+	blockedMeta := t.TempDir()
+	testutil.FailErr(t, "block pending-verify subdir", os.WriteFile(filepath.Join(blockedMeta, "pending-verify"), []byte("block"), 0o600))
 	parkedFailRaw, _, err := invokeVerifyWithMeta(map[string]any{
 		"command":        "sleep 0.15 && echo verify-persist-fail",
 		"save_as":        "verify-persist-fail.json",
