@@ -165,6 +165,11 @@ func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectr
 	testutil.FailErr(t, "write compute.go", os.WriteFile(filepath.Join(rootDir, "pkg", "compute.go"), []byte(after), 0o644))
 	for i := 1; i <= 63; i++ {
 		src := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n// Compute(99)\nvar marker = \"Compute(99)\"\nvar callback = Compute\n", i, i, i)
+		// A disk caller can exceed the foreground revision cap. The call must
+		// survive background capture and still be counted on warm lookup.
+		if i == 1 {
+			src += "// " + strings.Repeat("x", sourcenav.MaxRevisionBytes) + "\n"
+		}
 		p := filepath.Join(rootDir, "callers", fmt.Sprintf("f%02d.go", i))
 		testutil.FailErr(t, "write caller", os.WriteFile(p, []byte(src), 0o644))
 	}
@@ -900,5 +905,42 @@ func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceMan
 				t.Fatalf("ineligible or suppressed navigation started work: %+v", st)
 			}
 		})
+	}
+}
+
+func TestLargeDiskCallerDefersAndOversizeIsSkipped(t *testing.T) {
+	root := t.TempDir()
+	snap := sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Revision: 7}
+	for i, n := range []int{sourcenav.MaxRevisionBytes + 1, repomap.DefaultWalkMaxFileBytes + 1} {
+		path := fmt.Sprintf("caller%d.go", i)
+		source := "package demo\nfunc Use(){ Compute() }\n//"
+		source += strings.Repeat("x", n-len(source))
+		file := filepath.Join(root, path)
+		testutil.FailErr(t, "write", os.WriteFile(file, []byte(source), 0600))
+		stat, err := os.Stat(file)
+		testutil.FailErr(t, "stat", err)
+		snap.Entries = append(snap.Entries, sourcecatalog.Entry{RootID: "r", Path: path, Size: stat.Size(), Version: fspath.ObserveFile(stat)})
+	}
+	manifest := reachManifest(t.Context(), "scope", projectroot.RootRef{ID: "r", Path: root}, snap)
+	idx := navcapture.NewCaptureIndex(nil, nil, 16, 4<<20)
+	req := navcapture.ReachRequest{Manifest: manifest, Language: "go", TargetNames: []string{"Compute"}, MaxParseFiles: 8, MaxForegroundBytes: sourcenav.MaxRevisionBytes,
+		Analyzer: func(ctx context.Context, path string, source []byte) (navcapture.FileCapture, error) {
+			out := repomap.TagsFromBytes(ctx, path, source)
+			if out.Failure != nil || len(out.Calls) != 1 || len(source) != sourcenav.MaxRevisionBytes+1 {
+				return navcapture.FileCapture{}, fmt.Errorf("invalid caller %s", path)
+			}
+			c := out.Calls[0]
+			return navcapture.FileCapture{Language: "go", Calls: []navcapture.CaptureCall{{Name: c.Name, Line: c.Line, StartByte: c.StartByte, EndByte: c.EndByte}}}, nil
+		}}
+	cold := idx.LookupReach(t.Context(), req)
+	if cold.Coverage.PendingFiles != 1 || cold.Coverage.SkippedFiles != 1 || idx.Stats().Parses != 0 {
+		t.Fatalf("foreground read a large caller or lost the size gap: %+v", cold)
+	}
+	prep := idx.StartPreparation(t.Context(), req)
+	defer prep.Unsubscribe()
+	<-prep.Done()
+	warm := idx.LookupReach(t.Context(), req)
+	if warm.Coverage.Complete || warm.Coverage.SkippedFiles != 1 || warm.Coverage.PendingFiles != 0 || warm.Coverage.PartialReason != "size_cap" || warm.DistinctSites != 1 || warm.Rows[0].Path != "caller0.go" || idx.Stats().Parses != 1 {
+		t.Fatalf("wrong retained caller or oversize accounting: %+v", warm)
 	}
 }

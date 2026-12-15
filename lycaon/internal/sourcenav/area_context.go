@@ -211,6 +211,7 @@ func evaluateAreaContext(
 				ExcludeSubtree:       best.key.dir,
 				ExcludedDeclarations: best.declarationCounts(&in.Observation),
 				MaxParseFiles:        defaultForegroundMaxParseFiles,
+				MaxForegroundBytes:   MaxRevisionBytes,
 				ColdParseReserve:     in.coldParseReserve,
 				AllowPrefilter:       true,
 				Analyzer:             repomapCaptureAnalyzer,
