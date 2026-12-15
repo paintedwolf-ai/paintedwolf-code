@@ -3,7 +3,6 @@ package approvaloutcome
 
 import (
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -12,20 +11,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Stable outcome codes identify catalog entries.
-const (
-	CodeApprovalDenied   = "approval_denied"
-	CodeApprovalExpired  = "approval_expired"
-	CodeApprovalCanceled = "approval_canceled"
-)
-
-// requiredCodes are the outcomes the host raises; an overlay catalog must keep
-// their rendered copy.
-var requiredCodes = []string{policycode.ApprovalDenied.String(), policycode.ApprovalExpired.String(), policycode.ApprovalCanceled.String()}
-
-// IsCode reports whether code is one of the declared approval-outcome codes.
-func IsCode(code string) bool {
-	return slices.Contains(policycode.Strings(policycode.ApprovalOutcomes()), code)
+// RequiredCodes returns the stock outcomes an overlay must retain.
+// Extra overlay entries are not host decisions.
+func RequiredCodes() []string {
+	return policycode.Strings(policycode.ApprovalOutcomes())
 }
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
@@ -68,7 +57,7 @@ func Validate(cfg *Config) error {
 	if err := ValidateRows(cfg); err != nil {
 		return err
 	}
-	for _, code := range policycode.Strings(policycode.ApprovalOutcomes()) {
+	for _, code := range RequiredCodes() {
 		if _, ok := cfg.Outcomes[code]; !ok {
 			return fmt.Errorf("approval_outcomes: required code %q missing", code)
 		}
