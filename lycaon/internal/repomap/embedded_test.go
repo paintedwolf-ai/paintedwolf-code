@@ -84,3 +84,52 @@ func TestScriptSetupRequiresExactAttribute(t *testing.T) {
 		t.Fatal("resolved dynamic script")
 	}
 }
+
+// Exercise two navigation consumers in a known order inside one sealed
+// cohort. A prior declaration/navigation visitor cannot validate a later
+// consumer's source captures or keep borrowed child trees alive for it.
+func TestCachedNavigationChecksReleasedChildren(t *testing.T) {
+	for _, host := range []string{"html", "vue"} {
+		t.Run(host, func(t *testing.T) {
+			src := []byte("<script setup>function run(){ dispatch() }</script>\n<style>div { color: red; }</style>")
+			var parses atomic.Int32
+			ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) { parses.Add(1) }), "v1")
+			entry := *grammars.DetectLanguageByName(host)
+			slot := defaultTaggerCache.slot(entry)
+			err := BorrowFacts(ctx, entry, src, DefinitionFacts, func(tree *gotreesitter.Tree, defs TreeFacts) error {
+				w := borrowWork{tree: tree, defs: &defs}
+				seen, hosts := 0, 0
+				visit := func(tree *gotreesitter.Tree, f TreeFacts) error {
+					hosts++
+					if tree != w.tree || len(f.Calls) == 0 {
+						return errors.New("cached host changed")
+					}
+					return nil
+				}
+				if err := w.consume(ctx, host, slot, NavigationFacts, nil, visit); err != nil {
+					return err
+				}
+				rejected := errors.New("child declined")
+				region := func(start, end int, lang string, child *gotreesitter.Tree, _ TreeFacts) error {
+					seen++
+					if !bytes.Equal(child.Source(), src[start:end]) || (seen == 1 && lang != "javascript") || (seen == 2 && lang != "css") {
+						return errors.New("wrong child range")
+					}
+					if seen == 2 {
+						return rejected
+					}
+					return nil
+				}
+				if err := w.consume(ctx, host, slot, NavigationFacts, region, visit); !errors.Is(err, rejected) {
+					t.Errorf("expected child refusal, got %v", err)
+				}
+				if hosts != 1 || seen != 2 || parses.Load() != 5 {
+					t.Errorf("got %d hosts, %d projected children, %d parses", hosts, seen, parses.Load())
+				}
+				return w.consume(ctx, host, slot, NavigationFacts, nil, visit)
+			})
+			testutil.FailErr(t, "revisit host after child refusal", err)
+			requireDrained(t, ctx, 5)
+		})
+	}
+}

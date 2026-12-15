@@ -83,9 +83,9 @@ func AttachAnalysisScope(child, owner context.Context, version string) (context.
 // end are the half-open host byte range. Release belongs to the host.
 type RegionVisitor func(start, end int, language string, tree *gotreesitter.Tree, facts TreeFacts) error
 
-// BorrowNavigation also visits child trees as this request derives navigation.
-// When a peer already produced navigation, its child trees have been released.
-// Consumers needing richer facts may acquire only the missing child ranges.
+// BorrowNavigation visits each mapped child before visiting the host.
+// If a peer already derived navigation, only the released child trees are
+// reacquired, under the same parse limits and observation as the cold path.
 func BorrowNavigation(ctx context.Context, entry grammars.LangEntry, src []byte, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {
 	return borrowFacts(ctx, entry, src, NavigationFacts, region, visit)
 }
@@ -274,6 +274,14 @@ func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot,
 				return failure
 			}
 			w.nav = &facts
+		} else if region != nil && (name == "html" || name == "vue") {
+			// A prior visitor could not retain the child trees. Run the
+			// canonical region walk on this live host for the new visitor,
+			// including its own syntax health and admission checks.
+			_, child := extractStructuralUnits(ctx, name, w.tree.Language(), w.tree, w.tree.Source(), selected.Definitions, region)
+			if child.failure != nil {
+				return child.failure
+			}
 		}
 		selected = w.nav
 	}
