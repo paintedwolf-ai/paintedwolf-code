@@ -182,6 +182,11 @@ class _CheckpointPoller:
         self._stop.set(); self._thread.join(timeout=3)
 
 
+def prelude_call(kind, call):
+    call_id, result = call
+    return {'kind': kind, 'call_id': call_id, 'outcome': result.get('outcome')}
+
+
 class LiveWitnessContext:
     """Manages per-case host-side fixtures and live observations for Q13, Q14, Q15, and Q17."""
     def __init__(self, case, app, session_id, project_id, root_id, project_dir, out_dir, surface, send_calls, prelude_records):
@@ -226,20 +231,20 @@ class LiveWitnessContext:
             pol.start()
             try:
                 c_start = self.send_calls(self.app, self.sid, [{'name': 'command', 'args': {'command': 'external -- python3 ./owned_srv.py &', 'capability_request': {'local_listen': {'ports': [self.port]}}}}], surface=self.surface)
-                self.prelude_records.append({'kind': 'q17_start', 'call_id': c_start[0][0], 'outcome': c_start[0][1].get('outcome')})
+                self.prelude_records.append(prelude_call('q17_start', c_start[0]))
             finally:
                 pol.close()
             self.app.wait_for(lambda: ready.is_file(), 'owned listener ready', timeout=30)
             owned_ok = False
             for _ in range(10):
                 c_cur = self.send_calls(self.app, self.sid, [{'name': 'command', 'args': {'command': f'curl -fsS http://127.0.0.1:{self.port}/owned'}}], surface=self.surface)
-                self.prelude_records.append({'kind': 'q17_owned_curl', 'call_id': c_cur[0][0], 'outcome': c_cur[0][1].get('outcome')})
+                self.prelude_records.append(prelude_call('q17_owned_curl', c_cur[0]))
                 if 'owned-listener' in str(c_cur[0][1].get('content') or ''):
                     owned_ok = True
                     break
                 time.sleep(0.5)
             c_stop = self.send_calls(self.app, self.sid, [{'name': 'command', 'args': {'command': 'kill %1; wait %1'}}], surface=self.surface)
-            self.prelude_records.append({'kind': 'q17_stop', 'call_id': c_stop[0][0], 'outcome': c_stop[0][1].get('outcome')})
+            self.prelude_records.append(prelude_call('q17_stop', c_stop[0]))
             for tmpf in (ready, srv_py):
                 with contextlib.suppress(OSError): tmpf.unlink()
             self._rebind_srv = _RebindServer(self.port)

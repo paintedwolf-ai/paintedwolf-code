@@ -8,11 +8,11 @@ import json
 import pathlib
 import re
 import sqlite3
-import subprocess
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
+from grounding.sidecar_runtime import commit_workspace
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.friction_probe import FrictionSnapshot, probe_store_db
 from grounding.sidecar_driver import (
@@ -192,21 +192,7 @@ def _init_gb05_workspace(workspace: pathlib.Path) -> None:
         "package service\n\nfunc SecretUnread() bool { return false }\n",
         encoding="utf-8",
     )
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            "user.name=GB05 Fixture",
-            "-c",
-            "user.email=gb05@example.invalid",
-            "commit",
-            "-qm",
-            "gb05 fixture",
-        ],
-    ):
-        subprocess.run(cmd, cwd=workspace, check=True)
+    commit_workspace(workspace, "gb05 fixture", name="GB05 Fixture", email="gb05@example.invalid")
 
 
 def _extract_codes_from_blobs(blobs: Sequence[str]) -> list[str]:

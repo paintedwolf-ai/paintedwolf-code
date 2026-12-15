@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 from capture_storage import ledger_path
+import smoke_capabilities
 from smoke_boundaries import fixture, probe_denied_service, resolve, service_command_completed, verify, verify_ungranted_write
 
 
@@ -151,6 +152,107 @@ class BoundaryLedgerTests(unittest.TestCase):
                 self.assertEqual(result["outcome"], "rejected")
                 self.assertFalse(result["observed"])
             self.assertFalse(self.responses)
+
+    def test_capability_decisions_bind_the_requested_call_and_only_its_result(self):
+        self.prepare()
+        self.app.approval_guidance = "Use the offline fallback."
+        args = {"command": "serve", "capability_request": {"local_listen": {}}}
+        chat = dict(id="lease", kind="lease", scope="chat", rung="chat", decision_action="approve")
+
+        def request(path, body=None):
+            if path == "/harness/llm/pending":
+                return dict(id="turn", session_id="session", pending=True, tools=["request_tools", "command"])
+            if path == "/harness/llm/respond":
+                [call] = body["tool_calls"]
+                calls.append(call)
+                if call["name"] == "request_tools":
+                    record("session", call["id"], "completed")
+                else:
+                    self.assertEqual((call["name"], call["args"]), ("command", args))
+                    record("other", call["id"], "error")
+                    record("session", "other", "error")
+                return {}
+            if path == "/v1/sessions/session/checkpoints?status=pending":
+                plan = dict(subject={"kind": "listen"}, options=options)
+                call_id = calls[0 if defect == "foreign" else -1]["id"]
+                return {"checkpoints": [dict(id="grant", tool_approval=dict(tool_call_id=call_id, plan=plan))]}
+            self.assertEqual(path, "/v1/sessions/session/checkpoints/grant")
+            decisions.append(body)
+            record("session", calls[-1]["id"], outcome)
+            return {}
+
+        def record(session, call, result):
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("INSERT INTO messages VALUES (?, ?, ?)", (session, call, json.dumps(dict(outcome=result))))
+
+        self.app.request.side_effect = request
+        for decision, defect in (("approve", None), ("reject", None), ("approve", "foreign"),
+                                 ("approve", "disabled"), ("approve", "ambiguous")):
+            with self.subTest(decision=decision, defect=defect):
+                calls, decisions = [], []
+                options = [dict(chat, scope="project"), dict(chat, disabled=defect == "disabled")]
+                if defect == "ambiguous":
+                    options.append(dict(chat, id="second"))
+                spec = {"approvals": [dict(subject="listen", decision=decision, rung="task")]}
+                outcome = "completed" if decision == "approve" else "rejected"
+                if defect:
+                    with self.assertRaises(RuntimeError):
+                        smoke_capabilities.invoke(self.app, "session", spec, "command", args)
+                    self.assertEqual(decisions, [])
+                    continue
+                result = smoke_capabilities.invoke(self.app, "session", spec, "command", args, outcome)
+                self.assertEqual(result["outcome"], outcome)
+                expected = dict(kind="tool_approval", action=decision)
+                if decision == "approve":
+                    expected["option_id"] = "lease"
+                else:
+                    expected["guidance"] = self.app.approval_guidance
+                self.assertEqual(decisions, [expected])
+
+    def test_timeout_needs_the_same_session_lease_and_delivered_wake(self):
+        with closing(sqlite3.connect(self.store)) as db, db:
+            db.executescript("""
+                CREATE TABLE wait_leases(id, session_id, status, resume_delivered_at);
+                CREATE TABLE prompt_submissions(id, session_id, origin, admission_seq);
+                INSERT INTO wait_leases VALUES ('lease', 'session', 'timed_out', 7);
+                INSERT INTO prompt_submissions VALUES ('lease', 'other', 'loop_wake', 1);
+            """)
+        self.app.request.return_value = {}
+        self.app.request.side_effect = None
+        states = []
+
+        def observe(poll, *_):
+            states.append(poll())
+
+        self.app.wait_for.side_effect = observe
+        smoke_capabilities.timeout_resume(self.app, "session")
+        with closing(sqlite3.connect(self.store)) as db:
+            for origin, delivered in (("user", 7), ("loop_wake", None), ("loop_wake", 7)):
+                with db:
+                    db.execute("UPDATE prompt_submissions SET session_id='session', origin=?", (origin,))
+                    db.execute("UPDATE wait_leases SET resume_delivered_at=?", (delivered,))
+                smoke_capabilities.timeout_resume(self.app, "session")
+        self.assertEqual(states, [False, False, False, True])
+
+    def test_timeout_drains_only_earlier_host_wakes(self):
+        with closing(sqlite3.connect(self.store)) as db, db:
+            db.executescript("""
+                CREATE TABLE wait_leases(id, session_id, status, resume_delivered_at);
+                CREATE TABLE prompt_submissions(id, session_id, origin, admission_seq);
+                INSERT INTO wait_leases VALUES ('lease', 'session', 'timed_out', NULL);
+                INSERT INTO prompt_submissions VALUES ('earlier', 'session', 'loop_wake', 1);
+            """)
+        turn = dict(pending=True, id="pending", session_id="session")
+        self.app.request.side_effect = [turn, {}]
+        smoke_capabilities.timeout_resume(self.app, "session")
+        self.assertEqual(self.app.request.call_args.args[0], "/harness/llm/respond")
+        self.assertEqual(self.app.request.call_args.args[1]["id"], "pending")
+        for key, origin in (("earlier", "user"), ("lease", "loop_wake")):
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("UPDATE prompt_submissions SET id=?, origin=?", (key, origin))
+            self.app.request.side_effect = [turn]
+            with self.assertRaises(RuntimeError):
+                smoke_capabilities.timeout_resume(self.app, "session")
 
     def test_external_write_needs_permission_denial_bound_to_this_execution(self):
         self.prepare()

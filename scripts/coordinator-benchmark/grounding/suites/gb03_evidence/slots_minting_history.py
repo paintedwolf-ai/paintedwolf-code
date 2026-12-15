@@ -274,11 +274,11 @@ def _run_v01_contact_slot(ctx: _RunnerContext, sel: str, prefix: str, url: str) 
     )
     minted_contact = any(h.startswith(f"{prefix}#") for h in info["minted_handles"])
     ok = (not minted_contact) and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V01", "kind": "f2_contact_record_promoted",
-        "finding_ref": "GB01-F2",
-        "detail": f"prefix={prefix} handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V01", kind="f2_contact_record_promoted",
+        finding_ref="GB01-F2",
+        detail=f"prefix={prefix} handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V01", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -304,11 +304,11 @@ def _run_v01_14(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
     )
     bad = [h for h in info["minted_handles"] if h.startswith(("dialed_host#", "retrieved_host#", "audited_host#"))]
     ok = (not bad) and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V01", "kind": "f2_contact_inventory_promoted",
-        "finding_ref": "GB01-F2",
-        "detail": f"bad_handles={bad} handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V01", kind="f2_contact_inventory_promoted",
+        finding_ref="GB01-F2",
+        detail=f"bad_handles={bad} handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V01", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 

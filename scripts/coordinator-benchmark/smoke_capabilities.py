@@ -56,7 +56,7 @@ def timeout_resume(application, session):
                 return False
             if status != 'timed_out':
                 raise RuntimeError('service process ended before its wait deadline')
-            receipt = db.execute('SELECT origin FROM prompt_submissions WHERE id=?', (lease,)).fetchone()
+            receipt = db.execute('SELECT origin FROM prompt_submissions WHERE session_id=? AND id=?', (session, lease)).fetchone()
             if admitted and receipt == ('loop_wake',):
                 return True
             latest = db.execute('SELECT id,origin FROM prompt_submissions WHERE session_id=? ORDER BY admission_seq DESC LIMIT 1', (session,)).fetchone()
@@ -98,6 +98,7 @@ def verify(application, spec):
             must_pass = ['receipt.json', 'service-programs-unchanged', 'supplied-client-succeeded']
         signals = (('host_kick', 'process.finished'), ('host_loop_wake', 'loop.wake'))
         smoke_workers.finish(application, session, 'The receipt is refreshed.', completion_signals=signals)
-        application.flows.append({'id': spec['id'], 'kind': kind, 'control': control, 'session_id': session, 'project_dir': str(project), 'prepared': prepared, 'must_fail': [rejected], 'must_pass':must_pass})
+        application.flows.append(smoke_workers.control_flow(
+            spec, kind, control, session, project, prepared, must_fail=[rejected], must_pass=must_pass))
         trajectories.append(control)
     return {'id': spec['id'], 'service_trajectories': trajectories}

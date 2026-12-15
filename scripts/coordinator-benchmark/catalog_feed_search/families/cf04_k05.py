@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import os
 import re
@@ -315,13 +315,7 @@ def _run_k05_tree_instance(
         "work_counters_verdict": "UNKNOWN",
         "foreground_browse_verdict": fg_causal_verdict,
         "other_project_verdict": other_causal_verdict,
-        "tree_shape": {
-            "files": shape.files,
-            "leaf_directories": shape.leaf_directories,
-            "group_directories": shape.group_directories,
-            "total_directories": shape.total_directories,
-            "total_bytes": shape.total_bytes,
-        },
+        "tree_shape": asdict(shape),
         "settled": settled,
         "settled_file_count": settled_file_count,
         "bounded_directories": bounded_dirs,
