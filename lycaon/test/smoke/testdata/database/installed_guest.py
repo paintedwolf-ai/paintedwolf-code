@@ -57,7 +57,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
     if got != [("RTypeSize",)]:
         raise AssertionError("incorrect call inventory")
     try:
-        db.execute("SELECT FROM")
+        db.execute("SELECT (")
     except sqlite3.DatabaseError as exc:
         if exc.args != ("syntax",):
             raise

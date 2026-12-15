@@ -110,10 +110,11 @@ class Script:
                                        WHERE session_id=? AND execution_id=?""", (session, execution)).fetchone()
             require(record, "missing persisted guest receipt")
             guest = json.loads(record[0])
-            require(guest["session_id"] == session and guest["execution_id"] == execution
-                    and guest["clean_completion"] is True and not guest.get("stop"), "unclean guest execution")
-            status = guest["exit_code"]
             delivery = json.loads(result["content"])
+            require(guest["session_id"] == session and guest["execution_id"] == execution
+                    and guest["clean_completion"] is True and not guest.get("stop"),
+                    f"guest exit={guest['exit_code']} stop={bool(guest.get('stop'))} stderr={delivery.get('stderr', '')[-280:]!r}")
+            status = guest["exit_code"]
             require(delivery["execution_id"] == execution and delivery["exit_code"] == status
                     and delivery["clean_completion"] is True and not delivery.get("stop")
                     and not delivery.get("stdout_truncated"), "missing clean guest result")
