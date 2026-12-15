@@ -980,4 +980,9 @@ func runCT02A3DeferredRequestTools(t *testing.T) {
 	if !slices.Contains(ct02OfferedNames(reqs[1]), "scan_pack") {
 		t.Fatalf("request_tools(scan_pack) did not promote scan_pack: %v", ct02OfferedNames(reqs[1]))
 	}
+	for i, req := range reqs {
+		if slices.Contains(ct02OfferedNames(req), "scan_query") {
+			t.Fatalf("turn %d offered retired scan_query: %v", i, ct02OfferedNames(req))
+		}
+	}
 }
