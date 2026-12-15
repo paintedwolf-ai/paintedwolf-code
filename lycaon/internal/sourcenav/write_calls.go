@@ -370,7 +370,9 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 	}
 
 	examplePart := ""
-	if len(res.Rows) > 0 {
+	// Only a completed selection establishes the visible collision count.
+	// Keep an example subordinate to the published list.
+	if res.Coverage.Complete && pointer != "" && len(res.Rows) > 0 {
 		row := res.Rows[0]
 		examplePart = fmt.Sprintf(" e.g. %s:%d", sanitizeDisplay(row.Path), row.Line)
 	}

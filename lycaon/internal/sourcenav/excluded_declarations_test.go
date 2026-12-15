@@ -73,3 +73,43 @@ func TestAreaDeclarationCountsAreBoundToOneRevisionAndView(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteCallExamplesRequireCompleteReadableLists(t *testing.T) {
+	warmGoGrammar(t)
+	const pointer = "@output/reach/list.txt"
+	for _, tc := range []struct {
+		name                        string
+		partial, withhold, longPath bool
+	}{
+		{name: "complete"},
+		{name: "incomplete snapshot", partial: true},
+		{name: "publication refused", withhold: true},
+		{name: "example exceeds note budget", longPath: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := "caller/use.go"
+			if tc.longPath {
+				path = strings.Repeat("pkg/", 64) + path
+			}
+			manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: !tc.partial, Files: []navcapture.PinnedFile{
+				{RootID: "a", Path: path, OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+			}}
+			pub := &stubPublisher{pointer: pointer, ok: !tc.withhold}
+			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+			defer svc.ClearSession("session")
+			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+				SessionID: "session", TurnID: "turn", CallerID: "coordinator",
+				Observation: guidance.SourceNavObservation{Writes: []guidance.SourceNavCommittedWrite{{
+					RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc Run(){}\n"),
+				}}},
+			})
+			if !ok || note.DistinctSites != 1 || note.CoverageComplete == tc.partial || len(note.Summary) > sourcenav.MaxNoteBytes {
+				t.Fatalf("unexpected coverage or budget: %+v", note)
+			}
+			example := !tc.partial && !tc.withhold && !tc.longPath
+			if strings.Contains(note.Summary, "caller/use.go") != example || strings.Contains(note.Summary, pointer) == tc.withhold {
+				t.Fatalf("unexpected example or pointer: %+v", note)
+			}
+		})
+	}
+}

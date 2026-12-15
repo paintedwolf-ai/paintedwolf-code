@@ -702,7 +702,7 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 	for i := 1; i <= 20; i++ {
 		b.WriteString("\tprintln(1)\n")
 	}
-	b.WriteString("}\n")
+	b.WriteString("}\nfunc (d Demo) Alpha() {}\n")
 	src := []byte(b.String())
 	srcPath := filepath.Join(root, "alpha.go")
 	testutil.FailErr(t, "write alpha.go", os.WriteFile(srcPath, src, 0o600))
@@ -750,6 +750,9 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 		t.Fatalf("expected positive CaptureWorkElapsed, got %v", out.Facts.SourceNav.CaptureWorkElapsed)
 	}
 	firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
+	if got := firstParsed.DeclarationCounts["Alpha"]; got != 2 {
+		t.Fatalf("whole-revision declaration count = %d, want both functions despite the narrow delivered window", got)
+	}
 
 	// Second delivery of the same file revision in the same invocation reuses
 	// both ParsedUnits and the shared SourceBytes slice without another full copy.
