@@ -166,7 +166,7 @@ func TestNamedClassesMatchStandardPOSIXASCII(t *testing.T) {
 		t.Fatalf("POSIXClass(unknown) returned ok=%v, nil=%v; want false, true", ok, member == nil)
 	}
 	var pattern *PatternError
-	if _, err := engine.Compile(t.Context(), "[[:unknown:]]", true); !errors.As(err, &pattern) || pattern.Code != CodeRegexInvalid {
-		t.Fatalf("compile unknown POSIX class = %v, want CodeRegexInvalid", err)
+	if _, err := engine.Compile(t.Context(), "[[:unknown:]]", true); !errors.As(err, &pattern) || pattern.Code != policycode.GrepRegexInvalid {
+		t.Fatalf("compile unknown POSIX class = %v, want %s", err, policycode.GrepRegexInvalid)
 	}
 }
