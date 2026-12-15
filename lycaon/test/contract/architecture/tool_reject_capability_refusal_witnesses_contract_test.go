@@ -54,7 +54,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	}
 
 	policyRej := toolprofiles.PolicyBlockReject(
-		&platform.PolicyDecision{Allowed: false, RejectCode: "TOOL_PROFILE_DENIED"},
+		&platform.PolicyDecision{Allowed: false, RejectCode: policycode.ToolProfileDenied},
 		"write",
 		"explore_readonly",
 	)
@@ -184,7 +184,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	add("capreq_socket_resolve_generic", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
 		policycode.SandboxSocketPathRefused.String(),
-		capabilityrequest.SocketResolveReject(errors.New("permission denied")),
+		capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Path: "/tmp/refused.sock", Err: errors.New("permission denied")}),
 		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.SocketResolveReject), Target: rejectCarrier})
 
 	parse := func(state string, fields map[string]any, code, decision string, sources ...rejectinventory.Source) {

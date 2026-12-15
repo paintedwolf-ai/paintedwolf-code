@@ -125,7 +125,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execGateDeny.Approvals.SetCheckpointManager(ctx, nil, batch4StubApprovalGate{
 		result: &hitl.ApprovalResult{
 			Denied:      true,
-			DenyCode:    hitl.CodeApprovalRuleDenied,
+			DenyCode:    policycode.ApprovalRuleDenied,
 			DenySubject: outsideRead,
 		},
 	})
@@ -134,7 +134,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"redirect read denied by approval gate",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalResult.Denied",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideRead"), Target: rejectCarrier},
 	)
@@ -232,7 +232,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		code     string
 		function string
 	}{
-		{isolation.PathDenialApprovalRule, hitl.CodeApprovalRuleDenied, "approvalRuleDeniedReject"},
+		{isolation.PathDenialApprovalRule, policycode.ApprovalRuleDenied.String(), "approvalRuleDeniedReject"},
 		{isolation.PathDenialControlPlanePolicy, policycode.SandboxControlPlaneDenied.String(), "pathPreflightReject"},
 		{isolation.PathDenialPathTooLong, policycode.SandboxPathTooLong.String(), "pathPreflightReject"},
 		{"", policycode.SandboxApprovalUnavailable.String(), "pathPreflightReject"},

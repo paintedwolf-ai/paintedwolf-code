@@ -284,7 +284,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		nil,
 		batch6StubApprovalGate{result: &hitl.ApprovalResult{
 			Denied:      true,
-			DenyCode:    hitl.CodeApprovalRuleDenied,
+			DenyCode:    policycode.ApprovalRuleDenied,
 			DenySubject: outsideFile,
 		}},
 	)
@@ -293,7 +293,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t,
 		"file_change_review denied by approval gate",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"(github.com/lycaon/lycaon/internal/hitl.ApprovalGate).Evaluate",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviewer"), Target: rejectCarrier},
 	)
