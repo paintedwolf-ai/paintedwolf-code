@@ -837,6 +837,7 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 	t.Run("swap-before-open-invalidates-and-repairs-without-counting-unproven-open", func(t *testing.T) {
 		files := credentialFilesFixture(t)
 		rootDir := attachCredentialRoot(t, files)
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 31}
 		}
@@ -878,6 +879,7 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 	t.Run("swap-dir-before-seed-blocks-uncertain-admission", func(t *testing.T) {
 		files := credentialFilesFixture(t)
 		rootDir := attachCredentialRoot(t, files)
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 32}
 		}
