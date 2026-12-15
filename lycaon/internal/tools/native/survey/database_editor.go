@@ -23,22 +23,23 @@ type databaseCapture struct {
 // Route every draft through the same attached-root and branch checks as an
 // explicit read. Capture metadata before opening text so enumeration never
 // holds an editor lock across a second document operation.
-func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocumentState, error) {
+func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocumentState, bool, error) {
+	blocked := false
 	drafts := map[string]tools.EditorDocumentState{}
 	docs, ok := tools.ProjectDocuments(v.Tools)
 	if !ok {
-		return drafts, nil
+		return drafts, false, nil
 	}
 	branch, err := v.Tools.SourceBranch(v.Root.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	err = docs.VisitUnsavedDocuments(ctx, v.Tools.Identity.ProjectID, branch, v.Root.ID, "", true, func(state tools.EditorDocumentState) error {
 		if state.RootID != v.Root.ID || state.ID == "" || !fs.ValidPath(state.Path) || strings.Contains(state.Path, "\\") {
 			return graph.ErrRevoked
 		}
 		if state.Path == "go.work" || strings.HasPrefix(state.Path, "vendor/") {
-			v.module.blocked = true
+			blocked = true
 		}
 		if !v.acceptsSource(state.Path) && !(state.Path == "go.mod" && v.admitsPath(state.Path)) {
 			return nil
@@ -52,7 +53,7 @@ func (v *DatabaseView) drafts(ctx context.Context) (map[string]tools.EditorDocum
 		drafts[state.Path] = state
 		return ctx.Err()
 	})
-	return drafts, err
+	return drafts, blocked, err
 }
 
 func (v *DatabaseView) admitsPath(name string) bool {

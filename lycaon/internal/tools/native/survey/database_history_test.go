@@ -94,11 +94,10 @@ func scopedSource(t *testing.T, root string, tc tools.ToolContext) (*DatabaseVie
 	testutil.FailErr(t, "scope", err)
 	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
 	testutil.FailErr(t, "budget", err)
-	v := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key}, Boundary: boundary, Memory: m, Capture: func(ctx context.Context, path string) (string, func(), error) {
-		revisions := native.ExecutionRevisions{Boundary: boundary, Memory: m}
-		disk, err := revisions.CaptureSource(ctx, tc, path)
-		return disk.Content, disk.Close, err
-	}}
+	revisions := native.ExecutionRevisions{Boundary: boundary, Memory: m}
+	capture, closeReads := revisions.InventorySources(tc, tc.Source.Roots[0].ID)
+	t.Cleanup(closeReads)
+	v := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, IdentityValue: graph.Identity{RootID: frame.Entries()[0].Key, SnapshotID: "head", Label: "root", Visibility: scope.Key}, Boundary: boundary, Memory: m, Capture: capture}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: m})
 	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: m})
 	t.Cleanup(func() {
