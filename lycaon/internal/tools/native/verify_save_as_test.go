@@ -895,10 +895,14 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 type refusingParking struct {
 	calls  atomic.Int32
 	called chan struct{}
+	onPark func()
 }
 
 func (p *refusingParking) ParkProgram(context.Context, tools.ToolContext, tools.ProgramPark) (tools.ParkedProgram, error) {
 	p.calls.Add(1)
+	if p.onPark != nil {
+		p.onPark()
+	}
 	select {
 	case p.called <- struct{}{}:
 	default:
@@ -906,23 +910,29 @@ func (p *refusingParking) ParkProgram(context.Context, tools.ToolContext, tools.
 	return nil, tools.ErrParkUnavailable
 }
 
-//nolint:funlen // Exercises both failed-persist and successful-persist refused-park fallbacks deterministically.
+//nolint:funlen // Exercises both failed-persist and transient-fail-then-succeed refused-park fallbacks deterministically.
 func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError(t *testing.T) {
 	ctx := t.Context()
-	runCase := func(t *testing.T, name string, blockMeta bool, dest string) {
+	runCase := func(t *testing.T, name string, permanentBlock bool, dest string) {
 		t.Helper()
 		f := programtest.New(t, programtest.Options{})
 		bgClock := programtest.NewManualClock()
-		parker := &refusingParking{called: make(chan struct{}, 1)}
-		f.Runtime.Clock = bgClock
-		f.Runtime.Parking = parker
-		f.Runtime.ParkThreshold = 10 * time.Millisecond
-
 		scratchDir := t.TempDir()
 		metaDir := t.TempDir()
-		if blockMeta {
-			testutil.FailErr(t, "block pending-verify subdir", os.WriteFile(filepath.Join(metaDir, "pending-verify"), []byte("block"), 0o600))
+		blockerPath := filepath.Join(metaDir, "pending-verify")
+		// Block pending-verify before the first parkProgram attempt in BOTH cases
+		// so the first persistPendingVerify fails; in the fallback-settle case,
+		// onPark unblocks it right before returning ErrParkUnavailable so
+		// continueProgram's fallback persistence succeeds and settles once.
+		testutil.FailErr(t, "block pending-verify subdir", os.WriteFile(blockerPath, []byte("block"), 0o600))
+
+		parker := &refusingParking{called: make(chan struct{}, 1)}
+		if !permanentBlock {
+			parker.onPark = func() { _ = os.Remove(blockerPath) }
 		}
+		f.Runtime.Clock = bgClock
+		f.Runtime.Parking = parker
+
 		outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
 		exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
 		f.Runtime.ScratchExport = exportSvc
@@ -977,23 +987,18 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 			t.Fatalf("%s: verify command did not start before deadline: %v", name, statErr)
 		}
 
-		// Advance past ParkThreshold and deterministically wait for the refusing
-		// ParkProgram call BEFORE advancing past ProgramInlineWait into continueProgram.
-		parkDeadline := time.Now().Add(5 * time.Second)
-		parkedRefused := false
-		for !parkedRefused && time.Now().Before(parkDeadline) {
-			bgClock.Advance(20 * time.Millisecond)
-			select {
-			case <-parker.called:
-				parkedRefused = true
-			case <-time.After(15 * time.Millisecond):
-			}
-		}
-		if !parkedRefused || parker.calls.Load() < 1 {
+		// Advance past ProgramInlineWait so attend enters the until_complete park
+		// path, observes ParkProgram refusal, and falls through to continueProgram.
+		bgClock.Advance(toolcontract.ProgramInlineWait + time.Second)
+		select {
+		case <-parker.called:
+		case <-time.After(5 * time.Second):
 			t.Fatalf("%s: ParkProgram was never invoked (calls=%d)", name, parker.calls.Load())
 		}
+		if parker.calls.Load() < 1 {
+			t.Fatalf("%s: expected ParkProgram refusal call, got %d", name, parker.calls.Load())
+		}
 
-		bgClock.Advance(toolcontract.ProgramInlineWait + time.Second)
 		got := testutil.Receive(t, name+" running response after refused park", resCh)
 		testutil.FailErr(t, name+" verify refused park fallback", got.err)
 
@@ -1002,7 +1007,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		if running.State != "running" || running.Handle == "" {
 			t.Fatalf("%s: expected running state with handle, got: %s", name, got.raw)
 		}
-		if blockMeta {
+		if permanentBlock {
 			if !strings.Contains(got.raw, `"export_error"`) ||
 				!strings.Contains(got.raw, `"operation_completed":false`) ||
 				strings.Contains(got.raw, `"save_as_pending"`) ||
@@ -1034,7 +1039,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		}
 
 		destAbs := filepath.Join(scratchDir, dest)
-		if blockMeta {
+		if permanentBlock {
 			if _, statErr := os.Lstat(destAbs); !errors.Is(statErr, fs.ErrNotExist) {
 				t.Fatalf("%s: failed persist published scratch file after settlement: %v", name, statErr)
 			}
