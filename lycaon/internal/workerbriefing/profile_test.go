@@ -70,18 +70,47 @@ func TestWorkerSummaryIsOneCallKeepingClaimsApartFromReceipts(t *testing.T) {
 	if len(request.Sections) != 1 || request.Sections[0].Mode != briefing.Generated || len(request.Sections[0].Manifest.Contract.Labels) != 3 {
 		t.Fatalf("sections %+v", request.Sections)
 	}
-	user := request.Sections[0].Prompt.User
-	claim, receipt := strings.Index(user, "SUPPLIED_CLAIM"), strings.Index(user, "auth/token.go +4 -0")
-	if claim < 0 || receipt < 0 || !strings.Contains(user, "SUPPLIED_BRIEF") || !strings.Contains(user, resultHandle1) {
-		t.Fatalf("prompt lost evidence: %s", user)
+	items := displayedSummary(t, request.Sections[0], store[resultHandle1].ParentSessionID)
+	report, receipts := items["worker_report"], items["worker_receipts"]
+	if report.Role != string(briefing.RoleContext) || report.Text != store[resultHandle1].Result.Summary {
+		t.Fatalf("worker claim: %+v", report)
 	}
-	roles := map[string]briefing.Role{}
-	for _, item := range request.Sections[0].Manifest.Items {
-		roles[item.Key] = item.Role
+	if receipts.Role != string(briefing.RoleVerification) ||
+		!strings.Contains(receipts.Text, "auth/token.go") || strings.Contains(receipts.Text, report.Text) {
+		t.Fatalf("host receipts: %+v", receipts)
 	}
-	if roles["report"] == roles["receipts"] {
-		t.Fatal("the worker's claims and host receipts share a role")
+	if items["assignment"].Text != store[resultHandle1].Brief || report.Ref != "worker_result:"+resultHandle1 || receipts.Ref != report.Ref {
+		t.Fatalf("round evidence: %+v", items)
 	}
+}
+
+func displayedSummary(t *testing.T, section briefing.SectionPlan, audience string) map[string]wire.BriefingRecordItem {
+	t.Helper()
+	_, err := section.Manifest.Hash()
+	testutil.FailErr(t, "hash worker evidence", err)
+	raw, err := section.Manifest.Display()
+	testutil.FailErr(t, "render worker evidence", err)
+	var record struct {
+		Items []struct {
+			wire.BriefingRecordItem
+			Audience string `json:"audience"`
+		} `json:"items"`
+	}
+	testutil.FailErr(t, "read worker evidence", json.Unmarshal(raw, &record))
+	items := make(map[string]wire.BriefingRecordItem)
+	for _, item := range record.Items {
+		if item.Audience != audience {
+			t.Fatalf("item %q audience %q, want %q", item.Key, item.Audience, audience)
+		}
+		if _, exists := items[item.SourceKind]; exists {
+			t.Fatalf("duplicate evidence for %q", item.SourceKind)
+		}
+		items[item.SourceKind] = item.BriefingRecordItem
+	}
+	if len(items) == 0 || len(items) != len(section.Manifest.Items) {
+		t.Fatalf("projected %d of %d items", len(items), len(section.Manifest.Items))
+	}
+	return items
 }
 
 func TestWorkerSummaryRefusals(t *testing.T) {
@@ -116,45 +145,49 @@ func TestStoppedRoundsCarryTheirLastReasoning(t *testing.T) {
 		{"parent", "job"}:  {Found: true, OutputID: "parent-row", Reasoning: briefing.ReasoningRead{Present: true, TextChars: 5, Tail: "WRONG"}},
 		{"child", "other"}: {Found: true, OutputID: "other-row", Reasoning: briefing.ReasoningRead{Present: true, TextChars: 5, Tail: "WRONG"}},
 	}
+	var withReasoning, withoutReasoning bool
 	for _, status := range wire.WorkerStatusTerminalValues() {
 		task := job()
 		task.Status, task.ChildSessionID, task.ParentSessionID = status, "child", "parent"
 		request, err := New(workers{resultHandle1: task}, reads).Resolve(t.Context(), target(resultHandle1))
 		testutil.FailErr(t, "resolve "+string(status), err)
 		section := request.Sections[0]
-		var reasoning *briefing.Item
-		for i := range section.Manifest.Items {
-			if section.Manifest.Items[i].SourceKind == briefing.SourceReasoning {
-				reasoning = &section.Manifest.Items[i]
-			}
-		}
-		stopped := status != wire.WorkerStatusComplete
-		if (reasoning != nil) != stopped {
+		reasoning, present := displayedSummary(t, section, task.ParentSessionID)[briefing.SourceReasoning]
+		stopped := status == wire.WorkerStatusFailed || status == wire.WorkerStatusCanceled
+		if present != stopped {
 			t.Fatalf("%s: reasoning item %+v", status, reasoning)
 		}
 		if !stopped {
-			if len(section.Quality) != 0 || strings.Contains(section.Prompt.User, "SUPPLIED_REASONING") {
-				t.Fatalf("%s: a completed round read reasoning", status)
+			withoutReasoning = true
+			if len(section.Quality) != 0 {
+				t.Fatalf("%s: unexpected reasoning quality %v", status, section.Quality)
 			}
 			continue
 		}
-		if reasoning.Text != thinking.Tail || reasoning.Ref != "message:final" || reasoning.Audience != "parent" {
+		withReasoning = true
+		if reasoning.Text != thinking.Tail || reasoning.Ref != "message:final" {
 			t.Fatalf("%s: item %+v", status, reasoning)
 		}
-		if !strings.Contains(section.Prompt.User, thinking.Tail) || len(section.Quality) != 1 || section.Quality[0] != briefing.QualityReasoningIncluded {
-			t.Fatalf("%s: prompt or quality missed the reasoning: %v", status, section.Quality)
+		if len(section.Quality) != 1 || section.Quality[0] != briefing.QualityReasoningIncluded {
+			t.Fatalf("%s: reasoning quality %v", status, section.Quality)
 		}
-		if _, err := section.Manifest.Hash(); err != nil {
-			testutil.FailErr(t, "hash "+string(status), err)
+		restricted := section.Manifest
+		restricted.Template.ID = "unregistered"
+		if _, err := restricted.Hash(); err == nil {
+			t.Fatalf("%s: a template without reasoning admission hashed a reasoning item", status)
 		}
+	}
+	if !withReasoning || !withoutReasoning {
+		t.Fatal("terminal statuses must exercise both admission paths")
 	}
 
 	failed := job()
-	failed.Status, failed.ChildSessionID = wire.WorkerStatusFailed, "silent"
+	failed.Status, failed.ChildSessionID, failed.ParentSessionID = wire.WorkerStatusFailed, "silent", "parent"
 	request, err := New(workers{resultHandle1: failed}, reads).Resolve(t.Context(), target(resultHandle1))
 	testutil.FailErr(t, "resolve a round without output", err)
-	items := request.Sections[0].Manifest.Items
-	if last := items[len(items)-1]; last.SourceKind != briefing.SourceReasoning || last.Inclusion != briefing.Unavailable || len(request.Sections[0].Quality) != 0 {
-		t.Fatalf("a round with no output: %+v quality %v", last, request.Sections[0].Quality)
+	section := request.Sections[0]
+	item := displayedSummary(t, section, failed.ParentSessionID)[briefing.SourceReasoning]
+	if item.Inclusion != string(briefing.Unavailable) || item.Text != "" || len(section.Quality) != 0 {
+		t.Fatalf("a round with no output: %+v quality %v", item, section.Quality)
 	}
 }
