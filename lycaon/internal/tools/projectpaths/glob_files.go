@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
@@ -20,6 +21,9 @@ import (
 type GlobFiles struct{ Paths *ProgramPaths }
 
 var _ commandsurface.GlobFiles = GlobFiles{}
+
+// ReservedFolder identifies missing database variables before globbing.
+func (GlobFiles) ReservedFolder(name string) bool { return workspace.NamespaceName(name) }
 
 func (g GlobFiles) ListDir(ctx context.Context, dir string, maximum int) ([]commandsurface.GlobEntry, error) {
 	if _, managed, err := g.Paths.DatabaseDirectory(ctx, dir); managed {

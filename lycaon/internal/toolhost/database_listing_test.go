@@ -318,7 +318,7 @@ func TestDatabasePathReview(t *testing.T) {
 		gate.take()
 		probes := []string{
 			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
-			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`,
+			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`, `find "${db_2}./@db/"*.db`,
 			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,
 			`cat "$db/root.db"`, `cd @db && find .`, `find "$db_2/root.db"`,
 			`cat < "$db/root.db"`, `cat < "$db_2/root.db"`,
