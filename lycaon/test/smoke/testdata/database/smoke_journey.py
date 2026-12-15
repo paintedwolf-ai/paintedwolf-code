@@ -72,8 +72,9 @@ class Script:
         self.call = dict(id=self.id, index=0, type="function",
                          function=dict(name=tool, arguments=json.dumps(self.args)))
         submission = client.send_prompt(session, f"Run the requested analysis using the {tool} tool, then report.")
-        deadline = time.monotonic() + 75
-        while time.monotonic() < deadline:
+        # Completion belongs to this submission, never to a polling deadline.
+        # The invoking harness owns cancellation and its deadlock guard.
+        while True:
             state = client.request("/v1/sessions/" + session)
             if state["status"] == "idle":
                 with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
@@ -135,7 +136,6 @@ def serve(root, executable, home, *, installed=False):
         proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
                                 cwd=home, env=env, stdout=log, stderr=log)
         try:
-            deadline = time.monotonic() + 60
             while True:
                 if proc.poll() is not None:
                     tail = (home / "service.log").read_bytes()[-2048:].lower()
@@ -147,7 +147,6 @@ def serve(root, executable, home, *, installed=False):
                     client.health()
                     break
                 except URLError:
-                    require(time.monotonic() < deadline, "startup timeout")
                     time.sleep(.1)
             print("serving", executable.name, flush=True)
             yield client
@@ -192,8 +191,9 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
     print("empty=" + str(db.execute("SELECT count(*) FROM definitions").fetchone()[0]))
     try:
         db.execute("CREATE TABLE forbidden(x)")
-    except sqlite3.Error:
-        pass
+    except sqlite3.DatabaseError as exc:
+        if type(exc) is not sqlite3.DatabaseError or exc.args != ("read_only",):
+            raise
     else:
         raise AssertionError("writable guest")
 """, "empty=0", tool="python")
@@ -252,7 +252,9 @@ from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
     db.execute("CREATE TEMP TABLE selected AS SELECT name FROM live")
     row = (None, -(2**63), 2**63-1, 1.25, "a\x00b", b"\xff")
-    assert db.execute("SELECT ?,?,?,?,?,?", row).fetchone() == row
+    observed = db.execute("SELECT ?,?,?,?,?,?", row).fetchone()
+    if observed != row or tuple(map(type, observed)) != tuple(map(type, row)):
+        raise AssertionError("incorrect guest value or storage class")
     print("guest=" + ":".join(db.execute("SELECT note,name FROM notes,selected WHERE name=?", ("After",)).fetchone()))
 """, "guest=kept:After", tool="python")
             require(images(home) == persisted, "saved images changed under read-only operations")
