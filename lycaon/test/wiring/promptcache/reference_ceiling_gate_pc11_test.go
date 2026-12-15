@@ -2480,68 +2480,29 @@ func measurePC11ScriptedOccurrences(
 	waitArgs := `{"conditions":[{"kind":"all_workers_idle"}]}`
 	waitWakeParts := append([]string(nil), waitBlocks...)
 	waitWakeBodyBytes := len(waitRaw)
-	// When wait() is called with empty assistant prose after dispatching workers,
-	// mid_turn_note.go:61-62,130-143,182 renders coordinator-mid-turn-host-progress.md
-	// and commits an api.MessageKindAgentNote row into the transcript.
+	// Wire vs durable accounting separation:
+	//  - mid_turn_note.go:61 / wait_visibility_guard.go:60-69 never emits a mid-turn
+	//    note when assistant text is empty and wait is never refused.
+	//  - workerresults/cards.go:221-230 attaches WorkerSummaryMeta (including the
+	//    FormatWorkerCompletionEnvelope XML) as durable metadata on the existing
+	//    task tool-result row (NOT standalone provider wire messages).
+	//  - On the provider wire after wait's tool result, the host emits only the
+	//    per-subject WorkerTaskFinished host kicks (nudges.go:201-221, up to 3
+	//    distinct completingJobID subjects) plus WaitEndedText (dispatch.go:62).
 	moduleRoot := configlayout.FindModuleRoot()
 	if moduleRoot == "" {
 		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
 	}
 	templateEngine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: moduleRoot})
-	midTurnBody, mErr := templateEngine.Render(context.Background(), "guidance/coordinator-mid-turn-host-progress", map[string]any{
-		"workers": []map[string]any{
-			{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
-			{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
-			{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
-		},
-	})
-	if mErr != nil {
-		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render mid-turn host progress: %w", mErr)
-	}
-	midTurnBody = strings.TrimSpace(midTurnBody)
-	if midTurnBody == "" {
-		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render mid-turn host progress returned empty")
-	}
-	const midTurnMsgID = "00000000-0000-4000-8000-000000000080"
-	projNote := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
-		ID:         midTurnMsgID,
-		Role:       api.MessageRoleAssistant,
-		Kind:       api.MessageKindAgentNote,
-		Origin:     api.MessageOriginHost,
-		Authority:  api.ContentAuthorityNone,
-		TrustTier:  api.ContentTrustTierTrusted,
-		Visibility: api.MessageVisibilityTranscript,
-		Content:    midTurnBody,
-	}})
-	matchedMidTurn := ""
-	for _, pm := range projNote {
-		if pm.ID == midTurnMsgID {
-			matchedMidTurn = pm.Content
-			break
-		}
-	}
-	if matchedMidTurn == "" {
-		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("project mid-turn host progress returned empty")
-	}
-	waitWakeParts = append(waitWakeParts, matchedMidTurn)
-	waitWakeBodyBytes += len(midTurnBody)
-	var workerDigests []struct {
-		worker string
-		handle string
-		digest string
-	}
 	for _, spec := range []struct {
 		workerName string
 		filePath   string
 		anchor     string
-		jobID      string
-		childID    string
-		msgID      string
 		handle     string
 	}{
-		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000071", "00000000-0000-4000-8000-000000000081", "00000000-0000-4000-8000-000000000091"},
-		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000072", "00000000-0000-4000-8000-000000000082", "00000000-0000-4000-8000-000000000092"},
-		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000083", "00000000-0000-4000-8000-000000000093"},
+		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000091"},
+		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000092"},
+		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000093"},
 	} {
 		brief := fmt.Sprintf("Inspected %s and verified %s.", spec.filePath, spec.anchor)
 		proof := workercompletion.WorkerCompletionProof{
@@ -2556,55 +2517,6 @@ func measurePC11ScriptedOccurrences(
 		digest := workercompletion.FormatWorkerDigest(
 			orchestration.ProfileRepoResearcher, spec.workerName, string(api.WorkerSummaryStatusComplete), brief, proof, report,
 		)
-		workerDigests = append(workerDigests, struct {
-			worker string
-			handle string
-			digest string
-		}{worker: spec.workerName, handle: spec.handle, digest: digest})
-		envText := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
-			Worker:         spec.workerName,
-			JobID:          spec.jobID,
-			ChildSessionID: spec.childID,
-			AgentType:      orchestration.ProfileRepoResearcher,
-			State:          string(api.WorkerSummaryStatusComplete),
-			Summary:        brief,
-			Digest:         digest,
-			Proof:          proof,
-			Report:         report,
-		})
-		projSummary := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
-			ID:         spec.msgID,
-			Role:       api.MessageRoleUser,
-			Origin:     api.MessageOriginHost,
-			Authority:  api.ContentAuthorityNone,
-			TrustTier:  api.ContentTrustTierTrusted,
-			Visibility: api.MessageVisibilityTranscript,
-			Content:    envText,
-			ContentParts: []api.MessageContentPart{{
-				Content:   envText,
-				Origin:    api.MessageOriginHost,
-				Authority: api.ContentAuthorityNone,
-				TrustTier: api.ContentTrustTierTrusted,
-			}},
-		}})
-		matchedSummary := ""
-		for _, pm := range projSummary {
-			if pm.ID == spec.msgID {
-				matchedSummary = pm.Content
-				break
-			}
-		}
-		if matchedSummary == "" {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("project worker summary %s returned empty", spec.workerName)
-		}
-		waitWakeParts = append(waitWakeParts, matchedSummary)
-		waitWakeBodyBytes += len(envText)
-	}
-	// outcome_delivery.go:147 -> nudges.go:201-221 ("A per-subject fact queues
-	// beside the same kick for other subjects") -> kick/render.go:68-111: each of
-	// the 3 distinct completingJobID subjects can queue its own WorkerTaskFinished
-	// host kick with progress_closure_armed=true and its settled worker digest.
-	for _, wd := range workerDigests {
 		kickBody, kErr := templateEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
 			"progress_closure_armed":      true,
 			"progress_open_items":         1,
@@ -2613,20 +2525,20 @@ func measurePC11ScriptedOccurrences(
 			"profile_has_task":            true,
 			"siblings_in_flight":          0,
 			"results_pending":             0,
-			"worker_digest":               wd.digest,
+			"worker_digest":               digest,
 			"worker_result": map[string]any{
-				"worker":        wd.worker,
+				"worker":        spec.workerName,
 				"leg_status":    "complete",
-				"result_handle": wd.handle,
+				"result_handle": spec.handle,
 				"acknowledged":  false,
 			},
 		})
 		if kErr != nil {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s): %w", wd.worker, kErr)
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s): %w", spec.workerName, kErr)
 		}
 		kickBody = strings.TrimSpace(kickBody)
 		if kickBody == "" {
-			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s) returned empty", wd.worker)
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s) returned empty", spec.workerName)
 		}
 		waitWakeParts = append(waitWakeParts, kickBody)
 		waitWakeBodyBytes += len(kickBody)
