@@ -185,7 +185,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 		return nil, fail(Syntax, "invalid SQL")
 	}
 	switch admit.Fold(toks[0]) {
-	case "attach", "detach", ".", ";":
+	case ".", ";":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
 	cur := &Cursor{owner: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
