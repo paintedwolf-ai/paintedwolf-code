@@ -34,14 +34,22 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 	l.scheduleReadRetry(ctx, sessionID, d, causeErr, l.loopDeps().OnReadRecoveryExhausted)
 }
 
+type readRetryResult uint8
+
+const (
+	readRetryDiscarded readRetryResult = iota
+	readRetryScheduled
+	readRetryExhausted
+)
+
 // Settlement handles synchronous exhaustion under its own lock.
-func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error)) bool {
+func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error)) readRetryResult {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
-		return false
+		return readRetryDiscarded
 	}
 	if d.wake == "" {
-		return false
+		return readRetryDiscarded
 	}
 	if d.seq == 0 {
 		d.seq = l.nextSequence()
@@ -64,12 +72,12 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pend
 		}
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
-		return false
+		return readRetryDiscarded
 	}
 	if d.retryEpisode != 0 && d.retryEpisode <= st.exhaustedEpisode {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-		return false
+		return readRetryDiscarded
 	}
 	maxAttempts := l.effectiveMaxReadRetryAttempts()
 	if d.retryEpisode == 0 {
@@ -100,7 +108,7 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pend
 		if onExhausted != nil {
 			onExhausted(retryCtx, sessionID, lastErr)
 		}
-		return false
+		return readRetryExhausted
 	}
 	// Deduplicate identical owed wakes within the same retry buffer.
 	dup := false
@@ -115,13 +123,13 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pend
 	if dup {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
-		return true
+		return readRetryScheduled
 	}
 	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 	st.pending = append(st.pending, d)
 	if st.armed {
 		st.mu.Unlock()
-		return true
+		return readRetryScheduled
 	}
 	base := l.retryBaseDelay
 	if base <= 0 {
@@ -191,7 +199,7 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pend
 		}
 	})
 	st.mu.Unlock()
-	return true
+	return readRetryScheduled
 }
 
 func (l *Nudges) effectiveMaxReadRetryAttempts() int {

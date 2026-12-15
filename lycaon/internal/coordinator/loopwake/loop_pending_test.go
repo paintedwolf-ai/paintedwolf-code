@@ -1,9 +1,12 @@
 package loopwake
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestHasPendingLoopWakes(t *testing.T) {
@@ -61,5 +64,32 @@ func TestContinuationOwnsSettlementAcrossHoldRelease(t *testing.T) {
 	defer release()
 	if !ok {
 		t.Fatal("settlement blocked after consuming the continuation")
+	}
+}
+
+func TestCancelledAdmissionCannotResurrectSettlementRecovery(t *testing.T) {
+	for _, reason := range []api.WakeReason{api.WakeReasonSessionClosed, api.WakeReasonUserStopped, api.WakeReasonRewound} {
+		t.Run(string(reason), func(t *testing.T) {
+			h := newWholeSetHarness(t, "session")
+			deps := h.loop.Admission.loopDeps()
+			original := deps.GetSession
+			deps.GetSession = func(context.Context, string) (*api.Session, error) {
+				h.loop.Nudges.ClearPending(h.sessionID, reason)
+				return nil, errors.New("cancelled admission")
+			}
+			h.loop.Admission.setDeps(deps)
+			facts := TurnSettlementFacts{RunID: "run-1", OpenRequiredProgress: true}
+			result := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+			if result != UserTurnContinues || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) || h.promptCount.Load() != 0 {
+				t.Fatalf("cancelled admission = %v, pending = %t, prompts = %d", result, h.loop.Nudges.HasPendingLoopWakes(h.sessionID), h.promptCount.Load())
+			}
+			deps.GetSession = original
+			h.loop.Admission.setDeps(deps)
+			h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+			h.loop.Turns.WaitForAsyncTurns(t.Context())
+			if h.promptCount.Load() != 1 || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+				t.Fatalf("successor prompts = %d, pending = %t", h.promptCount.Load(), h.loop.Nudges.HasPendingLoopWakes(h.sessionID))
+			}
+		})
 	}
 }
