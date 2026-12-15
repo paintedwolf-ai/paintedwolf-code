@@ -115,10 +115,10 @@ func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
 				ReadOnly: true,
 			})
 			testutil.FailErr(t, "managed python execute", err)
-			programOut.MergeChild(stageOut, tools.MergeStageOK)
+			programOut.MergeChild(ctx, stageOut, tools.MergeStageOK)
 		}
 		callOut := &tools.ToolInvocationOut{}
-		callOut.MergeChild(programOut, tools.MergeProgram)
+		callOut.MergeChild(ctx, programOut, tools.MergeProgram)
 
 		got := callOut.Facts.PythonOutsidePaths
 		if got.Empty() || got.Summary.Attempts < 3 || len(got.Summary.Samples) != 2 {
