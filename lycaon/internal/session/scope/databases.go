@@ -9,12 +9,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,13 +55,20 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 // DatabaseFrame shares the root session's spelling ledger. Workers have separate
 // saved investigations. A changed session or worktree cannot reuse a lease.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
-	frame, _ := m.databaseFrame(ctx, sess, profile)
+	frame, _ := m.databaseFrame(ctx, sess, profile, nil)
+	return frame
+}
+
+// InvestigationFrame permits a reviewed transfer on exactly the selected
+// attempt. The ordinary execution and prompt paths exclude settled jobs.
+func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
+	frame, _ := m.databaseFrame(ctx, sess, profile, task)
 	return frame
 }
 
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
-func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, context.Context) {
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, context.Context) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
 		return nil, ctx
 	}
@@ -70,10 +77,17 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 	}
 	actor := sess.ID
 	if profile == "" {
-		profile = orchestration.ProfileCoordinator
+		profile = toolprofiles.DefaultToolProfileID
 	}
 	assignment, ok := m.databaseAssignment(ctx, sess)
 	if !ok {
+		return nil, ctx
+	}
+	if task != nil {
+		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.parentAsk {
+			return nil, ctx
+		}
+	} else if assignment.status == api.WorkerStatusComplete {
 		return nil, ctx
 	}
 	ctx = assignment.bind(ctx, actor, profile)
@@ -163,7 +177,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			}
 			roots[root.ID] = info
 			visible := info != nil
-			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk
+			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk || assignment.parentAsk || assignment.status == api.WorkerStatusComplete
 		}, nil
 	})
 	d := m.databaseViews.get(owner, name, dir, m.databases)

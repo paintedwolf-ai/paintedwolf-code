@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -67,19 +68,14 @@ func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	}
 	defer func() { err = errors.Join(err, tx.Rollback()) }()
 	look := s.queries.WithTx(tx)
-	row, err := look.GetWorkerJob(ctx, task.ID)
-	if err != nil || row.CancelRequestedAt.Valid || row.ProjectID != task.ProjectID || row.Attempt != int64(task.Attempt) || row.ParentSessionID.String != task.ParentSessionID || row.ChildSessionID.String != task.ChildSessionID || row.Status != string(task.Status) {
+	row, err := look.GetLatestWorkerJobByChildSession(ctx, db.NullString(task.ChildSessionID))
+	if err != nil || row.ID != task.ID || !s.validDatabaseJob(row, task.ProjectID, task.ParentSessionID, task.ChildSessionID) ||
+		row.Attempt != int64(task.Attempt) || row.Status != string(task.Status) {
 		return workspace.ErrStale
 	}
 	if result == "" {
-		if row.Status != string(api.WorkerStatusRunning) || row.ClaimToken.String == "" || row.ClaimToken.String != task.ClaimToken {
+		if row.Status != string(api.WorkerStatusRunning) || row.ClaimToken.String != task.ClaimToken {
 			return workspace.ErrStale
-		}
-		if row.LeaseExpiresAt.Valid {
-			until, e := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
-			if e != nil || !s.now().Before(until) {
-				return workspace.ErrStale
-			}
 		}
 	} else {
 		var current string
@@ -125,4 +121,40 @@ func (q *investigationAssignments) InvestigationTasks(ctx context.Context, proje
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// DatabaseAssignment projects only durable identity, without hydrating a
+// task, its evidence, or any result data in the project registry guard.
+func (q *SQLQueue) DatabaseAssignment(ctx context.Context, project, parent, child string) (id string, attempt int64, status api.WorkerStatus, ok bool) {
+	if q == nil || q.store == nil {
+		return "", 0, "", false
+	}
+	row, err := q.store.queries.GetLatestWorkerJobByChildSession(ctx, db.NullString(child))
+	if err != nil || !q.store.validDatabaseJob(row, project, parent, child) {
+		return "", 0, "", false
+	}
+	return row.ID, row.Attempt, api.WorkerStatus(row.Status), true
+}
+
+// A parked or held job has no live writer. A settled attempt can only be
+// reviewed as a source, with its result identity checked at handoff.
+func (s *SQLStore) validDatabaseJob(row db.WorkerJobs, project, parent, child string) bool {
+	if row.ID == "" || row.Attempt < 1 || row.CancelRequestedAt.Valid || row.ProjectID != project || row.ParentSessionID.String != parent || row.ChildSessionID.String != child || parent == child || child == "" || parent == "" || project == "" {
+		return false
+	}
+	switch api.WorkerStatus(row.Status) {
+	case api.WorkerStatusComplete:
+		return true
+	case api.WorkerStatusRunning:
+		if row.ClaimToken.String == "" {
+			return false
+		}
+		if !row.LeaseExpiresAt.Valid {
+			return true
+		}
+		until, err := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
+		return err == nil && s.now().Before(until)
+	default:
+		return false
+	}
 }

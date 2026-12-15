@@ -14,7 +14,7 @@ import (
 // DatabaseWorkers resolves the assignment from the durable queue. Missing or
 // superseded child bindings must never fall back to a coordinator scope.
 type DatabaseWorkers interface {
-	GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool)
+	DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -24,8 +24,10 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 }
 
 type databaseAssignment struct {
-	id      string
-	attempt int
+	id        string
+	attempt   int64
+	status    api.WorkerStatus
+	parentAsk bool
 }
 
 func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool) {
@@ -35,15 +37,18 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, false
 	}
-	task, ok := m.databaseViews.workers.GetLatestByChildSessionID(ctx, sess.ID)
-	if !ok || task == nil || task.ID == "" || task.Attempt < 1 || task.ProjectID != sess.ProjectID || task.ParentSessionID != sess.ParentSessionID || task.ChildSessionID != sess.ID ||
-		(task.Status != api.WorkerStatusRunning && task.Status != api.WorkerStatusComplete) {
+	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	if !ok {
 		return databaseAssignment{}, false
 	}
-	if job := workercontext.Job(ctx); job != "" && job != task.ID {
+	if job := workercontext.Job(ctx); job != "" && job != id {
 		return databaseAssignment{}, false
 	}
-	return databaseAssignment{task.ID, task.Attempt}, true
+	parent, err := m.store.Get(ctx, sess.ParentSessionID)
+	if err != nil || parent == nil || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
+		return databaseAssignment{}, false
+	}
+	return databaseAssignment{id: id, attempt: attempt, status: status, parentAsk: parent.Mode == api.SessionModeAsk}, true
 }
 
 func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {
@@ -59,7 +64,7 @@ func (m *Service) BindDatabasePython(available func() bool, ready databasePython
 }
 
 func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile string, refs []projectroot.RootRef, rows []map[string]any, kick bool) {
-	f, ctx := m.databaseFrame(ctx, sess, profile)
+	f, ctx := m.databaseFrame(ctx, sess, profile, nil)
 	if f == nil {
 		return
 	}

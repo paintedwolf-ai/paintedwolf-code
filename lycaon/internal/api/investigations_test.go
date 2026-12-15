@@ -283,8 +283,20 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	if ok, err := e.queue.Complete(ctx, task, wire.WorkerResult{Status: "complete"}); err != nil || !ok {
 		t.Fatal("complete", err)
 	}
-	// A settled assignment must remain reviewable until the binding changes.
-	testutil.FailErr(t, "completed review", frame.Guard(ctx, keys, func() error { return nil }))
+	// Settlement retires the active writer. Only the reviewed source remains.
+	denied(ctx)
+	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+		t.Fatal("settled job retained command authority")
+	}
+	settled, found, err := e.queue.ReadTask(ctx, id)
+	if err != nil || !found {
+		t.Fatal(err)
+	}
+	review := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
+	if review == nil || len(review.Entries()) != 1 || review.Entries()[0].Key != keys[0] {
+		t.Fatal("settled worker lost its source for review")
+	}
+	testutil.FailErr(t, "completed review", review.Guard(ctx, keys, func() error { return nil }))
 	next, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)})
 	testutil.FailErr(t, "replacement", err)
 	denied(ctx)
