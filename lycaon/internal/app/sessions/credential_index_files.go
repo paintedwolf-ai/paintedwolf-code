@@ -29,6 +29,7 @@ const credentialBatchFiles = 64
 type credentialBatch struct {
 	files     *credentialFiles
 	projectID string
+	jobSeq    uint64
 	capture   *secretharvest.FileCapture
 	size      int
 	stats     *credentialStepStats
@@ -70,8 +71,8 @@ func (b *credentialBatch) commit() error {
 
 // refresh walks paths under root. Bindings read before a failure stay
 // published; a root becomes current only through a complete pass.
-func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
-	batch := &credentialBatch{files: i.files, projectID: root.projectID, stats: stats, now: i.now}
+func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, jobSeq uint64, paths []string, stats *credentialStepStats) (err error) {
+	batch := &credentialBatch{files: i.files, projectID: root.projectID, jobSeq: jobSeq, stats: stats, now: i.now}
 	defer func() { err = errors.Join(err, batch.commit()) }()
 	for _, path := range paths {
 		if err := i.scan(ctx, root, path, batch); err != nil {
@@ -132,6 +133,9 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 			if stats != nil {
 				stats.directories.Add(1)
 			}
+			if batch != nil && batch.jobSeq != 0 {
+				root.notifyWorkUnit(batch.jobSeq, root.jobCompletedUnits.Add(1))
+			}
 			seeds = append(seeds, repochange.WatchDirectory{Path: abs})
 			if len(seeds) == 128 {
 				flush()
@@ -147,6 +151,9 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 		root.credentialFiles.Add(1)
 		if stats != nil {
 			stats.candidates.Add(1)
+		}
+		if batch != nil && batch.jobSeq != 0 {
+			root.notifyWorkUnit(batch.jobSeq, root.jobCompletedUnits.Add(1))
 		}
 		seen[rel], root.known[rel] = true, true
 		return nil
