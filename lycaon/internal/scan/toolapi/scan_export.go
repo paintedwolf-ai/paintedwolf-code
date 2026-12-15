@@ -53,92 +53,15 @@ func (v ResultViews) exportScanFindingsJSONL(
 		startOffset = max(dec, 0)
 	}
 
-	var (
-		pinnedRevision    string
-		allFindings       []api.SecurityFinding
-		firstResp         *api.ScanQueryResponse
-		lastResp          *api.ScanQueryResponse
-		producerTruncated bool
-	)
-
-	queryOnce := func(q scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
-		if len(scanIDs) > 1 {
-			return v.queryScanPack(ctx, scanIDs, q)
-		}
-		return coord.Query(ctx, q)
+	collected, err := v.collectScanFindingsForExport(ctx, scanIDs, req, explicitPage, coord, rejectFmt)
+	if err != nil {
+		return "", err
 	}
-
-	if explicitPage {
-		resp, err := queryOnce(req)
-		if err != nil {
-			return "", scanbase.MapDrilldownReject(err, rejectFmt)
-		}
-		firstResp, lastResp = resp, resp
-		allFindings = resp.Findings
-		producerTruncated = resp.Truncated
-	} else {
-		// Pin inventory revision across all scanIDs (single scan or scan pack)
-		// before enumerating all rows, and re-verify after enumeration so any
-		// visibility or inventory change aborts BEFORE publication.
-		rev, err := v.pinScanInventoryRevision(ctx, coord, scanIDs)
-		if err != nil {
-			return "", scanbase.MapDrilldownReject(err, rejectFmt)
-		}
-		pinnedRevision = rev
-
-		pageReq := req
-		pageReq.Limit = scanExportPageSize
-		expectedTotal := -1
-		for range scanExportMaxPages {
-			if err := ctx.Err(); err != nil {
-				return "", err
-			}
-			resp, err := queryOnce(pageReq)
-			if err != nil {
-				return "", scanbase.MapDrilldownReject(err, rejectFmt)
-			}
-			if firstResp == nil {
-				firstResp = resp
-				expectedTotal = resp.TotalMatch
-			} else if resp.TotalMatch != expectedTotal {
-				return "", &toolrejection.ToolReject{
-					Code: "SCAN_INVENTORY_STALE",
-					Data: map[string]any{
-						"reason":         "scan finding count changed during all-rows export",
-						"expected_total": expectedTotal,
-						"observed_total": resp.TotalMatch,
-					},
-				}
-			}
-			lastResp = resp
-			allFindings = append(allFindings, resp.Findings...)
-			if !resp.Truncated || resp.NextCursor == "" {
-				producerTruncated = resp.Truncated
-				break
-			}
-			pageReq.Cursor = resp.NextCursor
-			producerTruncated = true
-		}
-
-		if pinnedRevision != "" {
-			afterRev, err := v.pinScanInventoryRevision(ctx, coord, scanIDs)
-			if err != nil {
-				return "", &toolrejection.ToolReject{
-					Code: "SCAN_INVENTORY_STALE",
-					Data: map[string]any{"reason": "scan visibility changed during all-rows export"},
-				}
-			}
-			if afterRev != pinnedRevision {
-				return "", &toolrejection.ToolReject{
-					Code: "SCAN_INVENTORY_STALE",
-					Data: map[string]any{
-						"inventory_revision": afterRev,
-						"expected_revision":  pinnedRevision,
-					},
-				}
-			}
-		}
-	}
+	pinnedRevision := collected.pinnedRevision
+	allFindings := collected.allFindings
+	firstResp := collected.firstResp
+	lastResp := collected.lastResp
+	producerTruncated := collected.producerTruncated
 
 	rows := make([]json.RawMessage, 0, len(allFindings))
 	for _, f := range allFindings {
@@ -265,4 +188,96 @@ func (v ResultViews) pinScanInventoryRevision(ctx context.Context, coord scanbas
 		scans = append(scans, *rec)
 	}
 	return scanfindings.InventoryRevision(scans)
+}
+
+type collectedScanFindings struct {
+	pinnedRevision    string
+	allFindings       []api.SecurityFinding
+	firstResp         *api.ScanQueryResponse
+	lastResp          *api.ScanQueryResponse
+	producerTruncated bool
+}
+
+func (v ResultViews) collectScanFindingsForExport(
+	ctx context.Context,
+	scanIDs []string,
+	req scanbase.QueryRequest,
+	explicitPage bool,
+	coord scanbase.ScanCoordinator,
+	rejectFmt *guidance.StaticRejectFormatter,
+) (collectedScanFindings, error) {
+	queryOnce := func(q scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
+		if len(scanIDs) > 1 {
+			return v.queryScanPack(ctx, scanIDs, q)
+		}
+		return coord.Query(ctx, q)
+	}
+	var out collectedScanFindings
+	if explicitPage {
+		resp, err := queryOnce(req)
+		if err != nil {
+			return out, scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		out.firstResp, out.lastResp = resp, resp
+		out.allFindings = resp.Findings
+		out.producerTruncated = resp.Truncated
+		return out, nil
+	}
+	rev, err := v.pinScanInventoryRevision(ctx, coord, scanIDs)
+	if err != nil {
+		return out, scanbase.MapDrilldownReject(err, rejectFmt)
+	}
+	out.pinnedRevision = rev
+	pageReq := req
+	pageReq.Limit = scanExportPageSize
+	expectedTotal := -1
+	for range scanExportMaxPages {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		resp, err := queryOnce(pageReq)
+		if err != nil {
+			return out, scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		if out.firstResp == nil {
+			out.firstResp = resp
+			expectedTotal = resp.TotalMatch
+		} else if resp.TotalMatch != expectedTotal {
+			return out, &toolrejection.ToolReject{
+				Code: "SCAN_INVENTORY_STALE",
+				Data: map[string]any{
+					"reason":         "scan finding count changed during all-rows export",
+					"expected_total": expectedTotal,
+					"observed_total": resp.TotalMatch,
+				},
+			}
+		}
+		out.lastResp = resp
+		out.allFindings = append(out.allFindings, resp.Findings...)
+		if !resp.Truncated || resp.NextCursor == "" {
+			out.producerTruncated = resp.Truncated
+			break
+		}
+		pageReq.Cursor = resp.NextCursor
+		out.producerTruncated = true
+	}
+	if out.pinnedRevision != "" {
+		afterRev, err := v.pinScanInventoryRevision(ctx, coord, scanIDs)
+		if err != nil {
+			return out, &toolrejection.ToolReject{
+				Code: "SCAN_INVENTORY_STALE",
+				Data: map[string]any{"reason": "scan visibility changed during all-rows export"},
+			}
+		}
+		if afterRev != out.pinnedRevision {
+			return out, &toolrejection.ToolReject{
+				Code: "SCAN_INVENTORY_STALE",
+				Data: map[string]any{
+					"inventory_revision": afterRev,
+					"expected_revision":  out.pinnedRevision,
+				},
+			}
+		}
+	}
+	return out, nil
 }

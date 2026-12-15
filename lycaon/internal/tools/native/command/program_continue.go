@@ -34,7 +34,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
 	var pendingPersistErr error
 	if pendingDest != "" {
-		if persistErr := persistPendingVerify(r, run); persistErr != nil {
+		if persistErr := persistPendingVerify(ctx, r, run); persistErr != nil {
 			pendingPersistErr = persistErr
 			run.tc.Execution.PendingSaveAs = ""
 		}
@@ -303,7 +303,7 @@ func pendingVerifyCoordinator(r *ProgramRuntime) scratchexport.PendingVerifyCoor
 	}
 }
 
-func persistPendingVerify(r *ProgramRuntime, run *programRun) error {
+func persistPendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun) error {
 	if r == nil || run == nil || run.tool != "verify" {
 		return nil
 	}
@@ -311,7 +311,7 @@ func persistPendingVerify(r *ProgramRuntime, run *programRun) error {
 	if invID == "" {
 		invID = strings.TrimSpace(run.parentReceipt)
 	}
-	return pendingVerifyCoordinator(r).PersistPending(context.Background(), scratchexport.PersistPendingRequest{
+	return pendingVerifyCoordinator(r).PersistPending(context.WithoutCancel(ctx), scratchexport.PersistPendingRequest{
 		SessionID:    run.tc.Identity.SessionID,
 		InvocationID: invID,
 		ProgramID:    run.root.Identity.ProgramID,

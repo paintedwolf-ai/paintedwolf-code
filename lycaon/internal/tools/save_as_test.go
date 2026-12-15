@@ -49,6 +49,7 @@ func TestSaveAsSafeDiagnosticsOmitPrivateHostRootSentinel(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			mapped := tools.MapSaveAsReject(tc.rawDest, tc.err)
 			rej := toolrejection.AsToolReject(mapped)
 			if rej == nil || !rej.BeforeEffect {

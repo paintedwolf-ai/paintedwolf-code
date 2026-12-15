@@ -92,7 +92,7 @@ func FrameJSONL(rows []json.RawMessage, limit int64, producerTruncated bool, ori
 	for i, row := range rows {
 		var compacted bytes.Buffer
 		if err := json.Compact(&compacted, row); err != nil {
-			return FramedPayload{}, fmt.Errorf("%w: invalid JSONL row %d: %v", ErrInvalidFormat, i, err)
+			return FramedPayload{}, fmt.Errorf("%w: invalid JSONL row %d: %w", ErrInvalidFormat, i, err)
 		}
 		recordLen := int64(compacted.Len() + 1) // + '\n'
 		if int64(buf.Len())+recordLen > limit {

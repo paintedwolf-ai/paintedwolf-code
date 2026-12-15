@@ -83,10 +83,10 @@ type ProgramRuntime struct {
 	VerifyOrigin          scratchexport.VerifyOriginLookup
 	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
 	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
-	PathRefusals   PathRefusalReviewer
-	SourceRuns     SourceRunRecorder
-	FailureTracker *CommandFailureTracker
-	DerivedWatches DerivedWatchRegistrar
+	PathRefusals          PathRefusalReviewer
+	SourceRuns            SourceRunRecorder
+	FailureTracker        *CommandFailureTracker
+	DerivedWatches        DerivedWatchRegistrar
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner

@@ -49,6 +49,7 @@ func isRejectCode(err error, code string) bool {
 	return errors.As(err, &rej) && rej.Code == code
 }
 
+//nolint:funlen // End-to-end fetch_url save_as preflight, full-slice export, replay, and negative controls.
 func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	recordGate(t, true)
 	var hits atomic.Int32

@@ -88,6 +88,7 @@ func (f *fileOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, inv
 	return rec, ok, nil
 }
 
+//nolint:funlen // End-to-end scan.findings JSONL export, offset stability, and replay matrix.
 func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()

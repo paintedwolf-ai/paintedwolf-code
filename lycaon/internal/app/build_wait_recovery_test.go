@@ -396,6 +396,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	}
 }
 
+//nolint:funlen // End-to-end two-boot cross-session scratch export recovery lifecycle.
 func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing.T) {
 	ctx := t.Context()
 	stateRoot := t.TempDir()

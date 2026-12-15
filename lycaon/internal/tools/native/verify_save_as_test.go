@@ -320,6 +320,7 @@ func (p *testVerifyParking) lastLease() *testVerifyParkedLease {
 	return p.leases[len(p.leases)-1]
 }
 
+//nolint:funlen // End-to-end parked verify settlement, late failure, tamper refusal, and restart replay.
 func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T) {
 	// Verify declared contract keeps DetachAfterBudget == false (no blanket detach policy change).
 	contract, ok := toolcontract.Lookup("verify")
@@ -573,6 +574,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 }
 
+//nolint:funlen // End-to-end background verify job.output delivery via registered recall.
 func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})

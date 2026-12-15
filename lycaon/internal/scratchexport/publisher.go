@@ -36,42 +36,42 @@ const (
 // with its atomic no-replace destination rename, host-authoritative custody
 // metadata, quota settlement, and outcome persistence.
 type PublicationIntent struct {
-	IntentID          string      `json:"intent_id"`
-	SessionID         string      `json:"session_id"`
-	InvocationID      string      `json:"invocation_id"`
-	DestRel           string      `json:"dest_rel"`
-	DisplayPath       string      `json:"display_path"`
+	IntentID          string                   `json:"intent_id"`
+	SessionID         string                   `json:"session_id"`
+	InvocationID      string                   `json:"invocation_id"`
+	DestRel           string                   `json:"dest_rel"`
+	DisplayPath       string                   `json:"display_path"`
 	StagedRel         string                   `json:"staged_rel"`
 	StagedIdentity    string                   `json:"staged_identity,omitempty"`
 	StagedStat        *scratch.StatFingerprint `json:"staged_stat,omitempty"`
 	Format            Format                   `json:"format"`
-	Bytes             int64       `json:"bytes"`
-	SHA256            string      `json:"sha256,omitempty"`
-	Complete          bool        `json:"complete"`
-	Lines             *int64      `json:"lines,omitempty"`
-	Rows              *int64      `json:"rows,omitempty"`
-	OriginalTotal     *int64      `json:"original_total,omitempty"`
-	ProducerTruncated bool        `json:"producer_truncated,omitempty"`
-	ExportTruncated   bool        `json:"export_truncated,omitempty"`
-	Continuation      any         `json:"continuation,omitempty"`
-	Origin            OriginInput `json:"origin"`
-	State             intentState `json:"state"`
-	PostRename        bool        `json:"post_rename,omitempty"`
-	QuotaSettled      bool        `json:"quota_settled,omitempty"`
-	StagedCleanupDone bool        `json:"staged_cleanup_done,omitempty"`
-	Receipt           *Receipt    `json:"receipt,omitempty"`
-	ResponseBody      string      `json:"response_body,omitempty"`
-	FailureCode       string      `json:"failure_code,omitempty"`
-	FailureDetail     string      `json:"failure_detail,omitempty"`
-	CreatedAt         string      `json:"created_at"`
+	Bytes             int64                    `json:"bytes"`
+	SHA256            string                   `json:"sha256,omitempty"`
+	Complete          bool                     `json:"complete"`
+	Lines             *int64                   `json:"lines,omitempty"`
+	Rows              *int64                   `json:"rows,omitempty"`
+	OriginalTotal     *int64                   `json:"original_total,omitempty"`
+	ProducerTruncated bool                     `json:"producer_truncated,omitempty"`
+	ExportTruncated   bool                     `json:"export_truncated,omitempty"`
+	Continuation      any                      `json:"continuation,omitempty"`
+	Origin            OriginInput              `json:"origin"`
+	State             intentState              `json:"state"`
+	PostRename        bool                     `json:"post_rename,omitempty"`
+	QuotaSettled      bool                     `json:"quota_settled,omitempty"`
+	StagedCleanupDone bool                     `json:"staged_cleanup_done,omitempty"`
+	Receipt           *Receipt                 `json:"receipt,omitempty"`
+	ResponseBody      string                   `json:"response_body,omitempty"`
+	FailureCode       string                   `json:"failure_code,omitempty"`
+	FailureDetail     string                   `json:"failure_detail,omitempty"`
+	CreatedAt         string                   `json:"created_at"`
 }
 
 // PublishRequest describes one scratch export to validate, frame, stage, bind,
 // and publish atomically without clobbering any existing destination.
 type PublishRequest struct {
-	SessionID              string
-	InvocationID           string
-	ScratchRoot            string
+	SessionID    string
+	InvocationID string
+	ScratchRoot  string
 	// HostMetaRoot is the host-owned metadata directory outside writable
 	// ScratchRoot where publication intents and provenance records live.
 	HostMetaRoot           string
@@ -199,7 +199,7 @@ func lockOccurrence(hostMetaRoot, sessionID, invocationID string) func() {
 // succeeds.
 func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = context.Background() //nolint:contextcheck // defensive nil-context fallback at public API boundary
 	}
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
@@ -628,10 +628,7 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 	// Reconcile quota around actual retained state: if staged bytes remain on
 	// disk (e.g. cleanup failed or identity was unbound), hold them immediately
 	// even if ctx was cancelled.
-	holdCtx := ctx
-	if holdCtx == nil || holdCtx.Err() != nil {
-		holdCtx = context.WithoutCancel(context.Background())
-	}
+	holdCtx := context.WithoutCancel(ctx)
 	retained, holdErr := p.reconcileIntentQuota(holdCtx, req.ScratchRoot, intent)
 
 	recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, failOutcome)
@@ -675,10 +672,7 @@ func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, int
 	if matches, _ := verifyFileMatchesIntent(req.ScratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
 		_ = p.recordConservativePostRenameProvenance(req.HostMetaRoot, req.ScratchRoot, intent)
 	}
-	holdCtx := ctx
-	if holdCtx == nil || holdCtx.Err() != nil {
-		holdCtx = context.WithoutCancel(context.Background())
-	}
+	holdCtx := context.WithoutCancel(ctx)
 	retained, holdErr := p.reconcileIntentQuota(holdCtx, req.ScratchRoot, intent)
 
 	var errs []error

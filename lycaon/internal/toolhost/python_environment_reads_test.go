@@ -226,6 +226,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 	}
 }
 
+//nolint:funlen // End-to-end command and bundled Python readback, copy, derivative, and control check.
 func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)
@@ -428,6 +429,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	}
 }
 
+//nolint:funlen // End-to-end installed-program read and opaque subprocess custody isolation check.
 func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)
@@ -604,6 +606,7 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 	}
 }
 
+//nolint:funlen // End-to-end CT05 @output spill, Ask refusal, allowed cp, separate streams, and URL-less copy.
 func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)

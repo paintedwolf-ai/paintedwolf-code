@@ -29,10 +29,10 @@ type ServiceRequest struct {
 	ConfiguredSpillCeiling int64
 	ProducerLimit          int64
 	Origin                 OriginInput
-	AuthorizeWrite   WriteAuthorizer
-	Frame            func(effectiveCeiling int64) (FramedPayload, error)
-	FormatResponse   func(receipt Receipt) (string, error)
-	FallbackResponse func(exportErr error) string
+	AuthorizeWrite         WriteAuthorizer
+	Frame                  func(effectiveCeiling int64) (FramedPayload, error)
+	FormatResponse         func(receipt Receipt) (string, error)
+	FallbackResponse       func(exportErr error) string
 }
 
 // Service provides authoritative preflight, write-door authorization,

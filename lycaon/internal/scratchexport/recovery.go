@@ -34,7 +34,7 @@ type RecoveryReport struct {
 // outcome persistence fails, recovery evidence is preserved on disk.
 func (p *Publisher) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string) (RecoveryReport, error) {
 	if ctx == nil {
-		ctx = context.Background()
+		ctx = context.Background() //nolint:contextcheck // defensive nil-context fallback at public API boundary
 	}
 	var report RecoveryReport
 	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
@@ -99,7 +99,7 @@ func (p *Publisher) recoverIntent(
 	wantStagedRel, err := expectedStagedRel(intent.IntentID)
 	if err != nil || intent.StagedRel != wantStagedRel {
 		report.RejectedOrphans = append(report.RejectedOrphans, intent.IntentID)
-		return &intent, nil
+		return &intent, nil //nolint:nilerr // invalid staging path is recorded in RejectedOrphans rather than aborting recovery
 	}
 
 	switch intent.State {
@@ -131,7 +131,7 @@ func (p *Publisher) recoverPublishedIntent(
 	if !intent.QuotaSettled && p.Quota != nil {
 		if err := p.Quota.Settle(ctx, intent.SessionID, intent.InvocationID, intent.Bytes); err != nil {
 			report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
-			return &intent, nil
+			return &intent, nil //nolint:nilerr // quota settlement failure preserves intent in PreservedFailures for retry
 		}
 		intent.QuotaSettled = true
 		if err := writeIntent(hostMetaRoot, intentRel, intent); err != nil {
@@ -330,7 +330,7 @@ func (p *Publisher) finalizeRecoveredPublication(
 	version, err := verifyPublishedRegularFile(scratchRoot, intent.DestRel, intent.Bytes, intent.StagedIdentity, intent.SHA256)
 	if err != nil {
 		report.RejectedOrphans = append(report.RejectedOrphans, intent.DestRel)
-		return &intent, nil
+		return &intent, nil //nolint:nilerr // verification mismatch is recorded in RejectedOrphans rather than aborting recovery
 	}
 	if err := p.Provenance.Record(hostMetaRoot, buildOriginRecord(intent, version)); err != nil {
 		return &intent, err

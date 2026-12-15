@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+//nolint:funlen // End-to-end recall export origin binding, mixed custody, and late failure check.
 func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
@@ -223,6 +224,7 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 	}
 }
 
+//nolint:funlen // End-to-end consuming recall job.output export and live generation overwrite check.
 func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()

@@ -285,6 +285,7 @@ func TestPublisherOutcomePersistenceFaultRecoveryAndReplay(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Crash-recovery matrix across first-visibility custody boundaries.
 func TestPublisherFirstVisibilityCustodyAndCrashRecoveryMatrix(t *testing.T) {
 	ctx := context.Background()
 
@@ -741,6 +742,7 @@ func TestRemoveStagedFileFailsClosedWithoutFingerprint(t *testing.T) {
 	}
 }
 
+//nolint:funlen // Staging-to-identity interruption matrix covering same-byte replacements.
 func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 	ctx := context.Background()
 
@@ -920,6 +922,7 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 	})
 }
 
+//nolint:funlen // Quota reconciliation matrix across staging, ready, and post-rename failures.
 func TestCentralizedQuotaReconciliationAcrossFailurePaths(t *testing.T) {
 	ctx := context.Background()
 

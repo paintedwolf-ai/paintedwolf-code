@@ -265,7 +265,7 @@ func (ProvenanceStore) Load(hostMetaRoot, sessionID, relPath string) (OriginReco
 	}
 	var rec OriginRecord
 	if err := json.Unmarshal(data, &rec); err != nil {
-		return OriginRecord{}, false, fmt.Errorf("%w: corrupt provenance record: %v", ErrProvenanceMismatch, err)
+		return OriginRecord{}, false, fmt.Errorf("%w: corrupt provenance record: %w", ErrProvenanceMismatch, err)
 	}
 	if rec.SessionID != strings.TrimSpace(sessionID) {
 		return OriginRecord{}, false, ErrSessionMismatch

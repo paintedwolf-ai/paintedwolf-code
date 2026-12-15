@@ -211,7 +211,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
 	var pendingPersistErr error
 	if pendingDest != "" {
-		if err := persistPendingVerify(r, run); err != nil {
+		if err := persistPendingVerify(ctx, r, run); err != nil {
 			pendingPersistErr = err
 			run.tc.Execution.PendingSaveAs = ""
 		}

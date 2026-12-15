@@ -131,72 +131,7 @@ func exportRecallResult(
 		SourceTool:        recall.ToolName,
 		ExactMappingValid: false,
 	}, func(ceiling int64) (scratchexport.FramedPayload, error) {
-		// Incrementally encode only as many rows as can possibly fit under
-		// ceiling so we never materialize/copy 1000 complete bodies when a
-		// smaller ceiling applies.
-		rows := make([]json.RawMessage, 0, min(len(result.Hits), 32))
-		var encodedBytes int64
-		stoppedEarly := false
-		for i, hit := range result.Hits {
-			encoded, encErr := literaljson.Marshal(hit)
-			if encErr != nil {
-				return scratchexport.FramedPayload{}, encErr
-			}
-			rowSize := int64(len(encoded)) + 1
-			if i > 0 && ceiling > 0 && encodedBytes+rowSize > ceiling {
-				stoppedEarly = true
-				break
-			}
-			rows = append(rows, json.RawMessage(encoded))
-			encodedBytes += rowSize
-		}
-
-		minRows := 0
-		if len(result.Hits) > 0 {
-			minRows = 1
-		}
-		framed, frameErr := scratchexport.FrameJSONRowsEnvelope(rows, ceiling, scratchexport.RowsEnvelopeOptions{
-			StartOffset:       0,
-			ExplicitLimit:     explicitLimit,
-			MinRows:           minRows,
-			ProducerTruncated: result.Truncated,
-			OriginalTotal:     originalTotal,
-		}, builder)
-		if frameErr != nil {
-			return scratchexport.FramedPayload{}, frameErr
-		}
-		// If our incremental byte guard stopped encoding before the end of
-		// result.Hits and FrameJSONRowsEnvelope kept all of rows, re-build the
-		// partial envelope with exportTruncated=true and advancing continuation!
-		includedCount := len(rows)
-		if framed.Rows != nil && int(*framed.Rows) < includedCount {
-			includedCount = int(*framed.Rows)
-		}
-		if stoppedEarly && !framed.ExportTruncated && includedCount < len(result.Hits) {
-			rawPartial, cont, buildErr := builder(rows[:includedCount], true, includedCount)
-			if buildErr != nil {
-				return scratchexport.FramedPayload{}, buildErr
-			}
-			if int64(len(rawPartial)) > ceiling && includedCount > minRows {
-				includedCount--
-				rawPartial, cont, buildErr = builder(rows[:includedCount], true, includedCount)
-				if buildErr != nil {
-					return scratchexport.FramedPayload{}, buildErr
-				}
-			}
-			if int64(len(rawPartial)) > ceiling {
-				return scratchexport.FramedPayload{}, scratchexport.ErrRecordTooLarge
-			}
-			nRows := int64(includedCount)
-			framed.Bytes = rawPartial
-			framed.Complete = false
-			framed.ExportTruncated = true
-			framed.Rows = &nRows
-			framed.Continuation = cont
-		}
-		includedOrigin := originForRecallHits(result.Hits[:includedCount])
-		framed.Origin = &includedOrigin
-		return framed, nil
+		return frameRecallHitsEnvelope(result, explicitLimit, originalTotal, ceiling, builder)
 	}, formatFn, fallbackFn)
 	if err != nil {
 		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
@@ -300,4 +235,72 @@ func originForRecallRecordView(rec *recall.RecordResult) scratchexport.OriginInp
 		SourceTool:        recall.ToolName,
 		ExactMappingValid: false,
 	})
+}
+
+func frameRecallHitsEnvelope(
+	result *recall.Result,
+	explicitLimit int,
+	originalTotal *int64,
+	ceiling int64,
+	builder func([]json.RawMessage, bool, int) (json.RawMessage, any, error),
+) (scratchexport.FramedPayload, error) {
+	rows := make([]json.RawMessage, 0, min(len(result.Hits), 32))
+	var encodedBytes int64
+	stoppedEarly := false
+	for i, hit := range result.Hits {
+		encoded, encErr := literaljson.Marshal(hit)
+		if encErr != nil {
+			return scratchexport.FramedPayload{}, encErr
+		}
+		rowSize := int64(len(encoded)) + 1
+		if i > 0 && ceiling > 0 && encodedBytes+rowSize > ceiling {
+			stoppedEarly = true
+			break
+		}
+		rows = append(rows, json.RawMessage(encoded))
+		encodedBytes += rowSize
+	}
+	minRows := 0
+	if len(result.Hits) > 0 {
+		minRows = 1
+	}
+	framed, frameErr := scratchexport.FrameJSONRowsEnvelope(rows, ceiling, scratchexport.RowsEnvelopeOptions{
+		StartOffset:       0,
+		ExplicitLimit:     explicitLimit,
+		MinRows:           minRows,
+		ProducerTruncated: result.Truncated,
+		OriginalTotal:     originalTotal,
+	}, builder)
+	if frameErr != nil {
+		return scratchexport.FramedPayload{}, frameErr
+	}
+	includedCount := len(rows)
+	if framed.Rows != nil && int(*framed.Rows) < includedCount {
+		includedCount = int(*framed.Rows)
+	}
+	if stoppedEarly && !framed.ExportTruncated && includedCount < len(result.Hits) {
+		rawPartial, cont, buildErr := builder(rows[:includedCount], true, includedCount)
+		if buildErr != nil {
+			return scratchexport.FramedPayload{}, buildErr
+		}
+		if int64(len(rawPartial)) > ceiling && includedCount > minRows {
+			includedCount--
+			rawPartial, cont, buildErr = builder(rows[:includedCount], true, includedCount)
+			if buildErr != nil {
+				return scratchexport.FramedPayload{}, buildErr
+			}
+		}
+		if int64(len(rawPartial)) > ceiling {
+			return scratchexport.FramedPayload{}, scratchexport.ErrRecordTooLarge
+		}
+		nRows := int64(includedCount)
+		framed.Bytes = rawPartial
+		framed.Complete = false
+		framed.ExportTruncated = true
+		framed.Rows = &nRows
+		framed.Continuation = cont
+	}
+	includedOrigin := originForRecallHits(result.Hits[:includedCount])
+	framed.Origin = &includedOrigin
+	return framed, nil
 }
