@@ -59,22 +59,6 @@ func updateWatchCursorIfGeneration(
 	return tx.Commit()
 }
 
-func currentParentGenerationMatches(s *Store, ctx context.Context, guard *awaitstore.ParentGenerationGuard) (bool, error) {
-	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
-		return true, nil
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	current, err := awaitstore.ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
-	if err != nil {
-		return false, err
-	}
-	return current == guard.Expected, nil
-}
-
 func commitRegisteredWatchTx(
 	ctx context.Context,
 	s *Store,
@@ -176,30 +160,11 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 func claimAndRecordGuardedWatch(
 	s *Store,
 	ctx context.Context,
-	owner Owner,
-	watchID, occ string,
+	watchID string,
 	input MatchInput,
 	cursorUpdates map[string]string,
 ) (bool, error) {
-	if matches, err := currentParentGenerationMatches(s, ctx, input.ParentGenerationGuard); err != nil {
-		return false, err
-	} else if !matches {
-		return false, awaitstore.ErrGenerationMismatch
-	}
-	if occ != "" {
-		dec, err := ClaimPresentation(ctx, s, owner, occ, ClaimWatchEvidence, false, "")
-		if err != nil {
-			return false, err
-		}
-		if dec.AlreadyAdmitted {
-			input.RetainedRef = dec.ExistingReceiptID
-			return recordAlreadyAdmittedMatch(s, ctx, watchID, input, cursorUpdates, dec.ExistingReceiptID)
-		}
-		if !dec.Granted {
-			return false, nil
-		}
-	}
-	_, ok, err := s.RecordMatch(ctx, watchID, input, cursorUpdates)
+	_, ok, err := recordObservation(ctx, s, watchID, input, cursorUpdates, &PresentationDecision{})
 	return ok, err
 }
 
@@ -229,7 +194,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, owner Owner, reg
 			sourceKind = "worker_decision_needed"
 		}
 		occID := fmt.Sprintf("all_workers_idle_interrupt:%s:%s:%s", reason, strings.TrimSpace(ev.JobID), strings.Join(ev.WholeSetInterruptHandles, ","))
-		ok, err := claimAndRecordGuardedWatch(s, ctx, owner, reg.WatchID, occID, MatchInput{
+		ok, err := claimAndRecordGuardedWatch(s, ctx, reg.WatchID, MatchInput{
 			SourceKind:            sourceKind,
 			OccurrenceID:          occID,
 			Outcome:               reason,
