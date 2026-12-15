@@ -159,9 +159,14 @@ func rotateCI06A10Candidate(t *testing.T, root, relPath, secret string) {
 	})
 }
 
+// ci06OverflowClient forwards both attempts through the real screened Anthropic
+// provider and injects the typed ProviderContextTooSmallError boundary when
+// attempt 1 receives HTTP 400 overflow, since anthropic.Provider does not
+// itself classify HTTP 400 bodies into ProviderContextTooSmallError.
 type ci06OverflowClient struct {
-	provider modelcall.Provider
-	model    string
+	provider     modelcall.Provider
+	model        string
+	injectedOnce atomic.Bool
 }
 
 func (c *ci06OverflowClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -173,9 +178,9 @@ func (c *ci06OverflowClient) Stream(ctx context.Context, req modelcall.Completio
 	req.Model = c.model
 	ch, err := c.provider.Stream(ctx, req)
 	if err != nil {
-		if strings.Contains(err.Error(), "prompt is too long") {
+		if c.injectedOnce.CompareAndSwap(false, true) {
 			return nil, &failure.ProviderContextTooSmallError{
-				ProviderID: c.provider.ID(), Model: c.model, PromptTokens: 210000, MaxContext: 200000, Source: "provider-overflow",
+				ProviderID: c.provider.ID(), Model: c.model, PromptTokens: 210000, MaxContext: 200000, Source: "injected-overflow-boundary",
 			}
 		}
 		return nil, err
@@ -184,9 +189,9 @@ func (c *ci06OverflowClient) Stream(ctx context.Context, req modelcall.Completio
 	go func() {
 		defer close(out)
 		for chunk := range ch {
-			if chunk.Err != nil && strings.Contains(chunk.Err.Error(), "prompt is too long") {
+			if chunk.Err != nil && c.injectedOnce.CompareAndSwap(false, true) {
 				chunk.Err = &failure.ProviderContextTooSmallError{
-					ProviderID: c.provider.ID(), Model: c.model, PromptTokens: 210000, MaxContext: 200000, Source: "provider-overflow",
+					ProviderID: c.provider.ID(), Model: c.model, PromptTokens: 210000, MaxContext: 200000, Source: "injected-overflow-boundary",
 				}
 			}
 			out <- chunk
@@ -203,10 +208,23 @@ func runCI06A10OverflowRetryControl(
 	scanCalls *atomic.Int64,
 ) {
 	t.Helper()
+	var rotErrMu sync.Mutex
+	var rotErr error
 	overflowRec := startCI06A10AnthropicRecorder(t, func() {
 		// Between attempt 1 (HTTP 400 overflow) and attempt 2 (post-refit retry),
-		// rotate an existing nested candidate so attempt 2 must revalidate and screen it.
-		rotateCI06A10Candidate(t, root, "worktrees/a/deep/.env", "a10-retry-rot-3344")
+		// rotate an existing nested candidate and propagate any write error to the test goroutine.
+		abs := filepath.Join(root, "worktrees", "a", "deep", ".env")
+		err := os.WriteFile(abs, []byte("TOKEN=a10-retry-rot-3344\n"), 0o600)
+		rotErrMu.Lock()
+		rotErr = err
+		rotErrMu.Unlock()
+		if err == nil {
+			repochange.NotifyCredential(context.Background(), repochange.Event{
+				ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+				Paths:   []string{"worktrees/a/deep/.env"},
+				Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
+			})
+		}
 	})
 	reg := buildCI06A10ScreenedRegistry(t, map[string]string{"anthropic-overflow": overflowRec.srv.URL}, files, nil)
 	prov, err := reg.Get("anthropic-overflow")
@@ -216,36 +234,89 @@ func runCI06A10OverflowRetryControl(
 	deps.Model.LLM = &ci06OverflowClient{provider: prov, model: "claude-opus-4-7"}
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	var fitCalls atomic.Int64
-	deps.Model.FitRequest = func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-		limit := 256
-		if fitCalls.Add(1) > 1 {
-			limit = 96
+	var fit2InHadDroppable, fit2OutHadDroppable atomic.Bool
+	hasMarker := func(msgs []api.Message, marker string) bool {
+		for _, m := range msgs {
+			if strings.Contains(m.Content, marker) {
+				return true
+			}
 		}
-		return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
-			return modelcall.RequestBudget{Window: 200000, Input: limit, Output: 1024, Headroom: 512}
+		return false
+	}
+	deps.Model.FitRequest = func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+		call := fitCalls.Add(1)
+		window := 6000
+		if call > 1 {
+			// Smaller retry window (1200): even with minimum output reserve, the
+			// ~1100-token surviving droppable history (u-old-2) exceeds available
+			// input capacity while both history entries fit in the 6000-token window
+			// on attempt 1 and u-old-2 survives recoverFromContextOverflow.
+			window = 1200
+			if hasMarker(req.Messages, "a10-droppable-history-marker-2026") || hasMarker(h, "a10-droppable-history-marker-2026") {
+				fit2InHadDroppable.Store(true)
+			}
+		}
+		fitted, fitErr := histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, candidate modelcall.CompletionRequest) modelcall.RequestBudget {
+			inputTokens := 16
+			for _, m := range candidate.Messages {
+				inputTokens += max(1, len(m.Content)/4)
+			}
+			return modelcall.RequestBudget{Window: window, Input: inputTokens, Output: 1024, Headroom: 512}
 		}), nil)
+		if call > 1 && fitErr == nil && hasMarker(fitted.Messages, "a10-droppable-history-marker-2026") {
+			fit2OutHadDroppable.Store(true)
+		}
+		return fitted, fitErr
 	}
 
 	beforeWarm := scanCalls.Load()
+	// Two-tier history: u-old-1 (~1920 tokens) is compacted by recoverFromContextOverflow
+	// (maxTokens ≈ beforeTokens/2 ≈ 1530), leaving u-old-2 (~1100 tokens) to enter
+	// FitRequest call #2 where Window 1200 forces FitRequest itself to drop it.
+	compactedOld := "a10-compacted-history-marker-2026 " + strings.Repeat("older-compacted-context ", 320)
+	droppable := "a10-droppable-history-marker-2026 " + strings.Repeat("padding-context-entry ", 200)
 	_, err = promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess, TurnID: "turn-a10-overflow-retry", AttemptID: "att-1",
 		History: []api.Message{
+			{ID: "u-old-1", Role: api.MessageRoleUser, Content: compactedOld},
+			{ID: "a-old-1", Role: api.MessageRoleAssistant, Content: "Earlier assistant acknowledgement one."},
+			{ID: "u-old-2", Role: api.MessageRoleUser, Content: droppable},
+			{ID: "a-old-2", Role: api.MessageRoleAssistant, Content: "Earlier assistant acknowledgement two."},
 			{ID: "u-ovf", Role: api.MessageRoleUser, Content: "a10-allow-retry-2026 synthetic-value-a-9901 a10-retry-rot-3344"},
 		},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
 	})
 	testutil.FailErr(t, "post-fit provider overflow retry turn", err)
+	rotErrMu.Lock()
+	gotRotErr := rotErr
+	rotErrMu.Unlock()
+	testutil.FailErr(t, "rotate nested candidate between overflow attempts", gotRotErr)
 	if fitCalls.Load() != 2 {
 		t.Fatalf("expected 2 FitRequest calls across overflow retry, got %d", fitCalls.Load())
+	}
+	if !fit2InHadDroppable.Load() || fit2OutHadDroppable.Load() {
+		t.Fatalf("second FitRequest did not drop the old history marker: inHad=%v outHad=%v", fit2InHadDroppable.Load(), fit2OutHadDroppable.Load())
 	}
 	bodies := overflowRec.snapshot()
 	if len(bodies) != 2 {
 		t.Fatalf("overflow recorder received %d attempts, want 2", len(bodies))
 	}
-	// Attempt 1 predates rotation; attempt 2 must redact the rotated secret as well.
+	// Attempt 1 predates rotation: droppable history AND prospective secret MUST be visible,
+	// while the already-active secret is redacted.
 	assertCI06A10BodyScreened(t, "overflow-attempt-1", bodies[0], "a10-allow-retry-2026", "synthetic-value-a-9901")
+	if !strings.Contains(bodies[0], "a10-droppable-history-marker-2026") {
+		t.Fatalf("overflow-attempt-1 missing droppable history marker before refit (body_len=%d)", len(bodies[0]))
+	}
+	if !strings.Contains(bodies[0], "a10-retry-rot-3344") {
+		t.Fatalf("overflow-attempt-1 missing prospective secret before rotation (body_len=%d)", len(bodies[0]))
+	}
+	// Attempt 2 post-refit & post-rotation: droppable history MUST be absent, retained user marker
+	// MUST survive, and the newly rotated secret MUST now be redacted.
 	assertCI06A10BodyScreened(t, "overflow-attempt-2", bodies[1], "a10-allow-retry-2026", "a10-retry-rot-3344")
+	if strings.Contains(bodies[1], "a10-droppable-history-marker-2026") {
+		t.Fatalf("overflow-attempt-2 retained droppable history marker after smaller-window refit (body_len=%d)", len(bodies[1]))
+	}
 	if scanCalls.Load() <= beforeWarm {
 		t.Fatalf("expected rotated candidate scan between overflow attempts, scans stayed at %d", scanCalls.Load())
 	}
