@@ -103,14 +103,25 @@ class Script:
         if tool == "command":
             require(receipt.get("settled_at"), "unsettled receipt")
         else:
-            require(result.get("python_receipt_id"), "missing guest receipt")
-            status = 0
+            execution = result.get("python_receipt_id")
+            require(execution, "missing guest receipt")
+            with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
+                record = db.execute("""SELECT payload_json FROM python_receipts
+                                       WHERE session_id=? AND execution_id=?""", (session, execution)).fetchone()
+            require(record, "missing persisted guest receipt")
+            guest = json.loads(record[0])
+            require(guest["session_id"] == session and guest["execution_id"] == execution
+                    and guest["clean_completion"] is True and not guest.get("stop"), "unclean guest execution")
+            status = guest["exit_code"]
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
         else:
             outcome = "completed" if expected_status == 0 else "error"
             require(status == expected_status and result.get("outcome") == outcome,
                     f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
+            if tool == "python" or expected_status == 3:
+                content = result.get("content", "")
+                require(evidence in content.splitlines(), f"expected line {evidence}, saw {content[:350]!r}")
             require(bool(re.search(r"(?:(?<![A-Za-z0-9_:])|\\n)" + re.escape(evidence) + r"(?![A-Za-z0-9_:])", self.content)),
                     "missing " + evidence)
         print("verified model delivery", evidence, status, flush=True)
