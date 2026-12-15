@@ -41,7 +41,7 @@ from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
 from .terminal import INPUT as TERMINAL_INPUT, SCRIPT as TERMINAL_SCRIPT, TOOLS as TERMINAL_TOOLS, TerminalProvider
 from .ui_adapter import GuiToolTurn
-from .workflow import ToolTurn
+from .workflow import ToolTurn, wait_settled
 
 PROCESSES_GUI_CASES = frozenset({
     ("processes", "terminal-interaction"),
@@ -109,18 +109,18 @@ def _assert_capture_complete(app: InstalledApp) -> None:
         raise CaseFailed("installed app capture incomplete or hit output limit")
 
 
-def _wait_terminal_lifecycle_completed(app: InstalledApp, session_id: str, timeout: float = 60.0) -> list[dict]:
-    """Wait until terminal_open, terminal_send, terminal_read, and terminal_close all complete."""
-    required = set(TERMINAL_TOOLS)
+def _wait_terminal_lifecycle_completed(app: InstalledApp, session_id: str, provider: TerminalProvider, timeout: float = 60.0) -> list[dict]:
+    """Require the provider and the installed profile to agree on the complete PTY lifecycle."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        rows = observe_invocations(app, session_id, TERMINAL_TOOLS)
-        failed = [r for r in rows if r.get("outcome") != "completed"]
-        if failed:
-            raise CaseFailed(f"installed terminal tool invocation failed: {failed!r}")
-        completed_tools = {r.get("tool") for r in rows if r.get("outcome") == "completed"}
-        if required <= completed_tools:
-            return rows
+        rows = observe_invocations(app, session_id, TERMINAL_TOOLS, include_result=True)
+        if any(row.get("outcome") != "completed" for row in rows):
+            raise CaseFailed("installed terminal tool invocation failed")
+        try:
+            if provider.observed_lifecycle(rows):
+                return rows
+        except ValueError as error:
+            raise CaseFailed("installed terminal transcript did not match the provider") from error
         time.sleep(0.15)
     raise CaseFailed("installed terminal lifecycle did not complete terminal_open/send/read/close before timeout")
 
@@ -155,9 +155,13 @@ def terminal_interaction_gui(binding: dict) -> tuple[str, dict, dict]:
                 with provider, turn:
                     turn.submit()
                     if via_gui:
-                        results = _wait_terminal_lifecycle_completed(app, turn.session_id, timeout=60.0)
+                        results = _wait_terminal_lifecycle_completed(app, turn.session_id, provider, timeout=60.0)
                     else:
-                        results = turn.wait(timeout=60.0)
+                        turn.wait(timeout=60.0)
+                        wait_settled(app, turn.session_id)
+                        results = turn.results()
+                        if not provider.observed_lifecycle(results):
+                            raise CaseFailed("installed turn ended before terminal close")
                     observations["turn"] = turn.observations
                     observations["tool_result_count"] = len(results)
                     witness = _wait_for_json_witness(workspace / "qualification-terminal.json", timeout=15.0)

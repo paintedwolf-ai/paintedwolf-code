@@ -125,6 +125,10 @@ class ProcessesGuiDriverTests(unittest.TestCase):
         ]
         missing_close_invocations = all_four_invocations[:-1]
 
+        class FixtureProvider(_FakeProvider):
+            def observed_lifecycle(self, rows):
+                return rows == all_four_invocations
+
         def run_term(
             witness: dict | None,
             *,
@@ -147,7 +151,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             with (
                 mock.patch.object(dpg, "InstalledApp", return_value=app),
                 mock.patch.object(dpg, "interactive_window", return_value={"visible": True}),
-                mock.patch.object(dpg, "TerminalProvider", _FakeProvider),
+                mock.patch.object(dpg, "TerminalProvider", FixtureProvider),
                 mock.patch.object(dpg, "GuiToolTurn", side_effect=lambda a, p, w: _FakeTurn(a, p, w, on_submit=on_submit)),
                 mock.patch.object(dpg, "observe_invocations", return_value=all_four_invocations if invocations_rows is None else invocations_rows),
                 mock.patch.object(dpg.time, "sleep", return_value=None),
@@ -166,6 +170,7 @@ class ProcessesGuiDriverTests(unittest.TestCase):
             ({**good_witness, "stdin_tty": False}, {}),
             ({**good_witness, "no_new_privs": 0}, {}),
             (good_witness, {"invocations_rows": missing_close_invocations}),
+            (good_witness, {"invocations_rows": [dict(all_four_invocations[0], outcome="rejected")]}),
             (good_witness, {"health": 500}),
             (good_witness, {"capture_complete": False}),
         ]:

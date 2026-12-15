@@ -12,9 +12,31 @@ def result(**fields):
     return json.dumps({'id': ID, 'confined': True, **fields})
 
 
+def handoff(handle=ID):
+    return {'record': {'view': 'terminal.output', 'params': {'id': handle}}}
+
+
+def opened():
+    return result(running=True, next_request=handoff())
+
+
+def page(*, running=False, text='wolf-🐺', start=0, **fields):
+    size = len(text.encode())
+    data = {'id': ID, 'confined': True, 'text': text, 'running': running, 'truncated': False,
+            'page_continuation': False, 'bytes_returned': size, 'evicted_bytes': 0,
+            'start_cursor': start, 'next_cursor': start + size, 'available_through_cursor': start + size}
+    record = {'status': 'ok', 'view': 'terminal.output', 'data': data}
+    if running:
+        record['next_request'] = handoff()
+    else:
+        data['exit_code'] = 0
+    data.update(fields)
+    return json.dumps({'record': record})
+
+
 def lifecycle():
-    return {'terminal-fixture-open': result(running=True), 'terminal-fixture-send': result(running=False),
-            'terminal-fixture-read-0': result(running=False, exit_code=0, truncated=False, evicted_bytes=0),
+    return {'terminal-fixture-open': opened(), 'terminal-fixture-send': result(running=False),
+            'terminal-fixture-read-0': page(),
             'terminal-fixture-close': result(closed=True, exit_code=0)}
 
 
@@ -24,7 +46,8 @@ class InstalledTerminalTests(unittest.TestCase):
         rows = lifecycle()
         expected = [('terminal_open', {'command': provider.command, 'observe': 'ack'}),
                     ('terminal_send', {'id': ID, 'input': terminal.INPUT + '{Enter}', 'observe': 'ack'}),
-                    ('terminal_read', {'id': ID, 'idle_ms': 100, 'timeout_ms': 2000, 'max_bytes': 4096}),
+                    ('recall', {'record': {'view': 'terminal.output', 'params': {
+                        'id': ID, 'idle_ms': 100, 'timeout_ms': 2000, 'max_bytes': 4096}}}),
                     ('terminal_close', {'id': ID})]
         retained = {}
         for (identifier, raw), (tool, arguments) in zip(rows.items(), expected):
@@ -55,7 +78,7 @@ class InstalledTerminalTests(unittest.TestCase):
                               ('terminal-fixture-read-0', {'running': False, 'exit_code': 0, 'truncated': True}),
                               ('terminal-fixture-close', {'closed': False, 'exit_code': 0})]:
             rows = lifecycle()
-            rows[phase] = result(**fields)
+            rows[phase] = page(**fields) if 'read-' in phase else result(**fields)
             with self.subTest(phase=phase, fields=fields), self.assertRaises(ValueError):
                 provider.step(rows)
         for rows in [{'foreign': result()}, {'terminal-fixture-send': result(running=False)},
@@ -69,12 +92,39 @@ class InstalledTerminalTests(unittest.TestCase):
         rows = {key: value for key, value in lifecycle().items() if key.endswith(('open', 'send'))}
         for index in range(3):
             self.assertEqual(provider.step(rows)[0], f'terminal-fixture-read-{index}')
-            rows[f'terminal-fixture-read-{index}'] = result(running=True)
+            rows[f'terminal-fixture-read-{index}'] = page(running=True, text='')
         with self.assertRaises(ValueError):
             provider.step(rows)
-        rows['terminal-fixture-read-0'] = result(running=False, exit_code=0)
+        rows['terminal-fixture-read-0'] = page()
         with self.assertRaises(ValueError):
             provider.step(rows)
+
+    def test_recall_requires_bound_envelope_and_lossless_utf8_cursor(self):
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        rows = lifecycle()
+        for invalid in [
+                result(running=False, exit_code=0),
+                json.dumps({'record': {'view': 'job.output', 'status': 'ok'}}),
+                json.dumps({'record': {'view': 'terminal.output', 'status': 'unavailable'}}),
+                page(id='other'), page(start=1), page(bytes_returned=True), page(bytes_returned=6),
+                page(available_through_cursor=12), page(next_cursor=1), page(text=''),
+                page(text='a' * 4097), page(page_continuation=True), page(evicted_bytes=1),
+                page(running=True, exit_code=0), page(running=True), page(confined=False)]:
+            with self.subTest(raw=invalid[:120]), self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-read-0': invalid})
+        for invalid in [result(running=True), result(running=True, next_request=handoff('other'))]:
+            with self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-open': invalid})
+        rows['terminal-fixture-read-0'] = page(running=True)
+        rows['terminal-fixture-read-1'] = page(start=len('wolf-🐺'.encode()), text='')
+        self.assertIsNone(provider.step(rows))
+        for start in (0, 6, 10):
+            with self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-read-1': page(start=start)})
+        stale = json.loads(rows['terminal-fixture-read-0'])
+        stale['record']['next_request'] = handoff('other')
+        with self.assertRaises(ValueError):
+            provider.step({**rows, 'terminal-fixture-read-0': json.dumps(stale)})
 
     def test_model_exchange_never_interprets_prompt_or_output_prose_as_authority(self):
         provider = terminal.TerminalProvider('/fixed/fixture')
@@ -114,12 +164,12 @@ class InstalledTerminalTests(unittest.TestCase):
             )
 
         phases = [
-            ('call_norm_open', 'terminal_open', framed(result(running=True), 1)),
+            ('call_norm_open', 'terminal_open', framed(opened(), 1)),
             ('call_norm_send', 'terminal_send', framed(result(running=False), 2)),
             (
                 'call_norm_read',
-                'terminal_read',
-                framed(result(running=False, exit_code=0, truncated=False, evicted_bytes=0), 3),
+                'recall',
+                framed(page(), 3),
             ),
             ('call_norm_close', 'terminal_close', framed(result(closed=True, exit_code=0), 4)),
         ]
@@ -138,6 +188,16 @@ class InstalledTerminalTests(unittest.TestCase):
 
         final = provider.completion({'model': terminal.MODEL, 'messages': messages, 'tools': tools})
         self.assertEqual(final['choices'][0]['finish_reason'], 'stop')
+
+        observed = [{'tool_call_id': call_id, 'tool': name, 'content': raw, 'outcome': 'completed'}
+                    for call_id, name, raw in phases]
+        self.assertTrue(provider.observed_lifecycle(list(reversed(observed))))
+        self.assertFalse(provider.observed_lifecycle(observed[:-1]))
+        for broken in [observed + observed[:1],
+                       [dict(observed[0], tool_call_id='foreign'), *observed[1:]],
+                       [*observed[:2], dict(observed[2], content=page(id='wrong')), observed[3]]]:
+            with self.assertRaises(ValueError):
+                provider.observed_lifecycle(broken)
 
         # Negative controls: foreign ID and prose-only framed content must fail closed.
         bad_msgs = copy.deepcopy(messages[:2])
@@ -166,10 +226,10 @@ class InstalledTerminalTests(unittest.TestCase):
         # and accepts both direct bounded JSON and host-wrapped JSON.
         messages: list[dict] = [user_msg]
         turns = [
-            ('terminal-fixture-open', 'terminal_open', result(running=True)),
+            ('terminal-fixture-open', 'terminal_open', opened()),
             ('call_norm_send', 'terminal_send', framed(result(running=True), 2)),
-            ('terminal-fixture-read-0', 'terminal_read', result(running=True, truncated=False, evicted_bytes=0)),
-            ('call_norm_read_1', 'terminal_read', framed(result(running=False, exit_code=0, truncated=False, evicted_bytes=0), 4)),
+            ('terminal-fixture-read-0', 'recall', page(running=True, text='🐺')),
+            ('call_norm_read_1', 'recall', framed(page(start=4), 4)),
             ('terminal-fixture-close', 'terminal_close', result(closed=True, exit_code=0)),
         ]
         for tc_id, expected_tool, content in turns:
