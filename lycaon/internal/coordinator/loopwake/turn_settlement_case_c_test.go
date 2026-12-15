@@ -141,7 +141,7 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			reading: workeroutcomes.ParentReading{Known: true, PendingOverlayJobs: []string{"job-write"}},
 		},
 		{
-			name: "asking worker decision", recheck: true,
+			name:  "asking worker decision",
 			facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-ask"},
 			reading: workeroutcomes.ParentReading{
 				Known: true,

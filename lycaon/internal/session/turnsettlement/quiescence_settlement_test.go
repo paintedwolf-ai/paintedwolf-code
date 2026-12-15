@@ -51,7 +51,7 @@ type quiescenceHarness struct {
 	rt          *coordinator.Runtime
 	svc         *Service
 	onQuiesce   *func(context.Context, string)
-	deps        loopwake.LoopDeps
+	deps        *loopwake.LoopDeps
 }
 
 func newQuiescenceHarness(
@@ -79,36 +79,33 @@ func newQuiescenceHarness(
 	var (
 		svc       *Service
 		onQuiesce func(context.Context, string)
-		deps      loopwake.LoopDeps
 	)
-	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
-		LoopWakeDeps: func() loopwake.LoopDeps {
-			deps = loopwake.LoopDeps{
-				GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
-					return st.Sessions.Get(gCtx, sessionID)
-				},
-				Limits: func(context.Context, *api.Session) settings.SessionLimits {
-					return settings.DefaultSessionLimits()
-				},
-				WorkflowSource: &loopwake.WorkflowDomains{
-					Runs:        stubQuiescenceWorkflow{},
-					Approvals:   stubQuiescenceWorkflow{},
-					Obligations: stubQuiescenceWorkflow{},
-				},
-				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-				HostWakeActionable:   actionable,
-				RunPrompt:            runPrompt,
-				LoopProcessDeps: loopwake.LoopProcessDeps{
-					OnLoopQuiescent: func(qCtx context.Context, sessionID string) {
-						if onQuiesce != nil {
-							onQuiesce(qCtx, sessionID)
-						}
-						_ = svc.SettlePending(qCtx, sessionID)
-					},
-				},
-			}
-			return deps
+	deps := loopwake.LoopDeps{
+		GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
+			return st.Sessions.Get(gCtx, sessionID)
 		},
+		Limits: func(context.Context, *api.Session) settings.SessionLimits {
+			return settings.DefaultSessionLimits()
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        stubQuiescenceWorkflow{},
+			Approvals:   stubQuiescenceWorkflow{},
+			Obligations: stubQuiescenceWorkflow{},
+		},
+		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+		HostWakeActionable:   actionable,
+		RunPrompt:            runPrompt,
+		LoopProcessDeps: loopwake.LoopProcessDeps{
+			OnLoopQuiescent: func(qCtx context.Context, sessionID string) {
+				if onQuiesce != nil {
+					onQuiesce(qCtx, sessionID)
+				}
+				_ = svc.SettlePending(qCtx, sessionID)
+			},
+		},
+	}
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return deps },
 	})
 	svc = New(st.Sessions, stubGate{}, promptMutex, status, nil, &batchcontrol.Service{})
 	svc.SetRuntime(rt)
@@ -124,7 +121,7 @@ func newQuiescenceHarness(
 		rt:          rt,
 		svc:         svc,
 		onQuiesce:   &onQuiesce,
-		deps:        deps,
+		deps:        &deps,
 	}
 }
 
