@@ -146,6 +146,10 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	if budget <= 0 || budget > DefaultForegroundBudget {
 		budget = DefaultForegroundBudget
 	}
+	// Account for optional capture work separately from intervening ordinary
+	// tool or settlement time. Exhausted CaptureWorkElapsed or an already-expired
+	// initial CaptureDeadline (with zero recorded work) stops immediately with
+	// no retry while preserving delivered-line settlement.
 	remaining := budget - in.Observation.CaptureWorkElapsed
 	if remaining <= 0 {
 		return s.deliveredOnlyPending(in, deliveredReads)

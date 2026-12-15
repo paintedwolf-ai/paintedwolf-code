@@ -134,25 +134,26 @@ type programRun struct {
 	externalHidden bool
 	pythonRunner   PythonRunner
 	// retainOutput keeps one child stream in the program output store.
-	retainOutput  func(ctx context.Context, executionID, stream string, data []byte, complete bool) error
-	executor      *toolexecution.Executor
-	registry      *tools.DefaultRegistry
-	recorder      *invocation.SQLRecorder
-	supervisor    *ProgramSupervisor
-	progress      toolexecution.ProgramProgressFacts
-	frame         toolexecution.ProgramFrame
-	surface       toolexecution.ProgramSurface
-	memory        *toolcontract.ProgramMemory
-	capture       invocation.ProgramInputCapture
-	tc            tools.ToolContext
-	root          toolcontract.OperationInvocation
-	parentReceipt string
-	source        string
-	sourcesMu     sync.RWMutex
-	sources       map[string]string
-	catalog       toolcontract.LanguageCatalog
-	commands      map[string]toolcontract.CommandSpecification
-	baseEnv       []string
+	retainOutput   func(ctx context.Context, executionID, stream string, data []byte, complete bool) error
+	executor       *toolexecution.Executor
+	registry       *tools.DefaultRegistry
+	recorder       *invocation.SQLRecorder
+	supervisor     *ProgramSupervisor
+	progress       toolexecution.ProgramProgressFacts
+	frame          toolexecution.ProgramFrame
+	surface        toolexecution.ProgramSurface
+	memory         *toolcontract.ProgramMemory
+	capture        invocation.ProgramInputCapture
+	tc             tools.ToolContext
+	sourceNavCache map[sourceNavCacheKey]sourceNavCacheEntry
+	root           toolcontract.OperationInvocation
+	parentReceipt  string
+	source         string
+	sourcesMu      sync.RWMutex
+	sources        map[string]string
+	catalog        toolcontract.LanguageCatalog
+	commands       map[string]toolcontract.CommandSpecification
+	baseEnv        []string
 
 	// envelope carries the call's launch transport flags (socks_proxy) to each launch.
 	// Call-level capability_request declarations are reviewed once before the program starts.

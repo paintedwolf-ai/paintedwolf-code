@@ -83,13 +83,20 @@ type SourceNavAreaRead struct {
 // attribution to one tool call; TurnID and CallerID scope per-turn read unions
 // and deduplication independently of InvocationID.
 type SourceNavObservation struct {
-	InvocationID       string
-	TurnID             string
-	CallerID           string
-	Reads              []SourceNavReadWindow
-	Writes             []SourceNavCommittedWrite
-	AreaReads          []SourceNavAreaRead
-	CaptureDeadline    time.Time
+	InvocationID string
+	TurnID       string
+	CallerID     string
+	Reads        []SourceNavReadWindow
+	Writes       []SourceNavCommittedWrite
+	AreaReads    []SourceNavAreaRead
+	// CaptureDeadline records the initial foreground capture deadline; Merge
+	// keeps the earliest non-zero deadline without extending it.
+	CaptureDeadline time.Time
+	// CaptureWorkElapsed tracks actual optional navigation work spent during
+	// capture separately from intervening ordinary tool or settlement time.
+	// Merge keeps the max for empty or identical-invocation merges and sums
+	// across distinct invocations; capture expiry clamps it to the budget so
+	// post-invoke evaluation does not retry after timeout or cancellation.
 	CaptureWorkElapsed time.Duration
 }
 

@@ -751,10 +751,14 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 	}
 	firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
 
-	// Second delivery of the same file revision in the same invocation reuses ParsedUnits.
+	// Second delivery of the same file revision in the same invocation reuses
+	// both ParsedUnits and the shared SourceBytes slice without another full copy.
 	recordSourceNavReadDelivery(ctx, run, pin, src, obs)
 	if len(out.Facts.SourceNav.Reads) != 2 || out.Facts.SourceNav.Reads[1].ParsedUnits != firstParsed {
 		t.Fatalf("expected second delivery to reuse ParsedUnits pointer")
+	}
+	if &out.Facts.SourceNav.Reads[0].SourceBytes[0] != &out.Facts.SourceNav.Reads[1].SourceBytes[0] {
+		t.Fatalf("expected repeated window to share SourceBytes backing slice")
 	}
 
 	// Simulate intervening ordinary settlement time past CaptureDeadline:
@@ -788,5 +792,96 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 	}
 	if !disabledOut.Facts.SourceNav.Empty() || disabledOut.Facts.SourceNav.CaptureWorkElapsed != 0 {
 		t.Fatalf("expected no optional navigation work when disabled, got %+v", disabledOut.Facts.SourceNav)
+	}
+}
+
+func TestRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	emptySrc := []byte("package empty\n\n// comment only\n")
+	otherSrc := []byte("package other\n\nfunc Other() {}\n")
+	testutil.FailErr(t, "write empty.go", os.WriteFile(filepath.Join(root, "empty.go"), emptySrc, 0o600))
+	testutil.FailErr(t, "write other.go", os.WriteFile(filepath.Join(root, "other.go"), otherSrc, 0o600))
+
+	makeDelivery := func(rel string, raw []byte) (toolcontract.SourcePin, evidence.DeliveredSourceObservation) {
+		sum := sha256.Sum256(raw)
+		pin := toolcontract.SourcePin{
+			SourceID:       "disk:r1/" + rel,
+			Revision:       "rev-" + rel,
+			Representation: toolcontract.UTF8SourceBytes,
+			SHA256:         hex.EncodeToString(sum[:]),
+			EndByte:        int64(len(raw)),
+		}
+		mapping := toolcontract.StreamSourceMapping{
+			Source: pin, SourceStartByte: 0, SourceEndByte: int64(len(raw)),
+			OutputStartByte: 0, OutputEndByte: int64(len(raw)),
+		}
+		obs, err := evidence.ConfirmDeliveredSource(rel, pin, raw, raw, mapping, "resp-1", "del-"+rel)
+		testutil.FailErr(t, "confirm delivered "+rel, err)
+		return pin, obs
+	}
+
+	emptyPin, emptyObs := makeDelivery("empty.go", emptySrc)
+	otherPin, otherObs := makeDelivery("other.go", otherSrc)
+
+	out := &tools.ToolInvocationOut{}
+	run := &programRun{
+		tc: tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+				ActiveRootID: "r1",
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		},
+	}
+
+	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc W() {}\n"))
+
+	// No-unit file caches a non-nil empty ParsedUnits and reuses it on repeat delivery.
+	recordSourceNavReadDelivery(ctx, run, emptyPin, emptySrc, emptyObs)
+	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
+		t.Fatalf("expected non-nil empty ParsedUnits on no-unit file, got %+v", out.Facts.SourceNav.Reads)
+	}
+	if len(out.Facts.SourceNav.Reads[0].ParsedUnits.Units) != 0 {
+		t.Fatalf("expected 0 units for comment-only file, got %+v", out.Facts.SourceNav.Reads[0].ParsedUnits.Units)
+	}
+	firstEmptyParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
+	recordSourceNavReadDelivery(ctx, run, emptyPin, emptySrc, emptyObs)
+	if len(out.Facts.SourceNav.Reads) != 2 || out.Facts.SourceNav.Reads[1].ParsedUnits != firstEmptyParsed {
+		t.Fatalf("expected repeat no-unit delivery to reuse cached ParsedUnits")
+	}
+
+	// Exhaust optional budget: both repeated and distinct windows must skip
+	// optional directory/parsing work and avoid copying SourceBytes while still
+	// recording delivered line spans for settlement.
+	out.Facts.SourceNav.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
+	areaCountBefore := len(out.Facts.SourceNav.AreaReads)
+	policyChecked := false
+	policyCtx := tools.WithAgentPolicy(ctx, func(_ context.Context, _ []agentpolicy.Target) error {
+		policyChecked = true
+		return nil
+	})
+	recordSourceNavReadDelivery(policyCtx, run, emptyPin, emptySrc, emptyObs)
+	recordSourceNavReadDelivery(policyCtx, run, otherPin, otherSrc, otherObs)
+
+	if policyChecked {
+		t.Fatalf("expected exhausted budget to skip optional directory policy checks")
+	}
+	if len(out.Facts.SourceNav.AreaReads) != areaCountBefore {
+		t.Fatalf("expected no new AreaReads after budget exhaustion: before=%d after=%d", areaCountBefore, len(out.Facts.SourceNav.AreaReads))
+	}
+	if len(out.Facts.SourceNav.Reads) != 4 {
+		t.Fatalf("expected 4 delivered read spans (2 before + 2 after exhaustion), got %d", len(out.Facts.SourceNav.Reads))
+	}
+	for _, idx := range []int{2, 3} {
+		w := out.Facts.SourceNav.Reads[idx]
+		if w.SourceBytes != nil || w.ParsedUnits != nil {
+			t.Fatalf("read[%d] after exhaustion should not retain SourceBytes or ParsedUnits: bytes=%d parsed=%v", idx, len(w.SourceBytes), w.ParsedUnits != nil)
+		}
+		if w.FirstLine < 1 || w.LastLine < w.FirstLine {
+			t.Fatalf("read[%d] lost delivered line span after exhaustion: %+v", idx, w)
+		}
 	}
 }

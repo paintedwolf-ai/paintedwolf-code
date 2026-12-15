@@ -324,6 +324,18 @@ const (
 	maxAreaDirEntries  = 256
 )
 
+type sourceNavCacheKey struct {
+	rootID   string
+	viewID   string
+	path     string
+	revision string
+}
+
+type sourceNavCacheEntry struct {
+	sourceBytes []byte
+	parsed      *guidance.SourceNavParsedUnits
+}
+
 // recordSourceNavReadDelivery captures typed CT04 read and area observations
 // from one confirmed mapped command source delivery on an attached root.
 func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolcontract.SourcePin, captured []byte, obs evidence.DeliveredSourceObservation) {
@@ -353,38 +365,20 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 	if viewID == "" {
 		viewID = "primary"
 	}
-	buf := make([]byte, len(captured))
-	copy(buf, captured)
 
-	readIdx := len(run.tc.Effects.Out.Facts.SourceNav.Reads)
-	var reusedParsed *guidance.SourceNavParsedUnits
-	for _, prev := range run.tc.Effects.Out.Facts.SourceNav.Reads {
-		if prev.ParsedUnits != nil &&
-			prev.ParsedUnits.RootID == root.ID &&
-			prev.ParsedUnits.ViewID == viewID &&
-			prev.ParsedUnits.Path == rel &&
-			prev.ParsedUnits.Revision == pin.SHA256 {
-			reusedParsed = prev.ParsedUnits
-			break
-		}
-	}
-	run.tc.Effects.Out.Facts.SourceNav.Reads = append(run.tc.Effects.Out.Facts.SourceNav.Reads, guidance.SourceNavReadWindow{
-		RootID:      root.ID,
-		ViewID:      viewID,
-		Path:        rel,
-		Revision:    pin.SHA256,
-		FirstLine:   fact.StartLine,
-		LastLine:    fact.EndLine,
-		SourceBytes: buf,
-		ParsedUnits: reusedParsed,
-	})
-
-	// Bound aggregate optional producer work across all deliveries in one
-	// invocation to a single foreground budget, tracking optional work
-	// separately from intervening ordinary command or settlement time.
+	// Check remaining optional-work budget before reuse lookup or byte copying.
+	// Always record the delivered line span so post-invoke settlement remains intact.
 	nav := &run.tc.Effects.Out.Facts.SourceNav
 	areaCtx, cancel, ok := optionalNavWorkContext(ctx, nav)
 	if !ok {
+		nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
+			RootID:    root.ID,
+			ViewID:    viewID,
+			Path:      rel,
+			Revision:  pin.SHA256,
+			FirstLine: fact.StartLine,
+			LastLine:  fact.EndLine,
+		})
 		return
 	}
 	workStart := time.Now()
@@ -395,6 +389,29 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		}
 		cancel()
 	}()
+
+	cacheKey := sourceNavCacheKey{rootID: root.ID, viewID: viewID, path: rel, revision: pin.SHA256}
+	if run.sourceNavCache == nil {
+		run.sourceNavCache = make(map[sourceNavCacheKey]sourceNavCacheEntry)
+	}
+	entry, cached := run.sourceNavCache[cacheKey]
+	if !cached {
+		buf := make([]byte, len(captured))
+		copy(buf, captured)
+		entry.sourceBytes = buf
+		run.sourceNavCache[cacheKey] = entry
+	}
+	readIdx := len(nav.Reads)
+	nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
+		RootID:      root.ID,
+		ViewID:      viewID,
+		Path:        rel,
+		Revision:    pin.SHA256,
+		FirstLine:   fact.StartLine,
+		LastLine:    fact.EndLine,
+		SourceBytes: entry.sourceBytes,
+		ParsedUnits: entry.parsed,
+	})
 
 	dirRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if dirRel == "" {
@@ -416,13 +433,19 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		revision:          pin.SHA256,
 		firstLine:         fact.StartLine,
 		lastLine:          fact.EndLine,
-		captured:          buf,
-		reusedParsed:      reusedParsed,
+		captured:          entry.sourceBytes,
+		reusedParsed:      entry.parsed,
 		allowDiskMetadata: allowDiskMetadata,
 		allowRead:         allowRead,
 	})
-	if parsed != nil && nav.Reads[readIdx].ParsedUnits == nil {
-		nav.Reads[readIdx].ParsedUnits = parsed
+	if parsed != nil {
+		if nav.Reads[readIdx].ParsedUnits == nil {
+			nav.Reads[readIdx].ParsedUnits = parsed
+		}
+		if entry.parsed == nil {
+			entry.parsed = parsed
+			run.sourceNavCache[cacheKey] = entry
+		}
 	}
 	if area.ObservedLines > 0 {
 		nav.AreaReads = append(nav.AreaReads, area)

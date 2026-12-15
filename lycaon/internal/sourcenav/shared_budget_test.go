@@ -194,3 +194,44 @@ func TestPrepareRejectsStaleOrMismatchedParsedUnits(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
+	t.Parallel()
+
+	svc := sourcenav.NewService(nil, nil, nil)
+	// SourceBytes contains a function that would emit a note if reparsed, but
+	// matching ParsedUnits explicitly records a completed parse with zero units.
+	src := []byte("package sample\n\nfunc WouldEmitIfReparsed() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
+	emptyParsed := &guidance.SourceNavParsedUnits{
+		RootID:   "r1",
+		ViewID:   "primary",
+		Path:     "sample.go",
+		Revision: "rev-empty",
+		Units:    nil,
+	}
+
+	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+		SessionID: "s-empty-units",
+		TurnID:    "t1",
+		CallerID:  "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-empty-units",
+			Reads: []guidance.SourceNavReadWindow{{
+				RootID:      "r1",
+				ViewID:      "primary",
+				Path:        "sample.go",
+				Revision:    "rev-empty",
+				FirstLine:   3,
+				LastLine:    4,
+				SourceBytes: src,
+				ParsedUnits: emptyParsed,
+			}},
+		},
+	})
+	if !ok {
+		t.Fatalf("expected ok=true for delivered line settlement")
+	}
+	if cand.HasNote() {
+		t.Fatalf("expected no note when matching empty ParsedUnits is reused, got %+v", cand.Note)
+	}
+}

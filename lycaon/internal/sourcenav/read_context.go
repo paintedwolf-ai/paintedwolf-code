@@ -248,8 +248,7 @@ func resolveReadWindowUnits(
 		p.RootID == w.RootID &&
 		p.ViewID == w.ViewID &&
 		filepath.ToSlash(p.Path) == rel &&
-		p.Revision == w.Revision &&
-		len(p.Units) > 0 {
+		p.Revision == w.Revision {
 		units := make([]repomap.StructuralUnit, len(p.Units))
 		for i, u := range p.Units {
 			units[i] = repomap.StructuralUnit{
@@ -270,7 +269,7 @@ func resolveReadWindowUnits(
 		return nil, false
 	}
 	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
-	if out.Failure != nil || ctx.Err() != nil || len(out.Units) == 0 {
+	if out.Failure != nil || ctx.Err() != nil {
 		return nil, false
 	}
 	invParsed[key] = out.Units
