@@ -444,7 +444,7 @@ func TestFlowPresenceRoutesComputedFacts(t *testing.T) {
 
 func TestFlowInvalidComparatorCannotSelectSurface(t *testing.T) {
 	t.Parallel()
-	for _, badCmp := range []FlowComparator{-1, 99} {
+	for _, badCmp := range []FlowComparator{-1, flowCmpCount, 99} {
 		table := FlowTable{
 			HitPolicy: "first",
 			Rules: []FlowRule{{
