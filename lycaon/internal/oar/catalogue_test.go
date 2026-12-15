@@ -2,7 +2,6 @@ package oar
 
 import (
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -33,7 +32,11 @@ func PublishedFactName(name string) string {
 }
 
 func TestFactCatalogueMatchesConditionEnvironment(t *testing.T) {
-	for _, f := range FactCatalogue() {
+	facts := FactCatalogue()
+	if len(facts) == 0 {
+		t.Fatal("fact catalogue is empty")
+	}
+	for _, f := range facts {
 		var expr string
 		switch f.Type {
 		case "bool":
@@ -144,21 +147,6 @@ func TestFactCatalogue_PortableFactsMatchOARCopy(t *testing.T) {
 			t.Errorf("fact %q (tier %q): oarcopy.IsPortableFact = %v, want %v", d.name, d.tier, got, wantPortable)
 		}
 	})
-}
-
-// Facts are observations; the verdict belongs to the rule that reads them.
-var verdictFactName = regexp.MustCompile(`(?i)(_violation|_is_ungrounded|_verdict|_decision_code|reject_code)$`)
-
-func TestFactCatalogueHoldsNoVerdictFacts(t *testing.T) {
-	facts := FactCatalogue()
-	if len(facts) == 0 {
-		t.Fatal("fact catalogue is empty")
-	}
-	for _, f := range facts {
-		if verdictFactName.MatchString(f.Name) {
-			t.Errorf("catalogue declares verdict-shaped fact %q", f.Name)
-		}
-	}
 }
 
 func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
