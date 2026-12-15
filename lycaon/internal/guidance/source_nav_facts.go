@@ -283,7 +283,8 @@ func mergeDistinctCommittedWrites(a, b []SourceNavCommittedWrite) []SourceNavCom
 }
 
 type areaReadMergeKey struct {
-	rootID, viewID, dir, revision string
+	rootID, viewID, dir, path, revision string
+	firstLine, lastLine                 int
 }
 
 func mergeDistinctAreaReads(a, b []SourceNavAreaRead) []SourceNavAreaRead {
@@ -294,17 +295,44 @@ func mergeDistinctAreaReads(a, b []SourceNavAreaRead) []SourceNavAreaRead {
 		return append([]SourceNavAreaRead(nil), a...)
 	}
 	out := append(make([]SourceNavAreaRead, 0, len(a)+len(b)), a...)
-	seen := make(map[areaReadMergeKey]struct{}, len(out))
-	for _, r := range out {
-		seen[areaReadMergeKey{r.RootID, r.ViewID, r.Dir, r.Revision}] = struct{}{}
+	index := make(map[areaReadMergeKey]int, len(out))
+	for i, r := range out {
+		index[areaReadMergeKey{r.RootID, r.ViewID, r.Dir, r.Path, r.Revision, r.FirstLine, r.LastLine}] = i
 	}
 	for _, r := range b {
-		k := areaReadMergeKey{r.RootID, r.ViewID, r.Dir, r.Revision}
-		if _, exists := seen[k]; exists {
+		k := areaReadMergeKey{r.RootID, r.ViewID, r.Dir, r.Path, r.Revision, r.FirstLine, r.LastLine}
+		if idx, exists := index[k]; exists {
+			out[idx] = mergeAreaReadMetadata(out[idx], r)
 			continue
 		}
-		seen[k] = struct{}{}
+		index[k] = len(out)
 		out = append(out, r)
 	}
 	return out
+}
+
+func mergeAreaReadMetadata(base, extra SourceNavAreaRead) SourceNavAreaRead {
+	if extra.ObservedLines > base.ObservedLines {
+		base.ObservedLines = extra.ObservedLines
+	}
+	base.Generated = base.Generated || extra.Generated
+	if !base.CountsKnown && extra.CountsKnown {
+		base.CountsKnown = true
+		base.DirectFiles = extra.DirectFiles
+		base.DirectDirs = extra.DirectDirs
+		base.CountsTruncated = extra.CountsTruncated
+	}
+	if len(extra.SampleNames) > len(base.SampleNames) {
+		base.SampleNames = append([]string(nil), extra.SampleNames...)
+	}
+	if len(extra.NearestGuides) > len(base.NearestGuides) {
+		base.NearestGuides = append([]string(nil), extra.NearestGuides...)
+	}
+	if base.Language == "" && extra.Language != "" {
+		base.Language = extra.Language
+	}
+	if len(extra.DeclaredCallables) > len(base.DeclaredCallables) {
+		base.DeclaredCallables = append([]string(nil), extra.DeclaredCallables...)
+	}
+	return base
 }

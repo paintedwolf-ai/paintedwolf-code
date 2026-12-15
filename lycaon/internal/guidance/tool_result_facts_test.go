@@ -223,3 +223,66 @@ func TestSourceNavObservationMergePreservesCaptureWorkElapsed(t *testing.T) {
 		t.Fatalf("distinct-invocation merge elapsed = %v, want 20ms", got)
 	}
 }
+
+func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
+	base := SourceNavObservation{
+		InvocationID:       "inv-area",
+		CaptureWorkElapsed: 6 * time.Millisecond,
+		AreaReads: []SourceNavAreaRead{{
+			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
+			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
+		}},
+	}
+
+	// 1. Distinct spans of the same file are both preserved.
+	otherSpan := SourceNavObservation{
+		InvocationID:       "inv-area",
+		CaptureWorkElapsed: 8 * time.Millisecond,
+		AreaReads: []SourceNavAreaRead{{
+			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
+			Revision: "sha-same", FirstLine: 20, LastLine: 30, ObservedLines: 11,
+		}},
+	}
+	withOtherSpan := base.Merge(otherSpan)
+	if len(withOtherSpan.AreaReads) != 2 || withOtherSpan.CaptureWorkElapsed != 8*time.Millisecond {
+		t.Fatalf("distinct spans of same file: areas=%d elapsed=%v, want 2 / 8ms",
+			len(withOtherSpan.AreaReads), withOtherSpan.CaptureWorkElapsed)
+	}
+
+	// 2. Identical-content sibling files in the same directory are both preserved.
+	sibling := SourceNavObservation{
+		InvocationID:       "inv-area",
+		CaptureWorkElapsed: 7 * time.Millisecond,
+		AreaReads: []SourceNavAreaRead{{
+			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/b.go",
+			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
+		}},
+	}
+	withSibling := base.Merge(sibling)
+	if len(withSibling.AreaReads) != 2 {
+		t.Fatalf("identical-content sibling file: areas=%d, want 2", len(withSibling.AreaReads))
+	}
+
+	// 3. Genuine duplicate span is suppressed while preserving richer eligible metadata.
+	richerDup := SourceNavObservation{
+		InvocationID:       "inv-area",
+		CaptureWorkElapsed: 9 * time.Millisecond,
+		AreaReads: []SourceNavAreaRead{{
+			RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go",
+			Revision: "sha-same", FirstLine: 1, LastLine: 10, ObservedLines: 10,
+			CountsKnown: true, DirectFiles: 4, DirectDirs: 1,
+			SampleNames:       []string{"a.go", "b.go"},
+			NearestGuides:     []string{"pkg/AGENTS.md"},
+			Language:          "go",
+			DeclaredCallables: []string{"Run"},
+		}},
+	}
+	deduped := base.Merge(richerDup)
+	if len(deduped.AreaReads) != 1 {
+		t.Fatalf("genuine duplicate span: areas=%d, want 1", len(deduped.AreaReads))
+	}
+	got := deduped.AreaReads[0]
+	if !got.CountsKnown || got.DirectFiles != 4 || got.Language != "go" || len(got.SampleNames) != 2 || len(got.DeclaredCallables) != 1 {
+		t.Fatalf("expected richer eligible metadata preserved on duplicate span, got %+v", got)
+	}
+}

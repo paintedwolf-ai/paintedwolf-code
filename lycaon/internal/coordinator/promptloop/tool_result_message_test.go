@@ -261,3 +261,55 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 		t.Fatalf("portable confirmed source delivery handle not prepended: calls=%d content=%q", calls, delivered.Content)
 	}
 }
+
+func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
+	contract, ok := toolcontract.Lookup("command")
+	if !ok {
+		t.Fatal("missing contract for command")
+	}
+	var seenFacts guidance.ToolResultFacts
+	enrichCalls := 0
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Tools: ToolsDeps{
+			EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, content string, facts guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
+				enrichCalls++
+				seenFacts = facts
+				return content, facts
+			},
+		},
+	})
+	out := &tools.ToolInvocationOut{
+		OwnerInvoked: true,
+		Facts: guidance.ToolResultFacts{}.
+			WithFeedback("NON_NAV_DIAGNOSTIC", map[string]any{"k": "v"}, nil).
+			WithRendered("NON_NAV_DIAGNOSTIC").
+			WithPythonReferencePlaces("pkg/a.py:1"),
+	}
+	out.Facts.SourceNav = guidance.SourceNavObservation{
+		CaptureWorkElapsed: 9 * time.Millisecond,
+		Reads:              []guidance.SourceNavReadWindow{{RootID: "r1", ViewID: "primary", Path: "pkg/a.go", Revision: "rev-1", FirstLine: 1, LastLine: 10}},
+		AreaReads:          []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Path: "pkg/a.go", Revision: "rev-1", FirstLine: 1, LastLine: 10}},
+	}
+
+	res := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session", ProjectID: "proj"}, completedToolRun{
+		sessionID: "session",
+		call:      api.ToolCall{ID: "call-1", Name: "command"},
+		contract:  contract,
+		output:    "ok",
+		toolCtx:   tools.ToolContext{Effects: tools.InvocationEffects{Out: out}},
+		startedAt: time.Now(),
+	})
+
+	if enrichCalls != 1 {
+		t.Fatalf("expected EnrichToolOutput called once, got %d", enrichCalls)
+	}
+	if len(seenFacts.Codes) != 1 || seenFacts.Codes[0] != "NON_NAV_DIAGNOSTIC" ||
+		len(seenFacts.Feedback) != 1 || len(seenFacts.Rendered) != 1 ||
+		len(seenFacts.PythonUnresolvedPlaces) != 1 {
+		t.Fatalf("non-navigation facts not merged cleanly once: %+v", seenFacts)
+	}
+	if len(res.facts.SourceNav.Reads) != 1 || len(res.facts.SourceNav.AreaReads) != 1 || res.facts.SourceNav.CaptureWorkElapsed != 9*time.Millisecond {
+		t.Fatalf("finalizeToolRun doubled SourceNav facts: reads=%d areas=%d elapsed=%v",
+			len(res.facts.SourceNav.Reads), len(res.facts.SourceNav.AreaReads), res.facts.SourceNav.CaptureWorkElapsed)
+	}
+}
