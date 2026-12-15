@@ -29,6 +29,7 @@ func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 41}
 	}

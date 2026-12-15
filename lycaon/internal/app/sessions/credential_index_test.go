@@ -32,6 +32,10 @@ func awaitCredentials(ctx context.Context, files *credentialFiles) error {
 	return files.Await(ctx, tools.CredentialWait{ProjectID: "proj-1"})
 }
 
+// Synthetic coverage and epochs must not compete with an unobserved
+// native registration advancing the same root's real epochs.
+func noNativeCredentialRegistration(context.Context, string) func() { return func() {} }
+
 func TestCredentialStartupDefersDiscoveryUntilProviderAdmission(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
@@ -295,6 +299,8 @@ func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	complete := false
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: complete, StableIncomplete: !complete}
 	}
