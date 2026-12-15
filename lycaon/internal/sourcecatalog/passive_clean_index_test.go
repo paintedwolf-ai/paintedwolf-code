@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -927,4 +929,95 @@ func TestPassiveOpenReadyIndexPolicyExpansionBetweenToDeclQueryAndWatchState(t *
 		t.Fatalf("third enumerate = walks=%d scanned=%d callsDelta=%d rows=%+v",
 			third.TreeWalks, third.FilesScanned, ext.calls.Load()-callsBefore, third.Rows)
 	}
+}
+
+func TestPassiveNestedDeclarationProofTracksBothEpochs(t *testing.T) {
+	t.Run("passive", func(t *testing.T) { checkNestedDeclarationProof(t, false) })
+	t.Run("existing_catalog", func(t *testing.T) { checkNestedDeclarationProof(t, true) })
+}
+
+func checkNestedDeclarationProof(t *testing.T, existing bool) {
+	t.Helper()
+	cat, root, start := newTestCatalogWithWatch(t, "parent")
+	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Symbol\n")
+	start()
+	inner := Root{ID: "nested", Path: filepath.Join(root.Path, "nested"), Within: root.Path}
+	q := DeclarationQuery{Root: inner, ProjectID: "nested-project", Name: "Symbol", Extractor: &stubDeclExtractor{version: "nested-v1"}}
+	if existing {
+		testutil.WaitFor(t, "nested catalog ready", func() bool {
+			idx, _, e := cat.Trees.OpenIndex(t.Context(), q.ProjectID, inner, 2*time.Second)
+			if idx == nil || e != nil {
+				return false
+			}
+			defer func() { _ = idx.Close() }()
+			return idx.Status.Complete
+		})
+		direct := inner
+		direct.Within = ""
+		if idx, ok := cat.Trees.openReadyIndex(t.Context(), q.ProjectID, direct); ok || idx != nil {
+			if idx != nil {
+				_ = idx.Close()
+			}
+			t.Fatal("attached query reused a scoped catalog from another watch root")
+		}
+	}
+	wantLine := 1
+	lookup := func(walks int) {
+		t.Helper()
+		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+		testutil.FailErr(t, "nested lookup", err)
+		if r.Incomplete || len(r.Rows) != 1 || r.Rows[0].Line != wantLine || r.TreeWalks != walks {
+			t.Fatalf("nested result %+v, want %d walks", r, walks)
+		}
+	}
+	lookup(1)
+	for _, path := range []string{root.Path, inner.Path} {
+		lookup(0)
+		summaryQ := q
+		summaryQ.Name, summaryQ.Prefix = "", "Sym"
+		snap, ok, err := cat.Trees.QueryWarmDeclarationsWithSummary(t.Context(), summaryQ, true, true)
+		testutil.FailErr(t, "nested summary", err)
+		if !ok {
+			t.Fatal("no nested warm summary")
+		}
+		if !snap.Revalidate(t.Context()) {
+			snap.Close()
+			t.Fatal("unexpected expired summary")
+		}
+		charges := 0
+		q.RowBudget = func(int64) error {
+			charges++
+			// Advance is visible before any observer delivers invalidation.
+			repochange.Advance(path)
+			return nil
+		}
+		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
+		current := snap.Revalidate(t.Context())
+		snap.Close()
+		if current {
+			t.Fatal("nested summary survived an epoch change")
+		}
+		if !errors.Is(err, pagedview.ErrExpired) || len(r.Rows) != 0 || charges != 1 {
+			t.Fatalf("advanced %s: rows=%v err=%v charges=%d", path, r.Rows, err, charges)
+		}
+		q.RowBudget = nil
+		lookup(1)
+	}
+
+	lookup(0)
+	repochange.CloseRoot(root.Path)
+	lookup(1)
+	lookup(1)
+	// A change in the unwatched interval must survive watch replacement.
+	writeDeclFile(t, inner.Path, "a.go", "\nDECL function Symbol\n")
+	wantLine = 2
+	repochangetest.Watch(t, root.Path)
+	lookup(1)
+	lookup(0)
+	// A nested root cannot borrow coverage from another attached watcher.
+	wantLine = 1
+	q.Root.Path = t.TempDir()
+	writeDeclFile(t, q.Root.Path, "a.go", "DECL function Symbol\n")
+	lookup(1)
+	lookup(1)
 }
