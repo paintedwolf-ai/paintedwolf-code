@@ -21,6 +21,8 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 
 	enteredHook := make(chan struct{})
 	releaseHook := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseHook) })
+	t.Cleanup(releaseOnce)
 	var hookOnce sync.Once
 	reg.beforeOpeningReserve = func() {
 		hookOnce.Do(func() {
@@ -43,10 +45,7 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 		t.Fatalf("credential coverage before reservation = %+v, want incomplete with zero Opened", cov)
 	}
 
-	releaseOnce := sync.OnceFunc(func() { close(releaseHook) })
-	t.Cleanup(releaseOnce)
-
-	waiterReached := make(chan<- chan struct{}, 8)
+	waiterReached := make(chan (<-chan struct{}), 8)
 	waitHook := func(ready <-chan struct{}) {
 		waiterReached <- ready
 	}
