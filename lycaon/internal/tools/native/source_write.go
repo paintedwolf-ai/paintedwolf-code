@@ -571,8 +571,17 @@ func chmodAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 // timesAgentPath sets access and modification times through the reviewed
 // metadata path; a nil time is left unchanged.
 func timesAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time) error {
+	return timesAgentPathChecked(ctx, tctx, target, access, modify, nil)
+}
+
+func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target mutationTarget, access, modify *time.Time, beforeCommit func(fseffect.Target) error) error {
 	return applyAgentMetadataChange(ctx, tctx, target, timesDescription(access, modify), func() error {
-		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{Location: target.Location, Access: access, Modify: modify})
+		_, err := fseffect.ChangeTimes(fseffect.TimesRequest{
+			Location:     target.Location,
+			Access:       access,
+			Modify:       modify,
+			BeforeCommit: beforeCommit,
+		})
 		return err
 	})
 }

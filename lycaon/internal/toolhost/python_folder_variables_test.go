@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,18 +15,17 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-func TestPythonFolderEnvExcludesRestrictedAndResolvesPaths(t *testing.T) {
+func TestPythonFolderEnvIncludesUsableHostPathsAndResolvesFields(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	apiDir := filepath.Join(base, "api")
 	scratchDir := filepath.Join(base, "scratch")
 	outputDir := filepath.Join(base, "output")
-	testutil.FailErr(t, "mkdir api", os.MkdirAll(apiDir, 0o755))
+	testutil.FailErr(t, "mkdir api", os.MkdirAll(filepath.Join(apiDir, "tools"), 0o755))
+	testutil.FailErr(t, "write check.py", os.WriteFile(filepath.Join(apiDir, "tools", "check.py"), []byte("print('ok')\n"), 0o644))
 	testutil.FailErr(t, "mkdir scratch", os.MkdirAll(scratchDir, 0o755))
 	testutil.FailErr(t, "mkdir output", os.MkdirAll(outputDir, 0o755))
 
-	// Use the host control-plane config root (always classified restricted by
-	// confine) to verify exclusion from the python tool's environment.
 	restrictedDir, err := configdir.Root()
 	testutil.FailErr(t, "configdir.Root", err)
 	if !confine.PathObservationRestricted(restrictedDir) {
@@ -42,36 +42,38 @@ func TestPythonFolderEnvExcludesRestrictedAndResolvesPaths(t *testing.T) {
 	tc.Host.SessionScratchDir = scratchDir
 	tc.Host.SessionOutputDir = outputDir
 
-	env := buildPythonFolderEnv(tc)
-	if env["api"] != "/workspace/@api" {
-		t.Fatalf("env[api] = %q, want /workspace/@api", env["api"])
+	layout := projectpaths.BuildPythonLayout(tc, false)
+	env := layout.FolderEnv()
+	if env["api"] != filepath.ToSlash(apiDir) {
+		t.Fatalf("env[api] = %q, want %q", env["api"], filepath.ToSlash(apiDir))
 	}
-	if env["scratch"] != "/workspace/@scratch" {
-		t.Fatalf("env[scratch] = %q, want /workspace/@scratch", env["scratch"])
+	if env["scratch"] != filepath.ToSlash(scratchDir) {
+		t.Fatalf("env[scratch] = %q, want %q", env["scratch"], filepath.ToSlash(scratchDir))
 	}
-	if env["output"] != "/workspace/@output" {
-		t.Fatalf("env[output] = %q, want /workspace/@output", env["output"])
+	if env["output"] != filepath.ToSlash(outputDir) {
+		t.Fatalf("env[output] = %q, want %q", env["output"], filepath.ToSlash(outputDir))
 	}
-	if _, leaked := env["vault"]; leaked {
-		t.Fatalf("restricted folder variable leaked into python env: %+v", env)
+	if env["vault"] != filepath.ToSlash(filepath.Clean(restrictedDir)) {
+		t.Fatalf("restricted folder with representable path must be bound in env: got %q", env["vault"])
 	}
 	if _, leaked := env["outside"]; leaked {
 		t.Fatalf("outside namespace leaked into python env: %+v", env)
 	}
 
-	gotScript, err := resolvePythonGuestPath(tc, "$api/tools/check.py", true)
-	testutil.FailErr(t, "resolve script $api/tools/check.py", err)
-	if gotScript != "/workspace/@api/tools/check.py" {
-		t.Fatalf("script = %q, want /workspace/@api/tools/check.py", gotScript)
+	gotCwd, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, "$api")
+	testutil.FailErr(t, "bind cwd $api", err)
+	if gotCwd.GuestPath != filepath.ToSlash(apiDir) {
+		t.Fatalf("cwd = %q, want %q", gotCwd.GuestPath, filepath.ToSlash(apiDir))
 	}
 
-	gotCwd, err := resolvePythonGuestPath(tc, "$api", false)
-	testutil.FailErr(t, "resolve cwd $api", err)
-	if gotCwd != "@api" {
-		t.Fatalf("cwd = %q, want @api", gotCwd)
+	gotScript, err := projectpaths.BindPythonScript(t.Context(), tc, layout, gotCwd, "$api/tools/check.py")
+	testutil.FailErr(t, "bind script $api/tools/check.py", err)
+	wantScript := filepath.ToSlash(filepath.Join(apiDir, "tools", "check.py"))
+	if gotScript.GuestPath != wantScript {
+		t.Fatalf("script = %q, want %q", gotScript.GuestPath, wantScript)
 	}
 
-	if _, err := resolvePythonGuestPath(tc, "$nope", false); err == nil {
+	if _, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, "$nope"); err == nil {
 		t.Fatal("expected unknown $nope cwd to fail")
 	}
 }
@@ -95,13 +97,15 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	}
 	workerTC.Source.ActiveRootID = "r-dash"
 	workerTC.Source.WorkerBranchRoot = branchRoot
+	workerTC.Source.BranchWorkspace = testNoopBranchWorkspace{}
 
-	// 1. Seeded command variable, cwd approval path, and @api approval path all agree.
 	seededVars := projectpaths.FolderVariables(workerTC)
 	apiSeeded := seededVars["api"]
 	if apiSeeded == "" {
 		t.Fatalf("expected seeded api variable for worker, got %+v", seededVars)
 	}
+	testutil.FailErr(t, "mkdir worker api tools", os.MkdirAll(filepath.Join(apiSeeded, "tools"), 0o755))
+	testutil.FailErr(t, "write worker check.py", os.WriteFile(filepath.Join(apiSeeded, "tools", "check.py"), []byte("print('ok')\n"), 0o644))
 	if _, hasOutside := seededVars["outside"]; hasOutside {
 		t.Fatalf("outside namespace must not appear in seeded vars: %+v", seededVars)
 	}
@@ -117,10 +121,10 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 		t.Fatalf("worker root resolution diverged: seeded=%q cwd=%q label=%q", apiSeeded, cwdApproval, labelApproval)
 	}
 
-	// 2. Python script approval path matches the worker branch execution target.
 	scriptApproval, err := tools.ApprovalFolderVariablePath(workerTC, "$api/tools/check.py")
 	testutil.FailErr(t, "python script approval", err)
-	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, false)
+	layout := projectpaths.BuildPythonLayout(workerTC, false)
+	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, layout)
 	var apiHostDir string
 	for _, r := range roots {
 		if r.ID == "r-outside" {
@@ -133,12 +137,14 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	if apiHostDir == "" {
 		t.Fatal("expected r-api in python roots")
 	}
-	guestScript, err := resolvePythonGuestPath(workerTC, "$api/tools/check.py", true)
-	testutil.FailErr(t, "resolve python guest script", err)
-	if guestScript != "/workspace/@api/tools/check.py" {
-		t.Fatalf("guestScript = %q, want /workspace/@api/tools/check.py", guestScript)
-	}
+	boundCwd, err := projectpaths.BindPythonCWD(t.Context(), workerTC, layout, "$api")
+	testutil.FailErr(t, "bind worker python cwd", err)
+	boundScript, err := projectpaths.BindPythonScript(t.Context(), workerTC, layout, boundCwd, "$api/tools/check.py")
+	testutil.FailErr(t, "bind worker python script", err)
 	execTarget := filepath.Join(apiHostDir, "tools", "check.py")
+	if boundScript.GuestPath != filepath.ToSlash(execTarget) {
+		t.Fatalf("boundScript.GuestPath = %q, want %q", boundScript.GuestPath, filepath.ToSlash(execTarget))
+	}
 	if scriptApproval != execTarget {
 		t.Fatalf("worker python script approval=%q != execution target=%q", scriptApproval, execTarget)
 	}
@@ -152,53 +158,72 @@ func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
 	var tc tools.ToolContext
 	base := t.TempDir()
 	root := filepath.Join(base, "app")
+	scratchDir := filepath.Join(base, "scratch")
+	outputDir := filepath.Join(base, "output")
+	for _, dir := range []string{root, scratchDir, outputDir} {
+		testutil.FailErr(t, "mkdir nested", os.MkdirAll(filepath.Join(dir, "nested"), 0o755))
+		testutil.FailErr(t, "write file.py", os.WriteFile(filepath.Join(dir, "nested", "file.py"), []byte("pass\n"), 0o644))
+	}
 	tc.Source.Roots = []projectroot.RootRef{
 		{ID: "r1", Label: "My App", Variable: "my_app", Path: root, IsPrimary: true},
 	}
 	tc.Source.ActiveRootID = "r1"
-	tc.Host.SessionScratchDir = filepath.Join(base, "scratch")
-	tc.Host.SessionOutputDir = filepath.Join(base, "output")
+	tc.Host.SessionScratchDir = scratchDir
+	tc.Host.SessionOutputDir = outputDir
+
+	layout := projectpaths.BuildPythonLayout(tc, false)
+	defaultCwd, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, "")
+	testutil.FailErr(t, "bind default cwd", err)
+
 	for _, folder := range []struct{ variable, label, path string }{
 		{"my_app", "My App", root},
-		{"scratch", "scratch", tc.Host.SessionScratchDir},
-		{"output", "output", tc.Host.SessionOutputDir},
+		{"scratch", "scratch", scratchDir},
+		{"output", "output", outputDir},
 	} {
-		for _, suffix := range []string{"", "/nested/file.py"} {
-			want := "@" + folder.label + suffix
-			for _, input := range []string{"$" + folder.variable + suffix, want, folder.path + suffix} {
-				cwd, err := resolvePythonGuestPath(tc, input, false)
-				testutil.FailErr(t, "resolve cwd "+input, err)
-				if cwd != want {
-					t.Errorf("cwd(%q) = %q, want %q", input, cwd, want)
-				}
-				script, err := resolvePythonGuestPath(tc, input, true)
-				testutil.FailErr(t, "resolve script "+input, err)
-				if script != "/workspace/"+want {
-					t.Errorf("script(%q) = %q, want /workspace/%s", input, script, want)
-				}
+		for _, input := range []string{"$" + folder.variable, "@" + folder.label, folder.path} {
+			cwd, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, input)
+			testutil.FailErr(t, "bind cwd "+input, err)
+			if cwd.GuestPath != filepath.ToSlash(folder.path) {
+				t.Errorf("cwd(%q) = %q, want %q", input, cwd.GuestPath, filepath.ToSlash(folder.path))
+			}
+		}
+		for _, input := range []string{"$" + folder.variable + "/nested/file.py", "@" + folder.label + "/nested/file.py", folder.path + "/nested/file.py"} {
+			script, err := projectpaths.BindPythonScript(t.Context(), tc, layout, defaultCwd, input)
+			testutil.FailErr(t, "bind script "+input, err)
+			want := filepath.ToSlash(filepath.Join(folder.path, "nested", "file.py"))
+			if script.GuestPath != want {
+				t.Errorf("script(%q) = %q, want %q", input, script.GuestPath, want)
 			}
 		}
 	}
 	for _, input := range []string{"$missing/sub", "@unknown/sub"} {
-		for _, script := range []bool{false, true} {
-			if _, err := resolvePythonGuestPath(tc, input, script); err == nil {
-				t.Errorf("unknown address %q resolved (script=%v)", input, script)
-			}
+		if _, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, input); err == nil {
+			t.Errorf("unknown cwd %q resolved", input)
+		}
+		if _, err := projectpaths.BindPythonScript(t.Context(), tc, layout, defaultCwd, input); err == nil {
+			t.Errorf("unknown script %q resolved", input)
 		}
 	}
 }
 
 func TestPythonFolderVariableTakesPrecedenceOverSameNamedSecret(t *testing.T) {
 	var tc tools.ToolContext
+	apiDir := t.TempDir()
 	tc.Source.Roots = []projectroot.RootRef{
-		{ID: "r-api", Label: "api", Variable: "api", Path: t.TempDir()},
+		{ID: "r-api", Label: "api", Variable: "api", Path: apiDir},
 	}
 	ctx := toolexecution.WithSecretBindings(t.Context(), map[string]string{
 		"api": "fixture-secret-reference", "API_KEY": "fixture-unshared-reference",
 	})
-	env, err := guestEnvironment(ctx, nil, tc, buildPythonFolderEnv(tc))
+	layout := projectpaths.BuildPythonLayout(tc, false)
+	env, err := guestEnvironment(ctx, nil, tc, layout.FolderEnv())
 	testutil.FailErr(t, "build folder and secret environment", err)
-	if env["api"] != "/workspace/@api" || env["API_KEY"] != "fixture-unshared-reference" {
+	if env["api"] != filepath.ToSlash(apiDir) || env["API_KEY"] != "fixture-unshared-reference" {
 		t.Fatalf("unexpected folder and secret bindings: %v", env)
 	}
 }
+
+type testNoopBranchWorkspace struct{}
+
+func (testNoopBranchWorkspace) ValidateMeta(context.Context) error          { return nil }
+func (testNoopBranchWorkspace) EnsureParents(context.Context, string) error { return nil }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -98,29 +100,64 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		return "", errors.New("portable python runtime is not configured")
 	}
 
+	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+
 	resolvedArgs := make(map[string]any, len(args))
 	for k, v := range args {
 		resolvedArgs[k] = v
 	}
-	if validated.Cwd != "" {
-		guestCwd, err := resolvePythonGuestPath(tc, validated.Cwd, false)
-		if err != nil {
-			return "", err
+
+	isHelpOrPip := validated.Mode == pythoncatalog.ModeModule &&
+		(strings.TrimSpace(validated.Module) == "pip" || strings.TrimSpace(validated.Module) == "portablepython.help")
+	priorBound, _ := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
+	var boundCwd projectpaths.PythonBoundTarget
+	needsCWD := projectpaths.PythonRequiresCWDBinding(validated.Cwd, validated.Script, isHelpOrPip)
+	if (priorBound != nil && priorBound.HasCWD) || needsCWD {
+		if priorBound != nil {
+			if !priorBound.HasCWD || priorBound.CWD.Submitted != validated.Cwd {
+				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+					"reason": "cwd changed between approval and execution",
+					"tool":   "python",
+				})
+			}
+			if err := projectpaths.RevalidatePythonBoundTarget(ctx, tc, layout, priorBound.CWD); err != nil {
+				return "", err
+			}
+			boundCwd = priorBound.CWD
+		} else {
+			boundCwd, err = projectpaths.BindPythonCWD(ctx, tc, layout, validated.Cwd)
+			if err != nil {
+				return "", err
+			}
 		}
-		resolvedArgs["cwd"] = guestCwd
+		resolvedArgs["cwd"] = boundCwd.GuestPath
 	}
 	if validated.Script != "" {
-		guestScript, err := resolvePythonGuestPath(tc, validated.Script, true)
-		if err != nil {
-			return "", err
+		var boundScript projectpaths.PythonBoundTarget
+		if priorBound != nil {
+			if !priorBound.HasScript || priorBound.Script.Submitted != validated.Script {
+				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+					"reason": "script changed between approval and execution",
+					"tool":   "python",
+				})
+			}
+			if err := projectpaths.RevalidatePythonBoundTarget(ctx, tc, layout, priorBound.Script); err != nil {
+				return "", err
+			}
+			boundScript = priorBound.Script
+		} else {
+			boundScript, err = projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, validated.Script)
+			if err != nil {
+				return "", err
+			}
 		}
-		resolvedArgs["script"] = guestScript
+		req.SubmittedScript = validated.Script
+		resolvedArgs["script"] = boundScript.GuestPath
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
-	env, err := guestEnvironment(ctx, secrets, tc, buildPythonFolderEnv(tc))
+	env, err := guestEnvironment(ctx, secrets, tc, layout.FolderEnv())
 	if err != nil {
 		return "", err
 	}
@@ -195,13 +232,16 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req, layout := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
 	req.Module = cmdReq.Module
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
+	if req.CWD != "" && !strings.HasPrefix(req.CWD, "/") && layout.DefaultEntry != nil {
+		req.CWD = filepath.ToSlash(filepath.Join(filepath.FromSlash(layout.DefaultEntry.LogicalDir), req.CWD))
+	}
 	req.Args = cmdReq.Args
 	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, cmdReq.Env)
 	if err != nil {
@@ -222,13 +262,16 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		if rootID == "" {
 			rootID = "default"
 		}
-		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cmdReq.RootPath, ReadOnly: req.ReadOnly}
+		cleanPath := filepath.Clean(cmdReq.RootPath)
+		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cleanPath, ReadOnly: req.ReadOnly}
 		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root)}
 		req.RootSpecs = []pythondocuments.RootSpec{{
-			ID:       rootID,
-			Label:    rootID,
-			Default:  true,
-			ReadOnly: req.ReadOnly,
+			ID:          rootID,
+			Label:       rootID,
+			GuestPath:   filepath.ToSlash(cleanPath),
+			PhysicalDir: filepath.ToSlash(cleanPath),
+			Default:     true,
+			ReadOnly:    req.ReadOnly,
 		}}
 		req.MutationDoor = native.NewPythonMutationDoor(cmdReq.ToolCtx, req.Roots)
 	}
@@ -309,9 +352,9 @@ func buildPortablePythonRequest(
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,
-) portablepython.ToolRequest {
+) (portablepython.ToolRequest, projectpaths.PythonLayout) {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
-	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
+	allowedEffects, unresolvedProfile := resolvePythonAllowedEffects(ctx, boundary, tc)
 	source := toolcontract.PythonSource{
 		Worker: tc.Identity.WorkerJobID != "", OnBranch: tc.Source.WorkerBranchRoot != "", ReadOnly: readOnly || tc.Source.ReadOnly,
 	}
@@ -326,7 +369,8 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
-	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
+	layout := projectpaths.BuildPythonLayout(tc, readOnly)
+	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, layout)
 
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
@@ -346,15 +390,20 @@ func buildPortablePythonRequest(
 		InitiatingTool:     initiatingTool,
 		ReadOnly:           readOnly,
 		AllowedEffects:     runnerEffects,
-		Policy:             buildPythonSessionPolicy(tc, readOnly),
+		Policy:             buildPythonSessionPolicy(tc, readOnly, unresolvedProfile),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
-		Editor:             editorBridge,
-		MutationDoor:       mutationDoor,
-	}
+		TempLayout: portablepython.TempLayoutConfig{
+			BlockedPaths:    layout.BlockedPaths,
+			SharedTempDir:   layout.SharedTempDir,
+			AllowSharedTemp: !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
+		},
+		Editor:       editorBridge,
+		MutationDoor: mutationDoor,
+	}, layout
 }
 
-func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {
+func buildPythonSessionPolicy(tc tools.ToolContext, readOnly, unresolvedProfile bool) pythonadmission.PolicyEvaluator {
 	return func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
 		switch op.Family {
 		case pythonruntime.EffectPreviewListener:
@@ -376,6 +425,16 @@ func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmissi
 				Condition: pythonadmission.ConditionEffectDenied,
 				Reason:    fmt.Sprintf("%s not permitted by default python session policy", op.Family),
 			}
+
+		case pythonruntime.EffectFilesystemMetadata, pythonruntime.EffectFilesystemRead, pythonruntime.EffectFilesystemWrite:
+			if unresolvedProfile && op.Target.Namespace == pythonruntime.NamespaceWorkspace {
+				return pythonadmission.PolicyDecision{
+					Kind:      pythonruntime.DecisionStop,
+					Condition: pythonadmission.ConditionEffectDenied,
+					Reason:    fmt.Sprintf("workspace operation blocked: unresolved profile %q", tc.ProfileID()),
+				}
+			}
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
 
 		default:
 			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
@@ -408,11 +467,12 @@ var (
 // from the active profile (via sandbox.Boundary) and turn surface (via
 // surfacecatalog.RestrictCommandEffects). The shared request policy applies
 // the invocation workspace and root mode to these effects.
-func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) toolcontract.CommandEffects {
+func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext) (toolcontract.CommandEffects, bool) {
 	hasProfile := boundary != nil
 	hasSurface := tc.Turn.TurnSurfaceID != ""
 	hasProfileOrSurface := hasProfile || hasSurface
 	var allowed toolcontract.CommandEffects
+	unresolvedProfile := false
 	if hasProfile {
 		if profileEffects, err := boundary.CommandEffects(ctx, tc.ProfileID()); err == nil {
 			allowed = profileEffects
@@ -420,6 +480,7 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 			// Fail closed: an unresolved required profile MUST NEVER widen
 			// effective permissions to pyEffectAll even when a surface is present.
 			allowed = pyEffectReadOnly
+			unresolvedProfile = true
 		}
 	} else if hasSurface {
 		// No profile configured, but a surface was explicitly named: start
@@ -436,9 +497,9 @@ func resolvePythonAllowedEffects(ctx context.Context, boundary *sandbox.Boundary
 	}
 
 	if !hasProfileOrSurface {
-		return pyEffectMutation
+		return pyEffectMutation, false
 	}
-	return allowed
+	return allowed, unresolvedProfile
 }
 
 // formTools are callable tools that run through their native command form.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -89,6 +88,16 @@ type ResourceUsage struct {
 	Duration        time.Duration `json:"duration"`
 }
 
+// MountSpec describes one host-spelled document mount in an Invocation.
+type MountSpec struct {
+	GuestPath string
+	Namespace Namespace
+	RootID    string
+	Branch    string
+	Adapter   WorkspaceAdapter
+	ReadOnly  bool
+}
+
 // Invocation configures one fresh guest execution.
 type Invocation struct {
 	ExecutionID    string
@@ -109,6 +118,10 @@ type Invocation struct {
 	Stderr         io.Writer
 	Limits         ResourceLimits
 	Workspace      WorkspaceAdapter
+	Mounts         []MountSpec
+	ViewGate       *ViewGate
+	TempGuestPath  string
+	TempHostFS     experimentalsys.FS
 	Observer       OperationObserver
 	StopLatch      *StopLatch
 	ExtraSysMounts map[string]experimentalsys.FS
@@ -210,35 +223,14 @@ type RuntimeConfig struct {
 
 // CleanOrphanedScratchDirs removes any leftover per-invocation scratch
 // directories (matching "pw-py-scratch-*") in scratchRoot left behind by a
-// previously crashed or lost host process.
+// previously crashed or lost host process, while preserving any directory held
+// by an active OS invocation lease.
 func CleanOrphanedScratchDirs(scratchRoot string) (int, error) {
 	scratchRoot = strings.TrimSpace(scratchRoot)
 	if scratchRoot == "" {
 		return 0, nil
 	}
-	entries, err := os.ReadDir(scratchRoot)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
-		return 0, err
-	}
-	removed := 0
-	var firstErr error
-	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, "pw-py-scratch-") {
-			continue
-		}
-		if rmErr := os.RemoveAll(filepath.Join(scratchRoot, name)); rmErr != nil {
-			if firstErr == nil {
-				firstErr = rmErr
-			}
-			continue
-		}
-		removed++
-	}
-	return removed, firstErr
+	return cleanupStaleScratchPlatform(scratchRoot)
 }
 
 func normalizeGuestCWD(workspaceMount, raw string) string {

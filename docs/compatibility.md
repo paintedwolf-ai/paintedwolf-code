@@ -130,7 +130,9 @@ For a durable artifact, qualify each supported writer against the reader that wi
 
 Structured tool names, `Code:` meanings, rule effects, theme tokens, and other model- or extension-authored ids are contracts because external text or content can name them.
 
-Path addressing is agent-public too. Structured path fields and `cwd` address an attached folder as `@<label>/path`, with `@scratch` and `@output` as host-owned virtual labels no folder may take. Command source addresses folders through `$name` variables and treats `@` as a literal.
+Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/path` (`@scratch`, `@output` host-owned) or host paths; command uses `$name` variables and direct Python uses `os.environ["name"]`, both treating `@` literally.
+
+Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
 
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;
@@ -163,13 +165,11 @@ Restore never replaces blindly. The host stages and validates the whole archive,
 
 ## Internal code
 
-Internal packages that do not leak into a sticky surface can be reshaped directly: rename and update callers without an alias forwarder, delete dead implementations, and let tests and docs follow the intended design. The moment a shape crosses into the main database, OpenAPI, a project overlay, an extension schema, or agent-public vocabulary, use the matching class above.
+Internal packages outside sticky surfaces can be reshaped directly: rename, update callers, delete dead code, and update tests and docs together. Once a shape crosses into `store.db`, OpenAPI, a project overlay, an extension schema, or agent-public vocabulary, follow its class above.
 
 ## Invariants
 
-- Every persistent artifact has an explicit compatibility class.
-- Database baselines and wire synchronization move with their consumers.
-- One artifact has one class even when several operations reference it.
-- Rebuildable cache identity may outlive its evictable bytes; durable history keeps the bytes it names.
-- Version fields keep distinct meanings.
-- Breaking evolution is explicit, attributable, and recoverable.
+- Every persistent artifact has one explicit compatibility class across all operations.
+- Database baselines and co-shipped wire move with their consumers.
+- Rebuildable cache identity may outlive evictable bytes; durable history keeps its referenced bytes.
+- Version fields keep distinct meanings; breaking evolution is explicit, attributable, and recoverable.

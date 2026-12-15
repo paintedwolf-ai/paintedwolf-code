@@ -27,9 +27,8 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
-- In command source, Python `cwd` and `script`, an attached folder is a shell variable: `"$api/go.mod"`. `@` in command source is literal text.
-- In structured path fields, citations and worker results, a folder is named by its label: `@api/go.mod`.
-- `$scratch` and `$output` (`@scratch`, `@output` in fields) are host-owned: the chat's scratch folder and retained output. No attached folder may take those names.
+- Structured path fields, citations, and worker results use `@label/path` (`@scratch`, `@output` host-owned) or host paths; `cwd` and Python `script` also accept `$name`.
+- Command source uses `$name` variables; direct Python uses `os.environ["name"]`. Both treat `@` as literal text.
 - Absolute paths are accepted; prompts never print them.
 
 Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs ([path grants](authorization.md#path-grants)), and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).
@@ -61,20 +60,32 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
 
-- **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
-- **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
-- **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
+- **A fresh guest per call.** No interpreter state, open file, or secret value survives across calls.
+- **Host-spelled mounts.** Admitted project folders, session scratch, and read-only session output mount at their host paths (workers see their branch view); direct Python receives usable folder variables in `os.environ`. Literal `/workspace` and `/tmp` name host paths when admitted, not synthetic storage. Reserved image subtrees (`/usr/local/lib`, `/packages`, `/dev`, `/.pw_http`) are never shadowed; attachments under them use host file tools.
+- **Temporary storage.** Writable runs with session scratch mount `$scratch/.tmp` (`TMPDIR`/`TMP`/`TEMP`) as confined, untracked temp shared with `command`. Read-only or scratchless runs get a private per-call temp directory removed on exit.
+- **Files cross one boundary.** Reads use a per-call pinned view. Writes and explicit timestamp updates (`set_times`) publish in order through file-edit and metadata doors only on exit 0 without a host stop; conflicts stop publication.
+- **Network & effects.** `requests` uses the native HTTP owner (egress approval, screening, secret refs at credential positions). Read-only surfaces permit code and reads; writes and network refuse.
+- **Receipts & preview.** The host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display, records root-qualified preview directories, and preserves historical receipt readability.
 
-Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
+Migration examples:
+
+| Need | Spelling |
+|---|---|
+| Current directory | `Path.cwd() / "report.json"` |
+| Another folder (direct Python) | `Path(os.environ["api"]) / "input.json"` |
+| Tracked scratch / temp | `Path(os.environ["scratch"]) / "out.json"` / `tempfile.TemporaryDirectory()` |
+| Structured `cwd` + `script` | `cwd: "$api/tests"`, `script: "check.py"` |
+| Image package asset | `/packages/fonts/DejaVuSans.ttf` |
+
+Each call leaves a durable, screened receipt (reads, changes, conflicts, refusals, network, exit, stop); activity rows title from `purpose` and show host-fact outcomes.
 
 ## Tool lifecycle
 
-Dispatch selects one complete definition, freezes it with the arguments and opens a receipt before any check. An admitted call crosses exactly one [subsystem-owner boundary](architecture.md#subsystem-owners), and the receipt settles exactly once: completed, rejected, failed or interrupted. An unknown or unoffered name selects nothing and opens no receipt; once a definition is selected, every path settles it, including a refusal before the owner runs.
+Dispatch selects one definition, freezes it with the arguments, and opens a receipt before any check. An admitted call crosses one [subsystem-owner boundary](architecture.md#subsystem-owners) and settles once: completed, rejected, failed, or interrupted. An unoffered name opens no receipt; once selected, every path settles it.
 
-A settlement the ledger refuses is a host fault: the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, the batch's remaining calls settle as not run, and the turn ends with the `host_fault` notice. No call is left without a result.
+If the ledger refuses settlement, the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, remaining calls settle as not run, and the turn ends with `host_fault`.
 
-Result prose is presentation. Outcomes, codes, handles, verdicts and evidence ride typed fields, so compaction or truncation cannot change their meaning. Den builds each action card from typed facts and never reads output text; `tool-presentation.yaml` declares labels and headlines.
+Result prose is presentation; outcomes, codes, handles, verdicts, and evidence ride typed fields. Den builds action cards from typed facts (`tool-presentation.yaml`).
 
 ## Surfaces and turn plan
 
@@ -140,11 +151,11 @@ Secret tools return references, never values, and in a program each managed secr
 
 ## Adding a tool
 
-Choose the path by the operation's dependencies:
+Choose by dependency:
 
-- **A first-party Go operation**, reached through `command` and admitted by its owner, when it reads, writes or runs within ordinary boundaries.
-- **A structured tool with a subsystem owner** only when it needs host lifecycle: database state, journals, a live resource, a person in the loop. Do not hide those dependencies behind a generic command.
-- **A confined MCP server** for external or arbitrary logic. The host confines it and advertises `roots` at launch, and applies caps, shaping and the code bridge on every call; a remote server gets the per-call part. The author checklist is on the website's SDK MCP page.
+- **First-party Go operation** via `command` when it reads, writes, or runs within ordinary boundaries.
+- **Structured tool with a subsystem owner** only for host lifecycle (database state, journals, live resources, or a person in the loop).
+- **Confined MCP server** for external logic; the host confines it, advertises `roots` at launch, and applies caps, shaping, and the code bridge per call (remote servers get the per-call part). See the website's SDK MCP page.
 
 Every tool except the worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only its catalog entry.
 
