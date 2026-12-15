@@ -694,4 +694,47 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 			t.Fatalf("distinct later decision after bounded retirement = (ok=%v, presented=%d), want (true, 1)", ok, len(PresentedMatches(third)))
 		}
 	})
+
+	t.Run("independent_same_id_episodes_survive_separate_committed_batches_and_release_retry", func(t *testing.T) {
+		iDB, iStore, iOwner, iExp := newWholeSetReplayFixture(t, "separate_local_episodes")
+		iCtx := t.Context()
+		gen1 := bumpWatchParentGen(t, iDB, iOwner.SessionID)
+		iStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{HasWorkerCycle: true, AllWorkersIdle: true, ParentGeneration: gen1, HasParentGeneration: true}, nil
+		})
+
+		// Watch A emits all_workers_idle:0:ep1, releases once, retries, and commits.
+		_, err := iStore.Register(iCtx, RegisterRequest{
+			Owner:      iOwner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			ExpiresAt:  iExp,
+		})
+		testutil.FailErr(t, "Register watch A", err)
+		batchA, ok, err := ReserveCollectBatch(iCtx, iStore, iOwner, "req-local-a-1")
+		testutil.FailErr(t, "ReserveCollectBatch watch A", err)
+		if !ok || len(batchA.Matches) != 1 || batchA.Matches[0].SharedPresentation {
+			t.Fatalf("watch A first batch = (ok=%v, matches=%+v), want 1 non-shared match", ok, batchA.Matches)
+		}
+		testutil.FailErr(t, "ReleaseCollectBatch watch A", ReleaseCollectBatch(iCtx, iStore, iOwner.SessionID, batchA.DeliveryID))
+		batchA, ok, err = ReserveCollectBatch(iCtx, iStore, iOwner, "req-local-a-2")
+		testutil.FailErr(t, "ReserveCollectBatch watch A retry", err)
+		if !ok || len(batchA.Matches) != 1 || batchA.Matches[0].SharedPresentation {
+			t.Fatalf("watch A retry batch = (ok=%v, matches=%+v), want 1 non-shared match", ok, batchA.Matches)
+		}
+		testutil.FailErr(t, "CommitCollectBatch watch A", CommitCollectBatch(iCtx, iStore, iOwner.SessionID, batchA.DeliveryID))
+
+		// Watch B registers later and emits its own all_workers_idle:0:ep1; committing A must not retire B.
+		_, err = iStore.Register(iCtx, RegisterRequest{
+			Owner:      iOwner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			ExpiresAt:  iExp,
+		})
+		testutil.FailErr(t, "Register watch B", err)
+		batchB, ok, err := ReserveCollectBatch(iCtx, iStore, iOwner, "req-local-b")
+		testutil.FailErr(t, "ReserveCollectBatch watch B", err)
+		if !ok || len(batchB.Matches) != 1 || batchB.Matches[0].OccurrenceID != batchA.Matches[0].OccurrenceID || batchB.Matches[0].SharedPresentation {
+			t.Fatalf("watch B batch = (ok=%v, matches=%+v), want independent match %q", ok, batchB.Matches, batchA.Matches[0].OccurrenceID)
+		}
+		testutil.FailErr(t, "CommitCollectBatch watch B", CommitCollectBatch(iCtx, iStore, iOwner.SessionID, batchB.DeliveryID))
+	})
 }
