@@ -274,7 +274,6 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 	defer finish()
 	ctx = observability.WithCallIdentity(ctx, callIdentityForWait(ctx, wait))
 	shownAt := c.index.now().Add(credentialWaitShown)
-	targets := map[*credentialRoot]credentialAwaitTarget{}
 	for {
 		roots, err := c.index.admit(ctx, wait.ProjectID)
 		if err != nil {
@@ -282,12 +281,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		replaced := false
 		for _, root := range roots {
-			target, ok := targets[root]
-			if !ok {
-				target = snapshotAwaitTarget(root.path)
-				targets[root] = target
-			}
-			withdrawn, err := c.index.awaitTarget(ctx, root, target, newCredentialWaitActivity(c.index, wait, root), shownAt, wait.ObserveRootWait)
+			withdrawn, err := c.index.await(ctx, root, newCredentialWaitActivity(c.index, wait, root), shownAt, wait.ObserveRootWait)
 			if err != nil {
 				return err
 			}
@@ -296,8 +290,8 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		if replaced {
 			continue
 		}
-		// Recheck root membership and all admission-watermark epochs together after waiting.
-		current, err := c.index.projectCurrentAt(ctx, wait.ProjectID, targets)
+		// Recheck root membership and all relevant epochs together after waiting.
+		current, err := c.index.projectCurrent(ctx, wait.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -307,14 +301,10 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 	}
 }
 
-// await blocks until root has reconciled at least the current admission
-// watermark. It reports a withdrawn root so the caller can admit its replacement.
+// await blocks until root is current or only proven-irrelevant debounced
+// changes remain. It reports a withdrawn root so the caller can admit its
+// replacement.
 func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activity *credentialWaitActivity,
-	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
-	return i.awaitTarget(ctx, root, snapshotAwaitTarget(root.path), activity, shownAt, observe)
-}
-
-func (i *credentialIndex) awaitTarget(ctx context.Context, root *credentialRoot, target credentialAwaitTarget, activity *credentialWaitActivity,
 	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
 	var started time.Time
 	var waitSpan *observability.PhaseSpan
@@ -347,9 +337,32 @@ func (i *credentialIndex) awaitTarget(ctx context.Context, root *credentialRoot,
 			i.mu.Unlock()
 			return true, nil
 		}
-		if i.reachedTargetLocked(root, cov, target) {
+		if i.currentLocked(root, cov) {
 			i.mu.Unlock()
 			return false, nil
+		}
+		if proof, ok := i.pendingProvenIrrelevantLocked(root, cov); ok {
+			if len(proof.structuralPaths) == 0 {
+				i.mu.Unlock()
+				return false, nil
+			}
+			rootPath := root.path
+			i.mu.Unlock()
+			verified := verifyStructuralIrrelevant(rootPath, proof.structuralPaths)
+			i.mu.Lock()
+			if root.withdrawn {
+				i.mu.Unlock()
+				return true, nil
+			}
+			if verified && i.proofStillValidLocked(proof, cov) {
+				i.mu.Unlock()
+				return false, nil
+			}
+			// Re-check strict currentness after re-acquiring i.mu before waiting.
+			if i.currentLocked(root, cov) {
+				i.mu.Unlock()
+				return false, nil
+			}
 		}
 		if !root.running {
 			if !probed && (root.failure.kind == credentialFailureDenied || root.failure.kind == credentialFailureOversized) {
