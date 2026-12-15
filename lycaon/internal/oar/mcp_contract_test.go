@@ -73,8 +73,15 @@ func TestMCPProfileActivationProjection(t *testing.T) {
 		}
 	}
 
-	// Failure on a disabled but still configured server must not inherit
-	// success or schema fields from the previous call.
+	// Protocol failure and server availability vary independently.
+	ObserveMCPStructuralPost(gc, tool, cat, false, "MCP_TOOL_FAILED", "")
+	enabledFailure := mustActivation(t, gc)
+	if enabledFailure["mcp_server_enabled"] != true || enabledFailure["mcp_call_ok"] != false ||
+		enabledFailure["mcp_schema_matched"] != false || enabledFailure["mcp_error_code"] != "MCP_TOOL_FAILED" ||
+		!reflect.DeepEqual(enabledFailure["mcp_result"], map[string]any{}) {
+		t.Fatal("enabled server failure changed availability or retained success")
+	}
+
 	cat.enabled = map[string]bool{"other": true}
 	ObserveMCPStructuralPost(gc, tool, cat, false, "MCP_TOOL_FAILED", "")
 	failed := mustActivation(t, gc)
@@ -90,6 +97,16 @@ func TestMCPProfileActivationProjection(t *testing.T) {
 	pre := mustActivation(t, gc)
 	if pre["mcp_error_code"] != "" || pre["mcp_call_ok"] != false || pre["mcp_server_configured"] != true {
 		t.Error("fresh observation retained a prior result or lost server configuration")
+	}
+
+	delete(cat.tools, tool)
+	delete(cat.configured, "fixture")
+	ObserveMCPStructuralPre(gc, tool, cat)
+	removed := mustActivation(t, gc)
+	if removed["mcp_server_configured"] != false || removed["mcp_server_enabled"] != false ||
+		removed["mcp_server_id"] != "" || removed["mcp_tool_name"] != "" || removed["mcp_qualified_tool"] != tool ||
+		!reflect.DeepEqual(removed["mcp_configured_servers"], []string{"other"}) {
+		t.Fatal("removed server retained a resolved identity or changed the requested tool")
 	}
 
 	// Reject undeclared bare mcp_* publications while respecting host-scoped facts
