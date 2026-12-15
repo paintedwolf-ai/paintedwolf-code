@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -260,6 +261,7 @@ func TestNativeAdmissionRequiresUnambiguousBeforeEffectProof(t *testing.T) {
 		{context.Canceled, toolcontract.EffectUnknown},
 		{errors.Join(denied, context.DeadlineExceeded), toolcontract.EffectUnknown},
 		{errors.Join(unproven, denied), toolcontract.EffectUnknown},
+		{fmt.Errorf("different stage: %w", denied), toolcontract.EffectUnknown},
 	} {
 		got := nativeAdmissionFailure(tc.err, toolcontract.EffectUnknown)
 		if got.EffectCertainty != tc.want {

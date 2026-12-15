@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -381,11 +382,12 @@ func checkLiveProgramProgress(ctx context.Context, provider ProgramProgressFacts
 func nativeAdmissionFailure(err error, certainty toolcontract.EffectCertainty) toolcontract.ProducerResult {
 	// A direct refusal carries the pre-effect decision of this stage only.
 	// Do not infer certainty from one member of a joined error.
-	if rejected, ok := err.(*toolrejection.ToolReject); ok && rejected.BeforeEffect {
+	rejected := toolrejection.AsToolReject(err)
+	if rejected != nil && reflect.TypeOf(err) == reflect.TypeOf(rejected) && rejected.BeforeEffect {
 		certainty = toolcontract.NoEffect
 	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}
-	if rejected := toolrejection.AsToolReject(err); rejected != nil {
+	if rejected != nil {
 		result.Terminal, result.StopCode = toolcontract.ProducerRefused, rejected.Code
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {

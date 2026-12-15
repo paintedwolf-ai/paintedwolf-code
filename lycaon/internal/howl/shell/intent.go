@@ -201,11 +201,7 @@ func (s *workspaceStore) fillCatalog(ctx context.Context, name string, rows [][]
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
 	text := "INSERT INTO howl." + quote(name) + " VALUES(" + strings.TrimSuffix(strings.Repeat("?,", len(o.Columns)), ",") + ")"
 	for _, row := range rows {
-		args := make([]any, len(row))
-		for i, v := range row {
-			args[i] = v
-		}
-		if _, err := s.c.ExecContext(ctx, text, args...); err != nil {
+		if _, err := s.c.ExecContext(ctx, text, row...); err != nil {
 			return err
 		}
 	}

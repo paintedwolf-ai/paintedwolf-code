@@ -51,6 +51,8 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 		wantCompact := prompts.CompactHints{}
 		if eligible {
 			switch arm {
+			case prompts.DatabaseAbsent, prompts.DatabaseUndisclosed, prompts.DatabaseNames, prompts.DatabasePurpose, prompts.DatabaseWorked:
+				// These arms do not use compact teaching.
 			case prompts.DatabaseCompact:
 				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true}
 			case prompts.DatabaseNoPurpose:
@@ -156,7 +158,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 							return err
 						}
 						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
-							return fmt.Errorf("Python help disagrees with database projection %s axis %d root %d", label, axis, i)
+							return fmt.Errorf("database Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
 					}
 					expected := prompts.PythonDatabase{}

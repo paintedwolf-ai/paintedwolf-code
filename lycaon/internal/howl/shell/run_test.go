@@ -278,8 +278,10 @@ func TestDiscoveryRequiresIsolatedNameLookup(t *testing.T) {
 			if err == nil || r.Status != 1 || len(r.Commits) != 0 || ok != (tc.lookup && !stdin) || ok && table != tc.table {
 				t.Fatalf("stdin=%v q=%q outcome=%+v err=%v discovery=%q,%v", stdin, tc.q, r, err, table, ok)
 			}
-			if _, ok := Discovery(errors.Join(err, errors.New("close"))); ok {
-				t.Fatal("joined error authorized a next step")
+			for _, additional := range []error{errors.Join(err, errors.New("close")), fmt.Errorf("other source: %w", err), diagnostic{errors.Join(errors.Unwrap(err), errors.New("cleanup"))}} {
+				if _, ok := Discovery(additional); ok {
+					t.Fatal("non-isolated error authorized a next step")
+				}
 			}
 		}
 	}
