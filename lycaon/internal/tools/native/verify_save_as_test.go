@@ -169,3 +169,53 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		t.Fatalf("background/parked verify must not write scratch file before settlement: %v", statErr)
 	}
 }
+
+func TestUnsettledVerifyLifecycleDistinguishesHandlesAndSettledState(t *testing.T) {
+	t.Parallel()
+
+	// 1. RunningProgramResult top-level handle is retained AHEAD of ProgramID.
+	rawRunning := `{"program_id":"prog-99","state":"running","handle":"job-handle-42"}`
+	unsettled, handle := native.UnsettledVerifyLifecycle(rawRunning, tools.ToolContext{
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
+			CommandProgram: &api.CommandProgramReceipt{ID: "prog-99", State: "running"},
+		}},
+	})
+	if !unsettled || handle != "job-handle-42" {
+		t.Fatalf("RunningProgramResult: got unsettled=%v handle=%q, want true job-handle-42", unsettled, handle)
+	}
+
+	// 2. Authoritative Completion.ResultHandle wins even when raw payload is NOT valid ProgramOutcome JSON!
+	unsettled, handle = native.UnsettledVerifyLifecycle(`not-json`, tools.ToolContext{
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
+			Completion:     &api.ToolCompletion{Operation: "verify", State: "parked", ResultHandle: "res-handle-77", ResourceID: "res-id-1"},
+			CommandProgram: &api.CommandProgramReceipt{ID: "prog-88", State: "parked"},
+		}},
+	})
+	if !unsettled || handle != "res-handle-77" {
+		t.Fatalf("Completion.ResultHandle: got unsettled=%v handle=%q, want true res-handle-77", unsettled, handle)
+	}
+
+	// 3. Running Process.Handle marks unsettled when Running==true.
+	unsettled, handle = native.UnsettledVerifyLifecycle(`{}`, tools.ToolContext{
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
+			Process: &api.ToolProcessHandle{Handle: "proc-live-5", Running: true},
+		}},
+	})
+	if !unsettled || handle != "proc-live-5" {
+		t.Fatalf("Running process: got unsettled=%v handle=%q, want true proc-live-5", unsettled, handle)
+	}
+
+	// 4. Fully settled verify with Process.Handle still populated (Running==false)
+	// MUST NOT remain pending indefinitely!
+	rawSettled := `{"program_id":"prog-55","state":"completed","outcome":"passed","status":0}`
+	unsettled, handle = native.UnsettledVerifyLifecycle(rawSettled, tools.ToolContext{
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
+			Process:        &api.ToolProcessHandle{Handle: "proc-done-5", Running: false},
+			Completion:     &api.ToolCompletion{Operation: "verify", State: "completed", ResultHandle: "res-done-5"},
+			CommandProgram: &api.CommandProgramReceipt{ID: "prog-55", State: "completed"},
+		}},
+	})
+	if unsettled || handle != "" {
+		t.Fatalf("settled verify with Running=false must NOT stay pending: got unsettled=%v handle=%q", unsettled, handle)
+	}
+}
