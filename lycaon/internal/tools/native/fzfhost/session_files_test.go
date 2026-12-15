@@ -1,0 +1,276 @@
+package fzfhost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	fzf "github.com/junegunn/fzf/src"
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+func sessionFileAuthority(t *testing.T, dir string) *HostAuthority {
+	t.Helper()
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session", ProjectID: "project"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+	}
+	paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tc, dir)
+	testutil.FailErr(t, "program paths", err)
+	return NewHostAuthority(HostAuthorityConfig{ToolContext: tc, Paths: paths, AllowedRoot: dir})
+}
+
+func TestSessionFilesRequirePathOwner(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "input")
+	testutil.FailErr(t, "seed", os.WriteFile(path, []byte("--prompt=HELLO"), 0o600))
+	for _, tc := range []struct {
+		name, code string
+		cfg        SessionConfig
+	}{
+		{"history", "FZF_HISTORY_REFUSED", SessionConfig{Argv: []string{"fzf", "--history", "input"}, Input: strings.NewReader("a")}},
+		{"options", "FZF_OPTS_FILE_REFUSED", SessionConfig{Argv: []string{"fzf"}, Env: map[string]string{"FZF_DEFAULT_OPTS_FILE": "input"}, Input: strings.NewReader("a")}},
+		{"walker", "FZF_WALKER_REFUSED", SessionConfig{Argv: []string{"fzf"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.cfg.Cwd = dir
+			tc.cfg.Authorizer = NewDefaultAuthorizer(PolicyConfig{AllowedRoot: dir, AllowHistoryRead: true, AllowHistoryWrite: true})
+			p, err := StartSession(t.Context(), tc.cfg)
+			if p != nil {
+				_ = p.Close()
+			}
+			var refusal *RefusalError
+			if !errors.As(err, &refusal) || refusal.Code != tc.code || refusal.Reason != "no_path_owner" {
+				t.Fatalf("unowned path effect = %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionHistoryPreservedOnRefusal(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "history")
+	const original = "retained\n"
+	testutil.FailErr(t, "seed", os.WriteFile(path, []byte(original), 0o600))
+	for _, tc := range []struct {
+		name      string
+		configure func(*HostAuthority)
+	}{
+		{"read-budget", func(a *HostAuthority) { a.cfg.MaxHistoryBytes = 2 }},
+		{"write-budget", func(a *HostAuthority) { a.cfg.MaxHistoryBytes = int64(len(original)) }},
+		{"read-only", func(a *HostAuthority) { a.cfg.ToolContext.Source.ReadOnly = true }},
+		{"revoked", func(a *HostAuthority) {
+			a.cfg.Launch.CurrentAuthority = func(context.Context) error { return os.ErrPermission }
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			auth := sessionFileAuthority(t, dir)
+			tc.configure(auth)
+			if err := auth.AppendHistoryLine(t.Context(), "history", "new", 2); err == nil {
+				t.Fatal("unexpected history write")
+			}
+			got, err := os.ReadFile(path)
+			testutil.FailErr(t, "check original", err)
+			if string(got) != original {
+				t.Fatalf("history became %q", got)
+			}
+		})
+	}
+}
+
+func TestSessionWalkerHeldPaths(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "write visible", os.WriteFile(filepath.Join(dir, "visible"), []byte("v"), 0o600))
+	testutil.FailErr(t, "write protected", os.WriteFile(filepath.Join(dir, ".env"), []byte("secret"), 0o600))
+	testutil.FailErr(t, "write symlink", os.Symlink("visible", filepath.Join(dir, "alias")))
+	auth := sessionFileAuthority(t, dir)
+	opts := fzf.HostWalkerOpts{File: true, Hidden: true}
+	got, err := auth.WalkFiles(t.Context(), nil, nil, opts)
+	testutil.FailErr(t, "walk", err)
+	if !slices.Equal(got, []string{"alias", "visible"}) {
+		t.Fatalf("walk = %q", got)
+	}
+	opts.Follow = true
+	got, err = auth.WalkFiles(t.Context(), nil, nil, opts)
+	testutil.FailErr(t, "follow", err)
+	if !slices.Equal(got, []string{"alias", "visible"}) {
+		t.Fatalf("walk with follow = %q", got)
+	}
+	auth.cfg.MaxWalkerEntries = 1
+	if _, err := auth.WalkFiles(t.Context(), nil, nil, opts); err == nil {
+		t.Fatal("entry limit not enforced")
+	}
+}
+
+func TestListenerLiteralState(t *testing.T) {
+	const value = "ä<&>\x00\n\"\\"
+	state := map[string]any{"query": value}
+	handler := buildHostListenerHandler(HostListenerConfig{OnState: func() map[string]any { return state }}, fzf.HostListenAddr{}, nil)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	body := response.Body.String()
+	var got map[string]string
+	testutil.FailErr(t, "decode", json.Unmarshal([]byte(body), &got))
+	if got["query"] != value || !strings.Contains(body, "<&>") || !strings.HasSuffix(body, "\n") || strings.Count(body, "\n") != 1 {
+		t.Fatalf("literal response %q", body)
+	}
+	state["query"] = make(chan struct{})
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("invalid state status %d", response.Code)
+	}
+}
+
+func TestSessionWalkerDirectoryLinks(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a", "a/.hidden", "a/deep", "a/deep/skip", "b", "c"} {
+		testutil.FailErr(t, "mkdir", os.Mkdir(filepath.Join(dir, name), 0o700))
+	}
+	for _, name := range []string{"a/.hidden/no", "a/deep/skip/no", "b/ok", "c/yes", ".env"} {
+		testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(dir, name), []byte("content"), 0o600))
+	}
+	for name, target := range map[string]string{
+		"a/self": ".", "a/parent": "..", "a/loop": "loop", "a/to-b": "../b", "a/to-c": "../c", "a/deep/back": "..", "a/nested-b": "../b", "a/credential": "../.env", "a/outside": t.TempDir(), "a/dangling": "missing", "c/back": "../a", "a/deep/skip2": "../deep/skip",
+	} {
+		testutil.FailErr(t, "symlink", os.Symlink(target, filepath.Join(dir, name)))
+	}
+	auth := sessionFileAuthority(t, dir)
+	roots := []string{"a", "b"}
+	opts := fzf.HostWalkerOpts{File: true, Dir: true, Follow: true}
+	got, err := auth.WalkFiles(t.Context(), roots, []string{"deep/skip", "skip2"}, opts)
+	testutil.FailErr(t, "walk links", err)
+	want := []string{"a/deep/", "a/to-c/", "a/to-c/yes", "b/ok"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("with links: %q, want %q", got, want)
+	}
+	opts.Follow = false
+	got, err = auth.WalkFiles(t.Context(), roots, []string{"deep/skip", "skip2"}, opts)
+	testutil.FailErr(t, "no directory links", err)
+	if !slices.Equal(got, []string{"a/deep/", "b/ok"}) {
+		t.Fatalf("no links: %q", got)
+	}
+	opts.Follow = true
+	testutil.FailErr(t, "unlink", os.Remove(filepath.Join(dir, "a/to-c")))
+	testutil.FailErr(t, "replace", os.Symlink(t.TempDir(), filepath.Join(dir, "a/to-c")))
+	got, err = auth.WalkFiles(t.Context(), roots, []string{"deep/skip", "skip2"}, opts)
+	testutil.FailErr(t, "after substitution", err)
+	if !slices.Equal(got, []string{"a/deep/", "b/ok"}) {
+		t.Fatalf("replaced link: %q", got)
+	}
+}
+
+func TestSessionWalkerWorkIsBoundedBeforeFiltering(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		testutil.FailErr(t, "root", os.Mkdir(filepath.Join(dir, name), 0o700))
+		for _, entry := range []string{".hidden", ".env"} {
+			testutil.FailErr(t, "entry", os.WriteFile(filepath.Join(dir, name, entry), nil, 0o600))
+		}
+	}
+	auth := sessionFileAuthority(t, dir)
+	auth.cfg.MaxWalkerEntries = 3
+	opts := fzf.HostWalkerOpts{File: true}
+	for _, roots := range [][]string{{"a", "b"}, {"a", "a"}} {
+		var refusal *RefusalError
+		got, err := auth.WalkFiles(t.Context(), roots, nil, opts)
+		if !errors.As(err, &refusal) || refusal.Reason != "entry_budget_exceeded" || got != nil {
+			t.Fatalf("%q: %q, %v", roots, got, err)
+		}
+	}
+}
+
+func TestSessionWalkerAliasesRespectTargetPolicy(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"from", "ignored", ".hidden"} {
+		testutil.FailErr(t, "mkdir", os.Mkdir(filepath.Join(dir, name), 0o700))
+	}
+	for _, name := range []string{"ignored/file", ".hidden/file"} {
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, name), nil, 0o600))
+	}
+	for name, target := range map[string]string{"hidden": "../.hidden", "filtered": "../ignored", "file": "../ignored/file", "nested": "../.hidden/file"} {
+		testutil.FailErr(t, "symlink", os.Symlink(target, filepath.Join(dir, "from", name)))
+	}
+	auth := sessionFileAuthority(t, dir)
+	opts := fzf.HostWalkerOpts{File: true, Dir: true, Follow: true}
+	got, err := auth.WalkFiles(t.Context(), []string{"from"}, []string{"ignored"}, opts)
+	testutil.FailErr(t, "walk", err)
+	if len(got) != 0 {
+		t.Fatalf("alias policy bypass: %q", got)
+	}
+	opts.Hidden = true
+	got, err = auth.WalkFiles(t.Context(), []string{"from"}, []string{"ignored"}, opts)
+	testutil.FailErr(t, "walk hidden", err)
+	if !slices.Equal(got, []string{"from/hidden/", "from/hidden/file", "from/nested"}) {
+		t.Fatalf("hidden admission: %q", got)
+	}
+}
+
+func TestSessionWalkerAliasCannotExtendReadScope(t *testing.T) {
+	dir := t.TempDir()
+	cwd := filepath.Join(dir, "allowed")
+	testutil.FailErr(t, "mkdir", os.Mkdir(cwd, 0o700))
+	for _, path := range []string{"allowed/visible", "private"} {
+		testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(dir, path), nil, 0o600))
+	}
+	testutil.FailErr(t, "symlink", os.Symlink("../private", filepath.Join(cwd, "looks-public")))
+	tc := sessionFileAuthority(t, dir).cfg.ToolContext
+	tc.Identity.Agent = "scoped"
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "scoped", Tools: map[string]bool{"read": true, "command": true}, ReadGlobs: []string{"allowed", "allowed/**"}},
+	})
+	paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, tc, cwd)
+	testutil.FailErr(t, "paths", err)
+	auth := NewHostAuthority(HostAuthorityConfig{ToolContext: tc, Paths: paths, AllowedRoot: dir})
+	got, err := auth.WalkFiles(t.Context(), nil, nil, fzf.HostWalkerOpts{File: true, Follow: true})
+	testutil.FailErr(t, "walk", err)
+	if !slices.Equal(got, []string{"visible"}) {
+		t.Fatalf("scope bypass: %q", got)
+	}
+}
+
+func TestSessionFilesCancellationRetainsCleanupFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	p, err := StartSession(ctx, SessionConfig{Cwd: t.TempDir(), Argv: []string{"fzf"}, Input: strings.NewReader("a\n")})
+	testutil.FailErr(t, "session", err)
+	original := p.TempDir()
+	moved := original + "-moved"
+	t.Cleanup(func() { _ = p.Close(); _ = os.RemoveAll(original); _ = os.RemoveAll(moved) })
+	path, err := p.temps.Create(ctx, []byte("query"))
+	testutil.FailErr(t, "placeholder", err)
+	testutil.FailErr(t, "move", os.Rename(original, moved))
+	testutil.FailErr(t, "replace", os.Mkdir(original, 0o700))
+	testutil.FailErr(t, "occupant", os.WriteFile(path, []byte("outside"), 0o600))
+	cancel()
+	p.Kill()
+	if err := p.Wait(); !errors.Is(err, fseffect.ErrPostcondition) {
+		t.Fatalf("wait lost cleanup error: %v", err)
+	}
+	if err := p.Close(); !errors.Is(err, fseffect.ErrPostcondition) {
+		t.Fatalf("close lost cleanup error: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	testutil.FailErr(t, "replacement", err)
+	if string(data) != "outside" {
+		t.Fatalf("replacement became %q", data)
+	}
+	entries, err := os.ReadDir(moved)
+	testutil.FailErr(t, "original", err)
+	if len(entries) != 0 {
+		t.Fatalf("leaked private material: %v", entries)
+	}
+}

@@ -3,7 +3,6 @@ package fzfhost
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/fseffect/unixsocket"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -171,8 +171,13 @@ func buildHostListenerHandler(cfg HostListenerConfig, boundHostAddr fzf.HostList
 			if cfg.OnState != nil {
 				state = cfg.OnState()
 			}
+			payload, err := literaljson.Marshal(state)
+			if err != nil {
+				http.Error(w, "invalid listener state", http.StatusInternalServerError)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(state)
+			_, _ = w.Write(append(payload, '\n'))
 		case http.MethodPost:
 			body, readErr := io.ReadAll(io.LimitReader(r.Body, maxListenerBodyBytes+1))
 			if readErr != nil {

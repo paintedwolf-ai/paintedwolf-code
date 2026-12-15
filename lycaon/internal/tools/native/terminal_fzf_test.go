@@ -402,6 +402,9 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	if created, woErr := woAuth.EnsureHistoryFile(context.Background(), "../hist.txt"); woErr == nil || created {
 		t.Fatalf("EnsureHistoryFile with denied read = (%v, %v), want refused", created, woErr)
 	}
+	if woErr := woAuth.AppendHistoryLine(t.Context(), "../hist.txt", "replacement", 1); woErr == nil {
+		t.Fatal("append accepted denied history read")
+	}
 	histData, err := os.ReadFile(filepath.Join(dir, "hist.txt"))
 	testutil.FailErr(t, "read hist.txt after denied read", err)
 	if string(histData) != "previous\n" {
