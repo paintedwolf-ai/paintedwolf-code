@@ -133,24 +133,25 @@ type credentialStep struct {
 }
 
 type credentialIndex struct {
-	files            *credentialFiles
-	access           keylock.Group
-	work             workscope.Group
-	events           activityPublisher
-	coverage         func(string) repochange.CredentialWatchCoverage
-	now              func() time.Time
-	after            func(time.Duration) <-chan time.Time
-	startupTimeout   time.Duration
-	transientBackoff time.Duration
-	stop             func()
-	onScan           func(rootPath, path string)
-	onAnchoredHook   func(stage, rel string)
-	onSampleCurrent  func(rootID string)
-	onWorkUnit       func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
-	onStep           func(credentialStepRecord)
-	onWait           func(rootID, waitMode string)
-	onWaitEntered    func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner)
-	onPubWait        func(stream string)
+	files              *credentialFiles
+	access             keylock.Group
+	work               workscope.Group
+	events             activityPublisher
+	coverage           func(string) repochange.CredentialWatchCoverage
+	now                func() time.Time
+	after              func(time.Duration) <-chan time.Time
+	startupTimeout     time.Duration
+	transientBackoff   time.Duration
+	stop               func()
+	onScan             func(rootPath, path string)
+	onAnchoredHook     func(stage, rel string)
+	onSpellingRetained func(retained int)
+	onSampleCurrent    func(rootID string)
+	onWorkUnit         func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
+	onStep             func(credentialStepRecord)
+	onWait             func(rootID, waitMode string)
+	onWaitEntered      func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner)
+	onPubWait          func(stream string)
 
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
@@ -278,7 +279,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		replaced := false
 		for _, root := range roots {
-			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt, wait.ObserveRootWait)
+			withdrawn, err := c.index.await(ctx, root, newCredentialWaitActivity(c.index, wait, root), shownAt, wait.ObserveRootWait)
 			if err != nil {
 				return err
 			}
