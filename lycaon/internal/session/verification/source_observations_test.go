@@ -225,6 +225,11 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 	if len(obs2.PromotionPreviewHints) == 0 || obs2.PromotionPreviewHints[0].SubstitutesExactBaseCheck {
 		t.Fatalf("unexpected promotion preview hints: %+v", obs2.PromotionPreviewHints)
 	}
+	display := m.AssemblySourceObservations(ctx, sess, history)
+	if display == nil || len(display.Checks) != 1 || display.Checks[0].Match != SourceChanged ||
+		display.Checks[0].StaleReason != obs2.Checks[0].StaleReason || display.TrunkChanged == nil || len(display.PromotionPreviewHints) == 0 {
+		t.Fatal("assembly lost the observed invalidation or its provenance")
+	}
 	passedAfter, repairAfter, _ := m.GateState(ctx, sess, history)
 	if passedAfter || !repairAfter {
 		t.Fatalf("expected stale observed check to fail GateState (passed=%v repair=%v)", passedAfter, repairAfter)

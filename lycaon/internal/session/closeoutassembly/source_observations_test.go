@@ -42,36 +42,24 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	s := New(store, closeoutSession{}, closeoutSession{}, nil, nil)
 	s.SetSourceVerification(v)
 
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	stop := ledger.Snapshots.ObserveSurveys(func(sourcesnapshot.SurveyEvent) {
-		once.Do(func() { close(entered) })
-		<-release
-	})
-	defer stop()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sourceledger.VerificationState(ctx, ledger.Inventory, sess.WorkspacePath)
-	}()
-	defer func() { close(release); <-done }()
-	select {
-	case <-entered:
-	case <-done:
-		t.Fatal("source capture returned before its survey")
-	}
+	release := holdSourceSurvey(t, ledger, sess.WorkspacePath)
+	defer release()
 
 	var reads atomic.Int64
-	v.SetRevisionSource(func(context.Context, string) (string, string) {
+	countRead := func(context.Context, string) (string, string) {
 		reads.Add(1)
 		return "revision", "root"
-	})
+	}
+	v.SetRevisionSource(countRead)
 	assemble := func() string {
 		return s.SynthesisEvidenceForAssembly(ctx, sess, "", surface.ImplementSessionState{})
 	}
 	if got := assemble(); got != "" || reads.Load() != 0 {
 		t.Fatalf("empty history emitted evidence=%v or read source %d times", got != "", reads.Load())
+	}
+	v.SetRevisionSource(nil)
+	if got := assembleWhileSurveyHeld(t, s, sess); got != "" {
+		t.Fatal("empty history emitted evidence while the survey was held")
 	}
 	rec := evidence.Record{
 		GateType: string(evidence.GateTypeVerify), Slot: verification.VerifySlot, RunID: sess.ID,
@@ -80,6 +68,7 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 			"command": "test runner", "cwd": ".", "source_revision": "revision", "source_root_digest": "root"},
 	}
 	testutil.FailErr(t, "persist passing receipt", records.Append(ctx, v.EvidenceRootFor(sess), rec))
+	v.SetRevisionSource(countRead)
 	var out executionObservations
 	testutil.FailErr(t, "decode observations", json.Unmarshal([]byte(assemble()), &out))
 	if out.SourceChecks == nil || len(out.SourceChecks.Checks) != 1 {
@@ -89,8 +78,63 @@ func TestAssemblyKeepsHistoricalChecksIndependentOfSourceCapture(t *testing.T) {
 	if reads.Load() != 0 || check.Match != verification.SourceUnknown || check.Verdict != rec.GateVerdict {
 		t.Fatalf("unexpected history projection: reads=%d match=%s verdict=%s", reads.Load(), check.Match, check.Verdict)
 	}
+	v.SetRevisionSource(nil)
+	got := assembleWhileSurveyHeld(t, s, sess)
+	var projected executionObservations
+	testutil.FailErr(t, "decode held-survey projection", json.Unmarshal([]byte(got), &projected))
+	if projected.SourceChecks == nil || len(projected.SourceChecks.Checks) != 1 ||
+		projected.SourceChecks.Checks[0].Match != verification.SourceUnknown || projected.SourceChecks.Checks[0].Verdict != rec.GateVerdict {
+		t.Fatal("held survey changed historical evidence")
+	}
+
+	v.SetRevisionSource(func(context.Context, string) (string, string) {
+		if reads.Add(1) == 1 {
+			return "revision", "root"
+		}
+		return "changed", "root"
+	})
 	passed, repair, unverified := v.GateState(ctx, sess, nil)
 	if !passed || repair || unverified || reads.Load() != 1 {
 		t.Fatal("authoritative gate did not independently verify the receipt")
+	}
+	passed, repair, unverified = v.GateState(ctx, sess, nil)
+	if passed || !repair || unverified || reads.Load() != 2 {
+		t.Fatal("authoritative gate accepted a stale receipt")
+	}
+}
+
+func assembleWhileSurveyHeld(t *testing.T, s *Service, sess *api.Session) string {
+	t.Helper()
+	guard, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	got := s.SynthesisEvidenceForAssembly(guard, sess, "", surface.ImplementSessionState{})
+	testutil.FailErr(t, "assembly watchdog", guard.Err())
+	return got
+}
+
+func holdSourceSurvey(t *testing.T, ledger *sourceledger.Store, root string) func() {
+	t.Helper()
+	ctx := t.Context()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	stop := ledger.Snapshots.ObserveSurveys(func(sourcesnapshot.SurveyEvent) {
+		once.Do(func() { close(entered) })
+		<-release
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sourceledger.VerificationState(ctx, ledger.Inventory, root)
+	}()
+	finish := sync.OnceFunc(func() { close(release); <-done; stop() })
+	t.Cleanup(finish)
+	select {
+	case <-entered:
+		return finish
+	case <-done:
+		t.Fatal("source capture returned before its survey")
+		return finish
 	}
 }
