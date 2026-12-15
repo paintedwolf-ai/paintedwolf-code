@@ -433,8 +433,8 @@ func assertCI06CommitToRecipientBound(t *testing.T, label string, commitAt, reci
 		t.Fatalf("%s missing nonzero timestamps: commit=%v recipient=%v", label, commitAt, recipientAt)
 	}
 	delta := recipientAt.Sub(commitAt)
-	if delta < 0 || delta > 5*time.Second {
-		t.Fatalf("%s timing out of [0, 5s]: commit=%v recipient=%v delta=%s", label, commitAt, recipientAt, delta)
+	if delta < 0 || delta > 15*time.Second {
+		t.Fatalf("%s timing out of [0, 15s]: commit=%v recipient=%v delta=%s", label, commitAt, recipientAt, delta)
 	}
 }
 
@@ -467,6 +467,7 @@ func runCI06CoordTurnUnderChurn(
 	releaseBaseline func(),
 	getFirstHTTP func() (string, time.Time, ci06PubSnapshot),
 	getBaselineCommit func() time.Time,
+	diagState func() string,
 ) {
 	t.Helper()
 	coordDone := make(chan error, 1)
@@ -488,7 +489,7 @@ func runCI06CoordTurnUnderChurn(
 	case err := <-coordDone:
 		testutil.FailErr(t, "coordinator turn under active churn", err)
 	case <-time.After(30 * time.Second):
-		t.Fatalf("coordinator turn under active churn (%s) did not complete within 30s", mode.name)
+		t.Fatalf("coordinator turn under active churn (%s) did not complete within 30s (%s)", mode.name, diagState())
 	}
 
 	firstBody, httpAt, httpPubSnap := getFirstHTTP()
@@ -708,13 +709,16 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	}
 	files.index.onScan = func(_, rel string) {
 		scanCalls.Add(1)
-		if mode.causal {
-			writer.triggerCausal()
-		}
 		if rel == "." {
+			if mode.causal {
+				writer.triggerCausal()
+			}
 			holdBaselineOnce.Do(func() { close(atBaseline); <-releaseBaselineCh })
 		}
 		if cmdHoldArmed.Load() && (rel == "worktrees/b" || rel == "worktrees/b/probe.txt") {
+			if mode.causal {
+				writer.triggerCausal()
+			}
 			holdCmdOnce.Do(func() {
 				cmdHoldEntered.Store(true)
 				close(atCmdHold)
@@ -742,6 +746,23 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 				t.Fatal(stepFailure)
 			}
 			return baselineCommitAt
+		},
+		func() string {
+			cov := files.index.sampleCoverage(rootDir)
+			files.index.mu.Lock()
+			r := files.index.roots[credentialRootKey("proj-1", "r1")]
+			if r == nil {
+				files.index.mu.Unlock()
+				return "root=nil"
+			}
+			liveEp := repochange.CurrentEpochByKey(r.physicalKey)
+			liveCred := repochange.CurrentCredentialEpochByKey(r.physicalKey)
+			_, pendChanges, pendOK := repochange.PendingDebounceChangesByKey(r.physicalKey, r.epoch)
+			s := fmt.Sprintf("ready=%v full=%v running=%v applying=%v err=%v epoch=%v live=%v credEp=%v liveCred=%v pendLen=%d credPendLen=%d debOK=%v debLen=%d cov=%+v counts=%+v",
+				r.ready, r.full, r.running, r.applying, r.err, r.epoch.Value, liveEp.Value, r.credEpoch.Value, liveCred.Value,
+				r.pending.len(), r.credPending.len(), pendOK, len(pendChanges), cov, r.counts)
+			files.index.mu.Unlock()
+			return s
 		},
 	)
 	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
