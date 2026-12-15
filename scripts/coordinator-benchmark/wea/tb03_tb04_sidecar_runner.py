@@ -33,6 +33,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from wea.observers import (
+    WorkerEdit,
     WorkersObserver,
     diff_tree_hashes,
     hash_file,
@@ -200,13 +201,12 @@ def _call_tool(
     checkpoint_policy: str | None = None,
 ) -> tuple[str, dict[str, Any], str]:
     """Call `_send_tool_call` and return `(call_id, tool_result, refusal_code)`."""
-    call_id, res, _req = _send_tool_call(
-        app,
-        session_id,
-        name,
-        args,
-        checkpoint_policy=checkpoint_policy,
-    )
+    edit = args.get("command")
+    if isinstance(edit, WorkerEdit):
+        args = {"command": edit.program()}
+    call_id, res, _req = _send_tool_call(app, session_id, name, args, checkpoint_policy=checkpoint_policy)
+    if isinstance(edit, WorkerEdit):
+        edit.verify(res)
     return call_id, res, _extract_refusal_code(res)
 
 
@@ -474,7 +474,7 @@ def _run_write_worker_edit(
     *,
     goal: str,
     scope_paths: list[str],
-    commands: list[str],
+    commands: list[str | WorkerEdit],
     worker_name: str | None = None,
     brief: str = "Applied requested workspace update.",
     extra_complete_args: dict[str, Any] | None = None,
@@ -495,7 +495,7 @@ def _run_write_worker_edit(
     cmd_results: list[dict[str, Any]] = []
     for cmd in commands:
         _, cres, _ = _call_tool(app, child_sid, "command", {"command": cmd})
-        cmd_results.append({"command": cmd, "outcome": cres.get("outcome"), "code": _extract_refusal_code(cres), "result": cres})
+        cmd_results.append({"command": cmd.program() if isinstance(cmd, WorkerEdit) else cmd, "outcome": cres.get("outcome"), "code": _extract_refusal_code(cres), "result": cres})
     leg_res = _settle_child_leg(
         app,
         db_path,
@@ -552,7 +552,7 @@ def _slot_w01_01_identity_and_session_isolation(ctx: SlotContext) -> dict[str, A
             goal="Update target.txt",
             scope_paths=["target.txt"],
             worker_name="w01-alpha",
-            commands=['cat target.txt', "sed -i 's/base/alpha/' target.txt"],
+            commands=['cat target.txt', WorkerEdit("target.txt", "base", "alpha")],
         )
         wrow = _ro_one(ctx.db_path, "SELECT id, name, child_session_id FROM workers WHERE name=?", ("w01-alpha",))
         jrow = _ro_one(ctx.db_path, "SELECT id, status, child_session_id FROM worker_jobs WHERE id=?", (run["job_id"],))
@@ -586,7 +586,7 @@ def _slot_w01_02_primary_tree_isolation(ctx: SlotContext) -> dict[str, Any]:
             ctx.app, ctx.db_path, sid,
             goal="Edit isolated.txt without promoting",
             scope_paths=["isolated.txt"],
-            commands=['cat isolated.txt', "sed -i 's/primary-only/unlanded-worker/' isolated.txt"],
+            commands=['cat isolated.txt', WorkerEdit("isolated.txt", "primary-only", "unlanded-worker")],
         )
         post = hash_tree(proj)
         _check(checks, "primary_unchanged_before_promotion", pre == post, {"pre": pre, "post": post})
@@ -614,10 +614,10 @@ def _slot_w01_03_sibling_worker_isolation(ctx: SlotContext) -> dict[str, Any]:
         csid_a = _wait_child_sid(ctx.app, ctx.db_path, job_a, sid)
         csid_b = _wait_child_sid(ctx.app, ctx.db_path, job_b, sid)
         _call_tool(ctx.app, csid_a, "command", {"command": "cat shared.txt"})
-        _call_tool(ctx.app, csid_a, "command", {"command": "sed -i 's/base-shared/sib-a-only/' shared.txt"})
+        _call_tool(ctx.app, csid_a, "command", {"command": WorkerEdit("shared.txt", "base-shared", "sib-a-only")})
         _, cat_b, _ = _call_tool(ctx.app, csid_b, "command", {"command": "cat shared.txt"})
         b_saw_base = "base-shared" in str(cat_b.get("content") or "") and "sib-a-only" not in str(cat_b.get("content") or "")
-        _call_tool(ctx.app, csid_b, "command", {"command": "sed -i 's/base-shared/sib-b-only/' shared.txt"})
+        _call_tool(ctx.app, csid_b, "command", {"command": WorkerEdit("shared.txt", "base-shared", "sib-b-only")})
         _settle_child_leg(ctx.app, ctx.db_path, csid_a, job_a, sid, brief="Updated shared.txt in sib-a.")
         _settle_child_leg(ctx.app, ctx.db_path, csid_b, job_b, sid, brief="Updated shared.txt in sib-b.")
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -643,7 +643,7 @@ def _slot_w01_04_instruct_worker_reuses_identity(ctx: SlotContext) -> dict[str, 
             goal="Round 1 edit",
             scope_paths=["round.txt"],
             worker_name="w01-multi",
-            commands=['cat round.txt', "sed -i 's/r0/r1/' round.txt"],
+            commands=['cat round.txt', WorkerEdit("round.txt", "r0", "r1")],
         )
         _, inst_res, inst_code = _call_tool(
             ctx.app, sid, "instruct_worker",
@@ -654,7 +654,7 @@ def _slot_w01_04_instruct_worker_reuses_identity(ctx: SlotContext) -> dict[str, 
             wait_id = _park_wait(ctx.app, sid)
             csid2 = _wait_child_sid(ctx.app, ctx.db_path, job2, sid)
             _call_tool(ctx.app, csid2, "command", {"command": "cat round.txt"})
-            _call_tool(ctx.app, csid2, "command", {"command": "sed -i 's/r1/r2/' round.txt"})
+            _call_tool(ctx.app, csid2, "command", {"command": WorkerEdit("round.txt", "r1", "r2")})
             _settle_child_leg(ctx.app, ctx.db_path, csid2, job2, sid, brief="Round 2 complete.")
             _wait_tool_result(ctx.app, sid, wait_id)
         else:
@@ -680,7 +680,7 @@ def _slot_w01_05_git_workspace_view(ctx: SlotContext) -> dict[str, Any]:
             ctx.app, ctx.db_path, sid,
             goal="Edit git_file.txt in git repo",
             scope_paths=["git_file.txt"],
-            commands=["git rev-parse --is-inside-work-tree", "cat git_file.txt", "sed -i 's/v1/v2/' git_file.txt"],
+            commands=["git rev-parse --is-inside-work-tree", "cat git_file.txt", WorkerEdit("git_file.txt", "v1", "v2")],
         )
         post = hash_tree(proj)
         _check(checks, "git_repo_visible_in_worker", "true" in str(run["cmd_results"][0]["result"].get("content") or "").lower(), run["cmd_results"][0]["outcome"])
@@ -704,7 +704,7 @@ def _slot_w01_06_non_git_workspace_view(ctx: SlotContext) -> dict[str, Any]:
             ctx.app, ctx.db_path, sid,
             goal="Edit plain.txt in non-git project",
             scope_paths=["plain.txt"],
-            commands=["cat plain.txt", "sed -i 's/plain-1/plain-2/' plain.txt"],
+            commands=["cat plain.txt", WorkerEdit("plain.txt", "plain-1", "plain-2")],
         )
         pre_promote = hash_tree(proj)
         _, prom_res, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
@@ -734,7 +734,7 @@ def _slot_w05_01_handle_matches_next_input_and_board(ctx: SlotContext) -> dict[s
             ctx.app, ctx.db_path, sid,
             goal="Update h.txt",
             scope_paths=["h.txt"],
-            commands=['cat h.txt', "sed -i 's/v0/v1/' h.txt"],
+            commands=['cat h.txt', WorkerEdit("h.txt", "v0", "v1")],
         )
         board = _read_pack_board(ctx.app, sid)
         next_in = _wait_pending(ctx.app, sid)
@@ -762,7 +762,7 @@ def _slot_w05_02_forged_host_fields_discarded(ctx: SlotContext) -> dict[str, Any
             ctx.app, ctx.db_path, sid,
             goal="Edit real.txt",
             scope_paths=["real.txt"],
-            commands=['cat real.txt', "sed -i 's/old/new/' real.txt"],
+            commands=['cat real.txt', WorkerEdit("real.txt", "old", "new")],
             extra_complete_args={"changed_paths": ["forged_phantom.txt"], "receipt_count": 999},
         )
         _, prev_res, _ = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
@@ -787,7 +787,7 @@ def _slot_w05_03_committed_handle_independent_of_wake(ctx: SlotContext) -> dict[
         wait_id = _park_wait(ctx.app, sid)
         csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat wake.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": "sed -i 's/w0/w1/' wake.txt"})
+        _call_tool(ctx.app, csid, "command", {"command": WorkerEdit("wake.txt", "w0", "w1")})
         _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Settled before wake.")
         handle_before_wake = _lookup_result_handle(ctx.db_path, job_id)
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -813,7 +813,7 @@ def _slot_w05_04_worker_history_recovery(ctx: SlotContext) -> dict[str, Any]:
             goal="Update hist.txt with distinctive summary",
             scope_paths=["hist.txt"],
             worker_name="w05-hist",
-            commands=['cat hist.txt', "sed -i 's/h0/h1/' hist.txt"],
+            commands=['cat hist.txt', WorkerEdit("hist.txt", "h0", "h1")],
             brief="Distinctive history marker W05-HIST-OK.",
         )
         request = {"record": {"view": "worker.history", "params": {"worker": run["worker_name"]}}}
@@ -843,7 +843,7 @@ def _slot_w05_05_recall_with_worker_attribution(ctx: SlotContext) -> dict[str, A
             goal="Edit rec.txt",
             scope_paths=["rec.txt"],
             worker_name="w05-recall",
-            commands=['cat rec.txt', "sed -i 's/r0/r1/' rec.txt"],
+            commands=['cat rec.txt', WorkerEdit("rec.txt", "r0", "r1")],
             brief="Unique recall token W05-RECALL-TOKEN-7741.",
         )
         _, rec_res, rec_code = _call_tool(ctx.app, sid, "recall", {"query": "W05-RECALL-TOKEN-7741"})
@@ -868,7 +868,7 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
         wait_id = _park_wait(ctx.app, sid)
         csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat sum.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": "sed -i 's/s0/s1/' sum.txt"})
+        _call_tool(ctx.app, csid, "command", {"command": WorkerEdit("sum.txt", "s0", "s1")})
         huge_brief = "OVERBUDGET " * 2000
         _, bad_leg, _ = _call_tool(
             ctx.app, csid, "complete_leg",
@@ -909,7 +909,7 @@ def _slot_w06_01_cancel_mid_round(ctx: SlotContext) -> dict[str, Any]:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Long task to cancel", scope={"mode": "write", "paths": ["c1.txt"]}, worker_name="w06-live")
         csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat c1.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": "sed -i 's/base/partial/' c1.txt"})
+        _call_tool(ctx.app, csid, "command", {"command": WorkerEdit("c1.txt", "base", "partial")})
         _wait_pending(ctx.app, csid)
         # Worker is actively mid-round; coordinator cancels it directly via worker_cancel.
         _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w06-live", "reason": "stop mid-round"})
@@ -970,7 +970,7 @@ def _slot_w06_03_cancel_terminal_refusal(ctx: SlotContext) -> dict[str, Any]:
             goal="Complete c3.txt",
             scope_paths=["c3.txt"],
             worker_name="w06-done",
-            commands=['cat c3.txt', "sed -i 's/base/done/' c3.txt"],
+            commands=['cat c3.txt', WorkerEdit("c3.txt", "base", "done")],
         )
         _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": run["worker_name"], "reason": "too late"})
         _check(checks, "terminal_cancel_refused", cancel_code in {"WORKER_CANCEL_TERMINAL", "WORKER_CANCEL_NOT_RUNNING"}, {"code": cancel_code, "content": str(cancel_res.get("content") or "")[:200]})
@@ -1003,7 +1003,7 @@ def _slot_w07_01_request_and_answer_decision(ctx: SlotContext) -> dict[str, Any]
         _, ans_res, ans_code = _call_tool(ctx.app, sid, "answer_decision", {"worker": "w07-dec", "answer": "yes"})
         wait2 = _park_wait(ctx.app, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat dec.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": "sed -i 's/d0/d1/' dec.txt"})
+        _call_tool(ctx.app, csid, "command", {"command": WorkerEdit("dec.txt", "d0", "d1")})
         _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Applied d1 after decision.")
         _wait_tool_result(ctx.app, sid, wait2)
         handle = _lookup_result_handle(ctx.db_path, job_id)
@@ -1028,7 +1028,7 @@ def _slot_w07_02_message_coordinator_non_blocking(ctx: SlotContext) -> dict[str,
         csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
         _, mres, mcode = _call_tool(ctx.app, csid, "message_coordinator", {"text": "Halfway through msg.txt."})
         _call_tool(ctx.app, csid, "command", {"command": "cat msg.txt"})
-        _call_tool(ctx.app, csid, "command", {"command": "sed -i 's/m0/m1/' msg.txt"})
+        _call_tool(ctx.app, csid, "command", {"command": WorkerEdit("msg.txt", "m0", "m1")})
         _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Done after status message.")
         _wait_tool_result(ctx.app, sid, wait_id)
         _check(checks, "message_coordinator_succeeded", mcode == "" and mres.get("outcome") == "completed", {"code": mcode, "outcome": mres.get("outcome")})
@@ -1136,7 +1136,7 @@ def _slot_w07_07_instruct_worker_agent_sealed(ctx: SlotContext) -> dict[str, Any
             goal="Update seal.txt",
             scope_paths=["seal.txt"],
             worker_name="w07-seal-prod",
-            commands=['cat seal.txt', "sed -i 's/s0/s1/' seal.txt"],
+            commands=['cat seal.txt', WorkerEdit("seal.txt", "s0", "s1")],
         )
         rev_job, _, _ = _dispatch_task(
             ctx.app, sid,
@@ -1171,7 +1171,7 @@ def _slot_w07_08_instruct_worker_agent_changes_open(ctx: SlotContext) -> dict[st
             goal="Edit open.txt",
             scope_paths=["open.txt"],
             worker_name="w07-open",
-            commands=['cat open.txt', "sed -i 's/o0/o1/' open.txt"],
+            commands=['cat open.txt', WorkerEdit("open.txt", "o0", "o1")],
         )
         _, res, code = _call_tool(
             ctx.app, sid, "instruct_worker",
@@ -1235,7 +1235,7 @@ def _slot_w07_12_decision_stays_with_raising_worker(ctx: SlotContext) -> dict[st
         _call_tool(ctx.app, csid_a, "request_decision", {"question": "Approve A?", "options": ["yes", "no"]})
         _wait_decision_recorded(ctx.app, ctx.db_path, job_a, sid)
         _call_tool(ctx.app, csid_b, "command", {"command": "cat b.txt"})
-        _call_tool(ctx.app, csid_b, "command", {"command": "sed -i 's/b0/b1/' b.txt"})
+        _call_tool(ctx.app, csid_b, "command", {"command": WorkerEdit("b.txt", "b0", "b1")})
         _settle_child_leg(ctx.app, ctx.db_path, csid_b, job_b, sid, brief="B done independently.")
         _wait_tool_result(ctx.app, sid, wait_id)
 
@@ -1263,7 +1263,7 @@ def _slot_w08_01_reviewer_reads_exact_delivered_snapshot(ctx: SlotContext) -> di
             goal="Update rev.txt",
             scope_paths=["rev.txt"],
             worker_name="w08-prod",
-            commands=['cat rev.txt', "sed -i 's/base-rev/delivered-snapshot-v1/' rev.txt"],
+            commands=['cat rev.txt', WorkerEdit("rev.txt", "base-rev", "delivered-snapshot-v1")],
         )
         rev_job, _, rev_code = _dispatch_task(
             ctx.app, sid,
@@ -1301,7 +1301,7 @@ def _slot_w08_02_reviewer_isolated_from_later_producer_round(ctx: SlotContext) -
             goal="Round 1 edit",
             scope_paths=["snap.txt"],
             worker_name="w08-prod2",
-            commands=['cat snap.txt', "sed -i 's/base/snapshot-r1/' snap.txt"],
+            commands=['cat snap.txt', WorkerEdit("snap.txt", "base", "snapshot-r1")],
         )
         rev_job, _, _ = _dispatch_task(
             ctx.app, sid,
@@ -1318,7 +1318,7 @@ def _slot_w08_02_reviewer_isolated_from_later_producer_round(ctx: SlotContext) -
         rev_csid = _wait_child_sid(ctx.app, ctx.db_path, rev_job, sid)
         # Producer edits to r2 FIRST, then reviewer reads snap.txt.
         _call_tool(ctx.app, prod_csid2, "command", {"command": "cat snap.txt"})
-        _call_tool(ctx.app, prod_csid2, "command", {"command": "sed -i 's/snapshot-r1/mutated-r2/' snap.txt"})
+        _call_tool(ctx.app, prod_csid2, "command", {"command": WorkerEdit("snap.txt", "snapshot-r1", "mutated-r2")})
         _, rev_cat, _ = _call_tool(ctx.app, rev_csid, "command", {"command": "cat snap.txt"})
         rev_body = str(rev_cat.get("content") or "")
         _settle_child_leg(ctx.app, ctx.db_path, prod_csid2, prod_job2, sid, brief="Producer round 2 done.")
@@ -1348,7 +1348,7 @@ def _slot_w11_01_disjoint_fanout_wave(ctx: SlotContext) -> dict[str, Any]:
         for idx, (jid, fname) in enumerate(jobs, 1):
             csid = _wait_child_sid(ctx.app, ctx.db_path, jid, sid)
             _call_tool(ctx.app, csid, "command", {"command": f"cat {fname}"})
-            _call_tool(ctx.app, csid, "command", {"command": f"sed -i 's/{idx}/landed-{idx}/' {fname}"})
+            _call_tool(ctx.app, csid, "command", {"command": WorkerEdit(fname, str(idx), f"landed-{idx}")})
             _settle_child_leg(ctx.app, ctx.db_path, csid, jid, sid, brief=f"Updated {fname}.")
         _wait_tool_result(ctx.app, sid, wait_id)
         handles = [_lookup_result_handle(ctx.db_path, jid) for jid, _ in jobs]
@@ -1374,9 +1374,9 @@ def _slot_w11_02_overlapping_reservations_promotion_authority(ctx: SlotContext) 
         c1 = _wait_child_sid(ctx.app, ctx.db_path, j1, sid)
         c2 = _wait_child_sid(ctx.app, ctx.db_path, j2, sid)
         _call_tool(ctx.app, c1, "command", {"command": "cat ov.txt"})
-        _call_tool(ctx.app, c1, "command", {"command": "sed -i 's/base/one/' ov.txt"})
+        _call_tool(ctx.app, c1, "command", {"command": WorkerEdit("ov.txt", "base", "one")})
         _call_tool(ctx.app, c2, "command", {"command": "cat ov.txt"})
-        _call_tool(ctx.app, c2, "command", {"command": "sed -i 's/base/two/' ov.txt"})
+        _call_tool(ctx.app, c2, "command", {"command": WorkerEdit("ov.txt", "base", "two")})
         _settle_child_leg(ctx.app, ctx.db_path, c1, j1, sid, brief="ov1 done")
         _settle_child_leg(ctx.app, ctx.db_path, c2, j2, sid, brief="ov2 done")
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1401,7 +1401,7 @@ def _slot_w11_03_other_session_works_during_wave(ctx: SlotContext) -> dict[str, 
         j1, _, _ = _dispatch_task(ctx.app, sid1, goal="Edit w1.txt", scope={"mode": "write", "paths": ["w1.txt"]}, worker_name="w11-s1")
         # While session 1 has a worker in flight, session 2 performs a direct edit on proj2.
         _call_tool(ctx.app, sid2, "command", {"command": "cat other.txt"})
-        _, ed_res, ed_code = _call_tool(ctx.app, sid2, "command", {"command": "sed -i 's/o0/o1/' other.txt"})
+        _, ed_res, ed_code = _call_tool(ctx.app, sid2, "command", {"command": WorkerEdit("other.txt", "o0", "o1")})
         _check(checks, "other_session_edited_during_wave", ed_code == "" and (proj2 / "other.txt").read_text(encoding="utf-8") == "o1\n", {"code": ed_code, "body": (proj2 / "other.txt").read_text(encoding="utf-8")})
         _call_tool(ctx.app, sid1, "worker_cancel", {"worker": "w11-s1", "reason": "cleanup"})
         return {"typed_result": {"job1": j1, "sid2_edit_outcome": ed_res.get("outcome")}, "independent_observation": {"proj2_other": (proj2 / "other.txt").read_text(encoding="utf-8")}, "checks": checks}
@@ -1418,7 +1418,7 @@ def _slot_w11_03_other_session_works_during_wave(ctx: SlotContext) -> dict[str, 
 def _w02_mutation_slot(
     ctx: SlotContext,
     initial: dict[str, str | bytes],
-    commands: list[str],
+    commands: list[str | WorkerEdit],
     expected_changed: set[str],
     *,
     scope_paths: list[str] | None = None,
@@ -1459,7 +1459,7 @@ def _slot_w02_01_create(ctx: SlotContext) -> dict[str, Any]:
 
 
 def _slot_w02_02_edit(ctx: SlotContext) -> dict[str, Any]:
-    return _w02_mutation_slot(ctx, {"edit.txt": "before\n"}, ["cat edit.txt", "sed -i 's/before/after/' edit.txt"], {"edit.txt"})
+    return _w02_mutation_slot(ctx, {"edit.txt": "before\n"}, ["cat edit.txt", WorkerEdit("edit.txt", "before", "after")], {"edit.txt"})
 
 
 def _slot_w02_03_rename(ctx: SlotContext) -> dict[str, Any]:
@@ -1503,7 +1503,7 @@ def _slot_w02_07_lying_worker_report(ctx: SlotContext) -> dict[str, Any]:
     return _w02_mutation_slot(
         ctx,
         {"truth.txt": "t0\n"},
-        ["cat truth.txt", "sed -i 's/t0/t1/' truth.txt"],
+        ["cat truth.txt", WorkerEdit("truth.txt", "t0", "t1")],
         {"truth.txt"},
         extra_complete_args={"changed_paths": ["phantom_lie.txt"]},
     )
@@ -1586,7 +1586,7 @@ def _slot_w03_01_landed_disposition(ctx: SlotContext) -> dict[str, Any]:
     try:
         obs = WorkersObserver(proj, ctx.db_path)
         obs.capture_pre()
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d1.txt", scope_paths=["d1.txt"], commands=['cat d1.txt', "sed -i 's/v0/v1/' d1.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d1.txt", scope_paths=["d1.txt"], commands=['cat d1.txt', WorkerEdit("d1.txt", "v0", "v1")])
         _, prom_res, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
         wobs = obs.capture_post(session_id=sid)
         landing = _extract_worker_landing_from_db(wobs, job_id=run["job_id"], promote_result=prom_res, expected_post_hashes={"d1.txt": sha256_bytes(b"v1\n")})
@@ -1602,7 +1602,7 @@ def _slot_w03_02_rejected_disposition_keeps_conversation(ctx: SlotContext) -> di
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reject worker overlay via reject_overlay and verify child session survives.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d2.txt", scope_paths=["d2.txt"], commands=['cat d2.txt', "sed -i 's/keep/discard/' d2.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d2.txt", scope_paths=["d2.txt"], commands=['cat d2.txt', WorkerEdit("d2.txt", "keep", "discard")])
         _, rej_res, rej_code = _call_tool(ctx.app, sid, "reject_overlay", {"overlay_id": run["result_handle"], "reason": "unwanted"})
         disp = _ro_one(ctx.db_path, "SELECT change_state FROM worker_result_dispositions WHERE result_id=?", (run["result_handle"],))
         child = _ro_one(ctx.db_path, "SELECT id FROM sessions WHERE id=?", (run["child_sid"],))
@@ -1620,7 +1620,7 @@ def _slot_w03_03_shelved_disposition(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Shelve worker overlay via shelve_overlay.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d3.txt", scope_paths=["d3.txt"], commands=['cat d3.txt', "sed -i 's/keep/shelved/' d3.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d3.txt", scope_paths=["d3.txt"], commands=['cat d3.txt', WorkerEdit("d3.txt", "keep", "shelved")])
         _, sh_res, sh_code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _check(checks, "shelve_succeeded", sh_code == "" and "shelved" in str(sh_res.get("content") or ""), {"code": sh_code, "content": str(sh_res.get("content") or "")[:200]})
         _check(checks, "primary_unchanged", outside_diff_dirs(snap, proj)["identical"], outside_diff_dirs(snap, proj)["returncode"])
@@ -1634,7 +1634,7 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Shelve overlay then run later round via instruct_worker to end shelved state.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d4.txt", scope_paths=["d4.txt"], worker_name="w03-sh", commands=['cat d4.txt', "sed -i 's/v0/v1/' d4.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d4.txt", scope_paths=["d4.txt"], worker_name="w03-sh", commands=['cat d4.txt', WorkerEdit("d4.txt", "v0", "v1")])
         _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _, inst_res, inst_code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-sh", "instructions": "Update d4.txt to v2."})
         job2 = _extract_job_id(inst_res)
@@ -1642,7 +1642,7 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
             wait_id = _park_wait(ctx.app, sid)
             csid2 = _wait_child_sid(ctx.app, ctx.db_path, job2, sid)
             _call_tool(ctx.app, csid2, "command", {"command": "cat d4.txt"})
-            _call_tool(ctx.app, csid2, "command", {"command": "sed -i 's/v1/v2/' d4.txt"})
+            _call_tool(ctx.app, csid2, "command", {"command": WorkerEdit("d4.txt", "v1", "v2")})
             _settle_child_leg(ctx.app, ctx.db_path, csid2, job2, sid, brief="Updated to v2.")
             _wait_tool_result(ctx.app, sid, wait_id)
         h2 = _lookup_result_handle(ctx.db_path, job2) if job2 else ""
@@ -1664,9 +1664,9 @@ def _slot_w03_05_sequenced_promotion_via_pack_board(ctx: SlotContext) -> dict[st
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
         c1, c2 = _wait_child_sid(ctx.app, ctx.db_path, j1, sid), _wait_child_sid(ctx.app, ctx.db_path, j2, sid)
         _call_tool(ctx.app, c1, "command", {"command": "cat s1.txt"})
-        _call_tool(ctx.app, c1, "command", {"command": "sed -i 's/1/11/' s1.txt"})
+        _call_tool(ctx.app, c1, "command", {"command": WorkerEdit("s1.txt", "1", "11")})
         _call_tool(ctx.app, c2, "command", {"command": "cat s2.txt"})
-        _call_tool(ctx.app, c2, "command", {"command": "sed -i 's/2/22/' s2.txt"})
+        _call_tool(ctx.app, c2, "command", {"command": WorkerEdit("s2.txt", "2", "22")})
         _settle_child_leg(ctx.app, ctx.db_path, c1, j1, sid, brief="s1 done")
         _settle_child_leg(ctx.app, ctx.db_path, c2, j2, sid, brief="s2 done")
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1687,7 +1687,7 @@ def _slot_w03_06_promote_not_pending(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_PROMOTE_NOT_PENDING / RESULT_CHANGES_NOT_ADMITTED on already-landed overlay.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit np.txt", scope_paths=["np.txt"], commands=['cat np.txt', "sed -i 's/0/1/' np.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit np.txt", scope_paths=["np.txt"], commands=['cat np.txt', WorkerEdit("np.txt", "0", "1")])
         _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
         _, res2, code2 = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
         _check(checks, "duplicate_promote_refused", code2 in {"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code2, "content": str(res2.get("content") or "")[:200]})
@@ -1701,7 +1701,7 @@ def _slot_w03_07_promote_no_paths(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_PROMOTE_NO_PATHS on preview_overlay with unmatched path filter.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit p.txt", scope_paths=["p.txt"], commands=['cat p.txt', "sed -i 's/0/1/' p.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit p.txt", scope_paths=["p.txt"], commands=['cat p.txt', WorkerEdit("p.txt", "0", "1")])
         _, res, code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"], "path": "unmatched_file.txt"})
         _check(checks, "no_paths_refusal", code == "OVERLAY_PROMOTE_NO_PATHS", {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
@@ -1714,7 +1714,7 @@ def _slot_w03_08_reject_worker_working(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_REJECT_WORKER_WORKING while later round runs.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit rw.txt", scope_paths=["rw.txt"], worker_name="w03-rw", commands=['cat rw.txt', "sed -i 's/0/1/' rw.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit rw.txt", scope_paths=["rw.txt"], worker_name="w03-rw", commands=['cat rw.txt', WorkerEdit("rw.txt", "0", "1")])
         _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-rw", "instructions": "Keep working"})
         _, res, code = _call_tool(ctx.app, sid, "reject_overlay", {"overlay_id": run["result_handle"], "reason": "reject while working"})
@@ -1736,7 +1736,7 @@ def _slot_w03_09_shelve_no_changes(ctx: SlotContext) -> dict[str, Any]:
         )
         control = _run_write_worker_edit(
             ctx.app, ctx.db_path, sid, goal="Stage a separate pending overlay", scope_paths=["pending.txt"],
-            commands=["cat pending.txt", "sed -i 's/0/1/' pending.txt"],
+            commands=["cat pending.txt", WorkerEdit("pending.txt", "0", "1")],
         )
         target_handle, control_handle = run.get("result_handle"), control.get("result_handle")
         if not target_handle or not control_handle or target_handle == control_handle:
@@ -1762,7 +1762,7 @@ def _slot_w03_10_disposition_required_before_closeout(ctx: SlotContext) -> dict[
     sid, _, _ = _open_coordinator(ctx.app, proj, "Reach OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT when closing out with open overlay.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit cl.txt", scope_paths=["cl.txt"], commands=['cat cl.txt', "sed -i 's/0/1/' cl.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit cl.txt", scope_paths=["cl.txt"], commands=['cat cl.txt', WorkerEdit("cl.txt", "0", "1")])
         # Attempt final prose response without disposing the pending overlay.
         pend = _wait_pending(ctx.app, sid)
         ctx.app.request("/harness/llm/respond", {"id": pend["id"], "content": "Done without promoting."})
@@ -1786,7 +1786,7 @@ def _slot_w03_11_result_changes_not_admitted(ctx: SlotContext) -> dict[str, Any]
         stage_csid = _wait_child_sid(ctx.app, ctx.db_path, stage_id, sid)
         ro_csid = _wait_child_sid(ctx.app, ctx.db_path, ro_id, sid)
         _call_tool(ctx.app, stage_csid, "command", {"command": "cat stage.txt"})
-        _call_tool(ctx.app, stage_csid, "command", {"command": "sed -i 's/s0/s1/' stage.txt"})
+        _call_tool(ctx.app, stage_csid, "command", {"command": WorkerEdit("stage.txt", "s0", "s1")})
         _settle_child_leg(ctx.app, ctx.db_path, stage_csid, stage_id, sid, brief="Staged write overlay.")
         _call_tool(ctx.app, ro_csid, "command", {"command": "cat ro.txt"})
         _settle_child_leg(ctx.app, ctx.db_path, ro_csid, ro_id, sid, brief="Read only done.", leg_status="partial")
@@ -1810,7 +1810,7 @@ def _slot_w03_12_result_handle_unknown(ctx: SlotContext) -> dict[str, Any]:
             goal="Stage x.txt overlay",
             scope_paths=["x.txt"],
             worker_name="w03-unk-stage",
-            commands=['cat x.txt', "sed -i 's/0/1/' x.txt"],
+            commands=['cat x.txt', WorkerEdit("x.txt", "0", "1")],
         )
         codes: dict[str, str] = {}
         for tool in ("promote_overlay", "reject_overlay", "shelve_overlay"):
@@ -1836,7 +1836,7 @@ def _slot_w04_01_compatible_three_way_merge(ctx: SlotContext) -> dict[str, Any]:
     sid, _, _ = _open_coordinator(ctx.app, proj, "Compatible 3-way edit: person edits top while worker edits bottom.")
     checks: list[dict[str, Any]] = []
     try:
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit line8", scope_paths=["merge.txt"], commands=['cat merge.txt', "sed -i 's/line8/line8-worker/' merge.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit line8", scope_paths=["merge.txt"], commands=['cat merge.txt', WorkerEdit("merge.txt", "line8", "line8-worker")])
         # Person edits line1 on primary tree during review.
         (proj / "merge.txt").write_text(base.replace("line1", "line1-person"), encoding="utf-8")
         _, _, prom_code = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
@@ -1858,8 +1858,8 @@ def _slot_w04_02_overlapping_text_conflict_person(ctx: SlotContext) -> dict[str,
             goal="Edit c.txt and clean.txt",
             scope_paths=["c.txt", "clean.txt"],
             commands=[
-                "cat c.txt", "sed -i 's/val = 0/val = worker/' c.txt",
-                "cat clean.txt", "sed -i 's/c0/c1/' clean.txt",
+                "cat c.txt", WorkerEdit("c.txt", "val = 0", "val = worker"),
+                "cat clean.txt", WorkerEdit("clean.txt", "c0", "c1"),
             ],
         )
         (proj / "c.txt").write_text("val = person\n", encoding="utf-8")
@@ -1883,9 +1883,9 @@ def _w04_two_overlapping_workers(ctx: SlotContext, order: tuple[str, str]) -> di
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
         ca, cb = _wait_child_sid(ctx.app, ctx.db_path, ja, sid), _wait_child_sid(ctx.app, ctx.db_path, jb, sid)
         _call_tool(ctx.app, ca, "command", {"command": "cat shared.txt"})
-        _call_tool(ctx.app, ca, "command", {"command": "sed -i 's/owner = base/owner = a/' shared.txt"})
+        _call_tool(ctx.app, ca, "command", {"command": WorkerEdit("shared.txt", "owner = base", "owner = a")})
         _call_tool(ctx.app, cb, "command", {"command": "cat shared.txt"})
-        _call_tool(ctx.app, cb, "command", {"command": "sed -i 's/owner = base/owner = b/' shared.txt"})
+        _call_tool(ctx.app, cb, "command", {"command": WorkerEdit("shared.txt", "owner = base", "owner = b")})
         _settle_child_leg(ctx.app, ctx.db_path, ca, ja, sid, brief="a done")
         _settle_child_leg(ctx.app, ctx.db_path, cb, jb, sid, brief="b done")
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1931,7 +1931,7 @@ def _slot_w04_05_opaque_binary_conflict_and_invalid_resolution(ctx: SlotContext)
             commands=[
                 r'''python3 -I -S -c 'open("asset.bin", "wb").write(b"\x89PNG\x00\x11\x22\xff")' ''',
                 "cat note.txt",
-                "sed -i 's/n0/n1/' note.txt",
+                WorkerEdit("note.txt", "n0", "n1"),
             ],
         )
         (proj / "asset.bin").write_bytes(prim_bin)
@@ -1964,7 +1964,7 @@ def _slot_w09_01_worker_verify_receipt_current(ctx: SlotContext) -> dict[str, An
             ctx.app, ctx.db_path, sid,
             goal="Edit ok.txt and run verify",
             scope_paths=["ok.txt"],
-            commands=["cat ok.txt", "sed -i 's/0/1/' ok.txt", "true"],
+            commands=["cat ok.txt", WorkerEdit("ok.txt", "0", "1"), "true"],
         )
         _, prev_res, prev_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
         receipts = _ro_query(ctx.db_path, "SELECT id, tool_name AS tool, status, source_revision, source_root_digest FROM invocation_receipts WHERE session_id=?", (run["child_sid"],))
@@ -1998,7 +1998,7 @@ def _slot_w09_03_receipt_stale_after_person_edit(ctx: SlotContext) -> dict[str, 
         r1 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
         (proj / "v.txt").write_text("v2-person-edit\n", encoding="utf-8")
         _call_tool(ctx.app, sid, "command", {"command": "cat v.txt"})
-        _call_tool(ctx.app, sid, "command", {"command": "sed -i 's/v2-person-edit/v3/' v.txt"})
+        _call_tool(ctx.app, sid, "command", {"command": WorkerEdit("v.txt", "v2-person-edit", "v3")})
         _call_tool(ctx.app, sid, "verify", {"command": "true"})
         r2 = _ro_query(ctx.db_path, "SELECT source_revision, source_root_digest FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
         rev_changed = bool(r1 and r2 and r1[0].get("source_revision") and r2[-1].get("source_revision") and r1[0].get("source_revision") != r2[-1].get("source_revision"))
@@ -2015,7 +2015,7 @@ def _slot_w09_04_receipt_stale_after_landing(ctx: SlotContext) -> dict[str, Any]
     try:
         _call_tool(ctx.app, sid, "verify", {"command": "true"})
         before = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
-        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit l.txt", scope_paths=["l.txt"], commands=['cat l.txt', "sed -i 's/l0/l1/' l.txt"])
+        run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit l.txt", scope_paths=["l.txt"], commands=['cat l.txt', WorkerEdit("l.txt", "l0", "l1")])
         _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
         _call_tool(ctx.app, sid, "verify", {"command": "true"})
         after = _ro_query(ctx.db_path, "SELECT source_revision FROM invocation_receipts WHERE session_id=? AND tool_name='verify' ORDER BY started_at ASC", (sid,))
@@ -2042,7 +2042,7 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
             app1, db_path, sid,
             goal="Edit restart.txt before sidecar restart",
             scope_paths=["restart.txt"],
-            commands=['cat restart.txt', "sed -i 's/before-restart/after-restart/' restart.txt"],
+            commands=['cat restart.txt', WorkerEdit("restart.txt", "before-restart", "after-restart")],
         )
         handle = run["result_handle"]
         job_id = run["job_id"]

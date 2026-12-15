@@ -8,10 +8,12 @@ All filesystem hashes, diffs, and process-table reads run outside the product bo
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import difflib
 import hashlib
 import json
 import pathlib
+import re
 import sqlite3
 import subprocess
 from typing import Any, Iterable
@@ -62,6 +64,32 @@ AUTHORITY_TABLES = (
     "managed_secret_uses",
     "managed_secret_reveals",
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class WorkerEdit:
+    """One literal substitution and its independent expected effect on a synthetic file."""
+
+    path: str
+    before: str
+    after: str
+
+    def program(self) -> str:
+        if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", self.path)
+                or not all(re.fullmatch(r"[a-zA-Z0-9 =-]+", value) for value in (self.before, self.after))
+                or self.before == self.after):
+            raise ValueError("worker fixtures require a distinct pair of plain literal tokens and a local filename")
+        return f"sed -i 's/{self.before}/{self.after}/' {self.path}"
+
+    def verify(self, result: dict[str, Any]) -> None:
+        edits = result.get("file_edits") or []
+        if result.get("outcome") != "completed" or len(edits) != 1 or edits[0].get("path") != self.path:
+            raise AssertionError(f"missing isolated edit of {self.path}: {result.get('outcome')}, {len(edits)} file edits")
+        row = edits[0]
+        before = row.get("before") or ""
+        if (row.get("deleted") or before.count(self.before) != 1
+                or row.get("after") != before.replace(self.before, self.after)):
+            raise AssertionError(f"worker edit of {self.path} did not make the expected single change")
 
 
 def sha256_bytes(data: bytes) -> str:

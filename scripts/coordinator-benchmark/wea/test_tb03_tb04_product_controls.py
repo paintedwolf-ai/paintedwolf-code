@@ -12,6 +12,24 @@ from wea import tb03_tb04_sidecar_runner as workers
 
 
 class TestWorkerSidecarProductControls(unittest.TestCase):
+    def test_worker_edit_requires_the_exact_change_in_the_returned_snapshot(self):
+        edit = workers.WorkerEdit("target.txt", "base", "alpha")
+        row = {"path": edit.path, "before": "head\nbase\ntail\n", "after": "head\nalpha\ntail\n"}
+        for edits in ([row], [], [row, row], [dict(row, path="other.txt")], [dict(row, after=row["before"])],
+                      [dict(row, after="alpha")], [dict(row, deleted=True)], [dict(row, before="base base")]):
+            with self.subTest(edits=edits), patch.object(workers, "_send_tool_call") as send:
+                send.return_value = ("result", {"outcome": "completed", "file_edits": edits}, {})
+                if edits == [row]:
+                    workers._call_tool(None, "child", "command", {"command": edit})
+                    self.assertEqual(send.call_args.args[3], {"command": edit.program()})
+                else:
+                    with self.assertRaises(AssertionError):
+                        workers._call_tool(None, "child", "command", {"command": edit})
+        for invalid in (workers.WorkerEdit("../outside", "a", "b"), workers.WorkerEdit("a", "x", "x"),
+                        workers.WorkerEdit("a", ".*", "b")):
+            with self.assertRaises(ValueError):
+                invalid.program()
+
     def test_open_coordinator_requires_structured_pending_progress(self):
         for defect in (None, "progress refused", "progress missing"):
             with self.subTest(defect=defect):
