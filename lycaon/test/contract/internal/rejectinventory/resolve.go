@@ -84,6 +84,14 @@ func (s *scan) resolve(d funcDecl, expr ast.Expr, depth int) resolution {
 		return resolution{codes: []string{constant.StringVal(tv.Value)}}
 	}
 	switch e := expr.(type) {
+	case *ast.UnaryExpr:
+		if e.Op == token.AND {
+			return s.resolve(d, e.X, depth+1)
+		}
+	case *ast.CompositeLit:
+		if em, ok := s.emissionOf(p, e); ok {
+			return s.resolve(d, em.code, depth+1)
+		}
 	case *ast.SelectorExpr:
 		if sel, ok := p.TypesInfo.Selections[e]; ok && sel.Kind() == types.FieldVal {
 			return s.resolveFieldRead(declaringType(sel), e.Sel.Name)
@@ -107,6 +115,9 @@ func (s *scan) resolve(d funcDecl, expr ast.Expr, depth int) resolution {
 	case *ast.CallExpr:
 		return s.resolveCall(d, e, 0, depth)
 	case *ast.Ident:
+		if _, ok := p.TypesInfo.Uses[e].(*types.Nil); ok {
+			return resolution{}
+		}
 		return s.resolveLocal(d, e, depth+1)
 	}
 	return unresolved("expression has no typed producer")
