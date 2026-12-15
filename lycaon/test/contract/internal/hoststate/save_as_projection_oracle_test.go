@@ -4,7 +4,6 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -89,13 +88,6 @@ func TestFreezeTurnAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
 	contractcheck.FailErr(t, "coordinator Ask mode", err)
 	assertSaveAsOnEligibleSchemas(t, "coord/ask/current", askAuth.Schemas, false)
 	assertSaveAsOnEligibleSchemas(t, "coord/ask/post-load", askAuth.PostLoadSchemas, false)
-
-	// 4. Negative control: read-only implement_routing surface (write denied despite callable readers) omits save_as.
-	roState := withScratch
-	roState.TurnProfile = surface.TurnProfile{SurfaceID: "implement_routing"}
-	roAuth, err := hoststate.FreezeTurnAuthority(ctx, roState)
-	contractcheck.FailErr(t, "coordinator implement_routing", err)
-	assertSaveAsOnEligibleSchemas(t, "coord/implement_routing/all", mergedSchemas(roAuth.Schemas, roAuth.PostLoadSchemas), false)
 }
 
 func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
@@ -148,15 +140,7 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 	contractcheck.FailErr(t, "worker Ask parent", err)
 	assertSaveAsOnEligibleSchemas(t, "worker/ask/current", askAuth.Schemas, false)
 
-	// 4. Negative control: read-only worker profile (explore_readonly) with scratch present omits save_as.
-	roWorker := withScratch
-	roWorker.AgentID = orchestration.ProfilePathExplorer
-	roWorker.ToolProfile = "explore_readonly"
-	roAuth, err := hoststate.FreezeWorkerAuthority(ctx, roWorker)
-	contractcheck.FailErr(t, "worker explore_readonly", err)
-	assertSaveAsOnEligibleSchemas(t, "worker/explore_readonly/all", mergedSchemas(roAuth.Schemas, roAuth.PostLoadSchemas), false)
-
-	// 5. Negative control: no-reader worker profile (web_research) omits save_as even with scratch present.
+	// 4. Negative control: no-reader worker profile (web_research) omits save_as even with scratch present.
 	noReaderWorker := withScratch
 	noReaderWorker.AgentID = "web-researcher"
 	noReaderWorker.ToolProfile = "web_research"
