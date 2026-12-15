@@ -116,7 +116,7 @@ func (p *pageTransition) currentArtifact(ctx context.Context) progress.Verificat
 			}
 		}
 	case progress.VerificationArtifactFile:
-		// A page carries no file version, so a file objective matches nothing.
+		// A page carries no file version to match.
 	}
 	return progress.VerificationArtifact{}
 }

@@ -2,13 +2,17 @@ package worker
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
@@ -408,11 +412,60 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 	if issue == nil {
 		t.Fatal("expected syntax refusal, got nil")
 	}
-	rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData("job-render"), fmttr).Error()
+	data := issue.rejectData("job-render")
+	rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, data, fmttr).Error()
 	if !strings.Contains(rendered, "3 file(s) did not parse; 1 of them are in the paths this worker was asked to change.") {
 		t.Fatalf("rendered syntax refusal missing expected counts:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "`promote_overlay` with `drop`") {
-		t.Fatalf("rendered syntax refusal missing drop guidance:\n%s", rendered)
+	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
+	if err != nil {
+		t.Fatalf("oar.NewLoader: %v", err)
+	}
+	rules, err := loader.LoadEffectivePolicy()
+	if err != nil {
+		t.Fatalf("loader.LoadEffectivePolicy: %v", err)
+	}
+	rule, ok := rules.Get(OverlayPromoteSyntaxUnhealthyCode)
+	if !ok || rule == nil {
+		t.Fatalf("stock OAR rules missing %s", OverlayPromoteSyntaxUnhealthyCode)
+	}
+	gcOffered := oar.NewGuardContext()
+	gcOffered.Anchor = oar.AnchorToolRejected
+	gcOffered.Reach = toolreach.Offered([]string{"promote_overlay"})
+	gcOffered.PutRejectData(OverlayPromoteSyntaxUnhealthyCode, data)
+	offeredSteps := oar.ResolveNextSteps(t.Context(), rule, gcOffered)
+	if offeredSteps.Err != nil {
+		t.Fatalf("ResolveNextSteps (offered, syntax_error): unexpected error: %v", offeredSteps.Err)
+	}
+	if len(offeredSteps.Calls) != 1 || offeredSteps.Calls[0].Tool != "promote_overlay" {
+		t.Fatalf("ResolveNextSteps (offered, syntax_error) Calls = %+v, want single promote_overlay call", offeredSteps.Calls)
+	}
+	gcReadOnly := oar.NewGuardContext()
+	gcReadOnly.Anchor = oar.AnchorToolRejected
+	gcReadOnly.Reach = toolreach.Offered(nil)
+	gcReadOnly.PutRejectData(OverlayPromoteSyntaxUnhealthyCode, data)
+	readOnlySteps := oar.ResolveNextSteps(t.Context(), rule, gcReadOnly)
+	if readOnlySteps.Err != nil {
+		t.Fatalf("ResolveNextSteps (unreachable, syntax_error): unexpected error: %v", readOnlySteps.Err)
+	}
+	if len(readOnlySteps.Calls) != 0 {
+		t.Fatalf("ResolveNextSteps (unreachable, syntax_error) Calls = %+v, want none", readOnlySteps.Calls)
+	}
+	gcTimeout := oar.NewGuardContext()
+	gcTimeout.Anchor = oar.AnchorToolRejected
+	gcTimeout.Reach = toolreach.Offered([]string{"promote_overlay"})
+	gcTimeout.PutRejectData(OverlayPromoteSyntaxUnhealthyCode, map[string]any{
+		"path":               "src/b.go",
+		"parse_syntax_error": false,
+		"parse_timed_out":    true,
+		"parse_reason":       "timeout",
+		"parse_phase":        "merged",
+	})
+	timeoutSteps := oar.ResolveNextSteps(t.Context(), rule, gcTimeout)
+	if timeoutSteps.Err != nil {
+		t.Fatalf("ResolveNextSteps (offered, timeout): unexpected error: %v", timeoutSteps.Err)
+	}
+	if len(timeoutSteps.Calls) != 0 {
+		t.Fatalf("ResolveNextSteps (offered, timeout) Calls = %+v, want none", timeoutSteps.Calls)
 	}
 }

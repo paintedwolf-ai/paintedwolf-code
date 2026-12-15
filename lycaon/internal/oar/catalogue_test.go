@@ -231,6 +231,14 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 			if _, ok := val.(bool); !ok {
 				t.Errorf("published %q has Go type %T, want bool", factName, val)
 			}
+		case oarcore.TypeInt:
+			if _, ok := val.(int64); !ok {
+				t.Errorf("published %q has Go type %T, want int64", factName, val)
+			}
+		case oarcore.TypeDouble:
+			if _, ok := val.(float64); !ok {
+				t.Errorf("published %q has Go type %T, want float64", factName, val)
+			}
 		case oarcore.TypeListString:
 			if _, ok := val.([]string); !ok {
 				t.Errorf("published %q has Go type %T, want []string", factName, val)
@@ -238,6 +246,10 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 		case oarcore.TypeMap:
 			if _, ok := val.(map[string]any); !ok {
 				t.Errorf("published %q has Go type %T, want map[string]any", factName, val)
+			}
+		case oarcore.TypeListMap:
+			if _, ok := val.([]map[string]any); !ok {
+				t.Errorf("published %q has Go type %T, want []map[string]any", factName, val)
 			}
 		}
 	}

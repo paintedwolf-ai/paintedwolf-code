@@ -27,6 +27,86 @@ func run(args []string, stdout io.Writer) error {
 	return runWithManifest(args, stdout, nativemanifest.Load)
 }
 
+type generatedOutput struct {
+	path string
+	body []byte
+	hint string
+}
+
+func validateManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
+	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	// Grant scopes may name native or approval-catalog tools.
+	known := func(tool string) bool {
+		if cfg.HasTool(tool) {
+			return true
+		}
+		_, ok := cfg.Reversibility(tool)
+		return ok
+	}
+	retired := func(tool string) bool {
+		_, ok := retirements[tool]
+		return ok
+	}
+	for _, validate := range []func(func(string) bool) error{
+		cfg.ValidateGrantTargetScopes,
+		cfg.ValidateSpawnsProcess,
+		cfg.ValidateSurveyNeutral,
+		cfg.ValidateToolClasses,
+		cfg.ValidateBoundedInProcess,
+		cfg.ValidateChunkablePayload,
+		cfg.ValidateDetachAfterBudget,
+		cfg.ValidateSessionScope,
+		cfg.ValidateSocketArg,
+		cfg.ValidateCommandActivity,
+		cfg.ValidateSecretReferenceSurface,
+		cfg.ValidateSecretReferenceArgs,
+		cfg.ValidateGrantIdentityNeutralArgs,
+		cfg.ValidateMultiRoot,
+	} {
+		if err := validate(known); err != nil {
+			return err
+		}
+	}
+	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
+		return err
+	}
+	// Path mutations include host-produced tools without model schemas.
+	knownOrHostProduced := func(tool string) bool {
+		return known(tool) || cfg.HasHostProducedTool(tool)
+	}
+	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
+		return err
+	}
+	return cfg.ValidateMutatesContent(knownOrHostProduced)
+}
+
+func writeOrCheckOutputs(outputs []generatedOutput, check bool, stdout io.Writer) error {
+	if check {
+		for _, out := range outputs {
+			existing, err := os.ReadFile(out.path) // #nosec G304 -- path from Taskfile
+			if err != nil || string(existing) != string(out.body) {
+				return fmt.Errorf("stale %s (%s) — run ./task codegen:native-tool-contracts", out.path, out.hint)
+			}
+		}
+		_, err := fmt.Fprintln(stdout, "native tool contract codegen OK")
+		return err
+	}
+	for _, out := range outputs {
+		if err := os.MkdirAll(filepath.Dir(out.path), 0o750); err != nil {
+			return err
+		}
+		if err := os.WriteFile(out.path, out.body, 0o600); err != nil { // #nosec G306 -- generated artifact
+			return err
+		}
+		if _, err := fmt.Fprintln(stdout, "wrote", out.path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifest.Config, error)) error {
 	flags := flag.NewFlagSet("codegen-native-tool-contracts", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -54,84 +134,21 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	if err := cfg.ValidateToolContracts(); err != nil {
-		return err
-	}
-	// Grant scopes may name native or approval-catalog tools.
-	known := func(tool string) bool {
-		if cfg.HasTool(tool) {
-			return true
-		}
-		_, ok := cfg.Reversibility(tool)
-		return ok
-	}
-	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSpawnsProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSurveyNeutral(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateToolClasses(known); err != nil {
-		return err
-	}
-	retired := func(tool string) bool {
-		_, ok := retirements[tool]
-		return ok
-	}
-	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateBoundedInProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateChunkablePayload(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSessionScope(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSocketArg(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateCommandActivity(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
-		return err
-	}
-	// Path mutations include host-produced tools without model schemas.
-	knownOrHostProduced := func(tool string) bool {
-		return known(tool) || cfg.HasHostProducedTool(tool)
-	}
-	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMultiRoot(known); err != nil {
+	if err := validateManifest(cfg, retirements); err != nil {
 		return err
 	}
 
 	reversible, recoverable, irreversible := cfg.ToolsByTier()
 	reversibleOps, recoverableOps, irreversibleOps := cfg.OperationsByTier()
-	pathScoped := cfg.PathScopedTools()
-	commandScoped := cfg.CommandScopedTools()
-	processSpawning := cfg.ProcessSpawningTools()
-	pathMutating := cfg.PathMutatingTools()
-	goBody := renderGo(reversible, recoverable, irreversible, reversibleOps, recoverableOps, irreversibleOps, commandScoped, pathScoped, processSpawning, pathMutating)
+	goBody, err := gofmtSource(renderGo(
+		reversible, recoverable, irreversible,
+		reversibleOps, recoverableOps, irreversibleOps,
+		cfg.CommandScopedTools(), cfg.PathScopedTools(),
+		cfg.ProcessSpawningTools(), cfg.PathMutatingTools(),
+	))
+	if err != nil {
+		return err
+	}
 	contractBody, err := renderToolContracts(cfg, retirements)
 	if err != nil {
 		return err
@@ -144,17 +161,15 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	contractBody = append(contractBody, inspection...)
+	contractBody, err = gofmtSource(append(contractBody, inspection...))
+	if err != nil {
+		return err
+	}
 	httpTool, httpArguments, err := httpArgumentTable(cfg.ToolContractRows(), schemas)
 	if err != nil {
 		return err
 	}
-
-	goBody, err = gofmtSource(goBody)
-	if err != nil {
-		return err
-	}
-	contractBody, err = gofmtSource(contractBody)
+	httpArgumentsBody, err := gofmtSource(renderHTTPArguments(httpTool, httpArguments))
 	if err != nil {
 		return err
 	}
@@ -170,16 +185,8 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	httpArgumentsBody, err := gofmtSource(renderHTTPArguments(httpTool, httpArguments))
-	if err != nil {
-		return err
-	}
 
-	outputs := []struct {
-		path string
-		body []byte
-		hint string
-	}{
+	outputs := []generatedOutput{
 		{*outGo, goBody, "Go approval tiers"},
 		{*outContractGo, contractBody, "Go tool contracts"},
 		{*outConditionKindsGo, conditionKindsBody, "Go condition kinds"},
@@ -187,30 +194,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		{*outConditionKindsOpenAPI, renderConditionKindsOpenAPI(conditionKinds), "OpenAPI condition kinds"},
 		{*outHTTPArgumentsGo, httpArgumentsBody, "Go HTTP argument egress"},
 	}
-
-	if *check {
-		for _, out := range outputs {
-			existing, err := os.ReadFile(out.path) // #nosec G304 -- path from Taskfile
-			if err != nil || string(existing) != string(out.body) {
-				return fmt.Errorf("stale %s (%s) — run ./task codegen:native-tool-contracts", out.path, out.hint)
-			}
-		}
-		_, err := fmt.Fprintln(stdout, "native tool contract codegen OK")
-		return err
-	}
-
-	for _, out := range outputs {
-		if err := os.MkdirAll(filepath.Dir(out.path), 0o750); err != nil {
-			return err
-		}
-		if err := os.WriteFile(out.path, out.body, 0o600); err != nil { // #nosec G306 -- generated artifact
-			return err
-		}
-		if _, err := fmt.Fprintln(stdout, "wrote", out.path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeOrCheckOutputs(outputs, *check, stdout)
 }
 
 // gofmtSource canonicalizes generated Go before drift checks.
