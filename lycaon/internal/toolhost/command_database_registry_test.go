@@ -132,7 +132,7 @@ func composedRegistry(t *testing.T, python bool) {
 	checkQueryCitations(t, f)
 	ctx = sandbox.WithSessionID(ctx, f.Session)
 	j := databaseJourney{f: f, peer: peer, service: service, registry: registry, latest: &latest}
-	j.routes(t, ctx, func(route string, readOnly bool) *api.Session {
+	effective := j.routes(t, ctx, func(route string, readOnly bool) *api.Session {
 		if route == "agent" && sess.Mode != api.SessionModeAgent {
 			sess, err = session.SetMode(ctx, f.Session, api.SessionModeAgent)
 			testutil.FailErr(t, "enable agent", err)
@@ -141,6 +141,9 @@ func composedRegistry(t *testing.T, python bool) {
 		return sess
 	})
 	j.restrictedPeer(t, ctx, sess)
+	// Grant project writes without changing which source view owns saved.
+	defer f.Boundary.SetProfileSource(nil)
+	effective.WriteGlobs = nil
 	j.publication(t, ctx, sess, func(mode api.SessionMode) {
 		sess, err = session.SetMode(ctx, f.Session, mode)
 		testutil.FailErr(t, "mode change", err)
@@ -189,7 +192,7 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture,
 	}
 }
 
-func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure func(string, bool) *api.Session) {
+func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure func(string, bool) *api.Session) *sandbox.ToolProfile {
 	t.Helper()
 	f := j.f
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
@@ -229,6 +232,7 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 		}
 	}
 	j.checkReadRevocation(t, ctx, &effective)
+	return &effective
 }
 
 func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Session, engine *prompts.FileTemplateEngine, route string, arm prompts.DatabaseDiscovery, effective *sandbox.ToolProfile) ([]map[string]any, prompts.DatabaseClaim, string) {
@@ -460,7 +464,6 @@ func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess
 	if err := beforeMove.Guard(ctx, []string{peerEntry.Key}, func() error { t.Fatal("revived peer"); return nil }); err == nil {
 		t.Fatal("old frame regained a lost checkout")
 	}
-	f.Boundary.SetProfileSource(nil)
 }
 
 type databaseReviewJourney struct {
