@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,10 +46,13 @@ func (e *turnContextAssembler) agentsMDChainInject(ctx context.Context, sess *ap
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.Policies == nil {
 		return AgentsMDPolicyDelivery{}, nil
 	}
+	delivery, err := e.deps.AgentsMD.Policies(ctx, sess, history)
 	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
-		ctx = observability.WithPolicyIndexAbsentForAssembly(ctx)
+		// Keep overlay placement conservative for this assembly if the index
+		// was absent at Index time even when a background build publishes mid-assembly.
+		delivery.ActiveRootHasNested = true
 	}
-	return e.deps.AgentsMD.Policies(ctx, sess, history)
+	return delivery, err
 }
 
 // agentsMDRootInject projects active-root guidance for idle prefix preparation.
@@ -58,10 +60,11 @@ func (e *turnContextAssembler) agentsMDRootInject(ctx context.Context, sess *api
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.RootPolicies == nil {
 		return AgentsMDPolicyDelivery{}
 	}
+	delivery := e.deps.AgentsMD.RootPolicies(ctx, sess)
 	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
-		ctx = observability.WithPolicyIndexAbsentForAssembly(ctx)
+		delivery.ActiveRootHasNested = true
 	}
-	return e.deps.AgentsMD.RootPolicies(ctx, sess)
+	return delivery
 }
 
 // splitPreHistoryAgentsMDPolicies lifts the active root's stable policy blocks

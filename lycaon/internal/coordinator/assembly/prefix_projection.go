@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
-	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -54,7 +54,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if deps.Prompts == nil {
 		return nil, nil
 	}
-	ctx = observability.WithPolicyIndexReadOnly(ctx)
+	ctx = agentpolicy.WithReadOnlyProjection(ctx)
 	cache := &SessionPromptCache{}
 	prompt, contextAssembler := newAssemblyDomains(deps, cache)
 	prompt.seedState(frame.SessionState)

@@ -2,6 +2,7 @@ package policyindex
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -376,9 +377,14 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 			frame, err := prefixCoordCtx{}.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
 			testutil.FailErr(t, "build frame", err)
 
-			// 1. Cold idle BuildKnownPrefix initiates zero surveys and zero observed mutations.
+			// 1. Cold idle BuildKnownPrefix initiates zero builds (checked synchronously
+			// via buildSeq), zero surveys, and zero observed mutations.
+			buildSeqBefore := m.buildSeq.Load()
 			coldKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
 			testutil.FailErr(t, "cold BuildKnownPrefix", err)
+			if got := m.buildSeq.Load(); got != buildSeqBefore {
+				t.Fatalf("idle BuildKnownPrefix incremented buildSeq from %d to %d", buildSeqBefore, got)
+			}
 			if got := surveyCalls.Load(); got != 0 {
 				t.Fatalf("idle BuildKnownPrefix initiated %d surveys, want 0", got)
 			}
@@ -387,11 +393,27 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 			}
 
 			// 2. Cold real turn schedules warming without blocking on or joining the held survey,
-			// and matches cold BuildKnownPrefix across Role, Content, and PromptCacheBreakpoint.
+			// guarded by a harness watchdog so any join regression fails cleanly.
 			eng.BeginPromptTurn(sess.ID)
 			eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
-			coldLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
-			testutil.FailErr(t, "cold BuildCompletionMessages", err)
+			type liveRes struct {
+				msgs []api.Message
+				err  error
+			}
+			liveDone := make(chan liveRes, 1)
+			go func() {
+				msgs, lerr := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
+				liveDone <- liveRes{msgs: msgs, err: lerr}
+			}()
+			var coldLive []api.Message
+			select {
+			case r := <-liveDone:
+				testutil.FailErr(t, "cold BuildCompletionMessages", r.err)
+				coldLive = r.msgs
+			case <-time.After(5 * time.Second):
+				unblockSurvey()
+				t.Fatal("cold BuildCompletionMessages blocked on held policy survey")
+			}
 			select {
 			case <-surveyEntered:
 			case <-time.After(5 * time.Second):
@@ -406,25 +428,62 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 				}
 			}
 
-			// 3. Within-assembly coherence: if a background build publishes between Index
-			// and ProjectRoot/ResolveCurrent, activeRootHasNested stays conservative (true)
-			// for that cold assembly, while the next independent request sees the warm state.
+			// 3. Within-assembly coherence: publish via Warm after Index returns cold
+			// but before assembly calls ProjectRoot/ResolveCurrent. Both idle projection
+			// and live assembly must keep overlay placement conservative for that cold
+			// request, while the next independent warmed request uses the published state.
 			unblockSurvey()
-			m.Warm(t.Context(), sess)
-			if !m.activeRootHasNested(observability.WithPolicyIndexAbsentForAssembly(t.Context()), sess.ID, root) {
-				t.Fatal("activeRootHasNested failed to stay conservative under PolicyIndexAbsentForAssembly")
+			m.SetIndexLister(nil)
+			assertOverlayPlacement := func(label string, msgs []api.Message, expectPreHistory bool) {
+				t.Helper()
+				_, wire := projectAnthropicWire(t, msgs)
+				iOverlay := strings.Index(wire, "OVERLAY_POLICY_BASE")
+				iIntent := strings.Index(wire, "inspect")
+				if expectPreHistory {
+					if !(0 <= iOverlay && iOverlay < iIntent) {
+						t.Fatalf("%s: expected overlay promoted before history (overlay=%d intent=%d)", label, iOverlay, iIntent)
+					}
+					return
+				}
+				if iOverlay >= 0 && iOverlay < iIntent {
+					t.Fatalf("%s: overlay unexpectedly promoted before history on cold assembly (overlay=%d intent=%d)", label, iOverlay, iIntent)
+				}
 			}
-			if got := m.activeRootHasNested(t.Context(), sess.ID, root); got != withNested {
-				t.Fatalf("fresh warmed activeRootHasNested = %v, want %v", got, withNested)
+			midPublishIndex := func(ctx context.Context, s *api.Session) (api.Message, bool) {
+				msg, ok := m.Index(ctx, s)
+				if !ok {
+					m.Warm(context.Background(), s)
+				}
+				return msg, ok
 			}
 
-			// 4. Subsequent independent warm requests match BuildKnownPrefix == BuildCompletionMessages.
+			// 3a. Cold idle projection with mid-assembly publication stays conservative.
+			m.Forget(sess.ID)
+			engMidIdle := prefixAssemblyEngineWithIndex(t, m, midPublishIndex)
+			midIdleMsgs, err := engMidIdle.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
+			testutil.FailErr(t, "mid-publish cold BuildKnownPrefix", err)
+			assertOverlayPlacement("mid-publish cold BuildKnownPrefix", midIdleMsgs, false)
+
+			// 3b. Cold live assembly with mid-assembly publication stays conservative.
+			m.Forget(sess.ID)
+			engMidLive := prefixAssemblyEngineWithIndex(t, m, midPublishIndex)
+			engMidLive.BeginPromptTurn(sess.ID)
+			engMidLive.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
+			midLiveMsgs, err := engMidLive.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
+			testutil.FailErr(t, "mid-publish cold BuildCompletionMessages", err)
+			assertOverlayPlacement("mid-publish cold BuildCompletionMessages", midLiveMsgs, false)
+
+			// 4. Subsequent independent warm requests see the published state:
+			// overlay is promoted when !withNested, stays in tail when withNested,
+			// and BuildKnownPrefix == BuildCompletionMessages across Role/Content/Breakpoint.
 			warmKnown, err := eng.BuildKnownPrefix(t.Context(), sess, []api.Message{intent}, frame)
 			testutil.FailErr(t, "warm BuildKnownPrefix", err)
+			assertOverlayPlacement("warm BuildKnownPrefix", warmKnown, !withNested)
 			eng.BeginPromptTurn(sess.ID)
 			eng.SetTurnSurfaceID(sess.ID, surface.ResolveTurnProfile(frame.RunContext, sess, []api.Message{intent}).SurfaceID)
 			warmLive, err := eng.BuildCompletionMessages(t.Context(), sess, []api.Message{intent}, &frame)
 			testutil.FailErr(t, "warm BuildCompletionMessages", err)
+			assertOverlayPlacement("warm BuildCompletionMessages", warmLive, !withNested)
 			for i := range warmKnown {
 				if warmKnown[i].Role != warmLive[i].Role || warmKnown[i].Content != warmLive[i].Content || warmKnown[i].PromptCacheBreakpoint != warmLive[i].PromptCacheBreakpoint {
 					t.Fatalf("warm parity diverged at %d (breakpoint known=%q live=%q)", i, warmKnown[i].PromptCacheBreakpoint, warmLive[i].PromptCacheBreakpoint)

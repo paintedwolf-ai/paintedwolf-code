@@ -57,6 +57,11 @@ func (r *toggleRoots) Roots(ctx context.Context, sess *api.Session) ([]projectro
 
 func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 	t.Helper()
+	return prefixAssemblyEngineWithIndex(t, m, m.Index)
+}
+
+func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(context.Context, *api.Session) (api.Message, bool)) *assembly.AssemblyEngine {
+	t.Helper()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	m.SetRenderer(pe)
 	eng := &assembly.AssemblyEngine{}
@@ -67,7 +72,7 @@ func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 		CoordinatorFrame: prefixCoordCtx{},
 		TurnReader:       turnreadertest.Fixture{Lister: prompttest.CoordinatorTools}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
-			Index: m.Index,
+			Index: indexFn,
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := m.ResolveCurrent(ctx, sess, history)
 				return assembly.AgentsMDPolicyDelivery{

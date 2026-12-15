@@ -181,43 +181,6 @@ func PrepProgressMonitorFromContext(ctx context.Context) *PrepProgressMonitor {
 	return m
 }
 
-type policyIndexReadOnlyKey struct{}
-type policyIndexAbsentForAssemblyKey struct{}
-
-// WithPolicyIndexReadOnly marks an idle prefix projection context so policy
-// index reads consume only already-published snapshots without initiating
-// background workspace surveys.
-func WithPolicyIndexReadOnly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, policyIndexReadOnlyKey{}, true)
-}
-
-// PolicyIndexReadOnly reports whether ctx belongs to a read-only idle prefix
-// projection that must not schedule background policy index warming.
-func PolicyIndexReadOnly(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	v, _ := ctx.Value(policyIndexReadOnlyKey{}).(bool)
-	return v
-}
-
-// WithPolicyIndexAbsentForAssembly latches that the policy index was absent
-// during the Index step of the current assembly so subsequent nesting checks
-// in the same assembly stay coherent if a background build publishes mid-assembly.
-func WithPolicyIndexAbsentForAssembly(ctx context.Context) context.Context {
-	return context.WithValue(ctx, policyIndexAbsentForAssemblyKey{}, true)
-}
-
-// PolicyIndexAbsentForAssembly reports whether the current assembly already
-// observed an absent policy index.
-func PolicyIndexAbsentForAssembly(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	v, _ := ctx.Value(policyIndexAbsentForAssemblyKey{}).(bool)
-	return v
-}
-
 // WithoutPrepProgressMonitor detaches any foreground preparation monitor and
 // stall observer from ctx while preserving call identity and tracing metadata.
 // Independent background runners use this so they never compete with a
