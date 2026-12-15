@@ -41,11 +41,19 @@ type stubPublisher struct {
 	bodies  []string
 }
 
-func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPublishRequest) (string, bool) {
+func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.bodies = append(p.bodies, req.Body)
-	return p.pointer, p.ok
+	if !p.ok {
+		return sourcenav.PublishedReach{}
+	}
+	return sourcenav.PublishedReach{Path: p.pointer, Advance: func(_ context.Context, body string) bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.bodies = append(p.bodies, body)
+		return true
+	}}
 }
 
 func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
@@ -872,7 +880,8 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	}
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	svc := sourcenav.NewService(captures, manifests, nil)
+	pub := &stubPublisher{ok: true, pointer: "@output/reach/test.txt"}
+	svc := sourcenav.NewService(captures, manifests, pub)
 
 	writeIn := sourcenav.EvaluateInput{
 		SessionID: "s-bg",

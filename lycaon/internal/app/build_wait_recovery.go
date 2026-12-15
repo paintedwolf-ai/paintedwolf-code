@@ -49,13 +49,14 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					ScreenText:             screenText,
 				})
 				if b.sessions.Manager.ToolPolicy != nil {
-					var manifests sourcenav.ManifestProvider
+					var manifests workspaceManifestProvider
 					if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && b.sessions.Manager.Workspace != nil {
 						manifests = workspaceManifestProvider{
 							getSession: b.storage.Sessions.Sessions.Get,
 							getRoots:   b.sessions.Manager.Workspace.Roots,
 						}
 					}
+					outputViews.SetReachAuthorizer(manifests.authorizeReach)
 					publisher := outputReachPublisher{
 						dataDir:     b.storage.Directory,
 						outputViews: outputViews,

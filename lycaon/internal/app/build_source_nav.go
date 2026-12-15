@@ -2,16 +2,22 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -25,48 +31,91 @@ type outputReachPublisher struct {
 	screenText  func(ctx context.Context, sessionID, text string) (string, error)
 }
 
-func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) (string, bool) {
-	if ctx.Err() != nil || p.outputViews == nil || p.screenText == nil || strings.TrimSpace(p.dataDir) == "" {
-		return "", false
+func reachAuthority(rootID, rootPath string) string {
+	return fmt.Sprintf("reach:%x:", sha256.Sum256([]byte(rootID+"\x00"+rootPath)))
+}
+
+// authorizeReach rechecks current grants, never catalog freshness. Ordinary
+// edits must not substitute newer source bytes into a pinned occurrence.
+func (p workspaceManifestProvider) authorizeReach(ctx context.Context, v outputviews.View) (bool, error) {
+	if p.getSession == nil || p.getRoots == nil {
+		return false, nil
 	}
-	sessionID := strings.TrimSpace(req.SessionID)
-	projectID := strings.TrimSpace(req.ProjectID)
-	outputDir := strings.TrimSpace(req.SessionOutputDir)
-	if sessionID == "" || projectID == "" || outputDir == "" || req.Body == "" {
-		return "", false
-	}
-	screened, err := p.screenText(ctx, sessionID, req.Body)
-	if err != nil || ctx.Err() != nil {
-		return "", false
-	}
-	hostDataDir := project.HostDataDir(p.dataDir, projectID)
-	if hostDataDir == "" {
-		return "", false
-	}
-	_, _ = project.EnsureHostDataDir(p.dataDir, projectID)
-	blobRel, sha, err := tooloutput.WriteAdvisoryDetailBlob(ctx, hostDataDir, tooloutput.Screened(screened))
-	if err != nil || ctx.Err() != nil {
-		return "", false
-	}
-	occKey := fmt.Sprintf("reach:%s:%s:%s:%d:%s", req.Policy, req.ScopeID, req.ViewID, req.Generation, sha[:12])
-	view, err := p.outputViews.Publish(ctx, outputviews.PublishRequest{
-		SessionID:      sessionID,
-		ProjectID:      projectID,
-		OccurrenceKey:  occKey,
-		ToolName:       req.Policy,
-		BlobRelPath:    blobRel,
-		BlobSHA256:     sha,
-		Representation: "text",
-		Complete:       true,
-		RetainedBytes:  int64(len(screened)),
-		OriginalBytes:  int64(len(req.Body)),
-		Origin:         "reach",
-		OutputDir:      outputDir,
-	})
+	sess, err := p.getSession(ctx, v.SessionID)
 	if err != nil {
-		return "", false
+		return false, err
 	}
-	return view.OutputPath, true
+	if sess == nil || sess.ID != v.SessionID || sess.ProjectID != v.ProjectID || sess.IsWorkerChild() {
+		return false, nil
+	}
+	roots, err := p.getRoots(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+
+	for _, root := range roots {
+		if root.ID != "" && root.Path != "" && strings.HasPrefix(v.OccurrenceKey, reachAuthority(root.ID, root.Path)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (p outputReachPublisher) stageBlob(ctx context.Context, req *outputviews.PublishRequest, body string) bool {
+	screened, err := p.screenText(ctx, req.SessionID, body)
+	if err != nil || ctx.Err() != nil || screened == "" {
+		return false
+	}
+	hostDir := project.HostDataDir(p.dataDir, req.ProjectID)
+	if hostDir == "" {
+		return false
+	}
+	req.BlobRelPath, req.BlobSHA256, err = tooloutput.WriteAdvisoryDetailBlob(ctx, hostDir, tooloutput.Screened(screened))
+	req.RetainedBytes = int64(len(screened))
+	req.OriginalBytes = int64(len(body))
+	return err == nil && ctx.Err() == nil
+}
+
+func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+	if ctx.Err() != nil || p.outputViews == nil || p.screenText == nil || strings.TrimSpace(p.dataDir) == "" ||
+		req.SessionID == "" || req.ProjectID == "" || req.ScopeID != req.ProjectID || req.ViewID != "primary" || req.RootID == "" || req.RootPath == "" || req.SessionOutputDir == "" || req.Body == "" {
+		return sourcenav.PublishedReach{}
+	}
+	if _, err := project.EnsureHostDataDir(p.dataDir, req.ProjectID); err != nil {
+		return sourcenav.PublishedReach{}
+	}
+	binding := outputviews.PublishRequest{
+		SessionID: req.SessionID, ProjectID: req.ProjectID, OccurrenceKey: reachAuthority(req.RootID, req.RootPath) + uuid.NewString(),
+		ToolName: req.Policy, Representation: "text", Complete: true, Origin: "reach", OutputDir: req.SessionOutputDir,
+	}
+	if !p.stageBlob(ctx, &binding, req.Body) {
+		return sourcenav.PublishedReach{}
+	}
+	view, err := p.outputViews.Publish(ctx, binding)
+	if err != nil {
+		return sourcenav.PublishedReach{}
+	}
+	// The subscriber owns the mutable generation. Withdrawal uses only the
+	// immutable identity and may run concurrently with a final write.
+	session, host, dir := view.SessionID, view.HostID, binding.OutputDir
+	return sourcenav.PublishedReach{Path: view.OutputPath,
+		Advance: func(ctx context.Context, body string) bool {
+			if !p.stageBlob(ctx, &binding, body) {
+				return false
+			}
+			next, err := p.outputViews.AdvanceReach(ctx, view, binding)
+			if err != nil {
+				return false
+			}
+			view = next
+			return true
+		},
+		Withdraw: func() {
+			if err := p.outputViews.EvictView(context.Background(), session, host, dir); err != nil {
+				slog.Warn("withdraw reach view", "session_id", session, "host_id", host, "error", err)
+			}
+		},
+	}
 }
 
 // workspaceManifestProvider builds a snapshot-bound navcapture.CaptureManifest
@@ -126,11 +175,34 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	if currentFn == nil {
 		currentFn = sourcecatalog.Process().Current
 	}
+	started := time.Now().UnixNano()
+	epoch := repochange.CurrentEpoch(targetRoot.Path)
 	snap := currentFn(ctx, meta.ProjectID, []sourcecatalog.Root{{ID: targetRoot.ID, Path: targetRoot.Path}})
 	if ctx.Err() != nil {
 		return navcapture.CaptureManifest{}, false
 	}
 
+	manifest := reachManifest(ctx, meta.ProjectID, targetRoot, snap)
+	if snap.State == sourcecatalog.StateWarming {
+		projectID := meta.ProjectID
+		manifest.AwaitFirst = func(wait context.Context) (navcapture.CaptureManifest, bool) {
+			ready, ok := snap.AwaitFirst(wait)
+			if !ok || ready.Epochs[targetRoot.ID] != epoch || !repochange.EpochCurrent(targetRoot.Path, epoch) {
+				return navcapture.CaptureManifest{}, false
+			}
+			// An external editor may beat the watcher. Never bind a source whose
+			// change time postdates this operation, even on the first enumeration.
+			for _, entry := range ready.Entries {
+				if !entry.IsDir && !entry.IsSymlink && entry.Version.Changed > started {
+					return navcapture.CaptureManifest{}, false
+				}
+			}
+			return reachManifest(wait, projectID, targetRoot, ready), wait.Err() == nil
+		}
+	}
+	return manifest, ctx.Err() == nil
+}
+func reachManifest(ctx context.Context, projectID string, targetRoot projectroot.RootRef, snap sourcecatalog.Snapshot) navcapture.CaptureManifest {
 	enumerated := snap.State == sourcecatalog.StateReady && !snap.RootBoundary && !snap.Moving
 	incompleteReason := ""
 	if !enumerated {
@@ -186,12 +258,13 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 		})
 	}
 	return navcapture.CaptureManifest{
-		ScopeID:          meta.ProjectID,
+		RootPath:         targetRoot.Path,
+		ScopeID:          projectID,
 		RootID:           targetRoot.ID,
-		ViewID:           reqViewID,
+		ViewID:           "primary",
 		Revision:         snap.Revision,
 		Enumerated:       enumerated,
 		IncompleteReason: incompleteReason,
 		Files:            files,
-	}, true
+	}
 }

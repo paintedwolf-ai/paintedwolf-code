@@ -39,6 +39,8 @@ type PinnedFile struct {
 // CaptureManifest is an immutable snapshot manifest binding scope, root, view,
 // revision, enumeration completeness, and authorized files.
 type CaptureManifest struct {
+	AwaitFirst       func(context.Context) (CaptureManifest, bool)
+	RootPath         string
 	ScopeID          string
 	RootID           string
 	ViewID           string
@@ -107,15 +109,17 @@ type ReachAmbiguity struct {
 
 // ReachResult is one immutable atomic generation of snapshot-bound reach facts.
 type ReachResult struct {
-	Generation    uint64
-	ScopeID       string
-	ViewID        string
-	Revision      uint64
-	Coverage      ReachCoverage
-	Ambiguity     ReachAmbiguity
-	DistinctFiles int
-	DistinctSites int
-	Rows          []ReachRow
+	ScopeGeneration uint64
+	Finished        bool
+	Generation      uint64
+	ScopeID         string
+	ViewID          string
+	Revision        uint64
+	Coverage        ReachCoverage
+	Ambiguity       ReachAmbiguity
+	DistinctFiles   int
+	DistinctSites   int
+	Rows            []ReachRow
 }
 
 // LookupReach evaluates a bounded reach query against req.Manifest, reusing
@@ -124,7 +128,7 @@ type ReachResult struct {
 func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) ReachResult {
 	var startGen uint64
 	if idx != nil {
-		startGen = idx.scopeInvalidationGen(req.Manifest.ScopeID)
+		startGen = idx.ScopeInvalidationGen(req.Manifest.ScopeID)
 	}
 	role := req.Role
 	if role == "" {
@@ -132,6 +136,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	}
 	family := filekind.LanguageFamily(req.Language)
 	res := newInitialReachResult(req.Manifest, family, role)
+	res.ScopeGeneration = startGen
 
 	if role == ReachRoleCall && !filekind.IsCallableLanguage(req.Language) {
 		res.Coverage.NonCallableGrammar = true

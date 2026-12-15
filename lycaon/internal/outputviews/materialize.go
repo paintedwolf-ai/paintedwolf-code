@@ -65,6 +65,8 @@ func (m *Manager) verifyAndRepairCommitted(ctx context.Context, sessionID, outpu
 	if sessionID == "" || outputDir == "" {
 		return ErrOutputViewUnavailable
 	}
+	unlock := m.lockView(sessionID, relPath)
+	defer unlock()
 	view, found, err := m.lookupByRelPath(ctx, sessionID, relPath)
 	if err != nil {
 		return err
@@ -72,8 +74,9 @@ func (m *Manager) verifyAndRepairCommitted(ctx context.Context, sessionID, outpu
 	if !found {
 		return ErrOutputViewNotFound
 	}
-	unlock := m.lockView(sessionID, relPath)
-	defer unlock()
+	if err := m.checkReachLocked(ctx, view, outputDir); err != nil {
+		return err
+	}
 	return m.verifyAndRepairLocked(ctx, view, outputDir, true)
 }
 
@@ -95,6 +98,19 @@ func (m *Manager) EnsureSessionViews(ctx context.Context, sessionID, outputDir s
 	}
 	for _, view := range views {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if view.Origin == "reach" {
+			// A cached stat proves neither the current generation nor live permission.
+			err := m.verifyAndRepairCommitted(ctx, sessionID, outputDir, view.RelPath)
+			if err == nil || errors.Is(err, ErrOutputViewNotFound) {
+				continue
+			}
+			if errors.Is(err, ErrOutputViewUnavailable) {
+				if _, statErr := os.Lstat(filepath.Join(outputDir, filepath.FromSlash(view.RelPath))); errors.Is(statErr, fs.ErrNotExist) {
+					continue
+				}
+			}
 			return err
 		}
 		if m.matchesCanonicalCached(view, outputDir) {

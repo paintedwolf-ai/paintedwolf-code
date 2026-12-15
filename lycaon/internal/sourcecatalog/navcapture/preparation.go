@@ -106,6 +106,7 @@ func (b *snapshotBuild) invalidate() {
 // ReachPreparation is one incremental selection view (target names, role,
 // exclusions) attached to a shared snapshotBuild.
 type ReachPreparation struct {
+	eligible           func() int
 	mu                 sync.Mutex
 	build              *snapshotBuild
 	req                ReachRequest
@@ -158,6 +159,9 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		done:           make(chan struct{}),
 	}
 
+	sub.eligible = sync.OnceValue(func() int {
+		return countRemainingEligible(sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
+	})
 	req.addExcludedDeclarations(sub.visibleDecls, sub.normTargets)
 	sub.req.ExcludedDeclarations = nil
 
@@ -258,9 +262,9 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 			return
 		}
 		for _, cf := range prior {
-			if ctx.Err() != nil || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
+			if ctx.Err() != nil || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
 				release()
-				sub.finishCatchup(idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen, ctx.Err() != nil)
+				sub.finishCatchup(idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen, ctx.Err() != nil)
 				return
 			}
 			var outcome snapshotFileOutcome
@@ -396,8 +400,8 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	build.mu.Unlock()
 
 	for _, item := range items {
-		if ctx.Err() != nil || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
-			finishBuildCanceled(build, idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen)
+		if ctx.Err() != nil || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
+			finishBuildCanceled(build, idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen)
 			return
 		}
 		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
@@ -424,8 +428,11 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 			return
 		}
 
+		// Do not acquire the index mutex under build.mu. A new subscriber
+		// takes those locks in the opposite order.
+		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
 		build.mu.Lock()
-		if build.invalidated || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
+		if build.closed || build.invalidated || fenced {
 			build.invalidated = true
 			build.completed = nil
 			build.partialWhy = "scope_invalidated"
@@ -526,7 +533,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	}
 	captured, parseErr := idx.lookupOrParse(ctx, build.invalidationGen, key, reader, analyzer)
 	if parseErr != nil {
-		if errors.Is(parseErr, ErrScopeInvalidated) || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
+		if errors.Is(parseErr, ErrScopeInvalidated) || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			return outcome, true, false
 		}
 		if ctx.Err() != nil {
