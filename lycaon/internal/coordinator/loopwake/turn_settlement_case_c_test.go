@@ -1004,10 +1004,12 @@ func TestCaseC_LivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *test
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
 	}
 
-	// Attempt 3 on the exact same unchanged state: exhausts bound and surfaces honest blockage.
-	cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
-	if cont != UserTurnSettled {
-		t.Fatalf("attempt 3: continuation = %v, want UserTurnSettled (bounded honest blockage)", cont)
+	// Repeated settlement of unchanged work reports exhaustion once.
+	for range 2 {
+		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+		if cont != UserTurnSettled {
+			t.Fatalf("exhausted continuation = %v, want UserTurnSettled", cont)
+		}
 	}
 	if blockedCount.Load() != 1 {
 		t.Fatalf("OnSettlementBlocked count = %d, want 1", blockedCount.Load())

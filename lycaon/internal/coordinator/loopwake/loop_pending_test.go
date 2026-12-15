@@ -69,27 +69,34 @@ func TestContinuationOwnsSettlementAcrossHoldRelease(t *testing.T) {
 
 func TestCancelledAdmissionCannotResurrectSettlementRecovery(t *testing.T) {
 	for _, reason := range []api.WakeReason{api.WakeReasonSessionClosed, api.WakeReasonUserStopped, api.WakeReasonRewound} {
-		t.Run(string(reason), func(t *testing.T) {
-			h := newWholeSetHarness(t, "session")
-			deps := h.loop.Admission.loopDeps()
-			original := deps.GetSession
-			deps.GetSession = func(context.Context, string) (*api.Session, error) {
-				h.loop.Nudges.ClearPending(h.sessionID, reason)
-				return nil, errors.New("cancelled admission")
-			}
-			h.loop.Admission.setDeps(deps)
-			facts := TurnSettlementFacts{RunID: "run-1", OpenRequiredProgress: true}
-			result := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
-			if result != UserTurnContinues || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) || h.promptCount.Load() != 0 {
-				t.Fatalf("cancelled admission = %v, pending = %t, prompts = %d", result, h.loop.Nudges.HasPendingLoopWakes(h.sessionID), h.promptCount.Load())
-			}
-			deps.GetSession = original
-			h.loop.Admission.setDeps(deps)
-			h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
-			h.loop.Turns.WaitForAsyncTurns(t.Context())
-			if h.promptCount.Load() != 1 || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
-				t.Fatalf("successor prompts = %d, pending = %t", h.promptCount.Load(), h.loop.Nudges.HasPendingLoopWakes(h.sessionID))
-			}
-		})
+		for _, outcome := range []string{"success", "failure"} {
+			t.Run(string(reason)+"/"+outcome, func(t *testing.T) {
+				h := newWholeSetHarness(t, "session")
+				deps := h.loop.Admission.loopDeps()
+				original := deps.GetSession
+				deps.GetSession = func(ctx context.Context, id string) (*api.Session, error) {
+					h.loop.Nudges.ClearPending(id, reason)
+					if outcome == "failure" {
+						return nil, errors.New("cancelled admission")
+					}
+					return original(ctx, id)
+				}
+				h.loop.Admission.setDeps(deps)
+				facts := TurnSettlementFacts{RunID: "run-1", OpenRequiredProgress: true}
+				result := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+				if result != UserTurnContinues || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) || h.promptCount.Load() != 0 {
+					t.Fatalf("cancelled admission = %v, pending = %t, prompts = %d", result, h.loop.Nudges.HasPendingLoopWakes(h.sessionID), h.promptCount.Load())
+				}
+				deps.GetSession = original
+				h.loop.Admission.setDeps(deps)
+				for range defaultMaxUnchangedContinuations {
+					h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+					h.loop.Turns.WaitForAsyncTurns(t.Context())
+				}
+				if h.promptCount.Load() != defaultMaxUnchangedContinuations || h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+					t.Fatalf("successor prompts = %d, pending = %t", h.promptCount.Load(), h.loop.Nudges.HasPendingLoopWakes(h.sessionID))
+				}
+			})
+		}
 	}
 }

@@ -48,12 +48,13 @@ type pendingLoopWake struct {
 }
 
 type sessionNudgeQueue struct {
-	mu       sync.Mutex
-	nudges   []pendingLoopWake
-	deferred []pendingLoopWake
-	held     []pendingLoopWake
-	closed   api.WakeReason
-	retry    completionRetryState
+	mu           sync.Mutex
+	nudges       []pendingLoopWake
+	deferred     []pendingLoopWake
+	held         []pendingLoopWake
+	closed       api.WakeReason
+	retry        completionRetryState
+	continuation settlementContinuationState
 }
 
 func (q *sessionNudgeQueue) push(n pendingLoopWake) {
