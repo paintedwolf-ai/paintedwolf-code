@@ -30,19 +30,18 @@ type completionRetryState struct {
 	pending          []pendingLoopWake
 }
 
-// deferForReadRetry preserves a wake after a transient live-state read failure
-// in an episode-scoped retry buffer (separate from ordinary worker-cycle
-// deferrals) and schedules a bounded-backoff automatic retry. On exhaustion, it
-// drops only the failed episode's wakes (including in-flight siblings from the
-// same batch), fires OnReadRecoveryExhausted once, preserves unrelated worker
-// deferrals, and allows a later independent wake to open a new recovery episode.
 func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error) {
+	l.scheduleReadRetry(ctx, sessionID, d, causeErr, l.loopDeps().OnReadRecoveryExhausted)
+}
+
+// Settlement handles synchronous exhaustion under its own lock.
+func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error, onExhausted func(context.Context, string, error)) bool {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
-		return
+		return false
 	}
 	if d.wake == "" {
-		return
+		return false
 	}
 	if d.seq == 0 {
 		d.seq = l.nextSequence()
@@ -65,12 +64,12 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		}
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
-		return
+		return false
 	}
 	if d.retryEpisode != 0 && d.retryEpisode <= st.exhaustedEpisode {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
-		return
+		return false
 	}
 	maxAttempts := l.effectiveMaxReadRetryAttempts()
 	if d.retryEpisode == 0 {
@@ -98,10 +97,10 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 			"attempts", attempts,
 			"error", lastErr,
 		)
-		if onExhausted := l.loopDeps().OnReadRecoveryExhausted; onExhausted != nil {
+		if onExhausted != nil {
 			onExhausted(retryCtx, sessionID, lastErr)
 		}
-		return
+		return false
 	}
 	// Deduplicate identical owed wakes within the same retry buffer.
 	dup := false
@@ -116,13 +115,13 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 	if dup {
 		st.mu.Unlock()
 		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
-		return
+		return true
 	}
 	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 	st.pending = append(st.pending, d)
 	if st.armed {
 		st.mu.Unlock()
-		return
+		return true
 	}
 	base := l.retryBaseDelay
 	if base <= 0 {
@@ -192,6 +191,7 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		}
 	})
 	st.mu.Unlock()
+	return true
 }
 
 func (l *Nudges) effectiveMaxReadRetryAttempts() int {
