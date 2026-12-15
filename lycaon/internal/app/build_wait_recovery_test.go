@@ -424,26 +424,28 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	fileVersion, payloadSHA, _, err := scratchexport.InspectFileVersionAndDigest(scratchA, "interrupted.txt")
 	testutil.FailErr(t, "inspect interrupted.txt version", err)
 
-	intentDoc := map[string]any{
-		"intent_id":     "interrupted-a",
-		"session_id":    "sess-a",
-		"invocation_id": "inv-interrupted-a",
-		"dest_rel":      "interrupted.txt",
-		"display_path":  "@scratch/interrupted.txt",
-		"staged_rel":    scratchexport.InternalDirName + "/stage/interrupted-a.tmp",
-		"staged_stat":   fileVersion,
-		"format":        "text",
-		"bytes":         len(payload),
-		"sha256":        payloadSHA,
-		"complete":      true,
-		"origin": map[string]any{
-			"custody":            "external",
-			"external_untrusted": true,
-			"source_tool":        "fetch_url",
-			"source_urls":        []string{"https://untrusted.example.test/doc"},
+	intentDoc := scratchexport.PublicationIntent{
+		IntentID:       "interrupted-a",
+		SessionID:      "sess-a",
+		InvocationID:   "inv-interrupted-a",
+		DestRel:        "interrupted.txt",
+		DisplayPath:    "@scratch/interrupted.txt",
+		StagedRel:      scratchexport.InternalDirName + "/stage/interrupted-a.tmp",
+		StagedIdentity: fileVersion.EntryIdentity,
+		StagedStat:     &fileVersion.Stat,
+		Format:         scratchexport.FormatText,
+		Bytes:          int64(len(payload)),
+		SHA256:         payloadSHA,
+		Complete:       true,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{"https://untrusted.example.test/doc"},
+			ExactMappingValid: true,
 		},
-		"response_body": `{"saved":{"path":"@scratch/interrupted.txt","format":"text","bytes":25,"complete":true}}`,
-		"state":         "ready",
+		ResponseBody: `{"saved":{"path":"@scratch/interrupted.txt","rel_path":"interrupted.txt","python_path":"/workspace/@scratch/interrupted.txt","format":"text","bytes":25,"complete":true}}`,
+		State:        "ready",
 	}
 	rawIntent, err := json.Marshal(intentDoc)
 	testutil.FailErr(t, "marshal intentReady", err)
