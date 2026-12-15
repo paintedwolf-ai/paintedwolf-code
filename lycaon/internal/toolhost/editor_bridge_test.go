@@ -378,3 +378,53 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 		t.Fatalf("command file edit = %+v", edit)
 	}
 }
+
+func TestPythonEditorWriteObservationUsesMatchedBranch(t *testing.T) {
+	branch := sourcebranch.ForWorktree("topic")
+	for _, c := range []struct {
+		name                        string
+		requested                   sourcebranch.ID
+		missingHash, disabled, want bool
+	}{
+		{"matched root override", branch, false, false, true},
+		{"different editor branch", sourcebranch.Trunk, false, false, false},
+		{"unknown draft revision", branch, true, false, false},
+		{"policy disabled", branch, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			docs := newPythonEditorDocsStub()
+			doc := &tools.EditorDocumentText{ID: "doc", RootID: "root", Path: "draft.txt", Revision: 5, Dirty: true, Absent: true, Text: "unsaved\n"}
+			if !c.missingHash {
+				doc.SHA256 = textfile.SHA256([]byte(doc.Text))
+			}
+			docs.docs["root/draft.txt"] = doc
+			out := &tools.ToolInvocationOut{}
+			tc := tools.ToolContext{
+				Identity: tools.InvocationIdentity{ProjectID: "project", SessionID: "sess", ToolCallID: "call"},
+				Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+					Roots:               []projectroot.RootRef{{ID: "root", Path: t.TempDir()}},
+					ProjectRootBranches: map[string]sourcebranch.ID{"root": branch},
+					EditorDocuments:     docs},
+				Host:    tools.InvocationHost{SourceNavDisabled: c.disabled},
+				Effects: tools.InvocationEffects{Out: out},
+			}
+			bridge := newEditorDocumentsBridgeForOperation(tc, "python")
+			rev := pythondocuments.DocumentRevision{RootID: "root", Branch: c.requested.String(), DocumentID: "doc", DocumentRevision: "5", Absent: true, UnsavedDraft: true}
+			result, handled, err := bridge.PublishDraft(t.Context(), "root", rev.Branch, "draft.txt", rev, []byte("updated\n"))
+			testutil.FailErr(t, "publish draft", err)
+			if !handled || result.DocumentRevision != "6" || doc.Text != "updated\n" {
+				t.Fatalf("settlement failed: %+v", result)
+			}
+			writes := out.Facts.SourceNav.Writes
+			if !c.want {
+				if len(writes) != 0 {
+					t.Fatalf("unattributable write: %+v", writes)
+				}
+				return
+			}
+			if len(writes) != 1 || writes[0].ViewID != branch.String() || writes[0].BeforeAbsent || string(writes[0].BeforeBytes) != "unsaved\n" || string(writes[0].AfterBytes) != doc.Text {
+				t.Fatalf("wrong worktree or lost unsaved text: %+v", writes)
+			}
+		})
+	}
+}

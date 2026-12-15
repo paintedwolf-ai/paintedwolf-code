@@ -24,8 +24,9 @@ func RecordEditorSourceWrite(tc tools.ToolContext, rootID, path string, branch s
 	}
 	expected, err := tc.SourceBranch(rootID)
 	after := applied.Document
+	beforeAbsent := before.Absent && !before.Dirty && before.Text == ""
 	if err != nil || expected != branch || branch.IsWorker() || applied.PublicationError != nil ||
-		before.ID == "" || before.ID != after.ID || before.RootID != rootID || after.RootID != rootID ||
+		(!beforeAbsent && before.SHA256 == "") || before.ID == "" || before.ID != after.ID || before.RootID != rootID || after.RootID != rootID ||
 		path == "" || before.Path != path || after.Path != path || after.SHA256 == "" ||
 		len(before.Text) > sourcenav.MaxRevisionBytes || len(after.Text) > sourcenav.MaxRevisionBytes {
 		out.DiscardSourceWrites()
@@ -41,7 +42,7 @@ func RecordEditorSourceWrite(tc tools.ToolContext, rootID, path string, branch s
 	}
 	out.RecordSourceWrite(id, guidance.SourceNavCommittedWrite{
 		RootID: rootID, ViewID: viewID, Path: path, BeforeRevision: before.SHA256, AfterRevision: after.SHA256,
-		BeforeAbsent: before.Absent && !before.Dirty && before.Text == "",
+		BeforeAbsent: beforeAbsent,
 		BeforeBytes:  []byte(before.Text), AfterBytes: []byte(after.Text),
 	})
 }
