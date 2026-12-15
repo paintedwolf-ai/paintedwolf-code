@@ -172,7 +172,7 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 		FindingsByLevel:  map[string]int{"high": 1},
 		Findings:         []wire.SecurityFinding{scaFinding},
 		Warnings: []wire.ScanWarning{
-			{Kind: "file_partial_semantics", File: "pkg/broken.go", StartLine: 12, Construct: "indirect", Message: "partial semantics"},
+			{Kind: wire.ScanWarningFilePartialSemantics, File: "pkg/broken.go", StartLine: 12, Construct: "indirect", Message: "partial semantics"},
 		},
 		CreatedAt: time.Now().UTC(),
 	}, nil, ""))
@@ -421,23 +421,11 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		Status:           wire.CodeScanStatusRunning,
 		CreatedAt:        time.Now().UTC(),
 	}, nil, ""))
-	incompleteID := "scan-incomplete-reach"
-	testutil.FailErr(t, "insert incomplete scan", store.Runs.Insert(t.Context(), wire.CodeScan{
-		ID:               incompleteID,
-		CanonicalPath:    canonA,
-		SourceSnapshotID: compRec.SourceSnapshotID,
-		ScannerID:        "lycaon-sast",
-		Categories:       []wire.ScanCategory{wire.ScanCategorySecurity},
-		Status:           wire.CodeScanStatusComplete,
-		CoverageStatus:   wire.ScanCoveragePartial,
-		FindingsCount:    1,
-		FindingsByLevel:  map[string]int{"medium": 1},
-		Findings:         []wire.SecurityFinding{findingstest.Finding("R-inc", wire.FindingLevelMedium, "", "inc.go", 1)},
-		Warnings: []wire.ScanWarning{
-			{Kind: "file_partial_semantics", File: "inc.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"},
-		},
-		CreatedAt: time.Now().UTC(),
-	}, nil, ""))
+	incompleteID := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: projectA,
+		findings:   []wire.SecurityFinding{findingstest.Finding("R-inc", wire.FindingLevelMedium, "", "inc.go", 1)},
+		warnings:   []wire.ScanWarning{{Kind: wire.ScanWarningFilePartialSemantics, File: "inc.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"}},
+	})
 	completeID := seedCompareScan(t, store, compareSeedOpts{
 		projectDir: projectA,
 		findings:   []wire.SecurityFinding{findingstest.Finding("R-ok", wire.FindingLevelHigh, "", "ok.go", 1)},
@@ -594,7 +582,7 @@ func checkCoverageRequests(t *testing.T, registry *tools.DefaultRegistry, store 
 			tc := recallToolContext("sess-coverage", project, grants, "recall")
 			ctx := toolreach.WithRequest(t.Context(), tools.TurnReach(tc))
 			out := read(t, ctx, pass)
-			if len(out.NextRequests) != len(grants) || out.Status != wire.CodeScanStatusComplete || out.FindingsCount != 2 || len(out.PerScan[0].WarningSummary) == 0 {
+			if len(out.NextRequests) != len(grants) || out.Status != wire.CodeScanStatusComplete || out.FindingsCount != 2 || len(out.PerScan) != 2 || out.PerScan[0].CoverageStatus != wire.ScanCoveragePartial || len(out.PerScan[0].WarningSummary) == 0 {
 				t.Fatalf("wrong coverage or reach: %+v", out)
 			}
 			for _, view := range grants {
@@ -635,7 +623,7 @@ func checkCoverageRequests(t *testing.T, registry *tools.DefaultRegistry, store 
 			t.Fatal("missing single-engine data")
 		}
 	}
-	checkZeroFindingCoverage(t, ctx, store, pass)
+	checkZeroFindingCoverage(t, ctx, store, pass, project)
 	for _, phase := range []wire.FullPassMemberPhase{wire.FullPassMemberWaitingForPass, wire.FullPassMemberNotStarted} {
 		partial := pass
 		partial.Members = append(partial.Members, scanbase.FullPassMember{Phase: phase, ScannerID: "delayed"})
@@ -658,13 +646,13 @@ func checkCoverageRequests(t *testing.T, registry *tools.DefaultRegistry, store 
 	}
 }
 
-func checkZeroFindingCoverage(t *testing.T, ctx context.Context, store *scanbase.SQLStore, pass scanbase.FullPass) {
+func checkZeroFindingCoverage(t *testing.T, ctx context.Context, store *scanbase.SQLStore, pass scanbase.FullPass, project string) {
 	t.Helper()
-	scan, err := store.Reads.Get(ctx, pass.Members[0].Scan.ID)
-	testutil.FailErr(t, "read partial scan", err)
-	empty := wire.CodeScan{ID: "empty-gap", CanonicalPath: scan.CanonicalPath, SourceSnapshotID: scan.SourceSnapshotID, ScannerID: scan.ScannerID, Categories: scan.Categories, Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, CreatedAt: time.Now().UTC(), Warnings: []wire.ScanWarning{{Kind: "file_partial_semantics", File: "no-sites.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"}}}
-	testutil.FailErr(t, "insert zero-finding gap", store.Runs.Insert(ctx, empty, nil, ""))
-	pass.Members = []scanbase.FullPassMember{{Phase: wire.FullPassMemberStarted, Scan: &empty}}
+	id := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: project,
+		warnings:   []wire.ScanWarning{{Kind: wire.ScanWarningFilePartialSemantics, File: "no-sites.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"}},
+	})
+	pass.Members = []scanbase.FullPassMember{{Phase: wire.FullPassMemberStarted, Scan: &wire.CodeScan{ID: id}}}
 	views := scantoolapi.ResultViews{Reads: store.Reads}
 	raw, err := views.FullPassReceipt(ctx, pass, scantoolapi.ReceiptOptions{})
 	testutil.FailErr(t, "read zero-finding gap", err)
