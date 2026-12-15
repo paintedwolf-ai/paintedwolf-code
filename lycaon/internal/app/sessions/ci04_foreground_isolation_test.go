@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/policytest"
@@ -32,10 +34,14 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/history"
+	"github.com/lycaon/lycaon/internal/session/lifecycle"
+	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/policyindex"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/standingpatterns"
 	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -272,15 +278,42 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 	}
 }
 
+type ci04HoldingCompactionStore struct {
+	history.Compaction
+	onPutView func(ctx context.Context) error
+	puts      atomic.Int64
+}
+
+func (s *ci04HoldingCompactionStore) PutCompactionView(ctx context.Context, sessionID string, view store.CompactionView) error {
+	if s.onPutView != nil {
+		if err := s.onPutView(ctx); err != nil {
+			return err
+		}
+	}
+	if err := s.Compaction.PutCompactionView(ctx, sessionID, view); err != nil {
+		return err
+	}
+	s.puts.Add(1)
+	return nil
+}
+
+type ci04OptionalSharedServices struct {
+	sess           *api.Session
+	polSvc         *policyindex.Service
+	catalog        *sourcecatalog.Service
+	trustInv       *projectcontrib.Inventory
+	boardBuilder   *board.SnapshotBuilder
+	boardCompleted *atomic.Int64
+	histSvc        *history.Service
+	compStore      *ci04HoldingCompactionStore
+}
+
 func startCI04OptionalHolds(
 	t *testing.T,
 	held []string,
 	root string,
-	sess *api.Session,
 	files *credentialFiles,
-	polSvc *policyindex.Service,
-	catalog *sourcecatalog.Service,
-	trustInv *projectcontrib.Inventory,
+	shared ci04OptionalSharedServices,
 ) map[string]*ci04Hold {
 	t.Helper()
 	activeHolds := map[string]*ci04Hold{}
@@ -302,42 +335,79 @@ func startCI04OptionalHolds(
 	})
 	titleProvider := buildScreenedAnthropicProvider(t, titleSrv.URL, files)
 	summProvider := buildScreenedAnthropicProvider(t, summSrv.URL, files)
+	sess := shared.sess
 
 	if h := activeHolds["global_policy_listing"]; h != nil {
-		polSvc.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		shared.polSvc.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 			if err := h.block(ctx); err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}, {Path: "sub/AGENTS.md"}}, nil
 		})
 		go func() {
-			polSvc.Warm(t.Context(), sess)
+			shared.polSvc.Warm(t.Context(), sess)
 			h.done <- nil
 		}()
 	}
 	if h := activeHolds["source_inventory_gen0"]; h != nil {
-		releaseScopes := catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
+		releaseScopes := shared.catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
-			_, err := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+			_, err := shared.catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 			h.done <- err
 		}()
 	}
 	if h := activeHolds["trust_status_refresh"]; h != nil {
-		trustInv.SetWalk(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		shared.trustInv.SetWalk(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 			if err := h.block(ctx); err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
 		})
 		go func() {
-			_, err := trustInv.ScanRecent(t.Context(), []string{root}, 5*time.Second)
+			_, err := shared.trustInv.ScanRecent(t.Context(), []string{root}, 5*time.Second)
 			h.done <- err
 		}()
 	}
 	if h := activeHolds["board_enrichment"]; h != nil {
-		go func() { h.done <- h.block(t.Context()) }()
+		var doneOnce sync.Once
+		shared.boardBuilder.StandingFlagsLoader = func(ctx context.Context, _ string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
+			err := h.block(ctx)
+			shared.boardCompleted.Add(1)
+			doneOnce.Do(func() { h.done <- err })
+			if err != nil || len(rules) == 0 {
+				return nil
+			}
+			return []standingpatterns.FlagCount{{Label: rules[0].Label, Count: 1}}
+		}
+		_, err := shared.boardBuilder.Build(t.Context(), "proj-1", root, sess.ID, api.BoardDetailLevelCompact, []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}})
+		testutil.FailErr(t, "trigger real board enrichment warm", err)
 	}
+	if h := activeHolds["background_compaction"]; h != nil {
+		shared.compStore.onPutView = func(ctx context.Context) error {
+			return h.block(ctx)
+		}
+		shared.histSvc.Schedule(t.Context(), sess)
+		go func() {
+			shared.histSvc.Wait()
+			h.done <- nil
+		}()
+	}
+	startCI04OptionalUtilityHolds(t, activeHolds, sess, titleProvider, summProvider)
+
+	for _, name := range held {
+		testutil.AwaitClosed(t, "optional hold entered: "+name, activeHolds[name].entered)
+	}
+	return activeHolds
+}
+
+func startCI04OptionalUtilityHolds(
+	t *testing.T,
+	activeHolds map[string]*ci04Hold,
+	sess *api.Session,
+	titleProvider, summProvider modelcall.Provider,
+) {
+	t.Helper()
 	if h := activeHolds["title_transport"]; h != nil {
 		go func() {
 			utilCtx, utilID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
@@ -348,9 +418,6 @@ func startCI04OptionalHolds(
 			})
 			h.done <- err
 		}()
-	}
-	if h := activeHolds["background_compaction"]; h != nil {
-		go func() { h.done <- h.block(t.Context()) }()
 	}
 	if h := activeHolds["summarization"]; h != nil {
 		go func() {
@@ -380,11 +447,70 @@ func startCI04OptionalHolds(
 			h.done <- err
 		}()
 	}
+}
 
-	for _, name := range held {
-		testutil.AwaitClosed(t, "optional hold entered: "+name, activeHolds[name].entered)
+func setupCI04OptionalSharedServices(
+	t *testing.T,
+	pe *prompts.TemplateEngine,
+	root string,
+	trustEnabled bool,
+) ci04OptionalSharedServices {
+	t.Helper()
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(filepath.Join(root, ".paintedwolf"), 0o700))
+	testutil.FailErr(t, "write standing-patterns.yaml", os.WriteFile(
+		filepath.Join(root, ".paintedwolf", "standing-patterns.yaml"),
+		[]byte("patterns:\n  - id: ci04-flag\n    label: CI04 Flag\n    pattern: ROOT_POLICY_SENTINEL_CI04\n"),
+		0o600,
+	))
+
+	sessionStore := storetest.New(t, "proj-1")
+	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
+		WorkspacePath:   root,
+		WorkspaceRootID: "r1",
+		Posture:         api.SessionPostureBuild,
+	}, "proj-1")
+	testutil.FailErr(t, "create optional-hold session", err)
+	sess.WorkspacePath = root
+	sess.WorkspaceRootID = "r1"
+	sess.Posture = api.SessionPostureBuild
+	oversized := strings.Repeat("build output line for background compaction\n", 1000)
+	testutil.FailErr(t, "seed transcript for compaction", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID,
+		api.Message{ID: "seed-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "run build"},
+		api.Message{
+			ID: "seed-t1", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: oversized,
+			ToolResult: &api.ToolResult{Tool: "shell", ToolCallID: "seed-c1", Output: oversized},
+		},
+		api.Message{ID: "seed-a1", Role: api.MessageRoleAssistant, Origin: api.MessageOriginAssistant, Content: "done"},
+	))
+
+	compStore := &ci04HoldingCompactionStore{Compaction: sessionStore.Compaction}
+	lim := sessionlimits.New(settings.DefaultSessionLimits(), nil)
+	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, &lifecycle.State{}, nil, lim, nil, nil)
+	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
+	t.Cleanup(histSvc.Wait)
+
+	polSvc := policyindex.New(nil, ci04PolicyRoots{
+		roots:   []projectroot.RootRef{{ID: "r1", Label: "main", Path: root, IsPrimary: true}},
+		applies: trustEnabled,
+	})
+	polSvc.SetRenderer(pe)
+	t.Cleanup(polSvc.Close)
+
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
+	trustInv := projectcontrib.NewInventory()
+	t.Cleanup(trustInv.Close)
+
+	return ci04OptionalSharedServices{
+		sess:           sess,
+		polSvc:         polSvc,
+		catalog:        catalog,
+		trustInv:       trustInv,
+		boardBuilder:   &board.SnapshotBuilder{},
+		boardCompleted: &atomic.Int64{},
+		histSvc:        histSvc,
+		compStore:      compStore,
 	}
-	return activeHolds
 }
 
 func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, name string, held []string, trustEnabled bool) {
@@ -413,21 +539,11 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, nam
 	})
 	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 
-	sess := &api.Session{ID: "sess-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	polSvc := policyindex.New(nil, ci04PolicyRoots{
-		roots:   []projectroot.RootRef{{ID: "r1", Label: "main", Path: root, IsPrimary: true}},
-		applies: trustEnabled,
-	})
-	polSvc.SetRenderer(pe)
-	defer polSvc.Close()
+	shared := setupCI04OptionalSharedServices(t, pe, root, trustEnabled)
+	activeHolds := startCI04OptionalHolds(t, held, root, files, shared)
+	sess := shared.sess
+	roots := []projectroot.RootRef{{ID: "r1", Label: "main", Path: root, IsPrimary: true}}
 
-	catalog := sourcecatalog.New()
-	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
-	trustInv := projectcontrib.NewInventory()
-	t.Cleanup(trustInv.Close)
-	activeHolds := startCI04OptionalHolds(t, held, root, sess, files, polSvc, catalog, trustInv)
-
-	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	turnHistory := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "edit sub/file.go"},
 		{
@@ -445,10 +561,13 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, nam
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-				_ = catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
-				_, _, _ = trustInv.PublishedSnapshot(ctx, []string{root})
-				_, _ = polSvc.Index(ctx, s)
-				delivery, err := polSvc.ResolveCurrent(ctx, s, h)
+				_ = shared.catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+				_, _, _ = shared.trustInv.PublishedSnapshot(ctx, []string{root})
+				if _, err := shared.boardBuilder.Build(ctx, "proj-1", root, s.ID, api.BoardDetailLevelCompact, roots); err != nil {
+					return nil, err
+				}
+				_, _ = shared.polSvc.Index(ctx, s)
+				delivery, err := shared.polSvc.ResolveCurrent(ctx, s, h)
 				if err != nil {
 					return nil, err
 				}
@@ -458,13 +577,13 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, nam
 				return out, nil
 			},
 			PrepareAgentPolicy: func(ctx context.Context, s *api.Session, msgs []api.Message) (tools.AgentPolicyBinding, error) {
-				return polSvc.PrepareBinding(ctx, s, msgs)
+				return shared.polSvc.PrepareBinding(ctx, s, msgs)
 			},
 		},
 		Model: promptloop.ModelDeps{
 			LLMService: coordSvc,
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return shared.histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
 				}), nil)
 			},
@@ -506,6 +625,12 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, nam
 		case <-time.After(10 * time.Second):
 			t.Fatalf("optional hold %s did not drain after release", holdName)
 		}
+	}
+	if activeHolds["board_enrichment"] != nil && shared.boardCompleted.Load() < 1 {
+		t.Fatal("real board_enrichment warm did not complete after release")
+	}
+	if activeHolds["background_compaction"] != nil && shared.compStore.puts.Load() < 1 {
+		t.Fatal("real background_compaction did not persist compaction view after release")
 	}
 }
 
