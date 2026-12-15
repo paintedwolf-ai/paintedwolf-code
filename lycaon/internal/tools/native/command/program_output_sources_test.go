@@ -365,15 +365,15 @@ type testDiskReachPublisher struct {
 	last string
 }
 
-func (p *testDiskReachPublisher) PublishReach(_ context.Context, req sourcenav.ReachPublishRequest) (string, bool) {
+func (p *testDiskReachPublisher) PublishReach(_ context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
 	p.seq++
 	name := fmt.Sprintf("reach-%d.txt", p.seq)
 	full := filepath.Join(p.dir, name)
 	if err := os.WriteFile(full, []byte(req.Body), 0o644); err != nil {
-		return "", false
+		return sourcenav.PublishedReach{}
 	}
 	p.last = full
-	return "@output/reach/" + name, true
+	return sourcenav.PublishedReach{Path: "@output/reach/" + name}
 }
 
 type producerReachFixture struct {

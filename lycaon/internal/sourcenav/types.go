@@ -50,6 +50,8 @@ type Note struct {
 // ReachPublishRequest passes a formatted atomic progressive reach generation to
 // the session output namespace publisher (bound to CT05 when available).
 type ReachPublishRequest struct {
+	RootID, RootPath string
+	ScopeGeneration  uint64
 	SessionID        string
 	ProjectID        string
 	SessionOutputDir string
@@ -60,10 +62,18 @@ type ReachPublishRequest struct {
 	Body             string
 }
 
+// PublishedReach binds one occurrence to a stable path. Advance is serialized
+// by the subscriber. Withdraw may race it and must fence all future updates.
+type PublishedReach struct {
+	Path     string
+	Advance  func(context.Context, string) bool
+	Withdraw func()
+}
+
 // ReachPublisher publishes a read-only UTF-8 progressive reach list (e.g.
 // @output/reach/<host-id>.txt) and returns its display pointer when permitted.
 type ReachPublisher interface {
-	PublishReach(ctx context.Context, req ReachPublishRequest) (pointer string, ok bool)
+	PublishReach(ctx context.Context, req ReachPublishRequest) PublishedReach
 }
 
 // ManifestProvider supplies the pinned snapshot manifest for an authorized

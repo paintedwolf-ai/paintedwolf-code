@@ -145,8 +145,7 @@ func evaluateAreaContext(
 	claimedAreas map[sessionAreaKey]struct{},
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
-	publisher ReachPublisher,
-	startBg func(navcapture.ReachRequest),
+	publish stageReach,
 ) (Note, sessionAreaKey, bool) {
 	if len(in.Observation.AreaReads) == 0 {
 		return Note{}, sessionAreaKey{}, false
@@ -195,6 +194,7 @@ func evaluateAreaContext(
 		return Note{}, sessionAreaKey{}, false
 	}
 
+	var req navcapture.ReachRequest
 	var reachRes navcapture.ReachResult
 	var hasReach bool
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
@@ -202,7 +202,7 @@ func evaluateAreaContext(
 	}
 	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
 		if manifest, ok := manifests.SnapshotManifest(evalCtx, best.key.rootID, best.key.viewID); ok && evalCtx.Err() == nil {
-			req := navcapture.ReachRequest{
+			req = navcapture.ReachRequest{
 				Manifest:             manifest,
 				Language:             best.language,
 				TargetNames:          best.declaredCallables,
@@ -216,9 +216,6 @@ func evaluateAreaContext(
 			}
 			reachRes = captures.LookupReach(evalCtx, req)
 			hasReach = true
-			if !reachRes.Coverage.Complete && !reachRes.Coverage.NonCallableGrammar && len(manifest.Files) > 0 && parentCtx.Err() == nil && startBg != nil {
-				startBg(req)
-			}
 		} else if evalCtx.Err() != nil {
 			return Note{}, sessionAreaKey{}, false
 		}
@@ -228,8 +225,8 @@ func evaluateAreaContext(
 	}
 
 	var pointer string
-	if publisher != nil && hasReach && evalCtx.Err() == nil {
-		body := FormatReachList(ReachListInput{
+	if publish != nil && hasReach && evalCtx.Err() == nil {
+		pointer = publish(req, ReachListInput{
 			Policy:          PolicyAreaContext,
 			AreaDir:         best.key.dir,
 			TargetNames:     best.declaredCallables,
@@ -241,20 +238,8 @@ func evaluateAreaContext(
 			SampleNames:     best.sampleNames,
 			NearestGuides:   best.nearestGuides,
 		})
-		if ptr, published := publisher.PublishReach(evalCtx, ReachPublishRequest{
-			SessionID:        in.SessionID,
-			ProjectID:        in.ProjectID,
-			SessionOutputDir: in.SessionOutputDir,
-			Policy:           PolicyAreaContext,
-			ScopeID:          reachRes.ScopeID,
-			ViewID:           reachRes.ViewID,
-			Generation:       reachRes.Generation,
-			Body:             body,
-		}); published && evalCtx.Err() == nil {
-			pointer = sanitizeDisplay(ptr)
-		}
 	}
-	if parentCtx.Err() != nil {
+	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
 

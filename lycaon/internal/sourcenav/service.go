@@ -60,6 +60,7 @@ type PendingNote struct {
 	areaKey        *sessionAreaKey
 	areaToken      uint64
 	deliveredReads []deliveredReadRecord
+	reach          *reachDelivery
 }
 
 // HasNote reports whether a winning navigation note with a nonblank summary was
@@ -69,15 +70,6 @@ func (p PendingNote) HasNote() bool {
 }
 
 const defaultForegroundMaxParseFiles = 8
-
-type prepKey struct {
-	sessionID string
-	scopeID   string
-	rootID    string
-	viewID    string
-	revision  uint64
-	family    string
-}
 
 // Service evaluates CT04 source navigation policies deterministically with
 // bounded foreground work, lock-free parsing/reach/publication, monotonic
@@ -97,7 +89,7 @@ type Service struct {
 	inFlightReads map[turnUnitKey]uint64
 	emittedAreas  map[sessionAreaKey]struct{}
 	inFlightAreas map[sessionAreaKey]uint64
-	activePreps   map[prepKey]*navcapture.ReachPreparation
+	activePreps   map[*reachDelivery]struct{}
 }
 
 // NewService constructs a Service bound to optional catalog captures, manifest
@@ -115,7 +107,7 @@ func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, p
 		inFlightReads: make(map[turnUnitKey]uint64),
 		emittedAreas:  make(map[sessionAreaKey]struct{}),
 		inFlightAreas: make(map[sessionAreaKey]uint64),
-		activePreps:   make(map[prepKey]*navcapture.ReachPreparation),
+		activePreps:   make(map[*reachDelivery]struct{}),
 	}
 }
 
@@ -179,18 +171,29 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		deliveredReads: deliveredReads,
 	}
 
-	startBg := func(req navcapture.ReachRequest) {
-		s.ensureBackgroundPreparation(ctx, in.SessionID, sessGen, req)
+	publish := func(req navcapture.ReachRequest, list ReachListInput) string {
+		pending.reach = s.stageReach(evalCtx, in, sessGen, req, list)
+		if pending.reach == nil {
+			return ""
+		}
+		return pending.reach.view.Path
+	}
+	discard := func() {
+		if pending.reach != nil {
+			s.settleReach(pending.reach, false)
+			pending.reach = nil
+		}
 	}
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, s.publisher, startBg); ok && ctx.Err() == nil && strings.TrimSpace(note.Summary) != "" {
+		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
 			return pending, true
 		}
 	}
 
+	discard()
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
 		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
@@ -214,7 +217,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, s.publisher, startBg); ok && ctx.Err() == nil && strings.TrimSpace(note.Summary) != "" {
+		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
@@ -225,6 +228,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		}
 	}
 
+	discard()
 	if len(deliveredReads) > 0 {
 		return pending, true
 	}
@@ -239,6 +243,9 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 func (s *Service) Settle(pending PendingNote, linesDelivered, noteDelivered bool) {
 	if s == nil {
 		return
+	}
+	if pending.reach != nil {
+		defer s.settleReach(pending.reach, noteDelivered)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -302,75 +309,18 @@ func (s *Service) ClearSession(sessionID string) {
 			delete(s.inFlightAreas, k)
 		}
 	}
-	var toUnsub []*navcapture.ReachPreparation
-	for k, prep := range s.activePreps {
-		if k.sessionID == sessionID {
-			toUnsub = append(toUnsub, prep)
-			delete(s.activePreps, k)
+	var revoked []*reachDelivery
+	for delivery := range s.activePreps {
+		if delivery.sessionID == sessionID {
+			delete(s.activePreps, delivery)
+			delivery.cancel()
+			revoked = append(revoked, delivery)
 		}
 	}
 	s.mu.Unlock()
-
-	// Unsubscribe outside the shared state lock.
-	for _, prep := range toUnsub {
-		if prep != nil {
-			prep.Unsubscribe()
-		}
+	for _, d := range revoked {
+		d.withdraw()
 	}
-}
-
-func (s *Service) ensureBackgroundPreparation(ctx context.Context, sessionID string, sessGen uint64, req navcapture.ReachRequest) {
-	if s == nil || s.captures == nil || len(req.Manifest.Files) == 0 || ctx.Err() != nil {
-		return
-	}
-	key := prepKey{
-		sessionID: sessionID,
-		scopeID:   req.Manifest.ScopeID,
-		rootID:    req.Manifest.RootID,
-		viewID:    req.Manifest.ViewID,
-		revision:  req.Manifest.Revision,
-		family:    req.Language,
-	}
-	s.mu.Lock()
-	if curGen, active := s.sessionGen[sessionID]; !active || curGen != sessGen {
-		s.mu.Unlock()
-		return
-	}
-	if _, exists := s.activePreps[key]; exists {
-		s.mu.Unlock()
-		return
-	}
-	s.mu.Unlock()
-
-	// Start background preparation outside the shared state lock. Detach from
-	// caller cancellation so admitted warming continues past Prepare's return;
-	// ClearSession owns cancellation via prep.Unsubscribe.
-	req.MaxParseFiles = 0
-	prep := s.captures.StartPreparation(context.WithoutCancel(ctx), req)
-
-	s.mu.Lock()
-	if curGen, active := s.sessionGen[sessionID]; !active || curGen != sessGen {
-		s.mu.Unlock()
-		prep.Unsubscribe()
-		return
-	}
-	if _, exists := s.activePreps[key]; exists {
-		s.mu.Unlock()
-		prep.Unsubscribe()
-		return
-	}
-	s.activePreps[key] = prep
-	s.mu.Unlock()
-
-	go func() {
-		<-prep.Done()
-		prep.Unsubscribe()
-		s.mu.Lock()
-		if s.activePreps[key] == prep {
-			delete(s.activePreps, key)
-		}
-		s.mu.Unlock()
-	}()
 }
 
 func (s *Service) nextGenerationLocked() uint64 {

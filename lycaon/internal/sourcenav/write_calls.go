@@ -36,8 +36,7 @@ func evaluateWriteCalls(
 	in EvaluateInput,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
-	publisher ReachPublisher,
-	startBg func(navcapture.ReachRequest),
+	publish stageReach,
 ) (Note, bool) {
 	collapsed := collapseCommittedWrites(in.Observation.Writes)
 	if len(collapsed) == 0 {
@@ -67,7 +66,7 @@ func evaluateWriteCalls(
 		return Note{}, false
 	}
 
-	return buildWriteCallsNote(parentCtx, evalCtx, in, best, len(collapsed) > 1, captures, manifests, publisher, startBg)
+	return buildWriteCallsNote(parentCtx, evalCtx, in, best, len(collapsed) > 1, captures, manifests, publish)
 }
 
 func collapseCommittedWrites(writes []guidance.SourceNavCommittedWrite) []collapsedWrite {
@@ -243,8 +242,7 @@ func buildWriteCallsNote(
 	multiFile bool,
 	captures *navcapture.CaptureIndex,
 	manifests ManifestProvider,
-	publisher ReachPublisher,
-	startBg func(navcapture.ReachRequest),
+	publish stageReach,
 ) (Note, bool) {
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, false
@@ -272,35 +270,20 @@ func buildWriteCallsNote(
 	if parentCtx.Err() != nil {
 		return Note{}, false
 	}
-	if !res.Coverage.Complete && !res.Coverage.NonCallableGrammar && len(manifest.Files) > 0 && startBg != nil {
-		startBg(req)
-	}
 	if res.Coverage.Complete && res.DistinctSites == 0 {
 		return Note{}, false
 	}
 
 	var pointer string
-	if publisher != nil && evalCtx.Err() == nil {
-		body := FormatReachList(ReachListInput{
+	if publish != nil && evalCtx.Err() == nil {
+		pointer = publish(req, ReachListInput{
 			Policy:      PolicyWriteCalls,
 			TargetPath:  cand.path,
 			TargetNames: cand.changedNames,
 			Result:      res,
 		})
-		if ptr, published := publisher.PublishReach(evalCtx, ReachPublishRequest{
-			SessionID:        in.SessionID,
-			ProjectID:        in.ProjectID,
-			SessionOutputDir: in.SessionOutputDir,
-			Policy:           PolicyWriteCalls,
-			ScopeID:          res.ScopeID,
-			ViewID:           res.ViewID,
-			Generation:       res.Generation,
-			Body:             body,
-		}); published && evalCtx.Err() == nil {
-			pointer = sanitizeDisplay(ptr)
-		}
 	}
-	if parentCtx.Err() != nil {
+	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, false
 	}
 

@@ -311,11 +311,11 @@ func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 	}
 }
 
-// scopeInvalidationGen returns the current local invalidation generation for
+// ScopeInvalidationGen returns the current local invalidation generation for
 // scopeID. Snapshot/content pins establish file identity; generation equality
 // only proves InvalidateScope has not revoked scopeID and never proves
 // filesystem freshness.
-func (idx *CaptureIndex) scopeInvalidationGen(scopeID string) uint64 {
+func (idx *CaptureIndex) ScopeInvalidationGen(scopeID string) uint64 {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	return idx.scopeInvalidationGens[scopeID]
@@ -325,7 +325,7 @@ func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedGen uint64) bool 
 	if idx == nil {
 		return false
 	}
-	return idx.scopeInvalidationGen(scopeID) != expectedGen
+	return idx.ScopeInvalidationGen(scopeID) != expectedGen
 }
 
 // lookupCached returns an already-cached capture for key without counting

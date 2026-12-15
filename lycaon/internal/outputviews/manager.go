@@ -77,6 +77,7 @@ type View struct {
 
 // Manager commits, materializes, verifies, repairs, and evicts session output views.
 type Manager struct {
+	authorizeReach  func(context.Context, View) (bool, error)
 	database        db.Handle
 	dataDir         string
 	maxSessionBytes int64
@@ -137,7 +138,7 @@ func (m *Manager) commandRepairer() CommandRepairer {
 // publication for the same (session, occurrence) with identical facts is
 // idempotent; changing representation, extension, or digest for an existing
 // occurrence is refused.
-func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error) {
+func (m *Manager) Publish(ctx context.Context, req PublishRequest) (published View, publishErr error) {
 	if m == nil || m.database == nil || m.dataDir == "" {
 		return View{}, fmt.Errorf("%w: manager not configured", ErrOutputViewUnavailable)
 	}
@@ -175,7 +176,22 @@ func (m *Manager) Publish(ctx context.Context, req PublishRequest) (View, error)
 	unlock := m.lockView(view.SessionID, view.RelPath)
 	defer unlock()
 
+	if view.Origin == "reach" {
+		if created {
+			defer func() {
+				if publishErr != nil {
+					publishErr = errors.Join(publishErr, m.withdrawReachLocked(context.WithoutCancel(ctx), view, req.OutputDir))
+				}
+			}()
+		}
+		if err := m.checkReachLocked(ctx, view, req.OutputDir); err != nil {
+			return View{}, err
+		}
+	}
 	if err := m.materializeViewLocked(ctx, view, req.OutputDir); err != nil {
+		if view.Origin == "reach" {
+			return View{}, err
+		}
 		if created {
 			if _, delErr := m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ? AND materialized = 0`, view.HostID, view.SessionID); delErr != nil {
 				slog.WarnContext(ctx, "delete pending output view binding after materialization failure", "session_id", view.SessionID, "host_id", view.HostID, "error", delErr)
@@ -305,6 +321,15 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 				continue
 			}
 			unlock := m.lockView(view.SessionID, view.RelPath)
+			if view.Origin == "reach" {
+				// Recovery must use the latest authorized generation under the path lock.
+				unlock()
+				err := m.verifyAndRepairCommitted(ctx, view.SessionID, dir, view.RelPath)
+				if err != nil && !errors.Is(err, ErrOutputViewNotFound) && !errors.Is(err, ErrOutputViewUnavailable) {
+					return err
+				}
+				continue
+			}
 			matErr := m.materializeViewLocked(ctx, view, dir)
 			if matErr == nil {
 				res, updErr := m.database.ExecContext(ctx, `UPDATE session_output_views SET materialized = 1 WHERE host_id = ? AND session_id = ?`, view.HostID, view.SessionID)
@@ -347,6 +372,9 @@ func (m *Manager) EvictView(ctx context.Context, sessionID, hostID, outputDir st
 	}
 	unlock := m.lockView(sessionID, relPath)
 	defer unlock()
+	if _, reach := scratch.ParseReachOutputRel(relPath); reach && outputDir != "" {
+		return m.withdrawReachLocked(ctx, View{HostID: hostID, SessionID: sessionID, RelPath: relPath}, outputDir)
+	}
 	if _, err := m.database.ExecContext(ctx, `DELETE FROM session_output_views WHERE host_id = ? AND session_id = ?`, hostID, sessionID); err != nil {
 		return err
 	}
