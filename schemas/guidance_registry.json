@@ -2303,20 +2303,6 @@
       "emit": "guard:coordinator",
       "summary": "{{ paintedwolf.agent_type }} surveys the project tree, but the host has measured no indexed files in the current workspace."
     },
-    "REPO_MAP_EMPTY": {
-      "branch_instruction": "Preserve this successful view and distinguish files with no extracted symbols from paths that were not examined.",
-      "category": "informational",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "This view extracted no symbols. Inspect its file counts, filters and skip_reasons before choosing another scope or an available filename/text search."
-    },
-    "REPO_MAP_NO_FILES": {
-      "branch_instruction": "Retain the empty-view result without repeating the same survey or inventing absent files.",
-      "category": "informational",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "This view contains no included entries at the requested path and depth. Check scope and filters before concluding that the repository is empty."
-    },
     "REPRODUCED_SOURCE_IN_ANSWER": {
       "branch_instruction": "Quote only the few lines a point depends on.",
       "category": "recoverable",
