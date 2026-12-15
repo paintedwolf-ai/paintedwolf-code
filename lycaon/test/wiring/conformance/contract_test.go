@@ -70,7 +70,7 @@ var baseContractCases = []contractCase{
 			Description: "A bound read-only request accepts stdin and handles header, delimiter and null rendering together.",
 			Commands:    []string{"printf", "sqlite3"},
 			Forms:       []string{"sqlite3:-batch", "sqlite3:-bail", "sqlite3:-readonly", "sqlite3:-header", "sqlite3:-list", "sqlite3:-separator", "sqlite3:-nullvalue"},
-			Program:     `printf 'SELECT 42 AS value, NULL AS blank;\n' | sqlite3 -batch -bail -readonly -header -list -separator : -nullvalue NA "$db"/*.db`,
+			Program:     `printf 'SELECT 42 AS value, NULL AS blank;\n' | sqlite3 -batch -bail -readonly -list -header -separator : -nullvalue NA "$db"/*.db`,
 		},
 		Stdout: "value:blank\n42:NA\n",
 	},
