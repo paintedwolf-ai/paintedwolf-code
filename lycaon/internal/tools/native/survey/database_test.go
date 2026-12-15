@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -216,7 +217,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 // authority change. Trigger each transition during capture, before any
 // result can be accepted from the newly built or cached graph.
 func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
-	for _, phase := range []string{"arrival", "revision", "retired", "reopened", "workspace", "authority"} {
+	for _, phase := range []string{"arrival", "revision", "retired", "reopened", "workspace", "authority", "reassigned", "frozen"} {
 		for _, when := range []string{"capture", "replay"} {
 			t.Run(phase+"/"+when, func(t *testing.T) {
 				root := t.TempDir()
@@ -249,6 +250,12 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					case "authority":
 						authority.Visible = false
 						return
+					case "reassigned":
+						authority.Authority = "other incarnation"
+						return
+					case "frozen":
+						authority.Frozen = true
+						return
 					}
 					docs.drafts[draft.Path] = draft
 				}
@@ -270,7 +277,16 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					change()
 				}
 				result, err := source.Load(t.Context(), []string{"definitions"})
-				if !changed || err == nil || result.Tables != nil {
+				want := graph.ErrRevoked
+				switch phase {
+				case "authority":
+					want = workspace.ErrUnavailable
+				case "reassigned":
+					want = workspace.ErrStale
+				case "frozen":
+					want = workspace.ErrBusy
+				}
+				if !changed || !errors.Is(err, want) || result.Tables != nil {
 					t.Fatalf("transition %s exposed stale definitions: %+v %v", phase, result, err)
 				}
 			})
