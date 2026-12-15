@@ -149,7 +149,7 @@ func exportRecallResult(
 				}
 			}
 			if int64(len(rawPartial)) > ceiling {
-				return scratchexport.FramedPayload{}, scratchexport.ErrRecordExceedsCeiling
+				return scratchexport.FramedPayload{}, scratchexport.ErrRecordTooLarge
 			}
 			nRows := int64(includedCount)
 			framed.Bytes = rawPartial
