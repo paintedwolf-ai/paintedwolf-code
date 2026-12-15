@@ -5,6 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -278,7 +279,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			Args:                eval.ToolArgs,
 			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
-			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
+			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,

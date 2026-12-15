@@ -11,6 +11,31 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+// databaseListings seals the exact operand-to-virtual-address mapping used
+// by both review and execution. The command keeps its native operation, argv
+// and review operands. Only actual device paths belong in PathTargets.
+type databaseListings map[string]string
+
+func (l *databaseListings) bind(paths *projectpaths.ProgramPaths, operand string) (bool, error) {
+	abs, managed := projectpaths.DatabasePath(paths, operand)
+	if !managed {
+		return false, nil
+	}
+	if abs == "" {
+		return true, workspace.ErrUnavailable
+	}
+	if abs != projectpaths.DatabaseDir(paths.ToolContext()) {
+		if _, _, err := projectpaths.DatabaseOperand(paths, operand); err != nil {
+			return true, err
+		}
+	}
+	if *l == nil {
+		*l = make(databaseListings)
+	}
+	(*l)[operand] = abs
+	return true, nil
+}
+
 func (inv *invocation) databaseFile(e workspace.Entry, metadata bool) (fseffect.EntryStat, error) {
 	stat := fseffect.EntryStat{Name: e.Name, Mode: 0400, ModTime: time.Unix(0, 0)}
 	if metadata {
@@ -30,7 +55,7 @@ func (inv *invocation) databaseEntry(operand string, metadata bool) (projectpath
 	abs, managed := projectpaths.DatabasePath(inv.paths, operand)
 	var bound projectpaths.BoundPath
 	var stat fseffect.EntryStat
-	if !managed || abs == "" {
+	if !managed || abs == "" || inv.listings[operand] != abs || inv.tc.Host.Databases != inv.paths.ToolContext().Host.Databases {
 		return bound, stat, workspace.ErrUnavailable
 	}
 	if abs == projectpaths.DatabaseDir(inv.paths.ToolContext()) {

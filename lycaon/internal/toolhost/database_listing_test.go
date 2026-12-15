@@ -1,0 +1,160 @@
+package toolhost
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type databaseListingGate struct {
+	hitl.ApprovalGate
+	mu           sync.Mutex
+	observations []listingReview
+}
+
+type listingReview struct {
+	tool     string
+	targets  []hitl.NativePathTarget
+	decision api.ApprovalGate
+	denied   bool
+	operands int
+}
+
+func (g *databaseListingGate) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	result, err := g.ApprovalGate.Evaluate(ctx, action)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	values, _ := action.Invocation.Args["operands"].([]any)
+	g.observations = append(g.observations, listingReview{action.Invocation.Tool, action.Invocation.NativePathTargets, result.Gate(), result != nil && result.Denied, len(values)})
+	return result, err
+}
+
+func (g *databaseListingGate) take() []listingReview {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := g.observations
+	g.observations = nil
+	return out
+}
+
+func TestDatabaseListingAuthority(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "bundled approval rules", err)
+	defer store.Close()
+	gate := &databaseListingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())}
+	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{
+		{ID: "r1", Label: "root", Variable: "root", Authority: "one", Visible: true, ReadOnly: true},
+		{ID: "r2", Label: "peer", Variable: "peer", Authority: "two", Visible: true, ReadOnly: true},
+	}}}
+	private := filepath.Join(t.TempDir(), "databases", "session")
+	testutil.FailErr(t, "prepare", os.MkdirAll(private, 0700))
+	d := workspace.NewDirectory(private, nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "capture", err)
+	var launches atomic.Int32
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Host.Databases = frame
+		tc.Source.AskMode = true
+		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+	}
+	const direct = `ls "$db"`
+	const glob = `ls "$db"/*.db`
+	check := func(script, operation, want string) {
+		t.Helper()
+		raw, err := f.Call(t, ctx, script)
+		reviews := gate.take()
+		t.Logf("program=%s reviews=%+v", script, reviews)
+		testutil.FailErr(t, "run managed listing", err)
+		var result command.ProgramOutcome
+		testutil.FailErr(t, "receipt", json.Unmarshal([]byte(raw), &result))
+		observed := false
+		for _, review := range reviews {
+			if review.tool == operation {
+				observed = true
+				if review.targets == nil || review.operands == 0 || len(review.targets) != 0 || review.decision != "" {
+					t.Fatalf("virtual read reached physical gate %+v", review)
+				}
+			}
+		}
+		if !observed || result.Status != 0 || result.Stdout != want || result.CompletedEffects != 0 {
+			t.Fatalf("listing %s got %+v", script, result)
+		}
+	}
+	dir := filepath.VolumeName(f.ScratchDir) + filepath.FromSlash("/@db/")
+	check(direct, "list_dir", "peer.db\nroot.db\n")
+	check(glob, "list_dir", dir+"peer.db\n"+dir+"root.db\n")
+	check(`stat -c '%s' "$db/root.db"`, "stat", "0\n")
+	reg.Roots[1].Visible = false
+	for _, script := range []string{direct, glob} {
+		raw, err := f.Call(t, ctx, script)
+		if err == nil {
+			var result command.ProgramOutcome
+			testutil.FailErr(t, "revoked receipt", json.Unmarshal([]byte(raw), &result))
+			if result.Status == 0 || strings.Contains(result.Stdout, "peer.db") {
+				t.Fatalf("stale frame exposed peer %+v", result)
+			}
+		}
+		gate.take()
+	}
+	frame, err = d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "renew after revocation", err)
+	check(direct, "list_dir", "root.db\n")
+	check(glob, "list_dir", dir+"root.db\n")
+	outside := t.TempDir()
+	testutil.FailErr(t, "outside marker", os.WriteFile(filepath.Join(outside, "not-visible"), nil, 0600))
+	raw, err := f.Call(t, ctx, direct+" '"+outside+"'")
+	reviews := gate.take()
+	t.Logf("mixed reviews=%+v", reviews)
+	outsideGate := false
+	for _, review := range reviews {
+		if review.tool == "list_dir" && review.decision == api.GateOutsideRootsRead && len(review.targets) == 1 && review.targets[0].Path == outside && !review.targets[0].Write {
+			outsideGate = true
+		}
+	}
+	if !outsideGate || err == nil && strings.Contains(raw, "not-visible") || launches.Load() != 0 {
+		t.Fatalf("outside review=%+v launches=%d result=%s", reviews, launches.Load(), raw)
+	}
+
+	for _, effect := range []settings.ApprovalEffect{settings.ApprovalEffectAsk, settings.ApprovalEffectDeny} {
+		cfg := settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "list_dir", Effect: effect}}}
+		testutil.FailErr(t, "set list policy", store.PutGlobal(cfg))
+		raw, err = f.Call(t, ctx, glob)
+		policy := false
+		reviews = gate.take()
+		for _, review := range reviews {
+			if review.tool == "list_dir" && (effect == settings.ApprovalEffectAsk && review.decision != "" || effect == settings.ApprovalEffectDeny && review.denied) {
+				policy = true
+			}
+		}
+		if !policy || launches.Load() != 0 {
+			t.Fatalf("missing %s %+v", effect, reviews)
+		}
+		if err == nil {
+			var result command.ProgramOutcome
+			testutil.FailErr(t, "policy receipt", json.Unmarshal([]byte(raw), &result))
+			if result.Status == 0 || result.Stdout != "" {
+				t.Fatalf("ignored policy %s %+v", effect, result)
+			}
+		}
+	}
+}

@@ -141,6 +141,7 @@ type Prepared struct {
 	request   commandprogram.OperationRequest
 	spec      toolcontract.CommandSpecification
 	run       utility
+	listings  databaseListings
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
@@ -160,7 +161,19 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 	}
 	review := bound.Review(o.ops[command])
 	review.PathTargets = []commandprogram.PathTarget{}
-	for _, operand := range bound.Operands() {
+	operands := bound.Operands()
+	var listings databaseListings
+	if command == "ls" && len(operands) == 0 && paths.Cwd().Abs != "" && paths.Cwd().Abs == projectpaths.DatabaseDir(paths.ToolContext()) {
+		listings = databaseListings{".": paths.Cwd().Abs}
+	}
+	for _, operand := range operands {
+		if command == "ls" || command == "stat" {
+			if managed, err := listings.bind(paths, operand.Value); err != nil {
+				return Prepared{}, err
+			} else if managed {
+				continue
+			}
+		}
 		if operand.Value != "-" {
 			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: operand.Value})
 		}
@@ -173,7 +186,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: value.Value})
 		}
 	}
-	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command]}, nil
+	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command], listings: listings}, nil
 }
 
 // CheckAdmission validates repo-map paths using the invocation's admitted roots.
