@@ -1,8 +1,8 @@
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { ProjectFilesViewProps } from "../components/project-files-view-props.ts";
-import { chatLocation, locationRowPath, treeAddress } from "../source/chat-locations.ts";
-import { OUTSIDE_ROOT_LABEL, outsideRootId } from "../source/outside-namespace.ts";
+import { chatLocation, chatLocationsStatus, locationRowPath, treeAddress } from "../source/chat-locations.ts";
+import { isOutsideRoot, OUTSIDE_ROOT_LABEL, outsideRootId } from "../source/outside-namespace.ts";
 import { createFileContextActions, createFilePathIntents } from "../commands/file-context-actions.ts";
 import { createFilesSelection } from "../tree/files-selection.ts";
 import { createFilesTabCommands } from "../tabs/files-tab-commands.ts";
@@ -159,7 +159,7 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   };
 
   const [requestedTreeReveal, setRequestedTreeReveal] = createSignal<{
-    rootId: string; path: string; isDir: boolean; workspaceKey?: string; current: () => boolean;
+    projectId: string; chatId?: string; rootId: string; path: string; isDir: boolean; workspaceKey?: string; current: () => boolean;
   } | null>(null);
   // An explicit reveal selects its file until the reader navigates again.
   const [explicitTreeReveal, setExplicitTreeReveal] = createSignal<{
@@ -171,31 +171,42 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
     setFilesStagePaneMode(props.projectId, "files");
     const resolved = workspaceKey ? rootId : resolveRootId(rootId);
     setExplicitTreeReveal(isDir ? null : { rootId: resolved, path, revision: state().aimRevision, ...(workspaceKey ? { workspaceKey } : {}) });
-    setRequestedTreeReveal({ rootId: resolved, path, isDir, ...(workspaceKey ? { workspaceKey } : {}), current: intent.current });
+    setRequestedTreeReveal({
+      projectId: props.projectId,
+      chatId: sourceSessionId(),
+      rootId: resolved,
+      path,
+      isDir,
+      ...(workspaceKey ? { workspaceKey } : {}),
+      current: intent.current,
+    });
   };
   createEffect(() => {
     const request = requestedTreeReveal();
-    if (!request || !workspaceSettled() || mountedTreeWorkspace() !== filesWorkspaceId()) return;
-    if (!request.current()) {
-      return { request, address: undefined };
-    }
+    if (!request) return;
     const projectId = props.projectId;
+    const chatId = sourceSessionId();
+    if (!request.current() || request.projectId !== projectId || request.chatId !== chatId) {
+      return { request, address: undefined, active: false };
+    }
+    if (!workspaceSettled() || mountedTreeWorkspace() !== filesWorkspaceId()) return;
     if (request.workspaceKey) {
-      return { request, address: { rootId: request.rootId, path: request.path } };
+      return { request, address: { rootId: request.rootId, path: request.path }, active: true };
     }
-    const outside = outsideRootId(projectId);
-    const address = treeAddress(projectId, outside, request.rootId, request.path);
-    // Cold-start outside reveals wait for the active chat's outside_locations
-    // to be recorded rather than silently dropping the pending request.
-    if (outside && request.rootId === outside && !address) {
-      return;
+    if (isOutsideRoot(projectId, request.rootId)) {
+      const status = chatLocationsStatus(projectId, chatId);
+      if (status === "pending") return;
+      if (status === "failed") {
+        return { request, address: undefined, active: false };
+      }
     }
-    return { request, address };
+    const address = treeAddress(projectId, outsideRootId(projectId), request.rootId, request.path);
+    return { request, address, active: true };
   }, (ready) => {
     if (!ready) return;
-    const { request, address } = ready;
+    const { request, address, active } = ready;
     setRequestedTreeReveal(null);
-    if (!request.current()) return;
+    if (!active || !request.current()) return;
     if (address) {
       untrack(() => {
         if (request.workspaceKey) tree?.revealPath(address.rootId, address.path, request.isDir, request.workspaceKey);

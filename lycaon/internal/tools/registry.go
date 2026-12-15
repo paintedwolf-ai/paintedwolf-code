@@ -290,6 +290,14 @@ type InvocationTurn struct {
 	DirectWorkReturns bool
 }
 
+// ExplicitWriteTarget records a validated write destination declared for one
+// invocation so outside observation can track explicit targets without
+// broadening authority or leaking across invocations.
+type ExplicitWriteTarget struct {
+	Path      string
+	ExactFile bool
+}
+
 // InvocationFiles carries reviewed file authority.
 type InvocationFiles struct {
 	// ResolveProtectedAttachment checks a specifically named file against the current attachments.
@@ -300,6 +308,13 @@ type InvocationFiles struct {
 	PreparedFileAccess []pathgrant.Path
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
+	// StandingWriteRoots holds write roots inherited from prior-call standing
+	// grants or reviewed parents; they remain in GrantedWriteRoots for sandbox
+	// authority but never select a folder for observation without an explicit
+	// current-action target.
+	StandingWriteRoots []string
+	// ExplicitWriteTargets holds invocation-scoped validated write destinations.
+	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.
 	PathGrants []pathgrant.Path
 	// PathGrantsSource queries live path grants for this invocation's session and project.

@@ -73,11 +73,15 @@ func (s *Commands) holdWindow(ctx context.Context, w *openCommandWindow) (func()
 // again; anything earlier was the gap. It runs detached, so a launch that stops
 // waiting does not cost later launches their window.
 func (s *Commands) reanchorWindow(ctx context.Context, w *openCommandWindow, anchor *windowAnchor) {
-	snapshotID, err := s.anchorStart(ctx, w.projectID, w.roots)
-	if err == nil {
-		w.moveStart(snapshotID)
-		if retainErr := s.retention.Retain(ctx, w.id, w.retained, snapshotID); retainErr != nil {
-			slog.WarnContext(ctx, "command window start retention", "window_id", w.id, "err", retainErr)
+	var err error
+	if !w.outsideOnly {
+		var snapshotID string
+		snapshotID, err = s.anchorStart(ctx, w.projectID, w.roots)
+		if err == nil {
+			w.moveStart(snapshotID)
+			if retainErr := s.retention.Retain(ctx, w.id, w.retained, snapshotID); retainErr != nil {
+				slog.WarnContext(ctx, "command window start retention", "window_id", w.id, "err", retainErr)
+			}
 		}
 	}
 	s.windowsMu.Lock()

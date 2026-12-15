@@ -2,11 +2,14 @@ package toolexecution
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -29,21 +32,62 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 		return nil
 	}
 	for _, root := range request.WriteRoots {
-		if err := e.preflightWriteRootPath(ctx, tool, args, tc, root); err != nil {
+		subject, err := e.preflightWriteRootTarget(ctx, tool, args, tc, root)
+		if err != nil {
 			return err
+		}
+		if subject != nil {
+			appendExplicitWriteTarget(tc, tools.ExplicitWriteTarget{
+				Path:      canonicalExplicitTargetPath(subject.Path),
+				ExactFile: !subject.Folder,
+			})
 		}
 	}
 	return nil
 }
 
-func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
+func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (*pathgrant.Subject, error) {
 	if _, policy := confine.AgentPolicyPath(root, tools.ConfineRootsForAction(*tc)...); policy {
 		if tc.Invocation.Contract.Owner == "terminals" {
-			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: "POLICY_WRITE_REQUIRES_COMMAND", Data: map[string]any{"path": root}})
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: "POLICY_WRITE_REQUIRES_COMMAND", Data: map[string]any{"path": root}})
 		}
-		return e.preparePolicyWrite(tc, root)
+		if err := e.preparePolicyWrite(tc, root); err != nil {
+			return nil, err
+		}
+		return &pathgrant.Subject{Path: canonicalExplicitTargetPath(root), Folder: false, Access: pathgrant.AccessWrite}, nil
 	}
-	return e.reviewWriteRoot(ctx, tool, args, tc, root)
+	res, err := e.reviewWriteRoot(ctx, tool, args, tc, root)
+	if err != nil {
+		return nil, err
+	}
+	if res.ValidatedSubject == nil {
+		return nil, nil
+	}
+	subject := *res.ValidatedSubject
+	return &subject, nil
+}
+
+func canonicalExplicitTargetPath(rawPath string) string {
+	rawPath = strings.TrimSpace(rawPath)
+	if rawPath == "" {
+		return ""
+	}
+	if canonical := fspath.CanonicalPath(rawPath); canonical != "" {
+		return filepath.Clean(canonical)
+	}
+	return filepath.Clean(rawPath)
+}
+
+func appendExplicitWriteTarget(tc *tools.ToolContext, target tools.ExplicitWriteTarget) {
+	if tc == nil || target.Path == "" {
+		return
+	}
+	for _, existing := range tc.Files.ExplicitWriteTargets {
+		if confine.PathEqual(existing.Path, target.Path) {
+			return
+		}
+	}
+	tc.Files.ExplicitWriteTargets = append(slices.Clone(tc.Files.ExplicitWriteTargets), target)
 }
 
 type redirectReviewExecutionKey struct{}
@@ -64,15 +108,17 @@ func RedirectReviewSubject(ctx context.Context) (pathgrant.Subject, bool) {
 // ReviewRedirectRoot reviews the destination before its producer starts.
 func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error) {
 	if e.redirectGranted(ctx, &tc, subject.Path) {
+		appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 		return tc, nil
 	}
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	ctx = context.WithValue(ctx, redirectReviewSubjectKey{}, subject)
 	args := map[string]any{"command": operator + " " + subject.Path}
-	if err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
+	if _, err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
 		return tc, err
 	}
 	e.redirectGranted(ctx, &tc, subject.Path)
+	appendExplicitWriteTarget(&tc, tools.ExplicitWriteTarget{Path: canonicalExplicitTargetPath(subject.Path), ExactFile: true})
 	return tc, nil
 }
 
@@ -85,6 +131,7 @@ func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, p
 	}
 	req := e.actionConfineRequest(ctx, *tc)
 	tc.Files.GrantedWriteRoots = req.GrantedWriteRoots
+	tc.Files.StandingWriteRoots = e.standingWriteRoots(ctx, *tc)
 	if confine.PathWithinRoots(path, req.GrantedWriteRoots) {
 		return true
 	}
@@ -101,26 +148,26 @@ func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, p
 	return false
 }
 
-func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
+func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (PathPreflightResult, error) {
 	if e.writeRootPreflight == nil {
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
+		return PathPreflightResult{}, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: isolation.CodeApprovalUnavailable,
 			Data: map[string]any{"reason": "write-root approval is not configured"},
 		})
 	}
 	res, err := e.writeRootPreflight(ctx, tool, args, *tc, root)
 	if err != nil {
-		return e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, err)
+		return PathPreflightResult{}, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, err)
 	}
 	if !res.Authorized {
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
+		return PathPreflightResult{}, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
 			pathPreflightReject(tool, args, *tc, "write_root", root, isolation.CodeWriteRootDenied, res))
 	}
 	if res.ControlPlanePermit != nil {
 		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
 	}
 	tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), res.FileAccess...)
-	return nil
+	return res, nil
 }
 
 func approvalRuleDeniedReject(tool, profileID, path, cmd string, rules []hitl.ApprovalRuleMatch) *toolrejection.ToolReject {
