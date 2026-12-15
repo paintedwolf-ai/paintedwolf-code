@@ -121,9 +121,9 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 		t.Fatalf("explicitly denied source.history expected false, got %v", f["profile_has_recall_source_history"])
 	}
 
-	// 4. Rootless denies root-scoped source.history while keeping session-scoped held.call.
+	// 4. Rootless keeps generic recall but neither root-restricted record operation.
 	rootless := factsFor(withSource, []string{"recall"}, nil, 0)
-	if rootless["profile_has_recall_source_history"] != false || rootless["profile_has_recall_held_call"] != true {
+	if rootless["profile_has_recall_source_history"] != false || rootless["profile_has_recall_held_call"] != false || rootless["profile_has_recall_query"] != true {
 		t.Fatalf("rootless facts mismatch: source=%v held=%v",
 			rootless["profile_has_recall_source_history"], rootless["profile_has_recall_held_call"])
 	}

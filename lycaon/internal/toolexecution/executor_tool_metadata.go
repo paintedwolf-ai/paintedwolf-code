@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/toolscope"
 )
 
 // SetToolSchemas wires native tool schema SSOT for normalization and reject detail.
@@ -146,6 +147,11 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 	// Intersect live executable view operations with active listing authority
 	// so a constrained turn never grants excluded or deferred live operations.
 	for view, op := range viewOps {
+		if filter.Rootless && toolscope.RequiresProjectRoots(op) {
+			viewDenies[view] = true
+			delete(viewGrants, view)
+			continue
+		}
 		if op == "" {
 			continue
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/toolscope"
 )
 
 // DeclaredReader constructs a Reader for a shipped profile, agent, or surface
@@ -424,7 +425,7 @@ func recallViewAdmitted(
 	if !offeredSet["recall"] || !profile.RecallViewAllowed(view) {
 		return false
 	}
-	if view != "held.call" && rootCount <= 0 {
+	if !toolscope.RecallViewRootAllowed(view, rootCount, true) {
 		return false
 	}
 	proj, hasProj := effectiveSchemas["recall"]

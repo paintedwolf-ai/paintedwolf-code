@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,7 +49,7 @@ func TurnReach(tc ToolContext) toolreach.Request {
 	if !tc.Turn.RecallExplicitlyDenied {
 		for view, ok := range tc.Turn.RecallViewGrants {
 			if ok && !tc.Turn.RecallViewDenies[view] {
-				if view != "held.call" && (!tc.Turn.TurnRootCountKnown || tc.Turn.TurnRootCount <= 0) {
+				if !toolscope.RecallViewRootAllowed(view, tc.Turn.TurnRootCount, tc.Turn.TurnRootCountKnown) {
 					continue
 				}
 				allowed[view] = true

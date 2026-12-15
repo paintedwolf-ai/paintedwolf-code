@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolscope"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -116,7 +117,7 @@ func (st *promptLoopTurnState) requestReach() toolreach.Request {
 	if !st.recallExplicitlyDenied {
 		for view, ok := range st.recallViewGrants {
 			if ok && !st.recallViewDenies[view] {
-				if view != "held.call" && (!st.turnRootCountKnown || st.turnRootCount <= 0) {
+				if !toolscope.RecallViewRootAllowed(view, st.turnRootCount, st.turnRootCountKnown) {
 					continue
 				}
 				allowed[view] = true

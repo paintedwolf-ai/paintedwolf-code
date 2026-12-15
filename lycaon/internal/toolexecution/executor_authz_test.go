@@ -622,3 +622,33 @@ func TestImplementRoutingProfileCommandDenialProjectsThroughExecutorMetadata(t *
 			slices.Contains(runtimeDeniedOffered, "command"), runtimeDeniedReader.Facts()["has_file_tools"], runtimeDeniedReader.Facts()["profile_has_command"])
 	}
 }
+
+func TestRootlessRecallListingKeepsOnlyGeneralAccess(t *testing.T) {
+	for _, cfg := range []struct {
+		name, settings string
+		generic        bool
+	}{
+		{"general", "tools:\n  recall: sticky\nrecall_views: [held.call, worker.history, shared.findings, scan.list]\n", true},
+		{"translated", "tools:\n  held_result: sticky\n", false},
+	} {
+		t.Run(cfg.name, func(t *testing.T) {
+			profile, err := sandbox.ParseToolProfile([]byte("id: coordinator\ndescription: root authority\n"+cfg.settings), sandbox.PathScopeRegistry{})
+			testutil.FailErr(t, "profile", err)
+			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{profile}, nil, nil)
+			attached, err := exec.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: profile.ID, ProjectRootCount: 1})
+			testutil.FailErr(t, "attached listing", err)
+			if len(attached) != 1 || !slices.Contains(attached[0].RecallViews, "held.call") {
+				t.Fatalf("missing attached view: %+v", attached)
+			}
+			rootless, err := exec.Metadata.List(t.Context(), platform.ToolFilter{ProfileID: profile.ID, Rootless: true})
+			testutil.FailErr(t, "rootless listing", err)
+			if cfg.generic {
+				if len(rootless) != 1 || rootless[0].Name != "recall" || len(rootless[0].RecallViews) != 0 {
+					t.Fatalf("expected general recall only: %+v", rootless)
+				}
+			} else if len(rootless) != 0 {
+				t.Fatalf("unusable record-only schema: %+v", rootless)
+			}
+		})
+	}
+}
