@@ -100,3 +100,60 @@ func TestDeliveryChecksAllDependenciesAtEveryChunk(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliveryFormatBoundaries(t *testing.T) {
+	for _, n := range []int{1, 2, deliveryRows + 1, deliveryRows + 2, maxRows + 1} {
+		rows := min(n, maxRows)
+		for _, tc := range []struct{ mode, want string }{
+			{"list", strings.Repeat("7\n", rows)},
+			{"column", strings.Repeat("7\n", rows)},
+			{"csv", strings.Repeat("7\r\n", rows)},
+			{"line", "n: 7\n" + strings.Repeat("\nn: 7\n", rows-1)},
+			{"json", "[{\"n\":7}" + strings.Repeat(",\n{\"n\":7}", rows-1) + "]\n"},
+		} {
+			h := &streamAudit{testHost: fixtureHost(t)}
+			q := fmt.Sprintf("WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) SELECT 7 AS n FROM t", n)
+			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: h, Args: []string{"-" + tc.mode, mainPath, q}})
+			if err != nil || (r.Status == 3) != (n > maxRows) || h.body.String() != tc.want {
+				t.Fatalf("%s n=%d status=%d got %d bytes want %d err=%v", tc.mode, n, r.Status, h.body.Len(), len(tc.want), err)
+			}
+		}
+	}
+}
+
+func TestDeliveryStagesAllChunksUntilCommit(t *testing.T) {
+	n := deliveryRows + 2
+	for _, finish := range []string{"COMMIT", "ROLLBACK"} {
+		host := &publicationBarrier{testHost: fixtureHost(t)}
+		out := &claimOutput{host: host}
+		q := fmt.Sprintf("BEGIN; CREATE TABLE log(n); WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) INSERT INTO log SELECT 7 FROM t RETURNING n; %s", n, finish)
+		r, err := Run(t.Context(), Invocation{Broker: host, Budget: host, Stdout: out, Args: []string{"-json", mainPath, q}, OperationID: finish, AdmitWrite: func(context.Context, Write) error { return nil }})
+		want := ""
+		if finish == "COMMIT" {
+			want = "[{\"n\":7}" + strings.Repeat(",\n{\"n\":7}", n-1) + "]\n"
+		}
+		if err != nil || r.Status != 0 || out.String() != want || host.committed != (finish == "COMMIT") || host.bytes != 0 {
+			t.Fatalf("finish=%s status=%d bytes=%d want=%d committed=%t retained=%d err=%v", finish, r.Status, out.Len(), len(want), host.committed, host.bytes, err)
+		}
+	}
+}
+
+type noBatchSpace struct{ *testHost }
+
+func (h noBatchSpace) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	if n == deliveryBytes {
+		return nil, ErrQuota
+	}
+	return h.testHost.Reserve(ctx, root, n)
+}
+
+func TestDeliveryFirstRowDoesNotDependOnBatchSpace(t *testing.T) {
+	h := noBatchSpace{fixtureHost(t)}
+	for _, second := range []string{"", " UNION ALL SELECT 2"} {
+		var out bytes.Buffer
+		r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: &out, Args: []string{mainPath, "SELECT 1" + second}})
+		if (second != "") != errors.Is(err, ErrQuota) || (second == "") != (r.Status == 0) || out.String() != "1\n" || h.bytes != 0 {
+			t.Fatalf("%q status=%d bytes=%d retained=%d err=%v", second, r.Status, out.Len(), h.bytes, err)
+		}
+	}
+}

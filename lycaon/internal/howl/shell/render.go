@@ -181,7 +181,7 @@ func (f format) line(cols []string, values []any, header bool) (string, error) {
 	return b.String(), nil
 }
 
-func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, emit func([]byte) error) (*output, error) {
+func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, delivery *rowDelivery) (*output, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
@@ -190,7 +190,6 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 	if len(cols) == 0 {
 		return out, rows.Err()
 	}
-	delivery := rowDelivery{emit: emit}
 	if f.mode == "column" {
 		out, err := f.columns(ctx, rows, cols, left, remaining)
 		if err != nil {
@@ -201,7 +200,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 				return nil, err
 			}
 		}
-		return out, delivery.flush()
+		return out, nil
 	}
 	values := make([]any, len(cols))
 	ptrs := make([]any, len(cols))
@@ -264,6 +263,7 @@ func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int,
 	}
 	return out, rows.Err()
 }
+
 func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left, remaining int) (*output, error) {
 	out := &output{}
 	widths := make([]int, len(cols))

@@ -56,6 +56,8 @@ const (
 )
 
 type rowDelivery struct {
+	reserve func() (func(), error)
+	release func()
 	emit    func([]byte) error
 	started bool
 	rows    int
@@ -80,6 +82,11 @@ func (d *rowDelivery) row(data []byte) error {
 		return nil
 	}
 	if d.pending == nil {
+		release, err := d.reserve()
+		if err != nil {
+			return err
+		}
+		d.release = release
 		d.pending = make([]byte, 0, deliveryBytes)
 	}
 	d.pending = append(d.pending, data...)
@@ -98,4 +105,10 @@ func (d *rowDelivery) flush() error {
 	d.pending = d.pending[:0]
 	d.rows = 0
 	return d.emit(data)
+}
+
+func (d *rowDelivery) close() {
+	if d.release != nil {
+		d.release()
+	}
 }
