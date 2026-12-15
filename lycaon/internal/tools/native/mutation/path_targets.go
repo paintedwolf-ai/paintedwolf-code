@@ -82,12 +82,18 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 			}
 		}
 	case "patch":
-		option("-d", !flag("--dry-run"))
 		// Sections name their own files inside the patch; those bind when it
 		// is read. These are the names argv itself gives.
 		dir := ""
 		if value, ok := argv.Last("-d"); ok && len(value.Values) > 0 {
-			dir = value.Values[0].Value
+			// The directory changes interpretation of the patch names but is
+			// not itself a mutation. Preserve invalid virtual prefixes for
+			// rejection without requesting authority over the whole directory.
+			prefix := value.Values[0]
+			if projectpaths.MissingDatabaseNamespace(prefix) || projectpaths.DatabaseAddress(paths, prefix.Value) {
+				add(prefix, false)
+			}
+			dir = prefix.Value
 		}
 		for _, item := range argv.Items {
 			if item.Option != nil && item.Option.Key == "-i" {
