@@ -48,13 +48,38 @@ func (i *credentialIndex) sampleCoverage(rootPath string) repochange.CredentialW
 	return i.coverage(rootPath)
 }
 
+type credentialAwaitTarget struct {
+	epoch     repochange.Epoch
+	credEpoch repochange.Epoch
+}
+
+func snapshotAwaitTarget(rootPath string) credentialAwaitTarget {
+	return credentialAwaitTarget{
+		epoch:     repochange.CurrentEpoch(rootPath),
+		credEpoch: repochange.CurrentCredentialEpoch(rootPath),
+	}
+}
+
+func epochAtLeast(applied, target repochange.Epoch) bool {
+	return target.BootID != "" && applied.BootID == target.BootID && applied.Value >= target.Value
+}
+
 // currentLocked reports whether root is settled and current against both the
 // shared worktree stream and the credential-only boundary stream. Requires i.mu.
 func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) bool {
-	return root.ready && root.err == nil && root.pending.empty() && root.credPending.empty() && !root.applying &&
+	return root.ready && !root.full && root.err == nil && root.pending.empty() && root.credPending.empty() && !root.applying &&
 		!root.coverageInvalid(cov, i.now()) &&
 		repochange.EpochCurrent(root.path, root.epoch) &&
 		repochange.CredentialEpochCurrent(root.path, root.credEpoch)
+}
+
+// reachedTargetLocked reports whether root has reconciled at least the
+// admission watermark target with valid coverage and no pending full repair.
+// Requires i.mu.
+func (i *credentialIndex) reachedTargetLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage, target credentialAwaitTarget) bool {
+	return root.ready && !root.full && root.err == nil && !root.coverageInvalid(cov, i.now()) &&
+		epochAtLeast(root.epoch, target.epoch) &&
+		epochAtLeast(root.credEpoch, target.credEpoch)
 }
 
 // coverageInvalid reports whether root's watcher coverage requires a full
