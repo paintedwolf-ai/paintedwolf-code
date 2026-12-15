@@ -53,7 +53,7 @@ func buildBlueprintTranscriptMeta(
 		meta.Status = api.BlueprintTranscriptStatusProposed
 	}
 
-	meta.Phase = api.BlueprintCardPhaseDrafting
+	meta.Phase = api.BlueprintCardPhaseUnknown
 	meta.PhaseLabel = phase.ActivityLabel
 	if meta.PhaseLabel == "" {
 		meta.PhaseLabel = "Blueprint"
