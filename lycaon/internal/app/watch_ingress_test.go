@@ -158,17 +158,6 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 		ChildSessionID: child, WorkerID: job, Question: "Choose an option", Options: []string{"continue", "stop"},
 	}))
 	probe.expectMatch(t, receipt, "worker_decision_needed")
-	testutil.FailErr(t, "close worker decision", built.Sessions.Decisions.Clear(ctx, child))
-	view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
-	testutil.FailErr(t, "inspect closed decision", err)
-	if len(view.DecisionStatus) != 1 || view.PendingMatches != 1 {
-		t.Fatalf("closing decision lost its pending evidence: %+v", view)
-	}
-	for _, status := range view.DecisionStatus {
-		if status != "closed" {
-			t.Fatalf("stale decision status: %+v", view.DecisionStatus)
-		}
-	}
 
 	// While a worker decision remains unresolved, all_workers_idle intentionally
 	// interrupts immediately with decision_pending instead of parking.
@@ -191,9 +180,18 @@ func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchI
 	_, err = probe.store.Cancel(ctx, probe.owner, interrupted.Handle)
 	testutil.FailErr(t, "cancel decision-interrupted all_workers_idle watch", err)
 
-	// Resolve the decision through the real decision lifecycle so the running
-	// worker remains outstanding until its terminal event.
-	testutil.FailErr(t, "clear worker decision", built.Sessions.Decisions.Clear(ctx, child))
+	// Close the decision through the real decision lifecycle and verify closed-status inspection.
+	testutil.FailErr(t, "close worker decision", built.Sessions.Decisions.Clear(ctx, child))
+	view, err := probe.store.Inspect(ctx, probe.owner, receipt.Handle)
+	testutil.FailErr(t, "inspect closed decision", err)
+	if len(view.DecisionStatus) != 1 || view.PendingMatches != 1 {
+		t.Fatalf("closing decision lost its pending evidence: %+v", view)
+	}
+	for _, status := range view.DecisionStatus {
+		if status != "closed" {
+			t.Fatalf("stale decision status: %+v", view.DecisionStatus)
+		}
+	}
 
 	notice := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{job}}, watch.Authority{})
 	built.Sessions.Manager.Coordinator.Workers.RoundNotice(ctx, probe.owner.SessionID, kick.WorkerRoundNoticeFacts{JobID: job})
