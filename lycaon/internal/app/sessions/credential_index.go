@@ -377,7 +377,6 @@ func (i *credentialIndex) settledFailureLocked(root *credentialRoot, cov repocha
 		return nil
 	}
 	switch root.failure.kind {
-	case credentialFailureNone:
 	case credentialFailureDenied, credentialFailureOversized:
 		return safeCoverageIssueForRoot(root)
 	case credentialFailureCoverage:
@@ -387,6 +386,11 @@ func (i *credentialIndex) settledFailureLocked(root *credentialRoot, cov repocha
 		return nil
 	case credentialFailureTransient:
 		if root.failure.transientExhausted || kicked {
+			return safeCoverageIssueForRoot(root)
+		}
+		return nil
+	case credentialFailureNone:
+		if kicked {
 			return safeCoverageIssueForRoot(root)
 		}
 		return nil
