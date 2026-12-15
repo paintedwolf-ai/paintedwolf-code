@@ -362,7 +362,6 @@ func extractPC11TierHits(
 	return hits
 }
 
-
 // buildPC11ScriptedWorkloadPlanFromManifest derives a 100% candidate-independent
 // scripted workload plan strictly from shipped repo/fixture sources, YAML
 // configs, AllowanceManifest, window spec, and producer script definitions.
@@ -1743,4 +1742,3 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 			report.PassedCells, report.ExpectedCells, report.FailedCells, strings.Join(failedSummaries, "\n"))
 	}
 }
-

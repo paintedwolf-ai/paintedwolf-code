@@ -823,135 +823,97 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 		}
 	})
 
-	t.Run("off_by_one_restart_and_reordered_write_rejected_with_equal_aggregates", func(t *testing.T) {
+	// Step-level token displacement invariant: swapping a smaller scripted
+	// boundary step's payload with its preceding read step preserves aggregate
+	// token counts across the slice while violating the step-level write ceiling
+	// (tests step-level ceiling sensitivity, not equal-size event order).
+	t.Run("step_token_displacement_rejected_with_equal_aggregates", func(t *testing.T) {
 		win1M := host48WindowSpec{ID: "1m_explicit", WindowTokens: 1048576, WindowSource: compaction.WindowSourceExplicit}
 		profile := resolvePairedReplayProfile("direct_claude", "claude-sonnet-4-6", sched)
 
-		// 1. Off-by-one restart: swap step 150 (mod read) and step 151 (Boot 2
-		// restart turn) payloads on restart_mid_session/1m_explicit. Aggregate
-		// history tokens across steps 1..152 are identical, yet the step-level
-		// ceiling rejects the oversized payload arriving at step 151.
-		t.Run("off_by_one_restart_step", func(t *testing.T) {
-			manRestart, manErr := lookupAllowanceManifest(manifests, "restart_mid_session", "1m_explicit")
-			testutil.FailErr(t, "lookupAllowanceManifest restart_mid_session/1m_explicit", manErr)
-			plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
-				"restart_mid_session", win1M, "direct_claude", "claude-sonnet-4-6", cfg, manRestart, profile, sched, counter,
-			)
-			testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest restart_mid_session", planErr)
-
-			const sliceSteps = 152
-			subPlan := pc11ScriptedWorkloadPlan{
-				inputs: plan.inputs,
-				steps:  append([]pc11ScriptedStepSpec(nil), plan.steps[:sliceSteps+1]...),
-			}
-			baseLookup := pc11PlanCoordTurnTokenLookup(subPlan)
-			tok150 := baseLookup(150)
-			tok151 := baseLookup(151)
-			if tok150 <= tok151 {
-				t.Fatalf("precondition failed: expected restart_mid_session step 150 read (%d) > step 151 Boot 2 (%d)", tok150, tok151)
-			}
-			swappedLookup := func(step int) int {
-				switch step {
-				case 150:
-					return tok151
-				case 151:
-					return tok150
-				default:
-					return baseLookup(step)
+		type displacementCase struct {
+			name     string
+			workload string
+			stepOf   func(independentWorkloadSpec) int
+		}
+		cases := []displacementCase{
+			{
+				name:     "restart_boot2_boundary",
+				workload: "restart_mid_session",
+				stepOf:   func(s independentWorkloadSpec) int { return s.restartAtCall + 1 },
+			},
+			{
+				name:     "write_impl_boundary",
+				workload: "implementation_long",
+				stepOf:   func(s independentWorkloadSpec) int { return s.writeImplArrivalStep },
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				spec, ok := independentReplayWorkloadSpec(tc.workload)
+				if !ok {
+					t.Fatalf("missing spec for %q", tc.workload)
 				}
-			}
-			standingTok := max(pc11SyntheticStandingTokens, ((plan.steps[1].minStableStandingTokens+127)/128)*128)
-			evalSlice := func(rec PairedCaptureReceipt) PC11ReferenceCeilingCellReport {
-				rep := PC11ReferenceCeilingCellReport{
-					CellID: rec.Summary.CellID, Workload: rec.Summary.Workload, WindowMode: win1M.ID,
-					Route: "direct_claude", Model: "claude-sonnet-4-6", Violations: make([]PC11ReferenceCeilingViolation, 0),
+				targetStep := tc.stepOf(spec)
+				prevStep := targetStep - 1
+				sliceSteps := targetStep + 1
+
+				man, manErr := lookupAllowanceManifest(manifests, tc.workload, win1M.ID)
+				testutil.FailErr(t, "lookupAllowanceManifest", manErr)
+				plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
+					tc.workload, win1M, "direct_claude", "claude-sonnet-4-6", cfg, man, profile, sched, counter,
+				)
+				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest", planErr)
+
+				subPlan := pc11ScriptedWorkloadPlan{
+					inputs: plan.inputs,
+					steps:  append([]pc11ScriptedStepSpec(nil), plan.steps[:sliceSteps+1]...),
 				}
-				aligned := alignPC11PlanToCapturedExchanges(subPlan, rec.Exchanges, "claude-sonnet-4-6")
-				refSteps, tierBoundsByLID := buildPC11ReferenceStepsFromPlan(subPlan, aligned, profile, sched)
-				state := replayPC11CandidateToOracle(&rep, rec, profile, counter, refSteps, tierBoundsByLID)
-				oracleRep := EvaluateWorkloadCost(rep.CellID, refSteps, state.candObs)
-				populatePC11ReportFromOracle(&rep, oracleRep, state, subPlan)
-				rep.Passed = len(rep.Violations) == 0
-				return rep
-			}
-
-			base := makeSyntheticCoordinatorReceipt(t, "restart_mid_session", sliceSteps, sliceSteps, true, win1M, "direct_claude", standingTok, baseLookup, pc11SyntheticMutator{})
-			baseRep := evalSlice(base)
-			if !baseRep.Passed || len(baseRep.Violations) != 0 {
-				t.Fatalf("clean restart_mid_session 1..152 control must pass, got: %+v", baseRep.Violations)
-			}
-
-			offByOne := makeSyntheticCoordinatorReceipt(t, "restart_mid_session", sliceSteps, sliceSteps, true, win1M, "direct_claude", standingTok, swappedLookup, pc11SyntheticMutator{})
-			mutRep := evalSlice(offByOne)
-			assertFixedPC11Allowed(t, baseRep.Allowed, mutRep.Allowed)
-			if mutRep.Passed || !hasPC11Violation(mutRep.Violations, "I10", "write_ttl_exceeded", 151) {
-				t.Fatalf("expected off-by-one restart (step 150/151 swap with equal aggregates) to fail with I10/write_ttl_exceeded at step 151, got passed=%v viols=%+v",
-					mutRep.Passed, mutRep.Violations)
-			}
-		})
-
-		// 2. Reordered write: swap step 296 (mod read) and step 297 (writeImpl)
-		// payloads on implementation_long/1m_explicit. Aggregate history tokens
-		// across the entire 300-step workload are identical, yet the step-level
-		// ceiling rejects the oversized payload arriving at the write step.
-		t.Run("reordered_write_step", func(t *testing.T) {
-			manImpl, manErr := lookupAllowanceManifest(manifests, "implementation_long", "1m_explicit")
-			testutil.FailErr(t, "lookupAllowanceManifest implementation_long/1m_explicit", manErr)
-			plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
-				"implementation_long", win1M, "direct_claude", "claude-sonnet-4-6", cfg, manImpl, profile, sched, counter,
-			)
-			testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest implementation_long", planErr)
-
-			const sliceSteps = 298
-			subPlan := pc11ScriptedWorkloadPlan{
-				inputs: plan.inputs,
-				steps:  append([]pc11ScriptedStepSpec(nil), plan.steps[:sliceSteps+1]...),
-			}
-			baseLookup := pc11PlanCoordTurnTokenLookup(subPlan)
-			tok296 := baseLookup(296)
-			tok297 := baseLookup(297)
-			if tok296 <= tok297 {
-				t.Fatalf("precondition failed: expected implementation_long step 296 read (%d) > step 297 write (%d)", tok296, tok297)
-			}
-			swappedLookup := func(step int) int {
-				switch step {
-				case 296:
-					return tok297
-				case 297:
-					return tok296
-				default:
-					return baseLookup(step)
+				baseLookup := pc11PlanCoordTurnTokenLookup(subPlan)
+				prevTok, targetTok := baseLookup(prevStep), baseLookup(targetStep)
+				if prevTok <= targetTok {
+					t.Fatalf("precondition failed: step %d (%d) must exceed step %d (%d)", prevStep, prevTok, targetStep, targetTok)
 				}
-			}
-			standingTok := max(pc11SyntheticStandingTokens, ((plan.steps[1].minStableStandingTokens+127)/128)*128)
-			evalSlice := func(rec PairedCaptureReceipt) PC11ReferenceCeilingCellReport {
-				rep := PC11ReferenceCeilingCellReport{
-					CellID: rec.Summary.CellID, Workload: rec.Summary.Workload, WindowMode: win1M.ID,
-					Route: "direct_claude", Model: "claude-sonnet-4-6", Violations: make([]PC11ReferenceCeilingViolation, 0),
+				swappedLookup := func(step int) int {
+					switch step {
+					case prevStep:
+						return targetTok
+					case targetStep:
+						return prevTok
+					default:
+						return baseLookup(step)
+					}
 				}
-				aligned := alignPC11PlanToCapturedExchanges(subPlan, rec.Exchanges, "claude-sonnet-4-6")
-				refSteps, tierBoundsByLID := buildPC11ReferenceStepsFromPlan(subPlan, aligned, profile, sched)
-				state := replayPC11CandidateToOracle(&rep, rec, profile, counter, refSteps, tierBoundsByLID)
-				oracleRep := EvaluateWorkloadCost(rep.CellID, refSteps, state.candObs)
-				populatePC11ReportFromOracle(&rep, oracleRep, state, subPlan)
-				rep.Passed = len(rep.Violations) == 0
-				return rep
-			}
+				standingTok := max(pc11SyntheticStandingTokens, ((plan.steps[1].minStableStandingTokens+127)/128)*128)
+				evalSlice := func(rec PairedCaptureReceipt) PC11ReferenceCeilingCellReport {
+					rep := PC11ReferenceCeilingCellReport{
+						CellID: rec.Summary.CellID, Workload: rec.Summary.Workload, WindowMode: win1M.ID,
+						Route: "direct_claude", Model: "claude-sonnet-4-6", Violations: make([]PC11ReferenceCeilingViolation, 0),
+					}
+					aligned := alignPC11PlanToCapturedExchanges(subPlan, rec.Exchanges, "claude-sonnet-4-6")
+					refSteps, tierBoundsByLID := buildPC11ReferenceStepsFromPlan(subPlan, aligned, profile, sched)
+					state := replayPC11CandidateToOracle(&rep, rec, profile, counter, refSteps, tierBoundsByLID)
+					oracleRep := EvaluateWorkloadCost(rep.CellID, refSteps, state.candObs)
+					populatePC11ReportFromOracle(&rep, oracleRep, state, subPlan)
+					rep.Passed = len(rep.Violations) == 0
+					return rep
+				}
 
-			base := makeSyntheticCoordinatorReceipt(t, "implementation_long", sliceSteps, sliceSteps, true, win1M, "direct_claude", standingTok, baseLookup, pc11SyntheticMutator{})
-			baseRep := evalSlice(base)
-			if !baseRep.Passed || len(baseRep.Violations) != 0 {
-				t.Fatalf("clean implementation_long 1..298 control must pass, got: %+v", baseRep.Violations)
-			}
+				base := makeSyntheticCoordinatorReceipt(t, tc.workload, sliceSteps, sliceSteps, true, win1M, "direct_claude", standingTok, baseLookup, pc11SyntheticMutator{})
+				baseRep := evalSlice(base)
+				if !baseRep.Passed || len(baseRep.Violations) != 0 {
+					t.Fatalf("clean %s control must pass, got: %+v", tc.workload, baseRep.Violations)
+				}
 
-			reordered := makeSyntheticCoordinatorReceipt(t, "implementation_long", sliceSteps, sliceSteps, true, win1M, "direct_claude", standingTok, swappedLookup, pc11SyntheticMutator{})
-			mutRep := evalSlice(reordered)
-			assertFixedPC11Allowed(t, baseRep.Allowed, mutRep.Allowed)
-			if mutRep.Passed || !hasPC11Violation(mutRep.Violations, "I10", "write_ttl_exceeded", 297) {
-				t.Fatalf("expected reordered write (step 296/297 swap with equal aggregates) to fail with I10/write_ttl_exceeded at step 297, got passed=%v viols=%+v",
-					mutRep.Passed, mutRep.Violations)
-			}
-		})
+				displaced := makeSyntheticCoordinatorReceipt(t, tc.workload, sliceSteps, sliceSteps, true, win1M, "direct_claude", standingTok, swappedLookup, pc11SyntheticMutator{})
+				mutRep := evalSlice(displaced)
+				assertFixedPC11Allowed(t, baseRep.Allowed, mutRep.Allowed)
+				if mutRep.Passed || !hasPC11Violation(mutRep.Violations, "I10", "write_ttl_exceeded", targetStep) {
+					t.Fatalf("expected step-token displacement (%d<->%d) to fail with I10/write_ttl_exceeded at step %d, got passed=%v viols=%+v",
+						prevStep, targetStep, targetStep, mutRep.Passed, mutRep.Violations)
+				}
+			})
+		}
 	})
 }
 
@@ -1011,14 +973,9 @@ func TestPC11AuthoritativeWorkloadSpecScheduleConsistency(t *testing.T) {
 		}
 	}
 
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("expected host48FirstPrompt to panic on unknown workload")
-			}
-		}()
-		_ = host48FirstPrompt("unknown_workload")
-	}()
+	if _, ok := independentReplayWorkloadSpec("unknown_workload"); ok {
+		t.Fatal("independentReplayWorkloadSpec accepted unknown workload")
+	}
 }
 
 // TestPC11AutomaticPrefixBlockAlignmentTierHits verifies both exact-standing
@@ -1110,4 +1067,3 @@ func TestPC11AutomaticPrefixBlockAlignmentTierHits(t *testing.T) {
 		t.Fatalf("actual read past standing = %+v, want standing=true history=true", actualPastStanding)
 	}
 }
-

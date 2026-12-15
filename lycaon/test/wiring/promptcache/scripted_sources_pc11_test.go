@@ -133,7 +133,6 @@ func pc11LoadActiveToolLists() (askTools, buildTools, parkTools, workerTools []s
 	return askTools, buildTools, parkTools, workerTools, nil
 }
 
-
 // pc11ConstrainSessionProfiles applies the host's session posture and mode
 // command_effects narrowing (internal/session/profiles/command_effects.go:54-73):
 // in Ask mode every profile's CommandEffects is intersected with read_only.
@@ -3686,4 +3685,3 @@ func pc11SelectModReadFitBinding(workload string, step int, occ pc11ScriptedOccu
 	}
 	return occ.catModTurnFitBinding
 }
-

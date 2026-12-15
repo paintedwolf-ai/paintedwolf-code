@@ -215,17 +215,8 @@ func host48RestartBoot2CheckpointAndPrompt() (checkpointReply, boot2Prompt strin
 	return spec.boot2CheckpointReply, spec.boot2Prompt
 }
 
-// pc11StepTurnStateTokens derives each coordinator step's turn-state token
-// contribution strictly from the authoritative independentWorkloadSpec
-// progress lifecycle:
-//   - implementation_long (progressSeeded, progressUpdateStep=297): pending on
-//     steps 1..297, suppressed (0) on step 298 (turn immediately after the
-//     update_progress response), and done on steps 299..300.
-//   - worker_fanout (progressSeeded, fanoutAckStep=4, fanoutSynthesisStep=5):
-//     pending on steps 1..3, fanoutAck (pending + 3 unaccounted worker results
-//     + delivered roster) on wake step 4 before update_progress executes, and
-//     fanoutSynth (idle worker roster; progress suppressed after update_progress)
-//     on synthesis step 5.
+// pc11StepTurnStateTokens returns each coordinator step's turn-state token
+// contribution from the authoritative independentWorkloadSpec progress schedule.
 func pc11StepTurnStateTokens(workload string, step, _ int, src, providerSrc pc11ExecutableSourceCounts) (wireTok, fitTok, provTok int) {
 	spec, ok := independentReplayWorkloadSpec(workload)
 	if !ok || !spec.progressSeeded {
@@ -405,9 +396,9 @@ func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord i
 
 // pc11ScriptedWriteImplArgsJSON marshals the scripted implementation_long write
 // command arguments through encoding/json.Marshal, which HTML-escapes '>' as
-// '>'.
+// '\u003e'.
 func pc11ScriptedWriteImplArgsJSON(windowMode string) (string, error) {
-	writeCmd := fmt.Sprintf("printf 'package h48pkg\n// applied %s\n' > pkg/impl_applied.go", windowMode)
+	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
 	raw, err := json.Marshal(map[string]any{"command": writeCmd})
 	if err != nil {
 		return "", err
@@ -468,7 +459,7 @@ func pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode string, step, tot
 		}}}
 	case pc11EventWriteImpl:
 		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_write_%03d", wirePrefix, n), Name: "command", Args: map[string]any{
-			"command": fmt.Sprintf("printf 'package h48pkg\n// applied %s\n' > pkg/impl_applied.go", windowMode),
+			"command": fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode),
 		}}}
 	case pc11EventUpdateProgress:
 		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_progress_%03d", wirePrefix, n), Name: "update_progress", Args: map[string]any{
@@ -532,6 +523,7 @@ func pc11ScriptedCoordinatorTurnBindingBytes(workload, windowMode string, step, 
 			bodyBytes = occ.recallIndexBytes
 		case pc11EventRecallRecord:
 			bodyBytes = occ.recallRecordBytes
+		default:
 		}
 	}
 	return tcBytes + max(1, bodyBytes)
@@ -552,10 +544,12 @@ func pc11ScriptedStepInputRows(workload string, step int) int {
 }
 
 func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExchange) []PC11ReferenceCeilingViolation {
-	if workload != "worker_fanout" {
+	spec, ok := independentReplayWorkloadSpec(workload)
+	if !ok || spec.workerJobsCompleted == 0 {
 		return nil
 	}
-	var coordCount, coord2Step, coord3Step, coord4Step, workerCount, utilityCount int
+	turnsPerWorker := spec.workerCalls / spec.workerJobsCompleted
+	var coordCount, coord2Step, ackStep, workerCount, utilityCount int
 	workerTurnsBySess := make(map[string][]int)
 	for i, ex := range exchanges {
 		step := i + 1
@@ -565,55 +559,45 @@ func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExc
 			switch coordCount {
 			case 2:
 				coord2Step = step
-			case 3:
-				coord3Step = step
-			case 4:
-				coord4Step = step
+			case spec.fanoutAckStep:
+				ackStep = step
 			}
 		case string(modelcall.ProducerWorker):
 			workerCount++
-			workerTurnsBySess[strings.TrimSpace(ex.SessionID)] = append(workerTurnsBySess[strings.TrimSpace(ex.SessionID)], step)
+			sessID := strings.TrimSpace(ex.SessionID)
+			workerTurnsBySess[sessID] = append(workerTurnsBySess[sessID], step)
 		default:
 			utilityCount++
 		}
 	}
 
 	var out []PC11ReferenceCeilingViolation
-	if coordCount != 5 || workerCount != 6 || utilityCount < 1 {
+	if coordCount != spec.coordCalls || workerCount != spec.workerCalls || utilityCount < spec.minUtilityCalls {
 		out = append(out, PC11ReferenceCeilingViolation{
 			StepIndex: 0, Invariant: "I18", Metric: "producer_ordering",
 			Observed:     fmt.Sprintf("coord=%d worker=%d utility=%d", coordCount, workerCount, utilityCount),
-			Allowed:      "coord=5 worker=6 utility>=1",
+			Allowed:      fmt.Sprintf("coord=%d worker=%d utility>=%d", spec.coordCalls, spec.workerCalls, spec.minUtilityCalls),
 			PrimaryCause: "producer_order_violated",
-			Detail:       "worker_fanout requires 5 coordinator, 6 worker, and >=1 utility exchanges",
+			Detail:       fmt.Sprintf("%s requires %d coordinator, %d worker, and >=%d utility exchanges", workload, spec.coordCalls, spec.workerCalls, spec.minUtilityCalls),
 		})
 	}
-	if coord3Step == 0 || coord4Step == 0 || coord3Step >= coord4Step {
-		out = append(out, PC11ReferenceCeilingViolation{
-			StepIndex: coord4Step, Invariant: "I18", Metric: "producer_ordering",
-			Observed:     fmt.Sprintf("coord3_step=%d coord4_step=%d", coord3Step, coord4Step),
-			Allowed:      "coord3_step<coord4_step",
-			PrimaryCause: "producer_order_violated",
-			Detail:       "worker_fanout requires coord 3 wait park strictly before coord 4 post-worker wake",
-		})
-	}
-	if len(workerTurnsBySess) != 3 {
+	if len(workerTurnsBySess) != spec.workerJobsCompleted {
 		out = append(out, PC11ReferenceCeilingViolation{
 			StepIndex: 0, Invariant: "I18", Metric: "producer_ordering",
 			Observed:     fmt.Sprintf("distinct_worker_sessions=%d", len(workerTurnsBySess)),
-			Allowed:      "distinct_worker_sessions=3",
+			Allowed:      fmt.Sprintf("distinct_worker_sessions=%d", spec.workerJobsCompleted),
 			PrimaryCause: "producer_order_violated",
-			Detail:       "worker_fanout requires exactly 3 distinct worker sessions",
+			Detail:       fmt.Sprintf("%s requires exactly %d distinct worker sessions", workload, spec.workerJobsCompleted),
 		})
 	}
 	for sessID, steps := range workerTurnsBySess {
-		if sessID == "" || len(steps) != 2 || steps[0] >= steps[1] {
+		if sessID == "" || len(steps) != turnsPerWorker {
 			out = append(out, PC11ReferenceCeilingViolation{
 				StepIndex: 0, Invariant: "I18", Metric: "producer_ordering",
 				Observed:     fmt.Sprintf("session=%q turns=%v", sessID, steps),
-				Allowed:      "non_empty_session_with_2_ordered_turns",
+				Allowed:      fmt.Sprintf("non_empty_session_with_%d_turns", turnsPerWorker),
 				PrimaryCause: "producer_order_violated",
-				Detail:       fmt.Sprintf("worker session %q must complete 2 strictly ordered turns", sessID),
+				Detail:       fmt.Sprintf("worker session %q must complete %d turns", sessID, turnsPerWorker),
 			})
 		}
 		for _, wStep := range steps {
@@ -626,20 +610,19 @@ func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExc
 					Detail:       fmt.Sprintf("worker session %q exchange at step %d occurred before coord 2 dispatch at step %d", sessID, wStep, coord2Step),
 				})
 			}
-			if coord4Step > 0 && wStep >= coord4Step {
+			if ackStep > 0 && wStep >= ackStep {
 				out = append(out, PC11ReferenceCeilingViolation{
 					StepIndex: wStep, Invariant: "I18", Metric: "producer_ordering",
-					Observed:     fmt.Sprintf("worker_step=%d coord4_step=%d", wStep, coord4Step),
-					Allowed:      fmt.Sprintf("worker_step<%d", coord4Step),
+					Observed:     fmt.Sprintf("worker_step=%d ack_step=%d", wStep, ackStep),
+					Allowed:      fmt.Sprintf("worker_step<%d", ackStep),
 					PrimaryCause: "producer_order_violated",
-					Detail:       fmt.Sprintf("worker session %q exchange at step %d occurred at or after coord 4 wake at step %d", sessID, wStep, coord4Step),
+					Detail:       fmt.Sprintf("worker session %q exchange at step %d occurred at or after coord %d wake at step %d", sessID, wStep, spec.fanoutAckStep, ackStep),
 				})
 			}
 		}
 	}
 	return out
 }
-
 
 func host48WindowModeIDs() []string {
 	ids := make([]string, len(host48WindowSpecs))
@@ -648,8 +631,3 @@ func host48WindowModeIDs() []string {
 	}
 	return ids
 }
-
-// TestPC11ValidateCombined48CellInventoryFromEnv merges all shard*.json
-// inventory files in PW_COMBINED_48CELL_INVENTORY_DIR and enforces that all 48
-// cells are present with outcome passed_positive (requireAll48Positive=true).
-// Returns cleanly when the env var is unset.
