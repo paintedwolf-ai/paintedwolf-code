@@ -20,10 +20,8 @@ func TestRootFileOpenerFIFOReplacementBetweenLstatAndOpen(t *testing.T) {
 		expectActive bool
 	}{
 		{
-			name: "active",
-			makeOpener: func(osRoot *os.Root) *rootFileOpener {
-				return newRootFileOpener(osRoot)
-			},
+			name:         "active",
+			makeOpener:   newRootFileOpener,
 			expectActive: true,
 		},
 		{
