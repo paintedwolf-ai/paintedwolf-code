@@ -37,7 +37,7 @@ type terminalSnapshotState struct {
 // SnapshotResult is the terminal_snapshot tool payload.
 type SnapshotResult struct {
 	ID       string                 `json:"id"`
-	Observe  terminalObserveMode    `json:"observe"`
+	Observe  TerminalObserveMode    `json:"observe"`
 	Surface  string                 `json:"surface"`
 	State    terminalSnapshotState  `json:"state"`
 	Snapshot terminalSnapshotGrid   `json:"snapshot"`

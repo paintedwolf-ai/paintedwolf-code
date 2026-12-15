@@ -26,7 +26,7 @@ type terminalOpenArgs struct {
 	Cwd     string
 	WinSize lycexec.WinSize
 	Env     map[string]string
-	Observe terminalObserveMode
+	Observe TerminalObserveMode
 }
 
 // OpenResult is the terminal_open payload with a reference-bearing command.
@@ -34,7 +34,7 @@ type OpenResult struct {
 	ID       string                  `json:"id"`
 	Command  string                  `json:"command,omitempty"`
 	Running  bool                    `json:"running"`
-	Observe  terminalObserveMode     `json:"observe"`
+	Observe  TerminalObserveMode     `json:"observe"`
 	Surface  string                  `json:"surface,omitempty"`
 	State    *terminalSnapshotState  `json:"state,omitempty"`
 	Snapshot *terminalSnapshotGrid   `json:"snapshot,omitempty"`

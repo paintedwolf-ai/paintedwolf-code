@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -25,7 +26,7 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	if p.ProfileMap.Version != "1.0" {
 		t.Fatalf("oar_profile_version = %q, want 1.0", p.ProfileMap.Version)
 	}
-	for _, core := range coreAnchors {
+	for _, core := range oarcore.CoreAnchors() {
 		_, mapped := p.ProfileMap.Core[core]
 		unsupported := false
 		for _, u := range p.ProfileMap.Unsupported {
@@ -143,7 +144,7 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 	}
 	for _, r := range rs.All() {
 		// Every resolved anchor is a local catalog id.
-		if IsCoreAnchor(r.Anchor) && !local[r.Anchor] {
+		if oarcore.IsCoreAnchor(r.Anchor) && !local[r.Anchor] {
 			t.Errorf("rule %s resolved to core anchor %q, which no local anchor implements", r.ID, r.Anchor)
 		}
 		if err := anchorcatalog.Require(r.Anchor); err != nil {
