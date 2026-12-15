@@ -496,10 +496,14 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 
 	reg := tools.NewDefaultRegistry()
-	var calls atomic.Int32
-	if err := reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	var calls, effects atomic.Int32
+	if err := reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		calls.Add(1)
-		return "unexpected invocation", nil
+		if err := reviewWriteFixture(ctx, args, tc); err != nil {
+			return "", err
+		}
+		effects.Add(1)
+		return "reviewed", nil
 	}); err != nil {
 		testutil.FailErr(t, "register write", err)
 	}
@@ -514,8 +518,8 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 			Agent: "implement"},
 	})
 	rejected := toolrejection.AsToolReject(err)
-	if calls.Load() != 0 || rejected == nil || rejected.Code != isolation.CodeApprovalUnavailable || !rejected.BeforeEffect {
-		t.Fatalf("missing approval gate must reject before invoking write: calls=%d rejection=%+v err=%v", calls.Load(), rejected, err)
+	if calls.Load() != 0 || effects.Load() != 0 || rejected == nil || rejected.Code != isolation.CodeApprovalUnavailable || !rejected.BeforeEffect {
+		t.Fatalf("missing checkpoint manager must reject before invoking write: calls=%d effects=%d rejection=%+v err=%v", calls.Load(), effects.Load(), rejected, err)
 	}
 }
 
