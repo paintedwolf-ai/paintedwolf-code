@@ -432,6 +432,11 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
 	}
 	readySvc.ClearSession(sess.ID)
+	checkRecoveredReach(t, f, tc, provider, dataDir, registry, rootID, rootDir, ptr, final)
+}
+
+func checkRecoveredReach(t *testing.T, f *programtest.Fixture, tc tools.ToolContext, provider workspaceManifestProvider, dataDir string, registry *project.SQLRegistry, rootID, rootDir, ptr, final string) {
+	t.Helper()
 	// A fresh manager must recover the last generation only while the
 	// original root grant survives. Reattaching the path issues a new UUID.
 	recovered := outputviews.New(f.Database, dataDir, 0)
@@ -440,14 +445,14 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if got := readGeneration(t, tc, ptr, 63, true); got != final {
 		t.Fatal("restart changed the pinned generation")
 	}
-	_, err = registry.DetachRoot(t.Context(), proj.ID, rootID)
+	_, err := registry.DetachRoot(t.Context(), tc.Identity.ProjectID, rootID)
 	testutil.FailErr(t, "detach original source", err)
-	reattached, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
+	reattached, err := registry.AttachRoot(t.Context(), tc.Identity.ProjectID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
 	testutil.FailErr(t, "reattach same path", err)
 	if reattached.Added.ID == rootID {
 		t.Fatal("registry reused an obsolete root grant")
 	}
-	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), sess.ID, f.OutputDir))
+	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), tc.Identity.SessionID, f.OutputDir))
 	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, ptr); err == nil {
 		t.Fatal("reattached root inherited old grant")
 	}

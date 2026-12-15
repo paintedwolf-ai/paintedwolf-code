@@ -146,7 +146,7 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 			defer d.release()
 			defer s.finishReach(d)
 			if d.ctx.Err() == nil {
-				d.closePartial("admission_limit")
+				d.closePartial(d.ctx, "admission_limit")
 			}
 		}()
 		return
@@ -168,7 +168,7 @@ func (s *Service) followReach(d *reachDelivery) {
 	defer s.finishReach(d)
 	defer func() {
 		if d.ctx.Err() == context.DeadlineExceeded && !d.list.Result.Coverage.Complete {
-			d.closePartial("budget_exhausted")
+			d.closePartial(d.ctx, "budget_exhausted")
 		}
 	}()
 	if d.ctx.Err() != nil {
@@ -242,7 +242,7 @@ func (s *Service) followReach(d *reachDelivery) {
 				if reason == "" || reason == "indexing" {
 					reason = "capture_gap"
 				}
-				d.closePartial(reason)
+				d.closePartial(d.ctx, reason)
 			}
 			return
 		}
@@ -268,8 +268,8 @@ func extendsSelection(previous, next navcapture.ReachResult) bool {
 	return i == len(previous.Rows)
 }
 
-func (d *reachDelivery) closePartial(reason string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), time.Second)
+func (d *reachDelivery) closePartial(ctx context.Context, reason string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	d.list.bindings = nil
 	d.list.Result.Coverage.PartialReason = reason
