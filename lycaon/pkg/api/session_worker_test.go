@@ -71,10 +71,23 @@ func TestReviewSettlementRequiresClosedOverlay(t *testing.T) {
 	task := WorkerTask{Status: WorkerStatusComplete, Result: &WorkerResult{
 		CompletionReport: &WorkerCompletionReport{LegStatus: CompletionLegStatusComplete},
 	}}
+	if WorkerTaskOverlayOpen(nil) {
+		t.Fatal("missing task held a write overlay")
+	}
 	const unknown WorkerMergeStatus = "future"
 	for _, merge := range append(AllWorkerMergeStatusValues(), "", unknown) {
 		task.MergeStatus = merge
-		wantOpen := merge == unknown || merge.IsInFlight()
+		wantOpen := merge == unknown || slices.Contains(WorkerMergeStatusInFlightValues(), merge)
+		for _, status := range append(AllWorkerStatusValues(), "", "future") {
+			if status == WorkerStatusComplete {
+				continue
+			}
+			stale := task
+			stale.Status = status
+			if WorkerTaskOverlayOpen(&stale) || WorkerReviewSucceeded(stale) {
+				t.Errorf("stale grade on %q with merge %q changed settlement", status, merge)
+			}
+		}
 		if WorkerTaskOverlayOpen(&task) != wantOpen || WorkerReviewSucceeded(task) == wantOpen {
 			t.Errorf("merge %q: open=%v, review success=%v", merge, WorkerTaskOverlayOpen(&task), WorkerReviewSucceeded(task))
 		}
