@@ -164,11 +164,11 @@ func sanitizeDisplay(raw string) string {
 // Each line is one complete alternative from the active pack. Render once
 // per observation. Never truncate a fact or settle a missing primary selector.
 func fitSummary(ctx context.Context, ref string, data map[string]any, limit int, primary string) string {
-	if !foregroundActive(ctx) {
+	if !ForegroundActive(ctx) {
 		return ""
 	}
 	block, err := guidance.RenderGuidance(ctx, ref, data)
-	if err != nil || !foregroundActive(ctx) {
+	if err != nil || !ForegroundActive(ctx) {
 		return ""
 	}
 	for line := range strings.Lines(block) {

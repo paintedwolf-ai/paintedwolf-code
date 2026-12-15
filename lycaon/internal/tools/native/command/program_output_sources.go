@@ -400,7 +400,7 @@ func collectOptionalAreaRead(
 	lang string,
 	declaredCallables []string,
 ) {
-	areaCtx, areaCancel, ok := optionalNavWorkContext(ctx, nav, sourceNavPrepareHeadroom, maxAreaCaptureBudget)
+	areaCtx, areaCancel, ok := (sourcenav.ForegroundBudget{Reserve: sourceNavPrepareHeadroom, Limit: maxAreaCaptureBudget}).Begin(ctx, nav)
 	if !ok {
 		if len(declaredCallables) > 0 && in.firstLine >= 1 && in.lastLine >= in.firstLine {
 			nav.AreaReads = append(nav.AreaReads, guidance.SourceNavAreaRead{
@@ -418,42 +418,16 @@ func collectOptionalAreaRead(
 		}
 		return
 	}
-	areaStart := time.Now()
+	areaStart := sourcenav.ForegroundNow(ctx)
 	in.allowRead = func(targetAbs string) bool {
 		return run.tc.CheckPathPolicy(areaCtx, targetAbs, false) == nil
 	}
 	area := collectAreaDiskMetadata(areaCtx, in, lang, declaredCallables)
-	nav.CaptureWorkElapsed += time.Since(areaStart)
+	nav.CaptureWorkElapsed += sourcenav.ForegroundNow(ctx).Sub(areaStart)
 	areaCancel()
 	if area.ObservedLines > 0 {
 		nav.AreaReads = append(nav.AreaReads, area)
 	}
-}
-
-func optionalNavWorkContext(ctx context.Context, nav *guidance.SourceNavObservation, reserve, capBudget time.Duration) (context.Context, context.CancelFunc, bool) {
-	if nav == nil || ctx.Err() != nil {
-		return nil, nil, false
-	}
-	remaining := sourcenav.DefaultForegroundBudget - nav.CaptureWorkElapsed - reserve
-	if remaining <= 0 {
-		return nil, nil, false
-	}
-	if capBudget > 0 && remaining > capBudget {
-		remaining = capBudget
-	}
-	now := time.Now()
-	if nav.CaptureDeadline.IsZero() {
-		nav.CaptureDeadline = now.Add(sourcenav.DefaultForegroundBudget - nav.CaptureWorkElapsed)
-	}
-	deadline := now.Add(remaining)
-	if nav.CaptureWorkElapsed == 0 && nav.CaptureDeadline.Before(deadline) {
-		deadline = nav.CaptureDeadline
-	}
-	if !now.Before(deadline) {
-		return nil, nil, false
-	}
-	areaCtx, cancel := context.WithDeadline(ctx, deadline)
-	return areaCtx, cancel, true
 }
 
 type areaReadInput struct {
@@ -499,18 +473,18 @@ func (pool readParsePool) record(ctx context.Context, nav *guidance.SourceNavObs
 		RootID: in.rootID, ViewID: in.viewID, Path: in.fileRel, Revision: in.revision,
 		FirstLine: in.firstLine, LastLine: in.lastLine,
 	})
-	parseCtx, cancel, admitted := optionalNavWorkContext(ctx, nav, 0, 0)
+	parseCtx, cancel, admitted := (sourcenav.ForegroundBudget{}).Begin(ctx, nav)
 	if !admitted {
 		return readParseResult{}, false
 	}
 	defer cancel()
-	started := time.Now()
+	started := sourcenav.ForegroundNow(ctx)
 	if source, parsed, ok := nav.LookupReadCache(in.rootID, in.viewID, in.fileRel, in.revision); ok {
 		in.captured, in.reusedParsed = source, parsed
 	}
 	result, completed := pool.capture(parseCtx, in)
-	nav.CaptureWorkElapsed += time.Since(started)
-	if !readParseActive(parseCtx) {
+	nav.CaptureWorkElapsed += sourcenav.ForegroundNow(ctx).Sub(started)
+	if !sourcenav.ForegroundActive(parseCtx) {
 		nav.CaptureWorkElapsed = max(nav.CaptureWorkElapsed, sourcenav.DefaultForegroundBudget)
 		return readParseResult{}, false
 	}
@@ -524,18 +498,13 @@ func (pool readParsePool) record(ctx context.Context, nav *guidance.SourceNavObs
 	return result, completed
 }
 
-func readParseActive(ctx context.Context) bool {
-	deadline, timed := ctx.Deadline()
-	return ctx.Err() == nil && (!timed || time.Now().Before(deadline))
-}
-
 func (pool readParsePool) capture(ctx context.Context, in areaReadInput) (readParseResult, bool) {
-	if !readParseActive(ctx) {
+	if !sourcenav.ForegroundActive(ctx) {
 		return readParseResult{}, false
 	}
 	if in.reusedParsed != nil {
 		lang, names, units := parseSourceNavUnits(ctx, in)
-		return readParseResult{in.captured, lang, names, units}, readParseActive(ctx)
+		return readParseResult{in.captured, lang, names, units}, sourcenav.ForegroundActive(ctx)
 	}
 	select {
 	case pool.slots <- struct{}{}:
@@ -557,18 +526,18 @@ func (pool readParsePool) capture(ctx context.Context, in areaReadInput) (readPa
 			<-pool.slots
 			close(ready)
 		}()
-		if !readParseActive(ctx) {
+		if !sourcenav.ForegroundActive(ctx) {
 			return
 		}
 		lang, names, units := pool.parse(ctx, input)
-		if readParseActive(ctx) {
+		if sourcenav.ForegroundActive(ctx) {
 			ready <- readParseResult{input.captured, lang, names, units}
 		}
 	}()
 	select {
 	case <-ctx.Done():
 	case result, ok := <-ready:
-		if ok && readParseActive(ctx) {
+		if ok && sourcenav.ForegroundActive(ctx) {
 			return result, true
 		}
 	}

@@ -29,7 +29,7 @@ type summaryAuthority interface {
 }
 
 func currentSummary(ctx context.Context, provider ManifestProvider, index *navcapture.CaptureIndex, manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
-	if result.Coverage.PartialReason == "scope_invalidated" || !foregroundActive(ctx) {
+	if result.Coverage.PartialReason == "scope_invalidated" || !ForegroundActive(ctx) {
 		return false
 	}
 	if manifest.BindingCurrent != nil && !manifest.BindingCurrent() {
@@ -41,7 +41,7 @@ func currentSummary(ctx context.Context, provider ManifestProvider, index *navca
 	if checker, ok := provider.(summaryAuthority); ok && !checker.AllowReachSummary(ctx, manifest) {
 		return false
 	}
-	return foregroundActive(ctx) && index.ScopeInvalidationGen(manifest.ScopeID) == result.ScopeGeneration
+	return ForegroundActive(ctx) && index.ScopeInvalidationGen(manifest.ScopeID) == result.ScopeGeneration
 }
 
 func (v PublishedReach) canProgress(manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
@@ -74,13 +74,8 @@ func (d *reachDelivery) withdraw() {
 	})
 }
 
-func foregroundActive(ctx context.Context) bool {
-	deadline, limited := ctx.Deadline()
-	return ctx.Err() == nil && (!limited || time.Now().Before(deadline))
-}
-
 func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
-	if s.publisher == nil || !foregroundActive(ctx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
+	if s.publisher == nil || !ForegroundActive(ctx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
 		return nil
 	}
 	if len(list.bindings) > 0 && !list.mayDeliver(ctx, req.Manifest) {
@@ -89,9 +84,9 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	if deadline, limited := ctx.Deadline(); limited && list.Result.DistinctSites > 0 {
 		if _, canCheck := s.manifests.(summaryAuthority); canCheck {
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, deadline.Add(-inlineReachReserve))
+			ctx, cancel = clockFor(ctx).withDeadline(ctx, deadline.Add(-inlineReachReserve))
 			defer cancel()
-			if !foregroundActive(ctx) {
+			if !ForegroundActive(ctx) {
 				return nil
 			}
 		}
@@ -130,7 +125,7 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 		return nil
 	}
 	s.mu.Lock()
-	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
+	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !ForegroundActive(ctx) || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
 		s.mu.Unlock()
 		go d.withdraw()
 		return nil

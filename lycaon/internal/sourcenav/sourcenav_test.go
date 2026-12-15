@@ -72,15 +72,16 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 
 // Foreground admission is held open for functional and interleaving tests.
 // Exercise the actual expiry policy separately under controlled time.
-func functionalService(captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
-	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+func functionalContext(t *testing.T) context.Context {
+	t.Helper()
+	return sourcenav.WithForegroundClock(t.Context(), time.Now, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
 		return context.WithCancel(ctx)
 	})
 }
 
 func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
 	t.Helper()
-	p, ok := svc.Prepare(t.Context(), in)
+	p, ok := svc.Prepare(functionalContext(t), in)
 	if !ok {
 		return sourcenav.Note{}, false
 	}
@@ -101,7 +102,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		"}",
 	}, "\n") + "\n"
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// Mid-body slice missing name line -> missing_name variant within 25 ms default cap.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -202,7 +203,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	in := sourcenav.EvaluateInput{
 		SessionID: "s-rel",
 		TurnID:    "turn-1",
@@ -220,7 +221,7 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 			}},
 		},
 	}
-	p1, ok1 := svc.Prepare(t.Context(), in)
+	p1, ok1 := svc.Prepare(functionalContext(t), in)
 	if !ok1 || !p1.HasNote() {
 		t.Fatal("expected first candidate")
 	}
@@ -229,7 +230,7 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 
 	// Next eligible delivery in the same turn must still be available.
 	in.Observation.InvocationID = "inv-b"
-	p2, ok2 := svc.Prepare(t.Context(), in)
+	p2, ok2 := svc.Prepare(functionalContext(t), in)
 	if !ok2 || !p2.HasNote() || p2.Note.Policy != sourcenav.PolicyReadContext {
 		t.Fatalf("suppressed candidate must not block next eligible delivery, got ok=%v note=%+v", ok2, p2.Note)
 	}
@@ -249,7 +250,7 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	lines = append(lines, "peer body")
 	mdSrc := strings.Join(lines, "\n") + "\n"
 
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s-md",
 		TurnID:    "t1",
@@ -329,7 +330,7 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	prep.Unsubscribe()
 
 	pub := &stubPublisher{pointer: "@output/reach/r-123.txt", ok: true}
-	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, pub)
+	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
 
 	// Comment-only edit produces 0 net changes -> suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -408,7 +409,7 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, nil)
+	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, nil)
 
 	// 1. Discontinuous revision gap (rev1->rev2 then rev-external->rev3) must be suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -654,7 +655,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	svc := functionalService(captures, manifests, nil)
+	svc := sourcenav.NewService(captures, manifests, nil)
 
 	in := sourcenav.EvaluateInput{
 		SessionID: "s-par",
@@ -678,7 +679,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		if p, ok := svc.Prepare(t.Context(), in); ok {
+		if p, ok := svc.Prepare(functionalContext(t), in); ok {
 			if p.HasNote() {
 				winners.Add(1)
 			}
@@ -690,7 +691,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 	// block on the service mutex and must complete Prepare/Settle cleanly.
 	go func() {
 		defer wg.Done()
-		if p, ok := svc.Prepare(t.Context(), in); ok {
+		if p, ok := svc.Prepare(functionalContext(t), in); ok {
 			if p.HasNote() {
 				winners.Add(1)
 			}
@@ -708,7 +709,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\tz := x + y\n\t_ = z\n}\n"
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// 1. Prepare turn A (read + area), do not settle yet.
 	readA := sourcenav.EvaluateInput{
@@ -723,7 +724,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 			}},
 		},
 	}
-	pendA, okA := svc.Prepare(t.Context(), readA)
+	pendA, okA := svc.Prepare(functionalContext(t), readA)
 	if !okA || !pendA.HasNote() {
 		t.Fatalf("expected pending note for turn A, got ok=%v note=%+v", okA, pendA.Note)
 	}
@@ -740,7 +741,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 			}},
 		},
 	}
-	pendAreaA, okAreaA := svc.Prepare(t.Context(), areaA)
+	pendAreaA, okAreaA := svc.Prepare(functionalContext(t), areaA)
 	if !okAreaA || !pendAreaA.HasNote() {
 		t.Fatalf("expected pending area note for turn A, got ok=%v", okAreaA)
 	}
@@ -749,7 +750,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	readB := readA
 	readB.TurnID = "turn-B"
 	readB.Observation.InvocationID = "inv-B1"
-	pendB, okB := svc.Prepare(t.Context(), readB)
+	pendB, okB := svc.Prepare(functionalContext(t), readB)
 	if !okB || !pendB.HasNote() {
 		t.Fatalf("expected pending note for turn B, got ok=%v", okB)
 	}
@@ -778,7 +779,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	readC := readB
 	readC.TurnID = "turn-C"
 	readC.Observation.InvocationID = "inv-C"
-	pendC, okC := svc.Prepare(t.Context(), readC)
+	pendC, okC := svc.Prepare(functionalContext(t), readC)
 	if !okC || !pendC.HasNote() {
 		t.Fatalf("expected pending note for turn C, got ok=%v", okC)
 	}
@@ -797,25 +798,25 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	// new reservation settles. Stale settlement MUST NOT clear the live reservation!
 	areaReopen := areaA
 	areaReopen.SessionID = "s-reopen"
-	oldPend, okOld := svc.Prepare(t.Context(), areaReopen)
+	oldPend, okOld := svc.Prepare(functionalContext(t), areaReopen)
 	if !okOld || !oldPend.HasNote() {
 		t.Fatal("expected initial area reservation before ClearSession")
 	}
 	svc.ClearSession("s-reopen")
 
-	newPend, okNew := svc.Prepare(t.Context(), areaReopen)
+	newPend, okNew := svc.Prepare(functionalContext(t), areaReopen)
 	if !okNew || !newPend.HasNote() {
 		t.Fatal("expected fresh area reservation after ClearSession reopen")
 	}
 
 	svc.Settle(oldPend, true, false)
 
-	if thirdPend, okThird := svc.Prepare(t.Context(), areaReopen); okThird && thirdPend.HasNote() {
+	if thirdPend, okThird := svc.Prepare(functionalContext(t), areaReopen); okThird && thirdPend.HasNote() {
 		t.Fatalf("stale settlement cleared live reopened reservation and allowed duplicate: %+v", thirdPend.Note)
 	}
 
 	svc.Settle(newPend, true, true)
-	if afterCommit, okAfter := svc.Prepare(t.Context(), areaReopen); okAfter && afterCommit.HasNote() {
+	if afterCommit, okAfter := svc.Prepare(functionalContext(t), areaReopen); okAfter && afterCommit.HasNote() {
 		t.Fatalf("committed reopened area claim must remain deduplicated: %+v", afterCommit.Note)
 	}
 }
@@ -823,7 +824,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n" // lines 3-6
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	firstHalf := sourcenav.EvaluateInput{
 		SessionID: "s-dist",
@@ -845,26 +846,26 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	}}
 
 	// Case 1: Output was replaced (linesDelivered=false, noteDelivered=false).
-	p1, ok1 := svc.Prepare(t.Context(), firstHalf)
+	p1, ok1 := svc.Prepare(functionalContext(t), firstHalf)
 	if !ok1 || !p1.HasNote() {
 		t.Fatal("expected firstHalf candidate")
 	}
 	svc.Settle(p1, false, false)
 
-	p2, ok2 := svc.Prepare(t.Context(), secondHalf)
+	p2, ok2 := svc.Prepare(functionalContext(t), secondHalf)
 	if !ok2 || !p2.HasNote() || p2.Note.Variant != sourcenav.VariantMissingName {
 		t.Fatalf("replaced firstHalf must not record delivered lines: ok=%v note=%+v", ok2, p2.Note)
 	}
 	svc.Settle(p2, false, false)
 
 	// Case 2: Source lines WERE delivered, but note was suppressed (linesDelivered=true, noteDelivered=false).
-	p3, ok3 := svc.Prepare(t.Context(), firstHalf)
+	p3, ok3 := svc.Prepare(functionalContext(t), firstHalf)
 	if !ok3 || !p3.HasNote() {
 		t.Fatal("expected firstHalf candidate after prior replaced output")
 	}
 	svc.Settle(p3, true, false)
 
-	if p4, ok4 := svc.Prepare(t.Context(), secondHalf); ok4 && p4.HasNote() {
+	if p4, ok4 := svc.Prepare(functionalContext(t), secondHalf); ok4 && p4.HasNote() {
 		t.Fatalf("delivered firstHalf + secondHalf covers full unit 3-6, must suppress note, got %+v", p4.Note)
 	}
 }
@@ -915,7 +916,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
 	pub := progressiveStub{&stubPublisher{ok: true, pointer: "@output/reach/test.txt"}}
-	svc := functionalService(captures, manifests, pub)
+	svc := sourcenav.NewService(captures, manifests, pub)
 
 	writeIn := sourcenav.EvaluateInput{
 		SessionID: "s-bg",
@@ -935,7 +936,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	go func() {
 		defer wg.Done()
 		defer close(prepareDone)
-		p, ok := svc.Prepare(t.Context(), writeIn)
+		p, ok := svc.Prepare(functionalContext(t), writeIn)
 		if ok {
 			svc.Settle(p, true, p.HasNote())
 		}
@@ -960,7 +961,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 			}},
 		},
 	}
-	if rp, rok := svc.Prepare(t.Context(), reopenIn); rok {
+	if rp, rok := svc.Prepare(functionalContext(t), reopenIn); rok {
 		svc.Settle(rp, true, rp.HasNote())
 	}
 
@@ -981,7 +982,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 	// and verify background preparation is admitted and completes.
 	captures.InvalidateScope("scope-bg")
 	writeIn.TurnID = "t-active"
-	if ap, aok := svc.Prepare(t.Context(), writeIn); !aok || !ap.HasNote() {
+	if ap, aok := svc.Prepare(functionalContext(t), writeIn); !aok || !ap.HasNote() {
 		t.Fatalf("positive control write failed on active session: ok=%v note=%+v", aok, ap.Note)
 	} else {
 		if ap.Note.CoverageComplete {
@@ -998,12 +999,12 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 }
 
 func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
-	svc := functionalService(nil, nil, nil)
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).
 	// pkgB has one read (1..30 => 30 distinct lines) with CountsTruncated=true.
 	// True distinct-line aggregation MUST pick pkgB and format truncated counts with "+".
-	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+	cand, ok := svc.Prepare(functionalContext(t), sourcenav.EvaluateInput{
 		SessionID: "s-agg",
 		TurnID:    "t1",
 		CallerID:  "coordinator",

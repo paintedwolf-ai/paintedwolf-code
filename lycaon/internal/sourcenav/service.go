@@ -78,7 +78,6 @@ const DefaultForegroundMaxParseFiles = 8
 // global generation fencing (zero closed-session retention), per-turn read
 // deduplication, and serialized per-session first-area claims.
 type Service struct {
-	withDeadline  func(context.Context, time.Time) (context.Context, context.CancelFunc)
 	mu            sync.Mutex
 	captures      *navcapture.CaptureIndex
 	manifests     ManifestProvider
@@ -98,18 +97,7 @@ type Service struct {
 // NewService constructs a Service bound to optional catalog captures, manifest
 // provider, and progressive reach publisher (CT05).
 func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher) *Service {
-	return NewServiceWithForegroundDeadline(captures, manifests, publisher, context.WithDeadline)
-}
-
-// NewServiceWithForegroundDeadline supplies a per-service foreground timer.
-// A controlled timer isolates functional integration tests from instrumentation
-// overhead. NewService always uses the real deadline.
-func NewServiceWithForegroundDeadline(captures *navcapture.CaptureIndex, manifests ManifestProvider, publisher ReachPublisher, withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)) *Service {
-	if withDeadline == nil {
-		withDeadline = context.WithDeadline
-	}
 	return &Service{
-		withDeadline:  withDeadline,
 		captures:      captures,
 		manifests:     manifests,
 		publisher:     publisher,
@@ -139,6 +127,80 @@ func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []delive
 	}, true
 }
 
+type foregroundClockKey struct{}
+type foregroundClock struct {
+	now          func() time.Time
+	withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)
+}
+
+// WithForegroundClock keeps capture, rendering and optional publication on
+// one clock for the invocation. It does not govern background subscriptions.
+// An incomplete pair would mix clock domains, so leave the parent unchanged.
+func WithForegroundClock(ctx context.Context, now func() time.Time, withDeadline func(context.Context, time.Time) (context.Context, context.CancelFunc)) context.Context {
+	if now == nil || withDeadline == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, foregroundClockKey{}, foregroundClock{now, withDeadline})
+}
+
+func clockFor(ctx context.Context) foregroundClock {
+	if c, ok := ctx.Value(foregroundClockKey{}).(foregroundClock); ok {
+		return c
+	}
+	return foregroundClock{time.Now, context.WithDeadline}
+}
+
+// ForegroundNow measures only active navigation work on this invocation.
+func ForegroundNow(ctx context.Context) time.Time { return clockFor(ctx).now() }
+
+// ForegroundActive also detects expiration before a timer callback runs.
+func ForegroundActive(ctx context.Context) bool {
+	deadline, limited := ctx.Deadline()
+	return ctx.Err() == nil && (!limited || ForegroundNow(ctx).Before(deadline))
+}
+
+// ForegroundBudget limits optional work. Reserve protects later stages,
+// while Limit bounds just this stage. Zero uses the full available budget.
+type ForegroundBudget struct {
+	Total, Reserve, Limit time.Duration
+}
+
+// Begin honors an earlier first-capture deadline. Once work has been charged,
+// ordinary tool execution and settlement between stages do not spend budget.
+func (b ForegroundBudget) Begin(ctx context.Context, nav *guidance.SourceNavObservation) (context.Context, context.CancelFunc, bool) {
+	if nav == nil || !ForegroundActive(ctx) {
+		return nil, nil, false
+	}
+	if b.Total <= 0 || b.Total > DefaultForegroundBudget {
+		b.Total = DefaultForegroundBudget
+	}
+	if nav.CaptureWorkElapsed < 0 || nav.CaptureWorkElapsed >= b.Total {
+		return nil, nil, false
+	}
+	available := b.Total - nav.CaptureWorkElapsed
+	remaining := available - max(0, b.Reserve)
+	if remaining <= 0 {
+		return nil, nil, false
+	}
+	if b.Limit > 0 {
+		remaining = min(remaining, b.Limit)
+	}
+	clock := clockFor(ctx)
+	now := clock.now()
+	if nav.CaptureDeadline.IsZero() {
+		nav.CaptureDeadline = now.Add(available)
+	}
+	deadline := now.Add(remaining)
+	if nav.CaptureWorkElapsed == 0 && nav.CaptureDeadline.Before(deadline) {
+		deadline = nav.CaptureDeadline
+	}
+	if !now.Before(deadline) {
+		return nil, nil, false
+	}
+	child, cancel := clock.withDeadline(ctx, deadline)
+	return child, cancel, true
+}
+
 // Prepare evaluates the winning navigation candidate without holding the shared
 // service mutex across parsing, manifest reads, reach queries, or publication.
 // Returns (pending, true) whenever either a winning note or delivered read
@@ -148,30 +210,13 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		return PendingNote{}, false
 	}
 	deliveredReads := collectDeliveredReads(in)
-	budget := in.ForegroundBudget
-	if budget <= 0 || budget > DefaultForegroundBudget {
-		budget = DefaultForegroundBudget
-	}
-	// Account for optional capture work separately from intervening ordinary
-	// tool or settlement time. Exhausted CaptureWorkElapsed or an already-expired
-	// initial CaptureDeadline (with zero recorded work) stops immediately with
-	// no post-deadline evaluation while preserving delivered-line settlement.
-	remaining := budget - in.Observation.CaptureWorkElapsed
-	if remaining <= 0 {
+	evalCtx, cancel, admitted := (ForegroundBudget{Total: in.ForegroundBudget}).Begin(ctx, &in.Observation)
+	if !admitted {
 		return s.deliveredOnlyPending(in, deliveredReads)
 	}
-	now := time.Now()
-	deadline := now.Add(remaining)
-	if in.Observation.CaptureWorkElapsed == 0 && !in.Observation.CaptureDeadline.IsZero() && in.Observation.CaptureDeadline.Before(deadline) {
-		deadline = in.Observation.CaptureDeadline
-	}
-	if !now.Before(deadline) {
-		return s.deliveredOnlyPending(in, deliveredReads)
-	}
-	evalCtx, cancel := s.withDeadline(ctx, deadline)
 	defer cancel()
 	available := guidance.AdvisoryDeliveryMetaFromContext(evalCtx).Budget.RemainingFor(MaxNoteBytes, true)
-	if !foregroundActive(evalCtx) || available <= 0 {
+	if !ForegroundActive(evalCtx) || available <= 0 {
 		return s.deliveredOnlyPending(in, deliveredReads)
 	}
 	if progress, ok := s.publisher.(progressivePublisher); ok && available == MaxNoteBytes-1 {
@@ -210,7 +255,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
+		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && ForegroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
 			return s.finalize(evalCtx, pending)
 		}
@@ -240,7 +285,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
+		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, publish); ok && ForegroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
@@ -505,7 +550,7 @@ func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, boo
 	s.mu.Lock()
 	active := s.sessionGen[p.sessionID] == p.sessionGen
 	s.mu.Unlock()
-	if active && foregroundActive(ctx) && (p.reach == nil || strings.Contains(p.Note.Summary, p.reach.view.Path)) {
+	if active && ForegroundActive(ctx) && (p.reach == nil || strings.Contains(p.Note.Summary, p.reach.view.Path)) {
 		return p, true
 	}
 	s.Settle(p, false, false)
