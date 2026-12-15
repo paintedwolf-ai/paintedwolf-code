@@ -272,7 +272,7 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		bStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
 			return WorkerWatchStateSnapshot{HasWorkerCycle: true, AllWorkersIdle: false, ParentGeneration: gen0, HasParentGeneration: true}, nil
 		})
-		const watchCount = 6
+		const watchCount = 3
 		for range watchCount {
 			_, err := bStore.Register(bCtx, RegisterRequest{
 				Owner:      bOwner,
@@ -283,8 +283,8 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 			testutil.FailErr(t, "Register bounded decision watch", err)
 		}
 
-		// Six watches with full-size evidence exceed MaxBatchBytes (4 KiB), deferring later duplicates into the next batch.
-		bigReq := api.WorkerDecisionRequest{Question: strings.Repeat("q", MaxBatchBytes), Options: []string{"yes", "no"}}
+		// Three watches with inline ~1.6 KiB evidence (below MaxInlineMatchBytes) exceed MaxBatchBytes (4 KiB), deferring the third duplicate.
+		bigReq := api.WorkerDecisionRequest{Question: strings.Repeat("q", 1500), Options: []string{"yes", "no"}}
 		_, err := bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-1", bigReq)
 		testutil.FailErr(t, "RecordWorkerDecisionOpened bounded", err)
 		first, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-1")
