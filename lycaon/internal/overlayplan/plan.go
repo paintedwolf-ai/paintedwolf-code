@@ -42,7 +42,9 @@ func Build(
 		if strings.TrimSpace(task.ParentSessionID) != sessionID {
 			continue
 		}
-		if !api.WorkerTaskOverlayOpen(&task) {
+		// A future merge phase holds review open, but cannot authorize
+		// previewing an overlay or recommending it for promotion.
+		if task.Status != api.WorkerStatusComplete || !task.MergeStatus.IsInFlight() {
 			continue
 		}
 		if latest[task.ID].Handle == "" {
@@ -91,7 +93,7 @@ func Build(
 			entry.PreviewStale = true
 		}
 		entries = append(entries, entry)
-		if !unfinishedOverlayLeg(task) {
+		if promotableOverlayLeg(task) {
 			promotableSet[named.Handle] = struct{}{}
 			promotableEntries = append(promotableEntries, entry)
 		}
@@ -123,16 +125,20 @@ func Build(
 	}
 }
 
-func unfinishedOverlayLeg(task api.WorkerTask) bool {
-	if api.CompletionLegStatus(api.WorkerTaskLegStatus(task)).IsUnfinished() {
+// Legacy results without an envelope or report retain their prior behavior.
+// When present, each signal must positively allow recommending promotion.
+func promotableOverlayLeg(task api.WorkerTask) bool {
+	if task.Result == nil {
 		return true
 	}
-	if task.Result == nil {
+	if report := task.Result.CompletionReport; report != nil && report.LegStatus != api.CompletionLegStatusComplete {
 		return false
 	}
-	// A result status this build does not declare is held back like unfinished work.
-	status, declared := api.ParseWorkerSummaryStatus(strings.TrimSpace(task.Result.Status))
-	return status.IsUnfinished() || (!declared && strings.TrimSpace(task.Result.Status) != "")
+	if task.Result.Status == "" {
+		return true
+	}
+	status, declared := task.Result.DeclaredStatus()
+	return declared && status.IsSucceeded()
 }
 
 func planPaths(task api.WorkerTask) []string {
