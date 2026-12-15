@@ -154,8 +154,26 @@ func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
 		}
 		pinned, err := adapter.ReadPinnedDocument(ctx, p.ID, states[0].ID, states[0].Revision)
 		testutil.FailErr(t, "read inventoried revision", err)
-		if pinned.Text != content || pinned.Revision != doc.Revision {
-			t.Fatalf("pinned revision %d has %q, want %d with %q", pinned.Revision, pinned.Text, doc.Revision, content)
+		live, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
+		testutil.FailErr(t, "open same revision", err)
+		if !open {
+			t.Fatal("inventoried document unavailable")
 		}
+		for _, view := range []tools.EditorDocumentText{pinned, live} {
+			if view.Text != content || !view.Dirty || view.ID != want.ID || view.RootID != want.RootID ||
+				view.Path != want.Path || view.Revision != want.Revision || view.BaseSHA256 != want.BaseSHA256 || view.Absent != want.Absent {
+				t.Fatalf("document metadata differs from inventory for revision %d", doc.Revision)
+			}
+		}
+		dirty, err := adapter.DirtyDocuments(ctx, p.ID, p.SourceBranch)
+		testutil.FailErr(t, "list dirty drafts", err)
+		if len(dirty) != 1 || dirty[0] != (tools.EditorDocumentPath{RootID: want.RootID, Path: want.Path, Text: content}) {
+			t.Fatalf("dirty paths disagree with inventory for revision %d", doc.Revision)
+		}
+		err = adapter.VisitAgentPublications(ctx, p.ID, p.SourceBranch, "agent", 1, "call", func(tools.EditorDocumentPublicationCandidate) error {
+			t.Error("human draft offered for automatic publication")
+			return nil
+		})
+		testutil.FailErr(t, "check publication candidates", err)
 	}
 }
