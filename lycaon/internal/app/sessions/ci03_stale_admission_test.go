@@ -849,15 +849,19 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	}
 
 	// Observe actual native credential-stream delivery for a subsequent v3
-	// rotation on the replacement root (no manual NotifyCredential injection).
+	// rotation on a fresh filename (.env.rotated) to distinguish it cleanly
+	// from any delayed recreation events on .env (no manual NotifyCredential).
 	var armRotation atomic.Bool
 	rotObserved := make(chan struct{}, 1)
 	unregObs := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
 		if !armRotation.Load() || ev.Source != repochange.SourceWatcher {
 			return
 		}
+		if !sameCredentialRootDir(ev.ProjectDir, attachedRoot) && !sameCredentialRootDir(ev.ProjectDir, root) {
+			return
+		}
 		for _, ch := range ev.Changes {
-			if ch.Path == ".env" || ch.Path == "." {
+			if ch.Path == ".env.rotated" {
 				select {
 				case rotObserved <- struct{}{}:
 				default:
@@ -869,11 +873,11 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	t.Cleanup(unregObs)
 
 	armRotation.Store(true)
-	testutil.FailErr(t, "rotate replacement root .env", os.WriteFile(filepath.Join(root, ".env"), []byte("API_SECRET=real-watch-v3-3303\n"), 0o600))
+	testutil.FailErr(t, "write replacement root .env.rotated", os.WriteFile(filepath.Join(root, ".env.rotated"), []byte("API_SECRET=real-watch-v3-3303\n"), 0o600))
 	select {
 	case <-rotObserved:
 	case <-time.After(15 * time.Second):
-		t.Fatal("did not observe native credential-stream watcher event for v3 rotation on replacement root")
+		t.Fatal("did not observe native credential-stream watcher event for .env.rotated on replacement root")
 	}
 	rotCtx, rotCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer rotCancel()
@@ -919,12 +923,14 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 
 		pausedA := make(chan struct{})
 		releaseA := make(chan struct{})
-		var pauseOnce sync.Once
+		unblockA := sync.OnceFunc(func() { close(releaseA) })
+		t.Cleanup(unblockA)
+		var pauseClaimed atomic.Bool
 		files.index.onBeforeReconcilePublish = func(string) {
-			pauseOnce.Do(func() {
+			if pauseClaimed.CompareAndSwap(false, true) {
 				close(pausedA)
 				<-releaseA
-			})
+			}
 		}
 		doneA := make(chan error, 1)
 		go func() {
@@ -953,7 +959,7 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		}
 		winnerAnchor := winnerRoot.anchor
 
-		close(releaseA)
+		unblockA()
 		select {
 		case errA := <-doneA:
 			testutil.FailErr(t, "caller A admit after resume", errA)
@@ -985,34 +991,44 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 
 		paused := make(chan struct{})
 		release := make(chan struct{})
-		var once sync.Once
+		unblock := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(unblock)
+		var claimed atomic.Bool
 		files.index.onBeforeReconcilePublish = func(string) {
-			once.Do(func() {
+			if claimed.CompareAndSwap(false, true) {
 				close(paused)
 				<-release
-			})
+			}
 		}
-		admitDone := make(chan error, 1)
+		// Drive admission through the real tracked Await caller so work.Wait
+		// actively observes the in-flight admission at the pre-publish barrier.
+		awaitDone := make(chan error, 1)
 		go func() {
-			_, err := files.index.admit(t.Context(), "proj-1")
-			admitDone <- err
+			awaitDone <- awaitCredentials(t.Context(), files)
 		}()
 		select {
 		case <-paused:
 		case <-time.After(5 * time.Second):
-			t.Fatal("admission did not reach pre-publish barrier")
+			t.Fatal("tracked await admission did not reach pre-publish barrier")
 		}
 
-		// Close with an already-expired context while admission is paused before publish.
+		// Close with an already-canceled context while tracked admission is
+		// pinned at the barrier; work.Wait must report context.Canceled.
 		expiredCtx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_ = files.closeCredentialIndex(expiredCtx)
+		closeErr := files.closeCredentialIndex(expiredCtx)
+		if !errors.Is(closeErr, context.Canceled) {
+			t.Fatalf("closeCredentialIndex(canceledCtx) = %v, want context.Canceled", closeErr)
+		}
 
-		close(release)
+		unblock()
 		select {
-		case <-admitDone:
+		case err := <-awaitDone:
+			if err == nil {
+				t.Fatal("tracked await unexpectedly authorized after closed index")
+			}
 		case <-time.After(5 * time.Second):
-			t.Fatal("paused admission did not exit after close")
+			t.Fatal("paused tracked await did not exit after close")
 		}
 
 		files.index.mu.Lock()
