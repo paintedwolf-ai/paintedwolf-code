@@ -90,7 +90,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 	partial := false
 	allow := func(name string, dir bool) bool {
 		if dir {
-			return !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") && (v.Scope.Filter == nil || v.Scope.Filter(name, true)) && admitsCatalogEntry(v.ignored, name, true)
+			return !strings.HasPrefix(name, ".") && !strings.Contains(name, "/.") && (v.Scope.Filter == nil || v.Scope.Filter(name, true)) && v.ignored.AdmitPath(name, true)
 		}
 		if !v.acceptsSource(name) {
 			return false

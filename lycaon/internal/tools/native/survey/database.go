@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -39,7 +39,7 @@ type DatabaseView struct {
 	history       *historyView
 	index         []graph.File
 	indexErr      error
-	ignored       sandbox.SurveyScope
+	ignored       *sourcescope.Scope
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
@@ -126,10 +126,6 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		// already pinned path is safe even when full watch coverage is absent.
 		return nil, graph.ErrRevoked
 	}
-	inv, err := sourceInventoryForScope(ctx, catalogOrProcess(v.Catalog), v.Tools.Identity.ProjectID, v.Root, v.Root.Path)
-	if err != nil {
-		return nil, workspace.ErrUnavailable
-	}
 	drafts := map[string]tools.EditorDocumentState{}
 	if selected == "" {
 		drafts = maps.Clone(v.draftsAtPin)
@@ -141,7 +137,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	pinModule := moduleDraft.Absent
 	var files []graph.File
 	partial := false
-	err = inv.walk(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
@@ -154,11 +150,17 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		// The catalog walk visits parents before children and prunes the
 		// whole subtree on WalkSkip. Check each component once. Drafts,
 		// which can bypass that traversal, still check their full chain.
-		if e.IsSymlink || !fs.ValidPath(e.Path) || strings.Contains(e.Path, "\\") || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) || !admitsCatalogEntry(v.ignored, e.Path, e.IsDir) {
+		if e.IsSymlink || !fs.ValidPath(e.Path) || strings.Contains(e.Path, "\\") || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) {
 			return sourcecatalog.WalkSkip
 		}
 		if e.IsDir {
+			if _, prune := v.ignored.PruneDir(e.Path, ""); prune {
+				return sourcecatalog.WalkSkip
+			}
 			return sourcecatalog.WalkContinue
+		}
+		if !v.ignored.AdmitFile(e.Path, "") {
+			return sourcecatalog.WalkSkip
 		}
 		if !fs.FileMode(e.Mode).IsRegular() {
 			return sourcecatalog.WalkSkip
@@ -240,7 +242,7 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 
 func (v *DatabaseView) ensureScope() {
 	if v.ignored == nil {
-		v.ignored = newIgnoreScope(v.Root, v.Root.Path)
+		v.ignored = sourcescope.New(v.Root.Path, sourcescope.Options{Plane: sourcescope.Plane{IgnoreFiles: true}})
 	}
 }
 
