@@ -4385,67 +4385,121 @@ func pc11AdvanceWorkingSetStart(histTurns []pc11HistTurn, wsStart, allocRows, al
 	return pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, 0, 0, allocRows, allocTokens)
 }
 
-// pc11AdvanceWorkingSetStartWithPending mirrors working_set.go:211 +
-// stable_cutoff.go:88-113 on the post-persist durable history that BG_PAGE
+// pc11AdvanceWorkingSetStartWithPending mirrors working_set.go:24-34,211 +
+// stable_cutoff.go:39-48,88-185 on the post-persist durable history that BG_PAGE
 // evaluates (existing histTurns plus the current step's newly persisted rows),
-// snapping forced advances to the nearest PrefixGridRowStep (32) canonical
-// ordinal anchor when feasible.
+// gating grid snaps on gridWindowCapable (feasible full stride + protected tail),
+// forwardGridAnchorEligible (rows/tokens/bytes >= 1/3 of pick), and
+// denseGridAnchorEligible (dense canonical ordinals + half reserve headroom in
+// rows, tokens, and bytes).
 func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pendingRows, pendingTokens, allocRows, allocTokens int) int {
 	if len(histTurns) <= 1 {
 		return 0
 	}
 	wsStart = min(max(wsStart, 1), len(histTurns)-1)
+	allocBytes := min(4<<20, allocTokens*4)
 	wsRows, wsTokens := pendingRows, pendingTokens
 	for i := wsStart; i < len(histTurns); i++ {
 		wsRows += histTurns[i].rows
 		wsTokens += histTurns[i].driverTokens()
 	}
-	if wsRows <= allocRows && wsTokens <= allocTokens {
+	wsBytes := wsTokens * 4
+	if wsRows <= allocRows && wsTokens <= allocTokens && wsBytes <= allocBytes {
 		return wsStart
 	}
+	// Floor: earliest suffix fitting within alloc (stable_cutoff.go:58-70).
 	floor := wsStart
 	floorRows, floorTokens := wsRows, wsTokens
-	for floor < len(histTurns)-1 && (floorRows > allocRows || floorTokens > allocTokens) {
+	for floor < len(histTurns)-1 && (floorRows > allocRows || floorTokens > allocTokens || floorTokens*4 > allocBytes) {
 		floorRows -= histTurns[floor].rows
 		floorTokens -= histTurns[floor].driverTokens()
 		floor++
 	}
+	// Reserve allocation (stable_cutoff.go:39-48).
 	const prefixGridRowStep = 32
-	targetRows := allocRows - min(prefixGridRowStep, allocRows/2)
+	reserveRows := allocRows - min(prefixGridRowStep, allocRows/2)
 	tokenReserve := min(max(2048, allocTokens/16), allocTokens/4)
-	targetTokens := allocTokens - tokenReserve
+	reserveTokens := allocTokens - tokenReserve
+	byteReserve := min(max(8192, allocBytes/16), allocBytes/4)
+	reserveBytes := allocBytes - byteReserve
+
 	pick := floor
 	pickRows, pickTokens := floorRows, floorTokens
-	for pick < len(histTurns)-1 && (pickRows > targetRows || pickTokens > targetTokens) {
+	for pick < len(histTurns)-1 && (pickRows > reserveRows || pickTokens > reserveTokens || pickTokens*4 > reserveBytes) {
 		pickRows -= histTurns[pick].rows
 		pickTokens -= histTurns[pick].driverTokens()
 		pick++
 	}
-	if pick < len(histTurns) && histTurns[pick].startOrd > 0 && allocRows > prefixGridRowStep {
-		anchorOrd := (histTurns[pick].startOrd + prefixGridRowStep/2) / prefixGridRowStep * prefixGridRowStep
-		if floor < len(histTurns) && histTurns[floor].startOrd > 0 && anchorOrd <= histTurns[floor].startOrd {
-			anchorOrd = (histTurns[floor].startOrd/prefixGridRowStep + 1) * prefixGridRowStep
+	pickBytes := pickTokens * 4
+
+	// Protected latest exchange rows (pending exchange if present, else last turn).
+	protectedRows := pendingRows
+	if protectedRows <= 0 {
+		protectedRows = histTurns[len(histTurns)-1].rows
+	}
+	// gridWindowCapable (stable_cutoff.go:117-123): require allocRows > 32 and
+	// feasible window from floor >= 32 + protectedRows.
+	gridCapable := allocRows > prefixGridRowStep && floorRows >= prefixGridRowStep+protectedRows
+	if !gridCapable || pick >= len(histTurns) || histTurns[pick].startOrd <= 0 {
+		return pick
+	}
+	anchorOrd := (histTurns[pick].startOrd + prefixGridRowStep/2) / prefixGridRowStep * prefixGridRowStep
+	if floor < len(histTurns) && histTurns[floor].startOrd > 0 && anchorOrd <= histTurns[floor].startOrd {
+		anchorOrd = (histTurns[floor].startOrd/prefixGridRowStep + 1) * prefixGridRowStep
+	}
+	anchor := -1
+	for i := floor; i < len(histTurns); i++ {
+		if histTurns[i].startOrd >= anchorOrd {
+			anchor = i
+			break
 		}
-		anchor := -1
-		for i := floor; i < len(histTurns); i++ {
-			if histTurns[i].startOrd >= anchorOrd {
-				anchor = i
-				break
-			}
+	}
+	if anchor <= floor || anchor >= len(histTurns)-1 {
+		return pick
+	}
+	anchorRows, anchorTokens := pendingRows, pendingTokens
+	for i := anchor; i < len(histTurns); i++ {
+		anchorRows += histTurns[i].rows
+		anchorTokens += histTurns[i].driverTokens()
+	}
+	anchorBytes := anchorTokens * 4
+	if anchor >= pick {
+		// forwardGridAnchorEligible (stable_cutoff.go:127-136).
+		if anchor == pick || (anchorRows*3 >= pickRows && anchorTokens*3 >= pickTokens && anchorBytes*3 >= pickBytes) {
+			return anchor
 		}
-		if anchor >= floor && anchor < len(histTurns)-1 {
-			if anchor < pick {
-				return anchor
-			}
-			anchorRows, anchorTokens := pendingRows, pendingTokens
-			for i := anchor; i < len(histTurns); i++ {
-				anchorRows += histTurns[i].rows
-				anchorTokens += histTurns[i].driverTokens()
-			}
-			if anchorRows*3 >= pickRows && anchorTokens*3 >= pickTokens {
-				return anchor
-			}
+		return pick
+	}
+	// denseGridAnchorEligible (stable_cutoff.go:144-185): dense canonical
+	// ordinals across [floor..end), hard-budget satisfaction, and >= half
+	// reserve headroom in every dimension (rows, tokens, bytes).
+	dense := true
+	prevEnd := 0
+	for i := floor; i < len(histTurns); i++ {
+		t := histTurns[i]
+		if t.isSummary || t.startOrd <= 0 {
+			continue
 		}
+		if prevEnd > 0 && t.startOrd != prevEnd+1 {
+			dense = false
+			break
+		}
+		prevEnd = t.startOrd + max(1, t.rows) - 1
+	}
+	if !dense || anchorRows > allocRows || anchorTokens > allocTokens || anchorBytes > allocBytes {
+		return pick
+	}
+	retainsHalfReserve := func(limit, reserveLimit, used int) bool {
+		if limit <= 0 || used <= reserveLimit {
+			return true
+		}
+		res := limit - reserveLimit
+		return (limit - used) >= (res+1)/2
+	}
+	if retainsHalfReserve(allocRows, reserveRows, anchorRows) &&
+		retainsHalfReserve(allocTokens, reserveTokens, anchorTokens) &&
+		retainsHalfReserve(allocBytes, reserveBytes, anchorBytes) {
+		return anchor
 	}
 	return pick
 }
@@ -4800,15 +4854,10 @@ func pc11ForegroundFitWithOmissionRefit(
 	kept, newDriver, newCap, newMin, newRows = visTurns, visFitDriver, visCap, visMin, visRows
 	nextHeld = heldFitStart
 	for pass := 0; pass < 4; pass++ {
-		// When recall omission notices are active (curOmBind > 0), DeterministicFitWithReserve
-		// replaces omitted spans with the recall omission notice rather than inserting a
-		// separate ContextTrimNotice (request_fit.go:457-514); avoid double-subtracting
-		// trimNoticeTokens alongside curOmBind.
-		noticeTok := curOmBind
-		if noticeTok == 0 {
-			noticeTok = trimNoticeTokens
-		}
-		passBudget := max(0, fgBudget-noticeTok)
+		// DeterministicFitWithReserve (deterministic_fit.go:30) always deducts
+		// contextTrimNotice() when over budget in addition to pinned omission
+		// notice references in head (request_fit.go:491-507).
+		passBudget := max(0, fgBudget-trimNoticeTokens-curOmBind)
 		var dCount int
 		k, d, c, m, r, dCount := pc11DropForegroundFitTurnsWithReserve(
 			visTurns, visFitDriver, visCap, visMin, visRows, passBudget, fgReserve, targetRows, minTailRows,
@@ -8457,6 +8506,59 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 2, 226, 128, 16384); got != 16 || wsGridTurns[got].startOrd != 32 {
 		t.Fatalf("post-append 130-row working set must snap to 32-row grid anchor (idx=16 ord=32), got idx=%d ord=%d", got, wsGridTurns[got].startOrd)
+	}
+	// Negative control 1 (sparse history): an ordinal gap in [floor..end) disables
+	// denseGridAnchorEligible backward snapping (stable_cutoff.go:145,175-185).
+	wsSparseTurns := slices.Clone(wsGridTurns)
+	for i := 30; i < len(wsSparseTurns); i++ {
+		wsSparseTurns[i].startOrd += 4
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsSparseTurns, 1, 2, 226, 128, 16384); got != 18 {
+		t.Fatalf("sparse history must reject backward grid snap and keep pick=18, got %d", got)
+	}
+	// Negative control 2 (token-limited short window): when floorRows < 32 + protectedRows,
+	// gridWindowCapable is false (stable_cutoff.go:117-123) and grid snapping is skipped.
+	wsShortTurns := make([]pc11HistTurn, 25)
+	wsShortTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
+	for i := 1; i < len(wsShortTurns); i++ {
+		wsShortTurns[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 411}
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsShortTurns, 1, 2, 411, 128, 6000); wsShortTurns[got].startOrd == 32 {
+		t.Fatalf("token-limited short window (floorRows < 34) must not grid-snap to ord=32 (got idx=%d)", got)
+	}
+	// Negative control 3 (insufficient reserve): backward grid snap is rejected when
+	// anchor leaves less than half the token reserve (stable_cutoff.go:152-163).
+	wsTightRes := make([]pc11HistTurn, 40)
+	wsTightRes[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
+	for i := 1; i < len(wsTightRes); i++ {
+		wsTightRes[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 400}
+	}
+	// allocTokens=10000 -> reserve=2048 -> halfReserve=1024 -> max anchorTokens=8976.
+	// 39 turns + pending = 16000; floor=16 (ord 32, 24+1=25 turns=10000); pick=21 (ord 42, 7600).
+	// anchor=16 (ord 32) is <= floor, so next anchor is ord 64 (forward), not backward to 32.
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 10000); wsTightRes[got].startOrd == 32 {
+		t.Fatalf("insufficient reserve must reject backward snap to ord=32, got idx=%d", got)
+	}
+	// Tight-boundary omission-refit control (deterministic_fit.go:30 + request_fit.go:491-507):
+	// over budget, both trimNoticeTokens and pinned omission notice tokens are deducted.
+	refitTurns := []pc11HistTurn{
+		{startOrd: 1, rows: 1, bindingTokens: 20, fitBindingTokens: 20, capTokens: 20, minTokens: 20, isProtectedIntent: true},
+		{startOrd: 2, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
+		{startOrd: 4, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
+		{startOrd: 6, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
+	}
+	_, _, _, _, _, dropTight, _, _, _, err := pc11ForegroundFitWithOmissionRefit(
+		refitTurns, 0, 0, refitTurns, 1220, 1220, 1220, 7,
+		900, 0, 100, 0, 0, 256, 2, counter,
+	)
+	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit tight boundary", err)
+	_, _, _, _, _, dropLoose, _, _, _, err := pc11ForegroundFitWithOmissionRefit(
+		refitTurns, 0, 0, refitTurns, 1220, 1220, 1220, 7,
+		1000, 0, 100, 0, 0, 256, 2, counter,
+	)
+	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit loose boundary", err)
+	if dropTight <= dropLoose {
+		t.Fatalf("expected tighter budget with trimNotice+omission deduction to drop more turns: tight=%d loose=%d", dropTight, dropLoose)
 	}
 	if strings.TrimSpace(wfBlock) == "" {
 		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
