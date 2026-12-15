@@ -350,7 +350,7 @@ type CapturedSource struct {
 // SourceCaptureRequest binds source representation and a pre-materialization ceiling.
 // The source implementation must enforce MaximumBytes before reading the full unit.
 type SourceCaptureRequest struct {
-	Path           string
+	Path           Field
 	MaximumBytes   int64
 	Representation toolcontract.SourceRepresentation
 }

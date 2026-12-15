@@ -143,7 +143,10 @@ func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.
 
 // Capture pins one source script from its accepted document or published disk.
 func (p *Publication) Capture(ctx context.Context, inv toolcontract.OperationInvocation, request commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
-	bound, tc, err := p.bindInput(ctx, "source", request.Path)
+	if err := projectpaths.RequireDevicePath(p.Program.Paths, projectpaths.PhysicalTarget(request.Path, false)); err != nil {
+		return commandprogram.CapturedSource{}, wrapPathError("source", err)
+	}
+	bound, tc, err := p.bindInput(ctx, "source", request.Path.Value)
 	if err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}

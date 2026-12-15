@@ -316,14 +316,21 @@ func TestDatabasePathReview(t *testing.T) {
 			t.Fatalf("data expansion contaminated another path: %+v", collision)
 		}
 		gate.take()
-		for _, script := range []string{
+		probes := []string{
 			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
 			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`,
 			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,
 			`cat "$db/root.db"`, `cd @db && find .`, `find "$db_2/root.db"`,
 			`cat < "$db/root.db"`, `cat < "$db_2/root.db"`,
 			`grep -F './@db/root.db' "${db_2}./@db/root.db"`,
-		} {
+			`git -C "$db_2/root.db" status`, `git status -- "$db/root.db"`,
+			`source "$db_2/root.db"`, `source "$db/root.db"`,
+		}
+		if !ask {
+			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
+				`curl -T "$db_2/root.db" http://127.0.0.1:9/`, `curl --data-binary "@$db/root.db" http://127.0.0.1:9/`)
+		}
+		for _, script := range probes {
 			raw, err := f.Call(t, ctx, script)
 			for _, r := range gate.take() {
 				if len(r.targets) != 0 || r.decision != "" {

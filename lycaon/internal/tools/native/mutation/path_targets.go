@@ -34,6 +34,15 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		for _, path := range operands {
 			add(path, true)
 		}
+	case "ln":
+		if len(operands) == 2 {
+			// Only relative-link computation reads the target. Plain -s
+			// stores target text even when the destination does not exist.
+			if flag("-r") {
+				add(operands[0], false)
+			}
+			add(operands[1], true)
+		}
 	case "cp":
 		for i, path := range operands {
 			add(path, i == len(operands)-1)
