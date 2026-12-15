@@ -495,3 +495,157 @@ func TestA8InlineCaptureAndNoSaveParityWithAbsenceOfAutomaticCT05Output(t *testi
 		t.Fatalf("unexpected inline-capture.json metadata: %+v", inlineAssess)
 	}
 }
+
+type memRecallExportOutcomes struct {
+	mu      sync.Mutex
+	records map[string]scratchexport.ExportOutcome
+}
+
+func (m *memRecallExportOutcomes) RecordExportOutcome(_ context.Context, sessionID, invocationID string, outcome scratchexport.ExportOutcome) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.records[sessionID+"\x00"+invocationID] = outcome
+	return nil
+}
+
+func (m *memRecallExportOutcomes) LookupExportOutcome(_ context.Context, sessionID, invocationID string) (scratchexport.ExportOutcome, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.records[sessionID+"\x00"+invocationID]
+	return rec, ok, nil
+}
+
+func TestRecallTerminalOutputSaveAsConsumesPTYCursorOnceAndReplays(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "recall-terminal-saveas.db")
+	sessionID := testdbseed.Session(t, sqlDB)
+
+	var ptyCursor atomic.Int64
+	var ptyReads atomic.Int32
+	ptyHandler := func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+		ptyReads.Add(1)
+		start := ptyCursor.Load()
+		next := ptyCursor.Add(5)
+		return fmt.Sprintf(`{"id":"pty-1","text":"abcde","bytes_returned":5,"truncated":false,"page_continuation":true,"evicted_bytes":0,"running":true,"start_cursor":%d,"next_cursor":%d,"available_through_cursor":10}`, start, next), nil
+	}
+
+	svc := recall.NewService(sqlDB, "")
+	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
+	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
+		TerminalOutput: ptyHandler,
+	}))
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
+
+	scratchRoot := t.TempDir()
+	metaRoot := t.TempDir()
+	outcomes := &memRecallExportOutcomes{records: map[string]scratchexport.ExportOutcome{}}
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
+
+	offered := []string{recall.ToolName}
+	tctx := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-pty-saveas-1"},
+		Identity:   tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, InvocationID: "inv-pty-saveas-1"},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           scratchRoot,
+			SessionScratchExportMetaDir: metaRoot,
+			MaxToolSpillBytes:           1 << 20,
+			ScratchExport:               exportSvc,
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+		},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: offered,
+			TurnToolPlan:         toolsurface.Compile(offered, nil),
+			OfferedSaveAs:        map[string]bool{recall.ToolName: true},
+			RecallViewGrants:     map[string]bool{"terminal.output": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
+	}
+	callCtx := toolreach.WithRequest(ctx, tools.TurnReach(tctx))
+	args := map[string]any{
+		"record":  map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-1"}},
+		"save_as": "pty-out.json",
+	}
+
+	raw, err := reg.Run(callCtx, recall.ToolName, args, tctx)
+	testutil.FailErr(t, "initial terminal.output save_as", err)
+	if ptyReads.Load() != 1 || ptyCursor.Load() != 5 {
+		t.Fatalf("expected 1 PTY read and cursor=5, got reads=%d cursor=%d", ptyReads.Load(), ptyCursor.Load())
+	}
+	savedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "pty-out.json"))
+	testutil.FailErr(t, "read saved pty-out.json", err)
+	if !strings.Contains(string(savedBytes), `"start_cursor":0`) || !strings.Contains(string(savedBytes), `"next_cursor":5`) {
+		t.Fatalf("saved terminal.output missing expected cursor span: %s", string(savedBytes))
+	}
+
+	// Replay on same invocation ID after removing working copy must NOT advance the PTY cursor again.
+	testutil.FailErr(t, "remove working copy", os.Remove(filepath.Join(scratchRoot, "pty-out.json")))
+	replayed, err := reg.Run(callCtx, recall.ToolName, args, tctx)
+	testutil.FailErr(t, "replay terminal.output save_as", err)
+	if replayed != raw || ptyReads.Load() != 1 || ptyCursor.Load() != 5 {
+		t.Fatalf("replay re-consumed PTY cursor: reads=%d cursor=%d replayed=%s", ptyReads.Load(), ptyCursor.Load(), replayed)
+	}
+}
+
+func TestRecallHitsSaveAsProducerTruncatedVsExportTruncated(t *testing.T) {
+	ctx := t.Context()
+	result := &recall.Result{
+		Resolution:  recall.ResolutionComplete,
+		ScopeStated: "session",
+		QueryStated: "errors",
+		Count:       recall.Count{Relation: recall.RelationAtLeast, Value: 3},
+		Truncated:   true,
+		Hits: []recall.Hit{
+			{Handle: "h1", Tool: "read_file", Path: "a.go", Text: strings.Repeat("a", 80)},
+			{Handle: "h2", Tool: "read_file", Path: "b.go", Text: strings.Repeat("b", 80)},
+			{Handle: "h3", Tool: "read_file", Path: "c.go", Text: strings.Repeat("c", 80)},
+		},
+	}
+
+	run := func(name string, maxBytes int, invID, dest string) map[string]any {
+		t.Helper()
+		scratchRoot := t.TempDir()
+		metaRoot := t.TempDir()
+		svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+		tctx := tools.ToolContext{
+			Invocation: tools.Invocation{ID: invID},
+			Identity:   tools.InvocationIdentity{SessionID: "sess-trunc", InvocationID: invID},
+			Host: tools.InvocationHost{
+				SessionScratchDir:           scratchRoot,
+				SessionScratchExportMetaDir: metaRoot,
+				MaxToolSpillBytes:           maxBytes,
+				ScratchExport:               svc,
+				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			},
+			Turn: tools.InvocationTurn{OfferedSaveAs: map[string]bool{recall.ToolName: true}},
+		}
+		raw, err := exportRecallResult(ctx, tctx, dest, result, 0)
+		testutil.FailErr(t, name, err)
+		var env map[string]any
+		testutil.FailErr(t, name+" decode", json.Unmarshal([]byte(raw), &env))
+		return env
+	}
+
+	// 1. Producer-truncated only (fits within generous ceiling):
+	// complete=false, producer_truncated=true, export_truncated absent/false.
+	prodOnly := run("producer-truncated-only", 1<<20, "inv-prod-only", "prod-only.json")
+	if prodOnly["complete"] != false || prodOnly["producer_truncated"] != true {
+		t.Fatalf("expected complete=false and producer_truncated=true, got %+v", prodOnly)
+	}
+	if prodOnly["export_truncated"] == true {
+		t.Fatalf("expected export_truncated=false for generous ceiling, got %+v", prodOnly)
+	}
+
+	// 2. Both producer-truncated AND export-truncated (tight ceiling fits 1 hit + envelope):
+	// complete=false, producer_truncated=true, export_truncated=true, continuation.next_offset=1.
+	both := run("producer-and-export-truncated", 520, "inv-both-trunc", "both-trunc.json")
+	if both["complete"] != false || both["producer_truncated"] != true || both["export_truncated"] != true {
+		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=true, got %+v", both)
+	}
+	cont, _ := both["continuation"].(map[string]any)
+	if cont == nil || cont["next_offset"] != float64(1) {
+		t.Fatalf("expected continuation.next_offset=1, got %+v", both["continuation"])
+	}
+}

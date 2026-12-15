@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -473,5 +475,92 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 				t.Fatalf("%s denied must emit neutral recovery: %q", tc.name, denyOut.Message)
 			}
 		})
+	}
+}
+
+type memScanAccountingOutcomes struct {
+	records map[string]scratchexport.ExportOutcome
+}
+
+func (m *memScanAccountingOutcomes) RecordExportOutcome(_ context.Context, sessionID, invocationID string, outcome scratchexport.ExportOutcome) error {
+	m.records[sessionID+"\x00"+invocationID] = outcome
+	return nil
+}
+
+func (m *memScanAccountingOutcomes) LookupExportOutcome(_ context.Context, sessionID, invocationID string) (scratchexport.ExportOutcome, bool, error) {
+	rec, ok := m.records[sessionID+"\x00"+invocationID]
+	return rec, ok, nil
+}
+
+func TestScanFindingsAccountingSaveAsPreservesRevisionCountsAndGaps(t *testing.T) {
+	acct := &stubAccounting{
+		resp: `{"scan_ids":["sast-open"],"inventory_revision":"rev-42","total_groups":3,"mixed_location_groups":1,"selected_groups":2,"unaccounted_groups":1,"groups":[{"id":"g-gap","status":"unaccounted","selected":false,"locationless":false,"candidate":false,"mixed_locations":true}]}`,
+	}
+	reg, _, _, _, projectA, _ := setupScanRecallParityHarness(t, acct)
+	ctx := t.Context()
+
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	outcomes := &memScanAccountingOutcomes{records: map[string]scratchexport.ExportOutcome{}}
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
+
+	tctx := recallToolContext("sess-acct", projectA, []string{"scan.findings"}, "recall")
+	tctx.Identity.InvocationID = "inv-scan-acct-1"
+	tctx.Host.SessionScratchDir = scratchDir
+	tctx.Host.SessionScratchExportMetaDir = metaDir
+	tctx.Host.MaxToolSpillBytes = 1 << 20
+	tctx.Host.ScratchExport = exportSvc
+	tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+	tctx.Turn.OfferedSaveAs = map[string]bool{"recall": true}
+
+	args := map[string]any{
+		"record": map[string]any{
+			"view": "scan.findings",
+			"params": map[string]any{
+				"scan_ids":           []any{"sast-open"},
+				"view":               "accounting",
+				"inventory_revision": "rev-42",
+				"selector":           map[string]any{"scanner": "sast", "paths": []any{"pkg/**"}},
+			},
+		},
+		"save_as": "accounting.json",
+	}
+	raw, err := reg.Run(ctx, "recall", args, tctx)
+	testutil.FailErr(t, "recall scan.findings accounting save_as", err)
+	if acct.called != 1 {
+		t.Fatalf("accounting calls = %d, want 1", acct.called)
+	}
+
+	var env map[string]any
+	testutil.FailErr(t, "decode compact saved envelope", json.Unmarshal([]byte(raw), &env))
+	if env["saved_path"] != "@scratch/accounting.json" || env["view"] != "scan.findings" {
+		t.Fatalf("unexpected compact envelope: %+v", env)
+	}
+
+	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "accounting.json"))
+	testutil.FailErr(t, "read saved accounting.json", err)
+	var saved recall.Result
+	testutil.FailErr(t, "decode saved recall.Result", json.Unmarshal(savedBytes, &saved))
+	if saved.Record == nil || saved.Record.View != "scan.findings" {
+		t.Fatalf("expected saved scan.findings record, got %+v", saved)
+	}
+	data, ok := saved.Record.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("expected accounting object data, got %T", saved.Record.Data)
+	}
+	if data["inventory_revision"] != "rev-42" || data["total_groups"] != float64(3) || data["unaccounted_groups"] != float64(1) {
+		t.Fatalf("accounting revision/counts mismatch: %+v", data)
+	}
+	groups, _ := data["groups"].([]any)
+	if len(groups) != 1 || groups[0].(map[string]any)["status"] != "unaccounted" {
+		t.Fatalf("expected unaccounted gap preserved, got %+v", data["groups"])
+	}
+
+	// Replay on same invocation ID after removing working copy must not re-query accounting.
+	testutil.FailErr(t, "remove working copy", os.Remove(filepath.Join(scratchDir, "accounting.json")))
+	replayed, err := reg.Run(ctx, "recall", args, tctx)
+	testutil.FailErr(t, "recall scan.findings accounting replay", err)
+	if replayed != raw || acct.called != 1 {
+		t.Fatalf("replay mismatch or extra accounting call: called=%d replayed=%s", acct.called, replayed)
 	}
 }

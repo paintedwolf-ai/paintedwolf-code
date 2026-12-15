@@ -4,11 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -114,5 +118,109 @@ func TestSourceHistoryRealDomainAllSixModesParity(t *testing.T) {
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
 		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED for denied continuation, got %v", err)
+	}
+}
+
+type memHistoryOutcomes struct {
+	records map[string]scratchexport.ExportOutcome
+}
+
+func (m *memHistoryOutcomes) RecordExportOutcome(_ context.Context, sessionID, invocationID string, outcome scratchexport.ExportOutcome) error {
+	m.records[sessionID+"\x00"+invocationID] = outcome
+	return nil
+}
+
+func (m *memHistoryOutcomes) LookupExportOutcome(_ context.Context, sessionID, invocationID string) (scratchexport.ExportOutcome, bool, error) {
+	rec, ok := m.records[sessionID+"\x00"+invocationID]
+	return rec, ok, nil
+}
+
+func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *testing.T) {
+	h := newHistoryHarness(t, sourceledger.Timing{})
+	h.record(effectSeed{path: "app.go", content: "package app\n\nfunc v1() {}\n", session: "s0", op: api.SourceChangeOpCreate})
+	h.beginSession(historySession)
+	h.record(effectSeed{path: "app.go", content: "package app\n\nfunc v2() {}\n", op: api.SourceChangeOpWrite})
+	v2 := h.head("app.go").VersionID
+
+	var calls atomic.Int32
+	svc := recall.NewService(h.db, h.dir)
+	testutil.FailErr(t, "bind real source.history", native.BindRecallDomainViews(svc, native.DomainViewBindings{
+		SourceHistory: func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			calls.Add(1)
+			return h.tool.Run(ctx, args, tc)
+		},
+	}))
+	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
+
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	outcomes := &memHistoryOutcomes{records: map[string]scratchexport.ExportOutcome{}}
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
+
+	tctx := h.tctx
+	tctx.Identity.InvocationID = "inv-source-history-1"
+	tctx.Host.SessionScratchDir = scratchDir
+	tctx.Host.SessionScratchExportMetaDir = metaDir
+	tctx.Host.MaxToolSpillBytes = 1 << 20
+	tctx.Host.ScratchExport = exportSvc
+	tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+	tctx.Turn.TurnOfferedToolNames = []string{"recall"}
+	tctx.Turn.OfferedSaveAs = map[string]bool{"recall": true}
+	tctx.Turn.RecallViewGrants = map[string]bool{"source.history": true}
+	tctx.Turn.TurnRootCount = 1
+	tctx.Turn.TurnRootCountKnown = true
+
+	// 1. Export real selected line history with save_as.
+	args := map[string]any{
+		"record": map[string]any{
+			"view":   "source.history",
+			"params": map[string]any{"mode": "lines", "path": "app.go", "start_line": 1, "end_line": 3},
+		},
+		"save_as": "lines.json",
+	}
+	raw, err := reg.Run(t.Context(), recall.ToolName, args, tctx)
+	testutil.FailErr(t, "source.history lines save_as", err)
+	if calls.Load() != 1 {
+		t.Fatalf("source.history calls = %d, want 1", calls.Load())
+	}
+
+	var env map[string]any
+	testutil.FailErr(t, "decode compact envelope", json.Unmarshal([]byte(raw), &env))
+	if env["saved_path"] != "@scratch/lines.json" || env["view"] != "source.history" {
+		t.Fatalf("unexpected envelope: %+v", env)
+	}
+	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "lines.json"))
+	testutil.FailErr(t, "read saved lines.json", err)
+	if !strings.Contains(string(savedBytes), v2) || !strings.Contains(string(savedBytes), "app.go") {
+		t.Fatalf("saved source.history missing real version/path attribution (%s): %s", v2, string(savedBytes))
+	}
+
+	// 2. Replay after removing working copy does not rerun source.history.
+	testutil.FailErr(t, "remove lines.json", os.Remove(filepath.Join(scratchDir, "lines.json")))
+	replayed, err := reg.Run(t.Context(), recall.ToolName, args, tctx)
+	testutil.FailErr(t, "source.history replay", err)
+	if replayed != raw || calls.Load() != 1 {
+		t.Fatalf("replay mismatch or extra call: calls=%d replayed=%s", calls.Load(), replayed)
+	}
+
+	// 3. Unavailable evidence (unknown version_id) rejects without publishing a scratch file.
+	missingCtx := tctx
+	missingCtx.Identity.InvocationID = "inv-source-history-missing"
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{
+			"view":   "source.history",
+			"params": map[string]any{"mode": "version", "path": "app.go", "version_id": "nonexistent-version-id"},
+		},
+		"save_as": "missing.json",
+	}, missingCtx)
+	if err == nil {
+		t.Fatal("expected unavailable evidence rejection for nonexistent version_id")
+	}
+	if _, statErr := os.Stat(filepath.Join(scratchDir, "missing.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("unavailable evidence must not publish scratch file, stat err = %v", statErr)
 	}
 }
