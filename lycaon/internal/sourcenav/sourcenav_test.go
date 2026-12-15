@@ -35,10 +35,11 @@ func (s stubManifests) SnapshotManifest(ctx context.Context, _, _ string) (navca
 }
 
 type stubPublisher struct {
-	mu      sync.Mutex
-	pointer string
-	ok      bool
-	bodies  []string
+	mu        sync.Mutex
+	pointer   string
+	alternate string
+	ok        bool
+	bodies    []string
 }
 
 func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
@@ -48,7 +49,7 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 	if !p.ok {
 		return sourcenav.PublishedReach{}
 	}
-	return sourcenav.PublishedReach{Path: p.pointer, Advance: func(_ context.Context, body string) bool {
+	return sourcenav.PublishedReach{Path: p.pointer, Alternate: p.alternate, Advance: func(_ context.Context, body string) bool {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.bodies = append(p.bodies, body)

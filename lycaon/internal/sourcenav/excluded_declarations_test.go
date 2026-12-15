@@ -113,3 +113,25 @@ func TestWriteCallExamplesRequireCompleteReadableLists(t *testing.T) {
 		})
 	}
 }
+
+func TestDualReachMultiFileCollisionBudget(t *testing.T) {
+	warmGoGrammar(t)
+	const host = "aa453eab-0abe-40ab-b41c-5bcf2ef7be3e"
+	const pointer = "@output/reach/" + host + ".txt"
+	const alternate = `recall(query="handle:reach#` + host + `")`
+	for _, name := range []string{"Run", "LongCallableNameForRevisionCollision"} {
+		t.Run(name, func(t *testing.T) {
+			manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+				{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){" + name + "()}\nfunc " + name + "(){}\n")},
+			}}
+			pub := &stubPublisher{pointer: pointer, alternate: alternate, ok: true}
+			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+			defer svc.ClearSession("session")
+			changes := []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc " + name + "(){}\nfunc Other(){}\n")}, {RootID: "a", ViewID: "primary", Path: "z/file.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package another\nfunc Another(){}\n")}}
+			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{Writes: changes}})
+			if !ok || !note.Ambiguous || !note.CoverageComplete || note.DistinctSites != 1 || len(note.Summary) > sourcenav.MaxNoteBytes-48 || note.Pointer != pointer || !strings.Contains(note.Summary, pointer) || !strings.Contains(note.Summary, changes[0].Path) || !strings.Contains(note.Summary, name) || strings.Contains(note.Summary, "caller/use.go") || strings.Contains(note.Summary, alternate) {
+				t.Fatalf("lost multi-file attribution or primary selector: %+v", note)
+			}
+		})
+	}
+}
