@@ -82,16 +82,26 @@ func (m *Service) BindDatabasePython(available func() bool, ready databasePython
 }
 
 func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile string, refs []projectroot.RootRef, rows []map[string]any, kick bool) {
+	byID := make(map[string]projectroot.RootRef, len(refs))
+	for _, ref := range refs {
+		byID[ref.ID] = ref
+	}
+	// Folder keys belong to the guest environment even without a SQL grant.
+	for _, row := range rows {
+		id, _ := row["id"].(string)
+		if ref, ok := byID[id]; ok {
+			prompts.BindPythonFolder(row, ref, profile, kick)
+		}
+	}
+	if m.databases == nil {
+		return
+	}
 	f, ctx := m.databaseFrame(ctx, sess, profile, nil)
 	if f == nil {
 		return
 	}
 	discovery := prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model)
 	python := discovery == prompts.DatabaseWorked && m.databaseViews.python != nil && m.databaseViews.boundary.DatabasePythonAllowed(ctx, sess.ID, profile) && m.databaseViews.python(ctx, sess, refs, profile, m.databaseViews.boundary)
-	byID := make(map[string]projectroot.RootRef, len(refs))
-	for _, ref := range refs {
-		byID[ref.ID] = ref
-	}
 	for _, row := range rows {
 		id, _ := row["id"].(string)
 		ref, ok := byID[id]
@@ -103,7 +113,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python && !ref.Outside, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 
@@ -128,7 +138,7 @@ func (m *Service) projectDatabases(ctx context.Context, session, profile string,
 		next[i] = maps.Clone(row)
 		prompts.ClearDatabaseClaims(next[i])
 	}
-	if m == nil || profile == "" || len(next) == 0 || m.databases == nil || m.store == nil {
+	if m == nil || profile == "" || len(next) == 0 || m.store == nil {
 		return next
 	}
 	sess, err := m.store.Get(ctx, session)

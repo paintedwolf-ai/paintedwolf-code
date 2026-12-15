@@ -44,10 +44,10 @@ func TestDatabaseProgramsResolveOnlyAdmittedOperands(t *testing.T) {
 		{`ls "$db_2"/*.db`, `sqlite3 "$db/hidden.db" "SELECT 1"`, false},
 	} {
 		rendered := "`" + tc.list + "`\n`" + tc.query + "`"
-		if err := checkDatabasePrograms(rendered, roots, true, true, true); (err == nil) != tc.ok {
+		if err := checkDatabasePrograms(rendered, roots, true, true, true, false); (err == nil) != tc.ok {
 			t.Errorf("operand check %s: %v", rendered, err)
 		}
-		if err := checkDatabasePrograms(rendered, roots, true, false, true); err == nil {
+		if err := checkDatabasePrograms(rendered, roots, true, false, true, false); err == nil {
 			t.Fatal("listing accepted without authority")
 		}
 	}
