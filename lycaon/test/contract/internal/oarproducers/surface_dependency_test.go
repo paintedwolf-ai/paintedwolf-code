@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -51,8 +52,10 @@ func TestDerivedSurfaceExecutionModeBehavioralWitness(t *testing.T) {
 	if !ok || rule == nil {
 		t.Fatal("stock catalog missing INVEST_CITATIONS_REQUIRED")
 	}
-	if refs := collectNextStepConditionRefs(rule); refs["paintedwolf.surface"] || !refs["paintedwolf.surface_execution_mode"] {
-		t.Fatalf("expected derived-only surface_execution_mode rule, got refs=%v", refs)
+	wRefs, err := oarcore.ConditionReferences(rule.When)
+	testutil.FailErr(t, "oarcore.ConditionReferences", err)
+	if slices.Contains(wRefs, "paintedwolf.surface") || !slices.Contains(wRefs, "paintedwolf.surface_execution_mode") {
+		t.Fatalf("expected derived-only surface_execution_mode rule, got refs=%v", wRefs)
 	}
 
 	makeCoord := func(label, surfaceID string) AuthCell {
