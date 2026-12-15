@@ -530,13 +530,17 @@
  		Tabstop:      8,
  		BorderLabel:  labelOpts{},
  		PreviewLabel: labelOpts{},
-@@ -2524,7 +2528,17 @@
+@@ -2524,7 +2528,21 @@
  	return false, ""
  }
  
 +type hostParseState struct {
 +	algoV1        bool
 +	historyPath   string
++	historyArg    int
++	historyEnv    bool
++	parsingArgv   bool
++	parsingEnv    bool
 +	hasWalkerFlag bool
 +}
 +
@@ -548,7 +552,7 @@
  	var err error
  	var historyMax int
  	if opts.History == nil {
-@@ -2533,6 +2547,11 @@
+@@ -2533,6 +2551,11 @@
  		historyMax = opts.History.maxSize
  	}
  	setHistory := func(path string) error {
@@ -560,7 +564,7 @@
  		h, e := NewHistory(path, historyMax)
  		if e != nil {
  			return e
-@@ -2599,6 +2618,14 @@
+@@ -2599,6 +2622,14 @@
  		}
  		for i < len(allArgs)-1 {
  			arg := allArgs[i+1]
@@ -575,7 +579,7 @@
  			if isDir(arg) {
  				dirs = append(dirs, arg)
  				i++
-@@ -2741,6 +2768,9 @@
+@@ -2741,6 +2772,9 @@
  			if opts.FuzzyAlgo, err = parseAlgo(str); err != nil {
  				return err
  			}
@@ -585,17 +589,30 @@
  		case "--scheme":
  			str, err := nextString("scoring scheme required (default|path|history)")
  			if err != nil {
-@@ -3103,6 +3133,9 @@
+@@ -3103,10 +3137,22 @@
  			opts.Sync = false
  		case "--no-history":
  			opts.History = nil
 +			if host != nil {
 +				host.historyPath = ""
++				host.historyArg = 0
++				host.historyEnv = false
 +			}
  		case "--history":
  			str, err := nextString("history file path required")
  			if err != nil {
-@@ -3430,16 +3463,25 @@
+ 				return err
++			}
++			if host != nil {
++				host.historyEnv = host.parsingEnv
++				host.historyArg = 0
++				if host.parsingArgv {
++					host.historyArg = i + 1
++				}
+ 			}
+ 			if err := setHistory(str); err != nil {
+ 				return err
+@@ -3430,16 +3476,25 @@
  			if opts.WalkerOpts, err = parseWalkerOpts(str); err != nil {
  				return err
  			}
@@ -763,7 +780,7 @@
  		case byScore:
 --- /dev/null
 +++ b/src/hostadapter.go
-@@ -0,0 +1,455 @@
+@@ -0,0 +1,465 @@
 +package fzf
 +
 +import (
@@ -779,10 +796,15 @@
 +// All fields are derived strictly from explicit arguments, invocation
 +// environment, and option-file bytes without consulting ambient process state.
 +type HostOptions struct {
-+	Options             *Options
-+	Scheme              string
-+	AlgoVersion         int
-+	HistoryPath         string
++	Options     *Options
++	Scheme      string
++	AlgoVersion int
++	HistoryPath string
++	// HistoryArgument is the 1-based argv index of the effective path,
++	// zero when supplied by defaults. HistoryEnvironment identifies the
++	// defaults string as distinct from the pre-read file.
++	HistoryArgument     int
++	HistoryEnvironment  bool
 +	HasWalkerFlag       bool
 +	HasListen           bool
 +	ListenAddr          string
@@ -847,6 +869,7 @@
 +
 +	// 2. Options from FZF_DEFAULT_OPTS string.
 +	if raw := getenv("FZF_DEFAULT_OPTS"); raw != "" {
++		state.parsingEnv = true
 +		words, parseErr := parseShellWords(raw)
 +		if parseErr != nil {
 +			return nil, errors.New("$FZF_DEFAULT_OPTS: " + parseErr.Error())
@@ -859,6 +882,8 @@
 +	}
 +
 +	// 3. Explicit command-line arguments.
++	state.parsingEnv = false
++	state.parsingArgv = true
 +	if err := parseOptionsWithHost(&index, opts, argv, state); err != nil {
 +		return nil, err
 +	}
@@ -908,6 +933,8 @@
 +		Scheme:              opts.Scheme,
 +		AlgoVersion:         algoVersion,
 +		HistoryPath:         state.historyPath,
++		HistoryArgument:     state.historyArg,
++		HistoryEnvironment:  state.historyEnv,
 +		HasWalkerFlag:       state.hasWalkerFlag,
 +		HasListen:           opts.ListenAddr != nil,
 +		ListenAddr:          listenAddr,

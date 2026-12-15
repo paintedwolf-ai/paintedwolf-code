@@ -13,10 +13,15 @@ import (
 // All fields are derived strictly from explicit arguments, invocation
 // environment, and option-file bytes without consulting ambient process state.
 type HostOptions struct {
-	Options             *Options
-	Scheme              string
-	AlgoVersion         int
-	HistoryPath         string
+	Options     *Options
+	Scheme      string
+	AlgoVersion int
+	HistoryPath string
+	// HistoryArgument is the 1-based argv index of the effective path,
+	// zero when supplied by defaults. HistoryEnvironment identifies the
+	// defaults string as distinct from the pre-read file.
+	HistoryArgument     int
+	HistoryEnvironment  bool
 	HasWalkerFlag       bool
 	HasListen           bool
 	ListenAddr          string
@@ -81,6 +86,7 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 
 	// 2. Options from FZF_DEFAULT_OPTS string.
 	if raw := getenv("FZF_DEFAULT_OPTS"); raw != "" {
+		state.parsingEnv = true
 		words, parseErr := parseShellWords(raw)
 		if parseErr != nil {
 			return nil, errors.New("$FZF_DEFAULT_OPTS: " + parseErr.Error())
@@ -93,6 +99,8 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 	}
 
 	// 3. Explicit command-line arguments.
+	state.parsingEnv = false
+	state.parsingArgv = true
 	if err := parseOptionsWithHost(&index, opts, argv, state); err != nil {
 		return nil, err
 	}
@@ -142,6 +150,8 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 		Scheme:              opts.Scheme,
 		AlgoVersion:         algoVersion,
 		HistoryPath:         state.historyPath,
+		HistoryArgument:     state.historyArg,
+		HistoryEnvironment:  state.historyEnv,
 		HasWalkerFlag:       state.hasWalkerFlag,
 		HasListen:           opts.ListenAddr != nil,
 		ListenAddr:          listenAddr,

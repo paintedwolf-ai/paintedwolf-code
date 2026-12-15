@@ -47,7 +47,7 @@ type SecretOperand struct {
 type Request struct {
 	Kind         RequestKind
 	Command      string
-	Target       string
+	Target       commandprogram.Field
 	GuardedLine  *GuardedLineReplace
 	ScalarAssign *ScalarAssignment
 }
@@ -117,7 +117,7 @@ func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
 	}
 	return &tools.FileSecretWriteRequest{
 		Command:           r.Command,
-		TargetDisplayPath: r.Target,
+		TargetDisplayPath: r.Target.Value,
 		ReferenceIDs:      ids,
 		LineOriented:      r.LineOriented(),
 		LegacyDeniedTools: r.LegacyDeniedTools(),
