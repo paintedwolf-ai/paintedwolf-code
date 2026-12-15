@@ -1,11 +1,14 @@
 package portablepython_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -104,5 +107,53 @@ for handle in (cur,idle):
 `, &guestAuthority{namespace: "db_2", basename: "file %25%C3%A9.db"})
 	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 3 {
 		t.Fatalf("guest exit=%d stderr=%q stop=%+v usage=%+v", resp.ExitCode, resp.Stderr, resp.Stop, resp.Workspace)
+	}
+}
+
+func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	req := portablepython.ToolRequest{Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"}}
+	ordinary, err := svc.ExecuteTool(t.Context(), req)
+	testutil.FailErr(t, "ordinary help", err)
+	for _, boundary := range []string{"frame", "before", "after", "cancel"} {
+		t.Run(boundary, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rendered := false
+			refused := errors.New("private refusal")
+			request := req
+			request.Databases = func(context.Context, string) (portablepython.Databases, error) {
+				if boundary == "frame" {
+					return portablepython.Databases{}, refused
+				}
+				return portablepython.Databases{Namespace: "db", Order: []string{"name.db"}, Validate: func(context.Context) error {
+					if boundary == "before" || rendered {
+						return refused
+					}
+					return nil
+				}}, nil
+			}
+			request.WorkspaceHelp = func(context.Context, string, string) (string, error) {
+				rendered = true
+				if boundary == "cancel" {
+					cancel()
+				}
+				return t.Name(), nil
+			}
+			got, err := svc.ExecuteTool(ctx, request)
+			if rendered != (boundary == "after" || boundary == "cancel") {
+				t.Fatalf("rendered=%v", rendered)
+			}
+			if boundary == "cancel" {
+				if !errors.Is(err, context.Canceled) || got != nil {
+					t.Fatalf("canceled help: response=%v, err=%v", got, err)
+				}
+				return
+			}
+			testutil.FailErr(t, "optional help unavailable", err)
+			if got.Stdout != ordinary.Stdout || got.ExitCode != 0 || !got.CleanCompletion {
+				t.Fatalf("ordinary help changed at %s", boundary)
+			}
+		})
 	}
 }
