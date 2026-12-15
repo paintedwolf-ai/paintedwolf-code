@@ -3,6 +3,7 @@ package sourcenav_test
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
@@ -121,24 +122,27 @@ func TestDualReachMultiFileCollisionBudget(t *testing.T) {
 	const alternate = `recall(query="handle:reach#` + host + `")`
 	for _, name := range []string{"Run", "LongCallableNameForRevisionCollision"} {
 		t.Run(name, func(t *testing.T) {
-			manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-				{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){" + name + "();Zulu()}\nfunc " + name + "(){}\n")},
-			}}
-			pub := &stubPublisher{pointer: pointer, alternate: alternate, ok: true}
-			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
-			defer svc.ClearSession("session")
-			changes := []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc " + name + "(){}\nfunc Zulu(){}\n")}, {RootID: "a", ViewID: "primary", Path: "z/file.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package another\nfunc Another(){}\n")}}
-			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{Writes: changes}})
-			if !ok || !note.Ambiguous || !note.CoverageComplete || note.DistinctSites != 2 || note.DistinctFiles != 1 || len(note.Summary) > sourcenav.MaxNoteBytes-48 || note.Pointer != pointer || !strings.Contains(note.Summary, pointer) || !strings.Contains(note.Summary, changes[0].Path) || !strings.Contains(note.Summary, name) || strings.Contains(note.Summary, "caller/use.go") {
-				t.Fatalf("lost multi-file attribution or primary selector: %+v", note)
-			}
-			if !strings.HasSuffix(note.DedupKey, "|"+name+",Zulu") || len(pub.bodies) != 1 ||
-				!strings.Contains(pub.bodies[0], "caller/use.go:2 "+name+"\n") || !strings.Contains(pub.bodies[0], "caller/use.go:2 Zulu\n") {
-				t.Fatalf("incorrect changed-name attribution: %+v %q", note, pub.bodies)
-			}
-			if len(name) > 30 && strings.Contains(note.Summary, alternate) {
-				t.Fatal("over-budget selector pair in long-name note")
-			}
+			// Exercise the actual selector byte limits independently of parse latency.
+			synctest.Test(t, func(t *testing.T) {
+				manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+					{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){" + name + "();Zulu()}\nfunc " + name + "(){}\n")},
+				}}
+				pub := &stubPublisher{pointer: pointer, alternate: alternate, ok: true}
+				svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+				defer svc.ClearSession("session")
+				changes := []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/run.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package local\nfunc " + name + "(){}\nfunc Zulu(){}\n")}, {RootID: "a", ViewID: "primary", Path: "z/file.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package another\nfunc Another(){}\n")}}
+				note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{Writes: changes}})
+				if !ok || !note.Ambiguous || !note.CoverageComplete || note.DistinctSites != 2 || note.DistinctFiles != 1 || len(note.Summary) > sourcenav.MaxNoteBytes-48 || note.Pointer != pointer || !strings.Contains(note.Summary, pointer) || !strings.Contains(note.Summary, changes[0].Path) || !strings.Contains(note.Summary, name) || strings.Contains(note.Summary, "caller/use.go") {
+					t.Fatalf("lost multi-file attribution or primary selector: %+v", note)
+				}
+				if !strings.HasSuffix(note.DedupKey, "|"+name+",Zulu") || len(pub.bodies) != 1 ||
+					!strings.Contains(pub.bodies[0], "caller/use.go:2 "+name+"\n") || !strings.Contains(pub.bodies[0], "caller/use.go:2 Zulu\n") {
+					t.Fatalf("incorrect changed-name attribution: %+v %q", note, pub.bodies)
+				}
+				if len(name) > 30 && strings.Contains(note.Summary, alternate) {
+					t.Fatal("over-budget selector pair in long-name note")
+				}
+			})
 		})
 	}
 }
