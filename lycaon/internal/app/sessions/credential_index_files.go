@@ -105,8 +105,18 @@ func (b *credentialBatch) commit() error {
 func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
 	batch := i.newCredentialBatch(root, stats)
 	defer func() { err = errors.Join(err, batch.commit()) }()
+	spellingCache := newTargetedSpellingCache(paths, root.known)
+	defer func() {
+		if i.onSpellingRetained != nil {
+			retained := 0
+			if spellingCache != nil {
+				retained = spellingCache.retainedEntries
+			}
+			i.onSpellingRetained(retained)
+		}
+	}()
 	for _, path := range paths {
-		if err := i.scan(ctx, root, path, batch); err != nil {
+		if err := i.scanWithCache(ctx, root, path, batch, spellingCache); err != nil {
 			return err
 		}
 	}
@@ -129,6 +139,10 @@ func (i *credentialIndex) newCredentialBatch(root *credentialRoot, stats *creden
 }
 
 func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
+	return i.scanWithCache(ctx, root, path, batch, newTargetedSpellingCache([]string{path}, root.known))
+}
+
+func (i *credentialIndex) scanWithCache(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch, spellingCache *targetedSpellingCache) error {
 	var stats *credentialStepStats
 	if batch != nil {
 		stats = batch.stats
@@ -175,25 +189,49 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	}
 	defer flushSeeds()
 
+	retireScope := path
 	switch target.outcome {
 	case scanTargetTraverse:
+		if i.onAnchoredHook != nil && target.rel != "." {
+			i.onAnchoredHook("before_canonical_resolve", target.rel)
+		}
 		if target.isDir {
-			if err := i.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, target.rel, target.abs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
-				return err
+			dirRel := target.rel
+			dirAbs := target.abs
+			if dirRel != "." {
+				canonRel, _, canonErr := i.resolveCanonicalTargetedPath(ctx, root, rootHandle, dirRel, spellingCache, stats)
+				if canonErr != nil {
+					return canonErr
+				}
+				dirRel = canonRel
+				dirAbs = filepath.Join(root.path, filepath.FromSlash(canonRel))
+				retireScope = canonRel
+			}
+			if !repochange.IsPrivatePath(dirAbs) {
+				if err := i.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, dirRel, dirAbs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
+					return err
+				}
 			}
 		} else if isCredentialCandidatePath(target.rel) && !repochange.IsPrivatePath(target.abs) {
-			observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, target.leafName, target.rel, target.leafInfo, batch)
-			if readErr != nil {
-				return readErr
+			canonRel, canonLeaf, canonErr := i.resolveCanonicalTargetedPath(ctx, root, rootHandle, target.rel, spellingCache, stats)
+			if canonErr != nil {
+				return canonErr
 			}
-			if observed {
-				root.credentialFiles.Add(1)
-				root.counts.totalCandidateOpens.Add(1)
-				if stats != nil {
-					stats.candidates.Add(1)
+			retireScope = canonRel
+			if !repochange.IsPrivatePath(filepath.Join(root.path, filepath.FromSlash(canonRel))) {
+				observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, canonLeaf, canonRel, target.leafInfo, batch)
+				if readErr != nil {
+					return readErr
 				}
-				seen[target.rel] = true
-				i.reportWorkUnit(root, 1)
+				if observed {
+					root.credentialFiles.Add(1)
+					root.counts.totalCandidateOpens.Add(1)
+					if stats != nil {
+						stats.candidates.Add(1)
+					}
+					seen[canonRel] = true
+					i.reportWorkUnit(root, 1)
+				}
 			}
 		}
 		flushSeeds()
@@ -203,7 +241,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	case scanTargetRetireOnly:
 		// Target is absent, symlink, .git dir, or private: retire known entries without traversing.
 	}
-	return i.retireUnseenInScope(root, rootHandle, path, seen, walkedDirs, stats, batch)
+	return i.retireUnseenInScope(ctx, root, rootHandle, retireScope, seen, walkedDirs, spellingCache, stats, batch)
 }
 
 func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileInfo, error) {
