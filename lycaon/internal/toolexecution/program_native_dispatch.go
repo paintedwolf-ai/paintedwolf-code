@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -393,12 +393,11 @@ func checkLiveProgramProgress(ctx context.Context, provider ProgramProgressFacts
 func nativeAdmissionFailure(err error, certainty toolcontract.EffectCertainty) toolcontract.ProducerResult {
 	// A direct refusal carries the pre-effect decision of this stage only.
 	// Do not infer certainty from one member of a joined error.
-	rejected := toolrejection.AsToolReject(err)
-	if rejected != nil && reflect.TypeOf(err) == reflect.TypeOf(rejected) && rejected.BeforeEffect {
+	if direct := errornode.Direct[*toolrejection.ToolReject](err); direct != nil && direct.BeforeEffect {
 		certainty = toolcontract.NoEffect
 	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: certainty}
-	if rejected != nil {
+	if rejected := toolrejection.AsToolReject(err); rejected != nil {
 		result.Terminal, result.StopCode = toolcontract.ProducerRefused, rejected.Code
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {

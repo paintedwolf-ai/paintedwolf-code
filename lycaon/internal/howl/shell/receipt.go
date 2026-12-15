@@ -38,17 +38,17 @@ func Receipt(ctx context.Context, in Invocation) (out []Commit, err error) {
 	}
 	s, err := openWorkspace(ctx, in, in.Args[0], true)
 	if err != nil {
-		return nil, diagnostic{err}
+		return nil, &diagnostic{err}
 	}
 	defer func() {
 		if e := s.close(ctx); e != nil {
-			err = diagnostic{errors.Join(err, e)}
+			err = &diagnostic{errors.Join(err, e)}
 		}
 	}()
 	if err := s.checkDelivery(ctx); err != nil {
 		var replay *AlreadyCommittedError
 		if !errors.As(err, &replay) {
-			return nil, diagnostic{err}
+			return nil, &diagnostic{err}
 		}
 	}
 	return s.result.Commits, nil
