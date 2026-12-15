@@ -142,7 +142,8 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"host_resources": []any{"bad resource id!"}}})
 	add("capreq_host_resources_parse_err", "command",
 		rejectinventory.DecisionIdentity(hostresources.ParseRequirements),
-		policycode.SandboxCapabilityRequestInvalid.String(), rej)
+		policycode.SandboxCapabilityRequestInvalid.String(), rej,
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseHostResourceIDs", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if !="})
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"socket_paths": 42}})
 	add("capreq_socket_paths_invalid", "command",
@@ -177,15 +178,15 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		policycode.SandboxSocksProxyInvalid.String(), rej)
 
 	add("capreq_socket_resolve_structured", "command",
-		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.se",
 		policycode.SandboxSocketPathNotFound.String(),
 		capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveNotFound, Path: "/tmp/missing.sock"}))
 
 	add("capreq_socket_resolve_generic", "command",
-		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.se",
 		policycode.SandboxSocketPathRefused.String(),
 		capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Path: "/tmp/refused.sock", Err: errors.New("permission denied")}),
-		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.SocketResolveReject), Target: rejectCarrier})
+		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.SocketResolveReject), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
 
 	parse := func(state string, fields map[string]any, code, decision string, sources ...rejectinventory.Source) {
 		_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": fields})
@@ -194,11 +195,12 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	const requestArgs = "param github.com/lycaon/lycaon/internal/capabilityrequest.ParseCapabilityRequest.args"
 	parse("empty capability object", map[string]any{}, policycode.SandboxCapabilityRequestInvalid.String(), requestArgs,
 		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if =="})
-	parse("inactive credential request", map[string]any{"credential_store": false}, policycode.SandboxCapabilityRequestInvalid.String(), requestArgs,
-		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if ||"})
+	parse("inactive credential request", map[string]any{"credential_store": false}, policycode.SandboxCapabilityRequestInvalid.String(),
+		"param (*github.com/lycaon/lycaon/internal/capabilityrequest.fieldParser).CredentialStore.raw",
+		rejectinventory.Source{Function: "(*github.com/lycaon/lycaon/internal/capabilityrequest.fieldParser).CredentialStore", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if ||"})
 	parse("no resource after normalization", map[string]any{"host_resources": []string{" "}}, policycode.SandboxCapabilityRequestInvalid.String(),
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.HostResources",
-		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
+		"github.com/lycaon/lycaon/internal/hostresources.ParseRequirements",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseHostResourceIDs", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if =="})
 	parse("empty write roots", map[string]any{"write_root": []any{}}, policycode.SandboxCapabilityRequestInvalid.String(),
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePathSet.limit")
 	parse("empty socket paths", map[string]any{"socket_paths": []string{}}, policycode.SandboxSocketPathInvalid.String(),
