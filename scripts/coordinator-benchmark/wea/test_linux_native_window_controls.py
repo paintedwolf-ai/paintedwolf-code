@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from wea import native_den_linux as den
+from wea import desktop_driver, native_den_linux as den
 
 
 def _png(width, height):
@@ -113,18 +113,32 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
                                 CoordType=SimpleNamespace(WINDOW="window"))
         gi = SimpleNamespace(require_version=Mock())
         with patch.dict(sys.modules, {"gi": gi, "gi.repository": SimpleNamespace(Atspi=atspi)}):
-            focused = den._probe_atspi(901)
-            self.assertEqual(focused["focused_key"], "push button|Save approvals")
-            self.assertEqual(focused["app_name"], "Owned Den")
+            focused, focus_id = den._probe_atspi_focus(901)
+            self.assertNotIn("focused_name", focused)
+            self.assertNotIn("focused_key", focused)
+            self.assertEqual(focused["focused_role"], "push button")
+            self.assertEqual(focused["focused_center"], [60, 50])
+            self.assertNotIn("app_name", focused)
+            self.assertEqual(den._probe_atspi(901), focused)
+            button.get_name.return_value = "Cancel approvals"
+            focused_changed, focus_id_changed = den._probe_atspi_focus(901)
+            self.assertEqual(focused_changed["focused_role"], "push button")
+            self.assertNotEqual(focus_id_changed, focus_id)
+            button.get_name.return_value = "Save approvals"
             collected = den._collect_atspi_nodes(901, max_nodes=3)
-            self.assertEqual([(n["name"], n["center"]) for n in collected], [
-                ("Owned Den", [60, 50]), ("Save approvals", [60, 50]), ("Draft", None),
+            self.assertEqual(collected, [
+                {"role": "application", "center": [60, 50]},
+                {"role": "push button", "center": [60, 50]},
+                {"role": "label", "center": None},
             ])
             hit = den._activate_atspi_match(901, [" APPROVALS "])
             self.assertTrue(hit["invoked"])
             self.assertEqual(hit["center"], [60, 50])
+            self.assertEqual(hit["role"], "push button")
+            self.assertNotIn("name", hit)
             exact = den._activate_atspi_button(901, " save approvals ", invoke=False)
             self.assertEqual((exact["found"], exact["invoked"], exact["method"]), (True, False, "atspi_locate"))
+            self.assertNotIn("name", exact)
             button.get_action_iface.return_value.do_action.assert_called_once_with(0)
             foreign_button.get_action_iface.assert_not_called()
             self.assertEqual(den._probe_atspi(903)["reason"], "pid_not_in_atspi_desktop")
@@ -132,7 +146,10 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
             self.assertFalse(den._activate_atspi_match(901, ["missing"])["found"])
             self.assertFalse(den._activate_atspi_button(901, "approvals")["found"])
             button.get_state_set.return_value = SimpleNamespace(contains=lambda _: False)
-            self.assertEqual(den._probe_atspi(901)["focused_key"], "")
+            unfocused, unfocused_id = den._probe_atspi_focus(901)
+            self.assertEqual(unfocused["focused_role"], "")
+            self.assertIsNone(unfocused["focused_center"])
+            self.assertEqual(unfocused_id, "")
 
     def test_tauri_receipt_requires_observed_navigation_and_scoped_readback(self):
         for fault in (None, "static UI", "no native chat", "cold engine"):
@@ -206,7 +223,7 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
                     "_find_x11_window_for_pid": Mock(return_value=900),
                     "_wait_for_spawned_engine": Mock(return_value=boot),
                     "_capture_x11_window_png": Mock(side_effect=shot),
-                    "_probe_atspi": Mock(return_value={"available": True, "observed": True, "focused_key": "unchanged"}),
+                    "_probe_atspi_focus": Mock(return_value=({"available": True, "observed": True, "focused_role": "entry", "focused_center": [10, 20]}, "unchanged")),
                     "_advance_layout_choice": Mock(return_value=[{"step": "layout"}]),
                     "_collect_atspi_nodes": Mock(return_value=[{"name": "TB10 chat"}]),
                     "_activate_atspi_button": Mock(side_effect=button),
@@ -247,10 +264,13 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
                            "title": "fixture window", "webkit_version": "4.1"}
                 loaded = "terminated fixture" if fault == "terminated" else "loaded"
                 setup = {"ok": fault != "rejected setup", "sessionId": "session"}
-                after = "input" if fault == "no focus change" else "button"
+                def focus_frame(label):
+                    return "ready " + json.dumps({"tagName": "INPUT", "ariaLabel": label, "key": "INPUT|" + label})
+
+                before = focus_frame("sensitive-first")
+                after = before if fault == "no focus change" else focus_frame("sensitive-second")
                 frames = ["log that is not a protocol frame", "window " + json.dumps(startup), loaded,
-                          "ready " + json.dumps(setup), 'ready {"key":"input"}', 'ready {"key":"input"}',
-                          "ready " + json.dumps({"key": after}), 'ready {"active":true}']
+                          "ready " + json.dumps(setup), before, before, after, 'ready {"active":true}']
                 page = Mock(pid=764, stdin=io.StringIO(), stdout=io.StringIO("\n".join(frames)), poll=Mock(return_value=None))
                 def capture(xid, dest):
                     self.assertEqual(xid, 487)
@@ -269,6 +289,9 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
                 self.assertEqual(receipt["passed"], fault is None)
                 if fault in (None, "no focus change"):
                     self.assertEqual(send.call_count, 2)
+                    self.assertNotIn("sensitive-", json.dumps(receipt))
+                    for field in ("focus_before", "focus_after"):
+                        self.assertEqual(receipt[field], {"tagName": "INPUT"})
                     self.assertEqual(page.stdin.getvalue().splitlines(), ["setup", "focus_state", "focus_state", "focus_state", "api_state", "quit"])
                     self.assertEqual(readback.call_args.args, ("http://127.0.0.1:4445", "fixture", "/v1/sessions/session"))
                 else:
@@ -362,3 +385,137 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
             den._stop_owned_process(proc)
             proc.terminate.assert_called_once()
             proc.kill.assert_called_once()
+
+    def test_tauri_receipt_and_stdout_omit_accessible_names_while_preserving_structural_proof(self):
+        markers = [
+            "TOKEN_BEFORE_FOCUS_991",
+            "TOKEN_AFTER_FOCUS_992",
+            "HOME_SENSITIVE_MARKER_111",
+            "ONBOARD_MARKER_222",
+            "CHOICE_MARKER_333",
+            "PROJ_MARKER_444",
+            "SESS_MARKER_555",
+            "APPR_MARKER_666",
+            "SAVED_MARKER_777",
+            "CHAT_SENSITIVE_MARKER_888",
+        ]
+        focused_name = [markers[0]]
+
+        def node(name, *, pid=901, children=(), focused=False, role="push button", x=20, y=30):
+            component = SimpleNamespace(get_extents=lambda _: SimpleNamespace(x=x, y=y, width=80, height=40))
+            name_fn = name if callable(name) else (lambda n=name: n)
+            return Mock(
+                get_name=Mock(side_effect=name_fn),
+                get_process_id=Mock(return_value=pid),
+                get_child_count=Mock(return_value=len(children)),
+                get_child_at_index=Mock(side_effect=children.__getitem__),
+                get_state_set=Mock(return_value=SimpleNamespace(contains=lambda _: focused)),
+                get_role_name=Mock(return_value=role),
+                get_component_iface=Mock(return_value=component),
+                get_action_iface=Mock(return_value=Mock(get_n_actions=Mock(return_value=1), do_action=Mock(return_value=True))),
+            )
+
+        children = (
+            node(lambda: focused_name[0], focused=True, role="push button", x=10, y=10),
+            node(f"Workspace note {markers[2]}", role="label", x=30, y=40),
+            node(f"How do you want to work? {markers[3]}", role="heading", x=40, y=50),
+            node(f"Files and chat {markers[4]}", role="radio button", x=50, y=60),
+            node("Continue", role="push button", x=60, y=70),
+            node("Get started", role="push button", x=70, y=80),
+            node("All projects", role="push button", x=80, y=90),
+            node(f"/chat/project {markers[5]}", role="link", x=90, y=100),
+            node(f"TB10 chat {markers[6]}", role="link", x=100, y=110),
+            node("Workers", role="push button", x=110, y=120),
+            node("Settings", role="push button", x=120, y=130),
+            node(f"Approvals {markers[7]}", role="link", x=130, y=140),
+            node(f"Saved approvals {markers[8]}", role="tab", x=140, y=150),
+            node(f"Transcript entry {markers[9]}", role="paragraph", x=150, y=160),
+        )
+        app_node = node(markers[9], role="application", children=children, x=0, y=0)
+        desktop = node("desktop", role="desktop frame", children=(app_node,))
+        atspi = SimpleNamespace(
+            get_desktop=lambda _: desktop,
+            StateType=SimpleNamespace(FOCUSED="focused"),
+            CoordType=SimpleNamespace(WINDOW="window"),
+        )
+        gi = SimpleNamespace(require_version=Mock())
+
+        for focus_moves in (True, False):
+            with self.subTest(focus_moves=focus_moves), tempfile.TemporaryDirectory() as tmp:
+                focused_name[0] = markers[0]
+                root = Path(tmp).resolve(strict=True)
+                out_dir = root / "tauri-out"
+                app = root / "painted-wolf-code"
+                app.write_bytes(b"fixture app")
+                proc = Mock(pid=901, poll=Mock(return_value=None))
+                shot_n = [0]
+
+                def send_key(xid, key_name="Tab"):
+                    if focus_moves and key_name == "Tab":
+                        focused_name[0] = markers[1]
+                    return {"sent": True, "key": key_name, "window_id": xid}
+
+                def shot(xid, dest):
+                    shot_n[0] += 1
+                    dest.write_bytes(_png(800 + shot_n[0], 600))
+                    return {"tool": "fixture", **den.parse_png_info(dest)}
+
+                boot = {"engine_url": "http://127.0.0.1:41234", "engine_pid": 902, "ready": True, "health": {"status": "ok"}}
+                stdout_buf = io.StringIO()
+                with patch.dict(sys.modules, {"gi": gi, "gi.repository": SimpleNamespace(Atspi=atspi)}), \
+                        patch.object(den, "collect_provenance", return_value={}), \
+                        patch.object(den, "_stop_owned_process"), \
+                        patch.object(den, "_find_x11_window_for_pid", return_value=900), \
+                        patch.object(den, "_wait_for_spawned_engine", return_value=boot), \
+                        patch.object(den, "_capture_x11_window_png", side_effect=shot), \
+                        patch.object(den, "_send_x11_key", side_effect=send_key), \
+                        patch.object(den, "read_host_process_table", return_value={"available": True}), \
+                        patch.object(den.subprocess, "Popen", return_value=proc), \
+                        patch.object(den.time, "sleep"), \
+                        patch.object(
+                            desktop_driver,
+                            "run_linux_tauri_native",
+                            side_effect=lambda *a, **kw: den.run_linux_tauri_native(
+                                *a,
+                                dismiss_onboarding=True,
+                                open_project_hint="project",
+                                open_session_hint="chat",
+                                **kw,
+                            ),
+                        ), \
+                        redirect_stdout(stdout_buf):
+                    rc = desktop_driver.main([
+                        "--mode", "linux-tauri-native",
+                        "--app-bin", str(app),
+                        "--out", str(out_dir),
+                    ])
+
+                self.assertEqual(rc, 0)
+                stdout_text = stdout_buf.getvalue()
+                receipt_text = (out_dir / "native-den-linux-tauri-receipt.json").read_text(encoding="utf-8")
+                receipt = json.loads(receipt_text)
+                self.assertEqual(json.loads(stdout_text), receipt)
+                self.assertTrue(receipt["passed"])
+                self.assertEqual(receipt["atspi_focus_changed"], focus_moves)
+                self.assertTrue(receipt["onboarding_dismiss_confirmed"])
+                self.assertTrue(receipt["chat_opened"])
+
+                for marker in markers:
+                    self.assertNotIn(marker, receipt_text)
+                    self.assertNotIn(marker, stdout_text)
+
+                for array_key in ("atspi_home_nodes", "atspi_chat_nodes"):
+                    self.assertTrue(receipt[array_key], array_key)
+                    for entry in receipt[array_key]:
+                        self.assertEqual(set(entry.keys()), {"role", "center"})
+
+                for probe_key in ("atspi_before", "atspi_after_step1", "atspi_after", "atspi_observed"):
+                    self.assertNotIn("focused_name", receipt[probe_key])
+                    self.assertNotIn("focused_key", receipt[probe_key])
+                    self.assertEqual(receipt[probe_key]["focused_role"], "push button")
+                    self.assertEqual(receipt[probe_key]["focused_center"], [50, 30])
+
+                for event_list_key in ("onboarding_dismiss_events", "navigation_events"):
+                    self.assertTrue(receipt[event_list_key], event_list_key)
+                    for ev in receipt[event_list_key]:
+                        self.assertNotIn("name", ev)
