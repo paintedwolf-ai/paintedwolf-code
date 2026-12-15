@@ -42,7 +42,7 @@ def local_endpoint(script):
             self.connection.settimeout(15)
             n = int(self.headers.get("Content-Length", "0"))
             if (self.path != prefix + BASE + "/chat/completions" or
-                    self.headers.get("Authorization") or not 0 < n <= 1048576 or len(events) >= 40):
+                    self.headers.get("Authorization") or not 0 < n <= 1048576 or len(events) >= 64):
                 return self.send_error(403)
             raw = self.rfile.read(n)
             events.append(len(raw))

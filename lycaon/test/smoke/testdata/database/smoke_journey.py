@@ -114,7 +114,7 @@ class Script:
 
 
 @contextmanager
-def serve(root, executable, home):
+def serve(root, executable, home, *, installed=False):
     home.mkdir(exist_ok=True)
     token = secrets.token_urlsafe(32)
     addr = "127.0.0.1:" + str(probe_free_port())
@@ -123,7 +123,10 @@ def serve(root, executable, home):
     env.update(HOME=str(home), USERPROFILE=str(home), PATH=str(root), GOPROXY="off",
                LYCAON_COMMAND_PATH=str(root), LYCAON_API_TOKEN=token, LYCAON_ADDR=addr,
                LYCAON_ENGINE_ROOT=str(root / "engine-root"))
-    env.update(LYCAON_DEV="1", LYCAON_HARNESS="1", LYCAON_CONFIG_DIR=str(home / "config"),
+    if installed:
+        env["LYCAON_CONFIG_ROOT"] = str(executable.parent)
+    else:
+        env.update(LYCAON_DEV="1", LYCAON_HARNESS="1", LYCAON_CONFIG_DIR=str(home / "config"),
                    LYCAON_DOCUMENT_CORE_BINARY=os.environ["LYCAON_DOCUMENT_CORE_BINARY"],
                    LYCAON_CONFIG_ROOT=str(Path.cwd() / "lycaon"))
     client = SidecarSessionClient("http://" + addr, token)
@@ -164,12 +167,12 @@ def images(home):
             for folder in home.rglob("session-databases") for p in folder.rglob("*") if p.is_file()}
 
 
-def exercise(root, exe):
+def exercise(root, exe, *, installed=False):
     home = root / "isolated"
     script = Script()
     script.id = None
     with local_endpoint(script) as (base, events):
-        with serve(root, exe, home) as client:
+        with serve(root, exe, home, installed=installed) as client:
             configure(client, base)
             project = client.request("/v1/projects", {"draft": True})
             require(project["is_draft"], "missing draft")
@@ -182,6 +185,18 @@ def exercise(root, exe):
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT 'zero='||count(*) FROM definitions;" """, "zero=0")
             require("$db/Draft.db" in script.operands, "missing draft context")
             script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE denied(x);" """, None)
+            if installed:
+                script.command(client, session, """import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
+    print("empty=" + str(db.execute("SELECT count(*) FROM definitions").fetchone()[0]))
+    try:
+        db.execute("CREATE TABLE forbidden(x)")
+    except sqlite3.Error:
+        pass
+    else:
+        raise AssertionError("writable guest")
+""", "empty=0", tool="python")
             require(not images(home), "fresh Ask initialized storage")
             session_url = "/v1/sessions/" + session
             client.request(session_url, {"mode": "agent"}, method="PATCH")
@@ -212,7 +227,7 @@ def exercise(root, exe):
             client.request(url + "/promotion", {"root_path": str(moved)})
             require(not client.request(url)["is_draft"], "incomplete promotion")
             edit(initial, initial.replace("Before", "After"))
-        with serve(root, exe, home) as client:
+        with serve(root, exe, home, installed=installed) as client:
             row, = client.request(databases)["entries"]
             require(row["name"] == "Promoted.db" and row["root_id"] == root_id, "rebound draft")
             fresh = client.request("/v1/sessions", dict(project_id=project["id"], posture="build", mode="ask"))["id"]
@@ -231,6 +246,15 @@ def exercise(root, exe):
             require("$db/Promoted.db" in script.operands, "missing promoted context")
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT note FROM notes;" """, None)
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "INSERT INTO notes VALUES ('blocked');" """, None)
+            if installed:
+                script.command(client, session, r"""import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
+    db.execute("CREATE TEMP TABLE selected AS SELECT name FROM live")
+    row = (None, -(2**63), 2**63-1, 1.25, "a\x00b", b"\xff")
+    assert db.execute("SELECT ?,?,?,?,?,?", row).fetchone() == row
+    print("guest=" + ":".join(db.execute("SELECT note,name FROM notes,selected WHERE name=?", ("After",)).fetchone()))
+""", "guest=kept:After", tool="python")
             require(images(home) == persisted, "saved images changed under read-only operations")
             require((moved / "origin.go").read_text() == initial.replace("Before", "After"), "promoted text changed")
             require(not list(moved.rglob("*.db")), "private store leaked into promoted folder")
