@@ -104,27 +104,7 @@ func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult
 		BlockReason: approval.DenyCode.String(),
 		Approval:    approval,
 	}, nil
-}
 
-// An installed engine must produce a decision. Only validated refusals reach
-// the authorization ledger and rejection renderer.
-func (e *Approvals) checkPolicyDecision(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
-	if decision == nil {
-		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
-	}
-	if decision.Blocked {
-		return e.rejectPolicyBlock(ctx, eval, decision)
-	}
-	return nil
-}
-
-func (e *Approvals) rejectPolicyBlock(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
-	rej, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
-	if err != nil {
-		return err
-	}
-	e.recordToolDenied(ctx, eval, decision, decision.Approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, eval.ToolName, eval.ProfileID, eval.ToolArgs, rej)
 }
 
 // stageDenyRule refuses a program stage that a deny rule names, before the
@@ -145,7 +125,7 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if err != nil {
 		return err
 	}
-	return e.Approvals.rejectPolicyBlock(ctx, eval, decision)
+	return e.Approvals.rejectBlockedDecision(ctx, eval, decision, approval)
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {

@@ -114,7 +114,7 @@ func returnedIndex(value ssa.Value) bool {
 // Follow the entry stored in a returned lookup map back through the range
 // operation. Merely logging the descriptor table cannot install a binding.
 func catalogSource(value ssa.Value, host *ssa.Package) *ssa.Package {
-	load, ok := value.(*ssa.UnOp)
+	load, ok := singleStoreValue(value).(*ssa.UnOp)
 	if !ok || load.Op != token.MUL {
 		return nil
 	}
@@ -162,20 +162,55 @@ func (f productFlow) catalogReaders(pkg *ssa.Package) {
 			if !ok || slice.Low != nil || slice.High != nil || slice.Max != nil || slice.X.Referrers() == nil {
 				continue
 			}
-			for _, use := range *slice.X.Referrers() {
-				elem, ok := use.(*ssa.IndexAddr)
-				if !ok || elem.X != slice.X {
+			for _, slot := range arrayStores(slice.X) {
+				load, ok := slot.Val.(*ssa.UnOp)
+				if !ok || load.Op != token.MUL {
 					continue
 				}
-				if name := catalogReaderName(elem); name != "" {
-					f.providers[name] = true
+				if local, ok := load.X.(*ssa.Alloc); ok && !local.Heap {
+					if name := catalogReaderName(local); name != "" {
+						f.providers[name] = true
+					}
 				}
 			}
 		}
 	}
 }
 
-func catalogReaderName(elem *ssa.IndexAddr) string {
+// Taking an element's field address can spill a range value to a local.
+// Follow only an unambiguous copy, never any other write to that local.
+func singleStoreValue(value ssa.Value) ssa.Value {
+	load, ok := value.(*ssa.UnOp)
+	if !ok || load.Op != token.MUL {
+		return value
+	}
+	local, ok := load.X.(*ssa.Alloc)
+	if !ok || local.Heap {
+		return value
+	}
+	var origin ssa.Value
+	for _, ref := range *local.Referrers() {
+		switch use := ref.(type) {
+		case *ssa.Store:
+			if origin != nil || use.Addr != local {
+				return value
+			}
+			origin = use.Val
+		case *ssa.FieldAddr:
+			for _, read := range *use.Referrers() {
+				if _, ok := read.(*ssa.UnOp); !ok {
+					return value
+				}
+			}
+		case *ssa.UnOp:
+		default:
+			return value
+		}
+	}
+	return origin
+}
+
+func catalogReaderName(elem *ssa.Alloc) string {
 	var name string
 	var read bool
 	for _, use := range *elem.Referrers() {

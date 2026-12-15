@@ -455,7 +455,7 @@ func traceBindingArrays(pkg *ssa.Package, value ssa.Value, installed, seen map[s
 			installed[v.X] = true
 			// A range over a literal list may append a filtered subset.
 			for _, store := range arrayStores(v.X) {
-				load, ok := store.Val.(*ssa.UnOp)
+				load, ok := singleStoreValue(store.Val).(*ssa.UnOp)
 				if !ok || load.Op != token.MUL {
 					continue
 				}
