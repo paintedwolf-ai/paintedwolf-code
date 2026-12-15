@@ -19,6 +19,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -174,6 +175,15 @@ SQL
 	if launches != 0 {
 		t.Fatal("managed invocation reached a device gap", launches)
 	}
+	checkOrdinarySQLiteOwner(t, f, ordinary, original)
+}
+
+// Compare one actual project database with and without the virtual folder.
+// The host process owner and file bytes must be identical on both paths.
+func checkOrdinarySQLiteOwner(t *testing.T, f *programtest.Fixture, ordinary string, original []byte) {
+	t.Helper()
+	ctx := t.Context()
+	var launches int
 	before := f.Executions(t)["sqlite3"]
 	const query = `sqlite3 -readonly ./root.db 'SELECT marker FROM ordinary'`
 	invoke := func() (int, string, bool) {
