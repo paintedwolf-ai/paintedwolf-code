@@ -38,7 +38,13 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.observers import blocked_native_den, read_host_process_table
+from wea.observers import (
+    blocked_native_den,
+    project_atspi_nodes,
+    project_atspi_probe,
+    project_webkit_focus,
+    read_host_process_table,
+)
 from wea.provenance import REPO_ROOT, collect_provenance
 
 _LISTENING_ADDR_RE = re.compile(r"server listening[^\n]*\baddr=(127\.0\.0\.1:\d+)")
@@ -247,8 +253,8 @@ def _serve_seeded_profile(engine: pathlib.Path, config: pathlib.Path, engine_roo
             _stop_owned_process(proc)
 
 
-def _probe_atspi(target_pid: int) -> dict[str, Any]:
-    """Observe the owned PID's AT-SPI accessibility application and focused object if bus is available."""
+def _probe_atspi_focus(target_pid: int) -> tuple[dict[str, Any], str]:
+    """Observe the owned PID's AT-SPI state, returning (structural_projection, transient_focus_id)."""
     try:
         import gi
 
@@ -263,10 +269,11 @@ def _probe_atspi(target_pid: int) -> dict[str, Any]:
                 app_node = child
                 break
         if app_node is None:
-            return {"available": True, "observed": False, "reason": "pid_not_in_atspi_desktop"}
+            return {"available": True, "observed": False, "reason": "pid_not_in_atspi_desktop"}, ""
 
         focused_role = ""
         focused_name = ""
+        focused_center: list[int] | None = None
         stack = [(app_node, 0)]
         visited = 0
         while stack and visited < 512:
@@ -277,6 +284,14 @@ def _probe_atspi(target_pid: int) -> dict[str, Any]:
                 if ss is not None and ss.contains(Atspi.StateType.FOCUSED):
                     focused_role = node.get_role_name() or ""
                     focused_name = node.get_name() or ""
+                    try:
+                        comp = node.get_component_iface()
+                        if comp is not None:
+                            ext = comp.get_extents(Atspi.CoordType.WINDOW)
+                            if ext.width > 0 and ext.height > 0:
+                                focused_center = [int(ext.x + ext.width / 2), int(ext.y + ext.height / 2)]
+                    except Exception:  # noqa: BLE001
+                        focused_center = None
                     break
                 if depth < 24:
                     cnt = min(node.get_child_count(), 64)
@@ -287,17 +302,22 @@ def _probe_atspi(target_pid: int) -> dict[str, Any]:
             except Exception:  # noqa: BLE001
                 continue
 
+        transient_focus_id = f"{focused_role}\0{focused_name}" if (focused_role or focused_name) else ""
         return {
             "available": True,
             "observed": True,
-            "app_name": app_node.get_name() or "",
             "child_count": int(app_node.get_child_count()),
             "focused_role": focused_role,
-            "focused_name": focused_name,
-            "focused_key": f"{focused_role}|{focused_name}" if focused_role or focused_name else "",
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {"available": False, "observed": False, "reason": str(exc)}
+            "focused_center": focused_center,
+        }, transient_focus_id
+    except Exception:  # noqa: BLE001
+        return {"available": False, "observed": False, "reason": "atspi_unavailable"}, ""
+
+
+def _probe_atspi(target_pid: int) -> dict[str, Any]:
+    """Observe the owned PID's AT-SPI accessibility application and focused object if bus is available."""
+    probe, _ = _probe_atspi_focus(target_pid)
+    return project_atspi_probe(probe)
 
 
 def _get_x11_window_size(wid: int) -> tuple[int, int]:
@@ -384,7 +404,7 @@ def _advance_layout_choice(target_pid: int, xid: int) -> list[dict[str, Any]]:
 
 
 def _collect_atspi_nodes(target_pid: int, *, max_nodes: int = 300) -> list[dict[str, Any]]:
-    """Collect named AT-SPI nodes and their geometry under the selected process."""
+    """Collect structural role/geometry projections for named AT-SPI nodes under the selected process."""
     try:
         import gi
 
@@ -423,7 +443,6 @@ def _collect_atspi_nodes(target_pid: int, *, max_nodes: int = 300) -> list[dict[
                         pass
                     nodes.append({
                         "role": role,
-                        "name": name[:240],
                         "center": [cx, cy] if cx > 0 and cy > 0 else None,
                     })
                 if depth < 28:
@@ -490,7 +509,6 @@ def _activate_atspi_match(target_pid: int, hints: list[str], *, invoke: bool = T
                         "found": True,
                         "invoked": invoked,
                         "method": "atspi_action" if invoked else "atspi_locate",
-                        "name": name[:240],
                         "role": role,
                         "center": [cx, cy] if cx > 0 and cy > 0 else None,
                     }
@@ -502,9 +520,9 @@ def _activate_atspi_match(target_pid: int, hints: list[str], *, invoke: bool = T
                             stack.append((c, depth + 1))
             except Exception:  # noqa: BLE001
                 continue
-        return {"found": False, "invoked": False, "reason": f"match_not_found:{low_hints}"}
-    except Exception as exc:  # noqa: BLE001
-        return {"found": False, "invoked": False, "reason": str(exc)}
+        return {"found": False, "invoked": False, "reason": "match_not_found"}
+    except Exception:  # noqa: BLE001
+        return {"found": False, "invoked": False, "reason": "atspi_unavailable"}
 
 
 def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) -> dict[str, Any]:
@@ -557,7 +575,6 @@ def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) 
                         "found": True,
                         "invoked": invoked,
                         "method": "atspi_action" if invoked else "atspi_locate",
-                        "name": name,
                         "role": role,
                         "center": [cx, cy] if cx > 0 and cy > 0 else None,
                     }
@@ -569,9 +586,9 @@ def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) 
                             stack.append((c, depth + 1))
             except Exception:  # noqa: BLE001
                 continue
-        return {"found": False, "invoked": False, "reason": f"label_not_found:{label}"}
-    except Exception as exc:  # noqa: BLE001
-        return {"found": False, "invoked": False, "reason": str(exc)}
+        return {"found": False, "invoked": False, "reason": "label_not_found"}
+    except Exception:  # noqa: BLE001
+        return {"found": False, "invoked": False, "reason": "atspi_unavailable"}
 
 
 def _is_viewable_x11_window(wid: int) -> bool:
@@ -898,8 +915,8 @@ def run_linux_native_den(
             "window_title": win_meta.get("title", WINDOW_TITLE),
             "webkit_version": win_meta.get("webkit_version", ""),
             "session_id": session_id,
-            "focus_before": focus_before,
-            "focus_after": focus_after,
+            "focus_before": project_webkit_focus(focus_before),
+            "focus_after": project_webkit_focus(focus_after),
             "focus_changed": focus_changed,
             "keyboard_event": key_ev,
             "atspi_observed": atspi,
@@ -1051,29 +1068,25 @@ def run_linux_tauri_native(
         screenshot_before_path = out / "linux-native-den-tauri-before.png"
         shot_before = _capture_x11_window_png(xid, screenshot_before_path)
 
-        atspi_before = _probe_atspi(proc.pid)
+        atspi_before, focus_id_before = _probe_atspi_focus(proc.pid)
         keyboard_events: list[dict[str, Any]] = []
         key_ev: dict[str, Any] = {"sent": False}
-        atspi_after = atspi_before
+        atspi_after, focus_id_after = atspi_before, focus_id_before
         for key_name in ("Tab", "Tab", "Down", "Right"):
             key_ev = _send_x11_key(xid, key_name)
             keyboard_events.append(key_ev)
             time.sleep(0.4)
-            atspi_after = _probe_atspi(proc.pid)
-            if (
-                atspi_before.get("focused_key")
-                and atspi_after.get("focused_key")
-                and atspi_after.get("focused_key") != atspi_before.get("focused_key")
-            ):
+            atspi_after, focus_id_after = _probe_atspi_focus(proc.pid)
+            if focus_id_before and focus_id_after and focus_id_after != focus_id_before:
                 break
 
         # Activate the focused control via Return to produce an observable UI state transition.
         activate_ev = _send_x11_key(xid, "Return")
         keyboard_events.append(activate_ev)
         time.sleep(0.8)
-        atspi_after_step1 = _probe_atspi(proc.pid)
+        atspi_after_step1, focus_id_step1 = _probe_atspi_focus(proc.pid)
         if atspi_after_step1.get("observed"):
-            atspi_after = atspi_after_step1
+            atspi_after, focus_id_after = atspi_after_step1, focus_id_step1
 
         # When requested (e.g. TB10), advance past onboarding Step 2/2 ("Get started")
         # via AT-SPI action or window-relative xdotool click so the post-input screenshot
@@ -1115,9 +1128,9 @@ def run_linux_tauri_native(
                 onboarding_dismiss_events.append({"step": method, **click_ev})
                 clicked_fallback = click_ev.get("sent") is True
                 time.sleep(2.0)
-            atspi_after_dismiss = _probe_atspi(proc.pid)
+            atspi_after_dismiss, focus_id_dismiss = _probe_atspi_focus(proc.pid)
             if atspi_after_dismiss.get("observed"):
-                atspi_after = atspi_after_dismiss
+                atspi_after, focus_id_after = atspi_after_dismiss, focus_id_dismiss
             if clicked_fallback:
                 check_after_click = _capture_x11_window_png(xid, out / "linux-native-den-tauri.png")
                 onboarding_dismiss_confirmed = bool(
@@ -1128,11 +1141,11 @@ def run_linux_tauri_native(
 
         # Optionally navigate from Home -> All projects -> seeded project -> seeded chat session.
         navigation_events: list[dict[str, Any]] = []
-        atspi_home_nodes: list[dict[str, Any]] = []
+        atspi_landing_nodes: list[dict[str, Any]] = []
         atspi_chat_nodes: list[dict[str, Any]] = []
         chat_opened = False
         if open_project_hint or open_session_hint:
-            atspi_home_nodes = _collect_atspi_nodes(proc.pid)
+            atspi_landing_nodes = _collect_atspi_nodes(proc.pid)
             all_proj = _activate_atspi_button(proc.pid, "All projects", invoke=True)
             if all_proj.get("found"):
                 navigation_events.append({"step": "all_projects", **all_proj})
@@ -1216,15 +1229,11 @@ def run_linux_tauri_native(
                         time.sleep(1.2)
                     _capture_x11_window_png(xid, out / "linux-native-den-tauri-saved-approvals.png")
             atspi_chat_nodes = _collect_atspi_nodes(proc.pid, max_nodes=400)
-            atspi_after_nav = _probe_atspi(proc.pid)
+            atspi_after_nav, focus_id_nav = _probe_atspi_focus(proc.pid)
             if atspi_after_nav.get("observed"):
-                atspi_after = atspi_after_nav
+                atspi_after, focus_id_after = atspi_after_nav, focus_id_nav
 
-        atspi_focus_changed = bool(
-            atspi_before.get("focused_key")
-            and atspi_after.get("focused_key")
-            and atspi_after.get("focused_key") != atspi_before.get("focused_key")
-        )
+        atspi_focus_changed = bool(focus_id_before and focus_id_after and focus_id_after != focus_id_before)
         screenshot_path = out / "linux-native-den-tauri.png"
         shot = _capture_x11_window_png(xid, screenshot_path)
         screenshot_changed = bool(
@@ -1310,15 +1319,15 @@ def run_linux_tauri_native(
             "onboarding_dismiss_events": onboarding_dismiss_events,
             "navigation_events": navigation_events,
             "chat_opened": chat_opened,
-            "atspi_home_nodes": atspi_home_nodes[:80],
-            "atspi_chat_nodes": atspi_chat_nodes[:120],
+            "atspi_home_nodes": project_atspi_nodes(atspi_landing_nodes, limit=80),
+            "atspi_chat_nodes": project_atspi_nodes(atspi_chat_nodes, limit=120),
             "app_alive_after": app_alive_after,
             "keyboard_event": key_ev,
             "keyboard_events": keyboard_events,
-            "atspi_before": atspi_before,
-            "atspi_after_step1": atspi_after_step1,
-            "atspi_after": atspi_after,
-            "atspi_observed": atspi_after,
+            "atspi_before": project_atspi_probe(atspi_before),
+            "atspi_after_step1": project_atspi_probe(atspi_after_step1),
+            "atspi_after": project_atspi_probe(atspi_after),
+            "atspi_observed": project_atspi_probe(atspi_after),
             "atspi_focus_changed": atspi_focus_changed,
             "screenshot_before_path": str(screenshot_before_path),
             "screenshot_before_sha256": shot_before.get("sha256", ""),
