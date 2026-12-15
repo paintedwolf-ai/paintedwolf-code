@@ -132,6 +132,20 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
 	write("anchors.yaml", "anchors:\n  - id: anchor.live\n")
 	write("packs/demo/policy/LIVE_HINT.yaml", "spec_version: \"1.0\"\nid: LIVE_HINT\nkind: hint\nmessage: ok\n")
 	write("packs/demo/facts.yaml", `host_facts:
+  - name: paintedwolf.callable
+    type: int
+  - name: paintedwolf.callable_dropped
+    type: int
+  - name: paintedwolf.callable_nil
+    type: int
+  - name: paintedwolf.callable_logged
+    type: int
+  - name: paintedwolf.property
+    type: int
+  - name: paintedwolf.property_nil
+    type: int
+  - name: paintedwolf.property_other
+    type: int
   - name: paintedwolf.scalar
     type: int
   - name: paintedwolf.optional
@@ -204,7 +218,45 @@ var (
 	Unused = NewFactKey[int]("paintedwolf.unused")
 )
 `)
+	write("mod/toolcontract/props.go", `package toolcontract
+import "slices"
+type ToolPropertyBinding struct { FactName string; Read func() int }
+var toolPropertyBindings = []ToolPropertyBinding{
+	{"paintedwolf.property", func() int { return 2 }},
+	{"paintedwolf.property_nil", nil},
+}
+var Other = []ToolPropertyBinding{{"paintedwolf.property_other", func() int { return 1 }}}
+func ToolPropertyBindings() []ToolPropertyBinding { return slices.Clone(toolPropertyBindings) }
+`)
 	write("mod/facts/providers.go", `package facts
+import "example.com/compat/toolcontract"
+func buildToolPropertyIndexes() []toolcontract.ToolPropertyBinding { return toolcontract.ToolPropertyBindings() }
+func bindToolProperty(p toolcontract.ToolPropertyBinding) binding { return binding{p.FactName,p.Read} }
+func toolPropertyRegistrations() []binding {
+	var list []binding
+	for _, p := range buildToolPropertyIndexes() { list = append(list, bindToolProperty(p)) }
+	return list
+}
+func publishToolPropertyBindings(out map[string]int) {
+	println(len(toolcontract.Other))
+	for _, p := range toolPropertyRegistrations() { if p.read != nil { out[p.name] = p.read() } }
+}
+func NewFunctionKey[T any](name string) FactKey[T] { return FactKey[T]{name} }
+func CallableBinding[T ~int](key FactKey[T], f func() T) binding { return bindScalar(key, f) }
+func hostFunctionRegistrations() []binding {
+	var regs []binding
+	CallableBinding(NewFunctionKey[int]("paintedwolf.callable_dropped"), func() int { return 1 })
+	println(CallableBinding(NewFunctionKey[int]("paintedwolf.callable_logged"), func() int { return 1 }).name)
+	for _, reg := range []binding{
+		CallableBinding(NewFunctionKey[int]("paintedwolf.callable"), func() int { return 1 }),
+		CallableBinding(NewFunctionKey[int]("paintedwolf.callable_nil"), nil),
+	} {
+		if len(reg.name) > 0 { regs = append(regs, reg) }
+	}
+	return regs
+}
+func buildHostBindingRegistrations() []binding { return append(hostTypedDomainBindings, hostFunctionRegistrations()...) }
+
 
 type binding struct { name string; read func() int }
 func bindScalar[T ~int](k FactKey[T], read func() T) binding {
@@ -232,7 +284,8 @@ type observer struct{}
 func (observer) PublishFact(k FactKey[int], n int) { println(k.Name, n) }
 func Run(out map[string]int) {
 	observer{}.PublishFact(Method, 0)
-	for _, b := range hostTypedDomainBindings {
+	publishToolPropertyBindings(out)
+	for _, b := range buildHostBindingRegistrations() {
 		if b.read != nil { out[b.name] = b.read() }
 	}
 }
@@ -308,6 +361,9 @@ func main() {
 		"invalid-compatibility-fact paintedwolf.compat_non_diag",
 		"invalid-compatibility-fact paintedwolf.compat_stale_produced",
 		"retained-compatibility-fact paintedwolf.compat_valid",
+		"unproduced-fact paintedwolf.callable_dropped",
+		"unproduced-fact paintedwolf.callable_logged",
+		"unproduced-fact paintedwolf.callable_nil",
 		"unproduced-fact paintedwolf.discarded",
 		"unproduced-fact paintedwolf.generated_only_active",
 		"unproduced-fact paintedwolf.imitation",
@@ -316,6 +372,8 @@ func main() {
 		"unproduced-fact paintedwolf.method",
 		"unproduced-fact paintedwolf.nil_compute",
 		"unproduced-fact paintedwolf.nil_reader",
+		"unproduced-fact paintedwolf.property_nil",
+		"unproduced-fact paintedwolf.property_other",
 		"unproduced-fact paintedwolf.truncated",
 		"unproduced-fact paintedwolf.unused",
 	}
