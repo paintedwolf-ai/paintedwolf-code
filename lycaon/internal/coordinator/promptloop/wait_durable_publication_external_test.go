@@ -337,7 +337,6 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 	deps.Model.LLM = &sequentialLLMClient{completions: completions}
 	deps.Context.Tools = reg
 	deps.Context.Policy = &recordingToolPolicy{}
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_investigate" }
 	deps.Context.BuildMessages = func(ctx context.Context, s *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 		reqSeq++
 		d, err := delivery.PrepareWatches(ctx, s, fmt.Sprintf("req-%d", reqSeq))

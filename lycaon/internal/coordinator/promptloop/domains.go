@@ -87,7 +87,6 @@ type ContextSurfaceDeps struct {
 	OverlayRootPaths                func(ctx context.Context, sess *api.Session) []string
 	MCPAlwaysLoad                   func(context.Context, *api.Session) map[string]bool
 	SetPromptTurnSurface            func(sessionID, surfaceID string)
-	PromptTurnSurface               func(sessionID string) string
 	ToolObserved                    func(ctx context.Context, sess *api.Session, toolCtx tools.ToolContext, tool string)
 	SwapObservedSessionMode         func(sessionID string, mode api.SessionMode) (api.SessionMode, bool)
 	ReconcileStandingTools          func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta)

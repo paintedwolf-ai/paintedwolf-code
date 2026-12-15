@@ -57,7 +57,6 @@ func TestRepeatedProseRejectionEndsWithBoundedHandoff(t *testing.T) {
 	deps.Closeout.AssembleLedgerCloseout = func(_ context.Context, _, _ string, _ []string, drafted guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 		return guidance.CoordinatorCompletionReport{Synthesis: drafted.Synthesis}, &api.CitationGrounding{HostAssembled: true}
 	}
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_investigate" }
 	loop := promptloop.NewPromptLoopForTest(deps)
 	result, err := loop.Run(t.Context(), promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("Make the edit"), ProfileID: "coordinator", ToolCtx: tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID},

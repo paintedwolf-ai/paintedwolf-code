@@ -166,14 +166,14 @@ func TestWorkerAndCoordinatorSharePromptLoop(t *testing.T) {
 	if workerSnapshot == coordinatorSnapshot {
 		t.Fatal("prompt turns must receive fresh dependency snapshots")
 	}
-	if got := workerSnapshot.Context.Deps.PromptTurnSurface(fix.Sess.ID); got != "parent-surface" {
+	if got := runtime.PromptTurnSurfaceID(fix.Sess.ID); got != "parent-surface" {
 		t.Fatalf("refreshed worker snapshot lost shared parent state: %q", got)
 	}
 	workerSnapshot.Context.Deps.SetPromptTurnSurface(child.ID, "child-surface")
-	if got := coordinatorSnapshot.Context.Deps.PromptTurnSurface(child.ID); got != "child-surface" {
+	if got := runtime.PromptTurnSurfaceID(child.ID); got != "child-surface" {
 		t.Fatalf("coordinator snapshot cannot read shared child state: %q", got)
 	}
-	if got := coordinatorSnapshot.Context.Deps.PromptTurnSurface(fix.Sess.ID); got != "parent-surface" {
+	if got := runtime.PromptTurnSurfaceID(fix.Sess.ID); got != "parent-surface" {
 		t.Fatalf("child state replaced the parent turn surface: %q", got)
 	}
 }

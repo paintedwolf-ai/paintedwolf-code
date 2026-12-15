@@ -248,7 +248,6 @@ func TestBlockedLoopEarlyCloseoutAssemblesWhenFinishBlocked(t *testing.T) {
 		return guidance.CoordinatorCompletionReport{Synthesis: drafted.Synthesis},
 			&api.CitationGrounding{HostAssembled: true, Traced: false}
 	}
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_investigate" }
 
 	loop := promptloop.NewPromptLoopForTest(deps)
 	res, err := loop.Run(ctx, promptloop.PromptRunInput{
