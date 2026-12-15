@@ -20,17 +20,17 @@ const processKindProgram = "program"
 // ProgramJobSpec is a background statement or continued root program. Run receives its
 // context, which Stop cancels, and the registry's stdout/stderr capture.
 type ProgramJobSpec struct {
-	SessionID     string
-	RootSessionID string
-	ProjectID     string
-	Cwd           string
+	SessionID       string
+	RootSessionID   string
+	ProjectID       string
+	Cwd             string
 	CommandLine     string
 	OriginTool      string
 	ToolCallID      string
 	ProgramID       string
 	ParentReceiptID string
 	StartedAt       time.Time
-	Continued     bool // The foreground evaluator is continuing its original invocation.
+	Continued       bool // The foreground evaluator is continuing its original invocation.
 	// History is the confinement a continued program gathered in the foreground.
 	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,

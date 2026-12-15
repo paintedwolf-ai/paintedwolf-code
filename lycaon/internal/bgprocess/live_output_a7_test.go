@@ -160,7 +160,7 @@ func TestLiveOutputJobLifecycleAndScreening(t *testing.T) {
 	}
 
 	// Approval pause & resume reflected in status.json.
-	endWait := reg.BeginPersonWait("sess-1", proc.Handle)
+	endWait := reg.BeginPersonWait(t.Context(), "sess-1", proc.Handle)
 	stPause := readStatusJSON(t, statusPath)
 	if !stPause.AwaitingApproval || stPause.Generation <= st1.Generation {
 		t.Fatalf("expected awaiting_approval=true, got %+v", stPause)

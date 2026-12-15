@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -208,7 +209,17 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	})
 	program.Runtime.Projector.SetManagedSecretGeneration(service.ScreeningGeneration)
 	program.Background.Output.SetCaptureProjector(program.Runtime.Projector)
-	testutil.FailErr(t, "register command output", registry.Register("command_output", (&command.CommandOutputTool{Registry: program.Background}).Run))
+	recallSvc := recall.NewService(nil, t.TempDir())
+	recallSvc.SetRecordRegistry(recall.NewStockRecordRegistry(recall.RecordDomainAdapters{
+		JobOutput: (&command.CommandOutputTool{Registry: program.Background}).Run,
+	}))
+	recallSvc.SetRecordAuthorizer(func(_ context.Context, _ recall.CallerScope, view, operation string, _ map[string]any) error {
+		if view != "job.output" || operation != "command_output" {
+			return toolrejection.New("RECALL_RECORD_FORBIDDEN", "record view denied")
+		}
+		return nil
+	})
+	testutil.FailErr(t, "register recall", native.RegisterRecallTool(registry, recallSvc))
 	verifyExecutor.SetProgramEntry("verify", nil)
 	testutil.FailErr(t, "register program verify", program.Runtime.Registry.Register("verify", verify.Run))
 	testutil.FailErr(t, "register command", registry.Register("command", capturedCommand.Run))
@@ -347,8 +358,13 @@ func runCanaryHarnessCall(
 		case <-ctx.Done():
 			t.Fatal("verification completion not published")
 		}
-		out, err = program.Invoke(t, ctx, "command_output", map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			return executor.Invoke(ctx, "command_output", args, tc)
+		out, err = program.Invoke(t, ctx, "recall", map[string]any{
+			"record": map[string]any{
+				"view":   "job.output",
+				"params": map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)},
+			},
+		}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return executor.Invoke(ctx, "recall", args, tc)
 		})
 	}
 	if err != nil && toolrejection.AsToolReject(err) == nil && !strings.HasPrefix(tool, "mcp_") {

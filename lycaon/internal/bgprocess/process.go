@@ -34,10 +34,10 @@ type Process struct {
 	RootSessionID   string
 	programID       string
 	parentReceiptID string
-	Stages        []hostcmd.StageResult
-	kind          string
-	mode          JobMode
-	running       bool
+	Stages          []hostcmd.StageResult
+	kind            string
+	mode            JobMode
+	running         bool
 	// silent jobs count only against the awaited concurrency ceiling.
 	silent    bool
 	continued bool // The foreground program handed execution to a job.
