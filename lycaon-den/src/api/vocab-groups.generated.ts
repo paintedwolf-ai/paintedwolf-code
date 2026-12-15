@@ -1222,7 +1222,8 @@ export function isLocalRuntimeStateBusy(value: string | undefined): boolean {
 }
 
 /**
- * usable: The local runtime can serve requests immediately.
+ * usable: The selector can continue with an installed model that may still
+ * load on demand.
  */
 export function isLocalRuntimeStateUsable(value: string | undefined): boolean {
   return isLocalRuntimeState(value) && (LOCAL_RUNTIME_STATE_GROUPS[value] as readonly LocalRuntimeStateGroup[]).includes("usable");
