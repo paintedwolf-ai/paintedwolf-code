@@ -10,13 +10,12 @@ import (
 )
 
 type declWarmSummaryKey struct {
-	parserVersion   string
-	revision        uint64
-	catalogInstance uint64
-	catalogRevision uint64
-	verifiedSeq     uint64
-	scopeMask       int
-	admitsCacheKey  string
+	parserVersion  string
+	revision       uint64
+	proof          coverageProof
+	verifiedSeq    uint64
+	scopeMask      int
+	admitsCacheKey string
 }
 
 type declWarmSummaryCache struct {
@@ -123,16 +122,15 @@ func (m *Manager) QueryWarmWithSummary(
 		}
 	}()
 
-	if req.OpenCleanIndex == nil {
-		return WarmDeclarationPrefixResult{}, false, nil
-	}
-	cleanIdx, idxOK := req.OpenCleanIndex(ctx)
-	if !idxOK || cleanIdx == nil {
-		return WarmDeclarationPrefixResult{}, false, nil
+	var cleanIdx CleanIndex
+	if req.OpenCleanIndex != nil {
+		if idx, ok := req.OpenCleanIndex(ctx); ok && idx != nil {
+			cleanIdx = idx
+		}
 	}
 	keepReader := false
 	defer func() {
-		if !keepReader {
+		if !keepReader && cleanIdx != nil {
 			_ = cleanIdx.Close()
 		}
 	}()
@@ -147,28 +145,16 @@ func (m *Manager) QueryWarmWithSummary(
 	if err != nil || !ok {
 		return WarmDeclarationPrefixResult{}, false, err
 	}
-	dirty := store.snapshotDirty()
-	snapInstance, snapCatalogRev, clean := cleanIdx.ValidateCoverage(ctx)
-	if !clean {
+	proof := currentProof(ctx, req, cleanIdx)
+	snapVerifiedSeq, matched := store.matchesCoverage(proof, meta, req)
+	if !matched {
 		return WarmDeclarationPrefixResult{}, false, nil
 	}
-	reqScopeMask := req.Scope.Mask()
-	if !meta.completeSnapshot ||
-		meta.catalogInstance != snapInstance ||
-		meta.catalogRevision != snapCatalogRev ||
-		(reqScopeMask&^meta.verifiedScope) != 0 ||
-		dirty.hasAnyAfter(meta.verifiedSeq) {
-		return WarmDeclarationPrefixResult{}, false, nil
-	}
-
 	cacheKey := declWarmSummaryKey{
-		parserVersion:   parserVersion,
-		revision:        meta.revision,
-		catalogInstance: snapInstance,
-		catalogRevision: snapCatalogRev,
-		verifiedSeq:     meta.verifiedSeq,
-		scopeMask:       reqScopeMask,
-		admitsCacheKey:  req.AdmitsCacheKey,
+		parserVersion: parserVersion, revision: meta.revision, proof: proof,
+		verifiedSeq:    snapVerifiedSeq,
+		scopeMask:      req.Scope.Mask(),
+		admitsCacheKey: req.AdmitsCacheKey,
 	}
 	summary, err := loadOrComputeWarmSummaryTx(ctx, tx, store, cacheKey, req, m.pathAllowed)
 	if err != nil {
@@ -184,31 +170,15 @@ func (m *Manager) QueryWarmWithSummary(
 		return WarmDeclarationPrefixResult{}, false, err
 	}
 
-	snapRevision := meta.revision
-	snapVerifiedSeq := meta.verifiedSeq
-
 	keepDB = true
 	keepReader = true
 	revalidate := func(rctx context.Context) bool {
-		if rctx.Err() != nil || store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
-			return false
-		}
-		if store.snapshotDirty().hasAnyAfter(snapVerifiedSeq) {
-			return false
-		}
-		inst, rev, ok := cleanIdx.ValidateCoverage(rctx)
-		if !ok || inst != snapInstance || rev != snapCatalogRev {
-			return false
-		}
-		var curParser string
-		var curRev uint64
-		if err := db.QueryRowContext(rctx, "SELECT parser_version, revision FROM decl_meta WHERE id=1").Scan(&curParser, &curRev); err != nil {
-			return false
-		}
-		return curParser == parserVersion && curRev == snapRevision
+		return m.revalidateCoverage(rctx, db, store, req, cleanIdx, proof, meta, snapVerifiedSeq)
 	}
 	closeFn := sync.OnceFunc(func() {
-		_ = cleanIdx.Close()
+		if cleanIdx != nil {
+			_ = cleanIdx.Close()
+		}
 		releaseDB()
 	})
 	return WarmDeclarationPrefixResult{
@@ -242,7 +212,7 @@ func (s *Store) acquireWarmDB(ctx context.Context, parserVersion string) (*sql.D
 		s.dbMu.Unlock()
 		return db, s.releaseDB, true, nil
 	}
-	if s.dbUsers > 0 {
+	if !s.hasCoverage(parserVersion) || s.dbUsers > 0 {
 		s.dbMu.Unlock()
 		return nil, nil, false, nil
 	}
@@ -257,8 +227,8 @@ func (s *Store) acquireWarmDB(ctx context.Context, parserVersion string) (*sql.D
 	} else if statErr != nil {
 		openErr = statErr
 	} else {
-		db, openErr = openDB(ctx, s.file)
-		if openErr == nil {
+		db, openErr = connectDB(ctx, s.file, false)
+		if openErr == nil && s.bindDatabaseFile(ctx, db) {
 			meta, openErr = readMeta(ctx, db)
 		}
 	}
@@ -335,25 +305,15 @@ func loadOrComputeWarmSummaryTx(
 }
 
 func readDeclMetaTx(ctx context.Context, tx *sql.Tx, parserVersion string) (metaRecord, bool, error) {
-	var (
-		meta     metaRecord
-		complete int
-	)
-	err := tx.QueryRowContext(
-		ctx,
-		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files FROM decl_meta WHERE id=1",
-	).Scan(
-		&meta.parserVersion, &meta.revision, &meta.updatedAt,
-		&meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq,
-		&meta.verifiedScope, &complete, &meta.totalFiles,
-	)
+	var meta metaRecord
+	err := tx.QueryRowContext(ctx, "SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1").Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return metaRecord{}, false, nil
 		}
 		return metaRecord{}, false, err
 	}
-	meta.completeSnapshot = complete != 0
+
 	if meta.parserVersion != parserVersion {
 		return metaRecord{}, false, nil
 	}

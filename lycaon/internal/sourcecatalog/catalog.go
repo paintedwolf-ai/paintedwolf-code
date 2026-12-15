@@ -470,6 +470,12 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 
 func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root Root) declindex.Query {
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
+	capturedOnDemand := policy.rootOnDemand()
+	capturedScopeErr := policy.scope != nil && policy.scope.Err() != nil
+	capturedIdentity := root.discoveryIdentity()
+	if policy.scope != nil {
+		capturedIdentity += policy.scope.Identity()
+	}
 	return declindex.Query{
 		ProjectID:      req.ProjectID,
 		RootID:         root.ID,
@@ -487,8 +493,8 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		AdmitsCacheKey: req.AdmitsCacheKey,
 		Boundary:       policy.boundaryPath,
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
-			r, _, rErr := c.OpenIndex(openCtx, req.ProjectID, root, 0)
-			if rErr != nil || r == nil {
+			r, ok := c.openReadyIndex(openCtx, req.ProjectID, root)
+			if !ok || r == nil {
 				return nil, false
 			}
 			p, frontier, pErr := r.ValidateScopeCoverage(openCtx, ".")
@@ -497,6 +503,37 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			}
 			_ = r.Close()
 			return nil, false
+		},
+		WatchState: func(watchCtx context.Context) declindex.WatchProof {
+			if watchCtx.Err() != nil || root.OnDemand || capturedOnDemand || capturedScopeErr || c.isRootFenced(req.ProjectID, root.Path) {
+				return declindex.WatchProof{}
+			}
+			curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)
+			if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
+				return declindex.WatchProof{}
+			}
+			curIdentity := root.discoveryIdentity()
+			if curPolicy.scope != nil {
+				curIdentity += curPolicy.scope.Identity()
+			}
+			if curIdentity != capturedIdentity {
+				return declindex.WatchProof{}
+			}
+			cov := repochange.Coverage(root.watchRoot())
+			if !cov.Watching || !cov.Complete || cov.Faulted {
+				return declindex.WatchProof{}
+			}
+			epoch := repochange.CurrentEpoch(root.Path)
+			if epoch.BootID == "" || epoch.Value == 0 {
+				return declindex.WatchProof{}
+			}
+			return declindex.WatchProof{
+				BootID:         epoch.BootID,
+				Epoch:          epoch.Value,
+				Opened:         cov.Opened.Value,
+				PolicyIdentity: capturedIdentity,
+				Valid:          true,
+			}
 		},
 		MaxFilesPerBatch: req.MaxFilesPerBatch,
 		MaxFileBytes:     req.MaxFileBytes,

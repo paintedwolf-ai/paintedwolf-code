@@ -38,25 +38,25 @@ func discoverFilesFromRoot(
 	pathAllowed func(string, Scope) bool,
 	stampOf func(os.FileInfo) FileStamp,
 	skipRegularLstat bool,
-) ([]DiscoveredFile, []DeclarationFileError, bool, []string, error) {
+) ([]DiscoveredFile, []DeclarationFileError, bool, []string, bool, error) {
 	startRel := "."
 	if subtree != "" && subtree != "." {
 		startRel = subtree
 		if !callerAdmitsDir(startRel, scope, boundary, admitsDir, pathAllowed) &&
 			!callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
-			return nil, nil, false, nil, nil
+			return nil, nil, false, nil, false, nil
 		}
 	}
 	info, err := osRoot.Lstat(filepath.FromSlash(startRel))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil, false, nil, nil
+			return nil, nil, false, nil, false, nil
 		}
 		reason := "discovery_error"
 		if errors.Is(err, os.ErrPermission) {
 			reason = "permission_denied"
 		}
-		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []string{reason}, nil
+		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []string{reason}, false, nil
 	}
 	if !info.IsDir() {
 		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
@@ -66,29 +66,30 @@ func discoverFilesFromRoot(
 					Path:        rel,
 					RevisionKey: FormatRevisionKey(info, stampOf(info)),
 					Size:        info.Size(),
-				}}, nil, false, nil, nil
+				}}, nil, false, nil, false, nil
 			}
 		}
-		return nil, nil, false, nil, nil
+		return nil, nil, false, nil, false, nil
 	}
 	if startRel != "." && !callerAdmitsDir(startRel, scope, boundary, admitsDir, pathAllowed) {
-		return nil, nil, false, nil, nil
+		return nil, nil, false, nil, false, nil
 	}
 	if startRel == "." && boundaryPath(boundary, ".", true) != "" {
-		return nil, nil, false, nil, nil
+		return nil, nil, false, nil, false, nil
 	}
 
 	var (
-		out           []DiscoveredFile
-		discErrors    []DeclarationFileError
-		incomplete    bool
-		reasons       []string
-		stack         = []string{startRel}
-		boundaryCache = make(map[string]bool)
+		out             []DiscoveredFile
+		discErrors      []DeclarationFileError
+		incomplete      bool
+		reasons         []string
+		skippedByAdmits bool
+		stack           = []string{startRel}
+		boundaryCache   = make(map[string]bool)
 	)
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, false, nil, err
+			return nil, nil, false, nil, false, err
 		}
 		dirRel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -119,7 +120,7 @@ func discoverFilesFromRoot(
 
 		for _, d := range entries {
 			if err := ctx.Err(); err != nil {
-				return nil, nil, false, nil, err
+				return nil, nil, false, nil, false, err
 			}
 			name := d.Name()
 			childRel := name
@@ -132,12 +133,18 @@ func discoverFilesFromRoot(
 			}
 			if d.IsDir() {
 				if !callerAdmitsDir(childRel, scope, boundary, admitsDir, pathAllowed) {
+					if admitsDir != nil && pathVisible(pathAllowed, childRel, scope) && boundaryPath(boundary, childRel, true) == "" {
+						skippedByAdmits = true
+					}
 					continue
 				}
 				stack = append(stack, childRel)
 				continue
 			}
 			if !callerAdmitsFileWithBoundaryCache(childRel, scope, boundary, admits, admitsDir, pathAllowed, boundaryCache) {
+				if (admits != nil || admitsDir != nil) && callerAdmitsFileWithBoundaryCache(childRel, scope, boundary, nil, nil, pathAllowed, boundaryCache) {
+					skippedByAdmits = true
+				}
 				continue
 			}
 			// On a cold scan of an empty store, defer per-file Lstat to the parallel
@@ -173,7 +180,7 @@ func discoverFilesFromRoot(
 	}
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out, discErrors, incomplete, reasons, nil
+	return out, discErrors, incomplete, reasons, skippedByAdmits, nil
 }
 
 func pathAdmitted(rel string, scope Scope, boundary BoundaryFunc, pathAllowed func(string, Scope) bool) bool {

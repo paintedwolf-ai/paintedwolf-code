@@ -9,7 +9,6 @@ import (
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/projectsource"
-	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -519,8 +518,8 @@ func tryReadtagsPreloadTypedPipeline(
 	if err != nil || len(drafts) > 0 {
 		return sender, false, nil
 	}
-	admits, admitsDir, admitsCacheKey, ok := resolveReadtagsAdmits(inv, cwd.Root.Path)
-	if !ok {
+	admits, admitsDir, admitsCacheKey, scopeErr := resolveReadtagsAdmits(inv, cwd.Root.Path)
+	if scopeErr != nil {
 		return sender, false, nil
 	}
 
@@ -625,36 +624,6 @@ func tryReadtagsPreloadTypedPipeline(
 	}
 	sender.Close(sendErr)
 	return nil, true, sendErr
-}
-
-func resolveReadtagsAdmits(inv *invocation, rootPath string) (admits, admitsDir func(string) bool, cacheKey string, ok bool) {
-	var readFilter func(rel string, isDir bool) bool
-	cacheKey = "credential-only|unrestricted"
-	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
-		rs, rfErr := boundary.CompileReadScope(inv.ctx, rootPath, inv.tc.ProfileID())
-		if rfErr != nil {
-			return nil, nil, "", false
-		}
-		readFilter = rs.Filter
-		if rs.Key != "" {
-			cacheKey = "credential-only|" + rs.Key
-		} else {
-			cacheKey = ""
-		}
-	}
-	admitsDir = func(relPath string) bool {
-		if protectedpath.IsCredentialFile(relPath) {
-			return false
-		}
-		return readFilter == nil || readFilter(relPath, true)
-	}
-	admits = func(relPath string) bool {
-		if protectedpath.IsCredentialFile(relPath) {
-			return false
-		}
-		return readFilter == nil || readFilter(relPath, false)
-	}
-	return admits, admitsDir, cacheKey, true
 }
 
 // tryReadtagsTypedPipeline negotiates a generated readtags --project-tags -> fzf
