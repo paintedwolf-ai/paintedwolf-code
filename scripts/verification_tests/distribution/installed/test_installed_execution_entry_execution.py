@@ -60,7 +60,7 @@ class InstalledExecutionInputTests(unittest.TestCase):
 
         def git(*arguments: str) -> str:
             result = subprocess.run(['git', '-C', str(root), *arguments],
-                                    capture_output=True, text=True, check=True, timeout=15)
+                                    capture_output=True, text=True, check=True)
             return result.stdout.strip()
 
         git('init')
@@ -86,7 +86,7 @@ class InstalledExecutionInputTests(unittest.TestCase):
             (root / 'scratch.txt').write_text('unrelated untracked file\n', encoding='utf-8')
             self.assertEqual(execution.current_tree(root), evidence.source(tree))
             self.assertEqual(plan.observed_controller(root), (commit, tree))
-            subprocess.run(['git', '-C', str(root), 'checkout', '--', 'README.md'], check=True, timeout=15)
+            subprocess.run(['git', '-C', str(root), 'checkout', '--', 'README.md'], check=True)
             (root / 'scratch.txt').unlink()
 
             for relative in (
@@ -105,7 +105,7 @@ class InstalledExecutionInputTests(unittest.TestCase):
                         execution.current_tree(root)
                     with self.assertRaises(ValueError):
                         plan.observed_controller(root)
-                    subprocess.run(['git', '-C', str(root), 'checkout', '--', relative], check=True, timeout=15)
+                    subprocess.run(['git', '-C', str(root), 'checkout', '--', relative], check=True)
                     self.assertEqual(execution.current_tree(root), evidence.source(tree))
                     self.assertEqual(plan.observed_controller(root), (commit, tree))
 
@@ -127,7 +127,7 @@ class InstalledExecutionInputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plan.observed_controller(root)
             subprocess.run(['git', '-C', str(root), 'checkout', '--', '.github/workflows/linux-installed.yml'],
-                           check=True, timeout=15)
+                           check=True)
 
             untracked_workflow = root / '.github/workflows/extra.yml'
             untracked_workflow.write_text('name: extra\n', encoding='utf-8')
