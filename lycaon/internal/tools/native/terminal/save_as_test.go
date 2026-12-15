@@ -33,7 +33,7 @@ func (m *termMemOutcomes) LookupExportOutcome(_ context.Context, sessionID, invo
 
 func TestTerminalSnapshotSaveAsPreflightAndReplayBeforeCapture(t *testing.T) {
 	t.Parallel()
-	bg := bgprocess.NewRegistry()
+	bg := bgprocess.NewRegistry(bgprocess.Config{}, bgprocess.Hooks{})
 	handler := SnapshotHandler(bg)
 
 	scratchDir := t.TempDir()

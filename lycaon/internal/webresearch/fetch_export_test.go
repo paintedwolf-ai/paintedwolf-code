@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -64,14 +65,15 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	var producerCalls atomic.Int32
-	client := srv.Client()
-	reg := tools.NewRegistry()
+	reg := tools.NewDefaultRegistry()
+	crawler := NewCrawler(func(ctx context.Context, req outboundhttp.Request) (outboundhttp.Response, error) {
+		producerCalls.Add(1)
+		return loopbackOnlyExchange(ctx, req)
+	})
+	crawler.interval = 0
 	testutil.FailErr(t, "register fetch_url", registerFetchTool(reg, ToolDeps{
-		Crawler: NewCrawler(func(req *http.Request) (*http.Response, error) {
-			producerCalls.Add(1)
-			return client.Do(req)
-		}),
-		FetchBudget: NewFetchBudget(),
+		Crawler:     crawler,
+		FetchBudget: NewFetchBudget(DefaultFetchURLLimits()),
 	}))
 
 	baseCtx := tools.ToolContext{
@@ -94,7 +96,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	// 1. Negative control: absent authorizer fails closed BEFORE any HTTP fetch.
 	noAuthCtx := baseCtx
 	noAuthCtx.Host.AuthorizeScratchWrite = nil
-	_, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "noauth.txt",
 	}, noAuthCtx)
@@ -110,7 +112,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	staleCtx.Turn.TurnOfferedToolSchemas = map[string]map[string]any{
 		"fetch_url": {"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}}},
 	}
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "stale.txt",
 	}, staleCtx)
@@ -125,7 +127,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	untrustedIDCtx := baseCtx
 	untrustedIDCtx.Invocation.ID = ""
 	untrustedIDCtx.Identity.MessageID = ""
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "untrusted-id.txt",
 	}, untrustedIDCtx)
@@ -137,7 +139,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	}
 
 	// 4. Negative control: traversal destination fails BEFORE any HTTP fetch.
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "../escape.txt",
 	}, baseCtx)
@@ -151,7 +153,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	// 5. Negative control: Ask / read-only write denial fails BEFORE any HTTP fetch.
 	askCtx := baseCtx
 	askCtx.Source.ReadOnly = true
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "denied.txt",
 	}, askCtx)
@@ -164,7 +166,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 
 	// 6. Full extracted document export (no offset/limit) saves full body with no inline body,
 	// records normalized SaveAsEffect on Effects.Out, and replays cleanly on the same tc.Invocation.ID!
-	rawOut, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+	rawOut, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/./full.txt",
 	}, baseCtx)
@@ -189,7 +191,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	// 6a. Replay through the ACTUAL execution boundary (reg.Execute -> PreflightSaveAs)
 	// with the exact same tc.Invocation.ID while the file is present: returns the
 	// recorded durable outcome with ZERO additional HTTP producer invocations!
-	replay1Out, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+	replay1Out, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/./full.txt",
 	}, baseCtx)
@@ -209,7 +211,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	otherOccCtx := baseCtx
 	otherOccCtx.Invocation.ID = "inv-fetch-different"
 	otherOccCtx.Identity.ToolCallID = "call-other"
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, otherOccCtx)
@@ -235,7 +237,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	// boundary with the same tc.Invocation.ID: returns the recorded outcome,
 	// does NOT re-invoke the producer, and does NOT recreate the deleted file!
 	testutil.FailErr(t, "remove original full.txt", os.Remove(filepath.Join(scratchRoot, "full.txt")))
-	replay2Out, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+	replay2Out, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, baseCtx)
@@ -259,7 +261,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	revokedReplayCtx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
 		return scratchexport.ErrWriteNotAuthorized
 	}
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, revokedReplayCtx)
@@ -274,7 +276,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	sliceCtx := baseCtx
 	sliceCtx.Invocation.ID = "inv-fetch-2"
 	sliceCtx.Identity.ToolCallID = "call-2"
-	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+	_, err = reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"offset":  2,
 		"limit":   3,
