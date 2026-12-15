@@ -535,6 +535,55 @@ class PortalFileDriverTests(unittest.TestCase):
                 pass
             kill_proc.kill.assert_called_once()
 
+    def test_gtk4_inactive_frame_requires_stable_exact_x11_focus(self):
+        actions = []
+        button = _FakeNode(1, "Cancel", on_action=lambda: actions.append("cancel"))
+        frame = _FakeNode(22, "Choose", children=[button])
+        portal = _FakeNode(0, "Portal", children=[frame])
+        desktop = _FakeNode(0, "desktop", children=[portal])
+        api = _api(lambda _: desktop)
+        frame.flags.remove(api.STATE_ACTIVE)
+        chooser = desktop_portal_files.chooser
+        env = {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"}
+        dismiss = desktop_portal_files._dismiss_portal_dialog
+        with (
+            mock.patch.dict(sys.modules, {"pyatspi": api}),
+            mock.patch.object(chooser, "backend", return_value=(1771, True)) as backend,
+            mock.patch.object(chooser, "process_identity", return_value={"start_time_ticks": 41}) as identity,
+            mock.patch.object(chooser.DesktopUI, "_active_x11_window", return_value="17") as active,
+            mock.patch.object(chooser.DesktopUI, "_x11_window_local_client_pid", return_value=1771) as pid,
+            mock.patch.object(chooser.subprocess, "run") as title,
+        ):
+            title.return_value.stdout = "Choose\\n"
+            self.assertTrue(dismiss(env))
+            self.assertEqual(title.call_args.args[0], ["xdotool", "getwindowname", "17"])
+            self.assertFalse(dismiss(dict(env, WAYLAND_DISPLAY="wayland-0")))
+            self.assertFalse(dismiss(dict(env, XDG_SESSION_TYPE="wayland")))
+            self.assertFalse(dismiss({}))
+            backend.return_value = (1771, False)
+            self.assertFalse(dismiss(env))
+            backend.return_value = (1771, True)
+            pid.return_value = 1772
+            self.assertFalse(dismiss(env))
+            pid.return_value = 1771
+            title.return_value.stdout = "Choose another\\n"
+            self.assertFalse(dismiss(env))
+            title.return_value.stdout = "Choose\\n"
+            active.side_effect = ["17", "18"]
+            self.assertFalse(dismiss(env))
+            active.side_effect = ["17", "17", "18", "18"]
+            self.assertFalse(dismiss(env))
+            active.side_effect = None
+            identity.side_effect = [41, 41, 42, 42]
+            self.assertFalse(dismiss(env))
+            identity.side_effect = None
+            title.side_effect = OSError()
+            self.assertFalse(dismiss(env))
+            title.side_effect = None
+            portal._children.append(_FakeNode(22, "Choose"))
+            self.assertFalse(dismiss(env))
+            self.assertEqual(actions, ["cancel"])
+
     def test_dismiss_portal_dialog_uses_verified_atspi_cancel_only(self):
         actions = []
         cancel = _FakeNode(1, "Cancel", on_action=lambda: actions.append("cancel"))

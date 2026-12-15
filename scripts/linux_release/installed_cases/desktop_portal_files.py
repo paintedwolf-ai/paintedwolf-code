@@ -301,20 +301,20 @@ def _click_open_folder(ui: DesktopUI) -> str:
     raise failure
 
 
-def _click_portal_atspi_cancel() -> bool:
+def _click_portal_atspi_cancel(env) -> bool:
     """Invoke one mapped Cancel action on a verified portal chooser."""
     try:
         import pyatspi
 
-        dialog = chooser.active_dialog(pyatspi)
+        dialog = chooser.active_dialog(pyatspi, env)
         if dialog is None:
             return False
-        pid, gtk4, frame = dialog
+        pid, gtk4, frame, _ = dialog
         buttons = [node for node in _collect_atspi_nodes(frame)
                    if node.getRole() == pyatspi.ROLE_PUSH_BUTTON
                    and (node.name or "").strip() in _PORTAL_CANCEL_LABELS
                    and chooser.actionable(node, pyatspi, pid, gtk4)]
-        if len(buttons) != 1 or chooser.active_dialog(pyatspi) != dialog:
+        if len(buttons) != 1 or chooser.active_dialog(pyatspi, env) != dialog:
             return False
         action = buttons[0].queryAction()
         return action.nActions >= 1 and action.doAction(0) is True
@@ -324,8 +324,7 @@ def _click_portal_atspi_cancel() -> bool:
 
 def _dismiss_portal_dialog(env: dict[str, str]) -> bool:
     """Cancel an actionable portal chooser dialog via its verified accessible Cancel action."""
-    del env
-    return _click_portal_atspi_cancel()
+    return _click_portal_atspi_cancel(env)
 
 
 def _dismiss_portal_and_wait_for_cancel(
@@ -410,18 +409,18 @@ def _select_portal_folder_via_ui(env: dict[str, str], portal_wid: str, target_di
 
     missing = {"clicked_button": None, "target_dir": str(target_dir)}
     deadline = time.monotonic() + 8
-    dialog = chooser.active_dialog(pyatspi)
+    dialog = chooser.active_dialog(pyatspi, env)
     while dialog is None and time.monotonic() < deadline:
         time.sleep(0.1)
-        dialog = chooser.active_dialog(pyatspi)
+        dialog = chooser.active_dialog(pyatspi, env)
     if dialog is None:
         return missing
-    pid, gtk4, frame = dialog
+    pid, gtk4, frame, _ = dialog
 
     def owned():
         return (DesktopUI._x11_window_local_client_pid(env, portal_wid) == pid
                 and DesktopUI._active_x11_window(env, "xdotool") == portal_wid
-                and chooser.active_dialog(pyatspi) == dialog)
+                and chooser.active_dialog(pyatspi, env) == dialog)
 
     if not owned():
         return missing

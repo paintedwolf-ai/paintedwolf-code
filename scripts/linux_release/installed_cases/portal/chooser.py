@@ -4,6 +4,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
+import subprocess
+
+from ..app import process_identity
+from ..desktop_ui import DesktopUI
 
 
 def backend(app):
@@ -39,7 +43,29 @@ def actionable(node, api, pid: int, gtk4: bool) -> bool:
             and (gtk4 or state.contains(api.STATE_ENABLED)))
 
 
-def active_dialog(api):
+def _x11_focus(env, app, pid, frame):
+    # GTK 4.14 sets STATE_ACTIVE on the application role only. Do not trust
+    # a client-supplied PID or a matching window title on their own.
+    if not env or env.get("XDG_SESSION_TYPE") != "x11" or env.get("WAYLAND_DISPLAY") or not env.get("DISPLAY"):
+        return None
+    try:
+        identity = process_identity(pid)
+        wid = DesktopUI._active_x11_window(env, "xdotool")
+        if not wid or DesktopUI._x11_window_local_client_pid(env, wid) != pid:
+            return None
+        title = subprocess.run(["xdotool", "getwindowname", wid], env=env, capture_output=True,
+                               check=True, timeout=3, encoding="utf-8").stdout.removesuffix("\n")
+        if (not title.strip() or title != frame.name or backend(app) != (pid, True)
+                or DesktopUI._active_x11_window(env, "xdotool") != wid
+                or DesktopUI._x11_window_local_client_pid(env, wid) != pid
+                or process_identity(pid) != identity):
+            return None
+        return wid, title, identity
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def active_dialog(api, env=None):
     desktop = api.Registry.getDesktop(0)
     candidates = []
     for i in range(desktop.childCount):
@@ -54,9 +80,17 @@ def active_dialog(api):
         for index in range(app.childCount):
             frame = app.getChildAtIndex(index)
             if (frame is not None and frame.getRole() in {api.ROLE_DIALOG, api.ROLE_FILE_CHOOSER, api.ROLE_FRAME}
-                    and mapped(frame, api, owner[0]) and frame.getState().contains(api.STATE_ACTIVE)):
-                candidates.append((*owner, frame))
-    return candidates[0] if len(candidates) == 1 else None
+                    and mapped(frame, api, owner[0])):
+                active = frame.getState().contains(api.STATE_ACTIVE)
+                if active or owner[1]:
+                    candidates.append((*owner, frame, app, active))
+    if len(candidates) != 1:
+        return None
+    pid, gtk4, frame, app, active = candidates[0]
+    if active:
+        return pid, gtk4, frame, None
+    focus = _x11_focus(env, app, pid, frame)
+    return (pid, gtk4, frame, focus) if focus else None
 
 
 def selected(node, frame, api, pid: int) -> bool:
