@@ -153,12 +153,22 @@ export function mergeMonotonicIndexingProgress(
   };
 }
 
+// Date.parse normalizes offsets but truncates the host's RFC3339 nanoseconds.
+function fractionalNanos(stamp: string): number {
+  const digits = /\.(\d{1,9})(?:Z|[+-]\d{2}:\d{2})$/i.exec(stamp)?.[1];
+  return digits ? Number(digits.padEnd(9, "0")) : 0;
+}
+
 function compareTimestampDesc(a: ActivityEvent, b: ActivityEvent): number {
   const aTime = Date.parse(a.started_at);
   const bTime = Date.parse(b.started_at);
   const safeA = Number.isNaN(aTime) ? 0 : aTime;
   const safeB = Number.isNaN(bTime) ? 0 : bTime;
   if (safeA !== safeB) return safeB - safeA;
+  if (Number.isFinite(aTime) && Number.isFinite(bTime)) {
+    const delta = fractionalNanos(b.started_at) - fractionalNanos(a.started_at);
+    if (delta) return delta;
+  }
   return a.activity_id.localeCompare(b.activity_id);
 }
 
