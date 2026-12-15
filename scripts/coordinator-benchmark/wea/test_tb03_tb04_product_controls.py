@@ -62,7 +62,7 @@ class TestWorkerSidecarProductControls(unittest.TestCase):
                     db.execute("INSERT INTO worker_jobs VALUES ('job', 'complete', ?)", ("different" if defect == "wrong job" else child,))
                     db.execute("INSERT INTO messages VALUES ('m', 'assistant', ?, '{}')", (child,))
                     if defect == "child result copied to parent":
-                        db.execute("INSERT INTO messages VALUES ('leak', 'tool', 'parent', ?)", ('{"command":"edit --path target.txt","result":"alpha"}',))
+                        db.execute("INSERT INTO messages VALUES ('leak', 'tool', 'parent', ?)", ('{"command":"sed -i s/base/alpha/ target.txt","result":"alpha"}',))
                 witness = {
                     "job_id": "job",
                     "child_sid": child,
