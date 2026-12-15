@@ -233,3 +233,30 @@ func TestCanceledCallPreparationCannotPublish(t *testing.T) {
 		t.Fatal("preparation reservation leaked")
 	}
 }
+
+func TestScopedAcquisitionRejectsEveryUnboundReader(t *testing.T) {
+	v := &pinnedCapture{workspace: workspace{"one.py": "def f(): return 1\n"}}
+	c, p := graph.NewCacheWithBudget(nil), New()
+	defer c.Close()
+	var attached int
+	s := graph.NewScopedSource(c, v, p, nil, func(_ context.Context, id graph.Identity) (context.Context, error) {
+		if id != v.Identity() {
+			t.Fatalf("scope mismatch %v", id)
+		}
+		attached++
+		return nil, graph.ErrRevoked
+	})
+	defer s.Close()
+	ctx := t.Context()
+	_, all := s.Load(ctx, []string{"calls"})
+	_, path := s.LoadPath(ctx, []string{"definitions"}, "one.py")
+	_, callee := s.LoadCallee(ctx, []string{"calls"}, "one.f")
+	for _, err := range []error{all, path, callee, s.PrepareCalls(ctx)} {
+		if !errors.Is(err, graph.ErrRevoked) {
+			t.Fatalf("unbound reader: %v", err)
+		}
+	}
+	if attached != 4 || p.ParseCount() != 0 || v.reads != 0 || v.lists != 0 {
+		t.Fatal("acquisition escaped scope")
+	}
+}
