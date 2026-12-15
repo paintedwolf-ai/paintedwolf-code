@@ -767,12 +767,7 @@ func sameOptionalCondition(a, b *awaitstore.Condition) bool {
 }
 
 func hasStandingTimer(conds []awaitstore.Condition) bool {
-	for _, c := range conds {
-		if watchkind.Is(c.Kind, watchkind.IsScheduled) {
-			return true
-		}
-	}
-	return false
+	return anyCondition(conds, watchkind.IsScheduled)
 }
 
 func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
@@ -788,12 +783,7 @@ func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
 }
 
 func hasStandingSourceCondition(conds []awaitstore.Condition) bool {
-	for _, c := range conds {
-		if c.Kind == "file_change" || c.Kind == "git_ref" {
-			return true
-		}
-	}
-	return false
+	return anyCondition(conds, watchkind.IsSourceBacked)
 }
 
 func boolToInt(v bool) int {

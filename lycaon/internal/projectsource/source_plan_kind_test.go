@@ -3,13 +3,20 @@ package projectsource
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 // For every declared plan kind: the recorded change and ledger op, the entry
 // kind and the recovery binding follow its declared traits; a journal with an
 // undeclared kind does not decode.
 func TestSourcePlanKindsRecordTheirDeclaredTraits(t *testing.T) {
-	for kind, traits := range sourcePlanKinds {
+	for _, stored := range db.AllSourceMutationKindValues() {
+		traits, ok := sourcePlanKinds[stored]
+		if !ok {
+			t.Fatalf("stored mutation %q has no plan", stored)
+		}
+		kind := sourcePlanKind(stored)
 		if kind == sourcePlanBatchWrite {
 			continue
 		}
