@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -69,8 +71,10 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		}
 		foreign, _, err := policy.FreezeCommandProfile(sandbox.WithSessionID(ctx, other), profile)
 		testutil.FailErr(t, "freeze foreign session", err)
-		if err := f.Guard(foreign, []string{entry.Key}, func() error { t.Fatal("cross-session delivery"); return nil }); err == nil {
-			t.Fatal("lease accepted another actor with the same profile")
+		delivered := false
+		err = f.Guard(foreign, []string{entry.Key}, func() error { delivered = true; return nil })
+		if delivered || !errors.Is(err, workspace.ErrStale) {
+			t.Fatalf("foreign session delivery=%v guard error=%v", delivered, err)
 		}
 		root = entry.RootID()
 		in, err := f.ReviewOperand(entry, projectpaths.DatabaseBudget{Memory: memory}, true)
