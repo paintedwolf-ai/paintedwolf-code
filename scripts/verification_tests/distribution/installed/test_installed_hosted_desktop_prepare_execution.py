@@ -268,13 +268,13 @@ class PrepareTests(unittest.TestCase):
     def test_a_desktop_that_never_reaches_an_active_x11_session_fails_after_the_deadline(self):
         with Host(session={'Type': 'wayland', 'Active': 'yes', 'User': '1001'}) as host, self.assertRaises(OSError):
             host.prepare()
-        self.assertEqual(host.commands().count('runuser'), 2)
-        self.assertEqual(host.fresh[-1][0], '/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override')
+        self.assertEqual(len([cmd for cmd, _, _ in host.calls if '/usr/bin/python3' in cmd]), 2)
+        self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
     def test_an_active_x11_session_owned_by_another_user_is_refused(self):
         with Host(session={**SESSION, 'User': '1000'}) as host, self.assertRaises(OSError):
             host.prepare()
-        self.assertEqual(host.commands().count('runuser'), 2)
+        self.assertEqual(len([cmd for cmd, _, _ in host.calls if '/usr/bin/python3' in cmd]), 2)
         self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
     def test_prepare_dismisses_an_observed_startup_overview_until_inactive(self):

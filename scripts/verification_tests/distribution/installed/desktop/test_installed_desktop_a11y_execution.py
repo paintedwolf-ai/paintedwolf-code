@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from itertools import count
 import json
 from pathlib import Path
 import subprocess
@@ -146,6 +147,7 @@ class InstalledDesktopA11yTests(unittest.TestCase):
             return dict(session)
 
         self._patches = [
+            patch.object(a11y, "time", SimpleNamespace(monotonic=count(step=0.1).__next__, sleep=lambda _: None)),
             patch.object(
                 a11y,
                 "require_owned_guest",
