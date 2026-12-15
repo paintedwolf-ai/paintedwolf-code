@@ -20,13 +20,18 @@ var publicationSeq atomic.Uint64
 // the generation immediately after prior. A dirty epoch with no publication
 // still requires reconciliation.
 func PublicationAfter(root string, prior Epoch) <-chan struct{} {
-	if prior.BootID != epochBoot {
+	return PublicationAfterByKey(physicalDir(root), prior)
+}
+
+// PublicationAfterByKey is the pre-resolved-key variant of PublicationAfter
+// that performs no filesystem canonicalization under caller locks.
+func PublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
+	if key == "" || prior.BootID != epochBoot {
 		return nil
 	}
-	root = physicalDir(root)
 	epochMu.Lock()
 	defer epochMu.Unlock()
-	return publishing[publicationKey{root: root, generation: prior.Value + 1}]
+	return publishing[publicationKey{root: key, generation: prior.Value + 1}]
 }
 
 func beginPublication(root string, done chan struct{}) Epoch {
