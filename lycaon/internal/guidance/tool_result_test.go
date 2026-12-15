@@ -70,12 +70,6 @@ func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
 			outcome: api.ToolResultOutcomeRejected,
 			vis:     api.ToolResultUiVisibilityNormal,
 		},
-		"informational banner on a completed call is benign": {
-			hints:   bundled,
-			facts:   ToolResultFacts{Codes: []string{"REPO_MAP_EMPTY"}},
-			outcome: api.ToolResultOutcomeCompleted,
-			vis:     api.ToolResultUiVisibilityBenign,
-		},
 		"phase exit required is visible": {
 			hints:   bundled,
 			facts:   ToolResultFacts{Codes: []string{"WORKFLOW_PHASE_EXIT_REQUIRED"}},
@@ -99,6 +93,25 @@ func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
 }
 
 // Every raised code reaches the wire in raise order.
+// Version 1.0.2 shipped both observations. Replay must preserve their
+// original evidence even though no current tool produces these banners.
+func TestCompletedMapReplayPreservesEvidence(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load replay policies", err)
+	for code, body := range map[string]string{
+		"REPO_MAP_EMPTY":    `{"view":"tags","source_files":2,"tags":[]}`,
+		"REPO_MAP_NO_FILES": `{"view":"map","files_scanned":0,"source_files":0}`,
+	} {
+		if hints.HintCodes[code].Emit != "banner" {
+			t.Fatalf("missing replay banner %s", code)
+		}
+		tr := ComposeToolResult(body, ToolResultFacts{Codes: []string{code}}, hints)
+		if tr == nil || tr.Content != body || tr.Outcome != api.ToolResultOutcomeCompleted || tr.UiVisibility != api.ToolResultUiVisibilityBenign || len(tr.Codes) != 1 || tr.Codes[0] != code {
+			t.Fatalf("replayed %s as %+v", code, tr)
+		}
+	}
+}
+
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
 		WithCode("BANNER_TASK_QUEUED").
