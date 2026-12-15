@@ -91,6 +91,15 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 	if !out.Valid || !out.Terminal {
 		t.Fatalf("challenge verdict = %+v, want valid terminal outcome", out)
 	}
+	if len(out.AcceptedWorkerJobs) == 0 {
+		t.Fatal("review accepted without any reviewer results")
+	}
+	for _, id := range out.AcceptedWorkerJobs {
+		job, ok := h.Workers.Queue.Lookup(ctx, id)
+		if !ok || job.ResultHandle == "" || job.ResultDisposition != api.WorkerResultAccounted {
+			t.Fatalf("accepted result %q not accounted for: %+v", id, job)
+		}
+	}
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "report")
 
 	deliverTopologyReport(t, h, ctx, sess, run.ID)
