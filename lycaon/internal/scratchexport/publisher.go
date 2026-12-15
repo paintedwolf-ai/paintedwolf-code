@@ -218,6 +218,127 @@ func (p *Publisher) framePublishPayload(ctx context.Context, req PublishRequest)
 	return framed, payloadBytes, nil
 }
 
+// stageAndPrepareReadyIntent writes the initial host-owned staging intent,
+// atomically stages the payload privately in session scratch, binds verified
+// file identity, renders any bounded response body, and transitions the intent
+// to ready. It returns retainedQuota=true whenever staged bytes remain on disk
+// under a conservative quota hold that must not be released by Publish's defer.
+func (p *Publisher) stageAndPrepareReadyIntent(
+	ctx context.Context,
+	req PublishRequest,
+	dest Destination,
+	framed FramedPayload,
+	payloadBytes int64,
+) (string, PublicationIntent, bool, error) {
+	// 5. Record host-owned "staging" reservation intent BEFORE writing any
+	// bytes to session scratch so even a crash between Replace and identity
+	// verification is durably tracked with exact expected path, size, and SHA-256.
+	intentID := uuid.NewString()
+	stagedRel, err := expectedStagedRel(intentID)
+	if err != nil {
+		_, failErr := p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
+		return "", PublicationIntent{}, false, failErr
+	}
+	intentRel := intentsSubdir + "/" + intentID + ".json"
+	originInput := req.Origin
+	if framed.Origin != nil {
+		originInput = *framed.Origin
+	}
+	origin := NormalizeOrigin(originInput)
+	sum := sha256.Sum256(framed.Bytes)
+	payloadSHA := hex.EncodeToString(sum[:])
+
+	intent := PublicationIntent{
+		IntentID:          intentID,
+		SessionID:         req.SessionID,
+		InvocationID:      req.InvocationID,
+		DestRel:           dest.RelPath,
+		DisplayPath:       dest.DisplayPath,
+		StagedRel:         stagedRel,
+		Format:            framed.Format,
+		Bytes:             payloadBytes,
+		SHA256:            payloadSHA,
+		Complete:          framed.Complete,
+		Lines:             framed.Lines,
+		Rows:              framed.Rows,
+		OriginalTotal:     framed.OriginalTotal,
+		ProducerTruncated: framed.ProducerTruncated,
+		ExportTruncated:   framed.ExportTruncated,
+		Continuation:      framed.Continuation,
+		Origin:            origin,
+		State:             intentStaging,
+		CreatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
+	}
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		_, failErr := p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
+		return "", PublicationIntent{}, false, failErr
+	}
+
+	// 6. Stage privately inside session scratch with atomic no-replace creation.
+	stagedResult, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location:  fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
+		Source:    bytes.NewReader(framed.Bytes),
+		Mode:      0o600,
+		DirMode:   0o700,
+		NoReplace: true,
+	})
+	if err != nil {
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		return "", PublicationIntent{}, retained, failErr
+	}
+	if err := p.injectFault("after_stage_replace"); err != nil {
+		// Crash simulation between staging Replace and verified identity binding:
+		// keep the conservative quota hold active because staged bytes are on disk.
+		return "", PublicationIntent{}, true, err
+	}
+	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
+	if err != nil {
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		return "", PublicationIntent{}, retained, failErr
+	}
+	intent.StagedIdentity = stagedIdentity
+	intent.StagedStat = stagedStat
+	intent.Bytes = stagedResult.Bytes
+	intent.SHA256 = stagedResult.SHA256
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		return "", PublicationIntent{}, retained, failErr
+	}
+	if err := p.injectFault("after_stage"); err != nil {
+		// Crash simulation: leave intentStaging + exact StagedIdentity and keep
+		// the conservative quota hold active while staged bytes remain on disk.
+		return "", PublicationIntent{}, true, err
+	}
+	if err := ctx.Err(); err != nil {
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		return "", PublicationIntent{}, retained, failErr
+	}
+
+	// 7. Render the bounded ResponseBody BEFORE rename and transition host-owned
+	// intent to "ready" (binding exact StagedIdentity, Bytes, SHA256,
+	// ResponseBody, and Origin/Custody) so both first visibility AND recovery
+	// after an interrupted rename preserve continuation and response fidelity.
+	if req.FormatResponse != nil {
+		previewReceipt := buildReceipt(intent, FileVersion{})
+		body, fmtErr := req.FormatResponse(previewReceipt)
+		if fmtErr != nil {
+			retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, fmt.Errorf("format export response: %w", fmtErr))
+			return "", PublicationIntent{}, retained, failErr
+		}
+		intent.ResponseBody = body
+	}
+	intent.State = intentReady
+	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		return "", PublicationIntent{}, retained, failErr
+	}
+	if err := p.injectFault("after_ready_intent"); err != nil {
+		// Crash simulation: leave intentReady before rename and keep quota hold.
+		return "", PublicationIntent{}, true, err
+	}
+	return intentRel, intent, false, nil
+}
+
 // Publish checks same-occurrence replay, validates the destination, frames the
 // payload within the effective byte ceiling and available quota, reserves
 // scratch quota, stages privately in session scratch, records host-owned
@@ -285,137 +406,19 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 
-	// 5. Record host-owned "staging" reservation intent BEFORE writing any
-	// bytes to session scratch so even a crash between Replace and identity
-	// verification is durably tracked with exact expected path, size, and SHA-256.
-	intentID := uuid.NewString()
-	stagedRel, err := expectedStagedRel(intentID)
+	intentRel, intent, retainedQuota, err := p.stageAndPrepareReadyIntent(ctx, req, dest, framed, payloadBytes)
 	if err != nil {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
-	}
-	intentRel := intentsSubdir + "/" + intentID + ".json"
-	originInput := req.Origin
-	if framed.Origin != nil {
-		originInput = *framed.Origin
-	}
-	origin := NormalizeOrigin(originInput)
-	sum := sha256.Sum256(framed.Bytes)
-	payloadSHA := hex.EncodeToString(sum[:])
-
-	intent := PublicationIntent{
-		IntentID:          intentID,
-		SessionID:         req.SessionID,
-		InvocationID:      req.InvocationID,
-		DestRel:           dest.RelPath,
-		DisplayPath:       dest.DisplayPath,
-		StagedRel:         stagedRel,
-		Format:            framed.Format,
-		Bytes:             payloadBytes,
-		SHA256:            payloadSHA,
-		Complete:          framed.Complete,
-		Lines:             framed.Lines,
-		Rows:              framed.Rows,
-		OriginalTotal:     framed.OriginalTotal,
-		ProducerTruncated: framed.ProducerTruncated,
-		ExportTruncated:   framed.ExportTruncated,
-		Continuation:      framed.Continuation,
-		Origin:            origin,
-		State:             intentStaging,
-		CreatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
-	}
-
-	// 6. Stage privately inside session scratch with atomic no-replace creation.
-	stagedResult, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location:  fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
-		Source:    bytes.NewReader(framed.Bytes),
-		Mode:      0o600,
-		DirMode:   0o700,
-		NoReplace: true,
-	})
-	if err != nil {
-		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
-		if retained {
+		if retainedQuota {
 			settledQuota = true
 		}
-		return Receipt{}, failErr
-	}
-	if err := p.injectFault("after_stage_replace"); err != nil {
-		// Crash simulation between staging Replace and verified identity binding:
-		// keep the conservative quota hold active because staged bytes are on disk.
-		settledQuota = true
-		return Receipt{}, err
-	}
-	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
-	if err != nil {
-		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
-		if retained {
-			settledQuota = true
-		}
-		return Receipt{}, failErr
-	}
-	intent.StagedIdentity = stagedIdentity
-	intent.StagedStat = stagedStat
-	intent.Bytes = stagedResult.Bytes
-	intent.SHA256 = stagedResult.SHA256
-	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
-		if retained {
-			settledQuota = true
-		}
-		return Receipt{}, failErr
-	}
-	if err := p.injectFault("after_stage"); err != nil {
-		// Crash simulation: leave intentStaging + exact StagedIdentity and keep
-		// the conservative quota hold active while staged bytes remain on disk.
-		settledQuota = true
-		return Receipt{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
-		if retained {
-			settledQuota = true
-		}
-		return Receipt{}, failErr
-	}
-
-	// 7. Render the bounded ResponseBody BEFORE rename and transition host-owned
-	// intent to "ready" (binding exact StagedIdentity, Bytes, SHA256,
-	// ResponseBody, and Origin/Custody) so both first visibility AND recovery
-	// after an interrupted rename preserve continuation and response fidelity.
-	if req.FormatResponse != nil {
-		previewReceipt := buildReceipt(intent, FileVersion{})
-		body, fmtErr := req.FormatResponse(previewReceipt)
-		if fmtErr != nil {
-			retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, fmt.Errorf("format export response: %w", fmtErr))
-			if retained {
-				settledQuota = true
-			}
-			return Receipt{}, failErr
-		}
-		intent.ResponseBody = body
-	}
-	intent.State = intentReady
-	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
-		if retained {
-			settledQuota = true
-		}
-		return Receipt{}, failErr
-	}
-	if err := p.injectFault("after_ready_intent"); err != nil {
-		// Crash simulation: leave intentReady before rename and keep quota hold.
-		settledQuota = true
 		return Receipt{}, err
 	}
 
 	// 8. Atomic no-replace rename into existing parent directory.
 	renameErr := fseffect.RelocateGuardedExistingParent(
-		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
+		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(intent.StagedRel)},
 		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(dest.RelPath)},
-		stagedIdentity,
+		intent.StagedIdentity,
 	)
 	if renameErr != nil {
 		mapped := mapPublishError(req.ScratchRoot, dest, renameErr)
