@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // PublishCloseoutGrounding publishes a verdict's facts for OAR.
@@ -14,7 +15,7 @@ func PublishCloseoutGrounding(gc *oar.GuardContext, surfaceID string, draft guid
 	}
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
 	if verdict.CitationsRequired {
-		gc.Rejection.RejectObservation = oar.RejectObservationCitationsRequired
+		gc.Rejection.RejectObservation = toolrejection.RejectObservationCitationsRequired
 		putCloseoutRejectData(gc, verdict.HintData,
 			guidance.SynthCitationsRequiredCode, guidance.InvestCitationsRequiredCode)
 		return
