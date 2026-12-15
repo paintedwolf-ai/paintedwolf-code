@@ -716,6 +716,7 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 	for _, def := range out.Definitions {
 		if name := filekind.NormalizeIdentifier(lang, def.Name); name != "" {
 			parsed.DeclarationCounts[name]++
+			parsed.Declarations = append(parsed.Declarations, guidance.SourceNavStructuralUnit{Name: def.Name, NameLine: def.NameLine, StartByte: def.StartByte, EndByte: def.EndByte, FirstLine: def.FirstLine, LastLine: def.LastLine})
 		}
 	}
 	if len(out.Callables) == 0 {

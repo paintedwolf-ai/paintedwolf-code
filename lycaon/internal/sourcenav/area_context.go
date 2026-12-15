@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 )
 
 type areaFileKey struct {
@@ -17,6 +18,7 @@ type areaFileKey struct {
 }
 
 type areaCandidate struct {
+	targets           []graph.CallTarget
 	key               sessionAreaKey
 	observedLines     int
 	unrangedLines     int
@@ -114,7 +116,8 @@ func (c *areaCandidate) declarationCounts(obs *guidance.SourceNavObservation) ma
 			continue
 		}
 		seen[ar.Path] = true
-		_, parsed, _ := obs.LookupReadCache(ar.RootID, ar.ViewID, ar.Path, ar.Revision)
+		src, parsed, _ := obs.LookupReadCache(ar.RootID, ar.ViewID, ar.Path, ar.Revision)
+		c.addTargets(ar, src, parsed)
 		if parsed != nil && parsed.DeclarationCounts != nil {
 			for name, n := range parsed.DeclarationCounts {
 				if _, wanted := c.seenCallables[name]; wanted {
@@ -200,7 +203,7 @@ func evaluateAreaContext(
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
-	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
+	if captures != nil && manifests != nil && best.key.dir != "." && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
 		if manifest, ok := manifests.SnapshotManifest(evalCtx, best.key.rootID, best.key.viewID); ok && evalCtx.Err() == nil {
 			req = navcapture.ReachRequest{
 				Manifest:             manifest,
@@ -216,6 +219,10 @@ func evaluateAreaContext(
 				AllowPrefilter:       true,
 				Analyzer:             repomapCaptureAnalyzer,
 			}
+			if in.coldParseReserve > 0 && manifest.Authorize != nil {
+				req.BindCalls = true
+				req.AllowPrefilter = false
+			}
 			reachRes = captures.LookupReach(evalCtx, req)
 			hasReach = true
 		} else if evalCtx.Err() != nil {
@@ -228,7 +235,8 @@ func evaluateAreaContext(
 
 	var view PublishedReach
 	if publish != nil && hasReach && evalCtx.Err() == nil {
-		view = publish(req, ReachListInput{
+		list := ReachListInput{
+			targets:         best.targets,
 			Policy:          PolicyAreaContext,
 			AreaDir:         best.key.dir,
 			TargetNames:     best.declaredCallables,
@@ -239,7 +247,11 @@ func evaluateAreaContext(
 			CountsTruncated: best.countsTruncated,
 			SampleNames:     best.sampleNames,
 			NearestGuides:   best.nearestGuides,
-		})
+		}
+		if reachRes.Coverage.Complete && req.BindCalls {
+			list.bindCalls(evalCtx, captures.PreparedCalls(evalCtx, req))
+		}
+		view = publish(req, list)
 	}
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false

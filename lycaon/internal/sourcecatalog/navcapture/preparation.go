@@ -48,7 +48,6 @@ type completedBuildFile struct {
 // CaptureIndex.activeBytes.
 type snapshotBuild struct {
 	bind            bool
-	bindings        *bindingView
 	mu              sync.Mutex
 	key             string
 	scopeID         string
@@ -84,8 +83,6 @@ func (b *snapshotBuild) notifyLocked() {
 func (b *snapshotBuild) invalidate() {
 	b.mu.Lock()
 	b.invalidated = true
-	bindings := b.bindings
-	b.bindings = nil
 	b.closed = true
 	b.partialWhy = "scope_invalidated"
 	b.completed = nil
@@ -98,7 +95,6 @@ func (b *snapshotBuild) invalidate() {
 	b.notifyLocked()
 	b.mu.Unlock()
 
-	bindings.close()
 	if b.index != nil && releaseBuild > 0 {
 		b.index.releaseActiveBytes(releaseBuild)
 	}
@@ -425,7 +421,7 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 
 	view := build.bindingView(ctx)
 	if view != nil {
-		defer func() { view.close() }()
+		defer view.close()
 		ctx = context.WithValue(view.parser.FreshScope(ctx), bindingContextKey{}, view)
 	}
 
@@ -489,11 +485,10 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		build.mu.Unlock()
 	}
 
-	ready := view != nil && view.prepare(ctx, len(items), excludedFam)
-	build.mu.Lock()
-	if ready && !build.closed && !build.invalidated {
-		build.bindings, view = view, nil
+	if view != nil {
+		view.prepare(ctx, build, len(items), excludedFam)
 	}
+	build.mu.Lock()
 	build.finished = true
 	build.notifyLocked()
 	build.mu.Unlock()

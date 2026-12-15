@@ -16,7 +16,11 @@ import (
 // Missing warm syntax, stale pins and quota pressure leave ordinary name
 // evidence available without performing another crawl or parse.
 type bindingView struct {
-	build      *snapshotBuild
+	index      *CaptureIndex
+	scopeID    string
+	gen        uint64
+	current    func() bool
+	version    string
 	id         graph.Identity
 	files      []graph.File
 	inputs     map[string]bindingInput
@@ -41,9 +45,10 @@ func (b *snapshotBuild) bindingView(ctx context.Context) *bindingView {
 		return nil
 	}
 	v := &bindingView{
-		build: b, parser: sourceparse.New(), inputs: make(map[string]bindingInput),
+		index: b.index, scopeID: b.scopeID, gen: b.invalidationGen, current: m.BindingCurrent, parser: sourceparse.New(), inputs: make(map[string]bindingInput),
 		id: graph.Identity{RootID: m.RootID, Label: m.RootID, SnapshotID: strconv.FormatUint(m.Revision, 10), Visibility: m.Visibility},
 	}
+	v.version = v.parser.Version()
 	v.cache = graph.NewCacheWithBudget(v)
 	return v
 }
@@ -52,7 +57,7 @@ func (v *bindingView) Validate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !v.build.manifest.BindingCurrent() || v.build.index.ScopeInvalidationGen(v.build.scopeID) != v.build.invalidationGen {
+	if v.parser.Version() != v.version || !v.current() || v.index.ScopeInvalidationGen(v.scopeID) != v.gen {
 		return graph.ErrRevoked
 	}
 	return nil
@@ -92,7 +97,7 @@ func (v *bindingView) Reserve(ctx context.Context, root string, n int64) (func()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	idx := v.build.index
+	idx := v.index
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	if root != v.id.RootID || n < 0 || n > idx.maxBytes-idx.activeBytes-idx.bytes {
@@ -108,7 +113,7 @@ func (v *bindingView) Reserve(ctx context.Context, root string, n int64) (func()
 // there must never be a second parse, including on unhealthy syntax.
 func CaptureNavigation(ctx context.Context, path, lang string, src []byte) (repomap.FileTagOutcome, bool, error) {
 	v, _ := ctx.Value(bindingContextKey{}).(*bindingView)
-	if v == nil || v.Validate(ctx) != nil || v.inputBytes+int64(len(src)) > v.build.index.maxBytes/4 {
+	if v == nil || v.Validate(ctx) != nil || v.inputBytes+int64(len(src)) > v.index.maxBytes/4 {
 		return repomap.FileTagOutcome{}, false, nil
 	}
 	lease, release, err := v.cache.BeginProjection(ctx, v.id.RootID, int64(len(src)), v)
@@ -131,7 +136,7 @@ func CaptureNavigation(ctx context.Context, path, lang string, src []byte) (repo
 
 func (v *bindingView) store(ctx context.Context, f graph.File, src []byte, syntax graph.Syntax) {
 	n := int64(512+len(f.Path)+len(f.Lang)+cap(src)) + syntax.RetainedBytes()
-	if n > v.build.index.maxBytes/4-v.inputBytes {
+	if n > v.index.maxBytes/4-v.inputBytes {
 		return
 	}
 	if _, err := v.Reserve(ctx, v.id.RootID, n); err != nil {
@@ -143,55 +148,31 @@ func (v *bindingView) store(ctx context.Context, f graph.File, src []byte, synta
 }
 
 func (v *bindingView) close() {
-	if v == nil {
-		return
-	}
 	if v.source != nil {
 		_ = v.source.Close()
 	}
-	if v.cache != nil {
-		_ = v.cache.Close()
-	}
-	v.build.index.releaseActiveBytes(v.inputBytes)
+	_ = v.cache.Close()
+	v.index.releaseActiveBytes(v.inputBytes)
 }
 
-func (v *bindingView) prepare(ctx context.Context, eligible, excluded int) bool {
-	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !v.build.manifest.Authorize(ctx) {
-		return false
+// Detach only the bounded call index. The source, cache, replay inputs and
+// authorization functions never escape the admitted background operation.
+func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible, excluded int) {
+	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !b.manifest.Authorize(ctx) {
+		return
 	}
 	v.partial = excluded != 0
 	v.source = graph.NewSourceWithBudget(v.cache, v, v, v)
-	return v.source.PrepareCalls(ctx) == nil && v.source.ValidateCalls(ctx, v.id) == nil
-}
-
-// LookupCalls only reads an already prepared selection. The graph enforces
-// per-target coverage, cancellation and the aggregate call-site limit.
-func (p *ReachPreparation) LookupCalls(ctx context.Context, target graph.CallTarget, limit int) graph.CallResult {
-	b := p.build
-	b.mu.Lock()
-	v := b.bindings
-	b.mu.Unlock()
-	if v == nil {
-		return graph.CallResult{Reason: "unprepared"}
+	if v.source.PrepareCalls(ctx) != nil || v.source.ValidateCalls(ctx, v.id) != nil || !b.manifest.Authorize(ctx) {
+		return
 	}
-	result, err := v.source.LookupCalls(ctx, v.id, target, limit)
-	if err != nil || result.Scope != v.id {
-		return graph.CallResult{Reason: "unavailable"}
+	calls, err := v.source.DetachCalls(ctx, v.id, callBudget{v.index, v.id.RootID})
+	if err != nil {
+		return
 	}
-	return result
-}
-
-func (p *ReachPreparation) ValidateCalls(ctx context.Context) bool {
-	b := p.build
-	b.mu.Lock()
-	v := b.bindings
-	active := !b.invalidated && !b.closed
-	b.mu.Unlock()
-	if !active {
-		return false
+	m := b.manifest
+	ready := &callSnapshot{calls: calls, id: v.id, scopeID: v.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: v.gen, version: v.version}
+	if v.Validate(ctx) != nil || !m.Authorize(ctx) || !v.index.keepPrepared(b, ready) {
+		_ = calls.Close()
 	}
-	if v == nil {
-		return true
-	}
-	return v.source.ValidateCalls(ctx, v.id) == nil && p.req.Manifest.Authorize != nil && p.req.Manifest.Authorize(ctx)
 }

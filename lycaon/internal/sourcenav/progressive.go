@@ -51,6 +51,9 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	if s.publisher == nil || !foregroundActive(ctx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
 		return nil
 	}
+	if len(list.bindings) > 0 && !list.mayDeliver(ctx, req.Manifest) {
+		return nil
+	}
 	publication := ReachPublishRequest{
 		SessionID: in.SessionID, ProjectID: in.ProjectID, SessionOutputDir: in.SessionOutputDir,
 		Policy: list.Policy, ScopeID: req.Manifest.ScopeID, ViewID: req.Manifest.ViewID, RootID: req.Manifest.RootID, RootPath: req.Manifest.RootPath,
@@ -80,6 +83,10 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	case view = <-ready:
 	}
 	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
+	if len(list.bindings) > 0 && !list.mayDeliver(ctx, req.Manifest) {
+		go d.withdraw()
+		return nil
+	}
 	s.mu.Lock()
 	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
 		s.mu.Unlock()
@@ -139,7 +146,7 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 			defer d.release()
 			defer s.finishReach(d)
 			if d.ctx.Err() == nil {
-				d.closePartial("admission_limit")
+				d.closePartial(d.ctx, "admission_limit")
 			}
 		}()
 		return
@@ -161,7 +168,7 @@ func (s *Service) followReach(d *reachDelivery) {
 	defer s.finishReach(d)
 	defer func() {
 		if d.ctx.Err() == context.DeadlineExceeded && !d.list.Result.Coverage.Complete {
-			d.closePartial("budget_exhausted")
+			d.closePartial(d.ctx, "budget_exhausted")
 		}
 	}()
 	if d.ctx.Err() != nil {
@@ -215,9 +222,9 @@ func (s *Service) followReach(d *reachDelivery) {
 		if extends {
 			d.list.Result = result
 			if result.Finished && d.request.BindCalls {
-				d.bindCalls(prep)
+				d.list.bindCalls(d.ctx, s.captures.PreparedCalls(d.ctx, d.request))
 			}
-			if !d.mayDeliver(d.ctx, prep) {
+			if !d.list.mayDeliver(d.ctx, d.request.Manifest) {
 				d.withdraw()
 				return
 			}
@@ -226,7 +233,7 @@ func (s *Service) followReach(d *reachDelivery) {
 			}
 		}
 		if result.Finished {
-			if len(d.list.bindings) > 0 && !d.mayDeliver(d.ctx, prep) {
+			if len(d.list.bindings) > 0 && !d.list.mayDeliver(d.ctx, d.request.Manifest) {
 				d.withdraw()
 				return
 			}
@@ -235,7 +242,7 @@ func (s *Service) followReach(d *reachDelivery) {
 				if reason == "" || reason == "indexing" {
 					reason = "capture_gap"
 				}
-				d.closePartial(reason)
+				d.closePartial(d.ctx, reason)
 			}
 			return
 		}
@@ -261,8 +268,8 @@ func extendsSelection(previous, next navcapture.ReachResult) bool {
 	return i == len(previous.Rows)
 }
 
-func (d *reachDelivery) closePartial(reason string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), time.Second)
+func (d *reachDelivery) closePartial(ctx context.Context, reason string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
 	d.list.bindings = nil
 	d.list.Result.Coverage.PartialReason = reason

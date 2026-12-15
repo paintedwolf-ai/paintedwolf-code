@@ -45,6 +45,7 @@ type CaptureManifest struct {
 	BindingCurrent   func() bool
 	Authorize        func(context.Context) bool
 	Visibility       string
+	BindingSession   string
 	AwaitFirst       func(context.Context) (CaptureManifest, bool)
 	RootPath         string
 	ScopeID          string

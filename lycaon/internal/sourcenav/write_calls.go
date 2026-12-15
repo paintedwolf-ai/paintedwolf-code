@@ -14,6 +14,7 @@ import (
 )
 
 type writeCandidate struct {
+	boundSites            bool
 	targets               []graph.CallTarget
 	rank                  int // 0=removed, 1=signature_changed, 2=body_changed, 3=created
 	rootID                string
@@ -280,24 +281,26 @@ func buildWriteCallsNote(
 	if parentCtx.Err() != nil {
 		return Note{}, false
 	}
-	if res.Coverage.Complete && res.DistinctSites == 0 {
+	list := ReachListInput{targets: cand.targets, Policy: PolicyWriteCalls, TargetPath: cand.path, TargetNames: cand.changedNames, Result: res}
+	if res.Coverage.Complete && req.BindCalls {
+		list.bindCalls(evalCtx, captures.PreparedCalls(evalCtx, req))
+	}
+	if res.Coverage.Complete && res.DistinctSites == 0 && !list.hasSites() {
 		return Note{}, false
 	}
 
 	var view PublishedReach
 	if publish != nil && evalCtx.Err() == nil {
-		view = publish(req, ReachListInput{
-			targets:     cand.targets,
-			Policy:      PolicyWriteCalls,
-			TargetPath:  cand.path,
-			TargetNames: cand.changedNames,
-			Result:      res,
-		})
+		view = publish(req, list)
 	}
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, false
 	}
 
+	if list.hasSites() && res.DistinctSites == 0 && view.Path == "" {
+		return Note{}, false
+	}
+	cand.boundSites = list.hasSites()
 	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view)
 	if summary == "" {
 		return Note{}, false
@@ -325,8 +328,9 @@ func formatWriteCallsSummary(ctx context.Context, cand writeCandidate, multiFile
 
 	data := map[string]any{
 		"name": cleanName, "more": len(cand.changedNames) - 1,
-		"indexing": !res.Coverage.Complete && res.DistinctSites == 0,
-		"complete": res.Coverage.Complete, "ambiguous": res.Ambiguity.Ambiguous,
+		"indexing":    !res.Coverage.Complete && res.DistinctSites == 0,
+		"bound_sites": cand.boundSites,
+		"complete":    res.Coverage.Complete, "ambiguous": res.Ambiguity.Ambiguous,
 		"sites": res.DistinctSites, "files": res.DistinctFiles,
 	}
 	if multiFile {

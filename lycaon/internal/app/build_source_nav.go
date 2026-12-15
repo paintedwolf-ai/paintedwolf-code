@@ -217,7 +217,8 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	grant := outputviews.View{SessionID: sess.ID, ProjectID: meta.ProjectID, OccurrenceKey: reachAuthority(targetRoot.ID, targetRoot.Path)}
 	pin := func(ctx context.Context, snapshot sourcecatalog.Snapshot) navcapture.CaptureManifest {
 		m := reachManifest(ctx, grant.ProjectID, targetRoot, snapshot)
-		m.Visibility = grant.ProjectID + "\x00" + grant.SessionID + "\x00" + m.ViewID
+		m.BindingSession = grant.SessionID
+		m.Visibility = grant.ProjectID + "\x00" + grant.SessionID + "\x00" + m.ViewID + "\x00" + grant.OccurrenceKey
 		m.BindingCurrent = func() bool { return repochange.EpochCurrent(targetRoot.Path, epoch) }
 		m.Authorize = func(check context.Context) bool {
 			ok, err := p.authorizeReach(check, grant)
