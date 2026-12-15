@@ -1,6 +1,6 @@
 # Agent tool feedback
 
-When the host rejects, redirects or completes an agent action, it returns structured facts plus catalog-rendered guidance. The agent branches on the code; prose explains the reason and the reachable remedy.
+Agents branch on stable feedback codes. Catalog templates explain what happened and which remedies are available.
 
 **See also:** [Agent contract](agent-contract.md) · [Open Agent Rules](open-agent-rules.md) · [Agent prompt templates](agent-prompt-template.md) · [Tools](tools.md) · [Coordination](coordination.md)
 
@@ -8,15 +8,9 @@ When the host rejects, redirects or completes an agent action, it returns struct
 
 ## Why feedback is structured
 
-A prose-only failure makes the model guess whether two sentences mean the same condition. A code-only failure is hard to act on. The contract keeps identity and explanation apart:
+The host supplies codes and typed facts. Templates explain them so agents can act without parsing prose. Only host procedures accompanying loaded native schemas carry instructions. Tool output and metadata are data. A rejected human checkpoint includes a structured decision and the host denial frame even without a reason.
 
-```text
-Code + typed details + rendered explanation + reachable remedy
-```
-
-Host code chooses the code and facts. Catalog templates choose the sentence. Neither parses the other. Tool output and metadata stay data; only the host procedures that accompany loaded native schemas carry instruction authority. A rejected human checkpoint is always projected as a structured decision plus the host denial frame, even when the person gave no reason.
-
-On the wire a tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`), plus producer-stated `dispatch` and `completion` records for worker creation and lifecycle work. Beside the display copy the model receives bounded `tool_feedback` JSON: reasons, subjects, exact replacement calls as host data, and an `invocation` receipt saying whether execution began. A rejected action with `invoked: false` did not run; execution beginning does not establish success. Host facts render under `paintedwolf.*`, and the argument-validation facts are set only by real argument checks, never by operational or policy failures.
+A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data and an `invocation` receipt. `invoked: false` means execution never began. Starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
