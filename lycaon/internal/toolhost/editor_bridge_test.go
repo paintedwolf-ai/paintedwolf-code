@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -58,6 +59,7 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		}
 		doc.Revision++
 		doc.Text = edit.Content
+		doc.SHA256 = textfile.SHA256([]byte(doc.Text))
 		doc.Dirty = !s.saved
 		s.applied++
 		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
@@ -134,6 +136,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			Path:     "draft.txt",
 			Revision: 5,
 			Text:     "unsaved-buffer-v1\n",
+			SHA256:   textfile.SHA256([]byte("unsaved-buffer-v1\n")),
 			Dirty:    true,
 		}
 
@@ -169,6 +172,16 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			t.Fatalf("published = %d, want 3 files (disk, draft, pdf): %+v", len(report.Published), report.Published)
 		}
 
+		seen := map[string]int{}
+		for _, w := range out.Facts.SourceNav.Writes {
+			seen[w.Path]++
+			if w.Path == "draft.txt" && (w.RootID != "r1" || w.ViewID != "primary" || string(w.BeforeBytes) != "unsaved-buffer-v1\n" || string(w.AfterBytes) != "unsaved-buffer-v2\n" || w.AfterRevision != textfile.SHA256(w.AfterBytes) || w.BeforeRevision != textfile.SHA256(w.BeforeBytes)) {
+				t.Fatalf("mismatched editor write %+v", w)
+			}
+		}
+		if seen["draft.txt"] != 1 || seen["disk.txt"] > 1 {
+			t.Fatalf("editor and disk deliveries: %v", seen)
+		}
 		if len(out.FileEdits) != 2 {
 			t.Fatalf("file edits = %+v, want 2 text edits (PDF excluded)", out.FileEdits)
 		}
@@ -310,7 +323,7 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 				if _, err := overlay.Settle(ctx, true); err == nil {
 					t.Fatal("expected settlement error")
 				}
-				if len(out.FileEdits) != 0 {
+				if len(out.FileEdits) != 0 || len(out.Facts.SourceNav.Writes) != 0 {
 					t.Fatalf("recorded edits on failed editor publish: %+v", out.FileEdits)
 				}
 			})
