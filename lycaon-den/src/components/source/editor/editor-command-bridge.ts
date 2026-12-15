@@ -1,3 +1,4 @@
+import { COMMAND_SCOPE } from "../../../../shared/shell-vocabulary.generated.ts";
 import { eventToChord } from "../../../shortcuts/chord.ts";
 import { liveResolvedKeymap } from "../../../contributions/frame-keymap.ts";
 import { Prec } from "@codemirror/state";
@@ -25,7 +26,7 @@ export function buildEditorCommandBridge(
   const resolved = liveResolvedKeymap(platform, overrides);
   const defaults: KeyBinding[] = [];
   for (const binding of resolved.bindings) {
-    if (binding.scope !== "files" || overrides?.[binding.bindingId]) continue;
+    if (binding.scope !== COMMAND_SCOPE.FILES || overrides?.[binding.bindingId]) continue;
     defaults.push({
       key: denChordToCodeMirror(binding.chord),
       run: view => invokeShortcutBinding(binding.bindingId, binding.chord, view.dom),
