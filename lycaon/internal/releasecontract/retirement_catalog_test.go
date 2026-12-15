@@ -255,6 +255,7 @@ func TestPolicyReceiptProducerIdentitySurvivesRetirement(t *testing.T) {
 	lookup := contractRelease(retirementCatalog("", ""), false)
 	lookup[host+"retired-policy-codes.yaml"] = []byte("retired_codes:\n  consent: {ui_visibility: normal}\n")
 	testutil.FailErr(t, "unchanged policy", checkAgentVocabulary(policy, policy))
+	testutil.FailErr(t, "unchanged approval", checkAgentVocabulary(approval, approval))
 	testutil.FailErr(t, "approval to historical receipt", checkAgentVocabulary(approval, lookup))
 	testutil.FailErr(t, "retired receipt survives later release", checkAgentVocabulary(lookup, lookup))
 	if checkAgentVocabulary(lookup, approval) == nil || checkAgentVocabulary(approval, policy) == nil {
