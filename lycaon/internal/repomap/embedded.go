@@ -1,13 +1,18 @@
 package repomap
 
 import (
+	"bytes"
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
+
+// HasEmbeddedSource reports whether a raw embedded region requires a
+// child parse. Consumers matching callbacks to host spans must use the
+// same admission rule, including for non-ASCII whitespace.
+func HasEmbeddedSource(src []byte) bool { return len(bytes.TrimSpace(src)) != 0 }
 
 func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string, remaining *int, region RegionVisitor) embeddedAnalysis {
 	var rawNode *gotreesitter.Node
@@ -42,7 +47,7 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		return embeddedAnalysis{}
 	}
 	embSrc := src[baseStartByte:baseEndByte]
-	if len(strings.TrimSpace(string(embSrc))) == 0 {
+	if !HasEmbeddedSource(embSrc) {
 		return embeddedAnalysis{}
 	}
 	if embLangName == "" {

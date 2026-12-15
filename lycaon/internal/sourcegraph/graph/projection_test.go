@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestProjectionReservationOwnsCaptureLifetime(t *testing.T) {
@@ -23,9 +25,7 @@ func TestProjectionReservationOwnsCaptureLifetime(t *testing.T) {
 			}
 			b.left = parseBytes(f.Size)
 			ctx, done, err := c.BeginProjection(ctx, "root", f.Size, b)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "c.BeginProjection failed", err)
 			defer done()
 			if _, _, err := c.BeginProjection(ctx, "other", f.Size, nil); !errors.Is(err, ErrRevoked) {
 				t.Fatal("rebound active projection")

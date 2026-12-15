@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 )
@@ -23,12 +24,17 @@ func navigationFile(lang, path string, src []byte) graph.File {
 func TestNavigationSharesHostAndEmbeddedSyntax(t *testing.T) {
 	for _, tc := range []struct {
 		lang, path, source string
-		parses             uint64
+		parses, calls      uint64
 	}{
-		{"go", "main.go", "package p\nfunc f(){g()}\n", 1},
-		{"python", "main.py", "def f():\n    return g()\n", 1},
-		{"vue", "page.vue", "<script setup>function f(){g()}</script>", 2},
-		{"vue", "page.vue", `<script lang="ts" setup>function f():void{g()}</script>`, 2},
+		{"go", "main.go", "package p\nfunc f(){g()}\n", 1, 1},
+		{"python", "main.py", "def f():\n    return g()\n", 1, 1},
+		{"vue", "page.vue", "<script setup>function f(){g()}</script>", 2, 1},
+		{"vue", "page.vue", `<script lang="ts" setup>function f():void{g()}</script>`, 2, 1},
+		{"vue", "empty.vue", "<script setup></script>", 1, 0},
+		{"vue", "blank.vue", "<script setup>\n \t\r\n</script>", 1, 0},
+		{"vue", "unicode.vue", "<script setup>\u2003\u00a0</script>", 1, 0},
+		{"vue", "leading.vue", "<script setup>\n </script>\n<script>function f(){g()}</script>", 2, 1},
+		{"vue", "trailing.vue", "<script setup>function f(){g()}</script>\n<style>\t </style>", 2, 1},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			c := graph.NewCacheWithBudget(nil)
@@ -36,16 +42,12 @@ func TestNavigationSharesHostAndEmbeddedSyntax(t *testing.T) {
 			src := []byte(tc.source)
 			f := navigationFile(tc.lang, tc.path, src)
 			ctx, done, err := c.BeginProjection(t.Context(), "root", f.Size, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "c.BeginProjection failed", err)
 			defer done()
 			p := New()
 			syn, facts, err := p.ParseNavigation(ctx, f, src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if p.ParseCount() != tc.parses || len(facts.Calls) == 0 || len(syn.Nodes) == 0 || syn.RetainedBytes() <= (graph.Syntax{}).RetainedBytes() {
+			testutil.FailErr(t, "p.ParseNavigation failed", err)
+			if p.ParseCount() != tc.parses || uint64(len(facts.Calls)) != tc.calls || len(syn.Nodes) == 0 || syn.RetainedBytes() <= (graph.Syntax{}).RetainedBytes() {
 				t.Fatalf("parses=%d calls=%v nodes=%d", p.ParseCount(), facts.Calls, len(syn.Nodes))
 			}
 			if _, _, err := p.ParseNavigation(ctx, f, src); err == nil || p.ParseCount() != tc.parses {
@@ -67,7 +69,13 @@ func TestNavigationRejectsUnadmittedAndIncompleteInput(t *testing.T) {
 	c := graph.NewCacheWithBudget(nil)
 	defer c.Close()
 	p := New()
-	for _, source := range []string{"def broken(:\n", `<script setup lang="unknown">fn()</script>`, `<script setup>function (</script>`} {
+	for _, source := range []string{
+		"def broken(:\n",
+		`<script setup lang="unknown">fn()</script>`,
+		`<script setup>function (</script>`,
+		`<script setup> </script><script>function (</script>`,
+		`<script>function f(){g()}</script><script setup>function (</script>`,
+	} {
 		src := []byte(source)
 		f := navigationFile("vue", "page.vue", src)
 		if src[0] == 'd' {
@@ -78,9 +86,7 @@ func TestNavigationRejectsUnadmittedAndIncompleteInput(t *testing.T) {
 			t.Fatal("unreserved parser work")
 		}
 		ctx, done, err := c.BeginProjection(t.Context(), "root", f.Size, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "c.BeginProjection failed", err)
 		syn, facts, err := p.ParseNavigation(ctx, f, src)
 		done()
 		if err == nil || len(syn.Nodes) > 0 || facts.HasTagger || len(facts.Calls) > 0 {
@@ -116,9 +122,7 @@ func TestOverlappingNavigationChecksChildHealth(t *testing.T) {
 					cache := graph.NewCacheWithBudget(nil)
 					defer cache.Close()
 					ctx, release, err := cache.BeginProjection(owner, "root", file.Size, nil)
-					if err != nil {
-						t.Fatal(err)
-					}
+					testutil.FailErr(t, "cache.BeginProjection failed", err)
 					defer release()
 					entry := filekind.GrammarForPath(file.Path)
 					var navErr, projectionErr error
