@@ -26,8 +26,9 @@ import (
 )
 
 func TestWriteDeliveryDistinguishesBindingsFromNameMatches(t *testing.T) {
-	for _, first := range []string{"write", "area", "alias-only"} {
-		t.Run(first, func(t *testing.T) { checkBindingOrder(t, first) })
+	for _, first := range []string{"write", "area"} {
+		t.Run(first, func(t *testing.T) { checkBindingOrder(t, first, false) })
+		t.Run("alias-only/"+first, func(t *testing.T) { checkBindingOrder(t, first, true) })
 	}
 }
 
@@ -67,7 +68,7 @@ func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) 
 	}
 	return m, ok
 }
-func checkBindingOrder(t *testing.T, first string) {
+func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	f, proj, root, _, sess, pf, getLast := setupEndToEndSourceNavFixture(t)
 	dataDir := t.TempDir()
 	views := outputviews.New(f.Database, dataDir, 0)
@@ -82,7 +83,7 @@ func checkBindingOrder(t *testing.T, first string) {
 		"calls.py":           "from sample.a import helper as h\ndef run():\n    return h()\n",
 		"other.py":           "from b import helper\ndef run():\n    return helper()\n",
 	} {
-		if name == "other.py" && first == "alias-only" {
+		if name == "other.py" && aliasOnly {
 			src = "def run(): return None\n"
 		}
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root.Path, name), []byte(src), 0600))
@@ -178,19 +179,19 @@ func checkBindingOrder(t *testing.T, first string) {
 	testutil.WaitFor(t, "second selector to join", func() bool { return cat.Captures.Stats().BackgroundJoins == 1 })
 	release()
 	for _, ptr := range []string{pointer, other} {
-		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")
+		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), aliasOnly)
 	}
 	testutil.WaitFor(t, "shared build to release", func() bool { return cat.Captures.Stats().ActiveBuildBytes == 0 })
 	if staged == pointer || staged == other {
 		t.Fatalf("staged occurrence reused an in-flight generation %q", staged)
 	}
 	svc.Settle(delayed, true, true)
-	assertBindingGeneration(t, waitBoundSelector(t, tc, staged), first == "alias-only")
+	assertBindingGeneration(t, waitBoundSelector(t, tc, staged), aliasOnly)
 	if reads := gate.reads.Load(); reads != 1 {
 		t.Fatalf("delayed settlement repeated disk reads: %d", reads)
 	}
-	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), first == "alias-only")
-	if first == "write" {
+	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), aliasOnly)
+	if first == "write" && !aliasOnly {
 		body := waitBoundSelector(t, tc, deliver("normalized"))
 		if strings.Contains(body, "resolved:") || !strings.Contains(body, "reason=unknown_target") {
 			t.Fatalf("different file encoding cannot prove graph edges: %s", body)
@@ -199,7 +200,7 @@ func checkBindingOrder(t *testing.T, first string) {
 	if stats := cat.Captures.Stats(); stats.Parses != files || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
-	if first == "alias-only" {
+	if aliasOnly {
 		// Clear the detached graph and its owned projections while preserving
 		// ordinary same-name captures. The host must offer a pointer for a fresh
 		// authorized occurrence even though its spelling lookup returns zero.
