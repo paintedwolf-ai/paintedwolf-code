@@ -49,9 +49,14 @@ func (m *Manager) AdvanceReach(ctx context.Context, previous View, req PublishRe
 	if !ok || parsed.HostID != previous.HostID || previous.Origin != "reach" ||
 		req.SessionID != previous.SessionID || req.ProjectID != previous.ProjectID || req.OccurrenceKey != previous.OccurrenceKey ||
 		req.Origin != "reach" || req.OutputDir == "" || req.Representation != "text" || !req.Complete ||
-		req.RetainedBytes < 0 || req.OriginalBytes < 0 || req.RetainedBytes > m.maxSessionBytes {
+		req.RetainedBytes < 0 || req.OriginalBytes < 0 {
 		return View{}, ErrOccurrenceConflict
 	}
+	if req.RetainedBytes > m.maxSessionBytes {
+		return View{}, ErrQuotaExceeded
+	}
+	unlockOccurrence := m.lockView(previous.SessionID, "occ:"+previous.OccurrenceKey)
+	defer unlockOccurrence()
 	unlock := m.lockView(previous.SessionID, previous.RelPath)
 	defer unlock()
 	current, found, err := m.lookupByRelPath(ctx, previous.SessionID, previous.RelPath)

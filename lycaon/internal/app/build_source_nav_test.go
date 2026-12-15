@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -263,7 +264,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	}
 	views.SetReachAuthorizer(provider.authorizeReach)
 	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, text string) (string, error) { return text, nil }}
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
 	svc := sourcenav.NewService(cat.Captures, provider, publisher)
 
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
@@ -696,5 +697,48 @@ func assertEndToEndReachReadAndControls(
 	_, isoErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, pointer)
 	if reject := toolrejection.AsToolReject(isoErr); reject == nil || reject.Code != tools.CommandOutputReadUnavailableCode {
 		t.Fatalf("session isolation expected %s, got %v", tools.CommandOutputReadUnavailableCode, isoErr)
+	}
+}
+
+func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
+	for _, mode := range []string{"late_external_write", "new_epoch", "superseded_build"} {
+		t.Run(mode, func(t *testing.T) {
+			cat := sourcecatalog.New()
+			t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+			root := t.TempDir()
+			sess := &api.Session{ID: "sess", ProjectID: "project"}
+			ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{SessionID: sess.ID, ProjectID: sess.ProjectID})
+			provider := workspaceManifestProvider{
+				getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+				getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+					return []projectroot.RootRef{{ID: "r", Path: root}}, nil
+				},
+				currentSnapshot: func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
+					if mode == "late_external_write" {
+						time.Sleep(5 * time.Millisecond)
+						testutil.FailErr(t, "simulate unwatched write", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\nfunc Changed(){NewCaller()}\n"), 0o600))
+					}
+					return cat.Current(ctx, projectID, roots)
+				},
+			}
+			m, ok := provider.SnapshotManifest(ctx, "r", "primary")
+			if !ok || m.AwaitFirst == nil {
+				t.Fatal("missing original cold claim")
+			}
+			if mode == "new_epoch" {
+				repochange.Advance(root)
+			}
+			if mode == "superseded_build" {
+				rootSpec := []sourcecatalog.Root{{ID: "r", Path: root}}
+				_, err := cat.Snapshot(ctx, sess.ProjectID, rootSpec)
+				testutil.FailErr(t, "settle first claim", err)
+				cat.InvalidateRoot(root)
+				_, err = cat.Snapshot(ctx, sess.ProjectID, rootSpec)
+				testutil.FailErr(t, "supersede", err)
+			}
+			if later, ok := m.AwaitFirst(ctx); ok || len(later.Files) > 0 {
+				t.Fatalf("later generation entered old claim: %+v", later)
+			}
+		})
 	}
 }
