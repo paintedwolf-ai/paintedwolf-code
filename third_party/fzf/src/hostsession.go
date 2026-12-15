@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/junegunn/fzf/src/tui"
+	"github.com/junegunn/fzf/src/util"
+	"github.com/rivo/uniseg"
 )
 
 // HostListenAddr describes a parsed --listen / --listen-unsafe endpoint.
@@ -170,6 +172,8 @@ type HostSession struct {
 	prompt       string
 	pointer      string
 	marker       string
+	ellipsis     string
+	tabstop      int
 	header       string
 	headerLines  int
 	previewCmd   string
@@ -303,6 +307,8 @@ func NewHostSession(ctx context.Context, opts *HostOptions, cols, rows int, inpu
 		prompt:       prompt,
 		pointer:      pointer,
 		marker:       marker,
+		ellipsis:     hostEllipsis(o),
+		tabstop:      max(o.Tabstop, 1),
 		header:       strings.Join(o.Header, "\n"),
 		headerLines:  o.HeaderLines,
 		previewCmd:   opts.PreviewCommand,
@@ -1777,6 +1783,7 @@ func (s *HostSession) render() {
 	query := s.query
 	pointer := s.pointer
 	marker := s.marker
+	ellipsis, tabstop := s.ellipsis, s.tabstop
 	header := s.header
 	matched := slices.Clone(s.matched)
 	total := len(s.allRecords)
@@ -1816,17 +1823,19 @@ func (s *HostSession) render() {
 		start = cursorIdx - listH + 1
 	}
 	end := min(len(matched), start+listH)
+	blankPointer := strings.Repeat(" ", util.StringWidth(pointer))
+	blankMarker := strings.Repeat(" ", util.StringWidth(marker))
 	for i := start; i < end && len(lines) < rows; i++ {
 		item := matched[i]
-		ptr := " "
+		ptr := blankPointer
 		if i == cursorIdx {
 			ptr = pointer
 		}
-		mk := " "
+		mk := blankMarker
 		if _, ok := selected[item.index]; ok {
 			mk = marker
 		}
-		lines = append(lines, truncateCols(ptr+mk+" "+item.display, cols))
+		lines = append(lines, hostCandidateLine(ptr+mk+" ", item.display, cols, ellipsis, tabstop))
 	}
 
 	// Optional preview pane below list.
@@ -1853,15 +1862,55 @@ func (s *HostSession) render() {
 	_, _ = s.out.WriteString(buf.String())
 }
 
+// hostCandidateLine clips only the displayed item. The gutter and the record
+// used for selection are independent of the available display width.
+func hostCandidateLine(gutter, display string, cols int, ellipsis string, tabstop int) string {
+	room := cols - util.StringWidth(gutter)
+	if room <= 0 {
+		return truncateCols(gutter, cols)
+	}
+	// fzf measures tab stops from the start of the item, not the gutter.
+	suffix, reserved := util.Truncate(ellipsis, room)
+	var item strings.Builder
+	clusters := uniseg.NewGraphemes(display)
+	used, clipped := 0, 0
+	for clusters.Next() {
+		text := clusters.Str()
+		width := clusters.Width()
+		if text == "\t" {
+			width = tabstop - used%tabstop
+		}
+		if width > room-used {
+			return gutter + item.String()[:clipped] + string(suffix)
+		}
+		if text == "\t" {
+			text = strings.Repeat(" ", width)
+		}
+		item.WriteString(text)
+		used += width
+		if used <= room-reserved {
+			clipped = item.Len()
+		}
+	}
+	return gutter + item.String()
+}
+
+func hostEllipsis(opts *Options) string {
+	ellipsis := "··"
+	if opts.Ellipsis != nil {
+		ellipsis = *opts.Ellipsis
+	} else if !opts.Unicode {
+		ellipsis = ".."
+	}
+	return ellipsis
+}
+
 func truncateCols(line string, cols int) string {
 	if cols <= 0 {
 		return ""
 	}
-	runes := []rune(line)
-	if len(runes) <= cols {
-		return line
-	}
-	return string(runes[:cols])
+	clipped, _ := util.Truncate(line, cols)
+	return string(clipped)
 }
 
 func parseTerminalInputEvents(data []byte) []tui.Event {
