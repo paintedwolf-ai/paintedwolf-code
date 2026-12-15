@@ -1,12 +1,9 @@
 package oar
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -17,9 +14,8 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 	ensureCatalog(t)
 	loader, err := NewLoader(schemaDir(t))
 	testutil.FailErr(t, "NewLoader", err)
-	policyDir := filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "policy")
-	rs, err := loader.LoadDir(extpacks.OnDisk(policyDir))
-	testutil.FailErr(t, "LoadDir", err)
+	rs, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "LoadEffectivePolicy", err)
 
 	pipeline := NewGuardPipeline(rs, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
