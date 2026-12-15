@@ -3,14 +3,10 @@ package turnsettlement
 import (
 	"context"
 	"fmt"
-	"math"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -539,83 +535,6 @@ func (m *Service) BeginShutdown() {
 		return
 	}
 	m.engineStopping.Store(true)
-}
-
-func (m *Service) buildTurnSettlementFacts(
-	hostCtx, turnCtx context.Context,
-	sessionID string,
-	hostTurn bool,
-	closeoutID string,
-	eligibility *promptresult.EligibilityDisposition,
-) loopwake.TurnSettlementFacts {
-	origin := loopwake.TurnOriginUser
-	if hostTurn {
-		origin = loopwake.TurnOriginHost
-	}
-	facts := loopwake.TurnSettlementFacts{
-		Origin:     origin,
-		TurnID:     actionoutcome.CurrentTurn(turnCtx).ID(),
-		CloseoutID: closeoutID,
-	}
-	if eligibility != nil {
-		settled := eligibility.AllowsOrdinaryCompletion()
-		facts.OrdinarySettled = &settled
-		facts.SideReply = eligibility.IsSideReply()
-		facts.ReportedBlocker = closeoutID != "" && eligibility.AllowsBlockedReport()
-		facts.HasLiveDependency = eligibility.HasLiveDependency()
-		if eligibility.PendingProgressCount > 0 {
-			facts.OpenRequiredProgress = true
-		}
-		if eligibility.RunID != "" {
-			facts.RunID = eligibility.RunID
-		}
-		if eligibility.IntentID != "" {
-			facts.IntentID = eligibility.IntentID
-		}
-		if eligibility.Status == promptresult.EligibilityStatusUnknown &&
-			eligibility.BlockReason == string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
-			facts.ProgressReadUnknown = true
-		}
-		if eligibility.Status != promptresult.EligibilityStatusUnspecified {
-			facts.ObservedWorkerGeneration = eligibility.WorkerGeneration
-			facts.HasObservedWorkerGeneration = true
-		}
-	}
-	if m == nil || m.progress == nil {
-		return facts
-	}
-	rootID := sessionID
-	if m.store != nil {
-		rootID = sessiontree.RootID(hostCtx, m.store, sessionID)
-	}
-	snap, err := m.progress.Snapshot(hostCtx, rootID)
-	if err != nil {
-		facts.ProgressReadUnknown = true
-		return facts
-	}
-	facts.ProgressSessionID = rootID
-	v := snap.DocumentVersion()
-	if v > math.MaxInt64 {
-		facts.ProgressReadUnknown = true
-		return facts
-	}
-	snapVer := int64(v)
-	facts.ProgressVersion = snapVer
-	facts.HasProgressVersion = true
-	facts.ReportedBlocker = facts.ReportedBlocker && eligibility.ProgressVersion == snapVer && snap.HasOpenSteps()
-	if snap.HasOpenSteps() {
-		facts.OpenRequiredProgress = true
-	}
-	if snap.RunID != "" && facts.RunID == "" {
-		facts.RunID = snap.RunID
-	}
-	if eligibility != nil && eligibility.Status != promptresult.EligibilityStatusUnspecified &&
-		eligibility.AllowsOrdinaryCompletion() && eligibility.ProgressVersion != snapVer {
-		facts.ProgressVersion = eligibility.ProgressVersion
-		notSettled := false
-		facts.OrdinarySettled = &notSettled
-	}
-	return facts
 }
 
 func (m *Service) Disposition(promptFailed bool) api.SessionIdleDisposition {

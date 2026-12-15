@@ -173,6 +173,12 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 		{name: "new work at idle write", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
 			f.replaceProgress(progress.RowSpec{Label: "Repair"})
 		}},
+		{name: "new work before finish", successor: true, before: func(f *deliveryFixture) {
+			f.replaceProgress(progress.RowSpec{Label: "Repair"})
+		}},
+		{name: "progress resolved before finish", before: func(f *deliveryFixture) {
+			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
+		}},
 		{name: "progress resolved at idle write", rechecks: 1, atCheck: func(f *deliveryFixture) {
 			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
 		}},
