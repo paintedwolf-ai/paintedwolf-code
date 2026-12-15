@@ -26,7 +26,7 @@ func TestAnswerExportModeSelectsBeyondInlineHitAndBodyCaps(t *testing.T) {
 		testutil.FailErr(t, "store observation "+handle, st.Evidence.UpsertEvidenceRecord(t.Context(), workerSession, evidence.Record{
 			Handle: handle, Kind: "read", Path: path, Body: longBody,
 		}))
-		f.seed(t, evidenceRow("exporttoken", workerSession, handle, path, "exporttoken"))
+		f.seed(t, evidenceRow(fmt.Sprintf("ev-%02d", i+1), workerSession, handle, path, "exporttoken"))
 	}
 
 	// Ordinary Answer is capped at DefaultLimit and withholds inline bodies past BodyInlineMaxHits.
