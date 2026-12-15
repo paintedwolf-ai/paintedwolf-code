@@ -18,6 +18,8 @@ Host code chooses the code and facts. Catalog templates choose the sentence. Nei
 
 On the wire a tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`), plus producer-stated `dispatch` and `completion` records for worker creation and lifecycle work. Beside the display copy the model receives bounded `tool_feedback` JSON: reasons, subjects, exact replacement calls as host data, and an `invocation` receipt saying whether execution began. A rejected action with `invoked: false` did not run; execution beginning does not establish success. Host facts render under `paintedwolf.*`, and the argument-validation facts are set only by real argument checks, never by operational or policy failures.
 
+Replay preserves a [retired refusal](../schemas/agent-public-retirements.json) with its original code, content, ordered feedback and rejected outcome. For example, a stored `GREP_REGEX_INVALID` remains a refusal. In a current `grep` command, invalid syntax produces stderr and exit status 2. An unsupported dialect feature can still raise `GREP_REGEX_UNSUPPORTED`.
+
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
 ## Channels

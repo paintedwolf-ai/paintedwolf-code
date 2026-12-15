@@ -165,8 +165,8 @@ func ordinary(err error) (string, bool) {
 // patternRejection carries a search pattern or budget stop as its public code.
 func patternRejection(err error) error {
 	var pattern *textsearch.PatternError
-	if errors.As(err, &pattern) {
-		return errors.Join(err, &toolrejection.ToolReject{Code: pattern.Code, Data: map[string]any{
+	if errors.As(err, &pattern) && pattern.Code == textsearch.CodeRegexUnsupported {
+		return errors.Join(err, &toolrejection.ToolReject{Code: textsearch.CodeRegexUnsupported, Data: map[string]any{
 			"pattern": pattern.Pattern, "offset": pattern.Offset, "detail": pattern.Detail,
 		}})
 	}

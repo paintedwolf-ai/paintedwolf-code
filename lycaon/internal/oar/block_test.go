@@ -18,19 +18,19 @@ func TestEvaluateBlockSchemaObservation(t *testing.T) {
 	p.EnableAnchor(AnchorToolRejected)
 
 	gc := NewGuardContext()
-	gc.Invocation.Tool = "grep"
-	gc.ObservedRejectCode = "GREP_REGEX_INVALID"
-	gc.Invocation.ArgValidationErrors = []string{"regex_invalid"}
-	gc.PutRejectData("GREP_REGEX_INVALID", map[string]any{"detail": "bad", "pattern": "["})
+	gc.Invocation.Tool = "recall"
+	gc.ObservedRejectCode = "COMMAND_OUTPUT_NO_LIVE_JOB"
+	gc.Invocation.ArgValidationErrors = []string{"no_live_job"}
+	gc.PutRejectData("COMMAND_OUTPUT_NO_LIVE_JOB", map[string]any{"handle": "job-1"})
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolRejected, gc)
 	testutil.FailErr(t, "EvaluateBlock", err)
 	if !res.Enforced || res.Decision == nil {
 		t.Fatalf("want 1 enforced decision, got %#v", res)
 	}
-	if res.Decision.Code != "GREP_REGEX_INVALID" {
+	if res.Decision.Code != "COMMAND_OUTPUT_NO_LIVE_JOB" {
 		t.Fatalf("got %s", res.Decision.Code)
 	}
-	if res.Decision.Data["detail"] != "bad" {
+	if res.Decision.Data["handle"] != "job-1" {
 		t.Fatalf("data=%#v", res.Decision.Data)
 	}
 }

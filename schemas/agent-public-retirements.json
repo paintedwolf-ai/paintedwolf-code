@@ -280,6 +280,130 @@
     "paintedwolf.replacement_line": {
       "version": 1,
       "summary": "Host fact of type int; retired edit-family replacement line number is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.beyond_eof": {
+      "version": 1,
+      "summary": "Boolean flag indicating that the requested read offset exceeded the end of the file."
+    },
+    "paintedwolf.read_empty_file": {
+      "version": 1,
+      "summary": "Boolean flag identifying an empty file during read offset recovery."
+    },
+    "paintedwolf.max_path_bytes": {
+      "version": 1,
+      "summary": "String reporting the per-file byte limit for a diff input."
+    },
+    "paintedwolf.files_searched": {
+      "version": 1,
+      "summary": "Integer count of text files searched before the legacy grep deadline."
+    },
+    "paintedwolf.largest_subtree": {
+      "version": 1,
+      "summary": "String identifying the largest searched subtree at the legacy grep deadline."
+    },
+    "paintedwolf.diff_file_too_large": {
+      "version": 1,
+      "summary": "A diff input exceeded its file size limit. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_dest_denied": {
+      "version": 1,
+      "summary": "The fetch destination was denied. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_dest_invalid": {
+      "version": 1,
+      "summary": "The destination was invalid for the chosen fetch mode. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_dest_required": {
+      "version": 1,
+      "summary": "Writing a fetched response required a destination. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.fetch_url_mode_invalid": {
+      "version": 1,
+      "summary": "The requested fetch mode was invalid. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.find_invalid_type": {
+      "version": 1,
+      "summary": "The file search type was unsupported. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.find_path_not_found": {
+      "version": 1,
+      "summary": "The file search root did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.git_restore_bulk_denied": {
+      "version": 1,
+      "summary": "A bulk Git restore was denied. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.grep_deadline_exceeded": {
+      "version": 1,
+      "summary": "Text search exceeded its execution deadline. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.grep_path_not_found": {
+      "version": 1,
+      "summary": "The text search path did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.jq_path_not_found": {
+      "version": 1,
+      "summary": "The JSON query input path did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.jq_path_required": {
+      "version": 1,
+      "summary": "The JSON query required an input path. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.list_dir_cursor_stale": {
+      "version": 1,
+      "summary": "The directory view cursor no longer matched the listing. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.list_dir_not_directory": {
+      "version": 1,
+      "summary": "The listing target was not a directory. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.list_dir_path_not_found": {
+      "version": 1,
+      "summary": "The directory path did not exist. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.move_cross_root": {
+      "version": 1,
+      "summary": "A move would cross root boundaries. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_reference_stale": {
+      "version": 1,
+      "summary": "The process reference was stale. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_request_invalid": {
+      "version": 1,
+      "summary": "Process selection or signal arguments were invalid. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_unavailable": {
+      "version": 1,
+      "summary": "The operating system could not perform the process operation. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.process_unsupported": {
+      "version": 1,
+      "summary": "The platform did not support the requested process operation. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.read_args_conflict": {
+      "version": 1,
+      "summary": "The requested read selectors conflicted. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.read_offset_beyond_eof": {
+      "version": 1,
+      "summary": "The requested read offset exceeded the file length. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.source_parse_failed": {
+      "version": 1,
+      "summary": "The parser failed to produce a syntax verdict. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.source_parse_incomplete": {
+      "version": 1,
+      "summary": "The parser returned an incomplete syntax verdict. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.survey_inventory_warming": {
+      "version": 1,
+      "summary": "Discovery had no complete inventory to serve. Replay retains the original refusal code, content, feedback and rejected outcome."
+    },
+    "paintedwolf.grep_regex_invalid": {
+      "version": 1,
+      "summary": "The original grep refused an invalid regular expression. Replay retains its refusal code, content, feedback and rejected outcome. Command reports invalid syntax on stderr."
     }
   },
   "vocabularies": {
@@ -663,7 +787,27 @@
       ],
       "paintedwolf.sample_identifiers": [
         "paintedwolf.next_steps"
-      ]
+      ],
+      "paintedwolf.beyond_eof": {
+        "content_contract": "paintedwolf.beyond_eof",
+        "version": 1
+      },
+      "paintedwolf.read_empty_file": {
+        "content_contract": "paintedwolf.read_empty_file",
+        "version": 1
+      },
+      "paintedwolf.max_path_bytes": {
+        "content_contract": "paintedwolf.max_path_bytes",
+        "version": 1
+      },
+      "paintedwolf.files_searched": {
+        "content_contract": "paintedwolf.files_searched",
+        "version": 1
+      },
+      "paintedwolf.largest_subtree": {
+        "content_contract": "paintedwolf.largest_subtree",
+        "version": 1
+      }
     },
     "rejection_codes": {
       "BANNER_OVERLAY_MERGE_PLAN": [
@@ -935,7 +1079,111 @@
       ],
       "WORKFLOW_REVIEW_VIEW_INVALID": [
         "READ_REVIEW_INVALID"
-      ]
+      ],
+      "DIFF_FILE_TOO_LARGE": {
+        "content_contract": "paintedwolf.diff_file_too_large",
+        "version": 1
+      },
+      "FETCH_URL_DEST_DENIED": {
+        "content_contract": "paintedwolf.fetch_url_dest_denied",
+        "version": 1
+      },
+      "FETCH_URL_DEST_INVALID": {
+        "content_contract": "paintedwolf.fetch_url_dest_invalid",
+        "version": 1
+      },
+      "FETCH_URL_DEST_REQUIRED": {
+        "content_contract": "paintedwolf.fetch_url_dest_required",
+        "version": 1
+      },
+      "FETCH_URL_MODE_INVALID": {
+        "content_contract": "paintedwolf.fetch_url_mode_invalid",
+        "version": 1
+      },
+      "FIND_INVALID_TYPE": {
+        "content_contract": "paintedwolf.find_invalid_type",
+        "version": 1
+      },
+      "FIND_PATH_NOT_FOUND": {
+        "content_contract": "paintedwolf.find_path_not_found",
+        "version": 1
+      },
+      "GIT_RESTORE_BULK_DENIED": {
+        "content_contract": "paintedwolf.git_restore_bulk_denied",
+        "version": 1
+      },
+      "GREP_DEADLINE_EXCEEDED": {
+        "content_contract": "paintedwolf.grep_deadline_exceeded",
+        "version": 1
+      },
+      "GREP_PATH_NOT_FOUND": {
+        "content_contract": "paintedwolf.grep_path_not_found",
+        "version": 1
+      },
+      "JQ_PATH_NOT_FOUND": {
+        "content_contract": "paintedwolf.jq_path_not_found",
+        "version": 1
+      },
+      "JQ_PATH_REQUIRED": {
+        "content_contract": "paintedwolf.jq_path_required",
+        "version": 1
+      },
+      "LIST_DIR_CURSOR_STALE": {
+        "content_contract": "paintedwolf.list_dir_cursor_stale",
+        "version": 1
+      },
+      "LIST_DIR_NOT_DIRECTORY": {
+        "content_contract": "paintedwolf.list_dir_not_directory",
+        "version": 1
+      },
+      "LIST_DIR_PATH_NOT_FOUND": {
+        "content_contract": "paintedwolf.list_dir_path_not_found",
+        "version": 1
+      },
+      "MOVE_CROSS_ROOT": {
+        "content_contract": "paintedwolf.move_cross_root",
+        "version": 1
+      },
+      "PROCESS_REFERENCE_STALE": {
+        "content_contract": "paintedwolf.process_reference_stale",
+        "version": 1
+      },
+      "PROCESS_REQUEST_INVALID": {
+        "content_contract": "paintedwolf.process_request_invalid",
+        "version": 1
+      },
+      "PROCESS_UNAVAILABLE": {
+        "content_contract": "paintedwolf.process_unavailable",
+        "version": 1
+      },
+      "PROCESS_UNSUPPORTED": {
+        "content_contract": "paintedwolf.process_unsupported",
+        "version": 1
+      },
+      "READ_ARGS_CONFLICT": {
+        "content_contract": "paintedwolf.read_args_conflict",
+        "version": 1
+      },
+      "READ_OFFSET_BEYOND_EOF": {
+        "content_contract": "paintedwolf.read_offset_beyond_eof",
+        "version": 1
+      },
+      "SOURCE_PARSE_FAILED": {
+        "content_contract": "paintedwolf.source_parse_failed",
+        "version": 1
+      },
+      "SOURCE_PARSE_INCOMPLETE": {
+        "content_contract": "paintedwolf.source_parse_incomplete",
+        "version": 1
+      },
+      "SURVEY_INVENTORY_WARMING": {
+        "content_contract": "paintedwolf.survey_inventory_warming",
+        "version": 1
+      },
+      "GREP_REGEX_INVALID": {
+        "content_contract": "paintedwolf.grep_regex_invalid",
+        "version": 1
+      }
     },
     "tools": {
       "chmod": [

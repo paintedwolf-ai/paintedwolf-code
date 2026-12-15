@@ -1,5 +1,5 @@
 // Package hintsites checks the production source references behind catalog
-// banners. It inventories producers, not executions or the full call graph.
+// banners and incoming rejections. It inventories producers, not executions or the full call graph.
 package hintsites
 
 import (
@@ -45,10 +45,11 @@ type candidate struct {
 // Inventory retains symbols and candidate arguments only. ASTs can be
 // released after each file, even for a whole checkout.
 type Inventory struct {
-	constants map[string]string
-	fields    map[string]string
-	sites     []candidate
-	templates map[string][]string
+	rejections *rejectionSources
+	constants  map[string]string
+	fields     map[string]string
+	sites      []candidate
+	templates  map[string][]string
 }
 
 // New constructs an inventory for one candidate source tree.
@@ -121,6 +122,9 @@ func (i *Inventory) File(rel string, f *ast.File) {
 						}
 					}
 				case *ast.ValueSpec:
+					if i.rejections != nil {
+						src.refusal(s)
+					}
 					if d.Tok == token.CONST && len(s.Names) == len(s.Values) {
 						for k, n := range s.Names {
 							if value := src.value(s.Values[k]); len(value) == 1 {
@@ -131,7 +135,8 @@ func (i *Inventory) File(rel string, f *ast.File) {
 				}
 			}
 		case *ast.FuncDecl:
-			if d.Body != nil && hasProducer(d.Body) {
+			if d.Body != nil && (i.rejections != nil || hasProducer(d.Body)) {
+				src.returnsCode = src.refusalReturn(d)
 				src.function(d.Recv, d.Type, d.Body)
 			}
 		}

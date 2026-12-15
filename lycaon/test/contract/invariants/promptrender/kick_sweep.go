@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -365,6 +367,18 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
 	if kick == "coordinator-citation-grounding" {
+		// The empty envelope above has no repair data. A retained draft
+		// carries JSON choices even when the ledger offers no replacement.
+		roots := evidence.CitationRoots{}
+		for _, rows := range [][]evidence.Record{
+			nil,
+			{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", SourceTool: "command"}},
+		} {
+			ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(rows)}
+			draft := guidance.ParseCloseoutDraft("Observed [read#99].", guidance.DraftParseOptions(roots, ev.Ledger))
+			resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
+			out = append(out, guidance.CloseoutRepairHintData(roots, draft, resolved, ev, []string{"read#99"}))
+		}
 		// An invalid report field can be the only rejected occurrence.
 		out = append(out, map[string]any{"document_citation_targets": []string{"Risks: a.go:9"}})
 	}
@@ -454,7 +468,6 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"observed_paths_omitted":    1,
 		"observed_urls_sample":      []string{"https://example.com"},
 		"observed_urls_omitted":     1,
-		"repair_observations":       true,
 		"drafted_synthesis":         "Draft body.",
 		"gate_obligations": []map[string]any{
 			{"id": "plan_stub_valid", "purpose": "Plan sections", "required": []string{"Goal"}, "missing": []string{"Goal missing"}, "satisfy": []string{"Add Goal"}},
