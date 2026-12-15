@@ -1568,24 +1568,6 @@ tasks:
     cmds:
       - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --out-ts ../lycaon-den/src/api/secret-variable-names.generated.ts --check
 
-  codegen:credential-names:
-    desc: Generate the credential-name table from security/host/credential-names.yaml
-    dir: '{{.GO_DIR}}'
-    sources:
-      - config/packs/painted-wolf/security/host/credential-names.yaml
-      - cmd/codegen-credential-names/**/*
-      - internal/credentialname/credentialname.go
-    generates:
-      - internal/credentialname/names.generated.go
-    cmds:
-      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go
-
-  codegen:credential-names:check:
-    desc: Fail if the credential-name table is stale
-    dir: '{{.GO_DIR}}'
-    cmds:
-      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --check
-
   codegen:web-research-catalog:
     desc: >-
       Generate Den catalog TS, OpenAPI WebSearchProvider enum, and pkg/api
