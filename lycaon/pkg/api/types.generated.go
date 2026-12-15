@@ -2928,6 +2928,8 @@ type ContributionEditorAction struct {
 	TargetKind     string             `json:"target_kind"`
 	TargetRequired bool               `json:"target_required,omitempty"`
 	Preset         EditorActionPreset `json:"preset"`
+	// True when the preset's boundary lets the action write; a read-only action answers in prose.
+	Writes bool `json:"writes"`
 }
 
 // ContributionFrameResponse One complete projection of a captured contribution frame. Pure projection; never an independent source of truth.

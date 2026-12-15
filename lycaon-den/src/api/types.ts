@@ -278,6 +278,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/workers/{worker_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the worker workspace a job writes in
+         * @description Summary of the worker's own copy of the project that holds this job's
+         *     writes, for links that name only the job. Computed from database facts
+         *     and volume stats; takes no lease and rebuilds nothing. A job without
+         *     its own copy of the project (one that reads the shared project tree or
+         *     reviews a result) has no worker workspace.
+         */
+        get: operations["getWorkerJobWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -6425,6 +6449,8 @@ export interface components {
         WatchConditionKind: "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "scan_done" | "process_done" | "http_ready" | "port_ready" | "worker_decision_needed" | "worker_failed" | "process_output" | "file_change" | "git_ref" | "timer";
         /** @enum {string} */
         WatchGateKind: "file_change" | "git_ref";
+        /** @enum {string} */
+        StandingWatchTargetKind: "new_chat" | "existing_chat";
         /** @enum {string} */
         WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
         /** @enum {string} */
@@ -17995,7 +18021,10 @@ export interface components {
          * @enum {string}
          */
         ContributionInvocationScope: "den" | "project" | "session";
-        /** @enum {string} */
+        /**
+         * @description What a contributed command does when invoked.
+         * @enum {string}
+         */
         ContributionActionKind: "editor_action" | "workflow_start" | "mcp_tool" | "composer_prefill" | "navigate" | "external_link" | "native_ui" | "operation";
         /** @description Structured predicate tree over the closed fact vocabulary. Exactly one of all, any, not, or fact is set per node. */
         ContributionCondition: {
@@ -18122,6 +18151,8 @@ export interface components {
             target_kind: string;
             target_required?: boolean;
             preset: components["schemas"]["EditorActionPreset"];
+            /** @description True when the preset's boundary lets the action write; a read-only action answers in prose. */
+            writes: boolean;
         };
         /** @description One compiled syntax scope. Colors are literal; the three flags are the complete typography surface of a theme. */
         ContributionSyntaxStyle: {
@@ -19325,8 +19356,6 @@ export interface components {
             id: string;
             view: components["schemas"]["SourceView"];
         };
-        /** @enum {string} */
-        StandingWatchTargetKind: "new_chat" | "existing_chat";
         /** @enum {string} */
         EventScopeKind: "device" | "project" | "session";
         /** @description Closed, attributable delivery scope for an event. */
@@ -20732,6 +20761,51 @@ export interface operations {
                 };
             };
             /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerJobWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Worker job in the session family. */
+                worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's worker workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerWorkspaceDescriptor"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace facts are temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -34341,6 +34415,7 @@ export type NoticeCopy = components["schemas"]["NoticeCopy"];
 export type WakeState = components["schemas"]["WakeState"];
 export type WatchConditionKind = components["schemas"]["WatchConditionKind"];
 export type WatchGateKind = components["schemas"]["WatchGateKind"];
+export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type WakeReason = components["schemas"]["WakeReason"];
 export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
 export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
@@ -35565,7 +35640,6 @@ export type SourceComparisonSearchPage = components["schemas"]["SourceComparison
 export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"];
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
-export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];
