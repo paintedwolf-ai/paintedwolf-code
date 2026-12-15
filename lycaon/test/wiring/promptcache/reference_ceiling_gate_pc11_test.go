@@ -1214,18 +1214,23 @@ func pc11ProjectCommandResultBlocksWithEffects(callID, relPath, stdout string, r
 	)
 	status := 0
 	lineCount := strings.Count(stdout, "\n")
-	stdoutRef, stdoutPath := pc11CommandOutputAddress(progID, "stdout")
 	// Fields match ProgramRuntime.outcome (program_output_delivery.go:105-156):
-	// ResultVersion, Outcome, and ReplayAvailable are left at zero values.
+	// ResultVersion, Outcome, and ReplayAvailable are left at zero values, and
+	// staged output streams (StdoutRef / Outputs) are only emitted when stdout != "".
 	outcome := command.ProgramOutcome{
-		ProgramID: progID,
-		DetailRef: "output:program-source:" + progID, // program_entry.go:688
-		State:     "completed",
-		Status:    status,
-		Stdout:    stdout,
-		Stderr:    "",
-		StdoutRef: stdoutRef,
-		Outputs: []api.CommandProgramOutputWindow{{
+		ProgramID:        progID,
+		DetailRef:        "output:program-source:" + progID, // program_entry.go:688
+		State:            "completed",
+		Status:           status,
+		Stdout:           stdout,
+		Stderr:           "",
+		ExecutedChildren: 1,
+		CompletedEffects: completedEffects,
+	}
+	if stdout != "" {
+		stdoutRef, stdoutPath := pc11CommandOutputAddress(progID, "stdout")
+		outcome.StdoutRef = stdoutRef
+		outcome.Outputs = []api.CommandProgramOutputWindow{{
 			Stream:            "stdout",
 			Ref:               stdoutRef,
 			OutputPath:        stdoutPath,
@@ -1234,9 +1239,7 @@ func pc11ProjectCommandResultBlocksWithEffects(callID, relPath, stdout string, r
 			Complete:          true,
 			Truncated:         false,
 			InlineBudgetBytes: 12 << 10,
-		}},
-		ExecutedChildren: 1,
-		CompletedEffects: completedEffects,
+		}}
 	}
 	rawBytes, err := literaljson.Marshal(outcome)
 	if err != nil {
@@ -3896,9 +3899,9 @@ func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord i
 // modelcall.EstimateRequestInput (request_budget.go:44-60) marshaled ToolCalls
 // JSON overhead over compaction.EstimateMessagesTokens for each scripted
 // coordinator turn's actual tool call(s) and wire call-ID shape.
-func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step, totalCoord, modIdx int) int {
+func pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode string, step, totalCoord, modIdx int) []api.ToolCall {
 	if step <= 1 || (workload == "restart_mid_session" && step == 151) {
-		return 0
+		return nil
 	}
 	const (
 		synthHostCallID  = "call_00000001"
@@ -3909,7 +3912,7 @@ func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step,
 	case "worker_fanout":
 		switch step {
 		case 2:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_load_task", "request_tools", map[string]any{"need": "task"})
+			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_load_task", Name: "request_tools", Args: map[string]any{"need": "task"}}}
 		case 3:
 			taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
 			taskA["name"] = "worker-a"
@@ -3917,68 +3920,83 @@ func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step,
 			taskB["name"] = "worker-b"
 			taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
 			taskC["name"] = "worker-c"
-			calls := []api.ToolCall{
+			return []api.ToolCall{
 				{ID: "call_00000001", WireID: "call_wf_a", Name: "task", Args: taskA},
 				{ID: "call_00000002", WireID: "call_wf_b", Name: "task", Args: taskB},
 				{ID: "call_00000003", WireID: "call_wf_c", Name: "task", Args: taskC},
 			}
-			return pc11EstimateRequestToolCallsSliceDelta(calls)
 		default:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, "call_wf_progress_done", "update_progress", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_progress_done", Name: "update_progress", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
-			})
+			}}}
 		}
 	case "implementation_long":
 		switch step {
 		case totalCoord - 3:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_write_%03d", n), "command", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_write_%03d", n), Name: "command", Args: map[string]any{
 				"command": fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode),
-			})
+			}}}
 		case totalCoord - 2:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_progress_%03d", n), "update_progress", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_progress_%03d", n), Name: "update_progress", Args: map[string]any{
 				"update": []any{map[string]any{"id": "p1", "state": "done"}},
-			})
+			}}}
 		case totalCoord - 1:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_idx_%03d", n), "recall", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_idx_%03d", n), Name: "recall", Args: map[string]any{
 				"history": map[string]any{"through_ord": 900, "search": "H48Anchor001"},
-			})
+			}}}
 		case totalCoord:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_body_%03d", n), "recall", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_body_%03d", n), Name: "recall", Args: map[string]any{
 				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(8), "format": "record", "body_runes": 4096},
-			})
+			}}}
 		default:
 			idx := max(1, modIdx)
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_%03d", idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
 		}
 	case "restart_mid_session":
 		switch step {
 		case totalCoord - 1:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_rec_idx_%03d", n), "recall", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_rb_rec_idx_%03d", n), Name: "recall", Args: map[string]any{
 				"history": map[string]any{"through_ord": 900, "search": "H48RestartAnchor001"},
-			})
+			}}}
 		case totalCoord:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_rec_body_%03d", n), "recall", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_rb_rec_body_%03d", n), Name: "recall", Args: map[string]any{
 				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(6), "format": "record", "body_runes": 4096},
-			})
+			}}}
 		default:
 			idx := max(1, modIdx)
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_rb_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_rb_%03d", idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
 		}
 	default:
 		switch step {
 		case totalCoord - 1:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_idx_%03d", n), "recall", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_idx_%03d", n), Name: "recall", Args: map[string]any{
 				"history": map[string]any{"through_ord": 900, "search": "H48Anchor001"},
-			})
+			}}}
 		case totalCoord:
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_rec_body_%03d", n), "recall", map[string]any{
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_body_%03d", n), Name: "recall", Args: map[string]any{
 				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(6), "format": "record", "body_runes": 4096},
-			})
+			}}}
 		default:
 			idx := max(1, modIdx)
-			return pc11EstimateRequestToolCallDelta(synthHostCallID, fmt.Sprintf("call_h48_%03d", idx), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)})
+			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_%03d", idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
 		}
 	}
+}
+
+func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step, totalCoord, modIdx int) int {
+	calls := pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode, step, totalCoord, modIdx)
+	if len(calls) == 0 {
+		return 0
+	}
+	return pc11EstimateRequestToolCallsSliceDelta(calls)
+}
+
+func pc11ScriptedCoordinatorTurnBindingBytesDelta(workload, windowMode string, step, totalCoord, modIdx int) int {
+	calls := pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode, step, totalCoord, modIdx)
+	if len(calls) == 0 {
+		return 0
+	}
+	return pc11EstimateToolCallsBindingBytesDelta(calls)
 }
 
 type pc11DeclaredCompactionPolicy struct {
@@ -4084,6 +4102,7 @@ type pc11HistTurn struct {
 	minTokens         int
 	providerUsageCap  int // provider-tokenizer wire usage for calibration (independent of billing counter)
 	bindingTokens     int // unprojected canonical EstimateMessagesTokens (compaction.go:76)
+	bindingBytes      int // canonical_window.go:353-369 estimateSingleMessageBytes (0 falls back to driverTokens()*4)
 	fitBindingTokens  int // publisher-projected EstimateMessagesTokens (request_fit.go:103)
 	oaiToolExtra      int // OpenAI tool_call JSON framing delta for this turn (0 if no tool calls)
 	reqEstTCDelta     int // modelcall.EstimateRequestInput marshaled []api.ToolCall delta (0 if no tool calls)
@@ -4100,6 +4119,13 @@ func (t pc11HistTurn) driverTokens() int {
 		return t.bindingTokens
 	}
 	return t.capTokens
+}
+
+func (t pc11HistTurn) driverBytes() int {
+	if t.bindingBytes > 0 {
+		return t.bindingBytes
+	}
+	return t.driverTokens() * 4
 }
 
 func (t pc11HistTurn) fitDriverTokens() int {
@@ -4398,28 +4424,44 @@ func pc11ActiveWorkingSetAlloc(effectiveLiveBudget, hardCeiling, targetTokens in
 // suffix fits within (allocRows, allocTokens) and advances it by lessReserve()
 // (stable_cutoff.go:17,39-48) once exceeded.
 func pc11AdvanceWorkingSetStart(histTurns []pc11HistTurn, wsStart, allocRows, allocTokens int) int {
-	return pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, 0, 0, allocRows, allocTokens)
+	return pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, 0, 0, 0, allocRows, allocTokens)
 }
 
-// pc11AdvanceWorkingSetStartWithPending mirrors working_set.go:24-34,211 +
-// stable_cutoff.go:39-48,88-185 on the post-persist durable history that BG_PAGE
-// evaluates (existing histTurns plus the current step's newly persisted rows),
-// gating grid snaps on gridWindowCapable (feasible full stride + protected tail),
+// pc11AdvanceWorkingSetStartWithPending mirrors working_set.go:24-34,211-216 +
+// canonical_window.go:353-369 + stable_cutoff.go:39-48,88-185 on the post-persist
+// durable history strictly after the latest protected user-intent row
+// (existing histTurns plus the current step's newly persisted rows), gating grid
+// snaps on gridWindowCapable (feasible full stride + protected tail),
 // forwardGridAnchorEligible (rows/tokens/bytes >= 1/3 of pick), and
 // denseGridAnchorEligible (dense canonical ordinals + half reserve headroom in
 // rows, tokens, and bytes).
-func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pendingRows, pendingTokens, allocRows, allocTokens int) int {
+func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pendingRows, pendingTokens, pendingBytes, allocRows, allocTokens int) int {
 	if len(histTurns) <= 1 {
 		return 0
 	}
-	wsStart = min(max(wsStart, 1), len(histTurns)-1)
+	// working_set.go:212-216: selectWorkingSetBoundary operates strictly on
+	// rows[idx+1:] after the latest protected user-intent row.
+	minStart := 1
+	for i := len(histTurns) - 1; i >= 0; i-- {
+		if histTurns[i].isProtectedIntent {
+			minStart = i + 1
+			break
+		}
+	}
+	if minStart >= len(histTurns) {
+		return len(histTurns)
+	}
+	wsStart = min(max(wsStart, minStart), len(histTurns)-1)
 	allocBytes := min(4<<20, allocTokens*4)
-	wsRows, wsTokens := pendingRows, pendingTokens
+	if pendingBytes <= 0 && pendingTokens > 0 {
+		pendingBytes = pendingTokens * 4
+	}
+	wsRows, wsTokens, wsBytes := pendingRows, pendingTokens, pendingBytes
 	for i := wsStart; i < len(histTurns); i++ {
 		wsRows += histTurns[i].rows
 		wsTokens += histTurns[i].driverTokens()
+		wsBytes += histTurns[i].driverBytes()
 	}
-	wsBytes := wsTokens * 4
 	if wsRows <= allocRows && wsTokens <= allocTokens && wsBytes <= allocBytes {
 		return wsStart
 	}
@@ -4435,10 +4477,11 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	}
 	// Floor: earliest suffix fitting within alloc (stable_cutoff.go:58-70).
 	floor := wsStart
-	floorRows, floorTokens := wsRows, wsTokens
-	for floor < protectedIdx && (floorRows > allocRows || floorTokens > allocTokens || floorTokens*4 > allocBytes) {
+	floorRows, floorTokens, floorBytes := wsRows, wsTokens, wsBytes
+	for floor < protectedIdx && (floorRows > allocRows || floorTokens > allocTokens || floorBytes > allocBytes) {
 		floorRows -= histTurns[floor].rows
 		floorTokens -= histTurns[floor].driverTokens()
+		floorBytes -= histTurns[floor].driverBytes()
 		floor++
 	}
 	// Reserve allocation (stable_cutoff.go:39-48).
@@ -4450,13 +4493,13 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	reserveBytes := allocBytes - byteReserve
 
 	pick := floor
-	pickRows, pickTokens := floorRows, floorTokens
-	for pick < protectedIdx && (pickRows > reserveRows || pickTokens > reserveTokens || pickTokens*4 > reserveBytes) {
+	pickRows, pickTokens, pickBytes := floorRows, floorTokens, floorBytes
+	for pick < protectedIdx && (pickRows > reserveRows || pickTokens > reserveTokens || pickBytes > reserveBytes) {
 		pickRows -= histTurns[pick].rows
 		pickTokens -= histTurns[pick].driverTokens()
+		pickBytes -= histTurns[pick].driverBytes()
 		pick++
 	}
-	pickBytes := pickTokens * 4
 
 	// Protected latest exchange rows (pending exchange if present, else last turn).
 	protectedRows := pendingRows
@@ -4483,12 +4526,12 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	if anchor <= floor || anchor >= protectedIdx {
 		return pick
 	}
-	anchorRows, anchorTokens := pendingRows, pendingTokens
+	anchorRows, anchorTokens, anchorBytes := pendingRows, pendingTokens, pendingBytes
 	for i := anchor; i < len(histTurns); i++ {
 		anchorRows += histTurns[i].rows
 		anchorTokens += histTurns[i].driverTokens()
+		anchorBytes += histTurns[i].driverBytes()
 	}
-	anchorBytes := anchorTokens * 4
 	if anchor >= pick {
 		// forwardGridAnchorEligible (stable_cutoff.go:127-136).
 		if anchor == pick || (anchorRows*3 >= pickRows && anchorTokens*3 >= pickTokens && anchorBytes*3 >= pickBytes) {
@@ -4503,7 +4546,7 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	prevEnd := 0
 	for i := floor; i < len(histTurns); i++ {
 		t := histTurns[i]
-		if t.isSummary || t.startOrd <= 0 {
+		if t.isSummary || t.isProtectedIntent || t.startOrd <= 0 {
 			continue
 		}
 		if prevEnd > 0 && t.startOrd != prevEnd+1 {
@@ -4570,18 +4613,9 @@ func pc11ForegroundFitTriggerCalibrated(
 	)
 }
 
-// pc11EstimateRequestToolCallDelta computes the exact modelcall.EstimateRequestInput
+// pc11EstimateRequestToolCallsSliceDelta computes the exact modelcall.EstimateRequestInput
 // (request_budget.go:44-60) tool-call JSON overhead over compaction.EstimateMessagesTokens
-// (compaction/tokens.go:148-160) for one scripted tool call.
-func pc11EstimateRequestToolCallDelta(hostCallID, wireCallID, toolName string, args map[string]any) int {
-	return pc11EstimateRequestToolCallsSliceDelta([]api.ToolCall{{
-		ID:     hostCallID,
-		WireID: wireCallID,
-		Name:   toolName,
-		Args:   args,
-	}})
-}
-
+// (compaction/tokens.go:148-160) for a scripted tool-call slice.
 func pc11EstimateRequestToolCallsSliceDelta(calls []api.ToolCall) int {
 	rawTC, err := json.Marshal(calls)
 	if err != nil {
@@ -4597,6 +4631,26 @@ func pc11EstimateRequestToolCallsSliceDelta(calls []api.ToolCall) int {
 		}
 	}
 	return max(0, tokenest.EstimateDefault(string(rawTC))-compEst)
+}
+
+// pc11EstimateToolCallsBindingBytesDelta computes the exact extra bytes that
+// estimateSingleMessageBytes (canonical_window.go:353-369: len(json.Marshal(ToolCalls)))
+// adds over compaction.EstimateMessagesTokens(calls)*4.
+func pc11EstimateToolCallsBindingBytesDelta(calls []api.ToolCall) int {
+	rawTC, err := json.Marshal(calls)
+	if err != nil {
+		return 0
+	}
+	compEst := 0
+	for _, tc := range calls {
+		compEst += tokenest.EstimateDefault(tc.Name)
+		if len(tc.Args) > 0 {
+			if rawArgs, mErr := json.Marshal(tc.Args); mErr == nil {
+				compEst += tokenest.EstimateDefault(string(rawArgs))
+			}
+		}
+	}
+	return max(0, len(rawTC)-compEst*4)
 }
 
 // pc11ForegroundFitTriggerCalibratedWithWindow models request_fit.go:95-108,123-162
@@ -5090,6 +5144,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			stepReadIdx = readIdx
 		}
 		stepRows := pc11ScriptedStepInputRows(workload, step)
+		stepBindingBytes := stepNewBinding*4 + pc11ScriptedCoordinatorTurnBindingBytesDelta(workload, winSpec.ID, step, wSpec.coordCalls, stepModIdx)
 		if workload == "restart_mid_session" && step == 151 {
 			// Boot 2 starts a new human submission, closing Boot 1's active working set
 			// and resetting in-memory cutoffTracker and calibration state.
@@ -5110,7 +5165,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			prevReportedPrompt = 0
 			prevTranscriptEst = 0
 		} else if len(histTurns) > 1 {
-			wsStart = pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, stepRows, stepNewBinding, wsAllocRows, wsAllocTokens)
+			wsStart = pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
 		}
 		stepStandingMin := coordStandingMin
 		stepTurnState, fitStepTurnState, provStepTurnState := pc11StepTurnStateTokens(workload, step, wSpec.coordCalls, src, providerSrc)
@@ -5452,6 +5507,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				minTokens:         stepNewMin,
 				providerUsageCap:  stepNewProviderCap,
 				bindingTokens:     stepNewBinding,
+				bindingBytes:      stepBindingBytes,
 				fitBindingTokens:  stepNewFitBinding,
 				oaiToolExtra:      stepOAIToolExtra,
 				reqEstTCDelta:     stepReqEstTCDelta,
@@ -8521,19 +8577,48 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if repWireEst <= repFitEst {
 		t.Fatalf("expected registry.go:451 wire projection (%d) > unprojected ApplyView fit (%d)", repWireEst, repFitEst)
 	}
+	// Empty-stdout command receipt control (program_output_delivery.go:133-144):
+	// commands that produce no stdout (e.g. file-redirect write) do not stage a
+	// stdout stream and must omit stdout_ref and outputs, whereas non-empty stdout
+	// includes both.
+	_, emptyOutRaw, err := pc11ProjectCommandResultBlocksWithEffects("call_empty_out", "", "", 10, 1)
+	testutil.FailErr(t, "pc11ProjectCommandResultBlocksWithEffects empty stdout", err)
+	_, nonEmptyOutRaw, err := pc11ProjectCommandResultBlocksWithEffects("call_nonempty_out", "pkg/mod001.go", "package h48pkg\n", 10, 0)
+	testutil.FailErr(t, "pc11ProjectCommandResultBlocksWithEffects non-empty stdout", err)
+	emptyJSONStart := strings.Index(emptyOutRaw, "{")
+	nonEmptyJSONStart := strings.Index(nonEmptyOutRaw, "{")
+	if emptyJSONStart < 0 || nonEmptyJSONStart < 0 {
+		t.Fatalf("expected JSON payload in command receipts")
+	}
+	var emptyPayload, nonEmptyPayload map[string]any
+	testutil.FailErr(t, "unmarshal empty-stdout receipt", json.Unmarshal([]byte(emptyOutRaw[emptyJSONStart:]), &emptyPayload))
+	testutil.FailErr(t, "unmarshal non-empty-stdout receipt", json.Unmarshal([]byte(nonEmptyOutRaw[nonEmptyJSONStart:]), &nonEmptyPayload))
+	if _, hasRef := emptyPayload["stdout_ref"]; hasRef {
+		t.Fatalf("empty-stdout command receipt must omit stdout_ref, got %v", emptyPayload["stdout_ref"])
+	}
+	if _, hasOutputs := emptyPayload["outputs"]; hasOutputs {
+		t.Fatalf("empty-stdout command receipt must omit outputs, got %v", emptyPayload["outputs"])
+	}
+	if _, hasRef := nonEmptyPayload["stdout_ref"]; !hasRef {
+		t.Fatalf("non-empty-stdout command receipt must include stdout_ref")
+	}
+	if _, hasOutputs := nonEmptyPayload["outputs"]; !hasOutputs {
+		t.Fatalf("non-empty-stdout command receipt must include outputs")
+	}
+
 	// Working-set post-append + 32-row grid anchor control (stable_cutoff.go:88-113):
 	// 64 body turns (128 rows, ord 2..129) fit within allocRows=128 before append,
 	// but adding 2 pending rows (total 130 > 128) must advance and snap to the
 	// PrefixGridRowStep=32 canonical ordinal boundary (startOrd == 32, index 16).
 	wsGridTurns := make([]pc11HistTurn, 65)
-	wsGridTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 18}
+	wsGridTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 18, isProtectedIntent: true}
 	for i := 1; i < len(wsGridTurns); i++ {
 		wsGridTurns[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 226}
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 0, 0, 128, 16384); got != 1 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 0, 0, 0, 128, 16384); got != 1 {
 		t.Fatalf("pre-append 128-row working set must hold at 1, got %d", got)
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 2, 226, 128, 16384); got != 16 || wsGridTurns[got].startOrd != 32 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 2, 226, 0, 128, 16384); got != 16 || wsGridTurns[got].startOrd != 32 {
 		t.Fatalf("post-append 130-row working set must snap to 32-row grid anchor (idx=16 ord=32), got idx=%d ord=%d", got, wsGridTurns[got].startOrd)
 	}
 	// Negative control 1 (sparse history): an ordinal gap in [floor..end) disables
@@ -8542,7 +8627,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	for i := 30; i < len(wsSparseTurns); i++ {
 		wsSparseTurns[i].startOrd += 4
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsSparseTurns, 1, 2, 226, 128, 16384); got != 18 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsSparseTurns, 1, 2, 226, 0, 128, 16384); got != 18 {
 		t.Fatalf("sparse history must reject backward grid snap and keep pick=18, got %d", got)
 	}
 	// Negative control 2 (token-limited short window): 26 turns (i=1..25, 411 tok each)
@@ -8550,11 +8635,11 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	// gridWindowCapable=false) and pick=17 (ord=34). An eligible anchor at ord=32 (idx=16)
 	// exists except for window size, so the unsnapped pick=17 must be returned.
 	wsShortTurns := make([]pc11HistTurn, 26)
-	wsShortTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
+	wsShortTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20, isProtectedIntent: true}
 	for i := 1; i < len(wsShortTurns); i++ {
 		wsShortTurns[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 411}
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsShortTurns, 1, 2, 411, 128, 6000); got != 17 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsShortTurns, 1, 2, 411, 0, 128, 6000); got != 17 {
 		t.Fatalf("token-limited short window (floorRows < 34) must keep unsnapped pick=17, got idx=%d (ord=%d)", got, wsShortTurns[got].startOrd)
 	}
 	// Negative control 3 (half-reserve boundary with floor < anchor < pick and dense history):
@@ -8563,28 +8648,52 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	// - allocTokens=11023: headroom=1023 < 1024 -> rejects backward snap, keeps pick=19.
 	// - allocTokens=11024: headroom=1024 >= 1024 -> accepts backward snap to idx=16 (ord=32).
 	wsTightRes := make([]pc11HistTurn, 40)
-	wsTightRes[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
+	wsTightRes[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20, isProtectedIntent: true}
 	for i := 1; i < len(wsTightRes); i++ {
 		wsTightRes[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 400}
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 11023); got != 19 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 0, 128, 11023); got != 19 {
 		t.Fatalf("insufficient half-reserve (1023 < 1024) must reject backward snap and keep pick=19, got idx=%d", got)
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 11024); got != 16 || wsTightRes[got].startOrd != 32 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 0, 128, 11024); got != 16 || wsTightRes[got].startOrd != 32 {
 		t.Fatalf("sufficient half-reserve (1024 >= 1024) must accept backward snap to idx=16 (ord=32), got idx=%d (ord=%d)", got, wsTightRes[got].startOrd)
 	}
 	// Negative control 4 (protected-only overflow): when only the protected latest exchange
 	// fits within alloc, advance to len(histTurns) with pending or len(histTurns)-1 without.
 	wsProtOnly := []pc11HistTurn{
-		{startOrd: 1, rows: 1, bindingTokens: 20},
+		{startOrd: 1, rows: 1, bindingTokens: 20, isProtectedIntent: true},
 		{startOrd: 2, rows: 2, bindingTokens: 400},
 		{startOrd: 4, rows: 2, bindingTokens: 400},
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 2, 400, 128, 500); got != len(wsProtOnly) {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 2, 400, 0, 128, 500); got != len(wsProtOnly) {
 		t.Fatalf("pending protected-only overflow must advance to len(histTurns)=%d, got %d", len(wsProtOnly), got)
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 0, 0, 128, 500); got != len(wsProtOnly)-1 {
+	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 0, 0, 0, 128, 500); got != len(wsProtOnly)-1 {
 		t.Fatalf("non-pending protected-only overflow must advance to len(histTurns)-1=%d, got %d", len(wsProtOnly)-1, got)
+	}
+	// Exact bindingBytes control (canonical_window.go:353-369): tool-call JSON bytes
+	// exceeding tokens*4 trigger cutoffLimitBytes even when rows and tokens stay within alloc.
+	wsByteBound := make([]pc11HistTurn, 11)
+	wsByteBound[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20, isProtectedIntent: true}
+	for i := 1; i < len(wsByteBound); i++ {
+		wsByteBound[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 200, bindingBytes: 900}
+	}
+	// 10 turns * 200 tok = 2000 <= 2100 tok, 20 rows <= 128 rows,
+	// but 10 * 900 B = 9000 B > allocBytes (2100*4 = 8400 B).
+	if got := pc11AdvanceWorkingSetStartWithPending(wsByteBound, 1, 0, 0, 0, 128, 2100); got <= 1 {
+		t.Fatalf("bindingBytes exceeding allocBytes (9000 > 8400) must advance working set despite tokens <= allocTokens, got %d", got)
+	}
+	// Post-compaction protected-opener exclusion control (working_set.go:212-216):
+	// after summary sits at idx 0 and protected opener (ord=1) at idx 1, dense body
+	// starting at idx 2 (ord=64..) must exclude opener and still allow dense 32-row grid snap.
+	wsPostCompact := make([]pc11HistTurn, 66)
+	wsPostCompact[0] = pc11HistTurn{startOrd: 0, rows: 2, bindingTokens: 400, isSummary: true}
+	wsPostCompact[1] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 18, isProtectedIntent: true}
+	for i := 2; i < len(wsPostCompact); i++ {
+		wsPostCompact[i] = pc11HistTurn{startOrd: 64 + (i-2)*2, rows: 2, bindingTokens: 226}
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsPostCompact, 1, 2, 226, 0, 128, 16384); got != 18 || wsPostCompact[got].startOrd != 96 {
+		t.Fatalf("post-compaction working set must skip protected opener (ord=1) and snap dense body to ord=96 (idx=18), got idx=%d ord=%d", got, wsPostCompact[got].startOrd)
 	}
 	// Tight-boundary omission-refit control (deterministic_fit.go:30 + request_fit.go:491-507):
 	// use minTailRows=4 (blockCap=1 on 6 body rows) so 32-row block rounding cannot
