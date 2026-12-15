@@ -74,11 +74,15 @@ export default {
 
 const DECLARATIONS = `
 import type {
+  components as WireComponents,
   ApprovalGrantCategory,
   ApprovalPathAccess,
+  ManagedSecret,
   MessageKind,
   NavigationEntryKind,
+  ProviderCapabilityEvidence,
   TaskScopeMode,
+  ThinkingCapabilityState,
   WorkerStatus,
 } from "./types.ts";
 const DRAFT = "draft" as const satisfies MessageKind;
@@ -92,6 +96,12 @@ type Alias3 = Alias2;
 type Alias4 = Alias3;
 type Alias5 = Alias4;
 type Alias6 = Alias5;
+type IndexedSecretOrigin = ManagedSecret["origin"];
+type IndexedCapabilityState = ProviderCapabilityEvidence["state"];
+type ThinkingAlias = ThinkingCapabilityState;
+type components = { schemas: { ThinkingCapabilityState: "unknown" | "supported" | "unsupported" } };
+declare const localSchemaState: components["schemas"]["ThinkingCapabilityState"];
+declare const wireSchemaState: WireComponents["schemas"]["ThinkingCapabilityState"];
 declare const kind: MessageKind | undefined;
 declare const status: WorkerStatus;
 declare const deepAlias: Alias6;
@@ -101,6 +111,13 @@ declare const access: ApprovalPathAccess;
 declare const mode: TaskScopeMode;
 declare const filter: ExtendedFilter;
 declare const entryKind: ExtendedEntryKind;
+declare const equalDomainObj: { a: ApprovalPathAccess; b: TaskScopeMode };
+declare const secretOrigin: IndexedSecretOrigin;
+declare const capabilityEvidence: ProviderCapabilityEvidence;
+declare const indexedCapabilityState: IndexedCapabilityState;
+declare const thinkingState: ThinkingAlias;
+declare function returnTaskMode(): TaskScopeMode;
+declare function returnCapabilityEvidenceState(): ProviderCapabilityEvidence["state"];
 `;
 
 export const cases = [
@@ -111,6 +128,17 @@ export const cases = [
   { code: 'const s1 = status; const s2 = s1; const s3 = s2; const s4 = s3; const s5 = s4; const s6 = s5; if (s6 === "running") {}', errors: 1 },
   { code: 'if (status === "pending") {} else if (status === "running") {} else if (status === "complete") {}', errors: 3 },
   { code: 'if (access === "read" && mode === "write") {}', errors: 2 },
+  { code: 'if (equalDomainObj.a === "read") {}', errors: 1, marker: "ApprovalPathAccess" },
+  { code: 'if (equalDomainObj.b === "write") {}', errors: 1, marker: "TaskScopeMode" },
+  { code: 'if (returnTaskMode() === "read") {}', errors: 1, marker: "TaskScopeMode" },
+  { code: 'if (secretOrigin === "cookie_jar") {}', errors: 1, marker: "ManagedSecretOrigin" },
+  { code: 'if (localSchemaState === "supported") {}', errors: 0 },
+  { code: 'if (wireSchemaState === "supported") {}', errors: 1, marker: "ThinkingCapabilityState" },
+  { code: 'if (thinkingState === "supported") {}', errors: 1, marker: "ThinkingCapabilityState" },
+  { code: 'if (capabilityEvidence.state === "supported") {}', errors: 0 },
+  { code: 'const { state } = capabilityEvidence; if (state === "unsupported") {}', errors: 0 },
+  { code: 'if (indexedCapabilityState === "supported") {}', errors: 0 },
+  { code: 'if (returnCapabilityEvidenceState() === "supported") {}', errors: 0 },
   { code: 'if (filter === "all") {}', errors: 0 },
   { code: 'if (entryKind === "unknown" || entryKind === "missing") {}', errors: 0 },
   { code: 'switch (filter) { case "all": break; default: break; }', errors: 0 },

@@ -1,7 +1,8 @@
 import { ASK_COMPARE_LABELS } from "../../chat/host-markers.generated.ts";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { PromptSecretReferencePart, WorkflowFeedbackMeta } from "../../api/types.ts";
+import type { FeedbackResponseType, PromptSecretReferencePart, WorkflowFeedbackMeta } from "../../api/types.ts";
+import { FEEDBACK_RESPONSE_TYPE, MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
   composeFeedbackSubmitAnswer,
@@ -68,7 +69,7 @@ export function AskUserDock(props: Props) {
     minimized: () => props.minimized,
     onMinimizedChange: (next) => props.onMinimizedChange?.(next),
   });
-  const responseType = () => props.meta.response_type ?? "text";
+  const responseType = () => props.meta.response_type ?? FEEDBACK_RESPONSE_TYPE.TEXT;
   const options = () => props.meta.options ?? [];
   const artifactId = () => (props.meta.artifact_id ?? "").trim();
   const compareIds = createMemo(() => {
@@ -82,9 +83,9 @@ export function AskUserDock(props: Props) {
   });
   const isCompare = () =>
     props.meta.purpose === "compare" && (props.meta.artifact_ids?.length ?? 0) >= 2;
-  const isMulti = () => responseType() === "multi_choice";
-  const isText = () => responseType() === "text";
-  const isSecret = () => responseType() === "secret";
+  const isMulti = () => responseType() === FEEDBACK_RESPONSE_TYPE.MULTI_CHOICE;
+  const isText = () => responseType() === FEEDBACK_RESPONSE_TYPE.TEXT;
+  const isSecret = () => responseType() === FEEDBACK_RESPONSE_TYPE.SECRET;
   const compareOption = (index: number) =>
     options()[index] ?? ASK_COMPARE_LABELS[index] ?? String(index + 1);
 
@@ -174,7 +175,7 @@ export function AskUserDock(props: Props) {
   };
 
   const resolveWith = async (
-    rt: string,
+    rt: FeedbackResponseType,
     submittedText: string,
     submittedChoices: string[],
     secrets?: PromptSecretReferencePart[],
@@ -186,7 +187,7 @@ export function AskUserDock(props: Props) {
       setError("This workflow changed. Refresh it before answering.");
       return false;
     }
-    if (rt === "text") {
+    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
       if (!submittedText.trim() && !secrets?.length) return false;
     } else if (submittedChoices.length === 0) {
       return false;
@@ -197,7 +198,7 @@ export function AskUserDock(props: Props) {
     setSubmitting(true);
     setError(null);
     const submitAtRevision = (revision: number) => {
-      if (rt === "text") {
+      if (rt === FEEDBACK_RESPONSE_TYPE.TEXT) {
         return props.client.resolveWorkflowFeedback(props.runId, phaseId, {
           expected_revision: revision,
           response: submittedText.trim(),
@@ -275,20 +276,20 @@ export function AskUserDock(props: Props) {
   const submitAnswer: AskUserDockSubmitFn = async (composerText, secrets) => {
     const rt = responseType();
     if (isSecret()) {
-      return secretDraft.length > 0 ? resolveSecret() : resolveWith("text", composerText, []);
+      return secretDraft.length > 0 ? resolveSecret() : resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, []);
     }
     // Multi-choice includes typed text as an additional choice.
     if (isMulti()) {
       return resolveWith(rt, composerText, composedChoices(composerText), secrets);
     }
-    if (rt === "text" || (!isCompare() && options().length === 0)) {
-      return resolveWith("text", composerText, [], secrets);
+    if (rt === FEEDBACK_RESPONSE_TYPE.TEXT || (!isCompare() && options().length === 0)) {
+      return resolveWith(FEEDBACK_RESPONSE_TYPE.TEXT, composerText, [], secrets);
     }
     // Composer text overrides a selected option.
     const other = composerText.trim();
-    if (other) return resolveWith("single_choice", "", [other], secrets);
+    if (other) return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", [other], secrets);
     const picked = isCompare() ? pickedCompare : pickedSingle;
-    return resolveWith("single_choice", "", picked ? [picked] : [], secrets);
+    return resolveWith(FEEDBACK_RESPONSE_TYPE.SINGLE_CHOICE, "", picked ? [picked] : [], secrets);
   };
 
   createEffect(() => ({ register: props.registerSubmit }), ({ register }) => {
@@ -499,7 +500,7 @@ export function AskUserDock(props: Props) {
               {(purpose) => <p class="den-ask-user-dock-secret-purpose">{purpose()}</p>}
             </Show>
             <p class="den-ask-user-dock-secret-purpose" data-testid="workflow-secret-policy">
-              {props.meta.secret?.scope === "project"
+              {props.meta.secret?.scope === MANAGED_SECRET_SCOPE.PROJECT
                 ? "Available to later chats in this project"
                 : "Available only to this chat"}
               {" · "}
