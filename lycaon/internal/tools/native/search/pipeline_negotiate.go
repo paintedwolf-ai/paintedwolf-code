@@ -273,7 +273,7 @@ func (r *grepRun) tryRgFilesTypedPipeline(dirEntry entry) (bool, error) {
 
 	frontiers := it.Frontier()
 	if r.selection.hidden {
-		frontiers, _ = appendRootVCSFrontier(frontiers, catPath, catRel)
+		frontiers = appendRootVCSFrontier(frontiers, catPath, catRel)
 	}
 	if status.State != sourcecatalog.StateReady || it.Proof().Retired || len(frontiers) > 0 {
 		sender.Decline("catalog_not_complete")

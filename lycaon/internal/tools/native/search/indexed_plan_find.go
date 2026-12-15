@@ -222,7 +222,7 @@ func (r *findRun) visitIndexed(rootEntry entry, plan findIndexPlan) (bool, error
 		return true, nil
 	}
 
-	frontiers, _ := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
+	frontiers := appendRootVCSFrontier(it.Frontier(), catPath, catRel)
 
 	ancestorsAllowed := newFindAncestorChecker(catPath, catRel, filter)
 
