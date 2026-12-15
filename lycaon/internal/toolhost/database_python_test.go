@@ -191,7 +191,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 		t.Fatal("renamed lookup missed source", renamed.Stdout)
 	}
 	profile.Tools["python"] = false
-	if prompt() != "" {
+	if prompt() != "" || strings.Contains(renderPrompt(), "`os.environ[") {
 		t.Fatal("revoked Python route remained visible")
 	}
 }

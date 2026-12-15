@@ -50,7 +50,11 @@ func TestDatabaseAuthorityRequiresBothLiveAndFrozenProfiles(t *testing.T) {
 				lookups = 0
 				key, visible, writable := b.DatabaseAuthority(frozen, "worker", base.ID)
 				python := b.DatabasePythonAllowed(frozen, "worker", base.ID)
-				if lookups != 2 || visible != tc.sql || writable != tc.sql || (key != "") != tc.sql || python != tc.python {
+				folder := b.PythonFolderAllowed(frozen, "worker", base.ID)
+				if folder != (pair[0].ToolAllowed("python") && pair[1].ToolAllowed("python")) {
+					t.Errorf("wrong guest key reach %v", folder)
+				}
+				if lookups != 3 || visible != tc.sql || writable != tc.sql || (key != "") != tc.sql || python != tc.python {
 					t.Errorf("frozen %+v then live %+v, read=%v write=%v python=%v lookups=%d", pair[0], pair[1], visible, writable, python, lookups)
 				}
 			}
