@@ -34,6 +34,7 @@ type NativeEngineRuntime struct {
 	nextExecID          uint64
 	lib                 *pythonnative.Library
 	identity            NativeEngineIdentity
+	extensionMount      string
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
@@ -186,6 +187,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 		activeExecs:         make(map[uint64]*nativeActiveExec),
 		lib:                 lib,
 		identity:            *verifiedID,
+		extensionMount:      missingExtensionMount(cfg),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
@@ -589,7 +591,9 @@ func (r *NativeEngineRuntime) buildPreopens(
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
 			out = append(out, nativePreopen{guestPath: stdlibMount, fs: newHostDirSysFS(stdlibAbs, true)})
-			out = append(out, nativePreopen{guestPath: extensionMount, fs: extensionDirectory()})
+			if r.extensionMount != "" {
+				out = append(out, nativePreopen{guestPath: r.extensionMount, fs: extensionDirectory()})
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

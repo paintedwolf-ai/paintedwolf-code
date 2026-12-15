@@ -1,7 +1,6 @@
 package pythonruntime
 
 import (
-	"embed"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/tetratelabs/wazero/experimental/sysfs"
 )
 
 const (
@@ -21,17 +19,6 @@ const (
 	// DefaultGuestScratchMount is the program-private writable temporary mount.
 	DefaultGuestScratchMount = "/tmp"
 )
-
-// The pinned WASI interpreter links extensions statically. CPython still
-// resolves exec_prefix using the platform library directory. Mount the empty
-// read-only directory on both backends, independent of whether a packager
-// retains empty directories. No guest code can supply a native extension.
-const stdlibMount = "/usr/local/lib"
-const extensionMount = stdlibMount + "/python3.12/lib-dynload"
-
-func extensionDirectory() *sysfs.AdaptFS {
-	return &sysfs.AdaptFS{FS: embed.FS{}}
-}
 
 var scratchNames = [...]string{"TMPDIR", "TEMP", "TMP"}
 var removedNames = [...]string{"PYTHONPATH", "PYTHONUSERBASE", "PYTHONSTARTUP"}
