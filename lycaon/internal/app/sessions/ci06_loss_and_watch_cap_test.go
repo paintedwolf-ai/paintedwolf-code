@@ -231,16 +231,18 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	})
 	t.Cleanup(unregCred)
 
-	var worktreeObserved atomic.Int64
-	unregWT := repochange.RegisterObserver(func(_ context.Context, _ repochange.Event) {
-		worktreeObserved.Add(1)
-	})
-	t.Cleanup(unregWT)
-
 	files := credentialFilesFixture(t)
 	attachedRoot := attachCredentialRoot(t, files)
 	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
+	sendEnteredInternalWait := make(chan struct{})
+	var awaitOnce sync.Once
+	// Keep the fixture-local hook immutable so late reads inside await never race cleanup.
+	files.index.onAwaitWait = func(rootID, callID string) {
+		if rootID == "r1" && callID == "call-rot" {
+			awaitOnce.Do(func() { close(sendEnteredInternalWait) })
+		}
+	}
 	files.startCredentialIndex()
 	// Register closeCredentialIndex BEFORE releaseCred so LIFO t.Cleanup always
 	// releases the delivery barrier before shutting down the index on any failure.
@@ -250,6 +252,20 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 	})
 	t.Cleanup(releaseCred)
+
+	var worktreeObserved atomic.Int64
+	unregWT := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if gitrepo.CanonicalDir(ev.ProjectDir) != root || ev.Source != repochange.SourceMutation {
+			return
+		}
+		for _, ch := range ev.Changes {
+			if ch.Path == "status.md" {
+				worktreeObserved.Add(1)
+				return
+			}
+		}
+	})
+	t.Cleanup(unregWT)
 
 	initCtx, initCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer initCancel()
@@ -306,13 +322,27 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	awaitClosedBounded(t, "credential stream delivery held after epoch reservation", credHeld, 5*time.Second)
 
 	// 3. Prove the OTHER stream (worktree stream) progresses while credential
-	// delivery is held.
+	// delivery is held. Enclose the synchronous Notify itself inside the bounded
+	// harness so serialized streams fail cleanly instead of hanging.
 	beforeWT := worktreeObserved.Load()
-	repochange.Notify(t.Context(), repochange.Event{
-		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation,
-		Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+	wtNotifyDone := make(chan struct{})
+	go func() {
+		defer close(wtNotifyDone)
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation,
+			Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+		})
+	}()
+	t.Cleanup(func() {
+		releaseCred()
+		select {
+		case <-wtNotifyDone:
+		case <-time.After(5 * time.Second):
+			t.Error("worktree notify goroutine did not exit within cleanup bound")
+		}
 	})
-	waitForBounded(t, "worktree stream progressed while credential stream held", 5*time.Second, func() bool {
+	awaitClosedBounded(t, "worktree stream notify returned while credential stream held", wtNotifyDone, 5*time.Second)
+	waitForBounded(t, "worktree stream observed status.md mutation while credential stream held", 5*time.Second, func() bool {
 		return worktreeObserved.Load() > beforeWT
 	})
 
@@ -327,18 +357,13 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		bodies = append(bodies, body)
 		bodyMu.Unlock()
 	})
-	sendEnteredInternalWait := make(chan struct{})
-	var awaitOnce sync.Once
-	files.index.onAwaitWait = func(rootID, callID string) {
-		if rootID == "r1" && callID == "call-rot" {
-			awaitOnce.Do(func() { close(sendEnteredInternalWait) })
-		}
-	}
-	t.Cleanup(func() { files.index.onAwaitWait = nil })
 	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+	sendCtx, sendCancel := context.WithCancel(t.Context())
 	sendDone := make(chan error, 1)
+	sendFinished := make(chan struct{})
 	go func() {
-		callCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+		defer close(sendFinished)
+		callCtx := observability.WithCallIdentity(sendCtx, observability.CallIdentity{
 			CallID:  "call-rot",
 			Role:    observability.CallRoleCoordinator,
 			Purpose: "ci06_delayed_single_stream",
@@ -350,6 +375,17 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		})
 		sendDone <- err
 	}()
+	// Registered after coordSrv and closeCredentialIndex so LIFO cleanup releases
+	// the hold, cancels the send, and joins sendFinished before server/index close.
+	t.Cleanup(func() {
+		releaseCred()
+		sendCancel()
+		select {
+		case <-sendFinished:
+		case <-time.After(5 * time.Second):
+			t.Error("screened send goroutine did not exit within cleanup bound")
+		}
+	})
 	select {
 	case <-sendEnteredInternalWait:
 	case err := <-sendDone:
