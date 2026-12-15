@@ -3,7 +3,6 @@ package sourcecatalog
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -12,20 +11,22 @@ import (
 
 func waitCatalogComplete(t *testing.T, cat *Catalog, projectID string, root Root) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		reader, status, err := cat.Trees.OpenIndex(t.Context(), projectID, root, 2*time.Second)
+	var last TreeStatus
+	testutil.WaitFor(t, "ready and complete declaration catalog", func() bool {
+		reader, status, err := cat.Trees.OpenIndex(t.Context(), projectID, root, 0)
+		if status != last {
+			t.Logf("warm catalog state: %+v", status)
+			last = status
+		}
 		testutil.FailErr(t, "open warm catalog", err)
 		if reader != nil {
 			testutil.FailErr(t, "close warm reader", reader.Close())
 		}
-		if status.State == StateReady && status.Complete && !status.Refreshing {
-			return
+		if status.State == StateFailed || (!status.Refreshing && status.Error != "") {
+			t.Fatalf("warm catalog failed: %+v", status)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("catalog did not settle: %+v", status)
-		}
-	}
+		return status.State == StateReady && status.Complete && !status.Refreshing
+	})
 }
 
 func queryWarmSummaryForTest(
