@@ -1093,11 +1093,17 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 	}
 	testutil.FailErr(t, "close cancelled", it.Close())
 
-	// Concurrent readers + writer invalidation under -race.
+	// Invalidate while an iterator is open, even when readers finish in one scheduling turn.
+	opened := make(chan int)
+	updated := make(chan struct{})
+	defer close(updated)
 	var wg sync.WaitGroup
 	for g := range 6 {
 		wg.Add(1)
 		go func(id int) {
+			if id == 0 {
+				defer close(opened)
+			}
 			defer wg.Done()
 			for iter := range 5 {
 				q := PathCandidateQuery{
@@ -1112,6 +1118,13 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 				if openErr != nil {
 					t.Errorf("reader %d open: %v", id, openErr)
 					return
+				}
+				if id == 0 && iter < 3 {
+					opened <- iter
+					if _, ok := <-updated; !ok {
+						_ = rIt.Close()
+						return
+					}
 				}
 				for {
 					p, nextErr := rIt.NextPage(t.Context())
@@ -1132,14 +1145,10 @@ func TestPathCandidatesConcurrentReadersAndCancellation(t *testing.T) {
 			}
 		}(g)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := range 3 {
-			writeIndexFile(t, root.Path, path.Join("pkg", "concurrent_"+string(rune('0'+i))+".go"), "package pkg\n")
-			c.InvalidateRoot(root.Path, "pkg")
-			time.Sleep(5 * time.Millisecond)
-		}
-	}()
+	for i := range opened {
+		writeIndexFile(t, root.Path, path.Join("pkg", "concurrent_"+string(rune('0'+i))+".go"), "package pkg\n")
+		c.InvalidateRoot(root.Path, "pkg")
+		updated <- struct{}{}
+	}
 	wg.Wait()
 }
