@@ -38,7 +38,7 @@ func New(stateRoot string) *Folders {
 // BindNames installs the session store before session work areas are opened.
 func (f *Folders) BindNames(names Names) { f.names = names }
 
-// Directories carries distinct scratch, host-owned export metadata, and output
+// Directories carries distinct scratch, database, host-owned export metadata and output
 // capabilities. Preparing Output or ExportMeta adds no command write authority.
 type Directories struct{ Scratch, Output, ExportMeta, Database string }
 
@@ -75,7 +75,7 @@ func (f *Folders) RemoveScratch(sessionIDs ...string) error {
 	return f.removeParents([]string{enginepaths.ScratchDirName, enginepaths.ScratchExportMetaDirName}, sessionIDs...)
 }
 
-// Remove deletes scratch, export metadata, and output folders of the given sessions.
+// Remove deletes scratch, export metadata, private databases and published output.
 // A missing folder is not an error.
 func (f *Folders) Remove(sessionIDs ...string) error {
 	return f.removeParents(append(append([]string(nil), workAreaParents...), enginepaths.ScratchExportMetaDirName), sessionIDs...)
