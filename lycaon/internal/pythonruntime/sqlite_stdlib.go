@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -25,12 +26,14 @@ var sqliteWorkspace []byte
 const sqliteModulePath = "python3.12/sqlite3/dbapi2.py"
 const sqliteModuleDigest = "7c5c8d98df1f2c50c4062a3be2c0f0499190c179fa4fc281507a1ef763a98f28"
 
-func assembleSQLite(image *verifiedImage) []byte {
-	if image == nil || image.manifest == nil {
+func assembleSQLite(image *verifiedImage, pin *BundledImageSpec) []byte {
+	if image == nil || image.manifest == nil || pin == nil || pin.ImageID != image.manifest.ImageID {
 		return nil
 	}
-	bundle, err := LoadBundledEngineManifest()
-	if err != nil || bundle.Image == nil || bundle.Image.ImageID != image.manifest.ImageID {
+	// The runtime already verified the full image tree. Bind its manifest
+	// to the engine pin without rescanning the installed package trees.
+	digest, err := HashFile(filepath.Join(image.imageDir, "image-manifest.json"))
+	if err != nil || !strings.EqualFold(digest, pin.ManifestSHA256) {
 		return nil
 	}
 	p, err := resolveInsideDir(image.imageDir, image.manifest.Interpreter.StdlibPath+"/"+sqliteModulePath)
@@ -51,12 +54,16 @@ type sqliteStdlib struct {
 	module []byte
 }
 
+func sqliteBytecode(p string) bool {
+	return strings.HasPrefix(p, "python3.12/sqlite3/__pycache__/dbapi2.")
+}
+
 func (s sqliteStdlib) moduleStat(p string, stat sys.Stat_t, errno experimentalsys.Errno) (sys.Stat_t, experimentalsys.Errno) {
 	clean := cleanGuestRelPath(p)
 	if clean == sqliteModulePath {
 		stat.Size = int64(len(s.module))
 	}
-	if strings.HasPrefix(clean, "python3.12/sqlite3/__pycache__/dbapi2.") {
+	if sqliteBytecode(clean) {
 		return sys.Stat_t{}, experimentalsys.ENOENT
 	}
 	return stat, errno
@@ -72,7 +79,7 @@ func (s sqliteStdlib) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 
 func (s sqliteStdlib) OpenFile(p string, flag experimentalsys.Oflag, perm fs.FileMode) (experimentalsys.File, experimentalsys.Errno) {
 	clean := cleanGuestRelPath(p)
-	if strings.HasPrefix(clean, "python3.12/sqlite3/__pycache__/dbapi2.") {
+	if sqliteBytecode(clean) {
 		return nil, experimentalsys.ENOENT
 	}
 	if clean != sqliteModulePath {
