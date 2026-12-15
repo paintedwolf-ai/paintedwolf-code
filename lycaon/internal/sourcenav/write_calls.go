@@ -296,12 +296,14 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 
-	if (list.hasSites() || res.Coverage.PartialReason == "bindings_pending") && res.DistinctSites == 0 && view.Path == "" {
+	// A resolved alias is useful independently of its spelling. It needs
+	// a delivered pointer, never an inline zero or a promise of future work.
+	cand.boundSites = view.Path != "" && list.hasSites()
+	if res.DistinctSites == 0 && !cand.boundSites && !view.canProgress(manifest, res) {
 		return Note{}, false
 	}
-	cand.boundSites = list.hasSites()
 	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view)
-	if summary == "" {
+	if summary == "" || (view.Path == "" && !currentSummary(evalCtx, manifests, captures, manifest, res)) {
 		return Note{}, false
 	}
 	return Note{

@@ -81,6 +81,30 @@ func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T)
 		t.Fatalf("expected no foreground stat pin when catalog entry has no pin: %+v", m.Files[0])
 	}
 
+	if !provider.AllowReachSummary(ctx, m) {
+		t.Fatal("current attachment denied")
+	}
+	differentView := m
+	differentView.ViewID = "worktree:other"
+	if provider.AllowReachSummary(ctx, differentView) {
+		t.Fatal("unmatched view retained summary authority")
+	}
+	wrongSession := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{SessionID: "other", ProjectID: sess.ProjectID})
+	if provider.AllowReachSummary(wrongSession, m) {
+		t.Fatal("cross-session counts exposed")
+	}
+	original := roots[0]
+	roots[0].ID = "reattached"
+	if provider.AllowReachSummary(ctx, m) {
+		t.Fatal("replacement grant retained access to a prior count")
+	}
+	roots[0] = original
+	roots[0].Path = t.TempDir()
+	if provider.AllowReachSummary(ctx, m) {
+		t.Fatal("moved root retained access to a prior count")
+	}
+	roots[0] = original
+
 	// 2. Entry.Boundary directory marks manifest incomplete even when RootBoundary is false.
 	boundaryProvider := workspaceManifestProvider{
 		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
