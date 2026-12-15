@@ -345,3 +345,82 @@ func TestRepeatedFailedParsesConsumeCumulativeAllowance(t *testing.T) {
 		t.Fatalf("retained after refusal: %d", budget.bytes.Load())
 	}
 }
+
+type retiringParser struct {
+	countedParser
+	owner   context.Context
+	failure error
+}
+
+func (p *retiringParser) Parse(ctx context.Context, f File, b []byte) (Syntax, error) {
+	if p.calls.Load() == 0 {
+		p.calls.Add(1)
+		<-p.owner.Done()
+		return Syntax{}, p.failure
+	}
+	return p.countedParser.Parse(ctx, f, b)
+}
+
+func TestCanceledParseOwnerReacquiresOnlyForValidatedSurvivor(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		failure, want error
+		secondReads   int64
+	}{
+		{"canceled", context.Canceled, nil, 1},
+		{"expired", context.DeadlineExceeded, nil, 1},
+		{"revoked", context.Canceled, ErrRevoked, 0},
+		{"replacement", context.Canceled, ErrRevoked, 0},
+		{"changed", context.Canceled, ErrRevoked, 1},
+		{"malformed", ErrSyntax, errParse, 0},
+		{"pressure", ErrLimit, ErrLimit, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := NewCacheWithBudget(nil)
+				defer c.Close()
+				leader := fixture(map[string]string{"a.py": "one"})
+				peer := fixture(map[string]string{"a.py": "one"})
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				p := &retiringParser{owner: ctx, failure: tc.failure}
+				files, _ := leader.Files(t.Context())
+				k := key{leader.id.RootID, leader.id.Visibility, p.Version(), files[0]}
+				var first, second error
+				go func() { _, first = c.get(ctx, k, p, leader, nil) }()
+				synctest.Wait()
+				go func() {
+					var item *entry
+					item, second = c.get(t.Context(), k, p, peer, nil)
+					if item != nil {
+						c.unpin(item)
+					}
+				}()
+				synctest.Wait()
+				switch tc.name {
+				case "revoked":
+					peer.revoked.Store(true)
+				case "replacement":
+					peer.id.SnapshotID = "different"
+				case "changed":
+					peer.data["a.py"] = "two"
+				}
+				cancel()
+				synctest.Wait()
+				if !errors.Is(first, context.Canceled) || !errors.Is(second, tc.want) || peer.reads.Load() != tc.secondReads || c.Stats().Joined != 1 {
+					t.Fatalf("leader=%v peer=%v reads=%d stats=%+v", first, second, peer.reads.Load(), c.Stats())
+				}
+				wantParses := int64(1)
+				if tc.want == nil {
+					wantParses++
+				}
+				if p.calls.Load() != wantParses {
+					t.Fatalf("parse count %d", p.calls.Load())
+				}
+				if err := c.Close(); err != nil || c.Stats().Bytes != 0 {
+					t.Fatalf("retained worker reservations: %v %+v", err, c.Stats())
+				}
+			})
+		})
+	}
+}
