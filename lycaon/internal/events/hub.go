@@ -141,9 +141,10 @@ func ValidatePublishScope(topic api.EventTopic, key PublishKey) error {
 		if key.Session == "" {
 			return nil
 		}
+		return fmt.Errorf("event topic %q requires project scope", topic)
 	default:
+		return fmt.Errorf("event topic %q requires project scope", topic)
 	}
-	return fmt.Errorf("event topic %q requires project scope", topic)
 }
 
 // ErrSubscriptionViewer rejects a subscription with no authenticated person.
