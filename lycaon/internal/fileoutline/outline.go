@@ -199,7 +199,7 @@ func analyzeScope(ctx context.Context, filenameHint string, src []byte, scope re
 	} else {
 		projection := res
 		err := repomap.BorrowFacts(ctx, *entry, src, scope, func(tree *gotreesitter.Tree, facts repomap.TreeFacts) error {
-			fillFromTags(ctx, &projection, text, src, facts.FileTags(hint, entry.Name, src), tree)
+			fillFromTags(ctx, &projection, text, src, facts.FileTags(hint, entry.Name), tree)
 			return nil
 		})
 		if err == nil {

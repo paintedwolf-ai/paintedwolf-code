@@ -122,7 +122,7 @@ func CaptureNavigation(ctx context.Context, path, lang string, src []byte) (repo
 	if err != nil {
 		return repomap.FileTagOutcome{}, true, err
 	}
-	out := facts.FileTags(path, lang, src)
+	out := facts.FileTags(path, lang)
 	if err := v.Validate(ctx); err != nil {
 		return repomap.FileTagOutcome{}, true, err
 	}

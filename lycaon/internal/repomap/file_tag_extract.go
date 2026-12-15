@@ -128,13 +128,13 @@ func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry
 		}
 		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
 	}
-	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
+	return parsed.facts.FileTags(rel, entry.Name), parsed.tree
 }
 
 // FileTags projects successful extraction into the same file-relative
 // navigation result used by TagsFromBytes. The source argument is retained for
 // compatibility with callers that supply the original input.
-func (f TreeFacts) FileTags(rel, language string, _ []byte) FileTagOutcome {
+func (f TreeFacts) FileTags(rel, language string) FileTagOutcome {
 	if !f.HasTagger {
 		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
 	}
