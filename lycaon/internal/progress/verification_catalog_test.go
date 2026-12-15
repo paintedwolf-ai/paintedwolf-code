@@ -1,12 +1,12 @@
 package progress
 
 import (
-	"os"
 	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -14,35 +14,28 @@ import (
 // offers the model.
 func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml")
-	testutil.FailErr(t, "read file", err)
+	raw, err := config.Read(config.ToolSchemasDir.Join("update_progress.yaml"))
+	testutil.FailErr(t, "read update_progress schema", err)
+	type subject struct {
+		Properties struct {
+			Kind struct {
+				Enum []string `yaml:"enum"`
+			} `yaml:"kind"`
+		} `yaml:"properties"`
+	}
 	var doc struct {
 		Schema struct {
 			Properties struct {
 				Objective struct {
 					Properties struct {
-						Artifact struct {
-							Properties struct {
-								Kind struct {
-									Enum []string `yaml:"enum"`
-								} `yaml:"kind"`
-							} `yaml:"properties"`
-						} `yaml:"artifact"`
-						Predicate struct {
-							Properties struct {
-								Kind struct {
-									Enum []string `yaml:"enum"`
-								} `yaml:"kind"`
-							} `yaml:"properties"`
-						} `yaml:"predicate"`
+						Artifact  subject `yaml:"artifact"`
+						Predicate subject `yaml:"predicate"`
 					} `yaml:"properties"`
 				} `yaml:"objective"`
 			} `yaml:"properties"`
 		} `yaml:"schema"`
 	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		testutil.FailErr(t, "unmarshal YAML document", err)
-	}
+	testutil.FailErr(t, "decode update_progress schema", yaml.Unmarshal(raw, &doc))
 	o := doc.Schema.Properties.Objective.Properties
 	return o.Artifact.Properties.Kind.Enum, o.Predicate.Properties.Kind.Enum
 }
@@ -50,6 +43,9 @@ func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 // The tool offers exactly the kinds the host declares how to decide.
 func TestObjectiveSchemaOffersDeclaredKinds(t *testing.T) {
 	artifacts, predicates := objectiveSchemaEnums(t)
+	if len(artifacts) == 0 || len(predicates) == 0 || len(verificationArtifactKinds) == 0 || len(verificationPredicates) == 0 {
+		t.Fatal("schema and host must offer artifact and predicate kinds")
+	}
 	var declaredArtifacts, declaredPredicates []string
 	for _, kind := range verificationArtifactKinds {
 		declaredArtifacts = append(declaredArtifacts, string(kind))
@@ -72,9 +68,18 @@ func TestObjectiveSchemaOffersDeclaredKinds(t *testing.T) {
 // For every declared predicate × every observation method, only the declared
 // method with a measurement decides the objective.
 func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
-	methods := []VerificationMethod{
-		VerificationMethodManualInspection, VerificationMethodStructuralPDF, VerificationMethodBrowserTransition,
-		VerificationMethodTestSuite, VerificationMethodChildExit,
+	if len(verificationPredicates) == 0 {
+		t.Fatal("no registered verification predicates")
+	}
+	nondeciding := []VerificationMethod{VerificationMethodManualInspection, "undeclared"}
+	methods := slices.Clone(nondeciding)
+	for kind, rule := range verificationPredicates {
+		if rule.method == "" || rule.unmeasured == "" || rule.measured == nil || slices.Contains(nondeciding, rule.method) {
+			t.Fatalf("predicate %q lacks a deciding adapter or measurement contract", kind)
+		}
+		if !slices.Contains(methods, rule.method) {
+			methods = append(methods, rule.method)
+		}
 	}
 	for kind, predicate := range verificationPredicates {
 		o := VerificationObjective{SessionID: "session", TurnID: "turn", ItemID: "p1",
@@ -96,17 +101,17 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 			if method == VerificationMethodChildExit && predicate.method != VerificationMethodChildExit {
 				observed.Observed = "0"
 			}
-			got := string(o.Evaluate(o.Artifact, observed).Status)
-			want := "unverified"
+			got := o.Evaluate(o.Artifact, observed).Status
+			want := VerificationUnverified
 			if method == predicate.method {
-				want = "verified"
+				want = VerificationVerified
 			}
 			if got != want {
 				t.Errorf("%s observed by %s: %s, want %s", kind, method, got, want)
 			}
 			observed.Count, observed.Observed = 0, ""
 			if method == predicate.method {
-				if d := o.Evaluate(o.Artifact, observed); string(d.Status) != "unverified" || d.Reason != predicate.unmeasured {
+				if d := o.Evaluate(o.Artifact, observed); d.Status != VerificationUnverified || d.Reason != predicate.unmeasured {
 					t.Errorf("%s without a measurement: %+v", kind, d)
 				}
 			}
