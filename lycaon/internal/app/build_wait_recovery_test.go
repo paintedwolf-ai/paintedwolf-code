@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -543,7 +544,7 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	outcomeAdapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
 	outcome1, found1, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
 	testutil.FailErr(t, "lookup durable outcome after first boot", err)
-	if !found1 || outcome1.Status != "succeeded" || outcome1.Receipt == nil ||
+	if !found1 || !outcome1.Succeeded || outcome1.Receipt == nil ||
 		outcome1.Receipt.SavedPath != "@scratch/interrupted.txt" ||
 		outcome1.Receipt.RelPath != "interrupted.txt" ||
 		outcome1.Receipt.SHA256 != payloadSHA ||
@@ -553,7 +554,7 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	}
 
 	// Re-running production PhaseServe boot recovery must NOT double-charge quota
-	// and must keep the durable outcome for invRec.ID stable!
+	// and must keep the full decoded durable outcome for invRec.ID stable!
 	secondBoot, err := reg.Run(ctx, bootrecovery.PhaseServe)
 	testutil.FailErr(t, "second bootrecovery Run PhaseServe", err)
 	if degraded := secondBoot.Degraded(); len(degraded) != 0 {
@@ -566,8 +567,7 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	}
 	outcome2, found2, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
 	testutil.FailErr(t, "lookup durable outcome after second boot", err)
-	if !found2 || outcome2.Status != outcome1.Status || outcome2.ResponseBody != outcome1.ResponseBody ||
-		outcome2.Receipt == nil || outcome2.Receipt.SHA256 != outcome1.Receipt.SHA256 || outcome2.Receipt.Bytes != outcome1.Receipt.Bytes {
+	if !found2 || !reflect.DeepEqual(outcome2, outcome1) {
 		t.Fatalf("durable export outcome drifted across second boot:\nfirst:  %+v\nsecond: %+v", outcome1, outcome2)
 	}
 
