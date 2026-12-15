@@ -125,6 +125,12 @@ type ci06ChurnMode struct {
 	cadence           time.Duration
 }
 
+type ci06PubSnapshot struct {
+	fsContent int64
+	fsStruct  int64
+	observed  int64
+}
+
 type ci06WriterHandle struct {
 	stop            func()
 	waitStopped     func(t *testing.T)
@@ -135,6 +141,28 @@ type ci06WriterHandle struct {
 	observedEvents  atomic.Int64
 	errMu           sync.Mutex
 	err             error
+}
+
+func (w *ci06WriterHandle) snapshot() ci06PubSnapshot {
+	return ci06PubSnapshot{
+		fsContent: w.fsContentWrites.Load(),
+		fsStruct:  w.fsStructuralOps.Load(),
+		observed:  w.observedEvents.Load(),
+	}
+}
+
+func (w *ci06WriterHandle) publishAndAwaitCausal(structural bool, timeout time.Duration) bool {
+	before := w.snapshot()
+	w.triggerCausal()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		cur := w.snapshot()
+		if cur.fsContent > before.fsContent && (!structural || cur.fsStruct > before.fsStruct) && cur.observed > before.observed {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return false
 }
 
 func (w *ci06WriterHandle) setErr(err error) {
@@ -422,6 +450,13 @@ func awaitCI06WriterProgress(t *testing.T, label string, writer *ci06WriterHandl
 	})
 }
 
+func assertCI06FrozenOverlap(t *testing.T, label string, before, atRecipient ci06PubSnapshot, structural bool) {
+	t.Helper()
+	if atRecipient.fsContent <= before.fsContent || (structural && atRecipient.fsStruct <= before.fsStruct) || atRecipient.observed <= before.observed {
+		t.Fatalf("%s frozen recipient snapshot did not advance past release baseline: before=%+v atRecipient=%+v", label, before, atRecipient)
+	}
+}
+
 func runCI06CoordTurnUnderChurn(
 	t *testing.T,
 	sess *api.Session,
@@ -430,7 +465,7 @@ func runCI06CoordTurnUnderChurn(
 	mode ci06ChurnMode,
 	atBaseline <-chan struct{},
 	releaseBaseline func(),
-	getFirstHTTP func() (string, time.Time),
+	getFirstHTTP func() (string, time.Time, ci06PubSnapshot),
 	getBaselineCommit func() time.Time,
 ) {
 	t.Helper()
@@ -447,21 +482,15 @@ func runCI06CoordTurnUnderChurn(
 	awaitClosedBounded(t, "baseline scan active during coordinator admission", atBaseline, 15*time.Second)
 	awaitCI06WriterProgress(t, "writer fs edits and observed events during coordinator admission", writer, mode,
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
-	postRelFS := writer.fsContentWrites.Load()
-	postRelStruct := writer.fsStructuralOps.Load()
-	postRelObs := writer.observedEvents.Load()
+	releaseSnap := writer.snapshot()
 	releaseBaseline()
-	if mode.causal {
-		writer.triggerCausal()
-	}
 	testutil.FailErr(t, "coordinator turn under active churn", testutil.Receive(t, "coordinator turn completion", coordDone))
-	if mode.causal {
-		awaitCI06WriterProgress(t, "causal writer completed post-release publications through HTTP recipient", writer, mode,
-			postRelFS, postRelStruct, postRelObs)
-	}
 
-	firstBody, httpAt := getFirstHTTP()
+	firstBody, httpAt, httpPubSnap := getFirstHTTP()
 	assertCI06CommitToRecipientBound(t, "coordinator HTTP recipient", getBaselineCommit(), httpAt)
+	if mode.causal {
+		assertCI06FrozenOverlap(t, "coordinator HTTP recipient", releaseSnap, httpPubSnap, mode.structuralChurn)
+	}
 	if strings.Contains(firstBody, "synthetic-value-a-9901") || !strings.Contains(firstBody, "Status check") || strings.Contains(firstBody, `"cache_control"`) {
 		t.Fatalf("final serialized HTTP screening/cache check failed: %s", firstBody)
 	}
@@ -476,7 +505,8 @@ func runCI06CmdProbeUnderChurn(
 	cmdHoldArmed, cmdHoldReleased *atomic.Bool,
 	atCmdHold, cmdEnteredAwait <-chan struct{},
 	releaseCmdHold func(),
-	getCmdExecAt, getCmdCommitAt func() time.Time,
+	getCmdExec func() (time.Time, ci06PubSnapshot),
+	getCmdCommitAt func() time.Time,
 ) {
 	t.Helper()
 	cmdHoldArmed.Store(true)
@@ -510,27 +540,22 @@ func runCI06CmdProbeUnderChurn(
 	}
 	awaitCI06WriterProgress(t, "writer fs edits and observed events inside command admission window", writer, mode,
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
-	postRelFS := writer.fsContentWrites.Load()
-	postRelStruct := writer.fsStructuralOps.Load()
-	postRelObs := writer.observedEvents.Load()
+	releaseSnap := writer.snapshot()
 	cmdHoldReleased.Store(true)
 	releaseCmdHold()
-	if mode.causal {
-		writer.triggerCausal()
-	}
 	res := testutil.Receive(t, "command completion under active churn", cmdDone)
 	cmdResultAt := time.Now()
 	testutil.FailErr(t, "real command dispatch under active churn", res.err)
-	if mode.causal {
-		awaitCI06WriterProgress(t, "causal writer completed post-release publications through command execution", writer, mode,
-			postRelFS, postRelStruct, postRelObs)
-	}
 	if !strings.Contains(res.out, "command-probe-ok") {
 		t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
 	}
-	execAt, cCommit := getCmdExecAt(), getCmdCommitAt()
+	execAt, execPubSnap := getCmdExec()
+	cCommit := getCmdCommitAt()
 	assertCI06CommitToRecipientBound(t, "command actual execution", cCommit, execAt)
 	assertCI06CommitToRecipientBound(t, "command result receipt", cCommit, cmdResultAt)
+	if mode.causal {
+		assertCI06FrozenOverlap(t, "command handler entry", releaseSnap, execPubSnap, mode.structuralChurn)
+	}
 	if cmdResultAt.Sub(execAt) < 0 {
 		t.Fatalf("command result receipt preceded execution: exec=%v result=%v", execAt, cmdResultAt)
 	}
@@ -570,12 +595,17 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		repochange.CloseRoot(rootDir)
 	})
 
+	var writer *ci06WriterHandle
 	var cmdExecMu sync.Mutex
 	var cmdExecAt time.Time
+	var cmdExecPubSnap ci06PubSnapshot
 	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		cmdExecMu.Lock()
 		if cmdExecAt.IsZero() {
 			cmdExecAt = time.Now()
+			if writer != nil {
+				cmdExecPubSnap = writer.snapshot()
+			}
 		}
 		cmdExecMu.Unlock()
 		return f.Runtime.Run(ctx, "command", args, tc)
@@ -598,10 +628,14 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	var bodyMu sync.Mutex
 	var recordedBodies []string
 	var firstHTTPAt time.Time
+	var firstHTTPPubSnap ci06PubSnapshot
 	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
 		bodyMu.Lock()
 		if len(recordedBodies) == 0 {
 			firstHTTPAt = time.Now()
+			if writer != nil {
+				firstHTTPPubSnap = writer.snapshot()
+			}
 		}
 		recordedBodies = append(recordedBodies, body)
 		bodyMu.Unlock()
@@ -618,7 +652,7 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		})
 	}
 
-	writer := startCI06MovingTreeWriter(t, rootDir, mode)
+	writer = startCI06MovingTreeWriter(t, rootDir, mode)
 	atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
 	releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
 	t.Cleanup(releaseBaseline)
@@ -633,10 +667,12 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	var baselineCommitAt, cmdCommitAt time.Time
 	var stepFailure string
 	files.index.onStep = func(rec credentialStepRecord) {
+		var causalBarrierNeeded bool
 		stepMu.Lock()
 		if rec.SelectedScope == scopeWholeWalk && baselineCommitAt.IsZero() {
 			if rec.Result == observability.PhaseResultOK {
 				baselineCommitAt = time.Now()
+				causalBarrierNeeded = mode.causal
 			} else if stepFailure == "" {
 				stepFailure = fmt.Sprintf("baseline step failed with result %q", rec.Result)
 			}
@@ -644,12 +680,21 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		if cmdHoldEntered.Load() && cmdHoldReleased.Load() && rec.SelectedScope == scopeDelta && cmdCommitAt.IsZero() {
 			if rec.Result == observability.PhaseResultOK {
 				cmdCommitAt = time.Now()
+				causalBarrierNeeded = mode.causal
 			} else if stepFailure == "" {
 				stepFailure = fmt.Sprintf("command held delta step failed with result %q", rec.Result)
 			}
 		}
 		stepMu.Unlock()
-		if mode.causal {
+		if causalBarrierNeeded {
+			if !writer.publishAndAwaitCausal(mode.structuralChurn, 5*time.Second) {
+				stepMu.Lock()
+				if stepFailure == "" {
+					stepFailure = "causal writer did not complete post-release publication before recipient"
+				}
+				stepMu.Unlock()
+			}
+		} else if mode.causal {
 			writer.triggerCausal()
 		}
 	}
@@ -674,13 +719,13 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	deps := buildCI06PromptLoopDeps(coordProvider)
 
 	runCI06CoordTurnUnderChurn(t, sess, deps, writer, mode, atBaseline, releaseBaseline,
-		func() (string, time.Time) {
+		func() (string, time.Time, ci06PubSnapshot) {
 			bodyMu.Lock()
 			defer bodyMu.Unlock()
 			if len(recordedBodies) != 1 {
 				t.Fatalf("recorded HTTP bodies = %d, want 1", len(recordedBodies))
 			}
-			return recordedBodies[0], firstHTTPAt
+			return recordedBodies[0], firstHTTPAt, firstHTTPPubSnap
 		},
 		func() time.Time {
 			stepMu.Lock()
@@ -692,10 +737,10 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		},
 	)
 	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
-		func() time.Time {
+		func() (time.Time, ci06PubSnapshot) {
 			cmdExecMu.Lock()
 			defer cmdExecMu.Unlock()
-			return cmdExecAt
+			return cmdExecAt, cmdExecPubSnap
 		},
 		func() time.Time {
 			stepMu.Lock()
