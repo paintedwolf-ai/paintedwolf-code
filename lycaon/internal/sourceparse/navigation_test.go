@@ -1,12 +1,19 @@
 package sourceparse
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 func navigationFile(lang, path string, src []byte) graph.File {
@@ -78,6 +85,65 @@ func TestNavigationRejectsUnadmittedAndIncompleteInput(t *testing.T) {
 		done()
 		if err == nil || len(syn.Nodes) > 0 || facts.HasTagger || len(facts.Calls) > 0 {
 			t.Fatalf("published partial %q: %v", source, err)
+		}
+	}
+}
+
+// Either visitor can win the sealed cohort. Only a child already released
+// by the navigation-only reader can require a second projection.
+func TestOverlappingNavigationChecksChildHealth(t *testing.T) {
+	for _, lang := range []string{"vue", "html"} {
+		for _, healthy := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/healthy=%v", lang, healthy), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					code := "function f(){g()}"
+					if !healthy {
+						code = "function ("
+					}
+					src := []byte("<script setup>" + code + "</script>")
+					file := navigationFile(lang, "index."+lang, src)
+					var hosts, children atomic.Int32
+					gate := make(chan struct{})
+					p := New()
+					owner := p.Scope(tsparse.WithParseObserver(t.Context(), func(_ *ts.Language, b []byte) {
+						if bytes.Equal(b, src) {
+							hosts.Add(1)
+							<-gate
+						} else {
+							children.Add(1)
+						}
+					}))
+					cache := graph.NewCacheWithBudget(nil)
+					defer cache.Close()
+					ctx, release, err := cache.BeginProjection(owner, "root", file.Size, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer release()
+					entry := filekind.GrammarForPath(file.Path)
+					var navErr, projectionErr error
+					var syn graph.Syntax
+					var facts repomap.TreeFacts
+					go func() {
+						navErr = repomap.BorrowFacts(owner, *entry, src, repomap.NavigationFacts, func(*ts.Tree, repomap.TreeFacts) error { return nil })
+					}()
+					synctest.Wait()
+					go func() { syn, facts, projectionErr = p.ParseNavigation(ctx, file, src) }()
+					synctest.Wait()
+					close(gate)
+					synctest.Wait()
+					if hosts.Load() != 1 || children.Load() < 1 || children.Load() > 2 {
+						t.Fatalf("host=%d children=%d", hosts.Load(), children.Load())
+					}
+					if healthy {
+						if navErr != nil || projectionErr != nil || len(facts.Calls) == 0 || len(syn.Nodes) == 0 {
+							t.Fatalf("shared result nav=%v projection=%v calls=%v nodes=%d", navErr, projectionErr, facts.Calls, len(syn.Nodes))
+						}
+					} else if projectionErr == nil || len(syn.Nodes) > 0 || facts.HasTagger {
+						t.Fatal("invalid script admitted by overlapping navigation")
+					}
+				})
+			})
 		}
 	}
 }

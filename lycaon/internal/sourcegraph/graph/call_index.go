@@ -182,22 +182,30 @@ func (s *Source) LookupCalls(ctx context.Context, scope Identity, target CallTar
 	if err := s.valid(ctx); err != nil {
 		return CallResult{}, err
 	}
+	r, err := s.calls.result(scope, target, limit)
+	if err != nil {
+		return CallResult{}, err
+	}
+	if err := s.valid(ctx); err != nil {
+		return CallResult{}, err
+	}
+	return r, nil
+}
+
+func (x *callIndex) result(scope Identity, target CallTarget, limit int) (CallResult, error) {
 	if limit < 1 || limit > MaxCallSites {
 		return CallResult{}, ErrLimit
 	}
 	r := CallResult{Scope: scope}
 	switch {
-	case s.calls == nil:
+	case x == nil:
 		r.Reason = "unprepared"
-	case target.Path == "" || target.Name == "" || len(target.Digest) != 64 || target.StartByte < 0 || target.EndByte <= target.StartByte:
+	case len(target.Path) > MaxFileBytes || len(target.Name) > MaxFileBytes || len(target.Language) > MaxFileBytes || target.Path == "" || target.Name == "" || len(target.Digest) != 64 || target.StartByte < 0 || target.EndByte <= target.StartByte:
 		r.Reason = "invalid_target"
 	case providers[target.Language].calls == "":
 		r.Reason = "unsupported"
 	default:
-		r = s.calls.lookup(scope, target, limit)
-	}
-	if err := s.valid(ctx); err != nil {
-		return CallResult{}, err
+		r = x.lookup(scope, target, limit)
 	}
 	return r, nil
 }

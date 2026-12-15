@@ -141,7 +141,11 @@ func markdownTags(src []byte, scope FactScope) tagParseResult {
 			})
 		}
 	}
-	out.facts.Units = normalizeStructuralUnits(out.facts.Units)
+	units, overflow := normalizeStructuralUnits(out.facts.Units)
+	if overflow {
+		return tagParseResult{failure: unitLimit("markdown", len(src))}
+	}
+	out.facts.Units = units
 	return out
 }
 

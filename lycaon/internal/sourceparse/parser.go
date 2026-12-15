@@ -61,9 +61,14 @@ func (p *Parser) Scope(ctx context.Context) context.Context {
 	return p.FreshScope(ctx)
 }
 
+type observerKey struct{ parser *Parser }
+
 // FreshScope starts an independent acquisition for a new authorized generation.
 func (p *Parser) FreshScope(ctx context.Context) context.Context {
-	ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
+	if ctx.Value(observerKey{p}) == nil {
+		ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
+		ctx = context.WithValue(ctx, observerKey{p}, true)
+	}
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 

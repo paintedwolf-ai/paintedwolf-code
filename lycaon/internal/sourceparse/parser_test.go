@@ -140,5 +140,23 @@ func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
 	if _, err := p.Parse(t.Context(), graph.File{Path: "app.tsx", Lang: "typescript"}, []byte(code)); err == nil || p.ParseCount() != 0 {
 		t.Fatal("accepted TSX as TypeScript")
 	}
-	bindingCase{"javascript", workspace{"app.jsx": code}, "app.jsx", "f()", "app.jsx", "function f", 0, 0}.check(t)
+	for _, path := range []string{"app.jsx", "app.js"} {
+		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: "javascript"}, []byte(code))
+		testutil.FailErr(t, "parse JSX", err)
+		if syn.Malformed || !slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == "call_expression" && code[n.Start:n.End] == "f()" }) {
+			t.Fatalf("lost JSX expression or byte coordinates for %s: %+v", path, syn)
+		}
+	}
+}
+
+func TestFreshScopeCountsEachParseOnce(t *testing.T) {
+	p := New()
+	var independent atomic.Int32
+	ctx := tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { independent.Add(1) })
+	ctx = p.FreshScope(p.FreshScope(p.Scope(ctx)))
+	_, err := p.Parse(ctx, graph.File{Path: "fresh.py", Lang: "python"}, []byte("a=1\n"))
+	testutil.FailErr(t, "fresh projection", err)
+	if p.ParseCount() != 1 || independent.Load() != 1 {
+		t.Fatalf("parser=%d independent=%d", p.ParseCount(), independent.Load())
+	}
 }

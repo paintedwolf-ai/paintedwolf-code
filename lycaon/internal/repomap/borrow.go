@@ -19,6 +19,7 @@ const (
 )
 
 type analysisKey struct{}
+type activeHostKey struct{}
 type analysisScope struct {
 	parent                  context.Context
 	mu                      sync.Mutex
@@ -83,9 +84,9 @@ func AttachAnalysisScope(child, owner context.Context, version string) (context.
 // end are the half-open host byte range. Release belongs to the host.
 type RegionVisitor func(start, end int, language string, tree *gotreesitter.Tree, facts TreeFacts) error
 
-// BorrowNavigation also visits child trees as this request derives navigation.
-// When a peer already produced navigation, its child trees have been released.
-// Consumers needing richer facts may acquire only the missing child ranges.
+// BorrowNavigation visits each mapped child before visiting the host.
+// If a peer already derived navigation, only the released child trees are
+// reacquired, under the same parse limits and observation as the cold path.
 func BorrowNavigation(ctx context.Context, entry grammars.LangEntry, src []byte, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {
 	return borrowFacts(ctx, entry, src, NavigationFacts, region, visit)
 }
@@ -118,11 +119,15 @@ func borrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 		}
 		return group.borrow(ctx, entry, src, slot, scope, region, visit)
 	}
+	return borrowDirect(ctx, entry, src, scope, region, visit, nil)
+}
+
+func borrowDirect(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error, owner *analysisScope) error {
 	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 	if err != nil {
 		return err
 	}
-	defer tree.Release()
+	defer owner.release(tree)
 	requested := scope
 	if region != nil {
 		requested = DefinitionFacts
@@ -180,7 +185,7 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	if err := s.parent.Err(); err != nil {
 		return err
 	}
-	if err := w.consume(ctx, entry.Name, slot, scope, region, visit); err != nil {
+	if err := w.consume(context.WithValue(ctx, activeHostKey{}, s), entry.Name, slot, scope, region, visit); err != nil {
 		return err
 	}
 	return s.parent.Err()
@@ -240,15 +245,21 @@ func (s *analysisScope) drop(key borrowKey, w *borrowWork, size int) {
 	w.cancel()
 	<-w.done
 	if w.tree != nil {
-		w.tree.Release()
+		s.release(w.tree)
 	}
 	s.mu.Lock()
-	if w.tree != nil {
-		s.releases++
-	}
 	s.active--
 	s.bytes -= size
 	s.mu.Unlock()
+}
+
+func (s *analysisScope) release(tree *gotreesitter.Tree) {
+	tree.Release()
+	if s != nil {
+		s.mu.Lock()
+		s.releases++
+		s.mu.Unlock()
+	}
 }
 
 func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {
@@ -274,6 +285,14 @@ func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot,
 				return failure
 			}
 			w.nav = &facts
+		} else if region != nil && (name == "html" || name == "vue") {
+			// A prior visitor could not retain the child trees. Run the
+			// canonical region walk on this live host for the new visitor,
+			// including its own syntax health and admission checks.
+			_, child := extractStructuralUnits(ctx, name, w.tree.Language(), w.tree, w.tree.Source(), selected.Definitions, region)
+			if child.failure != nil {
+				return child.failure
+			}
 		}
 		selected = w.nav
 	}
