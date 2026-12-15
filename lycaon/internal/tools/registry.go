@@ -284,7 +284,8 @@ type InvocationTurn struct {
 	// Nil leaves non-model callers unconstrained; empty permits no tools.
 	TurnOfferedToolNames []string
 	// TurnOfferedToolSchemas freezes argument shapes from the model request.
-	TurnOfferedToolSchemas map[string]map[string]any
+	TurnOfferedToolSchemas  map[string]map[string]any
+	TurnOfferedToolBindings map[string]string
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
@@ -586,6 +587,34 @@ func (m ToolMeta) IsMCP() bool {
 		return true
 	}
 	return strings.HasPrefix(strings.TrimSpace(m.Name), "mcp_")
+}
+
+// BindingIdentity distinguishes providers behind the same tool name.
+func (m ToolMeta) BindingIdentity() (string, bool) {
+	if !m.IsMCP() {
+		return "", true
+	}
+	id := strings.TrimSpace(m.SourceID)
+	if id == "" {
+		return "", false
+	}
+	return ToolSourceMCP + ":" + id, true
+}
+
+// RejectBinding keeps a replacement provider from inheriting an offered call.
+func (turn InvocationTurn) RejectBinding(meta ToolMeta) *toolrejection.ToolReject {
+	if turn.TurnOfferedToolNames == nil && turn.TurnOfferedToolBindings == nil {
+		return nil
+	}
+	id, ok := turn.TurnOfferedToolBindings[meta.Name]
+	current, known := meta.BindingIdentity()
+	if ok && known && id == current {
+		return nil
+	}
+	return &toolrejection.ToolReject{
+		Code: "TOOL_NOT_OFFERED", FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
+		Data: map[string]any{"tool": meta.Name, "surface": turn.TurnSurfaceID, "tool_loadable": false},
+	}
 }
 
 // Invocation is the immutable action envelope passed to a subsystem owner.

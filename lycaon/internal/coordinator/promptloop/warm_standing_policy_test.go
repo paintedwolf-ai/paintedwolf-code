@@ -237,18 +237,14 @@ func (h *warmStandingHarness) buildTurn(t *testing.T, iter int, label string) co
 	t.Helper()
 	turn, err := h.loop.Model.buildTurnRequest(context.Background(), h.sess, h.sess.ID, nil, prompts.CoordinatorProfileID, iter, 12, false, h.st)
 	testutil.FailErr(t, label, err)
+	h.st.turnToolPlan = turn.ToolPlan
 	return turn
 }
 
 func (h *warmStandingHarness) toolContext(turn coordinatorTurnRequest) tools.ToolContext {
-	return tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: prompts.CoordinatorProfileID},
-		Turn: tools.InvocationTurn{
-			TurnSurfaceID:        turn.SurfaceID,
-			TurnToolPlan:         turn.ToolPlan,
-			TurnOfferedToolNames: slices.Clone(h.st.offeredToolNames),
-		},
-	}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: prompts.CoordinatorProfileID}}
+	applyTurnStateToToolContext(context.Background(), &tc, nil, turn.SurfaceID, h.st)
+	return tc
 }
 
 func (h *warmStandingHarness) assertToolDenied(t *testing.T, turn coordinatorTurnRequest, callID, name, msgID string, wantInvoked int) {
@@ -259,6 +255,33 @@ func (h *warmStandingHarness) assertToolDenied(t *testing.T, turn coordinatorTur
 	}
 	if h.invoked[name] != wantInvoked {
 		t.Fatalf("tool %q invocation count = %d, want %d", name, h.invoked[name], wantInvoked)
+	}
+}
+
+func TestStandingGrantCannotCrossProviderRebind(t *testing.T) {
+	h := newWarmStandingHarness(t)
+	const name = "mcp_alpha"
+	first := h.buildTurn(t, 0, "initial tool offer")
+	if !slices.Contains(offeredNames(first.Req.Tools), name) {
+		t.Fatal("missing first binding")
+	}
+	base := h.toolContext(first)
+	def, _ := h.reg.Definition(name)
+	def.Meta.SourceID = "replacement"
+	testutil.FailErr(t, "republish", h.reg.RegisterDefinition(def))
+	h.loop.Context.Deps.RefreshToolContext = func(context.Context, *api.Session, inject.Machine) (tools.ToolContext, error) {
+		return tools.ToolContext{Identity: base.Identity, Turn: tools.InvocationTurn{TurnOfferedToolBindings: map[string]string{name: "mcp:replacement"}}}, nil
+	}
+	refreshed, err := h.loop.Batch.toolContextForCall(t.Context(), h.sess, base, inject.Machine{})
+	testutil.FailErr(t, "refresh", err)
+	call := api.ToolCall{ID: "stale", Name: name, Args: map[string]any{}}
+	res := h.loop.Tools.executeToolCall(t.Context(), h.sess, h.sess.ID, "run", nil, call, refreshed, nil, 0, "assistant", api.CoordinatorRunContext{})
+	if res.facts.PrimaryCode() != "TOOL_NOT_OFFERED" || h.invoked[name] != 0 || res.receipt != nil {
+		t.Fatalf("rebound tool inherited invocation: %+v", res)
+	}
+	next := h.buildTurn(t, 1, "reconcile replacement")
+	if h.ledger.Loadable(h.sess.ID, name) || slices.Contains(offeredNames(next.Req.Tools), name) {
+		t.Fatal("replacement inherited standing")
 	}
 }
 
@@ -528,9 +551,9 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Identities: map[string]string{
-			mcpPermitted.Name:     loading.ToolIdentity(mcpPermitted),
-			mcpRevoked.Name:       loading.ToolIdentity(mcpRevoked),
-			mcpAlwaysRevoked.Name: loading.ToolIdentity(mcpAlwaysRevoked),
+			mcpPermitted.Name:     "mcp:" + mcpPermitted.SourceID,
+			mcpRevoked.Name:       "mcp:" + mcpRevoked.SourceID,
+			mcpAlwaysRevoked.Name: "mcp:" + mcpAlwaysRevoked.SourceID,
 		},
 		Loadable: loadable,
 		Boundary: turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
@@ -590,9 +613,10 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
 		Turn: tools.InvocationTurn{
-			TurnSurfaceID:        afterTurn.SurfaceID,
-			TurnToolPlan:         afterTurn.ToolPlan,
-			TurnOfferedToolNames: slices.Clone(st.offeredToolNames),
+			TurnSurfaceID:           afterTurn.SurfaceID,
+			TurnToolPlan:            afterTurn.ToolPlan,
+			TurnOfferedToolNames:    slices.Clone(st.offeredToolNames),
+			TurnOfferedToolBindings: st.offeredToolBindings,
 		},
 	}
 	deniedRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-revoked-mcp", Name: "mcp_github_revoked", Args: map[string]any{}}, tctx, nil, 0, "a1", api.CoordinatorRunContext{})

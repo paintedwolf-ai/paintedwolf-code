@@ -21,13 +21,16 @@ func (m *Service) ReconcileStandingTools(ctx context.Context, sess *api.Session,
 	}
 	ids := make(map[string]string, len(permitted))
 	for _, meta := range permitted {
-		ids[strings.TrimSpace(meta.Name)] = ToolIdentity(meta)
+		if id, known := meta.BindingIdentity(); known {
+			ids[strings.TrimSpace(meta.Name)] = id
+		}
 	}
 	var unavailable, revoked []turnload.Load
 	for _, load := range standing.Tools {
 		if registry != nil {
 			def, ok := registry.Definition(load.Tool)
-			if !ok || ToolIdentity(def.Meta) != load.Identity {
+			id, known := def.Meta.BindingIdentity()
+			if !ok || !known || id != load.Identity {
 				unavailable = append(unavailable, load)
 				continue
 			}

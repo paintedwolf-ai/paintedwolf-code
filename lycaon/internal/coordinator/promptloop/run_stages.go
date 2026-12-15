@@ -74,6 +74,7 @@ type turnStreamState struct {
 	// offeredToolNames distinguishes unstamped requests from an empty tool set.
 	offeredToolNames      []string
 	offeredToolSchemas    map[string]map[string]any
+	offeredToolBindings   map[string]string
 	coordinatorFrameReady bool
 	// reader projects the last request; it is invalid when its host facts
 	// could not be established.

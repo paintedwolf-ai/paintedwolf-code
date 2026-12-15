@@ -178,6 +178,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
+	refreshed.Turn.TurnOfferedToolBindings = maps.Clone(base.Turn.TurnOfferedToolBindings)
 	refreshed.Turn.Reader = base.Turn.Reader
 	refreshed.Source.ModelSourceContext = base.Source.ModelSourceContext
 	refreshed.Source.AskMode = base.Source.AskMode
@@ -268,6 +269,7 @@ func applyTurnStateToToolContext(
 	baseToolCtx.Turn.TurnPrograms = st.turnPrograms
 	baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
 	baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
+	baseToolCtx.Turn.TurnOfferedToolBindings = maps.Clone(st.offeredToolBindings)
 	baseToolCtx.Turn.Reader = st.reader
 	baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
 	return tools.WithAgentPolicy(ctx, st.output.policyCheck), frame, st.machine

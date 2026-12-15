@@ -261,7 +261,7 @@ func (l *toolInvocations) executeToolCall(
 	toolCtx.Effects.ArgsMalformed = tc.ArgsMalformed
 	toolCtx.Identity.ToolCallID = tc.ID
 	if toolCtx.Turn.TurnOfferedToolNames != nil && !slices.Contains(toolCtx.Turn.TurnOfferedToolNames, tc.Name) {
-		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, unofferedToolCode(tc.Name, toolCtx.Turn.TurnSurfaceID), nil))
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, "TOOL_NOT_OFFERED", nil))
 	}
 	// The active turn compile determines whether the definition is reachable.
 	if !surfaceAllowsTool(toolCtx.Turn.TurnToolPlan, toolCtx.Turn.TurnSurfaceID, tc.Name) {
@@ -275,6 +275,9 @@ func (l *toolInvocations) executeToolCall(
 	def, ok := l.Context.Deps.Tools.Definition(tc.Name)
 	if !ok {
 		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, toolrejection.ToolOwnerFailedCode, nil))
+	}
+	if reject := toolCtx.Turn.RejectBinding(def.Meta); reject != nil {
+		return refusedInvocation(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, reject.Code, nil))
 	}
 	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {

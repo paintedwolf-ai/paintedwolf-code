@@ -71,10 +71,6 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 	return plan.Compiled() && plan.Addressable(toolName)
 }
 
-func unofferedToolCode(_, _ string) string {
-	return "TOOL_NOT_OFFERED"
-}
-
 func offSurfaceCode(toolName, _ string) string {
 	if toolcontract.MutatesContent(toolName) {
 		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
@@ -353,12 +349,12 @@ func (l *promptContext) resolveMCPMetas(ctx context.Context, sess *api.Session, 
 	if l.Deps.MCPAlwaysLoad != nil {
 		modes = l.Deps.MCPAlwaysLoad(ctx, sess)
 	}
-	if !ask && len(modes) == 0 {
-		return metas
-	}
 	out := make([]tools.ToolMeta, 0, len(metas))
 	for _, meta := range metas {
 		if meta.IsMCP() {
+			if _, known := meta.BindingIdentity(); !known {
+				continue
+			}
 			if always, enabled := modes[meta.SourceID]; enabled {
 				meta.AlwaysLoad = always
 			} else if ask {
