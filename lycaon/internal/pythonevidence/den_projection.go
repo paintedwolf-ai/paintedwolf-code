@@ -322,7 +322,7 @@ func LandedFileCount(pubs []pythondocuments.PublicationRecord) int {
 			continue
 		}
 		switch pub.Operation {
-		case "create", "write", "delete", "move":
+		case "create", "write", "delete", "move", "set_times":
 			key := pythondocuments.CanonicalKeyOf(pub.Target)
 			seen[fileKey{rootID: key.RootID, relPath: key.RelPath}] = struct{}{}
 		}

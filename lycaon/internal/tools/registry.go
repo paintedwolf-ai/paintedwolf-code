@@ -375,6 +375,9 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// BoundPython preserves host-bound Python cwd and script targets across the
+	// approval pause so execution revalidates the exact reviewed identity.
+	BoundPython any `json:"-"`
 }
 
 // InvocationSocket carries socket permits.

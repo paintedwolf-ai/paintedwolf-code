@@ -1,12 +1,18 @@
 package toolhost
 
 import (
+	"context"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
 func TestPythonResponsePlaceCollectors(t *testing.T) {
@@ -35,4 +41,95 @@ func TestPythonResponsePlaceCollectors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
+	imageDir := strings.TrimSpace(os.Getenv("PW_PORTABLE_PYTHON_IMAGE_DIR"))
+	if imageDir == "" {
+		t.Skip("PW_PORTABLE_PYTHON_IMAGE_DIR not set; skipping production toolhost outside-path test")
+	}
+
+	ctx := context.Background()
+	svc, err := portablepython.NewService(ctx, portablepython.ServiceConfig{
+		ImageDir:    imageDir,
+		Backend:     pythonruntime.BackendWazeroCompiler,
+		ScratchRoot: t.TempDir(),
+	})
+	testutil.FailErr(t, "new portablepython service", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+
+	runner := &portablePythonRunner{}
+	runner.SetService(svc)
+
+	repoDir := t.TempDir()
+	apiDir := t.TempDir()
+	scratchDir := t.TempDir()
+
+	baseTC := func(out *tools.ToolInvocationOut) tools.ToolContext {
+		return tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-toolhost-outside", ProjectID: "proj-1", ToolCallID: "call-1"},
+			Source: tools.InvocationSource{
+				ActiveRootID: "r-api",
+				Roots: []projectroot.RootRef{
+					{ID: "r-repo", Label: "repo", Variable: "repo", Path: repoDir},
+					{ID: "r-api", Label: "api", Variable: "api", Path: apiDir},
+				},
+			},
+			Host:    tools.InvocationHost{SessionScratchDir: scratchDir},
+			Effects: tools.InvocationEffects{Out: out},
+		}
+	}
+
+	t.Run("direct_python_populates_outside_paths_and_active_first_folders", func(t *testing.T) {
+		out := &tools.ToolInvocationOut{}
+		tc := baseTC(out)
+		_, err := runner.Run(ctx, map[string]any{
+			"code": "for p in ('/etc/passwd', '/var/log/a.log'):\n    try:\n        open(p)\n    except OSError:\n        pass\n",
+		}, tc)
+		testutil.FailErr(t, "direct python run", err)
+		got := out.Facts.PythonOutsidePaths
+		if got.Empty() || got.Summary.Attempts < 2 || len(got.Summary.Samples) != 2 {
+			t.Fatalf("direct python outside paths = %+v", got)
+		}
+		if got.Summary.Samples[0].Path != "/etc/passwd" || got.Summary.Samples[1].Path != "/var/log/a.log" {
+			t.Fatalf("direct python sample order = %+v", got.Summary.Samples)
+		}
+		wantVars := []string{"api", "repo", "scratch"}
+		if !reflect.DeepEqual(got.FolderVars, wantVars) {
+			t.Fatalf("direct python FolderVars = %v, want %v", got.FolderVars, wantVars)
+		}
+	})
+
+	t.Run("managed_command_aggregates_multiple_python_runs", func(t *testing.T) {
+		programOut := &tools.ToolInvocationOut{}
+		for _, code := range []string{
+			"try:\n    open('/etc/hosts')\nexcept OSError:\n    pass\n",
+			"try:\n    open('/etc/hosts')\nexcept OSError:\n    pass\ntry:\n    open('/opt/extra.txt')\nexcept OSError:\n    pass\n",
+		} {
+			stageOut := &tools.ToolInvocationOut{}
+			_, err := runner.ExecuteCommand(ctx, command.PythonExecutionRequest{
+				ToolCtx:  baseTC(stageOut),
+				Mode:     pythonruntime.ModeCode,
+				Code:     code,
+				CWD:      apiDir,
+				ReadOnly: true,
+			})
+			testutil.FailErr(t, "managed python execute", err)
+			programOut.MergeChild(stageOut, tools.MergeStageOK)
+		}
+		callOut := &tools.ToolInvocationOut{}
+		callOut.MergeChild(programOut, tools.MergeProgram)
+
+		got := callOut.Facts.PythonOutsidePaths
+		if got.Empty() || got.Summary.Attempts < 3 || len(got.Summary.Samples) != 2 {
+			t.Fatalf("managed command outside paths = %+v", got)
+		}
+		if got.Summary.Samples[0].Path != "/etc/hosts" || got.Summary.Samples[1].Path != "/opt/extra.txt" {
+			t.Fatalf("managed command sample order = %+v", got.Summary.Samples)
+		}
+		wantVars := []string{"api", "repo", "scratch"}
+		if !reflect.DeepEqual(got.FolderVars, wantVars) {
+			t.Fatalf("managed command FolderVars = %v, want %v", got.FolderVars, wantVars)
+		}
+	})
 }

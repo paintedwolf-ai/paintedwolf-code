@@ -8167,9 +8167,11 @@ export interface components {
          *     continuation; retrying the same query advances it.
          *     `symbol_budget`: a terminal declaration resource bound stopped discovery,
          *     so more declarations may match; retrying alone does not resolve it.
+         *     `watch_unproven`: a resumed multi-page scan continued without complete
+         *     ordered watch coverage, so changes on earlier pages may not be reflected.
          * @enum {string}
          */
-        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget";
+        SearchIssueReason: "result_limit" | "executor_error" | "files_skipped" | "time_budget" | "catalog_warming" | "catalog_incomplete" | "catalog_bounded" | "catalog_failed" | "catalog_refresh_failed" | "catalog_refreshing" | "index_warming" | "symbol_pending" | "symbol_budget" | "watch_unproven";
         SearchIssue: {
             executor: string;
             reason: components["schemas"]["SearchIssueReason"];

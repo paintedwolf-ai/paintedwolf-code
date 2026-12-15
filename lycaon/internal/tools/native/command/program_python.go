@@ -136,9 +136,9 @@ func runManagedPython(
 		})
 	}
 	cwd := frame.Cwd()
-	rootID, rel := cwd.Root.ID, cwd.ScopeRel
-	if root, scopedRel, ok := tc.SourceLocation(cwd.Abs); ok {
-		rootID, rel = root.ID, scopedRel
+	rootID := cwd.Root.ID
+	if root, _, ok := tc.SourceLocation(cwd.Abs); ok {
+		rootID = root.ID
 	}
 	env := make(map[string]string, len(request.Environment))
 	for _, entry := range request.Environment {
@@ -150,7 +150,7 @@ func runManagedPython(
 		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
 		RootPath: cwd.Root.Path,
 		RootID:   rootID,
-		CWD:      rel,
+		CWD:      cwd.Abs,
 		Env:      env,
 		Stdin:    streams.Input,
 		ToolCtx:  tc,

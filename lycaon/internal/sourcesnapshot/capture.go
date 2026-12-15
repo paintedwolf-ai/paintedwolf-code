@@ -319,7 +319,14 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 
 // applyDelta surveys changed subtrees and removes vanished paths.
 func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, paths []string) error {
-	for _, rel := range collapsePaths(paths) {
+	resolved, reason, err := resolveDeltaPaths(ctx, s, c, paths)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return s.resurvey(ctx, req, c, SurveyPhaseResurvey, reason)
+	}
+	for _, rel := range resolved {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
