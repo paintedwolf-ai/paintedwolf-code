@@ -161,12 +161,15 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
 		if reason := deps.reason(); reason != "" {
 			s.result.Partial = true
-			fmt.Fprintf(s.store.in.Stderr, "partial %.120s; inspect SELECT * FROM coverage WHERE complete=0;\n", reason)
+			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s\n", s.statements, reason)
 		}
 		return nil
 	})
 	if err == nil {
 		return s.advancePrefix("sql", text, s.result.Evidence[start:])
+	}
+	if s.statements == 1 && len(s.opts.Statements) == 1 && strings.TrimSpace(text) == strings.TrimSpace(s.opts.Statements[0]) && Kind(err) == UnknownObject {
+		return s.lookupFailure(toks, err)
 	}
 	return err
 }
@@ -210,7 +213,8 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 			return errors.New("truncated write output")
 		}
 		s.result.Partial = true
-		fmt.Fprintln(s.store.in.Stderr, "output truncated")
+		s.result.OutputTruncated = true
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: output truncated\n", s.statements)
 	}
 	return nil
 }

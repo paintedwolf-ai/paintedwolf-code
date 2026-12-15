@@ -142,7 +142,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	}
 	s.store.releaseWriter()
 	if commit.Partial {
-		fmt.Fprintf(s.store.in.Stderr, "committed partial generation %d; inspect SELECT * FROM howl.investigation_sources;\n", commit.Generation)
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: committed partial generation %d\n", commit.Generation)
 	}
 	return errors.Join(s.flush(ctx), s.store.deliverIntents(ctx))
 }

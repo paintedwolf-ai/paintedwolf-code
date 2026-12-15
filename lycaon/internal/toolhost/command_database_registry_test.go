@@ -173,16 +173,7 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture,
 			t.Fatalf("%s: %+v", probe.script, outcome)
 		}
 	}
-	for _, query := range []string{`sqlite3 "$db/root.db" 'create table x(i)'`, `printf 'select 1;create table y(i);' | sqlite3 "$db/root.db"`} {
-		raw, err := f.Call(t, ctx, query)
-		if err == nil {
-			var outcome command.ProgramOutcome
-			testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &outcome))
-			if outcome.Status == 0 {
-				t.Fatal("write passed in Ask", query)
-			}
-		}
-	}
+	exerciseDatabaseRecovery(t, ctx, f)
 	if state := f.Executions(t); state["command"] != "" || state["sqlite3"] == "" {
 		t.Fatalf("owner receipts: %v", state)
 	}

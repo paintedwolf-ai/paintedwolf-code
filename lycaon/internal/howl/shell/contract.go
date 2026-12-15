@@ -56,10 +56,11 @@ type Lease struct {
 }
 
 type Result struct {
-	Status   int
-	Partial  bool
-	Commits  []Commit
-	Evidence []Source
+	Status          int
+	Partial         bool
+	OutputTruncated bool
+	Commits         []Commit
+	Evidence        []Source
 }
 
 type Commit struct {

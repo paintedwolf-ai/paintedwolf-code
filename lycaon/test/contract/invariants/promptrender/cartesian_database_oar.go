@@ -37,22 +37,32 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 		return fmt.Errorf("database program revocation lacks a callable command control")
 	}
 	for _, cell := range cells {
-		for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.UnknownObject, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished} {
+		for _, variant := range databaseStops() {
 			for _, committed := range []bool{false, true} {
-				result := shell.Result{Status: 1}
+				result := shell.Result{Status: 1, Partial: variant.partial}
 				if committed {
 					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
 				}
-				rejection := toolhost.DatabaseStop(kind, &shell.StatementError{Index: 3, Err: errors.New("secret-error")}, result)
-				if kind == shell.UnknownObject && !committed {
-					rejection.DatabaseDiscovery = func(context.Context, string, string) string { return "@db/visible.db" }
+				index := 1
+				if committed || variant.partial {
+					index = 3
+				}
+				rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
+				rejection.Data["database_discovery"] = "@db/hidden-label.db"
+				rejection.Data["database_relation"] = "hidden_table"
+				if variant.command != "" && !committed {
+					rejection.DatabaseDiscovery = func(context.Context, string, string) (string, string) {
+						if variant.revoked {
+							return "", ""
+						}
+						return "@db/visible.db", variant.relation
+					}
 				}
 				args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
 				obs := h.ObserveRejectedTool(ctx, cell, "command", args, rejection)
-				label := fmt.Sprintf("database/%s/%v/%s", kind, committed, cell.Label)
+				label := fmt.Sprintf("database/%+v/%v/%s", variant, committed, cell.Label)
 				want := 0
-
-				if rejection.DatabaseDiscovery != nil && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", ".tables") {
+				if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
 					want = 1
 					if cell.Reach.Status("command") == toolreach.Loadable {
 						want++
@@ -69,7 +79,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 				}
 				if want > 0 {
 					call := obs.NextCalls[want-1]
-					if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"]) {
+					if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
 						return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
 					}
 				}
@@ -85,9 +95,28 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	return nil
 }
 
+type databaseStopCase struct {
+	kind              shell.ErrorKind
+	relation, command string
+	revoked, partial  bool
+}
+
+func databaseStops() []databaseStopCase {
+	cases := []databaseStopCase{
+		{kind: shell.UnknownObject, command: ".tables"},
+		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls"},
+		{kind: shell.UnknownObject, relation: "calls", command: ".schema calls", revoked: true},
+		{kind: shell.UnknownObject, partial: true},
+	}
+	for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.Missing, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded} {
+		cases = append(cases, databaseStopCase{kind: kind})
+	}
+	return cases
+}
+
 // Reparse the actual delivered command. Quoting may change, but the recipient
 // must see exactly one read-only invocation with literal words and no redirects.
-func databaseDiscovery(ctx context.Context, raw any) bool {
+func databaseDiscovery(ctx context.Context, raw any, tail string) bool {
 	text, ok := raw.(string)
 	if !ok {
 		return false
@@ -115,7 +144,7 @@ func databaseDiscovery(ctx context.Context, raw any) bool {
 	}
 	statement := snapshot.Plan.Statements[0]
 	call, ok := statement.Command.(commandsurface.SimpleCommand)
-	want := []string{"sqlite3", "-readonly", "@db/visible.db", ".tables"}
+	want := []string{"sqlite3", "-readonly", "@db/visible.db", tail}
 	if !ok || len(call.Assignments) != 0 || statement.Negated || statement.Background || len(statement.Redirects) != 0 || len(call.Words) != len(want) {
 		return false
 	}

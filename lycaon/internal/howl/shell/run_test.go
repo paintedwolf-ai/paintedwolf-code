@@ -207,11 +207,14 @@ func TestNeutralFailure(t *testing.T) {
 	invoke(t, h, "seed", 0, "", mainPath, "ATTACH '/db/peer.db' AS p; CREATE TABLE hidden AS SELECT caller FROM p.calls")
 	h.blocked["rootB"] = true
 	var control string
-	for _, q := range []string{"SELECT * FROM missing", "SELECT * FROM hidden", "WITH names(n) AS (SELECT 1) SELECT nope FROM names", "WITH hidden(n) AS (SELECT 1) SELECT nope FROM hidden"} {
+	for i, q := range []string{"SELECT * FROM missing", "SELECT * FROM hidden", "WITH names(n) AS (SELECT 1) SELECT nope FROM names", "WITH hidden(n) AS (SELECT 1) SELECT nope FROM hidden"} {
 		var stderr strings.Builder
 		r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mainPath, q}, Stderr: &stderr})
 		if r.Status != 1 || Kind(err) != UnknownObject || stderr.Len() == 0 {
 			t.Fatalf("disposition %q %+v %v", q, r, err)
+		}
+		if relation, ok := Discovery(err); relation != "" || ok != (i < 2) {
+			t.Fatalf("hidden or guessed target %q exposed by %q: %v", relation, q, ok)
 		}
 		if control == "" {
 			control = stderr.String()
@@ -240,4 +243,64 @@ func TestStatementCountersExcludeHostWrites(t *testing.T) {
  UPDATE review SET owner='second' WHERE id=99 AND owner IS NULL;
  SELECT changes(),last_insert_rowid();
  SELECT owner FROM review WHERE id=99;`)
+}
+
+func TestDiscoveryRequiresIsolatedNameLookup(t *testing.T) {
+	h := graphHost(t)
+	for _, tc := range []struct {
+		q, table string
+		lookup   bool
+	}{
+		{"SELECT unlisted FROM Calls;", "calls", true},
+		{"select unlisted from definitions", "definitions", true},
+		{"select * from absent", "", true},
+		{"select missing from absent", "", true},
+		{"select (", "", false},
+		{"select unlisted from 'calls'", "", false},
+		{"select unlisted from main.calls", "", false},
+		{"select unlisted from calls;select 1", "", false},
+		{"select 1;select unlisted from calls", "", false},
+		{"create temp table invisible(n); select unknown from invisible", "", false},
+		{"create table bad as select unlisted from calls", "", false},
+		{"update absent set key=0", "", false},
+		{".shell echo", "", false},
+		{".tables\nselect unknown from calls", "", false},
+	} {
+		for _, stdin := range []bool{false, true} {
+			in := Invocation{Args: []string{"-readonly", mainPath}, Broker: h, Budget: h}
+			if stdin {
+				in.Stdin = strings.NewReader(tc.q)
+			} else {
+				in.Args = append(in.Args, tc.q)
+			}
+			r, err := Run(t.Context(), in)
+			table, ok := Discovery(err)
+			if err == nil || r.Status != 1 || len(r.Commits) != 0 || ok != (tc.lookup && !stdin) || ok && table != tc.table {
+				t.Fatalf("stdin=%v q=%q outcome=%+v err=%v discovery=%q,%v", stdin, tc.q, r, err, table, ok)
+			}
+			if _, ok := Discovery(errors.Join(err, errors.New("close"))); ok {
+				t.Fatal("joined error authorized a next step")
+			}
+		}
+	}
+}
+
+func TestOutputAndSourceCompletenessAreIndependent(t *testing.T) {
+	for _, source := range []string{"complete", "ambiguous_target"} {
+		for _, n := range []int{maxRows - 1, maxRows, maxRows + 1} {
+			h := callLedger(t, source)
+			q := fmt.Sprintf("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<%d) SELECT (SELECT count(*) FROM calls) FROM c", n)
+			var out bytes.Buffer
+			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{"-readonly", mainPath, q}, Stdout: &out})
+			partial := n > maxRows || source != "complete"
+			if err != nil || r.Partial != partial || (r.Status == 3) != partial || r.OutputTruncated != (n > maxRows) || strings.Count(out.String(), "\n") != min(n, maxRows) {
+				t.Fatalf("%s rows=%d got %+v err=%v", source, n, r, err)
+			}
+			reason := ""
+			if source != "complete" {
+				reason = source
+			}
+			verifyCallProof(t, r, reason)
+		}
+	}
 }
