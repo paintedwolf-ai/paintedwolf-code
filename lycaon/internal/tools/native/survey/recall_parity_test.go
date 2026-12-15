@@ -175,8 +175,8 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 	tctx.Turn.TurnRootCount = 1
 	tctx.Turn.TurnRootCountKnown = true
 
-	// 1. Export a PROPER SUBSET (lines 2..3 of a 5-line file) and compare decoded JSON against the reader.
-	subsetParams := map[string]any{"mode": "lines", "path": "app.go", "start_line": 2, "end_line": 3}
+	// 1. Export a PROPER SUBSET (lines 2..3 of a 5-line recorded version v2) and compare decoded JSON against the reader.
+	subsetParams := map[string]any{"mode": "version", "path": "app.go", "version_id": v2, "offset": 2, "limit": 2}
 	expectedRaw, err := h.tool.Run(t.Context(), subsetParams, tctx)
 	testutil.FailErr(t, "direct source_history subset", err)
 	var expectedData any
@@ -187,7 +187,7 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		"save_as": "lines.json",
 	}
 	raw, err := reg.Run(t.Context(), recall.ToolName, args, tctx)
-	testutil.FailErr(t, "source.history lines save_as", err)
+	testutil.FailErr(t, "source.history version subset save_as", err)
 	if calls.Load() != 1 {
 		t.Fatalf("source.history calls = %d, want 1", calls.Load())
 	}
@@ -208,11 +208,11 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		t.Fatalf("saved decoded source.history subset mismatch:\ngot:  %#v\nwant: %#v", saved.Record, expectedData)
 	}
 	dataMap, _ := saved.Record.Data.(map[string]any)
-	if dataMap["path"] != "app.go" || dataMap["start_line"] != float64(2) || dataMap["end_line"] != float64(3) {
-		t.Fatalf("expected decoded proper subset coordinates (app.go:2-3), got %+v", dataMap)
+	if dataMap["path"] != "app.go" || dataMap["version_id"] != v2 {
+		t.Fatalf("expected decoded proper subset attribution (app.go @ %s), got %+v", v2, dataMap)
 	}
-	if !strings.Contains(expectedRaw, v2) || strings.Contains(string(savedBytes), "line5") {
-		t.Fatalf("expected v2 attribution without unselected line5: %s", string(savedBytes))
+	if strings.Contains(string(savedBytes), "line5") || !strings.Contains(string(savedBytes), "line2 v2") || !strings.Contains(string(savedBytes), "line3 v2") {
+		t.Fatalf("expected only selected lines 2..3 (no line5): %s", string(savedBytes))
 	}
 
 	// 2. Replay after removing working copy does not rerun source.history.

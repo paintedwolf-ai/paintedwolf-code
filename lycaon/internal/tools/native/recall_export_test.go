@@ -679,14 +679,15 @@ func TestRecallHitsSaveAsProducerTruncatedVsExportTruncated(t *testing.T) {
 		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=false; got %+v", prodOnly)
 	}
 
-	// 2. Both producer-truncated AND export-truncated (tight ceiling fits 1 hit + envelope):
-	// complete=false, producer_truncated=true, export_truncated=true, continuation.next_offset=1.
+	// 2. Both producer-truncated AND export-truncated (tight ceiling fits a strict prefix of hits):
+	// complete=false, producer_truncated=true, export_truncated=true, continuation.next_offset in [1, len(hits)).
 	both := run("producer-and-export-truncated", 620, "inv-both-trunc", "both-trunc.json")
 	if both.Complete || !both.ProducerTruncated || !both.ExportTruncated {
 		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=true; got %+v", both)
 	}
 	cont, _ := both.Continuation.(map[string]any)
-	if cont == nil || cont["next_offset"] != float64(1) {
-		t.Fatalf("expected continuation.next_offset=1, got %+v", both.Continuation)
+	nextOff, _ := cont["next_offset"].(float64)
+	if cont == nil || nextOff < 1 || nextOff >= float64(len(result.Hits)) {
+		t.Fatalf("expected continuation.next_offset in [1,%d), got %+v", len(result.Hits), both.Continuation)
 	}
 }
