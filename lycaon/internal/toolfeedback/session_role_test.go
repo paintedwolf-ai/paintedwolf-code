@@ -91,7 +91,7 @@ func TestBlockPlanePublishesSessionRoleThroughCompiledRules(t *testing.T) {
 			ctx := curationctx.WithSession(t.Context(), tc.sess)
 			decision, err := bp.evaluateBlock(ctx, oar.AnchorToolPreInvoke, "read", "default", nil, nil)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("evaluate pre-invocation rule: %v", err)
 			}
 			if tc.wantRule == "" {
 				if decision != nil {
