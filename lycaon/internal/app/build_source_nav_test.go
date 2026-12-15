@@ -1003,3 +1003,24 @@ func TestLargeDiskCallerDefersAndOversizeIsSkipped(t *testing.T) {
 		t.Fatalf("wrong retained caller or oversize accounting: %+v", warm)
 	}
 }
+
+func TestEditorCommittedWriteDeliveryAndReach(t *testing.T) {
+	f, proj, root, views, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
+	cmd := "printf 'package pkg\\n\\nfunc Alpha() int {\\n\\treturn 2\\n}\\n' > pkg/target.go"
+	raw, err := f.Call(t, t.Context(), cmd)
+	testutil.FailErr(t, "change return value", err)
+	out := getLastOut()
+	if out == nil || len(out.Facts.SourceNav.Writes) != 1 {
+		t.Fatalf("missing or duplicate editor write: %s", raw)
+	}
+	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID: sess.ID, ProjectID: proj.ID, TurnID: "turn-write", CallerID: sess.ID, OccurrenceKey: "write", SessionOutputDir: f.OutputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+	delivered, facts := pfSvc.AfterTool(ctx, sess, "command", map[string]any{"command": cmd}, raw, 1, out.Facts)
+	ptr := reachPointerPattern.FindString(delivered)
+	if !facts.HasCode(sourcenav.PolicyWriteCalls) || ptr == "" {
+		t.Fatalf("missing write note: %q", delivered)
+	}
+	assertEndToEndReachReadAndControls(t, f, proj, root, views, sess, ptr)
+}

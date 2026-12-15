@@ -61,6 +61,7 @@ type CaptureManifest struct {
 type ReachRequest struct {
 	// BindCalls requests background-only resolution for a delivered selection.
 	BindCalls      bool
+	cacheOnly      bool
 	Manifest       CaptureManifest
 	Language       string
 	TargetNames    []string
@@ -312,6 +313,11 @@ func (idx *CaptureIndex) scanReachManifest(
 			continue
 		}
 
+		if req.cacheOnly {
+			res.Coverage.PendingFiles++
+			partialReason = firstNonEmpty(partialReason, "indexing")
+			continue
+		}
 		// For capped foreground requests, defer up to MaxParseFiles cold misses
 		// until all available warm hits have been folded within the deadline.
 		if req.MaxParseFiles > 0 {
@@ -509,7 +515,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 	if req.Analyzer == nil {
 		return FileCapture{}, "analyzer_unavailable", nil
 	}
-	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes, nil)
 	if !ok {
 		return FileCapture{}, "missing_pin", nil
 	}
@@ -524,7 +530,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 		err      error
 	)
 	if idx != nil {
-		captured, err = idx.lookupOrParse(ctx, expectedGen, key, reader, req.Analyzer)
+		captured, err = idx.lookupOrParse(ctx, nil, expectedGen, key, reader, req.Analyzer)
 	} else {
 		var src []byte
 		src, err = reader(ctx)

@@ -244,8 +244,19 @@ func TestPreparedCallsRecoverWarmAliasesAndChangedPins(t *testing.T) {
 	if next := lookup(2); next.snapshot != old.snapshot || !old.ValidateCalls(ctx) {
 		t.Fatal("late delivery discarded the live call projection")
 	}
+	replayed, p := idx.ReplayPrepared(ctx, req)
+	if p == nil || !replayed.Coverage.Complete || len(p.LookupCalls(ctx, target, 2).Resolved) != 1 {
+		t.Fatalf("late selection lost detached calls %+v", replayed)
+	}
+	denied := req
+	denied.Manifest.Authorize = func(context.Context) bool { return false }
+	hits := idx.Stats().Hits
+	if _, got := idx.ReplayPrepared(ctx, denied); got != nil || idx.Stats().Hits != hits {
+		t.Fatal("revoked authority replayed cached rows")
+	}
+
 	idx.evictBindings(func(v *callSnapshot) bool { return v == old.snapshot })
-	if old.ValidateCalls(ctx) || !idx.MayRecover(req) {
+	if _, got := idx.ReplayPrepared(ctx, req); got != nil || old.ValidateCalls(ctx) || !idx.MayRecover(req) {
 		t.Fatal("expired calls still valid or unrecoverable")
 	}
 	build(3)

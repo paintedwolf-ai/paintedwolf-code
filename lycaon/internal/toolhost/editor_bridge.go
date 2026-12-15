@@ -150,6 +150,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 		return pythondocuments.DocumentRevision{}, true, err
 	}
+	native.RecordEditorSourceWrite(b.tc, rootID, relPath, sourcebranch.ID(branch), doc, res)
 	if res.PublicationError != nil {
 		return pythondocuments.DocumentRevision{}, true, res.PublicationError
 	}
