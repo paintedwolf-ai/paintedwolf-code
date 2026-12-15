@@ -151,15 +151,14 @@ func TestFactCatalogue_PortableFactsMatchOARCopy(t *testing.T) {
 
 func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 	profiles := oarcore.StandardProfiles()
+	if len(profiles) == 0 {
+		t.Fatal("standard profile catalogue is empty")
+	}
 	declared := make(map[string]factDecl, len(factDecls))
 	for _, d := range factDecls {
 		declared[d.name] = d
 	}
-	for _, profileName := range []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP} {
-		def, ok := profiles[profileName]
-		if !ok {
-			t.Fatalf("missing standard profile %q in oarcore.StandardProfiles()", profileName)
-		}
+	for profileName, def := range profiles {
 		for factName, wantType := range def.Facts {
 			got, ok := declared[factName]
 			if !ok {
