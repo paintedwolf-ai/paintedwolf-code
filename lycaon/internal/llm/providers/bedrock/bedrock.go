@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Provider calls the Converse API.
@@ -133,7 +134,7 @@ func (p *Provider) ensureClient(ctx context.Context) (*bedrockruntime.Client, er
 // observed request.
 func (p *Provider) runtimeOptions() []func(*bedrockruntime.Options) {
 	return append(providerauth.BedrockRuntimeOptions(p.apiKey), func(o *bedrockruntime.Options) {
-		o.HTTPClient = providerhttp.NewCompleteClient(p.profile.CompleteResponseHeaderTimeout)
+		o.HTTPClient = newBedrockCaptureClient(providerhttp.NewCompleteClient(p.profile.CompleteResponseHeaderTimeout))
 		o.Retryer = aws.NopRetryer{}
 	})
 }
@@ -144,7 +145,8 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		return nil, err
 	}
 	model := p.ResolveModel(req)
-	input := p.buildConverseInput(req, model)
+	input := p.buildConverseInputWithProvenance(&req, model)
+	ctx, captureBinding := withBedrockCaptureBinding(ctx, req)
 	budget := providerretry.RequestDeliveryBudget(ctx, nil)
 	attempt := providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}
 	var lastErr error
@@ -204,6 +206,14 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 				return nil, err
 			}
 			completion := mapConverseOutput(out)
+			if captureBinding != nil && completion != nil {
+				captureBinding.mu.Lock()
+				seq := captureBinding.lastAttemptSeq
+				captureBinding.mu.Unlock()
+				if seq > 0 {
+					req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &completion.Usage)
+				}
+			}
 			if modelcall.CompletionHasPayload(completion) {
 				return completion, modelcall.OutputTruncation(req, p.id, model, string(out.StopReason), completion.Usage, len(completion.ToolCalls) > 0)
 			}
@@ -378,15 +388,48 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return ch, nil
 }
 
-func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
+func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
-	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
+	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	// The model family's policy decides whether checkpoints are sent.
-	req.Model = model
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
-	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
-	system, messages := ProjectMessages(req.Messages, checkpoints, vision, req.Debug.SessionID)
+	projReq := *req
+	projReq.Messages = preparedMsgs
+	projReq.Model = model
+	if req.ControlCapture != nil {
+		req.ControlCapture.RecordCredentialGeneration(nonsecretBedrockCredentialDigest(p.region, p.apiKey))
+	}
+	var system []brtypes.SystemContentBlock
+	var messages []brtypes.Message
+	if p.profile.PromptCache.ForModel(model).Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
+		var sysOrigins []int
+		var msgOrigins []bedrockBlockOrigin
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID)
+		positions := bedrockProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
+		proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
+		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
+		system, messages = applyBedrockCheckpoints(system, messages, sysOrigins, msgOrigins, checkpoints)
+		if req.Provenance != nil {
+			attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		}
+		if req.ControlCapture != nil {
+			markedHistCount := 0
+			lastHistIdx := -1
+			for _, bp := range checkpoints {
+				if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) && bedrockMsgEmittedOnWire(bp.Index, msgOrigins) {
+					markedHistCount++
+					lastHistIdx = bp.Index
+				}
+			}
+			if lastHistIdx >= 0 {
+				req.ControlCapture.RecordEmittedHistoryBoundary(lastHistIdx, preparedMsgs[lastHistIdx].ID, markedHistCount)
+			}
+		}
+	} else {
+		proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+		checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
+		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+	}
 
 	var temperature *float32
 	if entry.ID != "" {
@@ -395,7 +438,7 @@ func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model str
 			temperature = &t
 		}
 	}
-	maxTokens := modelcall.CompletionTokenLimit(req, entry.MaxTokens, providerprofile.DefaultAnthropicMaxTokens, modelcall.ThinkOff, false)
+	maxTokens := modelcall.CompletionTokenLimit(projReq, entry.MaxTokens, providerprofile.DefaultAnthropicMaxTokens, modelcall.ThinkOff, false)
 	req.RecordBudget(maxTokens, nil, nil)
 
 	input := &bedrockruntime.ConverseInput{
@@ -549,8 +592,15 @@ func (p *Provider) CloseIdleConnections() {
 	p.clientMu.Lock()
 	defer p.clientMu.Unlock()
 	if p.client != nil {
-		if client, ok := p.client.Options().HTTPClient.(*http.Client); ok {
+		switch client := p.client.Options().HTTPClient.(type) {
+		case *http.Client:
 			providerhttp.Retire(client)
+		case *bedrockCaptureClient:
+			if client != nil {
+				if hc, ok := client.base.(*http.Client); ok && hc != nil {
+					providerhttp.Retire(hc)
+				}
+			}
 		}
 	}
 }

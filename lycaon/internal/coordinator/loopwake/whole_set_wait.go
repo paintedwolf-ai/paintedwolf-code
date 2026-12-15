@@ -368,6 +368,7 @@ func runRecoveredWholeSetRecheck(
 	}
 	// Route through WaitDeliveries so both live exhaustion and restart replay
 	// of a settled unknown winner share one non-model host failure path.
+	loop.settleRefreshLease(lease)
 	activity := loop.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
 	delivery := loop.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ProjectID, lease.ID, winner, activity)
 	loop.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)

@@ -378,3 +378,13 @@ func (g *CapacityGate) cooldownForLocked(kind providerretry.FaultKind) time.Dura
 }
 
 var _ providerretry.CapacityCoordinator = (*CapacityGate)(nil)
+
+// InCooldown reports whether providerID/model is currently in a capacity cooldown window.
+func (g *CapacityGate) InCooldown(providerID, model string) bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.remainingLocked(providerID, model, g.nowTime()) > 0
+}

@@ -3328,6 +3328,8 @@ type CostEvent struct {
 	Workers          CostBreakdown `json:"workers"`
 	// Summarizer utility calls (compaction, curate, commit draft, and similar).
 	Summarizer CostBreakdown `json:"summarizer"`
+	// Background prompt-cache refresh calls during host-managed waits.
+	CacheRefresh *CostBreakdown `json:"cache_refresh,omitempty"`
 }
 
 // CostPricingProvenance
@@ -3350,7 +3352,9 @@ type CostSummary struct {
 	Coordinator      CostBreakdown `json:"coordinator"`
 	Workers          CostBreakdown `json:"workers"`
 	// Summarizer utility calls (compaction, curate, commit draft, and similar).
-	Summarizer       CostBreakdown        `json:"summarizer"`
+	Summarizer CostBreakdown `json:"summarizer"`
+	// Background prompt-cache refresh calls during host-managed waits.
+	CacheRefresh     *CostBreakdown       `json:"cache_refresh,omitempty"`
 	EstimateCoverage CostEstimateCoverage `json:"estimate_coverage"`
 	// Every pricing source represented in the estimate, sorted by source id.
 	PricingProvenance []CostPricingProvenance `json:"pricing_provenance"`

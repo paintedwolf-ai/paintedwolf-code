@@ -79,6 +79,11 @@ type turnStreamState struct {
 	// could not be established.
 	reader prompts.Reader
 
+	// lastProviderID and lastModel track the active route within the turn so
+	// mid-turn route/model failovers are reported to the standing ledger.
+	lastProviderID string
+	lastModel      string
+
 	decisionCue *completioncue.DecisionBinding
 }
 

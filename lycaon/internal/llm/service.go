@@ -7,11 +7,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -28,13 +31,33 @@ type Service struct {
 	Mock                   modelcall.LLMClient
 	// Utility shares slot health, single-flight, and service budgets.
 	Utility *UtilityPlane
+	// CacheRefresh coordinates bounded proactive prompt-cache refresh during eligible host waits.
+	CacheRefresh          *cacherefresh.Manager
+	cacheRefreshMu        sync.Mutex
+	cacheRefreshSlots     *spareSlotTracker
+	cacheRefreshDone      <-chan struct{}
+	cacheRefreshRates     func(providerID, model string) cacherefresh.RateSpec
+	cacheRefreshScope     func(sessionID, agentID string) cacherefresh.ScopeFingerprint
+	cacheRefreshStanding  map[string]standingSplitRecord
+	cacheRefreshRoutes    map[string]foregroundRouteRecord
+	cacheRefreshPolicyRev atomic.Uint64
 	// Capacity is the coordinator/worker overload plane.
 	Capacity *CapacityGate
 	// Refusals records pairs a host declined to serve.
 	Refusals *providerretry.ModelRefusalGate
 	// Lifecycle publishes occupied utility calls onto the session llm topic.
-	Lifecycle   CallLifecycle
-	Preparation ConversationPreparation
+	Lifecycle          CallLifecycle
+	Preparation        ConversationPreparation
+	utilityCallsPolicy UtilityCallsPolicy
+}
+
+// UtilityCallsEnabled reports whether background utility calls may dispatch to
+// configured providers on this host.
+func (s *Service) UtilityCallsEnabled() bool {
+	if s == nil {
+		return ProviderUtilityCallsEnabled()
+	}
+	return s.utilityCallsPolicy.Enabled()
 }
 
 type PolicyValidationError struct{ Err error }
@@ -100,12 +123,21 @@ func (s *Service) ResetPlanes() {
 		s.Utility.Reset()
 	}
 	s.Refusals.Reset()
+	s.cacheRefreshPolicyRev.Add(1)
+	if s.CacheRefresh != nil {
+		s.CacheRefresh.InvalidateAll("service_planes_reset")
+		s.cacheRefreshMu.Lock()
+		clear(s.cacheRefreshStanding)
+		clear(s.cacheRefreshRoutes)
+		s.cacheRefreshMu.Unlock()
+	}
 	if s.Capacity != nil {
 		if s.Catalog != nil {
 			s.Capacity.SetPolicy(s.Catalog.CapacityPolicy())
 		}
 		s.Capacity.Reset()
 	}
+	providerwire.ClearCommittedHistoryBoundaries()
 }
 
 // PutProvider replaces one provider atomically.

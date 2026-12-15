@@ -6972,6 +6972,8 @@ export interface components {
             workers: components["schemas"]["CostBreakdown"];
             /** @description Summarizer utility calls (compaction, curate, commit draft, and similar). */
             summarizer: components["schemas"]["CostBreakdown"];
+            /** @description Background prompt-cache refresh calls during host-managed waits. */
+            cache_refresh?: components["schemas"]["CostBreakdown"];
         };
         /** @enum {string} */
         CostScope: "session" | "project";
@@ -6989,6 +6991,8 @@ export interface components {
             workers: components["schemas"]["CostBreakdown"];
             /** @description Summarizer utility calls (compaction, curate, commit draft, and similar). */
             summarizer: components["schemas"]["CostBreakdown"];
+            /** @description Background prompt-cache refresh calls during host-managed waits. */
+            cache_refresh?: components["schemas"]["CostBreakdown"];
             estimate_coverage: components["schemas"]["CostEstimateCoverage"];
             /** @description Every pricing source represented in the estimate, sorted by source id. */
             pricing_provenance: components["schemas"]["CostPricingProvenance"][];

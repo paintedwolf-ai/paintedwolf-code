@@ -10,10 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -266,6 +268,57 @@ func TestPromptHistorySeeksAfterCompactionWatermark(t *testing.T) {
 	}
 }
 
+func TestCompactionViewOmittedWorkerJobExcludedFromObservedIDs(t *testing.T) {
+	ctx := context.Background()
+	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
+	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	oartest.InstallCloseoutPolicy(t, mgr)
+	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	completeEnv := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
+		State:  string(api.WorkerSummaryStatusComplete),
+		Report: workercompletion.WorkerCompletionReport{LegStatus: workercompletion.LegStatusComplete},
+	})
+	testutil.FailErr(t, "append covered worker card", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "u1", Role: api.MessageRoleUser, Content: "intent"},
+		api.Message{
+			ID: "w1", Role: api.MessageRoleTool, Content: "result",
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-compacted-by-view", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
+		},
+	))
+	covered, err := sessionStore.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "load covered messages", err)
+	last := covered[len(covered)-1]
+	testutil.FailErr(t, "put compaction view", sessionStore.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: last.Ord,
+		CoveredThroughID:  last.ID,
+		SourceSeq:         last.Seq,
+		Messages:          []api.Message{{ID: "summary", Role: api.MessageRoleAssistant, Content: "compacted summary"}},
+	}))
+	testutil.FailErr(t, "advance compaction generation", sessionStore.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+		current.CompactionGeneration = 1
+	}))
+	testutil.FailErr(t, "append post-watermark worker card", sessionStore.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "u2", Role: api.MessageRoleUser, Content: "follow-up intent"},
+		api.Message{
+			ID: "w2", Role: api.MessageRoleTool, Content: "result",
+			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "job-post-watermark", Status: api.WorkerSummaryStatusComplete, Envelope: completeEnv},
+		},
+	))
+	sess, err = sessionStore.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "reload session", err)
+
+	suffix, err := mgr.Runner.History.Load(ctx, sess)
+	testutil.FailErr(t, "load prompt suffix", err)
+	assembled := mgr.Runner.History.ApplyView(ctx, sess, suffix)
+	got := workercompletion.CompleteActionableJobIDs(assembled)
+	if len(got) != 1 || got[0] != "job-post-watermark" {
+		t.Fatalf("CompleteActionableJobIDs(ApplyView) = %v, want [job-post-watermark] (job-compacted-by-view must be excluded)", got)
+	}
+}
+
 type promptHistoryReadProbe struct {
 	store.TranscriptRepository
 	fullReads int
@@ -295,14 +348,17 @@ func TestPromptHistoryOverflowNeverLoadsFullTranscript(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr)
 	loaded, err := mgr.Runner.History.Load(t.Context(), sess)
 	testutil.FailErr(t, "load bounded history", err)
-	if len(loaded) > history.UncompactedLimit+2 || probe.fullReads != 0 {
+	if len(loaded) > history.UncompactedLimit+3 || probe.fullReads != 0 {
 		t.Fatalf("unbounded prompt load: rows=%d full reads=%d", len(loaded), probe.fullReads)
 	}
 	if loaded[1].ID != "active-request" || loaded[1].Content != rows[17].Content || loaded[len(loaded)-1].ID != rows[len(rows)-1].ID {
 		t.Fatal("bounded history lost the active request or newest canonical row")
 	}
-	if loaded[0].ID != "host-history-coverage" || loaded[0].ContextPinned != true {
-		t.Fatal("bounded fallback lost its omission notice")
+	if !messageview.IsHistoryCoverageNotice(loaded[0]) || !loaded[0].ContextPinned {
+		t.Fatalf("bounded fallback lost leading omission notice before active-request: %+v", loaded[0])
+	}
+	if loaded[2].ID != messageview.HistoryCoverageNoticeID || !loaded[2].ContextPinned {
+		t.Fatalf("bounded fallback lost trailing omission notice after active-request: %+v", loaded[2])
 	}
 }
 

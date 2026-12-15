@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
@@ -318,6 +319,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	onProgress func(*modelcall.Completion),
 	overflowRecovered bool,
 ) (_ *modelcall.Completion, _ []string, err error) {
+	if st != nil {
+		st.coordinatorFrame.ObservedWorkerJobIDs = nil
+	}
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
 		defer st.clearSecretStorageOverlays()
@@ -330,6 +334,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
+	callProvider, callModel := l.resolveAndTrackTurnRoute(ctx, sess, st)
 	preparationStarted := time.Now()
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
@@ -359,7 +364,6 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
-	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
 	closeReceipt, receiptErr := beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)
 	if receiptErr != nil {
 		return nil, nil, receiptErr
@@ -400,8 +404,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if st != nil {
 		st.output.recoveryAdmitted = false
 	}
+	initialProvider, initialModel := callProvider, callModel
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	callProvider, callModel = collected.providerID, collected.model
+	l.observeStreamRouteFailover(ctx, sess, st, initialProvider, initialModel, callProvider, callModel)
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
 		terminalErr = collectErr
@@ -447,6 +453,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 	}
+	if st != nil && st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
+		st.coordinatorFrame.ObservedWorkerJobIDs = workercompletion.CompleteActionableJobIDs(req.Messages)
+	}
 	if proseFinish {
 		completion, tokens, err = l.finalizeProseFinishCompletion(
 			ctx, sess, st, client, req, sourceRequest, onProgress, llmCallID, providerID, model, completion, tokens,
@@ -467,6 +476,40 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	completion.ProviderID = providerID
 	completion.Model = model
 	return completion, tokens, nil
+}
+
+func (l *modelTurn) resolveAndTrackTurnRoute(ctx context.Context, sess *api.Session, st *promptLoopTurnState) (string, string) {
+	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
+	if callProvider == "" && callModel == "" && sess != nil {
+		callProvider, callModel = strings.TrimSpace(sess.ProviderID), strings.TrimSpace(sess.Model)
+	}
+	if st != nil && (st.lastProviderID != "" || st.lastModel != "") &&
+		(callProvider != "" || callModel != "") &&
+		(callProvider != st.lastProviderID || callModel != st.lastModel) {
+		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
+			l.Context.Deps.OnModelFailover(ctx, sess, st.lastProviderID, st.lastModel, callProvider, callModel)
+		}
+		st.lastProviderID, st.lastModel = callProvider, callModel
+	}
+	return callProvider, callModel
+}
+
+func (l *modelTurn) observeStreamRouteFailover(
+	ctx context.Context,
+	sess *api.Session,
+	st *promptLoopTurnState,
+	initialProvider, initialModel, actualProvider, actualModel string,
+) {
+	if (initialProvider != "" || initialModel != "") &&
+		(actualProvider != "" || actualModel != "") &&
+		(actualProvider != initialProvider || actualModel != initialModel) {
+		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
+			l.Context.Deps.OnModelFailover(ctx, sess, initialProvider, initialModel, actualProvider, actualModel)
+		}
+	}
+	if st != nil && (actualProvider != "" || actualModel != "") {
+		st.lastProviderID, st.lastModel = actualProvider, actualModel
+	}
 }
 
 func (l *modelTurn) finalizeProseFinishCompletion(

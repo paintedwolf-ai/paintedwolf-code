@@ -18878,6 +18878,10 @@ components:
         summarizer:
           $ref: '#/components/schemas/CostBreakdown'
           description: Summarizer utility calls (compaction, curate, commit draft, and similar).
+        cache_refresh:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CostBreakdown'
+          description: Background prompt-cache refresh calls during host-managed waits.
     CostScope:
       type: string
       enum:
@@ -18921,6 +18925,10 @@ components:
         summarizer:
           $ref: '#/components/schemas/CostBreakdown'
           description: Summarizer utility calls (compaction, curate, commit draft, and similar).
+        cache_refresh:
+          x-go-pointer: true
+          $ref: '#/components/schemas/CostBreakdown'
+          description: Background prompt-cache refresh calls during host-managed waits.
         estimate_coverage:
           $ref: '#/components/schemas/CostEstimateCoverage'
         pricing_provenance:

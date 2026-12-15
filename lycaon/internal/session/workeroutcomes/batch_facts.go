@@ -52,20 +52,13 @@ func OpenRepairSinceUserIntent(history []api.Message, verifyRepair bool) bool {
 			return true
 		}
 		if entry.hasEnvelope && surface.TerminalWorkerCompletionMessage(entry.msg) {
-			leg := EnvelopeLegStatus(entry.env)
-			if leg == "partial" || leg == "blocked" {
+			leg := workercompletion.EffectiveLegStatus(entry.env)
+			if leg == workercompletion.LegStatusPartial || leg == workercompletion.LegStatusBlocked {
 				return true
 			}
 		}
 	}
 	return false
-}
-
-// Only resumable states keep a worker envelope open.
-var openWorkerEnvelopeStates = map[string]struct{}{
-	string(api.WorkerSummaryStatusOpen):          {},
-	string(api.WorkerSummaryStatusNeedsDecision): {},
-	string(api.WorkerSummaryStatusHeld):          {},
 }
 
 // OpenWorkerEnvelopeSince reports worker states whose latest effective envelope
@@ -75,8 +68,8 @@ func OpenWorkerEnvelopeSince(history []api.Message, sinceIdx int) bool {
 		if !entry.hasEnvelope {
 			continue
 		}
-		state := strings.ToLower(strings.TrimSpace(entry.env.State))
-		if _, open := openWorkerEnvelopeStates[state]; open {
+		switch api.WorkerSummaryStatus(entry.env.State) {
+		case api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
 			return true
 		}
 	}
@@ -88,8 +81,8 @@ func terminalEnvelopesLegCompleteSince(history []api.Message, sinceIdx int) bool
 		if !entry.hasEnvelope || !surface.TerminalWorkerCompletionMessage(entry.msg) {
 			continue
 		}
-		leg := EnvelopeLegStatus(entry.env)
-		if leg != "complete" {
+		leg := workercompletion.EffectiveLegStatus(entry.env)
+		if leg != workercompletion.LegStatusComplete {
 			return false
 		}
 	}
@@ -117,7 +110,7 @@ func latestWorkerSummariesSince(history []api.Message, sinceIdx int) []latestWor
 		if msg.WorkerSummary == nil {
 			continue
 		}
-		env, hasEnv := ParseMessageWorkerEnvelope(msg)
+		env, hasEnv := workercompletion.ParseMessageEnvelope(msg)
 		key := assignmentKey(msg.WorkerSummary, i)
 		entry := latestWorkerEntry{
 			msg:         msg,
@@ -151,29 +144,11 @@ func TerminalWorkerEnvelopesSince(history []api.Message, sinceIdx int) []workerc
 		if !surface.TerminalWorkerCompletionMessage(history[i]) {
 			continue
 		}
-		env, ok := ParseMessageWorkerEnvelope(history[i])
+		env, ok := workercompletion.ParseMessageEnvelope(history[i])
 		if !ok {
 			continue
 		}
 		out = append(out, env)
 	}
 	return out
-}
-
-func ParseMessageWorkerEnvelope(msg api.Message) (workercompletion.WorkerCompletionEnvelope, bool) {
-	if msg.WorkerSummary == nil {
-		return workercompletion.WorkerCompletionEnvelope{}, false
-	}
-	env, ok := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
-	if ok {
-		env.JobID, env.ChildSessionID = msg.WorkerSummary.WorkerID, msg.WorkerSummary.ChildSessionID
-	}
-	return env, ok
-}
-
-func EnvelopeLegStatus(env workercompletion.WorkerCompletionEnvelope) string {
-	if leg := strings.ToLower(strings.TrimSpace(env.Report.LegStatus)); leg != "" {
-		return leg
-	}
-	return strings.ToLower(strings.TrimSpace(env.State))
 }

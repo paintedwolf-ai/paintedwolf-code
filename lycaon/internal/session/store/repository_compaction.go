@@ -15,4 +15,8 @@ type CompactionRepository interface {
 	PutChunkProjection(ctx context.Context, sessionID, messageID string, projection messageview.ChunkProjection) error
 	PutCompactionAttempt(ctx context.Context, sessionID string, attempt messageview.CompactionAttempt) error
 	PutCompactionView(ctx context.Context, sessionID string, view CompactionView) error
+	StagePendingCompactionEnrichment(ctx context.Context, sessionID string, candidate PendingCompactionEnrichment) (bool, error)
+	GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (*PendingCompactionEnrichment, bool, error)
+	PromotePendingCompactionEnrichment(ctx context.Context, sessionID string, expected PendingCompactionEnrichment) (bool, error)
+	DiscardPendingCompactionEnrichment(ctx context.Context, sessionID string) error
 }

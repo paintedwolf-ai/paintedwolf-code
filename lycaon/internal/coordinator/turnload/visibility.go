@@ -1,6 +1,9 @@
 package turnload
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Surface describes the policy-filtered tool visibility compiled for one turn
 // opening or continuation.
@@ -50,6 +53,22 @@ func (s *sessionLoads) applySurface(surface Surface) (visibilityChanged bool) {
 	for name, id := range surface.Identities {
 		if name = strings.TrimSpace(name); name != "" {
 			identities[name] = strings.TrimSpace(id)
+		}
+	}
+	for name := range loadable {
+		if !authorized[name] {
+			delete(loadable, name)
+		}
+	}
+	// A replacement binding cannot inherit a prediction or request.
+	for name := range s.deferredSpeculative {
+		if !loadable[name] || s.identities[name] != identities[name] {
+			delete(s.deferredSpeculative, name)
+		}
+	}
+	for name := range s.requested {
+		if !authorized[name] || s.identities[name] != identities[name] {
+			delete(s.requested, name)
 		}
 	}
 	visibilityChanged = s.surfaceKnown && (!sameBoolSet(s.immediate, immediate) || !sameBoolSet(s.loadable, loadable))
@@ -151,11 +170,23 @@ func (l *Ledger) ReconcileCatalog(sessionID string, surface Surface, failure Ran
 	prevActive := s.activeSet()
 	visibilityChanged := s.applySurface(surface)
 	changed := false
+	var removed []string
 	for name, load := range s.standing {
 		if !s.retainLoad(name, load, true) {
 			changed = true
 			delete(s.standing, name)
+			removed = append(removed, name)
 		}
+	}
+	if len(removed) > 0 {
+		sort.Strings(removed)
+		s.mandatoryWithdrawals++
+		s.appendChange(StandingChangeEvent{
+			Kind:   StandingChangeMandatoryWithdrawal,
+			Turn:   s.openingMessageID,
+			Tools:  removed,
+			Reason: string(WithdrawalPolicyRevocation),
+		})
 	}
 	wasFull, count := s.fullCatalog, len(s.standing)
 	if s.fullCatalog || failure.RequiresFullCatalog() {

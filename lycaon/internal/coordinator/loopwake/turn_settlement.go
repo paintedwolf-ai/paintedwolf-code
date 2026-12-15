@@ -410,6 +410,9 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		})
 		return UserTurnContinues
 	}
+	if cr := l.cacheRefreshManager(); cr != nil {
+		cr.CancelSession(strings.TrimSpace(sessionID))
+	}
 	if l.parkForActiveHoldWithMeta(ctx, sessionID, facts.Origin, facts.TurnID) {
 		return UserTurnContinues
 	}

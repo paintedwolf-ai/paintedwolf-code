@@ -74,6 +74,15 @@ func (p *Provider) WithTokenSource(src func(context.Context) (string, error)) *P
 	return p
 }
 
+// WithHTTPClient overrides the underlying HTTP client used for streaming and non-streaming requests.
+func (p *Provider) WithHTTPClient(client *http.Client) *Provider {
+	if client != nil {
+		p.streamClient = client
+		p.completeClient = client
+	}
+	return p
+}
+
 // New constructs a chat completion provider.
 func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 	return &Provider{
@@ -146,11 +155,13 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.CompletionRequest, opts controlOpts) (*modelcall.Completion, error) {
-	body, err := encodeChatCompletionRequest(req, p, false, opts)
+	body, err := encodeChatCompletionRequestWithProvenance(&req, p, false, opts)
 	if err != nil {
 		return nil, err
 	}
-	req.ControlCapture.RecordDispatch(req, body)
+	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectOpenAICompat, body)
+	ctx = modelcall.WithAttemptCapture(ctx, req.ControlCapture)
+	ctx, attemptSlot := modelcall.WithAttemptSeqSlot(ctx)
 	resp, err := p.postChatCompletion(ctx, p.ResolveModel(req), body, p.promptCacheRequestHeaders(req))
 	if err != nil {
 		if retryOut, retryErr, ok := p.retryCompleteAfterProviderError(ctx, req, opts, err); ok {
@@ -171,6 +182,11 @@ func (p *Provider) completeWithGuards(ctx context.Context, req modelcall.Complet
 		return out, failure.InterruptedResponse(ctx, p.id, model, envErr)
 	}
 	out := mapChatCompletionWire(resp)
+	if out != nil {
+		if seq := int(attemptSlot.Load()); seq > 0 {
+			req.ControlCapture.BindPhysicalAttemptUsage(seq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
+		}
+	}
 	if out == nil {
 		return nil, &failure.ProviderEmptyCompletionError{
 			ProviderID: p.id,

@@ -48,7 +48,7 @@ func TestCanceledServiceAllocationDoesNotCreateDeviceState(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, filepath.Join(home, "device"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	service, err := NewService(ctx, nil, nil, nil)
+	service, err := NewService(ctx, nil, nil, nil, UtilityCallsDefault)
 	if service != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled allocation = %v, %v", service, err)
 	}
@@ -94,7 +94,7 @@ func TestCanceledAllocationDrainsInitialProviderDiscovery(t *testing.T) {
 			done := make(chan result, 1)
 			go func() {
 				if kind == "service" {
-					service, err := NewService(ctx, nil, nil, nil)
+					service, err := NewService(ctx, nil, nil, nil, UtilityCallsDefault)
 					done <- result{service != nil, err}
 					return
 				}
@@ -168,7 +168,7 @@ func TestGenerationStoreFailureKeepsExternalProviderAccessible(t *testing.T) {
 	store := modelstore.New(dir, nil)
 	local := nativegen.Availability{Store: store, Runtime: nativegen.NewRuntime(nativegen.RuntimeConfig{ModelStore: store})}
 	t.Cleanup(func() { _ = local.Runtime.Close() })
-	svc, err := NewService(t.Context(), nil, &local, nil)
+	svc, err := NewService(t.Context(), nil, &local, nil, UtilityCallsDefault)
 	testutil.FailErr(t, "start configured providers", err)
 	t.Cleanup(func() { _ = svc.Close(t.Context()) })
 	if status := svc.Registry.LocalGenerationStatus(); status.State != "unavailable" || status.Detail == "" {
@@ -234,7 +234,7 @@ func TestNewServiceUsesSuppliedModelFeed(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "create fixture feed", err)
-	svc, err := NewService(t.Context(), nil, nil, feed)
+	svc, err := NewService(t.Context(), nil, nil, feed, UtilityCallsDefault)
 	testutil.FailErr(t, "create service with fixture feed", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close service", svc.Close(context.Background())) })
 	if got := svc.Registry.ModelFeed(); got != feed {
