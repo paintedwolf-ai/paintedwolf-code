@@ -8,20 +8,35 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
-// pinnedRootAnchor holds a live *os.Root directory handle for one attached
+// pinnedRootAnchor holds a live directory handle for one attached
 // credentialRoot generation so the OS cannot recycle the directory identity
 // while the generation or any in-flight unlocked proof or scan relies on it.
+//
+// Platform lifetime pin vs transient scan handles:
+//   - On Unix, the lifetime pin holds *os.Root (open directory fd).
+//   - On Windows, Go's os.OpenRoot opens with FILE_SHARE_READ|FILE_SHARE_WRITE
+//     (omitting FILE_SHARE_DELETE), which would block renaming an attached root
+//     while idle. The Windows lifetime pin therefore opens a live directory
+//     handle with FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE and
+//     FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OPEN_REPARSE_POINT (rejecting
+//     reparse points and deriving identity from the handle). Transient *os.Root
+//     handles used for anchored scans are opened and closed per scan step.
 //
 // Ownership and lock ordering:
 //   - Constructed with refs == 1 for the owning credentialRoot generation.
 //   - Unlocked readers call acquire() under i.mu and release() outside i.mu.
 //   - Owner retirement detaches the anchor under i.mu and calls releaseOwner()
 //     outside i.mu.
-//   - The underlying *os.Root and descriptor lease close once refs reaches 0,
+//   - The underlying handle and descriptor lease close once refs reaches 0,
 //     always outside both a.mu and i.mu.
+type pinnedRootHandle interface {
+	Stat() (fs.FileInfo, error)
+	Close() error
+}
+
 type pinnedRootAnchor struct {
 	mu          sync.Mutex
-	root        *os.Root
+	handle      pinnedRootHandle
 	lease       *descriptors.Lease
 	info        fs.FileInfo
 	refs        int
@@ -39,14 +54,13 @@ func openPinnedRootAnchor(path string) *pinnedRootAnchor {
 		lease.Release()
 		return nil
 	}
-	handle, err := os.OpenRoot(path)
+	handle, statInfo, err := openPinnedRootHandle(path)
 	if err != nil {
 		descriptors.Process().NoteError(err)
 		lease.Release()
 		return nil
 	}
-	statInfo, err := handle.Stat(".")
-	if err != nil || !hasValidRootFSIdentity(statInfo) || !os.SameFile(preInfo, statInfo) {
+	if !hasValidRootFSIdentity(statInfo) || !os.SameFile(preInfo, statInfo) {
 		_ = handle.Close()
 		lease.Release()
 		return nil
@@ -58,10 +72,10 @@ func openPinnedRootAnchor(path string) *pinnedRootAnchor {
 		return nil
 	}
 	return &pinnedRootAnchor{
-		root:  handle,
-		lease: lease,
-		info:  statInfo,
-		refs:  1,
+		handle: handle,
+		lease:  lease,
+		info:   statInfo,
+		refs:   1,
 	}
 }
 
@@ -89,15 +103,15 @@ func (a *pinnedRootAnchor) release() {
 	if a == nil {
 		return
 	}
-	var handle *os.Root
+	var handle pinnedRootHandle
 	var lease *descriptors.Lease
 	a.mu.Lock()
 	if a.refs > 0 {
 		a.refs--
 		if a.refs == 0 && !a.closed {
 			a.closed = true
-			handle, lease = a.root, a.lease
-			a.root, a.lease = nil, nil
+			handle, lease = a.handle, a.lease
+			a.handle, a.lease = nil, nil
 		}
 	}
 	a.mu.Unlock()
@@ -113,7 +127,7 @@ func (a *pinnedRootAnchor) releaseOwner() {
 	if a == nil {
 		return
 	}
-	var handle *os.Root
+	var handle pinnedRootHandle
 	var lease *descriptors.Lease
 	a.mu.Lock()
 	if a.ownerClosed {
@@ -125,8 +139,8 @@ func (a *pinnedRootAnchor) releaseOwner() {
 		a.refs--
 		if a.refs == 0 && !a.closed {
 			a.closed = true
-			handle, lease = a.root, a.lease
-			a.root, a.lease = nil, nil
+			handle, lease = a.handle, a.lease
+			a.handle, a.lease = nil, nil
 		}
 	}
 	a.mu.Unlock()
