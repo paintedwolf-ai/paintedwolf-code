@@ -405,3 +405,26 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclarationPublicationRejectsDirtySequenceAtFixedEpoch(t *testing.T) {
+	var store Store
+	snapshot := coverageSnapshot{
+		proof:       coverageProof{watch: WatchProof{BootID: "boot", Epoch: 1, WatchEpoch: 1, Valid: true}},
+		verifiedSeq: store.snapshotDirty().seq,
+	}
+	store.recordCoverage(snapshot)
+	if store.coverage == nil {
+		t.Fatal("clean snapshot was not published")
+	}
+	store.SetBeforeRecordWatched(func() { store.markDirty([]string{"a.go"}) })
+	store.recordCoverage(snapshot)
+	if store.coverage != nil {
+		t.Fatal("racing invalidation resurrected a stale snapshot at the same epoch")
+	}
+	store.SetBeforeRecordWatched(nil)
+	snapshot.verifiedSeq = store.snapshotDirty().seq
+	store.recordCoverage(snapshot)
+	if store.coverage == nil || store.coverage.verifiedSeq != snapshot.verifiedSeq {
+		t.Fatal("reconciled sequence did not restore coverage")
+	}
+}
