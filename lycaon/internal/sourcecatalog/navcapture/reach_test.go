@@ -1305,7 +1305,7 @@ func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
 }
 
 func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
-	for _, mode := range []string{"cancel", "invalidate", "changed_pin"} {
+	for _, mode := range []string{"cancel", "invalidate", "changed_pin", "over_capacity"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
 			writeTestFile(t, root, "tail.go", "package p\nfunc F(){ A() }\n")
@@ -1315,6 +1315,10 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 			defer cancel()
 			enter, proceed := make(chan struct{}), make(chan struct{})
 			file := pinDiskFile(t, "r", root, "tail.go")
+			capacity := file.Size + 3019
+			if mode == "over_capacity" {
+				capacity = 1 << 20 // the manifest already holds part of this budget
+			}
 			read := file.ReadBytes
 			file.ReadBytes = func(ctx context.Context) ([]byte, error) {
 				close(enter)
@@ -1322,7 +1326,8 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				case <-proceed:
-					return read(ctx)
+					data, err := read(ctx)
+					return append(make([]byte, 0, capacity), data...), err
 				}
 			}
 			prep := idx.StartPreparation(ctx, navcapture.ReachRequest{Manifest: navcapture.CaptureManifest{ScopeID: "fence", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{file}}, Language: "go", TargetNames: []string{"A"}, Analyzer: outlineCaptureAnalyzer})
@@ -1341,7 +1346,14 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 			defer release()
 			before := idx.Stats().ActiveBuildBytes
 			close(proceed)
-			testutil.WaitFor(t, "read bytes charged while queued for CPU", func() bool { return idx.Stats().ActiveBuildBytes >= before+file.Size })
+			if mode == "over_capacity" {
+				release()
+			} else {
+				testutil.WaitFor(t, "read bytes charged while queued for CPU", func() bool { return idx.Stats().ActiveBuildBytes > before })
+				if got := idx.Stats().ActiveBuildBytes - before; got != capacity {
+					t.Fatalf("charged %d, want buffer capacity %d for %d file bytes", got, capacity, file.Size)
+				}
+			}
 			acquire(backgroundwork.ResourceIO)()
 			switch mode {
 			case "cancel":
@@ -1359,6 +1371,9 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 			}
 			if snap := prep.Snapshot(); snap.DistinctSites != 0 || mode == "changed_pin" && snap.Coverage.SkippedFiles != 1 {
 				t.Fatalf("unverified result: %+v", snap)
+			}
+			if snap := prep.Snapshot(); mode == "over_capacity" && (snap.Coverage.Complete || snap.Coverage.PartialReason != "quota_cap") {
+				t.Fatalf("uncharged backing allocation served as complete: %+v", snap)
 			}
 			prep.Unsubscribe()
 			release()
