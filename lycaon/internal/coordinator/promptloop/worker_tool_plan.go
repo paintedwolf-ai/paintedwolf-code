@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -71,11 +72,21 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 	return plan.Compiled() && plan.Addressable(toolName)
 }
 
-func offSurfaceCode(toolName, _ string) string {
-	if toolcontract.MutatesContent(toolName) {
+func turnDenialCode(sess *api.Session, tc *tools.ToolContext, name string) string {
+	turn := &tc.Turn
+	allowed := surfaceAllowsTool(turn.TurnToolPlan, turn.TurnSurfaceID, name)
+	if !allowed && turn.TurnToolPlan.Compiled() && !sess.IsWorkerChild() &&
+		guard.IsCoordinatorProfile(tc.Identity.Agent) && toolcontract.MutatesContent(name) &&
+		surface.ExecutionModeFamily(turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate {
 		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
 	}
-	return "COORDINATOR_TOOL_DENIED"
+	if turn.TurnOfferedToolNames != nil && !slices.Contains(turn.TurnOfferedToolNames, name) {
+		return "TOOL_NOT_OFFERED"
+	}
+	if !allowed {
+		return "COORDINATOR_TOOL_DENIED"
+	}
+	return ""
 }
 
 func (l *promptContext) coordinatorToolsForTurn(
