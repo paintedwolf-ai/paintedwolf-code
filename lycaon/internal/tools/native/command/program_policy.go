@@ -8,9 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -74,30 +72,10 @@ func reachedRootID(tc tools.ToolContext, cwd projectpaths.Resolved) string {
 // itself must never ask for a host grant on a session database. Check the
 // owner's typed paths before converting them to absolute device names.
 // Data such as grep patterns, SQL text and printf arguments is not a path.
-func checkPhysicalTargets(paths *projectpaths.ProgramPaths, request commandprogram.OperationRequest, targets []commandprogram.PathTarget) error {
-	if len(targets) == 0 {
-		return nil
-	}
-	var missing map[string]bool
-	for _, field := range request.Argv {
-		for _, expansion := range field.UnsetExpansions() {
-			if !workspace.NamespaceName(expansion.Name) {
-				continue
-			}
-			if missing == nil {
-				missing = make(map[string]bool)
-			}
-			missing[field.Value] = true
-			if expansion.Offset > 0 && expansion.Offset < len(field.Value) && field.Value[0] == '-' {
-				missing[field.Value[expansion.Offset:]] = true
-			}
-		}
-	}
+func checkPhysicalTargets(paths *projectpaths.ProgramPaths, targets []commandprogram.PathTarget) error {
 	for _, target := range targets {
-		if missing[target.Path] || projectpaths.DatabaseAddress(paths, target.Path) {
-			return toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
-				"command": request.OperationID, "reason": "database operand is not a device path",
-			})
+		if err := projectpaths.RequireDevicePath(paths, target); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -115,10 +93,8 @@ func (d *ProgramDispatcher) DeviceOperand(spec toolcontract.CommandSpecification
 
 func missingDatabaseNamespace(fields commandprogram.Fields) bool {
 	for _, word := range fields {
-		for _, missing := range word.UnsetExpansions() {
-			if workspace.NamespaceName(missing.Name) {
-				return true
-			}
+		if projectpaths.MissingDatabaseNamespace(word) {
+			return true
 		}
 	}
 	return false

@@ -254,7 +254,8 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 			return NativePrepared{}, err
 		}
 		review := bound.Review(spec.Name)
-		for _, path := range bound.Operands().Values() {
+		for _, field := range bound.Operands() {
+			path := field.Value
 			if spec.Name == "cd" && path == "-" {
 				previous, ok := frame.PreviousDirectory()
 				if !ok {
@@ -264,11 +265,14 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 			}
 			if spec.Name == "cd" {
 				if abs, managed := projectpaths.DatabasePath(frame, path); managed && abs != "" && abs == projectpaths.DatabaseDir(frame.ToolContext()) {
-					review.PathTargets = []commandprogram.PathTarget{}
+					if review.PathTargets == nil {
+						review.PathTargets = []commandprogram.PathTarget{}
+					}
 					continue
 				}
 			}
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: path})
+			field.Value = path
+			review.PathTargets = append(review.PathTargets, projectpaths.PhysicalTarget(field, false))
 		}
 		return NativePrepared{Review: review, Tool: spec.Name, Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			result, err := frame.Invoke(ctx, request, streams)
@@ -469,7 +473,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if err := checkPhysicalTargets(d.paths, request, prepared.Review.PathTargets); err != nil {
+	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
 	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
@@ -545,7 +549,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err != nil {
 					return toolexecution.PreparedNativeEffect{}, err
 				}
-				if err := checkPhysicalTargets(frame, request, actual.Review.PathTargets); err != nil {
+				if err := checkPhysicalTargets(frame, actual.Review.PathTargets); err != nil {
 					if actual.Release != nil {
 						actual.Release()
 					}

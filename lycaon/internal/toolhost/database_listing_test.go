@@ -297,7 +297,7 @@ func TestDatabasePathReview(t *testing.T) {
 	frame, err := d.Capture(ctx, reg, reg.Scope)
 	testutil.FailErr(t, "frame", err)
 	testutil.FailErr(t, "host namesake", os.Mkdir(filepath.Join(f.Dir, "@db"), 0700))
-	testutil.FailErr(t, "device source", os.WriteFile(filepath.Join(f.Dir, "@db", "root.db"), []byte("@db/root.db\n"), 0600))
+	testutil.FailErr(t, "device source", os.WriteFile(filepath.Join(f.Dir, "@db", "root.db"), []byte("./@db/root.db\n"), 0600))
 	var launches atomic.Int32
 	for _, ask := range []bool{true, false} {
 		f.Configure = func(tc *tools.ToolContext) {
@@ -308,8 +308,12 @@ func TestDatabasePathReview(t *testing.T) {
 		// An explicit relative path addresses the ordinary project, even
 		// when a pattern is identical to a registered virtual operand.
 		out := callComposedProgram(t, f, `grep -F '@db/root.db' ./@db/root.db`)
-		if out.Status != 0 || out.Stdout != "@db/root.db\n" {
+		if out.Status != 0 || out.Stdout != "./@db/root.db\n" {
 			t.Fatalf("ordinary namesake lost: %+v", out)
+		}
+		collision := callComposedProgram(t, f, `grep -F "${db_2}./@db/root.db" ./@db/root.db`)
+		if collision.Status != 0 || collision.Stdout != out.Stdout {
+			t.Fatalf("data expansion contaminated another path: %+v", collision)
 		}
 		gate.take()
 		for _, script := range []string{
@@ -317,6 +321,8 @@ func TestDatabasePathReview(t *testing.T) {
 			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`,
 			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,
 			`cat "$db/root.db"`, `cd @db && find .`, `find "$db_2/root.db"`,
+			`cat < "$db/root.db"`, `cat < "$db_2/root.db"`,
+			`grep -F './@db/root.db' "${db_2}./@db/root.db"`,
 		} {
 			raw, err := f.Call(t, ctx, script)
 			for _, r := range gate.take() {

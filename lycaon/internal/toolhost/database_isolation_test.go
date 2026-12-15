@@ -100,7 +100,11 @@ func protectSavedDatabase(t *testing.T, f *programtest.Fixture, dir string) func
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "refusal", json.Unmarshal([]byte(raw), &out))
 			verb := strings.Fields(source)[0]
-			want, executed := "COMMAND_OPERAND_INVALID", 1
+			want, executed := "COMMAND_OPERAND_INVALID", 0
+			if verb == "printf" {
+				// A redirection is owned by the reached producer.
+				executed = 1
+			}
 			if verb == "sqlite3" {
 				want, executed = "COMMAND_DATABASE_STOPPED", 0
 			}
