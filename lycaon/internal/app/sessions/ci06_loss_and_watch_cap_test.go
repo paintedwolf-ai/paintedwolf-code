@@ -12,19 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -260,7 +254,9 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	initCtx, initCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer initCancel()
 	testutil.FailErr(t, "initial cold await", awaitCredentials(initCtx, files))
-	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(attachedRoot).Complete })
+	waitForBounded(t, "credential watcher complete", 15*time.Second, func() bool {
+		return repochange.CredentialCoverage(attachedRoot).Complete
+	})
 
 	// 1. Write pre-cut value and prove it was ACTUALLY observed into harvest
 	// before rotating so the first read cannot accidentally satisfy the rotation check.
@@ -316,13 +312,14 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceMutation,
 		Changes: []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
 	})
-	testutil.WaitFor(t, "worktree stream progressed while credential stream held", func() bool {
+	waitForBounded(t, "worktree stream progressed while credential stream held", 5*time.Second, func() bool {
 		return worktreeObserved.Load() > beforeWT
 	})
 
-	// 4. Start screened HTTP send with an explicit Await entry signal so we
-	// synchronize on the request actually reaching its credential admission wait
-	// before asserting zero stale HTTP dispatch and releasing delivery.
+	// 4. Start screened HTTP send with the internal attributed credentialIndex
+	// waiter barrier so we synchronize on this exact caller ("call-rot") blocking
+	// inside credentialIndex.await on r1 before asserting zero stale HTTP dispatch
+	// and releasing delivery.
 	var bodyMu sync.Mutex
 	var bodies []string
 	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
@@ -330,16 +327,23 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		bodies = append(bodies, body)
 		bodyMu.Unlock()
 	})
-	sendEnteredAwait := make(chan struct{})
+	sendEnteredInternalWait := make(chan struct{})
 	var awaitOnce sync.Once
-	signaledFiles := &awaitingSignalCredentialFiles{
-		credentialFiles: files,
-		onAwait:         func() { awaitOnce.Do(func() { close(sendEnteredAwait) }) },
+	files.index.onAwaitWait = func(rootID, callID string) {
+		if rootID == "r1" && callID == "call-rot" {
+			awaitOnce.Do(func() { close(sendEnteredInternalWait) })
+		}
 	}
-	coordProvider := buildCI06ScreenedAnthropicProviderWithWaiter(t, coordSrv.URL, files, signaledFiles)
+	t.Cleanup(func() { files.index.onAwaitWait = nil })
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
 	sendDone := make(chan error, 1)
 	go func() {
-		_, err := coordProvider.Complete(t.Context(), modelcall.CompletionRequest{
+		callCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+			CallID:  "call-rot",
+			Role:    observability.CallRoleCoordinator,
+			Purpose: "ci06_delayed_single_stream",
+		})
+		_, err := coordProvider.Complete(callCtx, modelcall.CompletionRequest{
 			Model:    "claude-opus-4-7",
 			Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "sess-rot", RootSessionID: "sess-rot", CallID: "call-rot"},
 			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Verify post-cut rotation " + rotatedSecret}},
@@ -347,11 +351,11 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		sendDone <- err
 	}()
 	select {
-	case <-sendEnteredAwait:
+	case <-sendEnteredInternalWait:
 	case err := <-sendDone:
-		t.Fatalf("screened send exited before entering credential admission wait (err=%v, http=%d)", err, coordCount.Load())
+		t.Fatalf("screened send exited before entering internal credential root wait (err=%v, http=%d)", err, coordCount.Load())
 	case <-time.After(5 * time.Second):
-		t.Fatal("screened send did not reach credential admission wait within timeout")
+		t.Fatal("screened send did not reach internal credential root wait within timeout")
 	}
 	select {
 	case err := <-sendDone:
@@ -381,51 +385,27 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	}
 }
 
-func buildCI06ScreenedAnthropicProviderWithWaiter(
-	t *testing.T,
-	baseURL string,
-	files *credentialFiles,
-	waiter tools.CredentialFiles,
-) modelcall.Provider {
+func waitForBounded(t *testing.T, label string, timeout time.Duration, pred func() bool) {
 	t.Helper()
-	t.Setenv("LYCAON_LLM_MOCK", "0")
-	t.Setenv("LYCAON_LLM_MANUAL", "0")
-	raw := anthropic.New("anthropic", baseURL+"/v1", "test-key", []modelinfo.Entry{{
-		ID: "claude-opus-4-7", ContextLength: 200000, MaxTokens: 4096,
-	}})
-	raw.WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheNone})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	testutil.FailErr(t, "build matcher", err)
-	rt := &security.Runtime{CredentialFiles: waiter}
-	_, err = rt.LoadMatcher(t.Context(), matcher)
-	testutil.FailErr(t, "load matcher", err)
-	matcher.SetFingerprinter(files.fp)
-	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
-		var values []secretmatch.HarvestedValue
-		for _, value := range files.harvest.FileValues("proj-1") {
-			values = append(values, secretmatch.HarvestedValue{
-				Secret: value.Secret(), Name: value.Name, RuleID: value.RuleID, Source: value.Source,
-			})
+	if pred() {
+		return
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-deadline.C:
+			t.Fatalf("timed out after %s waiting for %s", timeout, label)
+		case <-t.Context().Done():
+			t.Fatalf("context canceled waiting for %s: %v", label, t.Context().Err())
+		case <-ticker.C:
+			if pred() {
+				return
+			}
 		}
-		return values
-	})
-	screen := llm.NewModelSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
-		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
-	})
-	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
-		return rt.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
-			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
-		})
-	})
-	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
-	testutil.FailErr(t, "open provider catalog", err)
-	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
-	testutil.FailErr(t, "build provider registry", err)
-	reg.SetOutboundSecretScreen(screen)
-	testutil.FailErr(t, "register anthropic provider", reg.Register(raw))
-	p, err := reg.Get("anthropic")
-	testutil.FailErr(t, "get screened anthropic provider", err)
-	return p
+	}
 }
 
 // TestCI06A11NonrecursiveSharedWatchCapExhaustion verifies the shared 4,096
