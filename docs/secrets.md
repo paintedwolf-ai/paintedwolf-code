@@ -84,6 +84,12 @@ The reference is stable while values are versioned: replacing a value keeps the 
 
 Credential files (`.env`, keys, cloud and registry configuration) are indexed per root, and their values become exact screening evidence for the project. A value the model wrote into one from its own arguments, recorded at the write, is not harvested back, because a card would ask the person to approve the model's own output.
 
+- **Opening provenance.** A proven pure opening resync on the same continuously covered watcher incarnation advances the root epoch without enumerating the tree again. Unversioned, prior-boot, or loss-bearing resyncs reconcile conservatively before admission.
+- **Finite incremental reconciliation.** Unrelated content-only edits advance the delivery epoch without rebuilding the root, and structural or boundary changes reconcile only the maximal affected subtrees in a frozen batch.
+- **Anchored confinement.** Directory enumeration and candidate opens stay anchored to the bound root through handle-relative operations, preventing outside enumeration, symlink escapes, or reads outside the root.
+- **Bounded retryable failure.** Ongoing watcher loss or unavailable coverage stops after two invalidated repair passes and surfaces a single retryable error rather than spinning; restoring coverage or retrying explicitly resumes cleanly.
+- **Recursive versus nonrecursive watch coverage.** Hosts with recursive filesystem streams maintain continuous coverage across the root. Nonrecursive hosts share a 4,096-registration watch budget across attached roots: exhausting the cap reports explicit incomplete status, never claims false coverage proof, and runs a full revalidation at the 15-minute expiry boundary.
+
 ## Protected user responses
 
 `ask_user(response_type: secret)` submits through a dedicated endpoint. The raw answer never passes through ordinary feedback, workflow variables, transcripts, events or tool results; the waiting invocation receives the reference. See [Coordinator ask user](coordinator-ask-user.md#protected-secret-responses).

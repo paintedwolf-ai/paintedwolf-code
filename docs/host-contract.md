@@ -140,6 +140,10 @@ Extensions contribute declarative units that compile into the same host contract
 
 Responsiveness is bounded projections and explicit warming, not duplicated client logic. A cold catalog reports warming or partial, never empty; source-event overflow requests a resync rather than an unbounded queue; and session creation commits only what a first prompt needs, so a slow optional subsystem never holds the first turn open. Document working sets and Den's subscription hygiene are in [Den](den.md) and [Files live](files-live.md).
 
+### Foreground preparation isolation
+
+Optional enrichment (source inventory refresh, project trust refresh, global policy listing, board enrichment, title generation, background compaction, and summarization) never holds the first turn open. Only required foreground preparation—history reads, request budget calculation, scoped policies, and foreground credential screening—gates provider dispatch. Foreground preparation enforces a 30-second stall threshold and a 90-second no-progress local cancellation driven by real joined work units, so unrelated background progress never resets the stall clock.
+
 ### Home starts
 
 A Home launch reserves its project, chat, and first-prompt operation in one row before any filesystem work, and each step commits with its progress, so a repeated request resumes it. The first prompt uses the reserved operation id and is admitted only into its bound chat while the launch is active, so a Stop before admission fences it. A launch never replays into another store or person. Routes: `docs/openapi/paths/home-starts.yaml`.

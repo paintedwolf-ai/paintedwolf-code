@@ -214,6 +214,11 @@ sessions before you open the large provider log.
   Inspector timeline of a `den:app` build. Pair each recording with
   `den-perf.jsonl`, which names what was running during each stall, and record
   one interaction per capture.
+- **Foreground wait phase tracing.** Debug captures record foreground
+  preparation lifecycle events (`phase_started`, `phase_completed`, and
+  `phase_stalled`) with opaque root hashes and without raw host paths or
+  unredacted credential counts, making local preparation stalls distinguishable
+  from provider transport waits.
 
 ## Scanner and engine pins
 
