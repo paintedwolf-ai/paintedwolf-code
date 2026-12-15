@@ -24,15 +24,20 @@ func TestDeclarationCoverageSurvivesSymbolFederation(t *testing.T) {
 	testutil.FailErr(t, "decode coverage vectors", json.Unmarshal(raw, &vectors))
 	for _, vector := range vectors {
 		t.Run(vector.Reason, func(t *testing.T) {
-			e, p, leg := symbolProgressFixture(t, 1)
+			e, p, leg := settledSymbolProgressFixture(t, 1)
 			entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 			testutil.FailErr(t, "prepare discovery frontier", err)
+			called := 0
 			entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+				called++
 				return nil, projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationGapReason(vector.Reason), Count: vector.Count, Limit: vector.Limit}}}, nil
 			}
 			release()
 			result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
 			testutil.FailErr(t, "federate discovery coverage", err)
+			if called != 1 {
+				t.Fatalf("discovery invoked %d times, want one", called)
+			}
 			found := false
 			for _, issue := range result.Issues {
 				if string(issue.Reason) != vector.Reason {

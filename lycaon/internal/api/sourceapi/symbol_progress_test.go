@@ -34,6 +34,7 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 	testutil.FailErr(t, "write filtered declarations", os.WriteFile(filepath.Join(root.Path, "f000.go"), []byte(source.String()), 0600))
 	repochange.Advance(root.Path)
 	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go"}, repochange.StructuralPathSet{})
+	settleDeclarationRoot(t, p)
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "Target"},
@@ -60,6 +61,7 @@ func TestSymbolExecutorExcludedExactNameDoesNotStopAbbreviations(t *testing.T) {
 	repochange.Advance(root.Path)
 	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go", "f001.go"}, repochange.StructuralPathSet{})
 	leg.Name = "pc"
+	settleDeclarationRoot(t, p)
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "pc"},
@@ -227,8 +229,23 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 	}
 }
 
+func settleDeclarationRoot(t *testing.T, p *project.Project) {
+	t.Helper()
+	root := p.Roots[0]
+	repochangetest.Watch(t, root.Path)
+	repochangetest.SettleWatch(t, root.Path)
+	testutil.FailErr(t, "settle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+}
+
+func settledSymbolProgressFixture(t *testing.T, count int) (*SymbolExecutor, *project.Project, *search.SymbolPlanLeg) {
+	t.Helper()
+	e, p, leg := symbolProgressFixture(t, count)
+	settleDeclarationRoot(t, p)
+	return e, p, leg
+}
+
 func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 2)
+	e, p, leg := settledSymbolProgressFixture(t, 2)
 	entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 	testutil.FailErr(t, "acquire progress", err)
 	called := 0
@@ -259,7 +276,7 @@ func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T)
 
 func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 	t.Run("watch_unproven alone prevents exhaustiveness", func(t *testing.T) {
-		e, p, leg := symbolProgressFixture(t, 2)
+		e, p, leg := settledSymbolProgressFixture(t, 2)
 		entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "acquire progress", err)
 		called := 0
@@ -285,7 +302,7 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 	})
 
 	t.Run("mixed gaps preserve catalog_bounded and symbol_budget alongside watch_unproven", func(t *testing.T) {
-		e, p, leg := symbolProgressFixture(t, 2)
+		e, p, leg := settledSymbolProgressFixture(t, 2)
 		entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "acquire progress", err)
 		called := 0
@@ -331,7 +348,7 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 	})
 
 	t.Run("expired cached entry clears retained watch_unproven gap", func(t *testing.T) {
-		e, p, leg := symbolProgressFixture(t, 2)
+		e, p, leg := settledSymbolProgressFixture(t, 2)
 		expiredEntry, release, err := e.progress.acquire(t.Context(), p, leg, []string{p.Roots[0].ID}, true)
 		testutil.FailErr(t, "acquire progress", err)
 		called := 0
@@ -403,11 +420,8 @@ func TestSymbolProgressRejectsReboundWatch(t *testing.T) {
 }
 
 func TestSymbolProgressRejectsStartupPromotion(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 2)
+	e, p, leg := settledSymbolProgressFixture(t, 2)
 	root := p.Roots[0]
-	repochangetest.Watch(t, root.Path)
-	repochangetest.SettleWatch(t, root.Path)
-	testutil.FailErr(t, "settle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
 	entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{root.ID}, true)
 	testutil.FailErr(t, "acquire entry", err)
 	var sources []symbolSourceStamp
@@ -437,5 +451,52 @@ func TestSymbolProgressRejectsStartupPromotion(t *testing.T) {
 	testutil.FailErr(t, "recover after startup", err)
 	if len(clean.Hits) != 2 || len(clean.Issues) != 0 {
 		t.Fatalf("recovery hits=%d issues=%+v", len(clean.Hits), clean.Issues)
+	}
+}
+
+func TestSymbolProgressInvalidationAroundDiscovery(t *testing.T) {
+	for _, phase := range []string{"before", "during"} {
+		t.Run(phase, func(t *testing.T) {
+			e, p, leg := settledSymbolProgressFixture(t, 1)
+			root := p.Roots[0]
+			entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{root.ID}, true)
+			testutil.FailErr(t, "prepare discovery frontier", err)
+			called := 0
+			entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+				called++
+				if phase == "during" {
+					repochange.Advance(root.Path)
+				}
+				return nil, projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}}}, nil
+			}
+			release()
+			settle := func() {
+				t.Helper()
+				repochange.NotifyCoverageResync(t.Context(), root.Path)
+				repochangetest.SettleWatch(t, root.Path)
+				testutil.FailErr(t, "resettle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+			}
+			if phase == "before" {
+				repochange.Advance(root.Path)
+				settle()
+			}
+			result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+			testutil.FailErr(t, "execute after invalidation", err)
+			if phase == "before" {
+				if called != 0 || len(result.Issues) != 0 || !result.Exhaustive || len(result.Hits) != 1 || result.Hits[0].Path != "f000.go" {
+					t.Fatalf("obsolete callback calls=%d hits=%+v exhaustive=%t issues=%+v", called, result.Hits, result.Exhaustive, result.Issues)
+				}
+				return
+			}
+			if called != 1 || len(result.Issues) != 1 || result.Issues[0].Reason != search.IssueCatalogRefreshing || result.Exhaustive || len(result.Hits) != 0 {
+				t.Fatalf("in-flight invalidation calls=%d hits=%+v exhaustive=%t issues=%+v", called, result.Hits, result.Exhaustive, result.Issues)
+			}
+			settle()
+			next, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+			testutil.FailErr(t, "recover after invalidated discovery", err)
+			if called != 1 || len(next.Hits) != 1 || next.Hits[0].Path != "f000.go" || len(next.Issues) != 0 {
+				t.Fatalf("recovery calls=%d hits=%+v issues=%+v", called, next.Hits, next.Issues)
+			}
+		})
 	}
 }
