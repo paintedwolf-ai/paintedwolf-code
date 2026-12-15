@@ -99,7 +99,7 @@ func TestCommandReviewConservesBoundPathsAcrossApprovalAndScreening(t *testing.T
 			}
 		}
 		args := review.Arguments()
-		want := append(reads, writes...)
+		want := slices.Concat(reads, writes)
 		if got := nativePathTargetsFromArgs("command", args); !slices.Equal(got, want) {
 			t.Fatalf("paths %v: got %v want %v", review.PathTargets, got, want)
 		}
