@@ -437,7 +437,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 
 	// 9. Verify exact published bytes, digest, and file version; commit provenance;
 	// settle quota once; persist intentPublished BEFORE recording outcome.
-	return p.finalizePublishedRename(ctx, req, dest, intentRel, intent, stagedIdentity, stagedResult, &settledQuota)
+	return p.finalizePublishedRename(ctx, req, dest, intentRel, intent, &settledQuota)
 }
 
 func (p *Publisher) finalizePublishedRename(
@@ -446,11 +446,9 @@ func (p *Publisher) finalizePublishedRename(
 	dest Destination,
 	intentRel string,
 	intent PublicationIntent,
-	stagedIdentity string,
-	stagedResult fseffect.Result,
 	settledQuota *bool,
 ) (Receipt, error) {
-	version, err := verifyPublishedRegularFile(req.ScratchRoot, dest.RelPath, stagedResult.Bytes, stagedIdentity, stagedResult.SHA256)
+	version, err := verifyPublishedRegularFile(req.ScratchRoot, dest.RelPath, intent.Bytes, intent.StagedIdentity, intent.SHA256)
 	if err != nil {
 		retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
 		if retained {
@@ -466,7 +464,7 @@ func (p *Publisher) finalizePublishedRename(
 		return Receipt{}, failErr
 	}
 	if p.Quota != nil {
-		if err := p.Quota.Settle(ctx, req.SessionID, req.InvocationID, stagedResult.Bytes); err != nil {
+		if err := p.Quota.Settle(ctx, req.SessionID, req.InvocationID, intent.Bytes); err != nil {
 			retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
 			if retained {
 				*settledQuota = true
