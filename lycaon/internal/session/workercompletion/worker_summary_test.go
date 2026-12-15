@@ -771,3 +771,45 @@ func TestParentReportCarriesTheHostCitation(t *testing.T) {
 		t.Fatalf("findings = %+v", got)
 	}
 }
+
+// The public hint supplies review metadata for traced findings. A bare
+// observed handle is advisory, and a verified excerpt remains matched.
+func TestWorkerExcerptMetadataReachesGroundingWire(t *testing.T) {
+	const id, label = "review_excerpt_refs", "Review source references"
+	hints := &guidance.HintConfig{HintCodes: map[string]guidance.HintEntry{
+		guidance.WorkerExcerptHandleMismatchCode: {Evidence: &guidance.EvidenceMeta{UICheckID: id, UILabel: label}},
+	}}
+	input := workerSummaryEval(t, workercompletion.WorkerSummaryEvalInput{
+		AgentType: orchestration.ProfileImplementer, ProjectDir: t.TempDir(), Hints: hints,
+		ChildMessages: implementerSummaryMessages(),
+		Report: workercompletion.WorkerCompletionReport{
+			LegStatus: "complete", Brief: "Reviewed a return path.",
+			Findings: []workercompletion.WorkerFinding{
+				{Path: "f.go", Evidence: "read#1", Note: "Observed source"},
+				{Path: "f.go", Evidence: "read#1", Line: 1, Excerpt: "return nil"},
+			},
+		},
+	})
+	eval, err := workercompletion.EvaluateWorkerSummary(t.Context(), input)
+	testutil.FailErr(t, "evaluate mixed finding evidence", err)
+	wire := workercompletion.CitationGroundingWire(&eval.Grounding)
+	if eval.Status != "complete" || eval.HintCode != "" || wire == nil || !wire.Traced || len(wire.Findings) != 2 {
+		t.Fatalf("worker status=%s hint=%q grounding=%+v", eval.Status, eval.HintCode, wire)
+	}
+	traced, matched := wire.Findings[0], wire.Findings[1]
+	if traced.Handle != "read#1" || traced.Verdict != api.CitationVerdictTraced || traced.Note != "Observed source" ||
+		matched.Handle != "read#1" || matched.Verdict != api.CitationVerdictMatched || matched.Line != 1 || matched.Excerpt != "return nil" {
+		t.Fatalf("mixed evidence lost on delivery: %+v", wire.Findings)
+	}
+	for _, check := range wire.Checks {
+		if check.ID != id {
+			continue
+		}
+		if check.Label != label || check.Kind != api.CitationGroundingCheckKindCitation ||
+			check.Status != api.CitationGroundingCheckStatusAdvisory || len(check.Failed) != 1 || len(check.Matched) != 1 {
+			t.Fatalf("finding citation check = %+v", check)
+		}
+		return
+	}
+	t.Fatalf("configured citation advisory missing from checks: %+v", wire.Checks)
+}
