@@ -24,6 +24,7 @@ type guestAuthority struct {
 	revokeAfterLoad, failClose bool
 	namespace, basename        string
 	loaded                     atomic.Bool
+	cancelOnLoad               context.CancelFunc
 	held                       int64
 	leases                     int
 }
@@ -65,6 +66,9 @@ func (a *guestAuthority) Open(ctx context.Context, operand string, ro bool) (*sh
 }
 func (a *guestAuthority) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
 	a.loaded.Store(true)
+	if a.cancelOnLoad != nil {
+		a.cancelOnLoad()
+	}
 	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{
 		"snapshot": {{int64(1), "epoch", "visible"}},
 		"calls":    {{"main", "parse", "src.py", int64(7), int64(1), "site", "caller", "target", int64(4), "returned", "python"}},
@@ -78,12 +82,16 @@ func runWorkspaceGuest(t *testing.T, dir, code string) *portablepython.ToolRespo
 }
 func runAuthorizedGuest(t *testing.T, dir, code string, h *guestAuthority) *portablepython.ToolResponse {
 	t.Helper()
-	svc := newRealPortablePythonService(t)
+	return executeAuthorizedGuest(t, t.Context(), newRealPortablePythonService(t), dir, code, h)
+}
+
+func executeAuthorizedGuest(t *testing.T, ctx context.Context, svc *portablepython.Service, dir, code string, h *guestAuthority) *portablepython.ToolResponse {
+	t.Helper()
 	if !svc.WorkspaceAvailable() {
 		t.Fatal("missing verified importer")
 	}
 
-	resp, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+	resp, err := svc.ExecuteTool(ctx, portablepython.ToolRequest{
 		RawArgs:  map[string]any{"code": code},
 		ReadOnly: true, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}},
@@ -211,6 +219,31 @@ assert next(cur) == ("main",)
 		})
 	}
 }
+
+// Deliver cancellation at a deterministic operation boundary in the real
+// guest. The service and caller survive, the interrupted frame must retire.
+func TestWorkspaceGuestCancellation(t *testing.T) {
+	svc := newRealPortablePythonService(t)
+	dir := t.TempDir()
+	const code = `
+import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "src.db") as db:
+    print(db.execute("SELECT caller FROM calls").fetchone()[0])
+`
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h := &guestAuthority{cancelOnLoad: cancel}
+	stop := executeAuthorizedGuest(t, ctx, svc, dir, code, h)
+	if !h.loaded.Load() || stop.Stop == nil || stop.Stop.Code != pythonruntime.StopCancelled || stop.CleanCompletion || stop.Stdout != "" || stop.Workspace.Rows != 0 {
+		t.Fatalf("cancelled guest clean=%v stop=%+v stdout=%q usage=%+v", stop.CleanCompletion, stop.Stop, stop.Stdout, stop.Workspace)
+	}
+	fresh := executeAuthorizedGuest(t, t.Context(), svc, dir, code, &guestAuthority{})
+	if !fresh.CleanCompletion || fresh.Stdout != "main\n" || fresh.Workspace.Rows != 1 || fresh.ExecutionID == stop.ExecutionID {
+		t.Fatalf("fresh execution clean=%v stdout=%q usage=%+v", fresh.CleanCompletion, fresh.Stdout, fresh.Workspace)
+	}
+}
+
 func TestWorkspaceGuestImportPriority(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sqlite3.py"), []byte("marker = 17\n"), 0600); err != nil {
