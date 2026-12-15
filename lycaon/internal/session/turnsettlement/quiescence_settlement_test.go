@@ -128,6 +128,15 @@ func newQuiescenceHarness(
 func collectIdleDispositions(t *testing.T, ch <-chan api.EventEnvelope) []api.SessionIdleDisposition {
 	t.Helper()
 	var out []api.SessionIdleDisposition
+	for _, ev := range collectIdleEvents(t, ch) {
+		out = append(out, ev.IdleDisposition)
+	}
+	return out
+}
+
+func collectIdleEvents(t *testing.T, ch <-chan api.EventEnvelope) []api.SessionEvent {
+	t.Helper()
+	var out []api.SessionEvent
 	for {
 		select {
 		case env := <-ch:
@@ -138,7 +147,7 @@ func collectIdleDispositions(t *testing.T, ch <-chan api.EventEnvelope) []api.Se
 				continue
 			}
 			if ev.Status == api.SessionStatusIdle {
-				out = append(out, ev.IdleDisposition)
+				out = append(out, ev)
 			}
 		default:
 			return out

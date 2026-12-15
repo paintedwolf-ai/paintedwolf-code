@@ -14,6 +14,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+const (
+	ReadFailureCode   = "COORDINATOR_STATE_READ_UNKNOWN"
+	ReadFailureNotice = "Coordinator state recovery failed after bounded retries; retry when storage is available."
+)
+
+func readFailureSettlement() deferredTurnSettlement {
+	return deferredTurnSettlement{
+		disposition:     api.SessionIdleDispositionTurnError,
+		closeoutBlocked: &promptresult.CloseoutBlocked{Code: ReadFailureCode, Notice: ReadFailureNotice},
+	}
+}
+
 type deferredTurnSettlement struct {
 	disposition        api.SessionIdleDisposition
 	closeoutBlocked    *promptresult.CloseoutBlocked
@@ -273,6 +285,10 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.remove(sessionID)
 		return nil
 	}
+	if continuation == loopwake.UserTurnReadFailed {
+		m.deferredTurnSettlement.putEntry(sessionID, readFailureSettlement())
+		return nil
+	}
 	if continuation == loopwake.UserTurnSettleOnQuiescence || continuation == loopwake.UserTurnStale {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:        api.SessionIdleDispositionCompleted,
@@ -457,8 +473,10 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 		m.deferredTurnSettlement.clearEligibility(sessionID)
 		switch continuation {
 		case loopwake.UserTurnSettled:
+		case loopwake.UserTurnReadFailed:
+			entry = readFailureSettlement()
 		case loopwake.UserTurnStale:
-			// The locked recheck failed too. Never publish completion from stale state.
+			// The locked recheck could not establish completion.
 			entry.disposition = m.Disposition(true)
 		case loopwake.UserTurnSettleOnQuiescence:
 			if hadDeferred {

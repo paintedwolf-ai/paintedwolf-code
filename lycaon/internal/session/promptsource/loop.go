@@ -215,10 +215,9 @@ func (m *Loop) Build() loopwake.LoopDeps {
 	}
 }
 func (m *Loop) onReadRecoveryExhausted(ctx context.Context, sessionID string, cause error) {
-	notice := "Coordinator state recovery failed after bounded retries; retry when storage is available."
 	slog.ErrorContext(ctx, "coordinator read recovery exhausted", "session_id", sessionID, "error", cause)
 	if m != nil && m.Settlement != nil {
-		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, "COORDINATOR_STATE_READ_UNKNOWN", notice); err != nil {
+		if err := m.Settlement.SettleBlocked(ctx, sessionID, api.SessionIdleDispositionTurnError, turnsettlement.ReadFailureCode, turnsettlement.ReadFailureNotice); err != nil {
 			slog.ErrorContext(ctx, "settle read-recovery exhaustion", "session_id", sessionID, "error", err)
 		}
 	}

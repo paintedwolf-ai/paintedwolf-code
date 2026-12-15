@@ -638,8 +638,7 @@ func (l *Nudges) scheduleSettlementContinuation(
 	}
 	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
 	if reason == api.WakeReasonLookupFailed {
-		l.deferForReadRetry(ctx, sessionID, newSettlementWake(facts.RunID), err)
-		return UserTurnSettleOnQuiescence
+		return l.retrySettlementRead(ctx, sessionID, facts.RunID, err)
 	}
 	if state != "" {
 		return UserTurnSettled
@@ -688,6 +687,13 @@ func (l *Nudges) scheduleSettlementContinuation(
 	l.enqueuePending(sessionID, pending)
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
 	return UserTurnSettleOnQuiescence
+}
+
+func (l *Nudges) retrySettlementRead(ctx context.Context, sessionID, runID string, err error) UserTurnContinuation {
+	if l.scheduleReadRetry(ctx, sessionID, newSettlementWake(runID), err, nil) {
+		return UserTurnSettleOnQuiescence
+	}
+	return UserTurnReadFailed
 }
 
 func newSettlementWake(runID string) pendingLoopWake {
