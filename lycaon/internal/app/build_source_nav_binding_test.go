@@ -143,6 +143,12 @@ func checkBindingOrder(t *testing.T, first string) {
 		second = "write"
 	}
 	other := deliver(second)
+	// Settle queues the follower asynchronously. Keep the first build open
+	// until both consumers have attached to the same snapshot.
+	testutil.WaitFor(t, "attach both delivery subscribers", func() bool {
+		stats := cat.Captures.Stats()
+		return stats.BackgroundJoins > 0 || stats.BackgroundBuilds > 1
+	})
 	release()
 	for _, ptr := range []string{pointer, other} {
 		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")

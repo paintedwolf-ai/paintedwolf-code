@@ -88,6 +88,7 @@ type CaptureStats struct {
 	PrefilterChecked int64
 	PrefilterPruned  int64
 	BackgroundBuilds int64
+	BackgroundJoins  int64
 }
 
 type captureCacheKey struct {
@@ -143,6 +144,7 @@ type CaptureIndex struct {
 	prefilterChecked atomic.Int64
 	prefilterPruned  atomic.Int64
 	backgroundBuilds atomic.Int64
+	backgroundJoins  int64
 
 	literals LiteralPruner
 	broker   *backgroundwork.Broker
@@ -194,6 +196,7 @@ func (idx *CaptureIndex) Stats() CaptureStats {
 		PrefilterChecked: idx.prefilterChecked.Load(),
 		PrefilterPruned:  idx.prefilterPruned.Load(),
 		BackgroundBuilds: idx.backgroundBuilds.Load(),
+		BackgroundJoins:  idx.backgroundJoins,
 	}
 }
 

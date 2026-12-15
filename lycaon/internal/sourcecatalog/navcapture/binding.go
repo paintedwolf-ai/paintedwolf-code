@@ -43,6 +43,14 @@ func (b *snapshotBuild) bindingView(ctx context.Context) *bindingView {
 	if !b.bind || m.BindingCurrent == nil || m.Authorize == nil || !m.Enumerated || m.Visibility == "" || !m.BindingCurrent() || !m.Authorize(ctx) {
 		return nil
 	}
+	// The previous build can finish and shed its final subscriber
+	// between foreground selection and this subscriber's settlement.
+	// Replay ordinary rows under the current pins, but do not reread
+	// those files to replace an already valid detached graph.
+	req := ReachRequest{Manifest: m, Language: b.family, BindCalls: true}
+	if ready := b.index.PreparedCalls(ctx, req); ready != nil && ready.ValidateCalls(ctx) {
+		return nil
+	}
 	v := &bindingView{
 		index: b.index, scopeID: b.scopeID, gen: b.invalidationGen, current: m.BindingCurrent, parser: sourceparse.New(), inputs: make(map[string]bindingInput),
 		id: graph.Identity{RootID: m.RootID, Label: m.RootID, SnapshotID: strconv.FormatUint(m.Revision, 10), Visibility: m.Visibility},

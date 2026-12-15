@@ -230,7 +230,13 @@ func TestPreparedCallsRecoverWarmAliasesAndChangedPins(t *testing.T) {
 	}
 	build(3)
 	old := lookup(2)
-	lookup(2)
+	// An occurrence staged while the graph was cold can settle after
+	// the previous subscriber has retired. No original read authority is
+	// retained, and the second projection must not replace the graph.
+	build(3)
+	if next := lookup(2); next.snapshot != old.snapshot || !old.ValidateCalls(ctx) {
+		t.Fatal("late delivery discarded the live call projection")
+	}
 	idx.evictBindings(func(v *callSnapshot) bool { return v == old.snapshot })
 	if old.ValidateCalls(ctx) || !idx.MayRecover(req) {
 		t.Fatal("expired calls still valid or unrecoverable")
