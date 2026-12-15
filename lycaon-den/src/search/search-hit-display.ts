@@ -57,14 +57,15 @@ function kindDisplayLabel(hit: SearchHit): string {
 
 function openLabelFor(hit: SearchHit): string {
   const kind = normalizeSearchHitKind(hit.hit_kind);
-  if (kind) {
-    if (SEARCH_HIT_KIND_META[kind].openTarget === "chat") return "Open in chat";
-    if (kind === SEARCH_HIT_KIND.OUTCOME || kind === SEARCH_HIT_KIND.NETWORK) {
+  const target = kind ? SEARCH_HIT_KIND_META[kind].openTarget : "chat_if_session";
+  switch (target) {
+    case "chat":
+      return "Open in chat";
+    case "chat_if_session":
       return hit.session_id ? "Open in chat" : "Open";
-    }
-    return "Open";
+    case "open":
+      return "Open";
   }
-  return hit.session_id ? "Open in chat" : "Open";
 }
 
 function previewFromText(
