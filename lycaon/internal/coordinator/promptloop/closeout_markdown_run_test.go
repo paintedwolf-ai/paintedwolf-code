@@ -386,15 +386,17 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 				frame.RunContext.PhaseCoordinatorSurface = surface.SurfaceImplementDispatch
 				return history, nil
 			}
+			var closingSurface string
 			assemble := r.deps.Closeout.AssembleLedgerCloseout
 			r.deps.Closeout.AssembleLedgerCloseout = func(ctx context.Context, id, compiled string, codes []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
-				if compiled != surface.SurfaceImplementDispatch {
-					t.Errorf("host closing received surface %q, want %s", compiled, surface.SurfaceImplementDispatch)
-				}
+				closingSurface = compiled
 				return assemble(ctx, id, compiled, codes, draft, retries)
 			}
 			r.deps.Context.Limits = loopTestLimits(tc.limit)
 			result, message := r.run(t, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Is it safe?"}})
+			if closingSurface != surface.SurfaceImplementDispatch {
+				t.Fatalf("host closing received surface %q, want %s", closingSurface, surface.SurfaceImplementDispatch)
+			}
 			if !strings.Contains(result.LastAssistantContent, tc.want) {
 				t.Fatalf("delivered %q, want %q", result.LastAssistantContent, tc.want)
 			}
