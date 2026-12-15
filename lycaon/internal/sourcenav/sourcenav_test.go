@@ -3,6 +3,7 @@ package sourcenav_test
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,7 +15,13 @@ import (
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
+	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
 )
+
+func TestMain(m *testing.M) {
+	guidancetestsetup.Install()
+	os.Exit(m.Run())
+}
 
 func warmGoGrammar(t *testing.T) {
 	t.Helper()

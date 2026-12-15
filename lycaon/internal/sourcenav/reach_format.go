@@ -1,13 +1,16 @@
 package sourcenav
 
 import (
+	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
@@ -150,35 +153,37 @@ func sanitizeDisplay(raw string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// fitBoundedNote returns the first candidate that is non-empty and fits within
-// MaxNoteBytes UTF-8 bytes. If no candidate fits, it returns "" so the note is
-// omitted rather than truncated mid-fact.
-func fitBoundedNote(candidates ...string) string {
-	return fitNoteBytes(MaxNoteBytes, candidates...)
-}
-
-// Leave room for the rendered policy code and the tool-result separator.
-func fitReachNote(candidates ...string) string {
-	return fitNoteBytes(MaxNoteBytes-48, candidates...)
-}
-
-func fitNoteBytes(limit int, candidates ...string) string {
-	for _, c := range candidates {
-		c = strings.TrimSpace(c)
-		if c != "" && len(c) <= limit && utf8.ValidString(c) {
-			return c
+// Each line is one complete alternative from the active pack. Render once
+// per observation. Never truncate a fact or settle a missing primary selector.
+func fitSummary(ctx context.Context, ref string, data map[string]any, limit int, primary string) string {
+	if !foregroundActive(ctx) {
+		return ""
+	}
+	block, err := guidance.RenderGuidance(ctx, ref, data)
+	if err != nil || !foregroundActive(ctx) {
+		return ""
+	}
+	for line := range strings.Lines(block) {
+		candidate := strings.TrimSpace(line)
+		if candidate != "" && len(candidate) <= limit && utf8.ValidString(candidate) && strings.Contains(candidate, primary) {
+			return candidate
 		}
 	}
 	return ""
 }
 
-// fit renders the full pair when it fits. Otherwise keep the primary
-// selector verbatim so the delivered note can still settle this occurrence.
-func (p PublishedReach) fit(render func(string) string) string {
+// Try both selectors before falling back to just the primary. Leave room for
+// the rendered policy code and tool-result separator.
+func (p PublishedReach) fit(ctx context.Context, ref string, data map[string]any, layouts ...map[string]any) string {
+	var options []map[string]any
 	if p.Alternate != "" && p.Path != "" {
-		if note := render(p.Path + " or " + p.Alternate); note != "" {
-			return note
+		for _, layout := range layouts {
+			option := maps.Clone(layout)
+			option["alternate"] = p.Alternate
+			options = append(options, option)
 		}
 	}
-	return render(p.Path)
+	data["pointer"] = p.Path
+	data["options"] = append(options, layouts...)
+	return fitSummary(ctx, ref, data, MaxNoteBytes-48, p.Path)
 }
