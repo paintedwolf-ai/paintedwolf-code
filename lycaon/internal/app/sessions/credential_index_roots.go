@@ -15,26 +15,32 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo, physicalKey string) *credentialRoot {
+func newCredentialRoot(row db.ProjectRoots, anchor *pinnedRootAnchor, physicalKey string) *credentialRoot {
 	r := &credentialRoot{
 		projectID:      row.ProjectID,
 		id:             row.ID,
 		path:           row.Path,
 		label:          row.Label,
 		physicalKey:    physicalKey,
-		fsIdentity:     fsIdentity,
+		anchor:         anchor,
 		known:          map[string]bool{},
 		committedKnown: map[string]struct{}{},
 		settled:        make(chan struct{}),
 		trace:          credentialRootTrace{lifetimeID: nextCredentialRootLifetime.Add(1)},
 	}
-	if !hasValidRootFSIdentity(fsIdentity) {
-		r.fsIdentity = nil
+	if anchor == nil || !hasValidRootFSIdentity(anchor.identity()) {
 		r.err = errCredentialRootIdentityChanged
 		r.failure.kind = credentialFailureTransient
 		r.failure.transientExhausted = true
 	}
 	return r
+}
+
+func (r *credentialRoot) fsIdentity() fs.FileInfo {
+	if r == nil {
+		return nil
+	}
+	return r.anchor.identity()
 }
 
 func credentialRootKey(projectID, rootID string) string { return projectID + "\x00" + rootID }
@@ -120,18 +126,24 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		return true, nil
 	}
 	checkRoots := make([]*credentialRoot, 0, len(admitted))
+	anchors := make(map[*credentialRoot]*pinnedRootAnchor, len(admitted))
+	acquired := make([]*pinnedRootAnchor, 0, len(admitted))
 	for key, row := range admitted {
 		root := i.roots[key]
-		if root == nil || root.path != row.Path || root.withdrawn {
+		if root == nil || root.path != row.Path || root.withdrawn || root.anchor == nil || !root.anchor.acquire() {
 			i.mu.Unlock()
+			releasePinnedAnchors(acquired)
 			return false, nil
 		}
+		anchors[root] = root.anchor
+		acquired = append(acquired, root.anchor)
 		checkRoots = append(checkRoots, root)
 	}
 	for key, root := range i.roots {
 		if root.projectID == projectID && !root.withdrawn {
 			if _, ok := admitted[key]; !ok {
 				i.mu.Unlock()
+				releasePinnedAnchors(acquired)
 				return false, nil
 			}
 		}
@@ -156,6 +168,7 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	if len(checkRoots) > 1 {
 		for _, root := range checkRoots {
 			if !sameSampledCoverage(covs[root], i.sampleCoverage(root.path)) {
+				releasePinnedAnchors(acquired)
 				return false, nil
 			}
 		}
@@ -164,10 +177,12 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	i.mu.Lock()
 	if _, forgotten := i.forgotten[projectID]; forgotten {
 		i.mu.Unlock()
+		releasePinnedAnchors(acquired)
 		return true, nil
 	}
-	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, infos) {
+	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, infos, anchors) {
 		i.mu.Unlock()
+		releasePinnedAnchors(acquired)
 		return false, nil
 	}
 	var structuralProofs []pendingIrrelevantProof
@@ -178,6 +193,7 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		proof, ok := i.pendingProvenIrrelevantLocked(root, covs[root])
 		if !ok {
 			i.mu.Unlock()
+			releasePinnedAnchors(acquired)
 			return false, nil
 		}
 		if len(proof.structuralPaths) > 0 {
@@ -186,10 +202,12 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	}
 	i.mu.Unlock()
 	if len(structuralProofs) == 0 {
+		releasePinnedAnchors(acquired)
 		return true, nil
 	}
 	for _, proof := range structuralProofs {
-		if !verifyStructuralIrrelevant(proof.root.path, infos[proof.root], proof.structuralPaths) {
+		if !verifyStructuralIrrelevant(proof.root.path, anchors[proof.root], proof.structuralPaths) {
+			releasePinnedAnchors(acquired)
 			return false, nil
 		}
 	}
@@ -203,21 +221,25 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	for _, root := range checkRoots {
 		postCov := i.sampleCoverage(root.path)
 		if !sameSampledCoverage(covs[root], postCov) {
+			releasePinnedAnchors(acquired)
 			return false, nil
 		}
 		postCovs[root] = postCov
 		postInfo, statErr := os.Lstat(root.path)
 		if statErr != nil || !hasValidRootFSIdentity(postInfo) || !sameRootFSIdentity(infos[root], postInfo) {
+			releasePinnedAnchors(acquired)
 			return false, nil
 		}
 		postInfos[root] = postInfo
 	}
+	// Release all reader pins strictly outside i.mu before the final check.
+	releasePinnedAnchors(acquired)
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if _, forgotten := i.forgotten[projectID]; forgotten {
 		return true, nil
 	}
-	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, postInfos) {
+	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, postInfos, anchors) {
 		return false, nil
 	}
 	for _, proof := range structuralProofs {
@@ -245,6 +267,7 @@ func (i *credentialIndex) sameProjectRootsLocked(
 	checkRoots []*credentialRoot,
 	sampled map[string]*credentialRoot,
 	infos map[*credentialRoot]fs.FileInfo,
+	anchors map[*credentialRoot]*pinnedRootAnchor,
 ) bool {
 	liveCount := 0
 	for key, root := range i.roots {
@@ -260,7 +283,8 @@ func (i *credentialIndex) sameProjectRootsLocked(
 		return false
 	}
 	for _, root := range checkRoots {
-		if i.roots[root.key()] != root || root.withdrawn || !sameRootFSIdentity(root.fsIdentity, infos[root]) {
+		if i.roots[root.key()] != root || root.withdrawn || root.anchor == nil || root.anchor != anchors[root] ||
+			!sameRootFSIdentity(root.fsIdentity(), infos[root]) {
 			return false
 		}
 	}
@@ -301,6 +325,37 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 	return roots, nil
 }
 
+func (i *credentialIndex) prepareReconcileCandidates(
+	admitted []db.ProjectRoots,
+	infos map[string]fs.FileInfo,
+) (observed map[string]*credentialRoot, candidates map[string]*pinnedRootAnchor, closed bool) {
+	observed = make(map[string]*credentialRoot, len(admitted))
+	var needAnchor []db.ProjectRoots
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return nil, nil, true
+	}
+	for _, row := range admitted {
+		key := credentialRootKey(row.ProjectID, row.ID)
+		root := i.roots[key]
+		observed[key] = root
+		if root == nil || root.path != row.Path || root.anchor == nil ||
+			(infos[key] != nil && !os.SameFile(root.fsIdentity(), infos[key])) {
+			needAnchor = append(needAnchor, row)
+		}
+	}
+	i.mu.Unlock()
+	candidates = make(map[string]*pinnedRootAnchor, len(needAnchor))
+	for _, row := range needAnchor {
+		key := credentialRootKey(row.ProjectID, row.ID)
+		if anchor := openPinnedRootAnchor(row.Path); anchor != nil {
+			candidates[key] = anchor
+		}
+	}
+	return observed, candidates, false
+}
+
 func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, projectID string, admitted []db.ProjectRoots, regs map[string]func()) []*credentialRoot {
 	covs := make(map[string]repochange.CredentialWatchCoverage, len(admitted))
 	infos := make(map[string]fs.FileInfo, len(admitted))
@@ -313,10 +368,28 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 			infos[key] = info
 		}
 	}
+	observed, candidates, closed := i.prepareReconcileCandidates(admitted, infos)
+	if closed {
+		for _, unreg := range regs {
+			if unreg != nil {
+				unreg()
+			}
+		}
+		return nil
+	}
+	if i.onBeforeReconcilePublish != nil {
+		i.onBeforeReconcilePublish(projectID)
+	}
+
 	var releaseUnregs []func()
+	var releaseAnchors []*pinnedRootAnchor
 	i.mu.Lock()
-	if _, forgotten := i.forgotten[projectID]; forgotten {
+	if _, forgotten := i.forgotten[projectID]; i.closed || forgotten {
 		i.mu.Unlock()
+		for _, anchor := range candidates {
+			releaseAnchors = append(releaseAnchors, anchor)
+		}
+		releaseOwnerAnchors(releaseAnchors)
 		for _, unreg := range regs {
 			if unreg != nil {
 				unreg()
@@ -330,22 +403,41 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		key := credentialRootKey(row.ProjectID, row.ID)
 		attached[key] = true
 		root := i.roots[key]
+		// If a concurrent admission already installed a newer generation while
+		// we were unlocked, preserve the newer generation and discard our
+		// stale candidate rather than clobbering it with outdated infos.
+		if root != observed[key] && root != nil && root.path == row.Path && !root.withdrawn {
+			if regs != nil && regs[key] != nil {
+				if root.unregisterWatch == nil {
+					root.unregisterWatch = regs[key]
+				} else {
+					releaseUnregs = append(releaseUnregs, regs[key])
+				}
+				delete(regs, key)
+			}
+			root.label = row.Label
+			roots = append(roots, root)
+			continue
+		}
 		needsReplace := root == nil || root.path != row.Path
 		if !needsReplace {
 			currentInfo := infos[key]
+			recorded := root.fsIdentity()
 			switch {
-			case root.fsIdentity != nil && currentInfo != nil && !os.SameFile(root.fsIdentity, currentInfo):
+			case recorded != nil && currentInfo != nil && !os.SameFile(recorded, currentInfo):
 				needsReplace = true
-			case root.fsIdentity == nil && currentInfo != nil:
+			case recorded == nil && currentInfo != nil:
 				needsReplace = true
-			case root.fsIdentity != nil && currentInfo == nil && root.err == nil:
+			case recorded != nil && currentInfo == nil && root.err == nil:
 				root.ready = false
 				root.full = true
 				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "root_identity_lost"}
 			}
 		}
 		if needsReplace {
-			replacement := newCredentialRoot(row, infos[key], physKeys[key])
+			candidate := candidates[key]
+			delete(candidates, key)
+			replacement := newCredentialRoot(row, candidate, physKeys[key])
 			if regs != nil {
 				replacement.unregisterWatch = regs[key]
 				delete(regs, key)
@@ -355,7 +447,9 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 					releaseUnregs = append(releaseUnregs, root.unregisterWatch)
 					root.unregisterWatch = nil
 				}
-				i.detach(root)
+				if a := i.detach(root); a != nil {
+					releaseAnchors = append(releaseAnchors, a)
+				}
 				// Both generations use the same access lock for this key.
 				replacement.known = root.known
 				for k := range root.committedKnown {
@@ -375,9 +469,14 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		root.label = row.Label
 		roots = append(roots, root)
 	}
+	for _, anchor := range candidates {
+		releaseAnchors = append(releaseAnchors, anchor)
+	}
 	for key, root := range i.roots {
 		if root.projectID == projectID && !attached[key] {
-			i.withdraw(ctx, root)
+			if a := i.withdraw(ctx, root); a != nil {
+				releaseAnchors = append(releaseAnchors, a)
+			}
 		}
 	}
 	for _, root := range roots {
@@ -388,6 +487,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		i.kickLocked(ctx, root, cov)
 	}
 	i.mu.Unlock()
+	releaseOwnerAnchors(releaseAnchors)
 	for _, unreg := range releaseUnregs {
 		unreg()
 	}
@@ -400,12 +500,12 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 }
 
 // withdraw stops a root's work and retires its bindings in the background. It
-// requires i.mu.
-func (i *credentialIndex) withdraw(ctx context.Context, root *credentialRoot) {
-	i.detach(root)
+// requires i.mu and returns any retired root anchor to release outside i.mu.
+func (i *credentialIndex) withdraw(ctx context.Context, root *credentialRoot) *pinnedRootAnchor {
+	anchor := i.detach(root)
 	ctx, finish, err := i.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
-		return
+		return anchor
 	}
 	go func() {
 		defer finish()
@@ -414,10 +514,12 @@ func (i *credentialIndex) withdraw(ctx context.Context, root *credentialRoot) {
 			slog.WarnContext(ctx, "credential-file evidence retirement failed", "project_id", root.projectID, "root_id", root.id)
 		}
 	}()
+	return anchor
 }
 
-// detach removes a root from the index and cancels its runner. It requires i.mu.
-func (i *credentialIndex) detach(root *credentialRoot) {
+// detach removes a root from the index and cancels its runner. It requires
+// i.mu and returns the root's pinned anchor so callers release it outside i.mu.
+func (i *credentialIndex) detach(root *credentialRoot) *pinnedRootAnchor {
 	root.withdrawn = true
 	if root.cancel != nil {
 		root.cancel()
@@ -426,4 +528,5 @@ func (i *credentialIndex) detach(root *credentialRoot) {
 		delete(i.roots, root.key())
 	}
 	i.signal(root)
+	return root.anchor
 }

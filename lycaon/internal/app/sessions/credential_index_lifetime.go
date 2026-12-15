@@ -17,13 +17,17 @@ func (c *credentialFiles) ForgetProject(ctx context.Context, project string) err
 	i.mu.Lock()
 	i.forgotten[project] = struct{}{}
 	var detached []*credentialRoot
+	var anchors []*pinnedRootAnchor
 	for _, root := range i.roots {
 		if root.projectID == project {
 			detached = append(detached, root)
-			i.detach(root)
+			if a := i.detach(root); a != nil {
+				anchors = append(anchors, a)
+			}
 		}
 	}
 	i.mu.Unlock()
+	releaseOwnerAnchors(anchors)
 	releases := make([]func(), 0, len(detached))
 	defer func() {
 		for _, release := range releases {

@@ -45,13 +45,103 @@ func startCI02Fixture(t *testing.T) (*credentialFiles, string, func()) {
 	return files, root, closeIndex
 }
 
+// Deterministic exact-one-baseline control under continuous synthetic coverage:
+// with zero post-bind native writes, cold startup completes in exactly 1 full pass
+// and a subsequent proven pure opening advances the epoch with 0 enumerations.
+func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-det-init-1111\n"), 0o600))
+	openedEp := repochange.Advance(root)
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{
+			Root: root, Watching: true, Registered: true, Complete: true,
+			Incarnation: 7, Opened: openedEp,
+		}
+	}
+	var stepMu sync.Mutex
+	var steps []credentialStepRecord
+	files.index.onStep = func(rec credentialStepRecord) {
+		stepMu.Lock()
+		steps = append(steps, rec)
+		stepMu.Unlock()
+	}
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+
+	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
+		stepMu.Lock()
+		snap := append([]credentialStepRecord(nil), steps...)
+		stepMu.Unlock()
+		t.Fatalf("deterministic cold await passes = %d, want 1 (steps=%+v)", got, snap)
+	}
+
+	stepMu.Lock()
+	beforeDupIdx := len(steps)
+	stepMu.Unlock()
+	beforeDupEp := repochange.CurrentEpoch(root).Value
+	dupEp := repochange.Advance(root)
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir:         root,
+		Kind:               repochange.WorktreeChanged,
+		Source:             repochange.SourceWatcher,
+		ProducerCause:      repochange.CauseOpeningBind,
+		OpenedEpoch:        openedEp.Value,
+		Opening:            repochange.OpeningProvenance{Incarnation: 7, Epoch: openedEp},
+		Changes:            []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
+		FirstWorktreeEpoch: dupEp.Value,
+		WorktreeEpoch:      dupEp.Value,
+		EpochBootID:        dupEp.BootID,
+	})
+	testutil.FailErr(t, "await after deterministic pure opening", awaitCredentials(t.Context(), files))
+	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
+		t.Fatalf("after deterministic pure opening passes = %d, want 1", got)
+	}
+	stepMu.Lock()
+	dupSteps := append([]credentialStepRecord(nil), steps[beforeDupIdx:]...)
+	stepMu.Unlock()
+	foundSuppressed := false
+	for _, rec := range dupSteps {
+		if rec.CoverageCause == "opening_suppressed" && rec.SelectedScope == scopeEpochOnly &&
+			rec.Counts.Enumerations == 0 && rec.EndEpoch > beforeDupEp {
+			foundSuppressed = true
+		}
+	}
+	if !foundSuppressed {
+		t.Fatalf("expected scoped opening_suppressed epoch_only step advancing past %d with 0 enumerations; got %+v", beforeDupEp, dupSteps)
+	}
+}
+
 // A2: A proven pure opening resync on the same continuously covered watcher
 // incarnation advances the delivery epoch with zero enumerations, whereas a
 // bare numeric OpenedEpoch without typed OpeningProvenance reconciles.
 func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
-	files, root, _ := startCI02Fixture(t)
+	t.Run("deterministic-exact-one-baseline-under-continuous-coverage", runCI02DeterministicExactOneBaselineControl)
 
-	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-opening-init-1111\n"), 0o600))
+	// Native watcher control: preserve the strict passes == 1 baseline whenever
+	// no qualifying root-scope structural watcher event arrives after the
+	// baseline cut. On Darwin, FSEvents can deliver a delayed pre-bind root
+	// structural event ({Path:".", Kind:WorktreeChangeStructural}) past the
+	// baseline cut; only a correlated root-scope structural event justifies an
+	// additional full enumeration.
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	testutil.FailErr(t, "write .env before watch start", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-opening-init-1111\n"), 0o600))
+
+	var evMu sync.Mutex
+	var sharedEvs []repochange.Event
+	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if !sameCredentialRootDir(ev.ProjectDir, root) {
+			return
+		}
+		evMu.Lock()
+		sharedEvs = append(sharedEvs, ev)
+		evMu.Unlock()
+	}))
 
 	var stepMu sync.Mutex
 	var steps []credentialStepRecord
@@ -60,33 +150,77 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		steps = append(steps, rec)
 		stepMu.Unlock()
 	}
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+		repochange.CloseRoot(root)
+	})
 
 	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
 	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
-	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
-		t.Fatalf("after cold await passes = %d, want 1", got)
+	coldCov := repochange.CredentialCoverage(root)
+	beforeResyncPasses := rootPasses(t, files, "proj-1", "r1")
+	stepMu.Lock()
+	coldSteps := append([]credentialStepRecord(nil), steps...)
+	stepMu.Unlock()
+	evMu.Lock()
+	coldSharedEvs := append([]repochange.Event(nil), sharedEvs...)
+	evMu.Unlock()
+	if beforeResyncPasses < 1 || len(coldSteps) == 0 || coldSteps[0].CoverageCause != "cold" || coldSteps[0].Counts.Enumerations != 1 {
+		t.Fatalf("after cold await passes=%d steps=%+v cov=%+v", beforeResyncPasses, coldSteps, coldCov)
+	}
+	if beforeResyncPasses > 1 {
+		for idx, rec := range coldSteps[1:] {
+			if !rec.FullFlag {
+				continue
+			}
+			correlatedRootStruct := false
+			for _, ev := range coldSharedEvs {
+				if ev.Kind != repochange.WorktreeChanged || ev.Source != repochange.SourceWatcher ||
+					ev.ProducerCause != repochange.CauseWatcherEvent || ev.WorktreeEpoch <= rec.InputEpoch ||
+					ev.FirstWorktreeEpoch > rec.EndEpoch {
+					continue
+				}
+				for _, ch := range ev.Changes {
+					if ch.Path == "." && ch.Kind == repochange.WorktreeChangeStructural {
+						correlatedRootStruct = true
+						break
+					}
+				}
+			}
+			if !correlatedRootStruct {
+				t.Fatalf("unjustified extra cold full pass[%d] without qualifying root-scope structural watcher event: rec=%+v cov=%+v events=%+v",
+					idx+1, rec, coldCov, coldSharedEvs)
+			}
+		}
 	}
 
 	// Duplicate bind + NotifyCoverageResync on the same incarnation must
 	// suppress enumeration and advance the epoch cleanly.
+	stepMu.Lock()
+	beforeDupIdx := len(steps)
+	stepMu.Unlock()
+	beforeDupEp := repochange.CurrentEpoch(root).Value
 	dupUnreg := repochange.RegisterCredentialRoot(t.Context(), root)
 	t.Cleanup(dupUnreg)
 	repochange.NotifyCoverageResync(t.Context(), root)
 	testutil.FailErr(t, "await after proven coverage resync", awaitCredentials(t.Context(), files))
-	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
-		t.Fatalf("after proven pure opening resync passes = %d, want 1 (no extra full walk)", got)
+	if got := rootPasses(t, files, "proj-1", "r1"); got != beforeResyncPasses {
+		t.Fatalf("after proven pure opening resync passes = %d, want %d (no extra full walk)", got, beforeResyncPasses)
 	}
 
 	stepMu.Lock()
+	dupSteps := append([]credentialStepRecord(nil), steps[beforeDupIdx:]...)
+	stepMu.Unlock()
 	foundSuppressed := false
-	for _, rec := range steps {
-		if rec.CoverageCause == "opening_suppressed" && rec.SelectedScope == scopeEpochOnly && rec.Counts.Enumerations == 0 {
+	for _, rec := range dupSteps {
+		if rec.CoverageCause == "opening_suppressed" && rec.SelectedScope == scopeEpochOnly &&
+			rec.Counts.Enumerations == 0 && rec.EndEpoch > beforeDupEp {
 			foundSuppressed = true
 		}
 	}
-	stepMu.Unlock()
 	if !foundSuppressed {
-		t.Fatalf("expected an opening_suppressed epoch_only step with 0 enumerations; got %+v", steps)
+		t.Fatalf("expected scoped opening_suppressed epoch_only step advancing past %d with 0 enumerations; got %+v", beforeDupEp, dupSteps)
 	}
 
 	// A bare numeric OpenedEpoch without typed OpeningProvenance must NOT
@@ -105,8 +239,8 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		EpochBootID:        nextEp.BootID,
 	})
 	testutil.FailErr(t, "await after bare OpenedEpoch", awaitCredentials(t.Context(), files))
-	if got := rootPasses(t, files, "proj-1", "r1"); got < 2 {
-		t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance was suppressed (passes=%d, want >=2)", got)
+	if got := rootPasses(t, files, "proj-1", "r1"); got <= beforeResyncPasses {
+		t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance was suppressed (passes=%d, want >%d)", got, beforeResyncPasses)
 	}
 }
 
