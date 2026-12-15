@@ -18,12 +18,14 @@ retired_codes:
   BANNER_TAKE_BRANCH_OVERLAP: {ui_visibility: benign}
   BANNER_TASK_QUEUED: {ui_visibility: benign}
   BANNER_WORKER_INFLIGHT_ROSTER: {ui_visibility: benign}
+  BOARD_EMPTY_SKIP_TO_VERIFY: {ui_visibility: benign}
   COORDINATOR_CLOSEOUT_ENVELOPE_ONLY: {ui_visibility: benign}
   COORDINATOR_DELEGATE_DISPATCH_USE_TASK: {ui_visibility: benign}
   DECISION_JOB_ID_MISMATCH: {ui_visibility: benign}
   DECISION_SESSION_MISMATCH: {ui_visibility: benign}
   DELEGATE_DISPATCH_LEG_NOT_PENDING: {ui_visibility: benign}
   DELEGATE_DISPATCH_LEG_REQUIRED: {ui_visibility: benign}
+  FIND_OVERFLOW_NARROW: {ui_visibility: benign}
   GIT_OPERATION_FAILED: {ui_visibility: benign}
   GREP_SCOPE_REQUIRED: {ui_visibility: benign}
   HTTP_REQUEST_RESPONSE_PATH_DENIED: {ui_visibility: benign}
