@@ -387,7 +387,6 @@ var stock = map[string]Code{
 	"READ_BINARY_DENIED":                               {"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign},
 	"READ_FILE_TOO_LARGE":                              {"READ_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign},
 	"READ_IS_DIRECTORY":                                {"READ_IS_DIRECTORY", api.ToolResultUiVisibilityBenign},
-	"READ_OFFSET_BEYOND_EOF":                           {"READ_OFFSET_BEYOND_EOF", api.ToolResultUiVisibilityBenign},
 	"READ_ONLY_WRITE_DENIED":                           {"READ_ONLY_WRITE_DENIED", api.ToolResultUiVisibilityBenign},
 	"READ_PATH_NOT_FOUND":                              {"READ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign},
 	"READ_REVIEW_INVALID":                              {"READ_REVIEW_INVALID", api.ToolResultUiVisibilityBenign},
