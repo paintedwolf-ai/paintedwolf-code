@@ -189,6 +189,7 @@ func (i *credentialIndex) scanWithCache(ctx context.Context, root *credentialRoo
 	}
 	defer flushSeeds()
 
+	retireScope := path
 	switch target.outcome {
 	case scanTargetTraverse:
 		if i.onAnchoredHook != nil && target.rel != "." {
@@ -204,6 +205,7 @@ func (i *credentialIndex) scanWithCache(ctx context.Context, root *credentialRoo
 				}
 				dirRel = canonRel
 				dirAbs = filepath.Join(root.path, filepath.FromSlash(canonRel))
+				retireScope = canonRel
 			}
 			if !repochange.IsPrivatePath(dirAbs) {
 				if err := i.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, dirRel, dirAbs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
@@ -215,6 +217,7 @@ func (i *credentialIndex) scanWithCache(ctx context.Context, root *credentialRoo
 			if canonErr != nil {
 				return canonErr
 			}
+			retireScope = canonRel
 			if !repochange.IsPrivatePath(filepath.Join(root.path, filepath.FromSlash(canonRel))) {
 				observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, canonLeaf, canonRel, target.leafInfo, batch)
 				if readErr != nil {
@@ -238,7 +241,7 @@ func (i *credentialIndex) scanWithCache(ctx context.Context, root *credentialRoo
 	case scanTargetRetireOnly:
 		// Target is absent, symlink, .git dir, or private: retire known entries without traversing.
 	}
-	return i.retireUnseenInScope(ctx, root, rootHandle, path, seen, walkedDirs, spellingCache, stats, batch)
+	return i.retireUnseenInScope(ctx, root, rootHandle, retireScope, seen, walkedDirs, spellingCache, stats, batch)
 }
 
 func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileInfo, error) {

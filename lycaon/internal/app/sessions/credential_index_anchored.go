@@ -10,7 +10,12 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/secretharvest"
+	"golang.org/x/text/unicode/norm"
 )
+
+func foldedNormalizedPath(p string) string {
+	return strings.ToLower(norm.NFC.String(p))
+}
 
 // targetedSpellingCache retains only the exact or case-folded entry names that
 // match requested targeted paths (and overlapping known paths) in one batch.
@@ -40,18 +45,18 @@ func newTargetedSpellingCache(paths []string, known map[string]bool) *targetedSp
 		resolved:   map[string]map[string]struct{}{},
 		enumerated: map[string]bool{},
 	}
-	lowerTargets := make([]string, 0, len(cleaned))
+	normTargets := make([]string, 0, len(cleaned))
 	for _, c := range cleaned {
 		if c == "." || c == "" {
 			continue
 		}
 		cache.addPath(c)
-		lowerTargets = append(lowerTargets, strings.ToLower(c))
+		normTargets = append(normTargets, foldedNormalizedPath(c))
 	}
 	for k := range known {
-		lk := strings.ToLower(k)
-		for _, lt := range lowerTargets {
-			if lk == lt || strings.HasPrefix(lk, lt+"/") || strings.HasPrefix(lt, lk+"/") {
+		nk := foldedNormalizedPath(k)
+		for _, nt := range normTargets {
+			if nk == nt || strings.HasPrefix(nk, nt+"/") || strings.HasPrefix(nt, nk+"/") {
 				cache.addPath(k)
 				break
 			}
@@ -110,7 +115,7 @@ func (c *targetedSpellingCache) invalidate(parentRel string) {
 func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats, batch *credentialBatch) error {
 	// Snapshot known paths before staging deletions so failures retain uncommitted
 	// entries for the next full reconciliation.
-	lowerScope := strings.ToLower(scope)
+	normScope := foldedNormalizedPath(scope)
 	var toRetire []string
 	for known := range root.known {
 		if seen[known] {
@@ -120,11 +125,12 @@ func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credent
 			toRetire = append(toRetire, known)
 			continue
 		}
-		// Check potential case-alias or case-only rename against the admitted root
-		// outside the index mutex so distinct case-sensitive siblings are preserved
-		// while renamed aliases on case-insensitive volumes are retired cleanly.
-		lowerKnown := strings.ToLower(known)
-		if lowerKnown == lowerScope || strings.HasPrefix(lowerKnown, lowerScope+"/") {
+		// Check potential case or Unicode normalization alias against the admitted
+		// root outside the index mutex so distinct live entries on case-sensitive
+		// or normalization-sensitive volumes are preserved while absent or renamed
+		// aliases are retired cleanly.
+		normKnown := foldedNormalizedPath(known)
+		if normKnown == normScope || strings.HasPrefix(normKnown, normScope+"/") {
 			retire, err := i.shouldRetireCaseAlias(ctx, root, rootHandle, known, seen, walkedDirs, spellingCache, stats)
 			if err != nil {
 				return err
@@ -162,8 +168,9 @@ func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *crede
 		return true, nil
 	}
 	parentRel := filepath.ToSlash(filepath.Dir(known))
+	normKnown := foldedNormalizedPath(known)
 	for seenPath := range seen {
-		if seenPath == known || !strings.EqualFold(seenPath, known) {
+		if seenPath == known || foldedNormalizedPath(seenPath) != normKnown {
 			continue
 		}
 		seenInfo, statErr := anchoredLstatByComponents(rootHandle, seenPath)
