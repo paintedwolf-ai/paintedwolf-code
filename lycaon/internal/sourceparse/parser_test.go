@@ -140,7 +140,13 @@ func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
 	if _, err := p.Parse(t.Context(), graph.File{Path: "app.tsx", Lang: "typescript"}, []byte(code)); err == nil || p.ParseCount() != 0 {
 		t.Fatal("accepted TSX as TypeScript")
 	}
-	bindingCase{"javascript", workspace{"app.jsx": code}, "app.jsx", "f()", "app.jsx", "function f", 0, 0}.check(t)
+	for _, path := range []string{"app.jsx", "app.js"} {
+		syn, err := p.Parse(t.Context(), graph.File{Path: path, Lang: "javascript"}, []byte(code))
+		testutil.FailErr(t, "parse JSX", err)
+		if syn.Malformed || !slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == "call_expression" && code[n.Start:n.End] == "f()" }) {
+			t.Fatalf("lost JSX expression or byte coordinates for %s: %+v", path, syn)
+		}
+	}
 }
 
 func TestFreshScopeCountsEachParseOnce(t *testing.T) {
