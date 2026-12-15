@@ -587,7 +587,7 @@ func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sess
 		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson.String), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
 			return scratchexport.ErrWriteNotAuthorized
 		}
-		if b.workerRuntime.Queue != nil {
+		if b.workerRuntime != nil && b.workerRuntime.Queue != nil {
 			task, found, taskErr := b.workerRuntime.Queue.ReadTask(ctx, job.ID)
 			if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
 				return scratchexport.ErrWriteNotAuthorized

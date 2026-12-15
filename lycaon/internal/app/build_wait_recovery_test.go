@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/interactions"
@@ -539,7 +540,20 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		t.Fatalf("quota available = %d, want %d", availAfterFirst, 1024-int64(len(payload)))
 	}
 
-	// Re-running production PhaseServe boot recovery must NOT double-charge quota!
+	outcomeAdapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
+	outcome1, found1, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
+	testutil.FailErr(t, "lookup durable outcome after first boot", err)
+	if !found1 || outcome1.Status != "succeeded" || outcome1.Receipt == nil ||
+		outcome1.Receipt.SavedPath != "@scratch/interrupted.txt" ||
+		outcome1.Receipt.RelPath != "interrupted.txt" ||
+		outcome1.Receipt.SHA256 != payloadSHA ||
+		outcome1.Receipt.Bytes != int64(len(payload)) ||
+		!strings.Contains(outcome1.ResponseBody, `"@scratch/interrupted.txt"`) {
+		t.Fatalf("unexpected durable export outcome after first boot: found=%v outcome=%+v", found1, outcome1)
+	}
+
+	// Re-running production PhaseServe boot recovery must NOT double-charge quota
+	// and must keep the durable outcome for invRec.ID stable!
 	secondBoot, err := reg.Run(ctx, bootrecovery.PhaseServe)
 	testutil.FailErr(t, "second bootrecovery Run PhaseServe", err)
 	if degraded := secondBoot.Degraded(); len(degraded) != 0 {
@@ -549,6 +563,12 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	testutil.FailErr(t, "quota after second boot recovery", err)
 	if availAfterSecond != availAfterFirst {
 		t.Fatalf("repeated boot recovery double-charged quota: first=%d second=%d", availAfterFirst, availAfterSecond)
+	}
+	outcome2, found2, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
+	testutil.FailErr(t, "lookup durable outcome after second boot", err)
+	if !found2 || outcome2.Status != outcome1.Status || outcome2.ResponseBody != outcome1.ResponseBody ||
+		outcome2.Receipt == nil || outcome2.Receipt.SHA256 != outcome1.Receipt.SHA256 || outcome2.Receipt.Bytes != outcome1.Receipt.Bytes {
+		t.Fatalf("durable export outcome drifted across second boot:\nfirst:  %+v\nsecond: %+v", outcome1, outcome2)
 	}
 
 	// Zero cross-session effects: sess-b file untouched.
