@@ -2,6 +2,7 @@
 package approvaloutcome
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -54,7 +55,7 @@ func Load() (*Config, error) {
 
 // Validate checks catalog structure and render scenarios.
 func Validate(cfg *Config) error {
-	if err := ValidateRows(cfg); err != nil {
+	if err := ValidateRows(context.Background(), cfg); err != nil {
 		return err
 	}
 	for _, code := range RequiredCodes() {
@@ -67,7 +68,7 @@ func Validate(cfg *Config) error {
 
 // ValidateRows checks the catalog independently of generated membership.
 // The generator reads the embedded rows before runtime overlays are applied.
-func ValidateRows(cfg *Config) error {
+func ValidateRows(ctx context.Context, cfg *Config) error {
 	if cfg == nil || len(cfg.Outcomes) == 0 {
 		return fmt.Errorf("approval outcomes are required")
 	}
@@ -97,7 +98,7 @@ func ValidateRows(cfg *Config) error {
 			if strings.TrimSpace(sc.ID) == "" {
 				return fmt.Errorf("approval_outcomes.%q: scenario id required", code)
 			}
-			if _, err := renderTemplateChecked(entry.Message, sc.Vars); err != nil {
+			if _, err := renderTemplateChecked(ctx, entry.Message, sc.Vars); err != nil {
 				return fmt.Errorf("approval_outcomes.%q: scenario %q pongo render: %w", code, sc.ID, err)
 			}
 		}
