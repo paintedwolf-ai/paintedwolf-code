@@ -4,12 +4,8 @@ import "testing"
 
 func TestHostContentSourceRegistry(t *testing.T) {
 	t.Parallel()
-	sources := AllHostContentSources()
-	if len(sources) == 0 {
-		t.Fatal("AllHostContentSources() returned empty slice")
-	}
-	seen := make(map[string]struct{}, len(sources))
-	for _, source := range sources {
+	seen := make(map[string]struct{})
+	for source, visible := range HostContentSources() {
 		if source == "" {
 			t.Fatal("declared host content source has empty name")
 		}
@@ -17,25 +13,28 @@ func TestHostContentSourceRegistry(t *testing.T) {
 			t.Fatalf("duplicate host content source %q", source)
 		}
 		seen[source] = struct{}{}
-		if !IsDeclaredHostContentSource(source) {
-			t.Errorf("IsDeclaredHostContentSource(%q) = false, want true", source)
-		}
 		wantVisible := source != ContentSourcePolicyFeedback
+		if visible != wantVisible {
+			t.Errorf("HostContentSources() visibility(%q) = %v, want %v", source, visible, wantVisible)
+		}
 		if got := HostContentSourceModelVisible(source); got != wantVisible {
 			t.Errorf("HostContentSourceModelVisible(%q) = %v, want %v", source, got, wantVisible)
 		}
 	}
-	// Mutating the returned copy must not alter the registry.
-	original := sources[0]
-	sources[0] = "mutated_source"
-	if !IsDeclaredHostContentSource(original) || IsDeclaredHostContentSource("mutated_source") {
-		t.Fatalf("mutating AllHostContentSources() copy affected registry")
+	if len(seen) == 0 {
+		t.Fatal("HostContentSources() yielded no sources")
+	}
+	// Early break stops iteration cleanly.
+	steps := 0
+	for range HostContentSources() {
+		steps++
+		break
+	}
+	if steps != 1 {
+		t.Fatalf("early break iterated %d times, want 1", steps)
 	}
 	// Undeclared and empty sources fail closed.
 	for _, undeclared := range []string{"", "undeclared_host_source", "policy_feedback_v2"} {
-		if IsDeclaredHostContentSource(undeclared) {
-			t.Errorf("IsDeclaredHostContentSource(%q) = true, want false", undeclared)
-		}
 		if HostContentSourceModelVisible(undeclared) {
 			t.Errorf("HostContentSourceModelVisible(%q) = true, want false", undeclared)
 		}
