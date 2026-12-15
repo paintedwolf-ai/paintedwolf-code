@@ -12,6 +12,7 @@ type sessionIDKey struct{}
 type toolProfileSnapshotKey struct{}
 
 type toolProfileSnapshot struct {
+	session  string
 	boundary *Boundary
 	profile  ToolProfile
 	missing  bool

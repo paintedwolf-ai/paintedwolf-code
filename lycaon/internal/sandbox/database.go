@@ -32,15 +32,19 @@ func (b *Boundary) databaseAuthority(ctx context.Context, session, profile strin
 	if b == nil {
 		return databaseCeiling{}
 	}
+	snap, pinned := toolProfileSnapshotFromContext(ctx)
+	if pinned && (snap.boundary != b || snap.profile.ID != profile || snap.missing || snap.session != session) {
+		return databaseCeiling{}
+	}
 	liveCtx := WithSessionID(withToolProfileSnapshot(ctx, toolProfileSnapshot{}), session)
 	p, ok := b.lookupProfile(liveCtx, profile)
 	if !ok {
 		return databaseCeiling{}
 	}
 	live := b.databaseCeiling(liveCtx, p)
-	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profile {
+	if pinned {
 		frozen := b.databaseCeiling(ctx, snap.profile)
-		if snap.missing || frozen.key != live.key || frozen.read != live.read || frozen.write != live.write {
+		if frozen.key != live.key || frozen.read != live.read || frozen.write != live.write {
 			return databaseCeiling{}
 		}
 		live.python = live.python && frozen.python

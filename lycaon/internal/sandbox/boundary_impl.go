@@ -97,6 +97,11 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	if !ok {
 		return ctx, fmt.Errorf("unknown tool profile %q", profileID)
 	}
+	// A nested capture must preserve the identity of the original lookup,
+	// even if the caller has since changed its context session.
+	if snap, ok := toolProfileSnapshotFromContext(ctx); ok && snap.boundary == b && snap.profile.ID == profileID {
+		return ctx, nil
+	}
 	prof.Tools = maps.Clone(prof.Tools)
 	prof.StickyTools = maps.Clone(prof.StickyTools)
 	prof.DeferredTools = maps.Clone(prof.DeferredTools)
@@ -104,7 +109,7 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
-	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: prof}), nil
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: prof}), nil
 }
 
 // WithListingProfile pins both successful and missing profile lookups for one tool list.
@@ -113,7 +118,7 @@ func (b *Boundary) WithListingProfile(ctx context.Context, profileID string) con
 	if err == nil {
 		return frozen
 	}
-	return withToolProfileSnapshot(ctx, toolProfileSnapshot{boundary: b, profile: ToolProfile{ID: profileID}, missing: true})
+	return withToolProfileSnapshot(ctx, toolProfileSnapshot{session: SessionIDFromContext(ctx), boundary: b, profile: ToolProfile{ID: profileID}, missing: true})
 }
 
 // NamedWriteGlobs returns the configured allow globs for a named scope.

@@ -56,3 +56,36 @@ func TestDatabaseAuthorityRequiresBothLiveAndFrozenProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseAuthorityRejectsForeignOrMissingListing(t *testing.T) {
+	p := sandbox.ToolProfile{ID: "agent", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}
+	ctx := sandbox.WithSessionID(t.Context(), "worker")
+	b := sandbox.NewBoundary(sandbox.Config{}, nil)
+	missing := b.WithListingProfile(ctx, p.ID)
+	peer := p
+	peer.ID = "peer"
+	profiles := []sandbox.ToolProfile{p, peer}
+	b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return profiles })
+	other := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	foreign := other.WithListingProfile(ctx, p.ID)
+	wrongSession := b.WithListingProfile(sandbox.WithSessionID(ctx, "other"), p.ID)
+	wrongSession, err := b.WithToolProfileSnapshot(sandbox.WithSessionID(wrongSession, "worker"), p.ID)
+	testutil.FailErr(t, "nested snapshot", err)
+	for _, trial := range []struct {
+		name    string
+		ctx     context.Context
+		granted bool
+	}{
+		{"current", b.WithListingProfile(ctx, p.ID), true},
+		{"missing", missing, false},
+		{"boundary", foreign, false},
+		{"profile", b.WithListingProfile(ctx, peer.ID), false},
+		{"session", wrongSession, false},
+	} {
+		key, read, write := b.DatabaseAuthority(trial.ctx, "worker", p.ID)
+		python := b.DatabasePythonAllowed(trial.ctx, "worker", p.ID)
+		if (key != "") != trial.granted || read != trial.granted || write != trial.granted || python != trial.granted {
+			t.Errorf("%s: key=%q read=%v write=%v python=%v", trial.name, key, read, write, python)
+		}
+	}
+}
