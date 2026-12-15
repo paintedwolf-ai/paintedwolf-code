@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -76,12 +77,16 @@ type ProgramRuntime struct {
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
-	Effects        tools.ProgramEffectSink
-	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
-	PathRefusals   PathRefusalReviewer
-	SourceRuns     SourceRunRecorder
-	FailureTracker *CommandFailureTracker
-	DerivedWatches DerivedWatchRegistrar
+	Effects               tools.ProgramEffectSink
+	PostTool              func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
+	ScratchExport         *scratchexport.Service
+	VerifyOrigin          scratchexport.VerifyOriginLookup
+	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
+	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
+	PathRefusals          PathRefusalReviewer
+	SourceRuns            SourceRunRecorder
+	FailureTracker        *CommandFailureTracker
+	DerivedWatches        DerivedWatchRegistrar
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner

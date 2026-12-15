@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -123,6 +124,8 @@ type ToolInvocationOut struct {
 	RetrievedFrom string
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// SaveAsEffect records the normalized scratch export destination validated before execution.
+	SaveAsEffect *scratchexport.DestinationEffect
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
@@ -330,7 +333,14 @@ type InvocationHost struct {
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
 	SessionScratchDir string
-	ActionWorkspace   confine.ActionWorkspace `json:"-"`
+	// SessionScratchExportMetaDir holds host-owned save_as intents and provenance
+	// outside agent-writable SessionScratchDir.
+	SessionScratchExportMetaDir string
+	// ScratchExport validates, authorizes, and publishes save_as exports to session scratch.
+	ScratchExport *scratchexport.Service `json:"-"`
+	// AuthorizeScratchWrite rechecks scratch-write authority at execution time.
+	AuthorizeScratchWrite scratchexport.WriteAuthorizer `json:"-"`
+	ActionWorkspace       confine.ActionWorkspace       `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
 	// SessionOutputViews verifies and repairs read-only views under SessionOutputDir.
@@ -400,7 +410,12 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
+	VerificationCheck bool
+	// PendingSaveAs carries the preflighted, normalized relative scratch
+	// destination for an in-flight verify program so parked/backgrounded
+	// completion and restart recovery settle write-once against the original
+	// authorized occurrence.
+	PendingSaveAs       string
 	ProcessReview       ProcessReviewer
 	ProcessControl      bool
 	CredentialStore     bool

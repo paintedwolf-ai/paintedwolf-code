@@ -54,6 +54,7 @@ var allowedRecallTopLevelKeys = map[string]struct{}{
 	"window":  {},
 	"widen":   {},
 	"limit":   {},
+	"save_as": {},
 }
 
 // ValidateSelectorExclusivity enforces mutual exclusivity across query, history,

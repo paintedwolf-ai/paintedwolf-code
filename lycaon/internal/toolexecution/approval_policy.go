@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -176,19 +177,32 @@ func filesFromArgs(tool string, args map[string]any) []string {
 	if args == nil {
 		return nil
 	}
-	if targets := nativePathTargetsFromArgs(tool, args); targets != nil {
-		files := make([]string, 0, len(targets))
-		for _, target := range targets {
-			files = append(files, target.Path)
+	appendSaveAs := func(files []string) []string {
+		if dest, ok := saveAsApprovalTarget(tool, args); ok {
+			for _, f := range files {
+				if f == dest {
+					return files
+				}
+			}
+			files = append(files, dest)
 		}
 		return files
 	}
+	if tool == "capture_page" || args["path_targets"] != nil {
+		if targets := nativePathTargetsFromArgs(tool, args); targets != nil {
+			files := make([]string, 0, len(targets))
+			for _, target := range targets {
+				files = append(files, target.Path)
+			}
+			return appendSaveAs(files)
+		}
+	}
 	if commandStreamTools[tool] {
-		return commandStreamFiles(args)
+		return appendSaveAs(commandStreamFiles(args))
 	}
 	switch tool {
 	case "page_open", "measure_page":
-		return staticPageFiles(args)
+		return appendSaveAs(staticPageFiles(args))
 	}
 	var files []string
 	appendString := func(v any) {
@@ -213,7 +227,24 @@ func filesFromArgs(tool string, args map[string]any) []string {
 		}
 	}
 	files = append(files, pairFilesFromArgs(args)...)
-	return files
+	return appendSaveAs(files)
+}
+
+// saveAsApprovalTarget extracts and normalizes an optional save_as destination
+// for pre-invoke approval, grant matching, and audit recording.
+func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
+	if args == nil {
+		return "", false
+	}
+	raw, ok := args[scratchexport.SaveAsArgName].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	effect, err := scratchexport.BuildDestinationEffect(tool, raw)
+	if err == nil && effect.NormalizedPath != "" {
+		return effect.NormalizedPath, true
+	}
+	return strings.TrimSpace(raw), true
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -222,19 +253,21 @@ func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePa
 	if tool == "capture_page" {
 		return capturePathTargets(args)
 	}
-	raw, present := args["path_targets"]
-	if !present {
-		return nil
-	}
-	targets := []hitl.NativePathTarget{}
-	groups, _ := raw.(map[string]any)
-	for _, direction := range []string{"read", "write"} {
-		paths, _ := groups[direction].([]any)
-		for _, item := range paths {
-			if path, _ := item.(string); path != "" {
-				targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
+	var targets []hitl.NativePathTarget
+	if raw, present := args["path_targets"]; present {
+		targets = []hitl.NativePathTarget{}
+		groups, _ := raw.(map[string]any)
+		for _, direction := range []string{"read", "write"} {
+			paths, _ := groups[direction].([]any)
+			for _, item := range paths {
+				if path, _ := item.(string); path != "" {
+					targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
+				}
 			}
 		}
+	}
+	if dest, ok := saveAsApprovalTarget(tool, args); ok {
+		targets = append(targets, hitl.NativePathTarget{Path: dest, Write: true})
 	}
 	return targets
 }

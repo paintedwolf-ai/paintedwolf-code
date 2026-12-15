@@ -133,6 +133,9 @@ loop:
 			return nil, err
 		}
 		setup.sess = sess
+		if st != nil {
+			st.roundReadOnly = authority.ReadOnly
+		}
 		in.ToolCtx = authority.toolContext(baseToolCtx)
 		sentBeforeCall, err := l.Inbox.takeTurnInput(ctx, id, st, &userPrompt)
 		if err != nil {

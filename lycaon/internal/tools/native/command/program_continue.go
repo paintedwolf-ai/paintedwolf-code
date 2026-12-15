@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -29,6 +31,14 @@ type RunningProgramResult struct {
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
 	run := e.run
+	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	var pendingPersistErr error
+	if pendingDest != "" {
+		if persistErr := persistPendingVerify(ctx, r, run); persistErr != nil {
+			pendingPersistErr = persistErr
+			run.tc.Execution.PendingSaveAs = ""
+		}
+	}
 	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
@@ -54,7 +64,14 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
 	}
-	return r.runningProgramResult(ctx, e, handle)
+	running, err := r.runningProgramResult(ctx, e, handle)
+	if err != nil {
+		return "", err
+	}
+	if pendingPersistErr != nil {
+		running = scratchexport.AttachPendingExportFailure(running, pendingDest, pendingPersistErr)
+	}
+	return running, nil
 }
 
 // errProgramOutputDetached reports a job that started but could not take over
@@ -99,7 +116,14 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				}
 				<-ending.done
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
+				var settledSaveAs string
+				if content, contentErr := ending.content(); contentErr == nil && strings.TrimSpace(run.tc.Execution.PendingSaveAs) != "" {
+					settledSaveAs = settlePendingVerify(context.WithoutCancel(ctx), r, run, content)
+				}
 				settled := ending.jobResult(run)
+				if settledSaveAs != "" && settled.ProgramReceipt != nil {
+					settled.ProgramReceipt.SaveAsResponse = settledSaveAs
+				}
 				if delivery != nil {
 					settled.ExitAlreadyObserved = !<-delivery
 				}
@@ -265,4 +289,66 @@ func (s *programStream) follow(writer io.Writer) error {
 	}
 	s.follower = writer
 	return nil
+}
+
+func pendingVerifyCoordinator(r *ProgramRuntime) scratchexport.PendingVerifyCoordinator {
+	if r == nil {
+		return scratchexport.PendingVerifyCoordinator{}
+	}
+	return scratchexport.PendingVerifyCoordinator{
+		Service:        r.ScratchExport,
+		OriginLookup:   r.VerifyOrigin,
+		SessionDirs:    r.ScratchExportDirs,
+		AuthorizeWrite: r.AuthorizeScratchWrite,
+	}
+}
+
+func persistPendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun) error {
+	if r == nil || run == nil || run.tool != "verify" {
+		return nil
+	}
+	invID := strings.TrimSpace(run.tc.Invocation.ID)
+	if invID == "" {
+		invID = strings.TrimSpace(run.parentReceipt)
+	}
+	return pendingVerifyCoordinator(r).PersistPending(context.WithoutCancel(ctx), scratchexport.PersistPendingRequest{
+		SessionID:    run.tc.Identity.SessionID,
+		InvocationID: invID,
+		ProgramID:    run.root.Identity.ProgramID,
+		DestRel:      run.tc.Execution.PendingSaveAs,
+		ScratchDir:   run.tc.Host.SessionScratchDir,
+		MetaDir:      run.tc.Host.SessionScratchExportMetaDir,
+		SpillCeiling: int64(run.tc.Host.MaxToolSpillBytes),
+	})
+}
+
+func settlePendingVerify(ctx context.Context, r *ProgramRuntime, run *programRun, settledRaw string) string {
+	if r == nil || run == nil || run.tool != "verify" {
+		return settledRaw
+	}
+	invID := strings.TrimSpace(run.tc.Invocation.ID)
+	if invID == "" {
+		invID = strings.TrimSpace(run.parentReceipt)
+	}
+	coord := pendingVerifyCoordinator(r)
+	if coord.Service == nil {
+		coord.Service = run.tc.Host.ScratchExport
+	}
+	meta := map[string]any{"tool": "verify"}
+	if run.tc.Effects.Out != nil && run.tc.Effects.Out.SourceRun != nil {
+		meta["verdict"] = run.tc.Effects.Out.SourceRun.Verdict
+		meta["exit_code"] = run.tc.Effects.Out.SourceRun.ExitCode
+	}
+	return coord.SettlePending(ctx, scratchexport.SettleVerifyRequest{
+		SessionID:      run.tc.Identity.SessionID,
+		InvocationID:   invID,
+		ProgramID:      run.root.Identity.ProgramID,
+		DestRel:        run.tc.Execution.PendingSaveAs,
+		ScratchDir:     run.tc.Host.SessionScratchDir,
+		MetaDir:        run.tc.Host.SessionScratchExportMetaDir,
+		SpillCeiling:   int64(run.tc.Host.MaxToolSpillBytes),
+		SettledRaw:     settledRaw,
+		Meta:           meta,
+		CallAuthorizer: run.tc.Host.AuthorizeScratchWrite,
+	})
 }

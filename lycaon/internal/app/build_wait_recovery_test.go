@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/interactions"
@@ -19,15 +21,21 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recoveryTestNames struct {
@@ -385,5 +393,297 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	testutil.FailErr(t, "close db", closedDB.Close())
 	if _, err := (&serveBuilder{storage: persistence.Runtime{Database: closedDB}}).listSessionIDs(t.Context()); err == nil {
 		t.Fatal("expected error listing sessions from closed database")
+	}
+}
+
+//nolint:funlen // End-to-end two-boot cross-session scratch export recovery lifecycle.
+func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(stateRoot, "recovery.db"))
+	testdbseed.InsertProject(t, database, "proj-rec")
+	testdbseed.InsertSession(t, database, "sess-a", "proj-rec")
+	testdbseed.InsertSession(t, database, "sess-b", "proj-rec")
+
+	folders := scratch.New(stateRoot)
+	folders.BindNames(recoveryTestNames{
+		bySession: map[string]string{"sess-a": "alpha", "sess-b": "beta"},
+		byName:    map[string]string{"alpha": "sess-a", "beta": "sess-b"},
+	})
+
+	dirsA, err := folders.Ensure("alpha")
+	testutil.FailErr(t, "ensure sess-a dirs", err)
+	scratchA, metaA := dirsA.Scratch, dirsA.ExportMeta
+	dirsB, err := folders.Ensure("beta")
+	testutil.FailErr(t, "ensure sess-b dirs", err)
+	scratchB := dirsB.Scratch
+	testutil.FailErr(t, "write unrelated sess-b file", os.WriteFile(filepath.Join(scratchB, "other.txt"), []byte("untouched-b"), 0o600))
+
+	// Seed an interrupted post-rename publication for sess-a: file is already at
+	// @scratch/interrupted.txt, intentReady is on disk under metaA, but provenance
+	// and outcome store were NOT yet updated (simulating crash after rename).
+	payload := []byte("external fetched payload\n")
+	destAbs := filepath.Join(scratchA, "interrupted.txt")
+	testutil.FailErr(t, "write interrupted.txt", os.WriteFile(destAbs, payload, 0o600))
+	fileVersion, payloadSHA, _, err := scratchexport.InspectFileVersionAndDigest(scratchA, "interrupted.txt")
+	testutil.FailErr(t, "inspect interrupted.txt version", err)
+
+	// Seed the real tool invocation receipt for sess-a so SQLite invocation_outcomes
+	// settlement succeeds cleanly during PhaseServe boot recovery.
+	fetchContract, ok := toolcontract.Lookup("fetch_url")
+	if !ok {
+		t.Fatal("fetch_url contract missing")
+	}
+	fetchArgs := map[string]any{"url": "https://untrusted.example.test/doc", "save_as": "interrupted.txt"}
+	testutil.FailErr(t, "append assistant tool call", sessionstore.NewSQL(database).Transcript.AppendMessages(ctx, "sess-a", api.Message{
+		ID:        "asst-interrupted-a",
+		Role:      api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: "call-interrupted-a", Name: "fetch_url", Args: fetchArgs}},
+	}))
+	invRec, err := invocation.NewSQLRecorder(database).Begin(ctx, invocation.Start{
+		ProjectID:          "proj-rec",
+		SessionID:          "sess-a",
+		AssistantMessageID: "asst-interrupted-a",
+		ToolCallID:         "call-interrupted-a",
+		ToolName:           "fetch_url",
+		Contract:           fetchContract,
+		Args:               fetchArgs,
+	})
+	testutil.FailErr(t, "begin interrupted receipt", err)
+
+	intentDoc := scratchexport.PublicationIntent{
+		IntentID:       "interrupted-a",
+		SessionID:      "sess-a",
+		InvocationID:   invRec.ID,
+		DestRel:        "interrupted.txt",
+		DisplayPath:    "@scratch/interrupted.txt",
+		StagedRel:      scratchexport.InternalDirName + "/stage/interrupted-a.tmp",
+		StagedIdentity: fileVersion.EntryIdentity,
+		StagedStat:     &fileVersion.Stat,
+		Format:         scratchexport.FormatText,
+		Bytes:          int64(len(payload)),
+		SHA256:         payloadSHA,
+		Complete:       true,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{"https://untrusted.example.test/doc"},
+			ExactMappingValid: true,
+		},
+		ResponseBody: `{"saved":{"path":"@scratch/interrupted.txt","rel_path":"interrupted.txt","python_path":"/workspace/@scratch/interrupted.txt","format":"text","bytes":25,"complete":true}}`,
+		State:        "ready",
+	}
+	rawIntent, err := json.Marshal(intentDoc)
+	testutil.FailErr(t, "marshal intentReady", err)
+	testutil.FailErr(t, "mkdir intents", os.MkdirAll(filepath.Join(metaA, "intents"), 0o700))
+	testutil.FailErr(t, "write intentReady", os.WriteFile(filepath.Join(metaA, "intents", "interrupted-a.json"), rawIntent, 0o600))
+
+	quota := scratchexport.NewSessionQuota(1024)
+	outcomeStore := invocation.NewOutcomeStore(database, stateRoot)
+	exportSvc := scratchexport.NewService(quota, invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+
+	// Before boot recovery runs, Inspect must enforce the pending-intent custody
+	// boundary at first visibility with PendingIntent=true and ExternalUntrusted=true!
+	before, err := exportSvc.Inspect(metaA, scratchA, "sess-a", "interrupted.txt", true)
+	testutil.FailErr(t, "Inspect before boot recovery", err)
+	if !before.PendingIntent || !before.ExternalUntrusted || before.Mutated {
+		t.Fatalf("expected pending external custody before recovery, got %+v", before)
+	}
+
+	execMgr := &execution.Lifetime{}
+	execMgr.SetScratch(folders)
+	tcSvc := toolcontext.New(nil, nil, nil, nil, nil, nil, execMgr)
+	tcSvc.SetScratchExport(exportSvc)
+
+	reg := bootrecovery.New()
+	b := &serveBuilder{
+		startup: startupBootstrap{ctx: ctx, recovery: reg},
+		storage: persistence.Runtime{
+			Database:  database,
+			Directory: stateRoot,
+			Sessions:  sessionstore.NewSQL(database),
+		},
+		sessions: &sessions.Runtime{
+			Manager: &session.Host{
+				Runner:      &turnexecution.Service{Execution: execMgr},
+				ToolContext: tcSvc,
+			},
+		},
+	}
+	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+	// Run production PhaseServe boot recovery (original invocation is NEVER retried!).
+	report, err := reg.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "bootrecovery Run PhaseServe", err)
+	if degraded := report.Degraded(); len(degraded) != 0 {
+		t.Fatalf("degraded boot recovery outcomes: %+v", degraded)
+	}
+	foundEntry := false
+	for _, o := range report.Outcomes {
+		if o.Name == "scratch-export-intents" {
+			foundEntry = true
+		}
+	}
+	if !foundEntry {
+		t.Fatalf("scratch-export-intents missing from PhaseServe outcomes: %+v", report.Outcomes)
+	}
+
+	// After recovery: sess-a provenance is committed with external custody,
+	// quota is charged exactly once, and sess-b is untouched!
+	after, err := exportSvc.Inspect(metaA, scratchA, "sess-a", "interrupted.txt", true)
+	testutil.FailErr(t, "Inspect after boot recovery", err)
+	if !after.Found || after.PendingIntent || !after.ExternalUntrusted {
+		t.Fatalf("expected reconciled external provenance after boot recovery, got %+v", after)
+	}
+	availAfterFirst, err := quota.Available(ctx, "sess-a")
+	testutil.FailErr(t, "quota after first recovery", err)
+	if availAfterFirst != 1024-int64(len(payload)) {
+		t.Fatalf("quota available = %d, want %d", availAfterFirst, 1024-int64(len(payload)))
+	}
+
+	outcomeAdapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
+	outcome1, found1, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
+	testutil.FailErr(t, "lookup durable outcome after first boot", err)
+	if !found1 || !outcome1.Succeeded || outcome1.Receipt == nil ||
+		outcome1.Receipt.SavedPath != "@scratch/interrupted.txt" ||
+		outcome1.Receipt.RelPath != "interrupted.txt" ||
+		outcome1.Receipt.SHA256 != payloadSHA ||
+		outcome1.Receipt.Bytes != int64(len(payload)) ||
+		!strings.Contains(outcome1.ResponseBody, `"@scratch/interrupted.txt"`) {
+		t.Fatalf("unexpected durable export outcome after first boot: found=%v outcome=%+v", found1, outcome1)
+	}
+
+	// Re-running production PhaseServe boot recovery must NOT double-charge quota
+	// and must keep the full decoded durable outcome for invRec.ID stable!
+	secondBoot, err := reg.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "second bootrecovery Run PhaseServe", err)
+	if degraded := secondBoot.Degraded(); len(degraded) != 0 {
+		t.Fatalf("degraded outcomes on second boot recovery: %+v", degraded)
+	}
+	availAfterSecond, err := quota.Available(ctx, "sess-a")
+	testutil.FailErr(t, "quota after second boot recovery", err)
+	if availAfterSecond != availAfterFirst {
+		t.Fatalf("repeated boot recovery double-charged quota: first=%d second=%d", availAfterFirst, availAfterSecond)
+	}
+	outcome2, found2, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
+	testutil.FailErr(t, "lookup durable outcome after second boot", err)
+	if !found2 || !reflect.DeepEqual(outcome2, outcome1) {
+		t.Fatalf("durable export outcome drifted across second boot:\nfirst:  %+v\nsecond: %+v", outcome1, outcome2)
+	}
+
+	// Zero cross-session effects: sess-b file untouched.
+	gotB, err := os.ReadFile(filepath.Join(scratchB, "other.txt"))
+	testutil.FailErr(t, "read sess-b file", err)
+	if string(gotB) != "untouched-b" {
+		t.Fatalf("cross-session effect on sess-b: got %q", string(gotB))
+	}
+}
+
+type stubAppWritePolicy struct {
+	writeVisible bool
+}
+
+func (s stubAppWritePolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+	return nil
+}
+
+func (s stubAppWritePolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
+	return nil
+}
+
+func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session, toolName string) bool {
+	return toolName == "write" && s.writeVisible
+}
+
+func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(stateRoot, "authz.db"))
+	testdbseed.InsertProject(t, database, "proj-auth")
+	testdbseed.InsertSession(t, database, "sess-agent", "proj-auth")
+	testdbseed.InsertSession(t, database, "sess-ask", "proj-auth")
+	_, err := database.ExecContext(ctx, `UPDATE sessions SET mode = 'ask' WHERE id = 'sess-ask'`)
+	testutil.FailErr(t, "set ask mode", err)
+	insertChildSession := func(id, parentID string) {
+		t.Helper()
+		_, qErr := database.ExecContext(ctx, `
+			INSERT INTO sessions (id, project_id, mode, started, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
+			SELECT ?, 'proj-auth', NULL, 0, posture, ?, ?, owner_person_id, 'implementer', created_at, updated_at, activity_at
+			FROM sessions WHERE id = ?
+		`, id, parentID, parentID, parentID)
+		testutil.FailErr(t, "insert child session "+id, qErr)
+	}
+	insertChildSession("sess-worker-under-ask", "sess-ask")
+	insertChildSession("sess-worker-ro-scope", "sess-agent")
+	insertChildSession("sess-worker-rw-scope", "sess-agent")
+	insertChildSession("sess-worker-missing-job", "sess-agent")
+
+	seedWorkerJob := func(jobID, childSessionID, scopeJSON string) {
+		t.Helper()
+		_, qErr := database.ExecContext(ctx, `
+			INSERT INTO worker_jobs (
+				id, project_id, parent_session_id, child_session_id, agent_type, status,
+				prompt, brief, files_json, scope_json, created_at
+			) VALUES (?, 'proj-auth', 'sess-agent', ?, 'implementer', 'running', 'p', 'b', '[]', ?, '2026-01-01T00:00:00Z')
+		`, jobID, childSessionID, scopeJSON)
+		testutil.FailErr(t, "seed worker_job "+jobID, qErr)
+	}
+	seedWorkerJob("job-ro", "sess-worker-ro-scope", `{"mode":"read"}`)
+	seedWorkerJob("job-rw", "sess-worker-rw-scope", `{"mode":"write"}`)
+
+	policy := &stubAppWritePolicy{writeVisible: true}
+	b := &serveBuilder{
+		storage: persistence.Runtime{
+			Database:  database,
+			Directory: stateRoot,
+			Sessions:  sessionstore.NewSQL(database),
+		},
+	}
+
+	validDest, err := scratchexport.NormalizeDestination("out.json")
+	testutil.FailErr(t, "normalize dest", err)
+
+	// 1. Invalid destination rejected.
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", scratchexport.Destination{RelPath: "../escape.json"}, policy); err == nil {
+		t.Fatal("expected invalid destination rejection")
+	}
+	// 2. Ask-mode root session denied.
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-ask", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 3. Worker whose own row says Agent AND write is visible, BUT effective root
+	// is Ask -> MUST BE DENIED via ResolveEffectiveMode!
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-under-ask", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 4. Worker under Agent root with visible write, BUT real read-only worker_jobs
+	// scope -> MUST BE DENIED!
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-ro-scope", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("read-only worker scope with visible write err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> DENIED!
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-missing-job", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("worker with missing job row err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 6. Worker with unwired policy via b.authorizeScratchWrite fails closed!
+	if err := b.authorizeScratchWrite(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("worker with unwired policy err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 7. Worker under Agent root with real writable scope -> ALLOWED!
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-rw-scope", validDest, policy); err != nil {
+		t.Fatalf("writable worker scope denied: %v", err)
+	}
+	// 8. Writable Agent-mode coordinator session -> ALLOWED!
+	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); err != nil {
+		t.Fatalf("writable agent session denied: %v", err)
+	}
+	// 9. Unavailable authority (missing session) fails closed AND creates ZERO
+	// scratch directories under stateRoot!
+	if err := b.authorizeScratchWrite(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)
+	}
+	if _, statErr := os.Stat(enginepaths.ScratchRootUnder(stateRoot)); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("authorizeScratchWrite must not provision scratch directories: %v", statErr)
 	}
 }
