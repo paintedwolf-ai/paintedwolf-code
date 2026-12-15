@@ -1,4 +1,4 @@
-//go:build stress && (darwin || linux)
+//go:build darwin || linux
 
 package toolhost
 
@@ -17,7 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
 
-func TestStressIndexedPipeline100kParityAndWork(t *testing.T) {
+func TestIndexedPipeline100kParityAndWork(t *testing.T) {
+	if testing.Short() {
+		t.Skip("100k pipeline parity runs in the full suite")
+	}
 	var plansMu sync.Mutex
 	var lastPlan commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
