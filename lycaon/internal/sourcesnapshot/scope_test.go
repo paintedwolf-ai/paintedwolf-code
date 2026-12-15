@@ -77,7 +77,7 @@ func TestSnapshotRecordsBudgetBoundariesAsUnobserved(t *testing.T) {
 		t.Fatalf("admission = %q, want %q", snapshot.AdmissionMode, AdmissionScopeBounded)
 	}
 	unobserved := snapshot.Unobserved()
-	if len(unobserved) != 1 || unobserved[0].Path != "data" || unobserved[0].Reason != string(sandbox.BoundaryDirectoryCap) || unobserved[0].Entries != 5 {
+	if len(unobserved) != 1 || unobserved[0].Path != "data" || unobserved[0].Reason != sandbox.BoundaryDirectoryCap || unobserved[0].Entries != 5 {
 		t.Fatalf("unobserved = %+v", unobserved)
 	}
 	if snapshot.FileCount != 1 {

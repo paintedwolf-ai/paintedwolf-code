@@ -119,7 +119,7 @@ func reportNotAcceptedFailure(defects []api.CompletionReportDefect, phase string
 // A reply that had nothing to cite is published but delivers no report.
 func ReportPhaseCompletion(message api.Message, run *api.WorkflowRun, manifest workflowdef.Manifest) bool {
 	if message.Role != api.MessageRoleAssistant || message.Kind != api.MessageKindCompletionReport ||
-		message.Grounding == nil || message.Grounding.EvidenceOptional || message.WorkflowRunID != run.ID || len(message.ToolCalls) != 0 ||
+		message.Grounding == nil || message.Grounding.EvidenceOptional || message.WorkflowRunID != run.ID ||
 		(message.DraftStatus != "" && message.DraftStatus != api.DraftStatusCommitted) ||
 		(message.Visibility != "" && message.Visibility != api.MessageVisibilityTranscript) {
 		return false

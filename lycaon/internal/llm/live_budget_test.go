@@ -331,8 +331,8 @@ func TestLiveBudgetIsCappedAbsolutely(t *testing.T) {
 	}
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.MaxLiveBudgetTokens = 0
-	if out, _, err := ApplyLiveBudget(cfg, policy, stubContextLength{n: 1_048_572}, testWindows(t)); err != nil || out.ModelContextWindow != compaction.DefaultMaxLiveBudgetTokens {
-		t.Fatalf("omitted cap: live %d err %v", out.ModelContextWindow, err)
+	if _, _, err := ApplyLiveBudget(cfg, policy, stubContextLength{n: 1_048_572}, testWindows(t)); err == nil {
+		t.Fatal("omitted max_live_budget_tokens accepted; want error")
 	}
 	if _, err := compaction.NormalizeConfig(compaction.CompactionConfig{ModelContextWindow: 1, MaxLiveBudgetTokens: -1}); err == nil {
 		t.Fatal("negative cap accepted")

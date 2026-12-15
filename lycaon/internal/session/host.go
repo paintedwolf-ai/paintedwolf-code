@@ -248,6 +248,9 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 		return InspectOverlayChanges(ctx, task, roots, "")
 	}, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
+		if task == nil || (task.WorkspaceRoot == "" && !task.EffectiveScope().IsWrite() && CheckpointStoreDirForTask(task) == "") {
+			return nil, nil
+		}
 		return InspectOverlayChangedEntries(ctx, task, roots, "")
 	}, OverlayStatus: ResolveWorkerSummaryStatus, OverlayPending: OverlayAwaitingPromote})
 	workerResults.SetSummaries(workerSummaries)

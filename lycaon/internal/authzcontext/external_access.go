@@ -143,8 +143,9 @@ func deriveModes(endpoints []api.ExternalAccessEndpoint, sockets []api.ExternalA
 		switch ep.Transport {
 		case api.ExternalAccessTransportSocksTCP:
 			add(api.ExternalAccessModeMediatedSocks)
-		default:
+		case api.ExternalAccessTransportHTTPConnect, api.ExternalAccessTransportHTTPRequest:
 			add(api.ExternalAccessModeMediatedHTTP)
+		default:
 		}
 	}
 	if len(sockets) > 0 {

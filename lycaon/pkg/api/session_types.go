@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-type SessionPosture string
-
-const (
-	SessionPostureSpec        SessionPosture = "spec"
-	SessionPostureBuild       SessionPosture = "build"
-	SessionPostureOrchestrate SessionPosture = "orchestrate"
-	SessionPostureVet         SessionPosture = "vet"
-)
-
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
 func (s *Session) IsWorkerChild() bool {
 	return s != nil && strings.TrimSpace(s.ParentSessionID) != ""
@@ -612,16 +603,6 @@ func (q TranscriptPageQuery) EffectiveLimit() int {
 	return q.Limit
 }
 
-// WorkerSummaryLegSucceeded reports output eligible for synthesis or merge.
-func WorkerSummaryLegSucceeded(status WorkerSummaryStatus) bool {
-	switch status {
-	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
-		return true
-	default:
-		return false
-	}
-}
-
 // CitationVerdict is the three-tier host resolution outcome on citation wire fields.
 type CitationVerdict string
 
@@ -670,17 +651,6 @@ const (
 	ToolResultUiVisibilityBenign ToolResultUiVisibility = "benign"
 )
 
-// InvocationStatus is the durable state of one registered tool call.
-type InvocationStatus string
-
-const (
-	InvocationStatusRunning     InvocationStatus = "running"
-	InvocationStatusCompleted   InvocationStatus = "completed"
-	InvocationStatusRejected    InvocationStatus = "rejected"
-	InvocationStatusError       InvocationStatus = "error"
-	InvocationStatusInterrupted InvocationStatus = "interrupted"
-)
-
 // Failure classes say whose fault an invocation outcome was.
 const (
 	// FailureClassOwnerError reports failure during subsystem execution.
@@ -705,13 +675,6 @@ const (
 func (f *InvocationFailure) CallerFault() bool {
 	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
 }
-
-// SourceVerdict enumerates the terminal readings of a source run.
-const (
-	SourceVerdictPassed       = "passed"
-	SourceVerdictFailed       = "failed"
-	SourceVerdictUnverifiable = "unverifiable"
-)
 
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string

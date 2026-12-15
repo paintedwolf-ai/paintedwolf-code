@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -312,7 +313,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes), Encoding: textfile.UTF8})
+		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink, checkpoint.ActionHardLink:
 		default:
+			return PromoteAssessment{}, false, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
 		}
 	}
 	for _, conf := range cpPreview.Conflicts {
@@ -346,7 +349,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
 	var baseStr, branchStr string
-	if conf.Base.Kind == "regular" && conf.Base.SHA256 != "" {
+	if conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "" {
 		if b, err := store.ReadBlob(conf.Base.SHA256); err == nil {
 			baseStr = string(b)
 		}

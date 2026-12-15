@@ -587,7 +587,8 @@ func sessionPrepareUnlockChallenge(ctx context.Context, s *conformanceSweep, _ *
 		Secrets: []hitl.HeldSecret{{SecretID: uuid.NewString(), Version: 1, Name: "Deploy key"}},
 	}
 	plan, err := hitl.NewUnlockPlan(action, held, &hitl.SecretScreen{
-		Surface: "http_request", SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: recipients,
+		Surface: string(recipients[0].Surface), DestinationKind: recipients[0].Kind,
+		SurfaceLabel: "HTTP request", CanRedact: true, Managed: true, Recipients: recipients,
 	})
 	if err != nil {
 		return successInputs{}, err
@@ -688,7 +689,8 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
-			ID: jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
+			AgentType: "implementer",
+			ID:        jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
 			ProjectID: proj.ID, WorkspacePath: root.Path, WorkspaceRoot: branch.Root,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})

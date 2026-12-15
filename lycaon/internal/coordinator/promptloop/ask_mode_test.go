@@ -42,7 +42,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
 	}})
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, posture := range api.AllSessionPostureValues() {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)

@@ -1,6 +1,7 @@
 package toolprofiles
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/platform"
@@ -9,21 +10,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PolicyBlockReject is the refusal a blocked decision hands the executor.
-func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string) *toolrejection.ToolReject {
-	code := ""
-	var data map[string]any
-	if decision != nil {
-		code = strings.TrimSpace(decision.RejectCode)
-		data = decision.RejectData
+// InvalidPolicyDecisionError reports an absent policy decision or an incomplete refusal.
+type InvalidPolicyDecisionError struct {
+	Tool      string
+	ProfileID string
+}
+
+func (e *InvalidPolicyDecisionError) Error() string {
+	return fmt.Sprintf("invalid policy decision for tool %q and profile %q", e.Tool, e.ProfileID)
+}
+
+// PolicyBlockReject validates a blocked policy decision and returns the refusal
+// it hands the executor. A nil decision or one without a RejectCode
+// returns *InvalidPolicyDecisionError instead of synthesizing a policy code.
+func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string) (*toolrejection.ToolReject, error) {
+	if decision == nil || strings.TrimSpace(decision.RejectCode) == "" {
+		return nil, &InvalidPolicyDecisionError{Tool: tool, ProfileID: profileID}
 	}
-	if code == "" {
-		code = "TOOL_PROFILE_DENIED"
-	}
+	data := decision.RejectData
 	if data == nil {
 		data = map[string]any{"tool": tool, "profile": profileID}
 	}
-	return &toolrejection.ToolReject{Code: code, Data: data, FailureClass: api.FailureClassPolicyRejection}
+	return &toolrejection.ToolReject{Code: strings.TrimSpace(decision.RejectCode), Data: data, FailureClass: api.FailureClassPolicyRejection}, nil
 }
 
 func policyBlockObservation(eval platform.PolicyContext) *toolrejection.ToolReject {

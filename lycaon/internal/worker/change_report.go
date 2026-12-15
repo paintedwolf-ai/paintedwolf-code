@@ -52,14 +52,27 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 		}
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
-	proof := workercompletion.BuildWorkerCompletionProof(
+	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
+	var suggested []string
+	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
+		suggested = paths
+	} else {
+		suggested = task.Files
+	}
+	proof := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
-		session.OverlayWorkspaceChangedPaths(ctx, &task, nil, ""),
+		entries,
+		suggested,
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
+	var changed *api.ChangedPathSummary
+	if proof.Changed != nil && !proof.Changed.Empty() {
+		changed = proof.Changed.Clone()
+	}
 	return api.WorkerChangeReport{
 		ChangedPaths:   append([]string(nil), proof.ChangedPaths...),
-		WorkspaceDirty: proof.WorkspaceDirty,
+		Changed:        changed,
+		WorkspaceDirty: proof.WorkspaceDirty || (inspectErr != nil && task.EffectiveScope().IsWrite()),
 		MutationTools:  append([]string(nil), proof.MutationTools...),
 		SurveyTools:    append([]string(nil), proof.SurveyTools...),
 		ReceiptCount:   proof.ReceiptCount,
@@ -115,7 +128,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 			return "", err
 		}
 		result := map[string]any{}
-		outcome := "canceled"
+		outcome := api.ActionResultOutcomeCanceled
 		cancel := func(ctx context.Context, jobID string) error {
 			captureWorkerSubject(tctx, deps.Cancel.Queue, jobID)
 			out, err := deps.Cancel.CancelForSession(ctx, tctx.Identity.SessionID, jobID, reason)
@@ -123,7 +136,7 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 				return err
 			}
 			if !out.Status.IsTerminal() {
-				outcome = "cancellation_requested"
+				outcome = api.ActionResultOutcomeCancellationRequested
 			}
 			result["status"], result["change_report"], result["result"] = out.Status, out.Report, out.Result
 			return nil

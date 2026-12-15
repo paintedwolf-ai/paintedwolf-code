@@ -328,7 +328,10 @@ func (o *OrchestratorImpl) Status(ctx context.Context, runID string) (*RunStatus
 	}
 	if o.workflows != nil && workflowRunID != "" {
 		if run, err := o.workflows.Runs.Get(ctx, workflowRunID); err == nil && run != nil {
-			workflowPhase, terminal := workflowStatusPhase(run)
+			workflowPhase, terminal, err := workflowStatusPhase(run)
+			if err != nil {
+				return nil, err
+			}
 			if workflowPhase != "" {
 				phase = workflowPhase
 			}

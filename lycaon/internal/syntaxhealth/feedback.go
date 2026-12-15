@@ -48,7 +48,7 @@ func (c Change) FeedbackFacts(phase string) map[string]any {
 // Description gives agents a location and the observed syntax fault.
 func (d Diagnostic) Description() string {
 	kind := "unexpected syntax"
-	if d.Kind == "missing" {
+	if d.Kind == DiagnosticMissing {
 		kind = "missing " + d.NodeType
 	}
 	text := fmt.Sprintf("line %d, column %d: %s", d.Row, d.Col, kind)

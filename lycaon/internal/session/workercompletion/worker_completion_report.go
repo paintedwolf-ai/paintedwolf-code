@@ -347,15 +347,16 @@ func EnrichWorkerCompletionReport(report WorkerCompletionReport, proof WorkerCom
 }
 
 func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligation {
-	if len(proof.ChangedPaths) == 0 && (proof.Changed == nil || proof.Changed.Empty()) {
+	assessment := proof.Verification
+	blocked := assessment.Valid() && assessment.Method == verification.Blocked
+	if (proof.Changed == nil || proof.Changed.Empty()) && !blocked {
 		return nil
 	}
 	obligation := EvidenceObligation{
 		Kind: "source_validation", Status: EvidenceStatusUnmet,
 		Reason: "Changed source has no current validation evidence.",
 	}
-	assessment := proof.Verification
-	if assessment.Valid() && assessment.Method == verification.Blocked {
+	if blocked {
 		obligation.Reason = assessment.Reason
 		return []EvidenceObligation{obligation}
 	}

@@ -15,6 +15,8 @@ type Witness struct {
 	State     string
 	// Decision is the producer identity of the typed admission decision.
 	Decision     string
+	SiteRel      string
+	FieldCall    bool
 	Inputs       map[string]any
 	Code         string
 	FailureClass string
@@ -73,7 +75,19 @@ func witnessed(site Site, witnesses []Witness) bool {
 			continue
 		}
 		for _, route := range site.Decisions {
-			if slices.Contains(route.Producers(), w.Decision) {
+			if !slices.Contains(route.Producers(), w.Decision) {
+				continue
+			}
+			if w.SiteRel == "" {
+				return true
+			}
+			if site.Rel != w.SiteRel {
+				continue
+			}
+			called := slices.ContainsFunc(route.Inputs, func(in Input) bool {
+				return in.Resolved && in.Producer == w.Decision && in.FieldCall != 0
+			})
+			if called == w.FieldCall {
 				return true
 			}
 		}

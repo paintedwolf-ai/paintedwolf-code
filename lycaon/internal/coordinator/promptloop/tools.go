@@ -184,9 +184,7 @@ func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.
 }
 
 func rejectionFailure(code, class, ownerRef string, details ...map[string]any) *api.InvocationFailure {
-	if strings.TrimSpace(code) == "" {
-		code = "TOOL_REJECTED"
-	}
+	code = strings.TrimSpace(code)
 	var data map[string]any
 	if len(details) > 0 {
 		data = details[0]
@@ -365,7 +363,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
 		}
-		if program := captures.commandProgram; program != nil && program.State == "completed" && program.StatusCode != nil {
+		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateCompleted && program.StatusCode != nil {
 			result.facts.CommandExitedZero = *program.StatusCode == 0
 		}
 		// Every returned result, including failures, crosses policy before logging or delivery.

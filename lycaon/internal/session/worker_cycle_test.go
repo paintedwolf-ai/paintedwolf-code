@@ -74,6 +74,7 @@ func TestParentSessionWorkerCycleWaitsForTerminalOutcomeDelivery(t *testing.T) {
 	q := workertest.NewQueue(t, 1, testdbseed.DefaultProjectID, "parent-outcome")
 	parent := "parent-outcome"
 	jobID, err := q.Enqueue(ctx, api.WorkerTask{
+		AgentType:       "implementer",
 		ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID,
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal,
 	})

@@ -18,17 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
 
-// InventoryPhase is the project inventory lifecycle.
-type InventoryPhase string
-
-const (
-	InventoryUninitialized InventoryPhase = "uninitialized"
-	InventoryQueued        InventoryPhase = "queued"
-	InventoryScanning      InventoryPhase = "scanning"
-	InventoryReady         InventoryPhase = "ready"
-	InventoryError         InventoryPhase = "error"
-)
-
 // InventoryRequest identifies one immutable project-root composition.
 type InventoryRequest struct {
 	ProjectID       string
