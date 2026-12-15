@@ -77,6 +77,9 @@ func TestReviewSettlementRequiresClosedOverlay(t *testing.T) {
 	const unknown WorkerMergeStatus = "future"
 	for _, merge := range append(AllWorkerMergeStatusValues(), "", unknown) {
 		task.MergeStatus = merge
+		if err := ValidateWorkerMergeStatus(merge); (err != nil) != (merge == unknown) {
+			t.Fatalf("merge %q storage acceptance mismatch: %v", merge, err)
+		}
 		wantOpen := merge == unknown || slices.Contains(WorkerMergeStatusInFlightValues(), merge)
 		for _, status := range append(AllWorkerStatusValues(), "", "future") {
 			if status == WorkerStatusComplete {

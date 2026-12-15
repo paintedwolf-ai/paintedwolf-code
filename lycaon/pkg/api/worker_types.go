@@ -568,14 +568,10 @@ func WorkerReviewSucceeded(task WorkerTask) bool {
 // ValidateWorkerMergeStatus refuses unrecognized non-empty merge statuses
 // while preserving empty status for read-only workers.
 func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
-	switch status {
-	case "",
-		WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing,
-		WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
+	if status == "" || slices.Contains(allWorkerMergeStatusValues, status) {
 		return nil
-	default:
-		return fmt.Errorf("unknown worker merge status %q", status)
 	}
+	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
 // Empty reports whether the summary carries no changed entries or manifest reference.
