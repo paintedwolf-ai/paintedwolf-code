@@ -2,6 +2,7 @@ package invocation
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -295,7 +296,9 @@ func assertActivityRule(t *testing.T, name string, input activityInput, want act
 	if rule != want {
 		t.Fatalf("%s: %+v, want %+v", name, rule, want)
 	}
-	row := groupActivity(activityGroups(input)[0])
+	group := activityGroups(input)[0]
+	group.rule = activityPresentation(input)
+	row := groupActivity(group)
 	if row.HeadlineTier != want.headlineTier || row.Phase != want.phase {
 		t.Errorf("%s: row phase/tier %s/%d, want %s/%d", name, row.Phase, row.HeadlineTier, want.phase, want.headlineTier)
 	}
@@ -818,5 +821,41 @@ func TestActivityProcessTargetPreservesInteriorSpacesAndRejectsLookalikePrefix(t
 	}
 	if values[0].ProcessTarget == values[1].ProcessTarget {
 		t.Fatalf("single and double interior spaces collapsed to identical target: %q", values[0].ProcessTarget)
+	}
+}
+
+func composeActivityGroups(groups []activityGroup, state activityProgramState) []api.CommandActivity {
+	declared, err := loadActivityDeclarations()
+	if err != nil {
+		panic(err)
+	}
+	return composeActivityGroupsWith(declared, groups, state)
+}
+
+func activityPresentation(input activityInput) activityRule {
+	declared, err := loadActivityDeclarations()
+	if err != nil {
+		panic(err)
+	}
+	return activityPresentationWith(declared, input)
+}
+
+func activitySubject(input activityInput) string {
+	return activitySubjectForRule(input, activityPresentation(input))
+}
+
+func TestReadProgramActivitiesPropagatesDeclarationLoadError(t *testing.T) {
+	wantErr := errors.New("activity declarations unavailable")
+	got, err := readProgramActivitiesWith(context.Background(), nil, api.CommandProgramReceipt{
+		ID:    "prog-err",
+		State: api.CommandProgramStateCompleted,
+	}, nil, func() (activityDeclarations, error) {
+		return activityDeclarations{}, wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("readProgramActivitiesWith err = %v, want %v", err, wantErr)
+	}
+	if got != nil {
+		t.Fatalf("readProgramActivitiesWith returned fabricated activities on load error: %+v", got)
 	}
 }
