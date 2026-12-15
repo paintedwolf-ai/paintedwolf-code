@@ -96,6 +96,7 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 		reason = api.WakeReasonTurnSettled
 	}
 	q.mu.Lock()
+	q.retry.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
 	q.nudges = append(q.nudges, q.held...)
@@ -103,8 +104,6 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.nudges = nil
 	q.deferred = nil
 	q.held = nil
-	q.mu.Unlock()
-	q.retry.mu.Lock()
 	q.retry.stopped = true
 	q.retry.cancelReason = reason
 	q.retry.armed = false
@@ -115,6 +114,7 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	retryItems := q.retry.pending
 	q.retry.pending = nil
 	q.retry.mu.Unlock()
+	q.mu.Unlock()
 	items = append(items, retryItems...)
 	for _, n := range items {
 		n.ticket.Record(api.WakeStateDropped, reason, "", "")

@@ -508,7 +508,7 @@ func (l *Waits) resolveIneligibleTurnComplete(
 			if cause == nil {
 				cause = fmt.Errorf("settlement state read unknown")
 			}
-			return l.Nudges.retrySettlementRead(ctx, sessionID, facts.RunID, cause)
+			return l.Nudges.retrySettlementRead(ctx, sessionID, newSettlementWake(facts.RunID), cause)
 		}
 		return UserTurnContinues
 	}
@@ -615,8 +615,10 @@ func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts 
 			l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 			return UserTurnContinues
 		}
-		switch next := l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig); next {
-		case UserTurnSettleOnQuiescence, UserTurnReadFailed:
+		if l.Nudges.Turns.loopDeps().RunPrompt == nil {
+			return UserTurnStale
+		}
+		if next := l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig); next != UserTurnSettled {
 			return next
 		}
 	}

@@ -636,15 +636,17 @@ func (l *Nudges) scheduleSettlementContinuation(
 	if l.Waits.isExplicitlyStopped(sessionID) {
 		return UserTurnSettled
 	}
+	pending := newSettlementWake(strings.TrimSpace(facts.RunID))
+	pending.queue = l.sessionPendingQueue(sessionID)
 	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
 	if reason == api.WakeReasonLookupFailed {
-		return l.retrySettlementRead(ctx, sessionID, facts.RunID, err)
+		return l.retrySettlementRead(ctx, sessionID, pending, err)
 	}
 	if state != "" {
 		return UserTurnSettled
 	}
 	key := settlementContinuationKey{
-		runID:                strings.TrimSpace(facts.RunID),
+		runID:                pending.runID,
 		intentID:             strings.TrimSpace(facts.IntentID),
 		workerGen:            elig.WorkerGeneration,
 		progressVersion:      facts.ProgressVersion,
@@ -678,7 +680,6 @@ func (l *Nudges) scheduleSettlementContinuation(
 	st.count++
 	st.mu.Unlock()
 
-	pending := newSettlementWake(key.runID)
 	pending.seq = l.nextSequence()
 	pending.raisedAt = l.Waits.nowUTC()
 	if l.outcomes != nil {
@@ -689,11 +690,15 @@ func (l *Nudges) scheduleSettlementContinuation(
 	return UserTurnSettleOnQuiescence
 }
 
-func (l *Nudges) retrySettlementRead(ctx context.Context, sessionID, runID string, err error) UserTurnContinuation {
-	if l.scheduleReadRetry(ctx, sessionID, newSettlementWake(runID), err, nil) {
+func (l *Nudges) retrySettlementRead(ctx context.Context, sessionID string, pending pendingLoopWake, err error) UserTurnContinuation {
+	switch l.scheduleReadRetry(ctx, sessionID, pending, err, nil) {
+	case readRetryScheduled:
 		return UserTurnSettleOnQuiescence
+	case readRetryExhausted:
+		return UserTurnReadFailed
+	default:
+		return UserTurnContinues
 	}
-	return UserTurnReadFailed
 }
 
 func newSettlementWake(runID string) pendingLoopWake {
