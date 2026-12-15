@@ -396,6 +396,10 @@ type refinementCatalog struct {
 	status sourcecatalog.TreeStatus
 }
 
+func (c refinementCatalog) PeekIndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, bool) {
+	return c.status, true
+}
+
 func (c refinementCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
 	return c.status, nil
 }
@@ -431,5 +435,44 @@ func TestWarmCannotBypassMeasurementRefractory(t *testing.T) {
 	testutil.FailErr(t, "close paced provider", p.Close())
 	if calls.Load() != 0 {
 		t.Fatal("warm bypassed measurement pacing")
+	}
+}
+
+func TestBriefRevokesRetiredAndReplacedCatalogInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status sourcecatalog.TreeStatus
+	}{
+		{"retired", sourcecatalog.TreeStatus{}},
+		{"replaced", sourcecatalog.TreeStatus{Instance: 2, Revision: 7, Complete: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, dir := t.Context(), t.TempDir()
+			var measured, resolved atomic.Int32
+			p := newProviderWithAnalyze(func(context.Context, string) (*Brief, error) {
+				measured.Add(1)
+				return &Brief{catalogInstance: 2, Generation: 7, FileCount: 2}, nil
+			})
+			defer func() { _ = p.Close() }()
+			p.resolveCatalogRoot = func(context.Context, string) (CatalogRoot, bool, error) {
+				resolved.Add(1)
+				return CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+			}
+			p.catalog = refinementCatalog{status: tc.status}
+			p.store(dir, &Brief{catalogInstance: 1, Generation: 7, Materialized: true, GeneratedAt: time.Now(), measurementDuration: time.Hour})
+			old, err := p.Brief(ctx, dir)
+			testutil.FailErr(t, "old brief", err)
+			if Current(old) || !old.Refreshing || old.FileCount != 0 {
+				t.Fatalf("retired instance became current: %+v", old)
+			}
+			testutil.FailErr(t, "measure replacement", p.Wait(ctx))
+			p.catalog = refinementCatalog{status: sourcecatalog.TreeStatus{Instance: 2, Revision: 7, Complete: true}}
+			fresh, err := p.Brief(ctx, dir)
+			testutil.FailErr(t, "replacement brief", err)
+			testutil.FailErr(t, "finish replacement", p.Wait(ctx))
+			if !Current(fresh) || fresh.FileCount != 2 || measured.Load() != 1 || resolved.Load() != 2 {
+				t.Fatalf("brief=%+v measurements=%d identity lookups=%d", fresh, measured.Load(), resolved.Load())
+			}
+		})
 	}
 }
