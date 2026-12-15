@@ -157,6 +157,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths)
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue

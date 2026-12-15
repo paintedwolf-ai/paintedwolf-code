@@ -110,7 +110,7 @@ func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, er
 	if err != nil {
 		return nil, err
 	}
-	file, err := root.Open(loc.Rel)
+	file, err := OpenSessionFile(ctx, s.tctx, resolved, root)
 	if err != nil {
 		return nil, err
 	}

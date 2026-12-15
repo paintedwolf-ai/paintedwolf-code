@@ -82,7 +82,7 @@ func (a editorDocumentsAdapter) DirtyDocuments(ctx context.Context, projectID st
 func agentEditInput(projectID string, edit tools.EditorDocumentEdit) editordoc.AgentEdit {
 	return editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, OperationID: edit.OperationID, RetainDraft: edit.RetainDraft, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName, Pin: executionPin(edit.Pin),
 	}
 }
@@ -163,7 +163,7 @@ func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {
 		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
-			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
+			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, OperationID: edit.OperationID, RetainDraft: edit.RetainDraft, Pin: executionPin(edit.Pin)}
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)
 	if err != nil {

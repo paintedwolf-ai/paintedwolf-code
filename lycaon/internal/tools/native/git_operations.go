@@ -39,7 +39,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 	if err := workerGitPrecondition(tc, managed); err != nil {
 		return git.OperationResult{}, err
 	}
-	root, err := projectpaths.ResolveGitStage(ctx, m.Boundary, tc, ".")
+	root, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, ".")
 	if err != nil {
 		return git.OperationResult{}, err
 	}
@@ -48,7 +48,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		if filepath.Clean(path) == "." {
 			continue
 		}
-		if _, err := projectpaths.ResolveGitStage(ctx, m.Boundary, tc, path); err != nil {
+		if _, err := projectpaths.ResolveReview(ctx, m.Boundary, tc, path); err != nil {
 			return git.OperationResult{}, err
 		}
 		if err := assertGitCommitPath(ctx, m.Boundary, tc, path, tc.ProfileID()); err != nil {

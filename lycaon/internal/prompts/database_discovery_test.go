@@ -1,0 +1,152 @@
+package prompts_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolsurface"
+)
+
+func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvHarness, "0")
+	t.Setenv(prompts.DatabaseTrialEnv, "worked")
+	if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseNames {
+		t.Fatal("unqualified route taught", arm)
+	}
+	if !configdir.IsDevelopmentBuild() {
+		return
+	}
+	t.Setenv(configdir.EnvHarness, "1")
+	ctx := t.Context()
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
+	plan := toolsurface.Compile([]string{"command", "python"}, nil)
+	for _, mode := range []string{"agent", "ask"} {
+		effects := toolcontract.AllCommandEffects()
+		if mode == "ask" {
+			effects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+		}
+		profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
+		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: mode}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
+		testutil.FailErr(t, "reader", err)
+		for _, label := range []string{"src", "long-folder-with-spaces-and-99", "oversized-" + strings.Repeat("x", 100)} {
+			refs := []projectroot.RootRef{{ID: "src", Label: label, Variable: "src", Path: "/src", IsPrimary: true}}
+			render := func(arm prompts.DatabaseDiscovery) (string, string) {
+				t.Setenv(prompts.DatabaseTrialEnv, string(arm))
+				discovery := prompts.DatabaseDiscoveryFor("fixture", "trial")
+				if discovery != arm {
+					t.Fatal(discovery)
+				}
+				rows, _ := prompts.WorkspaceRootRows(refs, "src")
+				rows[0]["database_root_generation"] = int64(24)
+				rows[0]["database_candidate"] = prompts.DatabaseCandidate{RootID: "src", RootGeneration: 24, Label: label, Variable: "src", Python: true, Namespace: "db_2", Operand: "\"$db_2/" + label + ".db\"", Writable: true, Profile: profile.ID, Discovery: discovery}
+				vars, err := prompts.Vars(reader, map[string]any{"workspace_roots": rows})
+				testutil.FailErr(t, "vars", err)
+				row := vars["workspace_roots"].([]map[string]any)[0]
+				if row["id"] != nil || rows[0]["id"] != refs[0].ID {
+					t.Fatal("template variables leaked or mutated the cached root identity")
+				}
+				_, visible := row["database"]
+				_, teaching := row["database_namespace"]
+				_, py := row["database_python"]
+				if visible != (arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || teaching != (arm == prompts.DatabaseWorked) || py != teaching {
+					t.Fatal("incorrect arm", arm, row)
+				}
+				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
+				testutil.FailErr(t, "workspace", err)
+				kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, "src")
+				noticeVars, err := prompts.Vars(reader, kick)
+				testutil.FailErr(t, "notice vars", err)
+				for _, name := range []string{"changes", "after"} {
+					item := noticeVars[name].([]map[string]any)[0]
+					if item["id"] != nil || item["database_location"] != nil || kick[name].([]map[string]any)[0]["id"] != refs[0].ID {
+						t.Fatal("notice metadata leaked or mutated", name)
+					}
+				}
+				kick["after"] = rows
+				notice, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", kick)
+				testutil.FailErr(t, "root notice", err)
+				if strings.Contains(notice, prompts.DatabaseRankingSQL) {
+					t.Fatal("change notice repeated tutorial")
+				}
+				return text, notice
+			}
+			render(prompts.DatabaseAbsent)
+			render(prompts.DatabasePurpose)
+			undeclared, plainNotice := render(prompts.DatabaseUndisclosed)
+			names, namesNotice := render(prompts.DatabaseNames)
+			worked, _ := render(prompts.DatabaseWorked)
+			if names == undeclared || names == worked || namesNotice == plainNotice {
+				t.Fatal("teaching/control render missing")
+			}
+			for _, codec := range []string{"cl100k_base", "o200k_base"} {
+				counter, err := tokenest.NewCounter(codec)
+				testutil.FailErr(t, "tokenizer", err)
+				count := func(value string) int {
+					n, err := counter.Count(value)
+					testutil.FailErr(t, "count tokens", err)
+					return n
+				}
+				lesson := count(worked) - count(names)
+				t.Logf("%s %s label_bytes=%d explanation=%d row=%d notice=%d", mode, codec, len(label), lesson, count(names)-count(undeclared), count(namesNotice)-count(plainNotice))
+				if lesson <= 0 || lesson > 192 {
+					t.Fatal("worked explanation exceeded token budget", lesson)
+				}
+			}
+		}
+	}
+}
+
+func TestDatabaseProjectionPrivateMetadata(t *testing.T) {
+	plan := toolsurface.Compile([]string{"command"}, nil)
+	profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects()}
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
+	testutil.FailErr(t, "reader", err)
+	row := map[string]any{"id": "root", "database_location": "witness", "database": prompts.DatabaseClaim{Operand: "stale"}, "database_candidate": true, "database_root_generation": int64(4)}
+	other := map[string]any{"changes": []map[string]any{{"id": "file"}}, "after": "revised", "active_root": row}
+	intact, err := prompts.Vars(reader, other)
+	testutil.FailErr(t, "unrelated vars", err)
+	if intact["after"] != "revised" || intact["changes"].([]map[string]any)[0]["id"] != "file" || intact["active_root"].(map[string]any)["id"] != "root" {
+		t.Fatal("non-root event rewritten")
+	}
+	for _, input := range []any{nil, row, []any{row}, []map[string]any{nil, row}} {
+		for _, missing := range []string{"after", "changes", ""} {
+			vars := map[string]any{"workspace_roots": input, "active_root": row, "new_primary": row, "after": input, "changes": input}
+			delete(vars, missing)
+			notice := prompts.RootsChangedKickData(projectroot.RootChange{}, nil, "")
+			for key, value := range vars {
+				notice[key] = value
+			}
+			delete(notice, missing)
+			projected, err := prompts.Vars(reader, notice)
+			testutil.FailErr(t, "vars", err)
+			for key := range vars {
+				switch v := projected[key].(type) {
+				case map[string]any:
+					if len(v) != 0 {
+						t.Fatal(key, v)
+					}
+				case []map[string]any:
+					for _, out := range v {
+						if len(out) != 0 {
+							t.Fatal(key, out)
+						}
+					}
+				default:
+					t.Fatal("unprojected occurrence", key)
+				}
+			}
+			if len(row) != 5 {
+				t.Fatal("mutated cached input")
+			}
+		}
+	}
+}

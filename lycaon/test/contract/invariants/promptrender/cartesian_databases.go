@@ -1,0 +1,178 @@
+package promptrender
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+)
+
+type databaseAxis struct {
+	label, operand string
+	save, hidden   bool
+}
+
+var databaseTopologies = [][]databaseAxis{
+	nil,
+	{{"Draft", `"$db/Draft.db"`, true, false}},
+	{{"Agent Folder", `"$db/Agent Folder.db"`, true, false}},
+	{{"restricted", `"$db/restricted.db"`, false, true}, {"src", `"$db/src.db"`, false, false}, {"lib", `"$db/lib.db"`, true, false}},
+	{{"lib", `"$db/lib.db"`, true, false}, {"src", `"$db/src.db"`, false, false}},
+	{{"reassigned", `"$db/reassigned~291294a6.db"`, true, false}},
+	{{strings.Repeat("long", 22), `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
+}
+
+// Check each frozen request against its independent program-mode table,
+// including cache hits. Labels alone never stand for executable operands.
+func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save, worked bool) error {
+	if len(rows) != len(roots) {
+		return fmt.Errorf("root count changed")
+	}
+	first := true
+	for i, row := range rows {
+		root := roots[i]
+		claim, shown := row["database"].(prompts.DatabaseClaim)
+		want := read && !root.hidden
+		if shown != want {
+			return fmt.Errorf("root %d visible=%t want %t", i, shown, want)
+		}
+		if shown && (claim.Operand != root.operand || claim.Writable != (save && root.save)) {
+			return fmt.Errorf("root %d has wrong binding or mode", i)
+		}
+		example, _ := row["database_example"].(string)
+		sql, _ := row["database_sql"].(string)
+		if !shown || !first || !worked {
+			if example != "" || sql != "" {
+				return fmt.Errorf("extra example on root %d", i)
+			}
+			continue
+		}
+		first = false
+		if len(root.operand) <= 44 {
+			if example != "sqlite3 "+root.operand+" '"+prompts.DatabaseRankingSQL+"'" || sql != "" {
+				return fmt.Errorf("wrong first eligible operand")
+			}
+		} else if sql != prompts.DatabaseRankingSQL || example != "" {
+			return fmt.Errorf("long operand substituted")
+		}
+	}
+	return nil
+}
+
+// Dedup only identical inputs to the final projection within one sweep.
+// Distinct role, policy and template revision combinations still run independently.
+type databaseProjection struct {
+	revision, profile                  string
+	mode                               api.SessionMode
+	command, query, save, list, python bool
+}
+
+var databaseArms = []prompts.DatabaseDiscovery{prompts.DatabaseAbsent, prompts.DatabaseUndisclosed, prompts.DatabaseNames, prompts.DatabasePurpose, prompts.DatabaseWorked}
+
+type pythonRoute struct{ runtime, collision bool }
+
+var pythonRoutes = []pythonRoute{{false, false}, {false, true}, {true, false}, {true, true}}
+
+func databaseCellCount() int { return len(databaseTopologies) * len(databaseArms) * len(pythonRoutes) }
+func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
+	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.ProgramMode("sqlite3", "query")
+	save := read && mode != api.SessionModeAsk && auth.Reach.ProgramMode("sqlite3", "session")
+	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.Reader.CanReachProgram("ls"), auth.Reach.Status("python") == toolreach.Callable}
+	if sum.databaseProjections == nil {
+		sum.databaseProjections = map[databaseProjection]bool{}
+	}
+	if sum.databaseProjections[pk] {
+		sum.DatabaseCells += databaseCellCount()
+		return nil
+	}
+	sum.databaseProjections[pk] = true
+	for axis, roots := range databaseTopologies {
+		refs := make([]projectroot.RootRef, len(roots))
+		for i, r := range roots {
+			refs[i] = projectroot.RootRef{ID: fmt.Sprintf("%d-%d", axis, i), Label: r.label, Variable: fmt.Sprintf("src_%d", i), Path: "/work/src", IsPrimary: i == 0}
+		}
+		for _, arm := range databaseArms {
+			for _, route := range pythonRoutes {
+				py := route.runtime && !route.collision
+				disclose := read && arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed
+				worked := arm == prompts.DatabaseWorked
+				rows, omitted := prompts.WorkspaceRootRows(refs, "")
+				for i, row := range rows {
+					root := roots[i]
+					row["requires_exact_approval"] = root.hidden
+					row["database_root_generation"] = int64(axis)
+					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Label: root.label, RootGeneration: int64(axis), Namespace: "db", Operand: root.operand, Writable: root.save}
+				}
+				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && arm == prompts.DatabaseNames && route == (pythonRoute{}) && len(rows) > 0 {
+					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose); err != nil {
+						return fmt.Errorf("database kick %s topology %d: %w", label, axis, err)
+					}
+				}
+				projected := prompts.DatabaseClaims(auth.Reader, rows)
+				if err := databaseCellError(projected, roots, disclose, save, worked); err != nil {
+					return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
+				}
+				vars := map[string]any{"root_count": len(rows), "workspace_roots": projected, "workspace_roots_omitted_count": omitted, "profile_has_command": auth.Reader.Held()["command"]}
+				key := renderCacheKeyForVars("database-workspace", revision, nil, vars)
+				rendered, reused, err := cache.RenderOrReuse(key, func() (string, error) { return engine.Render(ctx, "partials/workspace-roots.md", vars) })
+				if err != nil {
+					return err
+				}
+
+				first := true
+				for i, row := range projected {
+					code, _ := row["database_python"].(string)
+					_, shown := row["database"].(prompts.DatabaseClaim)
+					if strings.Contains(rendered, roots[i].operand) != shown {
+						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
+					}
+					want := shown && first && worked && py && pk.python
+					if (code != "") != want || want && (!strings.Contains(rendered, code) || !strings.Contains(code, `workspace.connect("`+refs[i].Variable+`")`)) {
+						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
+					}
+					if example, _ := row["database_example"].(string); example != "" && !strings.Contains(rendered, example) {
+						return fmt.Errorf("database projection %s omitted executable example", label)
+					}
+					if (row["database_purpose"] == true) != (shown && first && arm == prompts.DatabasePurpose) {
+						return fmt.Errorf("database purpose mismatched %s", label)
+					}
+					first = first && !shown
+				}
+				taught := !first && worked
+				if strings.Contains(rendered, `ls "$db"/*.db`) != (taught && pk.list) {
+					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
+				}
+				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || strings.Contains(rendered, prompts.DatabaseRankingSQL) != taught {
+					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
+				}
+				sum.DatabaseCells++
+				if reused {
+					sum.DatabaseReuses++
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Exercise the same typed root event and recipient projection as a delivered
+// attachment. Both the change item and the current inventory use its binding.
+func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose bool) error {
+	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, refs[0].ID)
+	kick["after"] = rows
+	rendered, err := engine.RenderKick(ctx, auth.Reader, "coordinator-roots-changed", kick)
+	if err != nil {
+		return err
+	}
+	for i, root := range roots {
+		if strings.Contains(rendered, root.operand) != (disclose && !root.hidden) {
+			return fmt.Errorf("root %d visibility disagrees with attachment", i)
+		}
+	}
+	return nil
+}

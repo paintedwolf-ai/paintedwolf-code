@@ -1,0 +1,27 @@
+spec_version: "1.0"
+id: COMMAND_DATABASE_STOPPED
+kind: policy
+on: tool.rejected
+selector:
+  tools: [command, verify]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_invalid, paintedwolf.database_kind, paintedwolf.database_partial, paintedwolf.database_readonly, paintedwolf.database_recovery, paintedwolf.database_replay, paintedwolf.database_review, paintedwolf.database_stale, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_discovery, paintedwolf.next_steps, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:command_composition_redirect
+message: Session database operation stopped
+what: >-
+  The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}{% if paintedwolf.database_kind %} ({{ paintedwolf.database_kind }}){% endif %}.
+cause: >-
+  {% if paintedwolf.database_readonly %}The invocation was read-only and could not save changes.{% else %}{% if paintedwolf.database_invalid %}The requested option, statement or object could not be used in this view.{% else %}{% if paintedwolf.database_stale %}The database binding could no longer be verified.{% else %}{% if paintedwolf.database_recovery %}The saved database requires recovery.{% else %}{% if paintedwolf.database_review %}The change lacked approval. Removing or replacing saved rows requires a person to authorize one exact retry in Database reviews. Do not replay earlier commits.{% else %}{% if paintedwolf.database_replay %}A commit was already recorded for this operation.{% else %}The invocation did not finish normally.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+why: >-
+  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. {% endif %}{% if paintedwolf.database_uncertain %}Publication is uncertain. {% endif %}{% if paintedwolf.database_partial %}The result was incomplete. {% endif %}Earlier program effects may remain.
+fix: 'Report the failed step and any confirmed effects before considering a retry. {{ paintedwolf.next_steps }}'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: protected
+    vars:
+      tool: command
+      database_readonly: true
+      database_kind: read_only
+      database_statement: 2

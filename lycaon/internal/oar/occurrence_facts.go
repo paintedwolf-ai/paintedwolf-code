@@ -18,6 +18,19 @@ func buildOccurrenceFactDecls() []factDecl {
 }
 
 var staticOccurrenceFactDecls = []factDecl{
+	{"database_commits", oarcore.TypeInt, FactTierHost, ""},
+	{"database_discovery", oarcore.TypeString, FactTierHost, ""},
+	{"database_generation", oarcore.TypeInt, FactTierHost, ""},
+	{"database_invalid", oarcore.TypeBool, FactTierHost, ""},
+	{"database_kind", oarcore.TypeString, FactTierHost, ""},
+	{"database_partial", oarcore.TypeBool, FactTierHost, ""},
+	{"database_readonly", oarcore.TypeBool, FactTierHost, ""},
+	{"database_recovery", oarcore.TypeBool, FactTierHost, ""},
+	{"database_replay", oarcore.TypeBool, FactTierHost, ""},
+	{"database_review", oarcore.TypeBool, FactTierHost, ""},
+	{"database_stale", oarcore.TypeBool, FactTierHost, ""},
+	{"database_statement", oarcore.TypeInt, FactTierHost, ""},
+	{"database_uncertain", oarcore.TypeBool, FactTierHost, ""},
 	{"native_command", oarcore.TypeString, FactTierHost, ""},
 	{"source_line", oarcore.TypeInt, FactTierHost, ""},
 	{"source_column", oarcore.TypeInt, FactTierHost, ""},

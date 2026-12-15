@@ -1,0 +1,170 @@
+package prompts
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"maps"
+	"slices"
+	"strconv"
+
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// Kick metadata never carries an absolute host path.
+func databaseLocation(path string) string {
+	sum := sha256.Sum256([]byte(path))
+	return hex.EncodeToString(sum[:])
+}
+
+func DatabaseRootMatches(row map[string]any, ref projectroot.RootRef, kick bool) bool {
+	if ref.ID == "" || ref.Label == "" || ref.Variable == "" || ref.Path == "" || row["id"] != ref.ID || row["variable"] != ref.Variable || row["label"] != ref.Label {
+		return false
+	}
+	if kick {
+		return row["database_location"] == databaseLocation(ref.Path)
+	}
+	return row["path"] == ref.Path
+}
+
+// DatabaseCandidate is an input to final projection, never a permission.
+// Epoch, identity and route also partition the standing prompt cache.
+type DatabaseCandidate struct {
+	Discovery                                  DatabaseDiscovery
+	Variable                                   string
+	Python                                     bool
+	Profile, RootID, Label, Namespace, Operand string
+	RootGeneration                             int64
+	Writable                                   bool
+}
+
+type DatabaseClaim struct {
+	Operand  string
+	Writable bool
+}
+
+const DatabaseRankingSQL = "SELECT callee, count(DISTINCT path) AS files FROM calls GROUP BY callee_id, callee ORDER BY files DESC, callee, callee_id LIMIT 10"
+
+// DatabaseClaims applies the actual request's projected command effects. The
+// caller's narrower root policy wins independently for each visible root.
+func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
+	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query)
+	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
+	out := make([]map[string]any, len(rows))
+	first := -1
+	anyWrite := false
+	for i, src := range rows {
+		row := maps.Clone(src)
+		out[i] = row
+		c, ok := row["database_candidate"].(DatabaseCandidate)
+		ClearDatabaseClaims(row)
+		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || c.Profile != reader.ProfileID() || c.RootID == "" || c.RootID != row["id"] || c.Variable == "" || c.Variable != row["variable"] || c.RootGeneration != src["database_root_generation"] || c.Label != row["label"] || c.Operand == "" || c.Namespace == "" || row["requires_exact_approval"] == true {
+			continue
+		}
+		claim := DatabaseClaim{Operand: c.Operand, Writable: writable && c.Writable}
+		row["database"] = claim
+		if first < 0 {
+			first = i
+		}
+		anyWrite = anyWrite || claim.Writable
+	}
+	if first >= 0 {
+		row := out[first]
+		c := rows[first]["database_candidate"].(DatabaseCandidate)
+		if c.Discovery == DatabasePurpose {
+			row["database_purpose"] = true
+		}
+		if c.Discovery != DatabaseWorked {
+			return out
+		}
+		row["database_namespace"] = c.Namespace
+		row["database_save"] = anyWrite
+		if reader.CanReachProgram("ls") {
+			row["database_list"] = "List with `ls \"$" + c.Namespace + "\"/*.db`. "
+		}
+		if c.Python && len(c.Variable) <= 24 && c.Variable != "" && c.Variable == row["variable"] && slices.Contains(reader.Offered(), "python") {
+			row["database_python"] = "with workspace.connect(" + strconv.Quote(c.Variable) + ") as db:"
+		}
+		if len(c.Operand) <= 44 {
+			row["database_example"] = "sqlite3 " + c.Operand + " '" + DatabaseRankingSQL + "'"
+		} else {
+			row["database_sql"] = DatabaseRankingSQL
+		}
+	}
+	return out
+}
+
+func clearDatabaseIdentity(row map[string]any) {
+	delete(row, "id")
+	delete(row, "database_location")
+}
+
+func projectDatabaseClaims(reader Reader, out map[string]any) {
+	if input, present := out["workspace_roots"]; present {
+		rows, _ := input.([]map[string]any)
+		projected := DatabaseClaims(reader, rows)
+		for _, row := range projected {
+			clearDatabaseIdentity(row)
+		}
+		out["workspace_roots"] = projected
+	}
+	if out["root_notice"] != true {
+		return
+	}
+	delete(out, "root_notice")
+	for _, key := range []string{"active_root", "new_primary"} {
+		if raw, present := out[key]; present {
+			src, _ := raw.(map[string]any)
+			row := maps.Clone(src)
+			clearDatabaseIdentity(row)
+			ClearDatabaseClaims(row)
+			out[key] = row
+		}
+	}
+	after, hasAfter := out["after"]
+	changes, hasChanges := out["changes"]
+	if !hasAfter && !hasChanges {
+		return
+	}
+	// Only a complete, typed notice can carry newly derived claims.
+	rows, validRows := after.([]map[string]any)
+	items, validItems := changes.([]map[string]any)
+	if !validRows || !validItems {
+		reader = Reader{}
+	}
+	projected := DatabaseClaims(reader, rows)
+	byID := make(map[string]map[string]any, len(projected))
+	for _, row := range projected {
+		if id, ok := row["id"].(string); ok && id != "" {
+			byID[id] = row
+		}
+		clearDatabaseIdentity(row)
+	}
+	next := make([]map[string]any, len(items))
+	for i, item := range items {
+		next[i] = maps.Clone(item)
+		clearDatabaseIdentity(next[i])
+		ClearDatabaseClaims(next[i])
+		if id, ok := item["id"].(string); ok && (item["kind"] == "added" || item["kind"] == "renamed") {
+			if target := byID[id]; target != nil && item["label"] == target["label"] && item["variable"] == target["variable"] && target["database"] != nil {
+				next[i]["database"] = target["database"]
+			}
+		}
+	}
+	if hasAfter {
+		out["after"] = projected
+	}
+	if hasChanges {
+		out["changes"] = next
+	}
+}
+
+// ClearDatabaseClaims removes both cached inputs and rendered claims. A
+// delivery that cannot recompute its projection must not retain either.
+func ClearDatabaseClaims(row map[string]any) {
+	for _, key := range []string{"database_root_generation", "database_candidate", "database", "database_namespace", "database_purpose", "database_example", "database_sql", "database_save", "database_list", "database_python"} {
+		delete(row, key)
+	}
+}

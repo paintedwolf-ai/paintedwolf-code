@@ -336,6 +336,7 @@ func buildPortablePythonRequest(
 
 	http.Tool = tc
 	return portablepython.ToolRequest{
+		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,

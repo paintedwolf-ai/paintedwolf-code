@@ -139,7 +139,7 @@ func (e ExecutionRevisions) DeclareLaunchInput(ctx context.Context, tctx tools.T
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, err
 	}
-	f, err := fseffect.OpenRead(resolved.EffectLocation())
+	f, err := projectpaths.OpenSessionFile(ctx, tctx, resolved, nil)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return toolcontract.ExecutionRevision{}, sourceview.PathNotFound("read", resolved.DisplayPath, resolved.Abs)

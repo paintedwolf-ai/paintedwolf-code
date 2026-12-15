@@ -1,0 +1,90 @@
+package git
+
+import (
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/go-git/go-billy/v5"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+)
+
+// The object reader sees only regular files under an already opened metadata
+// directory. In particular a symlink in HEAD, refs or objects cannot reach
+// outside the attached root, even if the directory is replaced during a read.
+type localStore struct{ root *os.Root }
+type localFile struct{ *os.File }
+
+func openStore(path string) (localStore, error) {
+	parent, err := os.OpenRoot(path)
+	if err != nil {
+		return localStore{}, errLocalTree
+	}
+	defer parent.Close()
+	dot := gitrepo.WorktreeEntry(".")
+	info, err := parent.Lstat(dot)
+	if err != nil || !info.IsDir() {
+		return localStore{}, errLocalTree
+	}
+	dir, err := parent.OpenRoot(dot)
+	if err != nil {
+		return localStore{}, errLocalTree
+	}
+	return localStore{dir}, nil
+}
+
+func (s localStore) Open(name string) (billy.File, error) {
+	info, err := s.root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fs.ErrPermission
+	}
+	f, err := s.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return localFile{f}, nil
+}
+func (s localStore) OpenFile(name string, flag int, _ os.FileMode) (billy.File, error) {
+	if flag != os.O_RDONLY {
+		return nil, fs.ErrPermission
+	}
+	return s.Open(name)
+}
+
+func (s localStore) ReadDir(name string) ([]os.FileInfo, error) {
+	f, err := s.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	entries, err := f.Readdir(16385)
+	if len(entries) > 16384 {
+		return nil, errLocalTree
+	}
+	if err == io.EOF {
+		err = nil
+	}
+	slices.SortFunc(entries, func(a, b os.FileInfo) int { return strings.Compare(a.Name(), b.Name()) })
+	return entries, err
+}
+func (s localStore) Join(parts ...string) string               { return filepath.Join(parts...) }
+func (s localStore) Root() string                              { return s.root.Name() }
+func (s localStore) Stat(name string) (os.FileInfo, error)     { return s.root.Stat(name) }
+func (s localStore) Lstat(name string) (os.FileInfo, error)    { return s.root.Lstat(name) }
+func (localStore) Capabilities() billy.Capability              { return billy.ReadCapability | billy.SeekCapability }
+func (localStore) Create(string) (billy.File, error)           { return nil, fs.ErrPermission }
+func (localStore) TempFile(string, string) (billy.File, error) { return nil, fs.ErrPermission }
+func (localStore) Readlink(string) (string, error)             { return "", fs.ErrPermission }
+func (localStore) Chroot(string) (billy.Filesystem, error)     { return nil, fs.ErrPermission }
+func (localStore) Symlink(string, string) error                { return fs.ErrPermission }
+func (localStore) MkdirAll(string, os.FileMode) error          { return fs.ErrPermission }
+func (localStore) Remove(string) error                         { return fs.ErrPermission }
+func (localStore) Rename(string, string) error                 { return fs.ErrPermission }
+func (localFile) Lock() error                                  { return fs.ErrPermission }
+func (localFile) Unlock() error                                { return fs.ErrPermission }

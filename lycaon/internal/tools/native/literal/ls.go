@@ -109,7 +109,9 @@ func runLs(inv *invocation) error {
 		var bound projectpaths.BoundPath
 		var st fseffect.EntryStat
 		var err error
-		if opts.deref || opts.followArgs {
+		if _, managed := projectpaths.DatabasePath(inv.paths, operand); managed {
+			bound, st, err = inv.databaseEntry(operand, opts.needsMetadata())
+		} else if opts.deref || opts.followArgs {
 			bound, err = inv.paths.Bind(inv.ctx, operand, false)
 			if err == nil {
 				st, err = opts.stat(bound)

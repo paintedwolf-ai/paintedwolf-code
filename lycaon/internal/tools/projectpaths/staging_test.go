@@ -27,13 +27,13 @@ func TestStagingPolicyDoesNotAuthorizeContentMutation(t *testing.T) {
 		filepath.Join(settingsoverlay.DirName(), "approvals.yaml"),
 		filepath.Join(settingsoverlay.DirName(), "mcp.yaml"),
 	} {
-		_, err := projectpaths.ResolveGitStage(t.Context(), nil, tc, path)
+		_, err := projectpaths.ResolveReview(t.Context(), nil, tc, path)
 		testutil.FailErr(t, "stage policy", err)
 		_, err = projectpaths.ResolveWrite(t.Context(), nil, tc, path)
 		testutil.FailErr(t, "resolve policy for review", err)
 	}
 	recorder.paths = nil
-	_, err := projectpaths.ResolveGitStage(t.Context(), nil, tc, "source.go")
+	_, err := projectpaths.ResolveReview(t.Context(), nil, tc, "source.go")
 	testutil.FailErr(t, "stage ordinary source", err)
 	if len(recorder.paths) != 0 {
 		t.Fatalf("staging recorded file edits: %v", recorder.paths)
@@ -52,12 +52,12 @@ func TestStagingRetainsRepositoryAndWorkerBoundaries(t *testing.T) {
 			ActiveRootID: "root"},
 	}
 	for _, path := range []string{".git/config", ".git/hooks/pre-commit", filepath.Join(t.TempDir(), "AGENTS.md")} {
-		if _, err := projectpaths.ResolveGitStage(t.Context(), nil, tc, path); err == nil {
+		if _, err := projectpaths.ResolveReview(t.Context(), nil, tc, path); err == nil {
 			t.Errorf("staging accepted protected path %s", path)
 		}
 	}
 	tc.Identity.WorkerJobID = "unclaimed-worker"
-	_, err := projectpaths.ResolveGitStage(t.Context(), nil, tc, "AGENTS.md")
+	_, err := projectpaths.ResolveReview(t.Context(), nil, tc, "AGENTS.md")
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != "WORKER_WRITE_WITHOUT_BRANCH" {
 		t.Fatalf("worker staged on primary tree: %v", err)

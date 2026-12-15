@@ -166,6 +166,9 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 			result = tagParseResult{failure: &tsparse.Failure{Reason: "panic", Language: entry.Name, SourceBytes: len(src), Cause: cause, Detail: cause.Error()}}
 		}
 	}()
+	if result, ok := sharedTags(ctx, entry, src); ok {
+		return result
+	}
 	if entry.Name == "markdown" {
 		return markdownTags(src)
 	}

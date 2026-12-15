@@ -134,10 +134,7 @@ func (e ExecutionRevisions) OpenNamedStream(ctx context.Context, tctx tools.Tool
 // reusing root when non-nil to avoid re-opening the root directory per file.
 func (e ExecutionRevisions) OpenWalkedStream(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, root *fseffect.ReadRoot, maxBytes int64) (ExecutionStream, error) {
 	return e.openWalkedStream(ctx, tctx, resolved, nil, maxBytes, func() (*os.File, error) {
-		if root != nil {
-			return root.Open(resolved.EffectLocation().Rel)
-		}
-		return fseffect.OpenRead(resolved.EffectLocation())
+		return projectpaths.OpenSessionFile(ctx, tctx, resolved, root)
 	})
 }
 

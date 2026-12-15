@@ -1,0 +1,192 @@
+package scope
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratch"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, boundary *sandbox.Boundary) error {
+	r, ok := m.projects.(*project.SQLRegistry)
+	if !ok || r == nil || m.store == nil {
+		return nil
+	}
+	if err := r.RestoreDatabaseSessions(ctx); err != nil {
+		return err
+	}
+	err := folders.BindDatabases(ctx, func(id, name, dir string) error {
+		sess, err := m.store.Get(ctx, id)
+		if err != nil {
+			return err
+		}
+		if sess == nil || sess.ProjectID == "" {
+			return nil
+		}
+		ns, err := workspace.RestoreDirectory(ctx, dir, sess.ProjectID, name)
+		if err != nil {
+			m.databaseViews.blocked.Store(name, true)
+			return nil
+		}
+		if ns != "" {
+			r.RestoreDatabaseNamespace(sess.ProjectID, name, ns)
+		}
+		return nil
+	}, func(name string) (func(bool) error, error) { return m.databaseViews.clear(name, r) })
+	if err == nil {
+		m.databases = folders
+		m.databaseViews.boundary = boundary
+	}
+	return err
+}
+
+// DatabaseFrame shares the root session's spelling ledger. Workers have separate
+// saved investigations. A changed session or worktree cannot reuse a lease.
+func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
+	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
+		return nil
+	}
+	r, ok := m.projects.(*project.SQLRegistry)
+	if !ok || r == nil {
+		return nil
+	}
+	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
+		return nil
+	}
+	actor, owner := sess.ID, sess.ID
+	if profile == "" {
+		profile = orchestration.ProfileCoordinator
+	}
+	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
+	if !visible {
+		return nil
+	}
+	mode, person, agent := sess.Mode, sess.OwnerPersonID, sess.AgentType
+	if sess.IsWorkerChild() {
+		owner = sessiontree.RootID(ctx, m.store, actor)
+	}
+	name, err := m.databases.SessionName(ctx, owner)
+	if err != nil {
+		return nil
+	}
+	dir, err := m.databases.DatabasePath(name)
+	if err != nil {
+		return nil
+	}
+	b, bound, err := m.Binding(ctx, sess)
+	if err != nil {
+		return nil
+	}
+	// Validate the Git binding before entering the short registry guard.
+	// Never run Git while holding an attachment or publication lock.
+	var checkout map[string]string
+	if bound {
+		refs, err := m.Roots(ctx, sess)
+		if err != nil {
+			return nil
+		}
+		checkout = make(map[string]string, len(refs))
+		for _, ref := range refs {
+			checkout[ref.ID] = ref.Path
+		}
+	}
+	scope := workspace.Scope{Project: sess.ProjectID, Session: name, Principal: actor, Actor: fmt.Sprintf("%q/%q/%q/%q/%q", owner, actor, b.ID, person, policy)}
+	// Registry callbacks serialize access. A captured frame may lose a
+	// physical checkout but never regain it or follow a different directory.
+	roots := make(map[string]os.FileInfo)
+	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project, root project.Root) (string, bool, bool, error) {
+		current, err := m.store.Get(ctx, actor)
+		if err != nil || current == nil || current.ProjectID != p.ID {
+			return "", false, false, workspace.ErrUnavailable
+		}
+		now, ok, err := m.Binding(ctx, current)
+		if err != nil || ok != bound || now != b {
+			return "", false, false, workspace.ErrStale
+		}
+		path := root.Path
+		if bound {
+			path = checkout[root.ID]
+		}
+		var info os.FileInfo
+		if path != "" && root.Kind != project.RootKindOutside && !confine.PathObservationRestricted(root.Path) && !confine.PathObservationRestricted(path) {
+			if found, err := os.Lstat(path); err == nil && found.IsDir() {
+				info = found
+			}
+		}
+		if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
+			info = nil
+		}
+		roots[root.ID] = info
+		visible := info != nil
+		live, allowed, permit := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
+		if !allowed || permit != writable || live != policy || current.Mode != mode || current.OwnerPersonID != person || current.AgentType != agent {
+			return "", false, false, workspace.ErrStale
+		}
+		return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk, nil
+	})
+	d := m.databaseViews.get(name, dir, m.databases)
+	if d == nil {
+		return nil
+	}
+	f, err := d.Capture(ctx, reg, scope)
+	if err != nil {
+		return nil
+	}
+	return f
+}
+
+type databaseViews struct {
+	python   databasePythonCheck
+	boundary *sandbox.Boundary
+	mu       sync.Mutex
+	views    map[string]*workspace.Directory
+	blocked  sync.Map
+}
+
+func (v *databaseViews) get(name, dir string, folders *scratch.Folders) *workspace.Directory {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if _, blocked := v.blocked.Load(name); blocked {
+		return nil
+	}
+	if v.views == nil {
+		v.views = map[string]*workspace.Directory{}
+	}
+	if v.views[name] == nil {
+		v.views[name] = workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	}
+	return v.views[name]
+}
+func (v *databaseViews) clear(name string, r *project.SQLRegistry) (func(bool) error, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if d := v.views[name]; d != nil {
+		if err := d.Close(); err != nil {
+			return nil, err
+		}
+		delete(v.views, name)
+	}
+	v.blocked.Store(name, true)
+	return func(success bool) error {
+		if success {
+			if err := r.ReleaseDatabaseNamespace(name); err != nil {
+				return err
+			}
+			v.blocked.Delete(name)
+		}
+		return nil
+	}, nil
+}
+
+// DatabaseReviewBoundary is the exact sandbox that issued the session view.
+func (m *Service) DatabaseReviewBoundary() *sandbox.Boundary { return m.databaseViews.boundary }

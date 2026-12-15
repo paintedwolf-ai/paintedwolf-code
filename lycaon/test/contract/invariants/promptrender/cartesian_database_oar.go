@@ -1,0 +1,128 @@
+package promptrender
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
+)
+
+// A delayed observation may reach a narrower audience than the actor who
+// opened the database. The original source and target cannot confer a retry.
+func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cells []oarproducers.AuthCell, sum *CartesianSummary) error {
+	// A command schema may still be offered while its program authority is
+	// gone. The current view can be valid without authorizing even .tables.
+	denied := false
+	for _, cell := range cells {
+		if !cell.IsBoundary || cell.Reach.Status("command") != toolreach.Callable || !cell.Reach.AcceptsField("command", "command") {
+			continue
+		}
+		cell.Label += "/database-no-program"
+		cell.Auth.Digest += "/database-no-program"
+		cell.Auth.ProgramTable = nil
+		cell.Reach = cell.Reach.WithProgramTable(nil)
+		cell.Auth.Reach = cell.Reach
+		cells = append(cells[:len(cells):len(cells)], cell)
+		denied = true
+		break
+	}
+	if !denied {
+		return fmt.Errorf("database program revocation lacks a callable command control")
+	}
+	for _, cell := range cells {
+		for _, kind := range []shell.ErrorKind{shell.ReadOnly, shell.UnknownObject, shell.Stale, shell.Uncertain, shell.ReviewDenied, shell.Recovery, shell.AlreadyPublished} {
+			for _, committed := range []bool{false, true} {
+				result := shell.Result{Status: 1}
+				if committed {
+					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
+				}
+				rejection := toolhost.DatabaseStop(kind, &shell.StatementError{Index: 3, Err: errors.New("secret-error")}, result)
+				if kind == shell.UnknownObject && !committed {
+					rejection.DatabaseDiscovery = func(context.Context, string, string) string { return "@db/visible.db" }
+				}
+				args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
+				obs := h.ObserveRejectedTool(ctx, cell, "command", args, rejection)
+				label := fmt.Sprintf("database/%s/%v/%s", kind, committed, cell.Label)
+				want := 0
+
+				if rejection.DatabaseDiscovery != nil && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", ".tables") {
+					want = 1
+					if cell.Reach.Status("command") == toolreach.Loadable {
+						want++
+					}
+				}
+				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
+					return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
+				}
+				if want == 2 {
+					load := obs.NextCalls[0]
+					if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
+						return fmt.Errorf("%s: wrong managed loader %+v", label, load)
+					}
+				}
+				if want > 0 {
+					call := obs.NextCalls[want-1]
+					if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"]) {
+						return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
+					}
+				}
+				for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
+					if strings.Contains(obs.Body, forbidden) {
+						return fmt.Errorf("%s: private data in refusal", label)
+					}
+				}
+				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
+			}
+		}
+	}
+	return nil
+}
+
+// Reparse the actual delivered command. Quoting may change, but the recipient
+// must see exactly one read-only invocation with literal words and no redirects.
+func databaseDiscovery(ctx context.Context, raw any) bool {
+	text, ok := raw.(string)
+	if !ok {
+		return false
+	}
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return false
+	}
+	memory, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return false
+	}
+	program, err := commandsurface.ParseAdmitted(ctx, memory, []byte(text), commandsurface.ParseOptions{})
+	if err != nil {
+		return false
+	}
+	defer program.Close()
+	snapshot, err := program.SnapshotWithMemory(ctx, memory)
+	if err != nil {
+		return false
+	}
+	defer snapshot.Close()
+	if len(snapshot.Plan.Statements) != 1 {
+		return false
+	}
+	statement := snapshot.Plan.Statements[0]
+	call, ok := statement.Command.(commandsurface.SimpleCommand)
+	want := []string{"sqlite3", "-readonly", "@db/visible.db", ".tables"}
+	if !ok || len(call.Assignments) != 0 || statement.Negated || statement.Background || len(statement.Redirects) != 0 || len(call.Words) != len(want) {
+		return false
+	}
+	for i, word := range call.Words {
+		if value, ok := commandsurface.StaticWordText(word); !ok || value != want[i] {
+			return false
+		}
+	}
+	return true
+}

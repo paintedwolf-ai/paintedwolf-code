@@ -484,17 +484,18 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 		return BuildArgv(inv)
 	}
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:           inv.Mode,
-		Code:           inv.Code,
-		Script:         inv.Script,
-		Module:         inv.Module,
-		CLI:            inv.CLI,
-		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            normalizeGuestCWD(r.workspaceMount, inv.CWD),
-		Args:           inv.Args,
-		PackagesMount:  DefaultGuestPackagesMount,
-		ScratchMount:   DefaultGuestScratchMount,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		Mode:             inv.Mode,
+		Code:             inv.Code,
+		Script:           inv.Script,
+		Module:           inv.Module,
+		CLI:              inv.CLI,
+		ConsoleEntry:     inv.ConsoleEntry,
+		CWD:              normalizeGuestCWD(r.workspaceMount, inv.CWD),
+		Args:             inv.Args,
+		PackagesMount:    DefaultGuestPackagesMount,
+		ScratchMount:     DefaultGuestScratchMount,
+		HTTPBridgePath:   inv.HTTPBridgePath,
+		WorkspaceEnabled: inv.ExtraSysMounts[WorkspaceMount] != nil,
 	})
 }
 

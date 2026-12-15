@@ -49,6 +49,7 @@ type NativeOperation struct {
 // NativePrepared is one bound owner invocation: its review record and the
 // single owner call admission reaches.
 type NativePrepared struct {
+	DatabaseBatch toolcontract.DatabaseBatch
 	// Mode is the catalog effect mode the bound form selects; empty uses the
 	// evaluator's single declared mode.
 	Mode string
@@ -317,10 +318,16 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
+	if projectpaths.DatabaseMention(d.paths, request.Argv.Values()) {
+		return refusedResult("COMMAND_OPERAND_INVALID"), errors.New("managed database cannot be launched on device")
+	}
 	spec := d.run.commands["external"]
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "requires a program"})
+	}
+	if !d.databaseDeviceAllowed(ctx, argv) {
+		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
@@ -376,6 +383,9 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
+					}
+					if !d.databaseDeviceAllowed(ctx, externalArgv(execution.Argv.Values())) {
+						return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 					}
 					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
 				})
@@ -499,10 +509,15 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			disclosed.Release()
 		}
 	}()
+	stage := toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values(), DatabaseBatch: prepared.DatabaseBatch}
+	if stage.OperationID == "sqlite3" {
+		stage.CommandLine = (lycexec.Stage{Name: stage.Argv[0], Args: stage.Argv[1:]}).CommandLine()
+		stage.PipelineCommandLine = stage.CommandLine
+	}
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: runStreams, Arguments: inputs, Argv: &review, Inspection: d.run.capture,
 		CheckOutputs: request.CheckOutputAdmission,
-		Stage:        toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: operationDef.Facts().Identity, Argv: request.Argv.Values()},
+		Stage:        stage,
 		ValidateCandidate: func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool) {
 			return d.validateCandidateAlternative(ctx, request, argv)
 		},
@@ -534,6 +549,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 					actual.Release()
 				}
 				return toolexecution.PreparedNativeEffect{}, err
+			}
+			if actual.DatabaseBatch != prepared.DatabaseBatch {
+				if disclosed == nil && actual.Release != nil {
+					actual.Release()
+				}
+				return toolexecution.PreparedNativeEffect{}, fmt.Errorf("native database batch changed after approval")
 			}
 			if prepared.DeferredSource && disclosed == nil && !reflect.DeepEqual(actual.Review.PathTargets, review.PathTargets) {
 				prior := actual.Review

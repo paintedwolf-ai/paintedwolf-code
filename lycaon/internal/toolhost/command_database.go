@@ -1,0 +1,230 @@
+package toolhost
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/commandmode"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/howlparse"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/survey"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+type databaseRelease func() error
+
+func (f databaseRelease) Close() error { return f() }
+
+func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, root *projectpaths.ProgramPaths) command.NativeOperation {
+	return command.NativeOperation{Tool: "sqlite3", ClosedForms: true, SelectMode: func(ctx context.Context, args commandprogram.Fields) (string, bool) {
+		spec, ok, err := commandprogram.ResolveCommand(args)
+		if err != nil || !ok {
+			return "", false
+		}
+		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, args)
+		if err != nil || len(bound.Operands()) == 0 {
+			return "", false
+		}
+		if _, _, err := projectpaths.DatabaseOperand(root, bound.Operands()[0].Value); err != nil {
+			return "", false
+		}
+		tc := root.ToolContext()
+		effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
+		if err != nil {
+			return "", false
+		}
+		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
+		return commandmode.SelectDatabaseMode(bound, tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+		args := request.Argv.Values()[1:]
+		opts, err := shell.Parse(args)
+		if err != nil {
+			return command.NativePrepared{}, DatabaseStop(shell.Unsupported, err, shell.Result{})
+		}
+		path, entry, err := projectpaths.DatabaseOperand(paths, opts.Operand)
+		if err != nil {
+			return command.NativePrepared{}, DatabaseStop(shell.Stale, err, shell.Result{})
+		}
+		frame := paths.ToolContext().Host.Databases
+		spec, _, err := commandprogram.ResolveCommand(request.Argv)
+		if err != nil {
+			return command.NativePrepared{}, err
+		}
+		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, request.Argv)
+		if err != nil {
+			return command.NativePrepared{}, err
+		}
+		owner, ok := dispatch.(*command.ProgramDispatcher)
+		mode, known := commandmode.SelectDatabaseMode(bound, !ok || !owner.DatabaseWritable())
+		if !known {
+			return command.NativePrepared{}, workspace.ErrUnavailable
+		}
+		args[len(args)-len(opts.Statements)-1] = path
+		check := func(ctx context.Context) error {
+			return frame.Guard(ctx, []string{entry.Key}, func() error { return nil })
+		}
+		// Only a resolved, argv-supplied batch gets local detection reach.
+		// Stdin is still deferred at policy evaluation. Persistent statements
+		// on either path always go through the database write gate at step time.
+		var proof toolcontract.DatabaseBatch
+		if len(opts.Statements) > 0 {
+			if err := check(ctx); err != nil {
+				return command.NativePrepared{}, DatabaseStop(shell.Stale, err, shell.Result{})
+			}
+			proof = toolcontract.BoundDatabaseBatch(request.Invocation.Identity.ExecutionID, request.Argv.Values())
+		}
+		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, Review: bound.Review("sqlite3"), CheckAdmission: check,
+			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				fail := toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: "COMMAND_DATABASE_STOPPED"}
+				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
+					return fail, DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{})
+				}
+				if err := check(ctx); err != nil {
+					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+				}
+				budget := projectpaths.DatabaseBudget{Memory: memory}
+				parser := howlparse.New()
+				ctx = parser.Scope(ctx)
+				execution := request.Invocation.Identity.ExecutionID
+				// A session mutation uses the profile effect ceiling and live
+				// root lease. Product-file scopes apply at source publication.
+				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
+				broker, err := databaseBroker(tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
+				if err != nil {
+					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+				}
+				output := &databaseOutput{sink: streams.Output}
+				identity := tc.Identity
+				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
+				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
+					origin.MessageID = parent.MessageID
+				}
+				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
+				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
+				if err != nil {
+					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+				}
+				defer reviews.Close()
+				in.Previews = reviews
+				gate := frame.WriteGate(entry, args)
+				in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
+					if !allow || opts.ReadOnly || w.RootID != entry.Key || w.Digest == "" {
+						return workspace.ErrUnavailable
+					}
+					if err := check(ctx); err != nil {
+						return err
+					}
+					return gate.Admit(ctx, w)
+				}
+				result, err := shell.Run(ctx, in)
+				gate.Finish(ctx, result, err)
+				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial, EffectCertainty: toolcontract.NoEffect}
+				if n := len(result.Commits); n != 0 {
+					receipt := result.Commits[n-1]
+					outcome.EffectCertainty = toolcontract.EffectCompleted
+					outcome.Evidence = toolcontract.OperationEvidence{Owner: spec.Owner, OwnerRef: execution, Kind: "session-database", EvidenceRef: fmt.Sprintf("%s/%d/%d", receipt.OperationID, receipt.Ordinal, receipt.Generation)}
+				}
+				if shell.Kind(err) == shell.Uncertain {
+					outcome.EffectCertainty = toolcontract.EffectUnknown
+				}
+				if ctx.Err() != nil {
+					outcome.Terminal = toolcontract.ProducerInterrupted
+					outcome.Status = 130
+					outcome.PublicationEligible = false
+					return outcome, ctx.Err()
+				}
+				if err != nil {
+					if witness := output.closure(err); witness != nil && !result.Partial && outcome.EffectCertainty != toolcontract.EffectUnknown {
+						outcome.Terminal = toolcontract.ProducerFailed
+						outcome.Status = 1
+						return outcome, witness
+					}
+					cause := DatabaseStop(shell.Kind(err), err, result)
+					if owner.DatabaseOnly(request) && !result.Partial && len(result.Commits) == 0 {
+						switch shell.Kind(err) {
+						case shell.Syntax, shell.UnknownObject, shell.Unsupported, shell.ReadOnly:
+							cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) string {
+								if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
+									return ""
+								}
+								return "@" + frame.Namespace() + "/" + entry.Name
+							}
+						}
+					}
+					outcome.Terminal = toolcontract.ProducerRefused
+					outcome.StopCode = cause.Code
+					return outcome, cause
+				}
+				if result.Partial {
+					_, err = fmt.Fprintln(streams.Error, "sqlite3: incomplete evidence or output (status 3)")
+				}
+				return outcome, err
+			}}, nil
+	}}
+}
+
+// databaseBroker is shared by managed command and Portable Python. It never
+// derives an identity, view or storage decision from the guest environment.
+func databaseBroker(tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *howlparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
+	if frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
+		return nil, workspace.ErrUnavailable
+	}
+	retained, err := databaseCacheBudget()
+	if err != nil {
+		return nil, err
+	}
+	cache, err := frame.SyntaxCache(retained)
+	if err != nil {
+		return nil, err
+	}
+	return frame.StoredBroker(projectpaths.DatabaseDir(tc), allow, func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error) {
+		for _, r := range tc.Source.Roots {
+			if r.ID != rootID || r.Outside {
+				continue
+			}
+			dir, err := tools.CallerRootDir(tc, r)
+			if err != nil {
+				return nil, nil, workspace.ErrUnavailable
+			}
+			r.Path = dir
+			scope, err := boundary.CompileReadScope(ctx, r.Path, tc.ProfileID())
+			if err != nil {
+				return nil, nil, workspace.ErrUnavailable
+			}
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: func(ctx context.Context, path string) (string, func(), error) {
+				revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
+				disk, err := revisions.CaptureSource(ctx, tc, path)
+				return disk.Content, disk.Close, err
+			}}
+			source := graph.NewSourceWithBudget(cache, view, parser, budget)
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); return err }), nil
+		}
+		return nil, nil, workspace.ErrUnavailable
+	})
+}
+
+// This account caps retained syntax across all open sessions. Source capture,
+// parsing scratch and statement buffers use each invocation's working account.
+var databaseCacheBudget = sync.OnceValues(func() (relation.Budget, error) {
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	if err != nil {
+		return nil, err
+	}
+	m, err := toolcontract.NewProgramMemory(limits)
+	if err != nil {
+		return nil, err
+	}
+	return projectpaths.DatabaseBudget{Memory: m}, nil
+})

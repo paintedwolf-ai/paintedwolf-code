@@ -26,6 +26,8 @@ import (
 // CartesianSummary aggregates reach/claim violations, render cache statistics,
 // skill audit metrics, and branch/cell coverage across every recipient host state.
 type CartesianSummary struct {
+	DatabaseCells, DatabaseReuses int
+	databaseProjections           map[databaseProjection]bool
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
@@ -68,6 +70,8 @@ func (sum *CartesianSummary) mergeAccumulated(part *CartesianSummary) {
 	sum.WorkerArtifactCount += part.WorkerArtifactCount
 	sum.KickAndNudgeCount += part.KickAndNudgeCount
 	sum.InjectAndGuidanceCount += part.InjectAndGuidanceCount
+	sum.DatabaseCells += part.DatabaseCells
+	sum.DatabaseReuses += part.DatabaseReuses
 	sum.ToolDescriptionCount += part.ToolDescriptionCount
 	sum.OARRuleEvalCount += part.OARRuleEvalCount
 }

@@ -342,6 +342,12 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if err != nil {
 		return err
 	}
+	if native {
+		if owner, ok := f.state.dispatch.(OperandRouting); ok && owner.DeviceOperand(spec, fields) {
+			spec = toolcontract.CommandSpecification{}
+			native = false
+		}
+	}
 	operation := "external"
 	if native {
 		operation = spec.Name

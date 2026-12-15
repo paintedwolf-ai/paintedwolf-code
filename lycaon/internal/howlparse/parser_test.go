@@ -1,0 +1,144 @@
+package howlparse
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/howlparse/testdata/grammar"
+	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	ts "github.com/odvcencio/gotreesitter"
+)
+
+var embeddedSpans = map[string]string{"event_handler": "f()", "script_setup": "function f(){}"}
+
+func TestGrammarRoutingAndOwnedRanges(t *testing.T) {
+	p := New()
+	seen := []string{}
+	for _, tc := range grammar.Samples {
+		seen = append(seen, tc.Lang)
+		t.Run(tc.Lang, func(t *testing.T) {
+			if got := filekind.LanguageForPath(tc.Path); got != tc.Lang {
+				t.Fatalf("path routes to %q", got)
+			}
+			src := []byte(tc.Text)
+			syn, err := p.Parse(t.Context(), graph.File{Path: tc.Path, Lang: tc.Lang}, src)
+			if err != nil {
+				testutil.FailErr(t, "project syntax", err)
+			}
+			if syn.Malformed || len(syn.Nodes) < 2 {
+				t.Errorf("invalid parse: %+v", syn)
+			}
+			if tc.Lang == "vue" {
+				for field, want := range embeddedSpans {
+					if !slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Field == field && tc.Text[n.Start:n.End] == want }) {
+						t.Errorf("missing embedded span %s", field)
+					}
+				}
+			}
+			for i, node := range syn.Nodes {
+				if node.Start < 0 || node.End > len(src) || node.Start > node.End || node.Line < 1 || node.Column < 1 || node.Parent >= i || (node.Parent < 0) != (i == 0) {
+					t.Fatalf("bad syntax range: %+v", node)
+				}
+				if i > 0 {
+					parent := syn.Nodes[node.Parent]
+					if node.Start < parent.Start || node.End > parent.End {
+						t.Fatalf("child escaped parent: %+v, %+v", node, parent)
+					}
+				}
+			}
+		})
+	}
+	slices.Sort(seen)
+	if !slices.Equal(seen, filekind.SupportedLanguages()) {
+		t.Errorf("grammar inventory differs: %v", seen)
+	}
+	if p.ParseCount() != uint64(len(seen)+len(embeddedSpans)) {
+		t.Errorf("parse count %d for %d inputs", p.ParseCount(), len(seen))
+	}
+}
+
+func TestSingleParseForDefinitionAndBody(t *testing.T) {
+	p := New()
+	f := graph.File{Path: "sample.py", Lang: "python"}
+	src := []byte("def greet(x):\n    return say(x)\n")
+	syn, err := p.Parse(t.Context(), f, src)
+	if err != nil {
+		testutil.FailErr(t, "project syntax", err)
+	}
+	call := slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == "call" && string(src[n.Start:n.End]) == "say(x)" })
+	tag := slices.ContainsFunc(syn.Declarations, func(d graph.Declaration) bool { return d.Name == "greet" && d.Start == 0 && d.End >= len(src)-1 })
+	if !call || !tag || p.ParseCount() != 1 {
+		t.Fatalf("expected one shared definition and body parse: %+v", syn)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := p.Parse(ctx, f, src); !errors.Is(err, context.Canceled) || p.ParseCount() != 1 {
+		t.Fatalf("canceled work parsed: %v", err)
+	}
+}
+
+func TestConcurrentTagReaderAndGraphShareOneTree(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := New()
+		release := make(chan struct{})
+		var parses atomic.Int32
+		ctx := p.Scope(tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { parses.Add(1); <-release }))
+		f := graph.File{Path: "sample.py", Lang: "python"}
+		src := []byte("def one():\n    return 1\n")
+		var tags repomap.FileTagOutcome
+		var syn graph.Syntax
+		var err error
+		go func() { tags = repomap.TagsFromBytes(ctx, f.Path, src) }()
+		go func() { syn, err = p.Parse(ctx, f, src) }()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		testutil.FailErr(t, "project graph", err)
+		if parses.Load() != 1 || len(syn.Declarations) != 1 || len(tags.Tags) != 1 || tags.Tags[0].Name != "one" {
+			t.Fatalf("wanted a single shared parse with definition: %d %+v %+v", parses.Load(), syn, tags)
+		}
+	})
+}
+
+func TestRejectConflictingRouting(t *testing.T) {
+	p := New()
+	_, err := p.Parse(t.Context(), graph.File{Path: "sample.ts", Lang: "python"}, []byte("pass"))
+	if err == nil || p.ParseCount() != 0 {
+		t.Fatalf("accepted conflicting grammar: %v", err)
+	}
+}
+
+func TestCairoModuleBoundary(t *testing.T) {
+	parser := New()
+	modules := []struct{ path, text, kind, target string }{
+		{"a.cairo", "fn f() -> felt252 { 1 }\n", "function_definition", "fn f() -> felt252 { 1 }"},
+		{"b.cairo", "use a::f;\nfn g() -> felt252 { f() }\n", "scoped_identifier", "a::f"},
+	}
+	for _, m := range modules {
+		syn, err := parser.Parse(t.Context(), graph.File{Path: m.path, Lang: "cairo"}, []byte(m.text))
+		testutil.FailErr(t, "parse Cairo module", err)
+		if syn.Malformed || !slices.ContainsFunc(syn.Nodes, func(n graph.Node) bool { return n.Kind == m.kind && m.text[n.Start:n.End] == m.target }) {
+			t.Fatalf("missing module witness %s: %+v", m.target, syn)
+		}
+	}
+}
+
+func TestJSXAndUnsupportedTSXRouting(t *testing.T) {
+	const code = "function f(){return 1} function View(){return <div>π{f()}</div>}"
+	p := New()
+	if filekind.LanguageForPath("app.tsx") != "" {
+		t.Fatal("TSX needs a registered provider and independent grammar cases")
+	}
+	if _, err := p.Parse(t.Context(), graph.File{Path: "app.tsx", Lang: "typescript"}, []byte(code)); err == nil || p.ParseCount() != 0 {
+		t.Fatal("accepted TSX as TypeScript")
+	}
+	bindingCase{"javascript", workspace{"app.jsx": code}, "app.jsx", "f()", "app.jsx", "function f", 0, 0}.check(t)
+}

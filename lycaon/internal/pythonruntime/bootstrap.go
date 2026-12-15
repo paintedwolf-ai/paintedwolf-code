@@ -36,17 +36,18 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	PackagesMount  string
-	ScratchMount   string
-	HTTPBridgePath string
+	WorkspaceEnabled bool
+	Mode             ExecutionMode
+	Code             string
+	Script           string
+	Module           string
+	CLI              string
+	ConsoleEntry     string
+	CWD              string
+	Args             []string
+	PackagesMount    string
+	ScratchMount     string
+	HTTPBridgePath   string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -126,7 +127,11 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
+	bootstrap := fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName)
+	if cfg.WorkspaceEnabled {
+		bootstrap = workspaceBootstrap() + bootstrap
+	}
+	return bootstrap, nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys

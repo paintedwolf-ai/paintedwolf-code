@@ -406,6 +406,12 @@ type Dispatch interface {
 	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
 }
 
+// OperandRouting resolves commands whose implementation depends on an
+// expanded operand before native binding and launch resource admission.
+type OperandRouting interface {
+	DeviceOperand(toolcontract.CommandSpecification, Fields) bool
+}
+
 // NativeGaps is implemented by a Dispatch that can run a native name's
 // unsupported form as the installed program, recorded as a native gap.
 type NativeGaps interface {

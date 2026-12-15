@@ -452,6 +452,7 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
+	Databases func(context.Context, string) (Databases, error)
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -499,6 +500,7 @@ type ToolRequest struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	Workspace                WorkspaceUsage                           `json:"workspace"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
@@ -561,9 +563,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
 		var help string
-		if len(req.Args) == 0 {
+		if len(req.Args) == 1 && strings.EqualFold(req.Args[0], "workspace") && req.Databases != nil && s.WorkspaceAvailable() {
+			if d, err := req.Databases(ctx, execID); err == nil && len(d.Order) > 0 && d.Validate != nil && d.Validate(ctx) == nil {
+				help = pythoncatalog.WorkspaceExample(d.Order[0])
+			}
+		}
+		if help == "" && len(req.Args) == 0 {
 			help = s.PackageHelp()
-		} else {
+		} else if help == "" {
 			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 		}
 		return &ToolResponse{
@@ -696,9 +703,22 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
 	}
+	var workspace *workspaceDevice
+	if req.Databases != nil && s.WorkspaceAvailable() && workspaceImportFree(execCtx, inv) {
+		if access, err := req.Databases(execCtx, execID); err == nil {
+			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
+				workspace = &workspaceDevice{session: session}
+				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
+				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
+			}
+		}
+	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
+		if workspace != nil {
+			defer workspace.close()
+		}
 		return s.runtime.Execute(execCtx, inv)
 	}()
 	if err != nil {
@@ -724,6 +744,9 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Usage:              res.Usage,
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
+	}
+	if workspace != nil {
+		resp.Workspace = workspace.session.usage
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil

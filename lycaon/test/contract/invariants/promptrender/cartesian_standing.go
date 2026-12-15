@@ -80,6 +80,9 @@ func runCoordinatorPromptAndProcedureMatrix(
 			}
 			bundles[bKey] = bundle
 		}
+		if err := checkDatabaseCartesian(ctx, bundle.engine, st.ID, bKey, st.SessionMode, auth, cache, sum); err != nil {
+			return err
+		}
 		resolveNamed := resolver.forCoordinatorState(st)
 		stSkills, sErr := overlaySkills(s, st.Overlay)
 		if sErr != nil {
@@ -605,6 +608,9 @@ func runWorkerPersonaAndInjectMatrix(
 			wRev = ws.Overlay.Catalog.Revision
 		}
 		if !mutInAsk {
+			if err := checkDatabaseCartesian(ctx, wEngine, ws.ID, wRev, ws.ParentSessionMode, auth, cache, sum); err != nil {
+				return err
+			}
 			wSkills, sErr := overlaySkills(s, ws.Overlay)
 			if sErr != nil {
 				return sErr
