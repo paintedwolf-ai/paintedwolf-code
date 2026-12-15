@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import signal
 from pathlib import Path
 import subprocess
 import tempfile
@@ -35,6 +36,7 @@ class _FakeApp:
         return self
 
     def __exit__(self, *args):
+        self.stop()
         return False
 
     def request(self, method: str, path: str) -> dict:
@@ -45,6 +47,7 @@ class _FakeApp:
 
     def stop(self) -> None:
         self.stopped = True
+        self.observations.setdefault("exit_code", 0)
 
     def streams(self) -> dict[str, bytes]:
         return {"stdout": b"", "stderr": b""}
@@ -66,6 +69,10 @@ class _FakeNode:
                 return True
 
         return _Act()
+
+    def queryText(self):
+        return SimpleNamespace(characterCount=6, getNSelections=lambda: 1,
+                               getSelection=lambda _: (0, 6), getText=lambda *_: "CANARY")
 
     def queryComponent(self):
         class _Comp:
@@ -92,6 +99,9 @@ class _FakeDesktopUI:
 
     def __exit__(self, *args):
         return False
+
+    def _wait_for_entry_focus(self, role, name, identity, **kwargs):
+        return True
 
     def visible(self, node) -> bool:
         return True
@@ -178,6 +188,7 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
                 mock.patch.object(dcl, "session_environment", return_value={"DISPLAY": ":94"}),
                 mock.patch.object(dcl, "DesktopUI", side_effect=lambda a: _FakeDesktopUI(a, nodes)),
                 copy_patch,
+                mock.patch.object(dcl.time, "monotonic", side_effect=iter(range(0, 100, 10))),
                 mock.patch.object(dcl, "_read_clipboard", side_effect=fake_read),
                 mock.patch.object(dcl, "_write_clipboard", side_effect=fake_write),
             ):
@@ -214,6 +225,19 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
                 res, _ = self._run_case(case_name, app=app, **kwargs)
                 self.assertEqual(res["status"], "failed")
 
+    def test_clipboard_persistence_requires_a_healthy_owner_until_controlled_exit(self):
+        for code, status in ((-signal.SIGTERM, "unverified"), (-signal.SIGKILL, "failed"),
+                             (-signal.SIGSEGV, "failed"), (1, "failed"), (False, "failed")):
+            app = _FakeApp()
+            app.observations["exit_code"] = code
+            with self.subTest(code=code):
+                result, _ = self._run_case("no-clipboard-manager", app=app, persist_canary_after_exit=True)
+                self.assertEqual(result["status"], status)
+        app = _FakeApp()
+        app.process.poll = lambda: 0
+        result, _ = self._run_case("ownership-lifetime", app=app)
+        self.assertEqual(result["status"], "failed")
+
     def test_missing_tools_or_present_clipboard_manager_returns_unverified(self):
         res1, obs1 = self._run_case("no-clipboard-manager", app=_FakeApp(), xclip_path=None)
         self.assertEqual(res1["status"], "unverified")
@@ -226,6 +250,11 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
         res3, obs3 = self._run_case("no-clipboard-manager", app=_FakeApp(), managers=["copyq"])
         self.assertEqual(res3["status"], "unverified")
         self.assertEqual(obs3["reason"], "clipboard-manager-present-in-session")
+
+        lingering = _FakeApp()
+        lingering.stop = lambda: None
+        refusal, _ = self._run_case("no-clipboard-manager", app=lingering, persist_canary_after_exit=True)
+        self.assertEqual(refusal["status"], "failed")
 
         res4, obs4 = self._run_case("no-clipboard-manager", app=_FakeApp(), persist_canary_after_exit=True)
         self.assertEqual(res4["status"], "unverified")
@@ -395,6 +424,33 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             res = dcl.execute_clipboard_lifetime_case(BINDING, "clipboard", "unknown-case", Path(tmp))
         self.assertEqual(res["status"], "unverified")
+
+    def test_copy_requires_exact_selection_and_observes_new_owner_before_repeated_reads(self):
+        entry = _FakeNode("Filter providers…", 14)
+        partial = entry.queryText()
+        partial.getSelection = lambda _: (1, 6)
+        with mock.patch.object(entry, "queryText", return_value=partial), \
+                mock.patch.object(dcl.time, "monotonic", side_effect=[0, 6]):
+            with self.assertRaises(CaseFailed):
+                dcl._require_owned_selection(entry, "CANARY")
+        reads = [{"returncode": 0, "text": "previous"}, {"returncode": 1, "text": ""},
+                 {"returncode": 0, "text": "CANARY"}]
+        with mock.patch.object(dcl, "_read_clipboard", side_effect=reads), \
+                mock.patch.object(dcl.time, "monotonic", return_value=0), mock.patch.object(dcl.time, "sleep"):
+            self.assertEqual(dcl._await_copy_handoff({}, "xclip", "CANARY"), 3)
+
+    def test_no_keystrokes_when_owned_entry_focus_is_missing(self):
+        app = _FakeApp()
+        ui = _FakeDesktopUI(app, [_FakeNode("Filter providers…", 14)])
+        with (
+            mock.patch.object(ui, "_wait_for_entry_focus", return_value=False),
+            mock.patch.object(dcl, "activate_x11_window_with_reason", return_value=("0x94", None)),
+            mock.patch.object(dcl, "active_x11_window", return_value="0x94"),
+            mock.patch.object(dcl.subprocess, "run") as dispatch,
+        ):
+            with self.assertRaises(CaseFailed):
+                dcl._copy_canary_from_installed_app(app, ui, {}, "xdotool", "CANARY")
+            dispatch.assert_not_called()
 
     def test_copy_canary_owned_geometry_click_and_focus_loss_guards(self):
         class _ExtentsNode(_FakeNode):
