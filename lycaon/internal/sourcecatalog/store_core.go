@@ -84,6 +84,7 @@ type storeCore struct {
 	epochProbe      repochange.EpochProbe
 	coverageChecked time.Time
 	lastWatch       repochange.WatchCoverage
+	watchSampled    bool
 	// A full walk alone can reuse listings from a retired watch.
 	invalidateListingsOnGap func()
 	// wholeWalk advances only on a complete index discovery. It cannot be
@@ -497,20 +498,23 @@ func (s *storeCore) captureEpochLocked() repochange.Epoch {
 // registry cannot authorize reuse or displace the last confirmed watch.
 func (s *storeCore) pollWatchLocked() bool {
 	coverage, known := repochange.TryCoverage(s.root.watchRoot())
-	if known {
-		s.recordCoverageLocked(coverage, false)
+	if !known {
+		// An unavailable initial sample is an unobserved interval. Never
+		// certify a later registration as though it covered that interval.
+		s.watchSampled = true
+		return false
 	}
-	return known
+	s.recordCoverageLocked(coverage, false)
+	return true
 }
 
 func (s *storeCore) recordCoverageLocked(coverage repochange.WatchCoverage, rebound bool) {
 	// Listing stores sample at admission. Summary stores start with the
 	// first epoch probe. A new watch cannot cover an unwatched interval.
-	initialized := s.epochProbe != (repochange.EpochProbe{}) || s.invalidateListingsOnGap != nil
-	if initialized && (coverage.Watching || s.lastWatch.Watching) {
+	if s.watchSampled && (coverage.Watching || s.lastWatch.Watching) {
 		rebound = rebound || !s.lastWatch.SameContinuity(coverage) || (s.lastWatch.Complete && !coverage.Complete)
 	}
-	s.lastWatch = coverage
+	s.lastWatch, s.watchSampled = coverage, true
 	if rebound {
 		s.full = true
 		s.dirty = nil

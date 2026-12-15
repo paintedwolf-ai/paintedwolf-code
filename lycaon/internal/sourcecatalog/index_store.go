@@ -239,7 +239,7 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 	}}
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
-	s.lastWatch, _ = repochange.TryCoverage(root.watchRoot())
+	s.pollWatchLocked()
 	s.invalidateListingsOnGap = func() { s.invalidateObservationsLocked(nil) }
 	c.trees[key] = s
 	return s, storeAdmission{release: c.evictTreeStores(key)}, nil

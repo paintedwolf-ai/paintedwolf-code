@@ -210,7 +210,7 @@ func TestPeekIndexStatusNeverJoinsBoardContention(t *testing.T) {
 		t.Fatalf("delta or restored metadata certified a missing walk: %+v, %v", status, ok)
 	}
 	store.wholeWalk = store.status.ValidatedAt
-	store.lastWatch = repochange.WatchCoverage{Watching: true, Complete: true, Opened: epoch}
+	store.recordCoverageLocked(repochange.WatchCoverage{Watching: true, Complete: true, Opened: epoch}, false)
 	if status, ok := peek(); !ok || !status.Refreshing {
 		t.Fatalf("equal epoch concealed watch loss: %+v, %v", status, ok)
 	}
@@ -522,5 +522,32 @@ func TestNestedListingDeclinesSeparateStreamWithoutRediscovery(t *testing.T) {
 	}
 	if passes := catalogWalksStarted.Count(root.ID); passes != 1 {
 		t.Fatalf("nested discovery=%d want 1", passes)
+	}
+}
+
+func TestUnavailableFirstWatchSampleDoesNotCertifyNextRegistration(t *testing.T) {
+	root := Root{ID: "root", Path: t.TempDir()}
+	repochangetest.Watch(t, root.Path)
+	coverage := repochange.Coverage(root.Path)
+	// A missing root cannot be sampled. This follows the same unavailable
+	// branch as contention on the watcher registry.
+	s := &storeCore{}
+	if s.pollWatchLocked() || !s.watchSampled || s.lastWatch.Watching {
+		t.Fatal("unknown first sample acquired authority")
+	}
+	s.root = root
+	s.recordCoverageLocked(coverage, false)
+	if !s.full {
+		t.Fatal("accepted a new stream after an unknown sample")
+	}
+	s.takeWork(coverage.Opened)
+	s.recordCoverageLocked(coverage, false)
+	if s.full {
+		t.Fatal("stable registration requested another walk")
+	}
+	initial := &storeCore{root: root}
+	initial.recordCoverageLocked(coverage, false)
+	if initial.full || !initial.lastWatch.SameContinuity(coverage) {
+		t.Fatal("healthy first sample did not bind the first pass")
 	}
 }
