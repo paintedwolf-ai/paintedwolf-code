@@ -350,17 +350,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 		return nil, nil, err
 	}
-	if st != nil {
-		st.turnToolPlan = turn.ToolPlan
-		st.turnWorkerRoster = turn.WorkerRoster
-		if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
-			reachCtx := ctx
-			if strings.TrimSpace(sessionID) != "" {
-				reachCtx = sandbox.WithSessionID(ctx, sessionID)
-			}
-			st.turnPrograms = resolve(reachCtx, profileID, turn.SurfaceID)
-		}
-	}
+	l.bindTurnRequest(ctx, sessionID, profileID, st, turn)
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
@@ -757,4 +747,22 @@ func turnTimeoutCause(streamCtx context.Context, budget *llm.CallBudget) error {
 		return llm.ErrCallBudgetExceeded
 	}
 	return nil
+}
+
+func (l *modelTurn) bindTurnRequest(ctx context.Context, sessionID, profileID string, st *promptLoopTurnState, turn coordinatorTurnRequest) {
+	if st == nil {
+		return
+	}
+	// Assembly can refine the preliminary surface before dispatch.
+	l.Context.pinTurnSurface(st, sessionID, turn.SurfaceID)
+	st.turnPrograms = nil
+	st.turnToolPlan = turn.ToolPlan
+	st.turnWorkerRoster = turn.WorkerRoster
+	if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
+		reachCtx := ctx
+		if strings.TrimSpace(sessionID) != "" {
+			reachCtx = sandbox.WithSessionID(ctx, sessionID)
+		}
+		st.turnPrograms = resolve(reachCtx, profileID, turn.SurfaceID)
+	}
 }

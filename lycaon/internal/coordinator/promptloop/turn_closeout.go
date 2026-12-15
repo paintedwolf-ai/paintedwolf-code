@@ -279,7 +279,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 	if err != nil {
 		if finalTurnGaveNoAnswer(ctx, err, closeoutState) && l.canCloseWithoutAnswer(sess) {
 			closeoutState.history = history
-			if _, cerr := l.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), closeoutState); cerr != nil {
+			if _, cerr := l.endWithClosing(ctx, sess, sessionID, closeoutState.turnSurfaceID, closeoutState); cerr != nil {
 				return history, "", "", cerr
 			}
 			return closeoutState.history, closeoutState.lastAssistantID, closeoutState.lastAssistantContent, nil
@@ -293,7 +293,7 @@ func (l *turnCloseout) runEarlyTurnCloseout(
 	if st != nil {
 		st.proseFinishDelivered = true
 	}
-	surfaceID := l.Context.promptTurnSurface(sessionID)
+	surfaceID := closeoutState.turnSurfaceID
 	history = append(history, assistantMsg)
 
 	turnTools := []string(nil)

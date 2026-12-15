@@ -98,6 +98,7 @@ type turnBatchState struct {
 	statusCursorNextOffset *int
 	statusCursorPaths      []string
 	statusCursorGroupDepth int
+	turnSurfaceID          string
 	turnToolPlan           toolsurface.Plan
 	turnWorkerRoster       tools.TurnWorkerRoster
 	turnPrograms           *toolreach.ProgramTable
