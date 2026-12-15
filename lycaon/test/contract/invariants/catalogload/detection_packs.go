@@ -216,7 +216,7 @@ var detectionPacks = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		codes := []string{"VERIFY_UNVERIFIABLE", "WEB_SEARCH_HOST_DENIED"}
 		for _, outcome := range isolation.Outcomes() {
-			codes = append(codes, outcome.Code)
+			codes = append(codes, outcome.Code.String())
 		}
 		for _, code := range codes {
 			if _, err := catalogfixture.StockPolicyFile(code); err != nil {

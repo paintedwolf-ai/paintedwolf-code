@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -70,7 +71,7 @@ func TestBB04M05MultiRootAndGitIsolation(t *testing.T) {
 	raw, err = f.Call(t, t.Context(), fmt.Sprintf("printf 'forbidden\\n' > '%s'", webShared))
 	testutil.FailErr(t, "write detached root", err)
 	detachedOut := decodeProgramOutcome(t, raw)
-	if detachedOut.Refusal == nil || detachedOut.Refusal.Code != tools.RootNotAttachedCode {
+	if detachedOut.Refusal == nil || detachedOut.Refusal.Code != policycode.RootNotAttached.String() {
 		t.Fatalf("detached root write = %+v refusal=%+v", detachedOut, detachedOut.Refusal)
 	}
 	gotWeb, err = os.ReadFile(webShared)

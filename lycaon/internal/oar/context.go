@@ -4,9 +4,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/workflow/review/reviewdetails"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -39,6 +40,7 @@ func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	}
 	if observation.ToolCallUnparsed {
 		gc.Rejection.RejectObservation = "provider_tool_call_unparsed"
+		gc.Content.ToolCallDiagnostic = observation.ToolCallDiagnostic
 		gc.setObservationFact("reason", observation.ToolCallDiagnostic)
 	}
 	if len(observation.TextAction.Tools) > 0 {
@@ -74,16 +76,38 @@ type GuardContext struct {
 	Response           EmptyResponseObservation
 	MCP                MCPFacts
 	Counters           CountersFacts
+	Credential         CredentialFacts
 	lazy               providerState
 	FeedbackData       map[string]any
 	Anchor             string
 	RejectData         map[string]map[string]any
 	ObservationData    map[string]any
-	ObservedRejectCode string
+	ObservedRejectCode policycode.Code
 	// Reach is the frozen model request this occurrence's reader acts on.
 	Reach        toolreach.Request
 	Published    map[string]any
 	FromScenario bool
+	// ReviewObservation carries authoritative review refusal facts projected by the
+	// review producer, isolated from generic ObservationData and Published maps.
+	ReviewObservation   *reviewdetails.Details
+	fixtureReviewValues map[string]any
+	fixtureInputs       map[string]any
+	capturedDecl        *EngineDeclaration
+}
+
+// CaptureDeclaration pins the engine declaration captured at the start of an occurrence
+// so in-flight evaluation and copy rendering do not re-read process-global declarations.
+func (gc *GuardContext) CaptureDeclaration(decl *EngineDeclaration) {
+	if gc != nil && decl != nil {
+		gc.capturedDecl = decl
+	}
+}
+
+func (gc *GuardContext) effectiveDeclaration() *EngineDeclaration {
+	if gc != nil && gc.capturedDecl != nil {
+		return gc.capturedDecl
+	}
+	return InstalledEngineDeclaration()
 }
 
 // ClearMCPObservation zeros all MCP structural facts and clears MCPFields.
@@ -103,20 +127,79 @@ func NewGuardContext() *GuardContext {
 		Invocation: InvocationFacts{ToolArgs: map[string]any{}},
 		Access:     AccessFacts{PathOutsideScopeByTool: map[string]bool{}},
 		RejectData: map[string]map[string]any{},
-		Published:  map[string]any{"paintedwolf.native_operation": ""},
+		Published:  map[string]any{},
 		lazy: providerState{
 			providers:      map[string]FactProvider{},
 			computed:       map[string]bool{},
 			providerErrors: map[string]error{},
+			observations:   map[string]lazyObservation{},
 		},
 	}
 }
 
-// RegisterProvider registers a lazy fact provider by catalogue name.
-func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
-	if gc == nil || name == "" || p == nil {
+// RecoveryFactPublisher is a narrow capability bound to the recovery-tools
+// producer symbol so callers cannot select an arbitrary provenance string.
+type RecoveryFactPublisher struct {
+	gc *GuardContext
+}
+
+// RecoveryFacts returns the bound lazy publisher for recovery-tool facts.
+func (gc *GuardContext) RecoveryFacts() RecoveryFactPublisher {
+	return RecoveryFactPublisher{gc: gc}
+}
+
+// Publish records a lazily computed recovery-tool observation under its bound producer.
+func (p RecoveryFactPublisher) Publish(name string, value any) {
+	p.gc.publishLazyObservation(RecoveryToolsSourceSymbol, name, value)
+}
+
+func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value any) {
+	if gc == nil || strings.TrimSpace(sourceSymbol) == "" || strings.TrimSpace(name) == "" {
 		return
 	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if gc.lazy.observations == nil {
+		gc.lazy.observations = map[string]lazyObservation{}
+	}
+	gc.lazy.observations[strings.TrimSpace(name)] = lazyObservation{
+		sourceSymbol: strings.TrimSpace(sourceSymbol),
+		value:        value,
+	}
+	gc.lazy.version++
+}
+
+func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
+	if gc == nil {
+		return nil
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	if len(gc.lazy.observations) == 0 {
+		return nil
+	}
+	out := make(map[string]lazyObservation, len(gc.lazy.observations))
+	for k, v := range gc.lazy.observations {
+		out[k] = v
+	}
+	return out
+}
+
+func (gc *GuardContext) lazyVersion() uint64 {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return gc.lazy.version
+}
+
+// RegisterProvider registers a lazy fact provider by published fact name.
+func (gc *GuardContext) RegisterProvider(name string, p FactProvider) {
+	if gc == nil || p == nil {
+		return
+	}
+	requireDeclaredProvider(name)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.providers == nil {
@@ -144,17 +227,18 @@ func (gc *GuardContext) Ensure(name string) error {
 		gc.lazy.mu.Unlock()
 		return err
 	}
+	provider := gc.lazy.providers[name]
+	if provider == nil {
+		gc.lazy.mu.Unlock()
+		return nil
+	}
 	if gc.lazy.providerRunning == nil {
 		gc.lazy.providerRunning = map[string]chan struct{}{}
 	}
 	pending := make(chan struct{})
 	gc.lazy.providerRunning[name] = pending
-	provider := gc.lazy.providers[name]
 	gc.lazy.mu.Unlock()
-	var err error
-	if provider != nil {
-		err = provider(gc)
-	}
+	err := provider(gc)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.computed == nil {
@@ -165,6 +249,7 @@ func (gc *GuardContext) Ensure(name string) error {
 	}
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
+	gc.lazy.version++
 	delete(gc.lazy.providerRunning, name)
 	close(pending)
 	return err
@@ -258,19 +343,13 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	if gc == nil {
 		return
 	}
-	t := gc.Invocation.Tool
-	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
-	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
-	if contract, ok := toolcontract.Lookup(t); ok {
-		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"
-		gc.Invocation.ToolIsHandoff = contract.Owner == "handoff"
-		gc.Invocation.ToolPayloadChunkable = contract.ChunkablePayload
-	} else {
-		gc.Invocation.ToolIsState = strings.HasPrefix(t, "state_")
-		gc.Invocation.ToolIsHandoff = strings.HasPrefix(t, "handoff_")
-		gc.Invocation.ToolPayloadChunkable = false
-	}
+	classes := toolcontract.InvocationClassesOf(gc.Invocation.Tool)
+	gc.Invocation.ToolIsTask = classes.Task
+	gc.Invocation.ToolIsDelegation = classes.Delegation
+	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
+	gc.Invocation.ToolIsState = classes.State
+	gc.Invocation.ToolIsHandoff = classes.Handoff
+	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	if gc.Session.PermissionProfile == "" {
 		gc.Session.PermissionProfile = gc.Session.Role
 	}

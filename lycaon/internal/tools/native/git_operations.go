@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -93,12 +94,12 @@ func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
 	if tc.Identity.WorkerJobID == "" || managed {
 		return nil
 	}
-	return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
+	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 }
 
 func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) error {
 	_, err := assertWritePath(ctx, boundary, tc, path, tc.ProfileID(), tool, func(path string) error {
-		return &toolrejection.ToolReject{Code: "GIT_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
+		return &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": filepath.ToSlash(path), "tool": tool}}
 	})
 	return err
 }

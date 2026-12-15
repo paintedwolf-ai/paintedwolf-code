@@ -7,14 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-// CookieJarFailedCode rejects a named jar that cannot be opened, before any
-// request is sent.
-const CookieJarFailedCode = "HTTP_REQUEST_COOKIE_JAR_FAILED"
 
 // cookieReceipt is what the model learns about a jar: names and counts, never
 // a value.
@@ -63,7 +60,7 @@ func openCookieJar(ctx context.Context, deps Deps, tctx tools.ToolContext, args 
 	}
 	if deps.Jars == nil || deps.Secrets == nil {
 		return nil, secretcap.CookieJarRequest{}, &toolrejection.ToolReject{
-			Code: CookieJarFailedCode, Data: map[string]any{"jar": name, "cookie_jar_name": name, "reason": "managed secrets are unavailable"},
+			Code: policycode.HttpRequestCookieJarFailed, Data: map[string]any{"jar": name, "cookie_jar_name": name, "reason": "managed secrets are unavailable"},
 		}
 	}
 	req := secretcap.CookieJarRequest{
@@ -108,6 +105,6 @@ func cookieJarOpenReject(name string, err error) *toolrejection.ToolReject {
 		return invalid(fmt.Errorf("cookie_jar name is invalid"))
 	}
 	return &toolrejection.ToolReject{
-		Code: CookieJarFailedCode, Data: map[string]any{"jar": name, "cookie_jar_name": name, "reason": err.Error()},
+		Code: policycode.HttpRequestCookieJarFailed, Data: map[string]any{"jar": name, "cookie_jar_name": name, "reason": err.Error()},
 	}
 }

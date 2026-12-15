@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/presence"
@@ -93,7 +94,7 @@ func TestHeldValueLeavesOnlyWhileItsChatIsUnlocked(t *testing.T) {
 			resolved.Finish(t.Context())
 			if tc.fault != "" {
 				reject := toolrejection.AsToolReject(runErr)
-				if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != tc.fault {
+				if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != tc.fault {
 					t.Fatalf("release result = %v, want %s", runErr, tc.fault)
 				}
 				if received.Load() != 0 {

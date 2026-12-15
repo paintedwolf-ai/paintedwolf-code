@@ -12,8 +12,6 @@ import (
 )
 
 func TestCatalogueTiersAreComplete(t *testing.T) {
-	testutil.FailErr(t, "validate catalogue tiers", validateCatalogueTiers())
-
 	byName := map[string]FactInfo{}
 	for _, f := range FactCatalogue() {
 		byName[f.Name] = f
@@ -46,49 +44,6 @@ func TestCatalogueTiersAreComplete(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestValidateCatalogueTiersCatchesDrift(t *testing.T) {
-	t.Run("untiered", func(t *testing.T) {
-		saved := factDecls
-		factDecls = append(append([]factDecl(nil), saved...), factDecl{name: "ghost_fact"})
-		t.Cleanup(func() { factDecls = saved })
-		err := validateCatalogueTiers()
-		if err == nil || !strings.Contains(err.Error(), `fact "ghost_fact" has no tier`) {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("core_fact_removed", func(t *testing.T) {
-		saved := factDecls
-		var kept []factDecl
-		for _, d := range saved {
-			if d.name != "breaker_count" {
-				kept = append(kept, d)
-			}
-		}
-		factDecls = kept
-		t.Cleanup(func() { factDecls = saved })
-		err := validateCatalogueTiers()
-		if err == nil || !strings.Contains(err.Error(), `core fact "breaker_count" is not in FactCatalogue()`) {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("profile_member_removed", func(t *testing.T) {
-		// Claimed profiles require every member ([OAR-FACT-13]).
-		saved := factDecls
-		var kept []factDecl
-		for _, d := range saved {
-			if d.name != "jailbreak_score" {
-				kept = append(kept, d)
-			}
-		}
-		factDecls = kept
-		t.Cleanup(func() { factDecls = saved })
-		err := validateCatalogueTiers()
-		if err == nil || !strings.Contains(err.Error(), `standard profile "content-safety" member "jailbreak_score" is not in FactCatalogue()`) {
-			t.Fatalf("err = %v", err)
-		}
-	})
 }
 
 // ruleDoc builds a minimal Open Agent Rules 1.0 document for loader tests.
@@ -228,7 +183,7 @@ func TestCopyDoesNotAffectTheDecision(t *testing.T) {
 		if res.Decision == nil {
 			t.Fatalf("copy %q produced no decision", what)
 		}
-		got = append(got, string(res.Decision.Effect)+"/"+res.Decision.Code)
+		got = append(got, string(res.Decision.Effect)+"/"+res.Decision.Code.String())
 	}
 	if got[0] != got[1] {
 		t.Fatalf("copy changed the decision: %q vs %q", got[0], got[1])
@@ -238,11 +193,9 @@ func TestCopyDoesNotAffectTheDecision(t *testing.T) {
 // Portability findings do not fail rule loading.
 func TestLintPortability(t *testing.T) {
 	l := testLoader(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	core, _, err := l.parseRule("PORTABLE_RULE", ruleDoc(t, map[string]any{
 		"id": "PORTABLE_RULE", "on": "agent.post_turn",

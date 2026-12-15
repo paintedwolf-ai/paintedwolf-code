@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -327,7 +328,7 @@ func TestHostileArchivesRefuseFilesystemEffectsAndBoundOutput(t *testing.T) {
 	r := h.run("", "zcat", "bomb.gz")
 	reject := toolrejection.AsToolReject(r.err)
 	maximum := min(h.owners.limit("archive_extract_bytes"), int64(len(bomb))*h.owners.limit("archive_expansion_ratio"))
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || len(r.stdout) == 0 || int64(len(r.stdout)) > maximum || r.result.EffectCertainty != toolcontract.NoEffect {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || len(r.stdout) == 0 || int64(len(r.stdout)) > maximum || r.result.EffectCertainty != toolcontract.NoEffect {
 		t.Fatalf("bomb decoded: %v (%d bytes out), result=%+v", r.err, len(r.stdout), r.result)
 	}
 	if reject.Data["maximum"] != maximum || strings.Trim(r.stdout, "\x00") != "" {
@@ -425,7 +426,7 @@ func TestRecursiveMutationCapsAtBoundaryAndOnePast(t *testing.T) {
 					}
 					return
 				}
-				if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != c.limit || r.result.EffectCertainty != toolcontract.NoEffect {
+				if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != c.limit || r.result.EffectCertainty != toolcontract.NoEffect {
 					t.Fatalf("one past: %+v %v", r.result, r.err)
 				}
 				if h.absent("tree") || !h.absent("copy") {
@@ -480,7 +481,7 @@ func TestArchiveCeilingsAtBoundaryAndOnePast(t *testing.T) {
 		t.Fatalf("zcat at 100x ratio: err=%v len=%d", r.err, len(r.stdout))
 	}
 	testutil.FailErr(t, "write past-ratio.gz", os.WriteFile(h.path("past-ratio.gz"), paddedGzipBytes(t, int(100*ratio)+1, 100), 0o644))
-	if r := h.run("", "zcat", "past-ratio.gz"); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != "COMMAND_LIMIT_EXCEEDED" {
+	if r := h.run("", "zcat", "past-ratio.gz"); toolrejection.AsToolReject(r.err) == nil || toolrejection.AsToolReject(r.err).Code != policycode.CommandLimitExceeded {
 		t.Fatalf("zcat one byte past 100x ratio: %v", r.err)
 	}
 
@@ -501,7 +502,7 @@ func TestArchiveCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	writeEmptyEntryTar("entries-past.tar", int(maxEntries)+1)
 	r := h.run("", "tar", "-t", "-f", "entries-past.tar")
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "archive_extract_entries" {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "archive_extract_entries" {
 		t.Fatalf("tar -tf at 25,001 entries: %+v %v", r.result, r.err)
 	}
 }

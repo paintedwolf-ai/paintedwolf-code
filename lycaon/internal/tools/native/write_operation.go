@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -255,7 +256,7 @@ func (input WriteInput) operation() string {
 }
 
 func unsupportedWriteAdmission() error {
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"operation": "write", "admission": "unknown"}}
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"operation": "write", "admission": "unknown"}}
 }
 
 // SettlementRevisions are the accepted and published revisions a program

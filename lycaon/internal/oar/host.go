@@ -41,22 +41,21 @@ func (p *EngineDeclaration) requireHostAdapters() error {
 			return fmt.Errorf("no host adapter for anchor %s", name)
 		}
 	}
-	facts := map[string]string{}
-	eachDeclaredFact(func(d factDecl) {
+	// This engine provides the host facts and functions its bundled
+	// declaration declares; another declaration may claim only those.
+	provided := map[string]string{}
+	for _, d := range factDecls {
 		if d.tier == FactTierHost {
-			facts[publishedName(d.name, d.tier)] = factTypeString(d.typ)
+			provided[publishedName(d.name, d.tier)] = factTypeString(d.typ)
 		}
-	})
-	for _, d := range occurrenceFactDecls {
-		facts[publishedName(d.name, d.tier)] = factTypeString(d.typ)
 	}
 	for _, f := range observationFns {
 		if f.tier == FactTierHost {
-			facts[publishedName(f.name, f.tier)] = "(string) -> " + factTypeString(f.ret)
+			provided[publishedName(f.name, f.tier)] = "(string) -> " + factTypeString(f.ret)
 		}
 	}
 	for _, declared := range p.HostFacts {
-		if facts[declared.Name] != strings.TrimSpace(declared.Type) {
+		if provided[declared.Name] != strings.TrimSpace(declared.Type) {
 			return fmt.Errorf("host_facts %s has no provider of type %s", declared.Name, declared.Type)
 		}
 	}

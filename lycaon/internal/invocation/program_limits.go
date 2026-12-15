@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -78,7 +79,7 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 		// Non-terminal writes keep every live owner's settlement reserve.
 	case traceChargeChildStart:
 		if totalChildren+1 > limits.children {
-			return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "child_executions", "resource_unit": "children", "maximum": limits.children, "observed": totalChildren + 1})
+			return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "child_executions", "resource_unit": "children", "maximum": limits.children, "observed": totalChildren + 1})
 		}
 		liveChildren++
 	case traceChargeProgressStart:
@@ -104,10 +105,10 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 	reservedEvents := liveParent*limits.parentEvents + liveProgress*limits.progressEvents + liveChildren*limits.terminalEvents
 	reservedBytes := liveParent*limits.parentBytes + liveProgress*limits.progressBytes + liveChildren*limits.terminalBytes
 	if usedEvents+events+reservedEvents > limits.events {
-		return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "trace_events", "resource_unit": "events", "maximum": limits.events, "observed": usedEvents + events + reservedEvents})
+		return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "trace_events", "resource_unit": "events", "maximum": limits.events, "observed": usedEvents + events + reservedEvents})
 	}
 	if usedBytes+bytes+reservedBytes > limits.bytes {
-		return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "trace_bytes", "resource_unit": "bytes", "maximum": limits.bytes, "observed": usedBytes + bytes + reservedBytes})
+		return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "trace_bytes", "resource_unit": "bytes", "maximum": limits.bytes, "observed": usedBytes + bytes + reservedBytes})
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE invocation_programs SET trace_events=trace_events+?,trace_bytes=trace_bytes+? WHERE id=?`, events, bytes, programID)
 	return err

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -135,7 +136,7 @@ func renderCoordinatorTripartiteForRunContextWithRoots(
 		history = coordinatorTurnHistory(history, userPrompt)
 		profile = surface.ResolveTurnProfile(runCtx, sess, history)
 	}
-	transition := surface.ComputeModeTransition("", surface.ExecutionModeFamily(profile.SurfaceID), nil)
+	transition := surface.ComputeModeTransition("", surfacecatalog.ExecutionMode(profile.SurfaceID), nil)
 	vars := mergeCoordinatorSurfaceVars(t, profile.SurfaceID)
 	prompts.MergeWorkspaceRootsVars(vars, roots, "")
 	err := prompts.MergeCoordinatorPromptVars(profile.SurfaceID, prompts.ExecutionModePromptTransition{ExecutionModePrevious: transition.ExecutionModePrevious,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -27,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/promptattach"
@@ -93,7 +95,11 @@ var loadFuzzEnvOnce = sync.OnceValues(func() (*fuzzWorkerEnv, error) {
 		return nil, err
 	}
 	declPath := filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	decl, err := oar.LoadEngineDeclaration(declPath)
+	raw, err := os.ReadFile(declPath)
+	if err != nil {
+		return nil, err
+	}
+	decl, err := oar.ParseEngineDeclaration(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -1034,7 +1040,8 @@ func runOARTwoTurnFuzzCheck(
 			data["native_operation"] = natOp
 			invoked = "command"
 		}
-		reject := &toolrejection.ToolReject{Code: code, Data: data, ArgumentValidation: slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")}
+		rejectCode, _ := registered.Lookup(code)
+		reject := &toolrejection.ToolReject{Code: rejectCode, Data: data, ArgumentValidation: slices.Contains(rule.RequiresFacts, "paintedwolf.arg_validation_errors")}
 		if code == "HTTP_REQUEST_FAILED" {
 			delete(data, "redirect_secret_references")
 			switch {

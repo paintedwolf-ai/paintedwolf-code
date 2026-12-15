@@ -9,13 +9,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -73,6 +73,17 @@ type NativeEffect struct {
 	CheckOutputs      func(context.Context) error
 	PrepareReviewed   func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error)
 	ValidateCandidate func(ctx context.Context, argv []string) (toolcontract.BoundOperation, commandprogram.ArgvReview, []string, bool)
+}
+
+// sessionScopeRefusal refuses an operation outside its declared session scope.
+func sessionScopeRefusal(contract toolcontract.Contract, operation string, workerChild bool) error {
+	if contract.AdmitsSession(workerChild) {
+		return nil
+	}
+	if contract.SessionScope == toolcontract.SessionScopeAddressed {
+		return &toolrejection.ToolReject{Code: policycode.OperationAddressedSessionOnly, Data: map[string]any{"tool": operation}}
+	}
+	return fmt.Errorf("native operation is outside its declared session scope")
 }
 
 // InvokeNative is reached-effect admission, not an interpreter or JSON tool call.
@@ -136,8 +147,8 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	tc.Effects.CheckMutationProgress = func(ctx context.Context, rootID, path string) error {
 		return CheckReachedMutationProgress(ctx, progressFacts, definition, invocation, rootID, path)
 	}
-	if !facts.Contract.AdmitsSession(tc.Identity.ParentSessionID != "") {
-		return result, fmt.Errorf("native operation is outside its declared session scope")
+	if err := sessionScopeRefusal(facts.Contract, facts.Identity, tc.Identity.ParentSessionID != ""); err != nil {
+		return result, err
 	}
 	if err := tc.CheckScopePolicy(ctx, invocation.Scope.RootID, invocation.Scope.Directory, nativePolicyMutation(bound)); err != nil {
 		return result, err
@@ -351,8 +362,8 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		return result, errors.Join(err, invalid)
 	}
 	if e.Rejections.takeCapabilityDenial(tc.Identity.SessionID, tc.Identity.ToolCallID, tc.EffectActionID()) {
-		result.HostStopCode = approvaloutcome.CodeApprovalDenied
-		err = errors.Join(err, e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied))
+		result.HostStopCode = policycode.ApprovalDenied.String()
+		err = errors.Join(err, e.Approvals.approvalRefusal(policycode.ApprovalDenied))
 	}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil && (!ownerStarted || result.Producer.Terminal == toolcontract.ProducerRefused) {
 		rejected = toolrejection.CompleteFailureMetadata(rejected, facts.Identity, facts.Contract.Owner)

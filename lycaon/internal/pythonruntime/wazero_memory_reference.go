@@ -5,6 +5,7 @@ package pythonruntime
 import (
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/tetratelabs/wazero/experimental"
 )
 
@@ -32,7 +33,7 @@ type limitedLinearMemory struct {
 func (m *limitedLinearMemory) Reallocate(size uint64) []byte {
 	if size > m.limitBytes {
 		m.latch.Trigger(TerminalStop{
-			Code:   StopMemoryLimitExceeded,
+			Code:   policycode.PythonMemoryLimitExceeded,
 			Reason: fmt.Sprintf("guest memory growth to %d bytes exceeds the %d byte limit", size, m.limitBytes),
 		})
 		return nil

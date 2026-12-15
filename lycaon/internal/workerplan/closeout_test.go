@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
@@ -26,11 +27,11 @@ func (e *planEnv) closeout(t *testing.T) workerplan.CloseoutVerdict {
 
 func wantGap(t *testing.T, verdict workerplan.CloseoutVerdict, gap workerplan.Gap, resultID string) {
 	t.Helper()
-	code := workerplan.CodeCriteriaUnmet
+	code := policycode.CoordinatorCriteriaUnmet
 	if gap == workerplan.GapRoundIncomplete {
-		code = workerplan.CodeUngroundedClaim
+		code = policycode.CoordinatorUngroundedClaim
 	}
-	if verdict.OK || verdict.Code != code || verdict.Gap != gap ||
+	if verdict.OK || verdict.Code != code.String() || verdict.Gap != gap ||
 		verdict.LegID != "leg-close" || verdict.Worker != "impl-close" || verdict.ResultID != resultID {
 		t.Fatalf("verdict = %+v, want gap %q on result %q", verdict, gap, resultID)
 	}
@@ -122,7 +123,7 @@ func TestCloseoutEvaluatesCriteriaTheDeliveryDidNotRecord(t *testing.T) {
 
 	// A round with no report behind it is an ungrounded claim.
 	verdict := env.closeout(t)
-	if verdict.Code != workerplan.CodeUngroundedClaim || verdict.Gap != workerplan.GapCriteriaUnmet ||
+	if verdict.Code != policycode.CoordinatorUngroundedClaim.String() || verdict.Gap != workerplan.GapCriteriaUnmet ||
 		verdict.ResultID != result || !slices.Equal(verdict.Unmet, []string{"summary:present"}) {
 		t.Fatalf("verdict = %+v, want the summary criterion unmet as an ungrounded claim", verdict)
 	}

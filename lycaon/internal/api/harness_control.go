@@ -210,7 +210,7 @@ func (s *HarnessControl) handleHarnessAskUser(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		reject := &workflowinputs.AskUserReject{}
 		if errors.As(err, &reject) {
-			s.responses.FailDetails(w, wire.ApiErrorCodeAskUserRejected, map[string]any{"reject_code": reject.Code}, reject.Error())
+			s.responses.FailDetails(w, wire.ApiErrorCodeAskUserRejected, map[string]any{"reject_code": reject.Code.String()}, reject.Error())
 			return
 		}
 		s.responses.InternalError(w, r, err)

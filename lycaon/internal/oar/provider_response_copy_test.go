@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -20,7 +21,7 @@ func TestInvalidResponseUsesBoundedCatalogFeedback(t *testing.T) {
 	gc.SetContentObservation(ContentObservation{InvalidResponse: true})
 	result, err := pipeline.EvaluateBlock(context.Background(), AnchorContentOutput, gc)
 	testutil.FailErr(t, "evaluate", err)
-	if !result.Enforced || result.Decision == nil || result.Decision.Code != "MODEL_RESPONSE_INVALID" {
+	if !result.Enforced || result.Decision == nil || result.Decision.Code != policycode.ModelResponseInvalid {
 		t.Fatalf("result=%+v", result)
 	}
 	size := 0

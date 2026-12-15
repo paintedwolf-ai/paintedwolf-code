@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -19,7 +20,7 @@ func securityScannersOff(secStore *settings.SecurityScannersStore) bool {
 
 func securityDisabledReject(rejectFmt *guidance.StaticRejectFormatter) error {
 	return scanbase.FormatPackReject(&scanbase.PackReject{
-		Code: "SECURITY_DISABLED",
+		Code: policycode.SecurityDisabled,
 		Data: map[string]any{
 			"detail": settings.SecurityScannersOffDetail(),
 		},

@@ -11,7 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,12 +81,12 @@ func finalizeExecutionCapability(tc ToolContext, req confine.Request) *toolrejec
 	}
 	permit := tc.Execution.executionPermit
 	if permit == nil {
-		return &toolrejection.ToolReject{Code: isolation.CodeExecutionAuthorizationChanged}
+		return &toolrejection.ToolReject{Code: policycode.SandboxExecutionAuthorizationChanged}
 	}
 	permit.mu.Lock()
 	defer permit.mu.Unlock()
 	if !permit.matchesLocked(tc, tc.Effects.CanonicalArgs, req) {
-		return &toolrejection.ToolReject{Code: isolation.CodeExecutionAuthorizationChanged}
+		return &toolrejection.ToolReject{Code: policycode.SandboxExecutionAuthorizationChanged}
 	}
 	permit.consumed = true
 	return nil

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -111,7 +112,7 @@ func teeOperation(dir string) command.NativeOperation {
 		}
 		operands := bound.Operands()
 		if len(operands) != 1 {
-			return command.NativePrepared{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"reason": "one target"})
+			return command.NativePrepared{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"reason": "one target"})
 		}
 		target := filepath.Join(dir, operands[0].Value)
 		return command.NativePrepared{Mode: "each-target", Review: bound.Review("write"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
@@ -199,7 +200,7 @@ func TestProgramEntryRefusesExcludedConstructBeforeEarlierWrite(t *testing.T) {
 	f := newProgramFixture(t)
 	_, err := f.call(t, t.Context(), "external -- /bin/echo x | tee first.txt; trap ls")
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || !strings.HasPrefix(rejected.Code, "COMMAND_SYNTAX_") || rejected.Data["source_start_byte"] == nil || rejected.Data["source_line"] != 1 {
+	if rejected == nil || !strings.HasPrefix(rejected.Code.String(), "COMMAND_SYNTAX_") || rejected.Data["source_start_byte"] == nil || rejected.Data["source_line"] != 1 {
 		t.Fatalf("excluded construct %v", err)
 	}
 	if start, _ := rejected.Data["source_start_byte"].(int); start < len("external -- /bin/echo x | tee first.txt; ") {
@@ -697,10 +698,10 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	out, err := f.call(t, t.Context(), source)
 	if err == nil {
 		live := decodeOutcome(t, out)
-		if live.Refusal == nil || live.Refusal.Code != toolrejection.ToolOwnerFailedCode || live.State != "failed" || live.Status == 0 || strings.Contains(out, "sql:") {
+		if live.Refusal == nil || live.Refusal.Code != policycode.ToolOwnerFailed.String() || live.State != "failed" || live.Status == 0 || strings.Contains(out, "sql:") {
 			t.Fatalf("incorrect live result: %+v", live)
 		}
-	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != toolrejection.ToolOwnerFailedCode {
+	} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolOwnerFailed {
 		t.Fatalf("incorrect tool failure: %v", err)
 	}
 	var id, state, code string
@@ -719,7 +720,7 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
 	testutil.FailErr(t, "cold.ReceiptResult failed", err)
 	receipt := decodeOutcome(t, reopened)
-	if state != "failed" || code != toolrejection.ToolOwnerFailedCode || status == 0 || receipt.StopCode != code || receipt.Status != status || receipt.State != state {
+	if state != "failed" || code != policycode.ToolOwnerFailed.String() || status == 0 || receipt.StopCode != code || receipt.Status != status || receipt.State != state {
 		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)
 	}
 	if data, err := os.ReadFile(filepath.Join(f.Dir, "first.txt")); err != nil || string(data) != "first\n" {

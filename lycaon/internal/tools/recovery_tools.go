@@ -38,11 +38,9 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	request := toolreach.FromContext(ctx)
 	gc.Reach = request
 	put := func(bare string, compute func(*oar.GuardContext) any) {
-		gc.RegisterProvider("paintedwolf."+bare, func(target *oar.GuardContext) error {
-			if target.ObservationData == nil {
-				target.ObservationData = map[string]any{}
-			}
-			target.ObservationData[bare] = compute(target)
+		published := "paintedwolf." + bare
+		gc.RegisterProvider(published, func(target *oar.GuardContext) error {
+			target.RecoveryFacts().Publish(published, compute(target))
 			return nil
 		})
 	}

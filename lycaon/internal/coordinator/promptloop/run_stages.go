@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -286,7 +287,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 				}
 				return l.Closeout.applyAssembledFinalTurn(ctx, sess, sessionID, surfaceID, st, read.Draft, assistantMsg.Content, refusal)
 			}
-			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code(), "") {
+			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code().String(), "") {
 				out.breakLoop = true
 				out.exit = loopExitBlockedLoop
 				return out, nil
@@ -468,7 +469,7 @@ func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(
 	if l == nil || l.Deps.OnGroundedSynthesisAccepted == nil || !workersIdle {
 		return
 	}
-	if strings.TrimSpace(surfaceID) != "implement_synthesis" {
+	if surfacecatalog.ExecutionMode(surfaceID) != surfacecatalog.ExecutionModeWrapup {
 		return
 	}
 	if l.Context.Deps.ImplementSessionState != nil {
