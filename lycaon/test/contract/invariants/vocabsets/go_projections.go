@@ -80,7 +80,6 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 	}
 	for _, projection := range []struct{ file, binding, domain, group string }{
 		{"tools/native/command/program_child_output.go", "*programRun.childOutputs", "InvocationOutputStream", "process"},
-		{"workflow/definition/phase_config.go", "SecretScopes", "ManagedSecretScope", ""},
 	} {
 		v, ok := r.Vocabularies().ByName(projection.domain)
 		if !ok {

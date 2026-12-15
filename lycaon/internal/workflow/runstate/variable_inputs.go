@@ -99,7 +99,7 @@ func SecretInputMeta(secret *workflowdef.SecretInputSpec) *api.SecretInputMeta {
 		return nil
 	}
 	return &api.SecretInputMeta{
-		Name: secret.Name, Purpose: secret.Purpose, Scope: secret.Scope,
+		Name: secret.Name, Purpose: secret.Purpose, Scope: api.ManagedSecretScope(secret.Scope),
 		AgentUseTTLMs: secret.AgentUseTTLSeconds * 1000,
 	}
 }

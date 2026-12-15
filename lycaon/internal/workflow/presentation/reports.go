@@ -35,6 +35,6 @@ func reportAvailable(run *api.WorkflowRun, manifest workflowdef.Manifest, vars m
 			return true
 		}
 	}
-	return run != nil && runstate.IsTerminal(run.Status) && manifest.ReportEnabled() &&
+	return run != nil && run.Status.IsTerminal() && manifest.ReportEnabled() &&
 		(workflowgates.SatisfiedInVars(vars, "topology_report_delivered") || runstate.ReportNotAcceptedRun(run))
 }

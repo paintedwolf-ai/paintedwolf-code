@@ -74,6 +74,7 @@ export default {
 
 const DECLARATIONS = `
 import type {
+  components as WireComponents,
   ApprovalGrantCategory,
   ApprovalPathAccess,
   ManagedSecret,
@@ -98,6 +99,9 @@ type Alias6 = Alias5;
 type IndexedSecretOrigin = ManagedSecret["origin"];
 type IndexedCapabilityState = ProviderCapabilityEvidence["state"];
 type ThinkingAlias = ThinkingCapabilityState;
+type components = { schemas: { ThinkingCapabilityState: "unknown" | "supported" | "unsupported" } };
+declare const localSchemaState: components["schemas"]["ThinkingCapabilityState"];
+declare const wireSchemaState: WireComponents["schemas"]["ThinkingCapabilityState"];
 declare const kind: MessageKind | undefined;
 declare const status: WorkerStatus;
 declare const deepAlias: Alias6;
@@ -128,6 +132,8 @@ export const cases = [
   { code: 'if (equalDomainObj.b === "write") {}', errors: 1, marker: "TaskScopeMode" },
   { code: 'if (returnTaskMode() === "read") {}', errors: 1, marker: "TaskScopeMode" },
   { code: 'if (secretOrigin === "cookie_jar") {}', errors: 1, marker: "ManagedSecretOrigin" },
+  { code: 'if (localSchemaState === "supported") {}', errors: 0 },
+  { code: 'if (wireSchemaState === "supported") {}', errors: 1, marker: "ThinkingCapabilityState" },
   { code: 'if (thinkingState === "supported") {}', errors: 1, marker: "ThinkingCapabilityState" },
   { code: 'if (capabilityEvidence.state === "supported") {}', errors: 0 },
   { code: 'const { state } = capabilityEvidence; if (state === "unsupported") {}', errors: 0 },

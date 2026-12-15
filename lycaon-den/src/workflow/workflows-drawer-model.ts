@@ -78,10 +78,6 @@ export function workflowSummaryForRun(
   );
 }
 
-export function isTerminalWorkflowRunStatus(status: WorkflowRunStatus): boolean {
-  return isWorkflowRunStatusTerminal(status);
-}
-
 export function deriveReportAvailable(run: WorkflowRun): boolean {
   return run.ui?.report_available === true;
 }
@@ -221,7 +217,7 @@ export function canArmCatalogWorkflow(
 ): boolean {
   const blocking = catalogWorkflowRun(leaf ?? undefined, runs);
   if (!blocking) return true;
-  return isTerminalWorkflowRunStatus(blocking.status);
+  return isWorkflowRunStatusTerminal(blocking.status);
 }
 
 export function blueprintNameForRun(

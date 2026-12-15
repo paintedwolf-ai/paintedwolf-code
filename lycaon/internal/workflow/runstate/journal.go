@@ -190,7 +190,7 @@ func (m *Journal) CommitMessages(ctx context.Context, run *api.WorkflowRun, kind
 	if err != nil {
 		return err
 	}
-	if IsTerminal(run.Status) && vars == nil {
+	if run.Status.IsTerminal() && vars == nil {
 		vars, err = m.Vars.GetScaffoldVars(ctx, run.ID)
 		if err != nil {
 			return err
@@ -222,18 +222,6 @@ func (m *Journal) CommitRejected(
 		return err
 	}
 	return rejection
-}
-
-// IsTerminal reports whether a run has reached an absorbing status.
-func IsTerminal(status api.WorkflowRunStatus) bool {
-	switch status {
-	case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
-		return true
-	case api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
-		return false
-	default:
-		return false
-	}
 }
 
 type expectedRevisionContextKey struct{}
@@ -323,7 +311,7 @@ func StartBoundaryMessages(run *api.WorkflowRun, slashText, operationID string) 
 }
 
 func MutationPosture(run *api.WorkflowRun, vars map[string]any, active api.SessionPosture) api.SessionPosture {
-	if run != nil && IsTerminal(run.Status) {
+	if run != nil && run.Status.IsTerminal() {
 		baseline, _ := vars[BaselinePostureKey].(string)
 		if sessionposture.ValidSessionPosture(baseline) {
 			return api.SessionPosture(baseline)

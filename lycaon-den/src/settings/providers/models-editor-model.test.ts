@@ -1,5 +1,7 @@
 import { providerKindProperties } from "../../test/provider-kind-properties.ts";
 import { describe, expect, it } from "vitest";
+import { coordinatorModelVisionSupport } from "../../chat/composer/composer-vision.ts";
+import { thinkingOptions } from "./thinking-overrides.ts";
 import type { ModelPolicy, ProviderKindTemplate, ProviderMeta } from "../../api/types.ts";
 import {
   addPoolRow,
@@ -910,6 +912,26 @@ describe("providerToolCallSupport", () => {
     },
     models: [],
   };
+
+  it("keeps tool, vision and thinking evidence independent for the selected model", () => {
+    const assignment = { ...policy, coordinator: { provider_id: base.id, model: "m" } };
+    for (const [tools, vision, state] of [
+      ["supported", "unsupported", "unknown"],
+      ["unsupported", "unknown", "supported"],
+      ["unknown", "supported", "unsupported"],
+    ] as const) {
+      const thinking = { state, efforts: ["high"] };
+      const model = providerModel("m", {
+        thinking,
+        capabilities: assignableModelCapabilities({ tools: { state: tools }, vision: { state: vision } }),
+      });
+      const provider = { ...base, models: [model] };
+      expect(providerToolCallSupport(provider)).toBe(tools);
+      expect(coordinatorModelVisionSupport([provider], assignment)).toBe(vision);
+      expect(thinkingOptions(thinking, false).map((option) => option.value))
+        .toEqual(state === "supported" ? ["effort:high"] : []);
+    }
+  });
 
   it("reads model-level tool capability evidence", () => {
     expect(
