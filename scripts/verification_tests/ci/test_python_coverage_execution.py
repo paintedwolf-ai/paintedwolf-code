@@ -263,18 +263,18 @@ class ProvisionTests(unittest.TestCase):
             coverage_changes.main(["den", "--provision"])
 
     def test_requires_python_specifier_matching_and_errors(self):
-        self.assertTrue(python_tools.version_satisfies((3, 12, 16), ">=3.12,<3.14"))
-        self.assertFalse(python_tools.version_satisfies((3, 15, 3), ">=3.12,<3.14"))
-        self.assertFalse(python_tools.version_satisfies((3, 14, 0), ">=3.12,<3.14"))
-        self.assertTrue(python_tools.version_satisfies((3, 12, 8), "==3.12.*"))
-        self.assertFalse(python_tools.version_satisfies((3, 13, 0), "==3.12.*"))
-        self.assertTrue(python_tools.version_satisfies((3, 12, 5), "~=3.12.0"))
-        self.assertFalse(python_tools.version_satisfies((3, 13, 0), "~=3.12.0"))
-        self.assertTrue(python_tools.version_satisfies((3, 12, 5), "!=3.12.0,<=3.12.5,>3.12.4"))
-        self.assertFalse(python_tools.version_satisfies((3, 12, 5), "!=3.12.*"))
+        self.assertTrue(python_tools.version_satisfies("3.12.16", ">=3.12,<3.14"))
+        self.assertFalse(python_tools.version_satisfies("3.15.3", ">=3.12,<3.14"))
+        self.assertFalse(python_tools.version_satisfies("3.14.0", ">=3.12,<3.14"))
+        self.assertTrue(python_tools.version_satisfies("3.12.8", "==3.12.*"))
+        self.assertFalse(python_tools.version_satisfies("3.13.0", "==3.12.*"))
+        self.assertTrue(python_tools.version_satisfies("3.12.5", "~=3.12.0"))
+        self.assertFalse(python_tools.version_satisfies("3.13.0", "~=3.12.0"))
+        self.assertTrue(python_tools.version_satisfies("3.12.5", "!=3.12.0,<=3.12.5,>3.12.4"))
+        self.assertFalse(python_tools.version_satisfies("3.12.0a1", ">=3.12,<3.14"))
         for bad in ("", "invalid", ">=3.12.*", "~=3"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                python_tools.version_satisfies((3, 12, 0), bad)
+                python_tools.version_satisfies("3.12.0", bad)
 
     def test_select_python_prefers_compatible_parent_and_resolves_incompatible_parent(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -288,7 +288,7 @@ class ProvisionTests(unittest.TestCase):
 
             (project / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.12,<3.14"\n')
             python_tools._resolve_spec.cache_clear()
-            with patch.object(python_tools.sys, "version_info", (3, 12, 16)), \
+            with patch.object(python_tools.platform, "python_version", return_value="3.12.16"), \
                     patch.object(python_tools, "_resolve_spec") as resolve:
                 selected = python_tools.select_python(project)
             self.assertEqual(selected, Path(sys.executable))
@@ -296,45 +296,51 @@ class ProvisionTests(unittest.TestCase):
 
             alt = Path("/opt/py312/bin/python3.12")
             python_tools._resolve_spec.cache_clear()
-            with patch.object(python_tools.sys, "version_info", (3, 15, 3)), \
+            with patch.object(python_tools.platform, "python_version", return_value="3.15.3"), \
                     patch.object(python_tools, "_find_with_uv", return_value=alt), \
-                    patch.object(python_tools, "_interpreter_version", return_value=(3, 12, 16)):
+                    patch.object(python_tools, "_interpreter_version", return_value="3.12.16"):
                 selected = python_tools.select_python(project)
             self.assertEqual(selected, alt)
 
             python_tools._resolve_spec.cache_clear()
-            with patch.object(python_tools.sys, "version_info", (3, 15, 3)), \
+            with patch.object(python_tools.platform, "python_version", return_value="3.15.3"), \
                     patch.object(python_tools, "_find_with_uv", return_value=alt), \
-                    patch.object(python_tools, "_interpreter_version", return_value=(3, 15, 3)):
+                    patch.object(python_tools, "_interpreter_version", return_value="3.15.3"):
                 with self.assertRaisesRegex(RuntimeError, "does not satisfy requires-python"):
                     python_tools.select_python(project)
 
             python_tools._resolve_spec.cache_clear()
-            with patch.object(python_tools.sys, "version_info", (3, 15, 3)), \
-                    patch.object(python_tools, "_find_with_uv", return_value=None), \
-                    patch.object(python_tools, "_find_on_path", return_value=None):
+            with patch.object(python_tools.platform, "python_version", return_value="3.15.3"), \
+                    patch.object(python_tools, "_find_with_uv", return_value=None):
                 with self.assertRaisesRegex(RuntimeError, "requires-python '>=3.12,<3.14'"):
                     python_tools.select_python(project)
 
-    def test_uv_path_and_probe_helpers(self):
+    def test_uv_find_prefers_installed_before_install_and_probe_works(self):
         python_tools._probe_interpreter.cache_clear()
-        version_tuple, version_text, platform_name = python_tools._probe_interpreter(sys.executable)
-        self.assertEqual(version_tuple, tuple(sys.version_info[:3]))
+        version_str, version_text, platform_name = python_tools._probe_interpreter(sys.executable)
+        self.assertEqual(version_str, python_tools.platform.python_version())
         self.assertTrue(version_text)
         self.assertTrue(platform_name)
 
+        calls = []
         responses = iter([
             subprocess.CompletedProcess(["uv"], 1, stdout=""),
             subprocess.CompletedProcess(["uv"], 0, stdout=""),
             subprocess.CompletedProcess(["uv"], 0, stdout="/opt/py312/bin/python3.12\n"),
         ])
-        with patch.object(python_tools.shutil, "which", return_value="/usr/bin/uv"), \
-                patch.object(python_tools.subprocess, "run", side_effect=lambda *a, **k: next(responses)):
-            self.assertEqual(python_tools._find_with_uv(">=3.12,<3.14"), Path("/opt/py312/bin/python3.12"))
 
-        with patch.object(python_tools.shutil, "which", side_effect=lambda name: "/usr/bin/python3.12" if name == "python3.12" else None), \
-                patch.object(python_tools, "_interpreter_version", return_value=(3, 12, 16)):
-            self.assertEqual(python_tools._find_on_path(">=3.12,<3.14"), Path("/usr/bin/python3.12"))
+        def fake_run(command, **kwargs):
+            calls.append(command)
+            return next(responses)
+
+        with patch.object(python_tools.shutil, "which", return_value="/usr/bin/uv"), \
+                patch.object(python_tools.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(python_tools._find_with_uv(">=3.12,<3.14"), Path("/opt/py312/bin/python3.12"))
+        self.assertEqual(calls, [
+            ["/usr/bin/uv", "python", "find", "--no-python-downloads", ">=3.12,<3.14"],
+            ["/usr/bin/uv", "python", "install", ">=3.12,<3.14"],
+            ["/usr/bin/uv", "python", "find", "--no-python-downloads", ">=3.12,<3.14"],
+        ])
 
     def test_directory_and_provision_isolate_cache_abi_by_interpreter(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -345,25 +351,48 @@ class ProvisionTests(unittest.TestCase):
 
             def fake_run(command, **kwargs):
                 calls.append(command)
-                if "--target" in command:
-                    Path(command[command.index("--target") + 1]).mkdir()
-                    return subprocess.CompletedProcess(command, 0)
-                return subprocess.CompletedProcess(command, 1)  # simulate missing pip -> uv pip fallback
+                Path(command[command.index("--target") + 1]).mkdir()
+                return subprocess.CompletedProcess(command, 0)
 
             with patch.dict(os.environ, {"PW_BIN_DIR": str(Path(directory) / "bin")}), \
                     patch.object(python_tools, "_probe_interpreter",
-                                 return_value=((3, 12, 16), "3.12.16 (alt)", "macosx-15.0-arm64")), \
-                    patch.object(python_tools.shutil, "which", return_value="/usr/bin/uv"), \
+                                 return_value=("3.12.16", "3.12.16 (alt)", "macosx-15.0-arm64")), \
                     patch.object(python_tools.subprocess, "run", side_effect=fake_run):
                 parent_dir = python_tools.directory(requirements)
                 alt_dir = python_tools.directory(requirements, python=alt)
                 self.assertNotEqual(parent_dir, alt_dir)
                 provisioned = python_tools.provision(requirements, python=alt)
             self.assertEqual(provisioned, alt_dir)
-            install_cmds = [c for c in calls if "--target" in c]
-            self.assertEqual(len(install_cmds), 1)
-            self.assertEqual(install_cmds[0][:4], ["/usr/bin/uv", "pip", "install", "--python"])
-            self.assertEqual(install_cmds[0][4], str(alt))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:4], [str(alt), "-m", "pip", "install"])
+            self.assertIn("--no-deps", calls[0])
+
+    def test_unmeasured_run_scopes_selected_python_on_child_path_only(self):
+        with tempfile.TemporaryDirectory(prefix="python-unmeasured-path-") as temp_dir:
+            root = Path(temp_dir) / "repo"
+            suite_dir = root / "scripts" / "declared"
+            suite_dir.mkdir(parents=True)
+            alt_bin = Path(temp_dir) / "alt-python"
+            alt_bin.symlink_to(sys.executable)
+            (suite_dir / "test_path.py").write_text(
+                "import os, shutil, subprocess, sys, unittest\n"
+                "from pathlib import Path\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_path_child(self):\n"
+                "        found = shutil.which('python3')\n"
+                "        self.assertIsNotNone(found)\n"
+                f"        self.assertEqual(Path(found).resolve(), Path({str(alt_bin)!r}).resolve())\n"
+                "        out = subprocess.check_output([found, '-c', 'import platform; print(platform.python_version())'], text=True).strip()\n"
+                f"        self.assertEqual(out, {python_tools.platform.python_version()!r})\n"
+            )
+            before_path = os.environ.get("PATH")
+            suites = {"declared": {"start": "scripts/declared", "pattern": "test_*.py"}}
+            with patch.object(python_tools, "select_python", return_value=alt_bin), \
+                    patch.object(python_tools, "same_interpreter", side_effect=lambda p: p is None or Path(p) != alt_bin), \
+                    patch("builtins.print"):
+                failed = coverage_changes.python_coverage.run(root, suites)
+            self.assertEqual(failed, [])
+            self.assertEqual(os.environ.get("PATH"), before_path)
 
     def test_mixed_suite_measurement_unions_coverage_across_selected_interpreters(self):
         with tempfile.TemporaryDirectory(prefix="python-mixed-suites-") as temp_dir:
@@ -390,8 +419,6 @@ class ProvisionTests(unittest.TestCase):
                 "        res = subprocess.run([sys.executable, '-I', 'scripts/declared/mod_decl.py'], env={}, check=True)\n"
                 "        self.assertEqual(res.returncode, 0)\n"
             )
-            # Use a distinct symlink path to exercise the non-sys.executable venv creation path
-            # with a real interpreter process and real coverage measurement.
             alt_bin = Path(temp_dir) / "alt-python"
             alt_bin.symlink_to(sys.executable)
             suites = {
@@ -407,7 +434,7 @@ class ProvisionTests(unittest.TestCase):
                 return Path(sys.executable)
 
             with patch.object(python_tools, "select_python", side_effect=fake_select), \
-                    patch.object(python_tools, "_same_interpreter", side_effect=lambda p: p is None or Path(p) != alt_bin):
+                    patch.object(python_tools, "same_interpreter", side_effect=lambda p: p is None or Path(p) != alt_bin):
                 measurements = coverage_changes.python_coverage.measure(root, files, suites, work)
             self.assertIsNotNone(measurements)
             self.assertEqual(set(measurements.keys()), set(files))

@@ -3,7 +3,7 @@ from functools import cache
 import hashlib
 import os
 from pathlib import Path
-import re
+import platform
 import shutil
 import subprocess
 import sys
@@ -12,66 +12,28 @@ import tomllib
 
 from artifact_paths import bin_dir
 
-_CLAUSE_RE = re.compile(r"^\s*(===|==|!=|<=|>=|~=|<|>)\s*(\d+(?:\.\d+)*(?:\.\*)?)\s*$")
+
+def _packaging():
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+    except ImportError:
+        from pip._vendor.packaging.specifiers import SpecifierSet
+        from pip._vendor.packaging.version import Version
+    return SpecifierSet, Version
 
 
-def _parse_version(text):
-    parts = [int(piece) for piece in text.split(".")]
-    while len(parts) < 3:
-        parts.append(0)
-    return tuple(parts[:3])
-
-
-def version_satisfies(version, specifier):
-    """Whether (major, minor, micro) satisfies a PEP 440 comma-separated requires-python specifier."""
-    current = tuple(version[:3])
-    clauses = [clause.strip() for clause in specifier.split(",") if clause.strip()]
-    if not clauses:
+def version_satisfies(version_text, specifier):
+    """Whether a PEP 440 version string satisfies a requires-python specifier."""
+    if not isinstance(specifier, str) or not specifier.strip():
         raise ValueError(f"empty requires-python specifier: {specifier!r}")
-    for clause in clauses:
-        match = _CLAUSE_RE.match(clause)
-        if not match:
-            raise ValueError(f"unsupported requires-python clause {clause!r} in {specifier!r}")
-        op, raw = match.groups()
-        wildcard = raw.endswith(".*")
-        if wildcard:
-            if op not in ("==", "!="):
-                raise ValueError(f"wildcard only allowed with == or != in {clause!r}")
-            prefix = tuple(int(piece) for piece in raw[:-2].split("."))
-            matched = current[:len(prefix)] == prefix
-            if (op == "==" and not matched) or (op == "!=" and matched):
-                return False
-            continue
-        target = _parse_version(raw)
-        if op == "~=":
-            raw_parts = [int(piece) for piece in raw.split(".")]
-            if len(raw_parts) < 2:
-                raise ValueError(f"compatible release ~= requires at least major.minor in {clause!r}")
-            upper = list(raw_parts[:-1])
-            upper[-1] += 1
-            while len(upper) < 3:
-                upper.append(0)
-            if not (current >= target and current < tuple(upper[:3])):
-                return False
-        elif op in ("==", "==="):
-            if current != target:
-                return False
-        elif op == "!=":
-            if current == target:
-                return False
-        elif op == ">=":
-            if current < target:
-                return False
-        elif op == "<=":
-            if current > target:
-                return False
-        elif op == ">":
-            if current <= target:
-                return False
-        elif op == "<":
-            if current >= target:
-                return False
-    return True
+    specifier_set, version_cls = _packaging()
+    try:
+        parsed_spec = specifier_set(specifier)
+        parsed_version = version_cls(version_text)
+    except Exception as error:
+        raise ValueError(f"invalid requires-python specifier {specifier!r}: {error}") from error
+    return parsed_version in parsed_spec
 
 
 def declared_python_spec(project_dir):
@@ -88,7 +50,7 @@ def declared_python_spec(project_dir):
     return spec.strip()
 
 
-def _same_interpreter(python):
+def same_interpreter(python):
     if python is None:
         return True
     try:
@@ -101,8 +63,8 @@ def _same_interpreter(python):
 def _probe_interpreter(executable):
     result = subprocess.run(
         [executable, "-I", "-c",
-         "import sys, sysconfig; "
-         "print(f'{sys.version_info[0]}.{sys.version_info[1]}.{sys.version_info[2]}'); "
+         "import platform, sys, sysconfig; "
+         "print(platform.python_version()); "
          "print(sys.version); "
          "print(sysconfig.get_platform())"],
         capture_output=True, text=True, check=True,
@@ -110,70 +72,52 @@ def _probe_interpreter(executable):
     lines = result.stdout.splitlines()
     if len(lines) < 3:
         raise RuntimeError(f"unexpected interpreter probe output from {executable}")
-    version_tuple = tuple(int(part) for part in lines[0].split(".")[:3])
-    return version_tuple, lines[1], lines[2]
+    return lines[0], lines[1], lines[2]
 
 
 def interpreter_identity(python=None):
     """(sys.version, sysconfig.get_platform()) for python (defaulting to sys.executable)."""
-    if _same_interpreter(python):
+    if same_interpreter(python):
         return sys.version, sysconfig.get_platform()
     _, version_text, platform_name = _probe_interpreter(str(Path(python)))
     return version_text, platform_name
 
 
 def _interpreter_version(python):
-    if _same_interpreter(python):
-        return tuple(sys.version_info[:3])
-    version_tuple, _, _ = _probe_interpreter(str(Path(python)))
-    return version_tuple
+    if same_interpreter(python):
+        return platform.python_version()
+    version_text, _, _ = _probe_interpreter(str(Path(python)))
+    return version_text
 
 
 def _find_with_uv(spec):
     uv = shutil.which("uv")
     if not uv:
         return None
-    for command in ([uv, "python", "find", spec], [uv, "python", "install", spec]):
-        if command[2] == "find":
-            found = subprocess.run(command, capture_output=True, text=True)
-            if found.returncode == 0 and found.stdout.strip():
-                return Path(found.stdout.strip().splitlines()[0])
-        else:
-            installed = subprocess.run(command, capture_output=True, text=True)
-            if installed.returncode != 0:
-                return None
-            found = subprocess.run([uv, "python", "find", spec], capture_output=True, text=True)
-            if found.returncode == 0 and found.stdout.strip():
-                return Path(found.stdout.strip().splitlines()[0])
-    return None
-
-
-def _find_on_path(spec):
-    for minor in range(20, 7, -1):
-        candidate = shutil.which(f"python3.{minor}")
-        if not candidate:
-            continue
-        try:
-            if version_satisfies(_interpreter_version(candidate), spec):
-                return Path(candidate)
-        except (OSError, subprocess.SubprocessError, ValueError):
-            continue
+    # Prefer an already-installed matching runtime before downloading anything.
+    found = subprocess.run([uv, "python", "find", "--no-python-downloads", spec], capture_output=True, text=True)
+    if found.returncode == 0 and found.stdout.strip():
+        return Path(found.stdout.strip().splitlines()[0])
+    installed = subprocess.run([uv, "python", "install", spec], capture_output=True, text=True)
+    if installed.returncode != 0:
+        return None
+    found = subprocess.run([uv, "python", "find", "--no-python-downloads", spec], capture_output=True, text=True)
+    if found.returncode == 0 and found.stdout.strip():
+        return Path(found.stdout.strip().splitlines()[0])
     return None
 
 
 @cache
 def _resolve_spec(spec):
-    candidate = _find_with_uv(spec) or _find_on_path(spec)
+    candidate = _find_with_uv(spec)
     if candidate is None:
-        current = ".".join(str(part) for part in sys.version_info[:3])
         raise RuntimeError(
             f"no Python interpreter satisfies requires-python {spec!r} "
-            f"(current: {current}); install a compatible Python or uv"
+            f"(current: {platform.python_version()}); install a compatible Python or uv"
         )
     resolved_version = _interpreter_version(candidate)
     if not version_satisfies(resolved_version, spec):
-        found = ".".join(str(part) for part in resolved_version)
-        raise RuntimeError(f"selected Python {candidate} ({found}) does not satisfy requires-python {spec!r}")
+        raise RuntimeError(f"selected Python {candidate} ({resolved_version}) does not satisfy requires-python {spec!r}")
     return candidate
 
 
@@ -182,7 +126,7 @@ def select_python(project_dir=None, *, spec=None):
     required = spec if spec is not None else (declared_python_spec(project_dir) if project_dir is not None else None)
     if not required:
         return Path(sys.executable)
-    if version_satisfies(sys.version_info[:3], required):
+    if version_satisfies(platform.python_version(), required):
         return Path(sys.executable)
     return _resolve_spec(required)
 
@@ -200,24 +144,12 @@ def prepared(requirements, python=None):
     return target
 
 
-def _install_command(requirements, staging, python=None):
-    executable = sys.executable if _same_interpreter(python) else str(Path(python))
-    if not _same_interpreter(python):
-        check_pip = subprocess.run([executable, "-I", "-c", "import pip"], capture_output=True)
-        if check_pip.returncode != 0:
-            uv = shutil.which("uv")
-            if uv:
-                return [uv, "pip", "install", "--python", executable, "--index-strategy", "unsafe-best-match",
-                        "--no-deps", "--target", str(staging), "-r", str(requirements)]
-    return [executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
-            "--no-deps", "--target", str(staging), "-r", str(requirements)]
-
-
 def provision(requirements, python=None):
     """The pinned packages of one requirements file for this interpreter, installed once (the network once)."""
     target = directory(requirements, python=python)
     if (target / "ready").exists():
         return target
+    executable = sys.executable if same_interpreter(python) else str(Path(python))
     target.parent.mkdir(parents=True, exist_ok=True)
     with (target.parent / f"{target.name}.lock").open("a") as lock:
         if os.name != "nt":
@@ -226,7 +158,8 @@ def provision(requirements, python=None):
         if not (target / "ready").exists():
             staging = target.with_name(f"{target.name}.{os.getpid()}")
             shutil.rmtree(staging, ignore_errors=True)
-            subprocess.run(_install_command(requirements, staging, python=python), check=True)
+            subprocess.run([executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
+                            "--no-deps", "--target", str(staging), "-r", str(requirements)], check=True)
             shutil.rmtree(target, ignore_errors=True)
             os.replace(staging, target)
             (target / "ready").write_text(requirements.read_text())

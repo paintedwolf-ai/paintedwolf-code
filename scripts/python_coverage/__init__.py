@@ -8,11 +8,13 @@ credited to the source it copied: a measured file counts for a changed source
 when its path ends with that source's repository path.
 """
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import venv
 
 from coverage_policy import is_test_code
@@ -80,7 +82,7 @@ def environment(work, tools, files, *, base_python=None, data=None):
     rc.write_text(f"[run]\ndata_file = {data / '.coverage'}\nparallel = True\nsigterm = True\n"
                   f"patch = _exit, execv, fork\ninclude ={include}\n")
     home = work / "python"
-    if python_tools._same_interpreter(base_python):
+    if python_tools.same_interpreter(base_python):
         venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt", clear=True).create(home)
     else:
         subprocess.run([str(base_python), "-I", "-m", "venv", "--without-pip", "--clear", str(home)], check=True)
@@ -137,6 +139,25 @@ def suite_command(python, root, name, suite):
     return [str(python), "-m", "unittest", "discover", "-s", suite["start"].rstrip("/"), "-p", suite["pattern"]]
 
 
+@contextmanager
+def _scoped_python_env(python, env):
+    """Expose a non-default selected interpreter as python3/python on PATH for one child only."""
+    if python_tools.same_interpreter(python):
+        yield env
+        return
+    with tempfile.TemporaryDirectory(prefix="pw-python-bin-") as shim_dir:
+        shim = Path(shim_dir)
+        target = Path(python)
+        if os.name == "nt":
+            for name in ("python3.bat", "python.bat"):
+                (shim / name).write_text(f'@"{target}" %*\n')
+        else:
+            for name in ("python3", "python"):
+                (shim / name).symlink_to(target)
+        child_env = {**env, "PATH": f"{shim}{os.pathsep}{env.get('PATH', '')}"}
+        yield child_env
+
+
 def run(root, suites):
     """Run every suite with only its own pinned requirements, unmeasured, and return the names that failed."""
     root = Path(root)
@@ -146,10 +167,11 @@ def run(root, suites):
         # Coverage tools stay off the path: suites assert what happens when coverage.py is absent.
         paths = [str(python_tools.provision(root / suite["requirements"], python=python))] if suite.get("requirements") else []
         paths += filter(None, [os.environ.get("PYTHONPATH")])
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
+        base_env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
         print(f"Script tests: {name}: unittest discover -s {suite['start']} -p '{suite['pattern']}'", flush=True)
-        if subprocess.call(suite_command(python, root, name, suite), cwd=root, env=env) != 0:
-            failed.append(name)
+        with _scoped_python_env(python, base_env) as env:
+            if subprocess.call(suite_command(python, root, name, suite), cwd=root, env=env) != 0:
+                failed.append(name)
     return failed
 
 
