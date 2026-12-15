@@ -126,14 +126,14 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if err != nil {
 			return err
 		}
-		if s.reader != nil && deps.reason() != "" {
+		if s.reader != nil && deps.incomplete() {
 			return ErrPartial
 		}
 		auto, err := s.beginWrite(ctx, p, deps)
 		if err != nil {
 			return err
 		}
-		if p.Intent != "" && deps.reason() != "" {
+		if p.Intent != "" && deps.incomplete() {
 			return errors.New("incomplete edit selection")
 		}
 		if err := s.execute(ctx, p, deps); err != nil {

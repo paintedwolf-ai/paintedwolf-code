@@ -128,7 +128,7 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]st
 		return fail(Recovery, "invalid metadata owner")
 	}
 	return s.in.Broker.Guard(ctx, deps.roots(s.leases["main"].RootID), func() error {
-		*out = Metadata{Generation: s.generations["main"], Size: st.Size(), UpdatedAt: st.ModTime(), Partial: deps.reason() != ""}
+		*out = Metadata{Generation: s.generations["main"], Size: st.Size(), UpdatedAt: st.ModTime(), Partial: deps.incomplete()}
 		return nil
 	})
 }
