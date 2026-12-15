@@ -12,21 +12,12 @@ import (
 )
 
 const (
-	TierReversible             = "reversible"
-	TierRecoverable            = "recoverable"
-	TierIrreversible           = "irreversible"
-	BatchSerial                = "serial"
-	BatchShared                = "shared"
-	BatchSameTool              = "same_tool"
-	TurnOrderNormal            = "normal"
-	TurnOrderLate              = "late"
-	TurnOrderTerminal          = "terminal"
-	LifecycleReadOnly          = "read_only"
-	LifecycleDBTransaction     = "db_transaction"
-	LifecycleJournaledMutation = "journaled_mutation"
-	LifecycleDurableJob        = "durable_job"
-	LifecycleEffectAttempt     = "effect_attempt"
-	LifecycleEphemeralControl  = "ephemeral_control"
+	BatchSerial       = "serial"
+	BatchShared       = "shared"
+	BatchSameTool     = "same_tool"
+	TurnOrderNormal   = "normal"
+	TurnOrderLate     = "late"
+	TurnOrderTerminal = "terminal"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
@@ -100,6 +91,8 @@ type Config struct {
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
+	// CommandActivity presents executions in command activity rows.
+	CommandActivity CommandActivity `yaml:"command_activity"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
 }
@@ -147,6 +140,14 @@ func (c *Config) absorb(part Config) error {
 					return fmt.Errorf("%s declared in both manifests", key)
 				}
 			}
+		case reflect.Struct:
+			if src.IsZero() {
+				continue
+			}
+			if !dst.IsZero() {
+				return fmt.Errorf("%s declared in both manifests", into.Type().Field(i).Name)
+			}
+			dst.Set(src)
 		default:
 			return fmt.Errorf("unsupported manifest field kind %s", dst.Kind())
 		}
@@ -406,14 +407,29 @@ func ExclusiveImplied(implied map[string][]string) map[string][]string {
 	return out
 }
 
+// executionCapabilities is the closed execution capability vocabulary. A
+// protected capability changes state outside the sandbox, so a tool declaring
+// it may not be ask_allowed.
+var executionCapabilities = map[string]struct{ protected bool }{
+	"host_resource":       {},
+	"socket":              {},
+	"process_control":     {protected: true},
+	"credential_store":    {protected: true},
+	"host_execution":      {protected: true},
+	"direct_ip":           {},
+	"local_listen":        {},
+	"loopback_connect":    {},
+	"terminal_capture":    {},
+	"write_root":          {protected: true},
+	"read_path":           {},
+	"package_execution":   {},
+	"held_terminal_input": {},
+	"file_change":         {protected: true},
+}
+
 func validExecutionCapability(value string) bool {
-	switch value {
-	case "host_resource", "socket", "process_control", "credential_store", "host_execution", "direct_ip", "local_listen", "loopback_connect", "terminal_capture", "write_root", "read_path",
-		"package_execution", "held_terminal_input", "file_change":
-		return true
-	default:
-		return false
-	}
+	_, ok := executionCapabilities[value]
+	return ok
 }
 
 func validTurnOrder(value string) bool {
@@ -645,8 +661,14 @@ func (c Config) ValidateSecretReferenceArgs(known func(string) bool) error {
 	return nil
 }
 
+// Session shapes a tool may be restricted to.
+const (
+	SessionScopeWorkerChild = "worker_child"
+	SessionScopeAddressed   = "addressed_session"
+)
+
 // sessionScopeValues is the closed vocabulary of session shapes.
-var sessionScopeValues = []string{"worker_child", "addressed_session"}
+var sessionScopeValues = []string{SessionScopeWorkerChild, SessionScopeAddressed}
 
 // ValidateSessionScope checks known tool names and closed scope values.
 func (c Config) ValidateSessionScope(known func(string) bool) error {

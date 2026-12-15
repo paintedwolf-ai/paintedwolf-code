@@ -7,6 +7,7 @@ requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_SCANS_PENDING"
 effect: block
 x-paintedwolf-category: recoverable
+x-paintedwolf-review-identity: [unaccounted_group_ids]
 x-paintedwolf-emit: guard:workflow
 message: The review is waiting for bound scans.
 what: The run's scanner inventory is still being collected.

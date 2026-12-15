@@ -100,8 +100,9 @@ func TestSubmitVerdictRejectsNonTerminalPastIterationCap(t *testing.T) {
 
 	out, err := reg.Run(ctx, "submit_verdict", args, tctxFor("verdict-call-4"))
 	reject := requireVerdictRejection(t, out, err, workflowreview.SubmitVerdictIterationCapCode)
-	if reject.Data["attempt"] != 3 || reject.Data["review_iteration_cap"] != 3 {
-		t.Fatalf("cap observation = %+v", reject.Data)
+	capVal, _ := reject.ReviewDetails.Value("paintedwolf.review_iteration_cap")
+	if reject.Data["attempt"] != 3 || capVal != 3 {
+		t.Fatalf("cap observation = %+v (review_iteration_cap=%v)", reject.Data, capVal)
 	}
 
 	after, err := mgr.Store.Runs.Get(ctx, run.ID)

@@ -207,8 +207,12 @@ func buildControlPlaneCard(
 	if binding.Path != canonPath {
 		pathSubject.Requested = binding.Path
 	}
+	targetKind, ok := hitl.ApprovalTargetKindControlPlane(binding.Access)
+	if !ok {
+		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
+	}
 	subject := hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: title, Targets: []hitl.ApprovalTarget{{
-		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
+		Kind: targetKind, Label: binding.Path, Details: map[string]any{
 			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",
 		},
 	}}}

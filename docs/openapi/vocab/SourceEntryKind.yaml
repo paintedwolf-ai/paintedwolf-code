@@ -1,0 +1,11 @@
+# SourceEntryKind: stored in source_effects.entry_kind, source_files.entry_kind.
+name: SourceEntryKind
+go_package: lycaon/internal/sourceledger
+go_untyped: true
+go_const_prefix: EntryKind
+description: What kind of filesystem entry a source path holds.
+values:
+  - id: file
+  - id: directory
+  - id: link
+    comment: entries retain their literal target text as content.

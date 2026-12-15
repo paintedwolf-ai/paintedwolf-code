@@ -61,19 +61,27 @@ func (e *MutationRejection) Error() string { return e.Code }
 
 // MutationResult records committed row changes and handle acknowledgement.
 type MutationResult struct {
-	ReconciliationStatus string   `json:"reconciliation_status"`
-	Updated              bool     `json:"document_changed"`
-	StateChanged         bool     `json:"state_changed"`
-	AddedItemIDs         []string `json:"added_item_ids"`
-	ClosedItemIDs        []string `json:"closed_item_ids"`
-	CompletedItemIDs     []string `json:"-"`
-	RemovedItemIDs       []string `json:"removed_item_ids"`
-	Snapshot             Snapshot `json:"snapshot"`
+	ReconciliationStatus ReconciliationStatus `json:"reconciliation_status"`
+	Updated              bool                 `json:"document_changed"`
+	StateChanged         bool                 `json:"state_changed"`
+	AddedItemIDs         []string             `json:"added_item_ids"`
+	ClosedItemIDs        []string             `json:"closed_item_ids"`
+	CompletedItemIDs     []string             `json:"-"`
+	RemovedItemIDs       []string             `json:"removed_item_ids"`
+	Snapshot             Snapshot             `json:"snapshot"`
 }
+
+// ReconciliationStatus says whether a mutation acknowledged worker results.
+type ReconciliationStatus string
+
+const (
+	ReconciliationNotRequested ReconciliationStatus = "not_requested"
+	ReconciliationAcknowledged ReconciliationStatus = "acknowledged"
+)
 
 // AdvancesWorkflow reports whether deliverable state advanced or results were acknowledged.
 func (r MutationResult) AdvancesWorkflow() bool {
-	return r.StateChanged || r.ReconciliationStatus == "acknowledged"
+	return r.StateChanged || r.ReconciliationStatus == ReconciliationAcknowledged
 }
 
 // PreparedProgressBasis binds a held program envelope to the snapshot observed at preparation.

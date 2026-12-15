@@ -1,10 +1,7 @@
 components:
   schemas:
     ExecutionTarget:
-      type: string
-      enum:
-      - local
-      - runner
+      $ref: execution-target.generated.yaml#/components/schemas/ExecutionTarget
     SpawnReason:
       type: string
       enum:
@@ -97,12 +94,10 @@ components:
           x-go-pointer: true
           $ref: session/worker-reports.yaml#/components/schemas/CitationVerification
         declared_leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Leg status the worker declared; leg_status is the host-graded status."
         leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Host-graded leg status."
         files_modified:
           type: array
@@ -281,18 +276,7 @@ components:
       - rejected
       - shelved
     WorkerMergeStatus:
-      type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
-      enum:
-      - pending
-      - applying
-      - merged
-      - rebasing
-      - orphaned
-      - rejected
-      - aborted
+      $ref: worker-merge-status.generated.yaml#/components/schemas/WorkerMergeStatus
     WorkerPromotePathOutcome:
       type: string
       description: |
@@ -376,10 +360,7 @@ components:
           items:
             $ref: worker.yaml#/components/schemas/WorkerPromotePathStatus
     TaskScopeMode:
-      type: string
-      enum:
-      - read
-      - write
+      $ref: task-scope-mode.generated.yaml#/components/schemas/TaskScopeMode
     TaskScope:
       x-go-generate: true
       type: object
@@ -530,8 +511,7 @@ components:
           type: string
           format: uuid
         state:
-          type: string
-          enum: [ready, waiting, blocked]
+          $ref: worker-dependency-state.generated.yaml#/components/schemas/WorkerDependencyState
     WorkerTask:
       type: object
       required:

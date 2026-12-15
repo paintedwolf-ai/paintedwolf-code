@@ -1,5 +1,6 @@
 description: >-
   Atomically land a worker result's changes by result handle. Conflicts return a menu without writes; resolve all via resolutions/drop. Returns outcome counts and non-clean paths.
+path_arguments: []
 schema:
   type: object
   properties:

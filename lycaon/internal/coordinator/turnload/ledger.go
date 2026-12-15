@@ -23,6 +23,11 @@ const (
 	SourceCompanion Source = "companion"
 )
 
+// Sources are the declared load sources, in declaration order.
+func Sources() []Source {
+	return []Source{SourcePredicted, SourceRequested, SourceFallback, SourceCompanion}
+}
+
 // Load is one tool in a chat's standing set and why it is there.
 type Load struct {
 	Tool   string  `json:"tool"`

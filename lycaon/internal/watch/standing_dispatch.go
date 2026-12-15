@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID string) error {
@@ -19,11 +22,7 @@ func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID stri
 	}
 	projectID = strings.TrimSpace(projectID)
 	now := e.store.clock.Now()
-	rows, err := e.store.db.QueryContext(ctx, `SELECT r.run_id
-		FROM watch_runs r
-		JOIN watch_registrations wr ON wr.watch_id = r.watch_id
-		WHERE r.project_id = ? AND r.status IN ('queued', 'pending')
-		ORDER BY r.scheduled_for ASC, wr.created_at ASC, r.created_at ASC`, projectID)
+	rows, err := e.store.db.QueryContext(ctx, dispatchableRunsSQL, projectID)
 	if err != nil {
 		return err
 	}
@@ -92,7 +91,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if !allowed {
 		return disableWatchOnRevokedOwner(ctx, e, sw, run.RunID, now)
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		exists, busy, tErr := checkSessionTarget(ctx, e, projectID, sw.Target.SessionID)
 		if tErr != nil {
 			return tErr
@@ -141,7 +140,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision)
 		return commitStandingTx(e, tx)
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		okBudget, retryAt, bErr := reserveExistingChatHourlyBudgetTx(ctx, tx, sw.Target.SessionID, now)
 		if bErr != nil {
 			return bErr
@@ -153,7 +152,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	}
 
 	targetSession := ""
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		targetSession = sw.Target.SessionID
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -352,7 +351,7 @@ func (e *StandingEngine) SettleRun(ctx context.Context, sessionID string, status
 	}
 	var runID string
 	err := e.store.db.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE session_id = ? AND status IN ('running', 'waiting_for_owner') ORDER BY created_at DESC LIMIT 1`,
+		sessionRunSQL,
 		strings.TrimSpace(sessionID)).Scan(&runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		var pid string
@@ -391,9 +390,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE watch_runs
-		 SET status = ?, session_id = CASE WHEN ? != '' THEN ? ELSE session_id END, ended_at = ?
-		 WHERE run_id = ? AND status IN ('pending', 'queued', 'running', 'waiting_for_owner')`,
+		settleStandingRunSQL,
 		string(status), strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), nowStr, runID)
 	if err != nil {
 		return err
@@ -412,12 +409,12 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 				run.GateSnapshot, run.WatchID); err != nil {
 				return err
 			}
-			if sw.Target.Kind == "new_chat" && strings.TrimSpace(sessionID) != "" {
+			if sw.Target.Kind == api.StandingWatchTargetKindNewChat && strings.TrimSpace(sessionID) != "" {
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET seen_at = NULL WHERE id = ?`, strings.TrimSpace(sessionID)); err != nil {
 					return err
 				}
 			}
-			if isAtOnlyStandingWatch(sw.Conditions) {
+			if isOneShotStandingWatch(sw.Conditions) {
 				if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 					completedOneShot, nextRev = true, nextRev+1
 					if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state = 'completed', state_reason = NULL, ended_at = ?, revision = ?, updated_at = ? WHERE watch_id = ?`, nowStr, nextRev, nowStr, sw.WatchID); err != nil {
@@ -468,11 +465,7 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	sessionID = strings.TrimSpace(sessionID)
 	_ = e.SettleRun(ctx, sessionID, RunCanceled)
 	rows, err := e.store.db.QueryContext(ctx,
-		`SELECT wr.watch_id, wr.project_id, sws.name, wr.revision
-		 FROM watch_registrations wr JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
-		 WHERE wr.owner_kind = 'person' AND wr.state IN ('enabled', 'paused')
-		   AND json_extract(sws.target_json, '$.kind') = 'existing_chat'
-		   AND json_extract(sws.target_json, '$.session_id') = ?`, sessionID)
+		chatStandingWatchesSQL, string(api.StandingWatchTargetKindExistingChat), sessionID)
 	if err != nil {
 		return err
 	}
@@ -655,7 +648,7 @@ func scanWatchRun(row scanner) (WatchRun, error) {
 func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (string, bool) {
 	var runID string
 	err := tx.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('queued', 'running', 'waiting_for_owner') ORDER BY created_at DESC LIMIT 1`,
+		activeRunForWatchSQL,
 		watchID).Scan(&runID)
 	return runID, err == nil && runID != ""
 }
@@ -736,7 +729,7 @@ func checkUniqueStandingNameTx(ctx context.Context, tx *sql.Tx, projectID, name,
 }
 
 func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowStr string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('pending', 'queued')`, watchID)
+	rows, err := tx.QueryContext(ctx, notStartedRunsSQL, watchID)
 	if err != nil {
 		return nil, err
 	}
@@ -753,7 +746,7 @@ func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowS
 	}
 	_ = rows.Close()
 	if len(ids) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE watch_id = ? AND status IN ('pending', 'queued')`, nowStr, watchID); err != nil {
+		if _, err := tx.ExecContext(ctx, cancelNotStartedRunsSQL, nowStr, watchID); err != nil {
 			return nil, err
 		}
 	}
@@ -771,20 +764,17 @@ func sameOptionalCondition(a, b *awaitstore.Condition) bool {
 }
 
 func hasStandingTimer(conds []awaitstore.Condition) bool {
-	for _, c := range conds {
-		if c.Kind == "timer" {
-			return true
-		}
-	}
-	return false
+	return anyCondition(conds, watchkind.IsScheduled)
 }
 
-func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
+// isOneShotStandingWatch reports whether every condition ends the watch on
+// its match.
+func isOneShotStandingWatch(conds []awaitstore.Condition) bool {
 	if len(conds) == 0 {
 		return false
 	}
 	for _, c := range conds {
-		if c.Kind != "timer" || strings.TrimSpace(c.At) == "" {
+		if !isTerminalCondition(c) {
 			return false
 		}
 	}
@@ -792,12 +782,7 @@ func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
 }
 
 func hasStandingSourceCondition(conds []awaitstore.Condition) bool {
-	for _, c := range conds {
-		if c.Kind == "file_change" || c.Kind == "git_ref" {
-			return true
-		}
-	}
-	return false
+	return anyCondition(conds, watchkind.IsSourceBacked)
 }
 
 func boolToInt(v bool) int {
@@ -833,7 +818,7 @@ func checkSessionTarget(ctx context.Context, e *StandingEngine, projectID, sessi
 	if err != nil || pid != strings.TrimSpace(projectID) {
 		return false, false, err
 	}
-	return true, status == "busy" || status == "preparing", nil
+	return true, api.SessionStatus(status).IsWorking(), nil
 }
 
 func lookupProjectDefaults(ctx context.Context, e *StandingEngine, projectID string) (string, string, string, Authority) {
@@ -889,3 +874,24 @@ func commitStandingTx(e *StandingEngine, tx *sql.Tx) error {
 	}
 	return err
 }
+
+//go:embed cancel_not_started_runs.sql
+var cancelNotStartedRunsSQL string
+
+//go:embed not_started_runs.sql
+var notStartedRunsSQL string
+
+//go:embed active_run_for_watch.sql
+var activeRunForWatchSQL string
+
+//go:embed chat_standing_watches.sql
+var chatStandingWatchesSQL string
+
+//go:embed settle_standing_run.sql
+var settleStandingRunSQL string
+
+//go:embed session_run.sql
+var sessionRunSQL string
+
+//go:embed dispatchable_runs.sql
+var dispatchableRunsSQL string

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -111,6 +112,8 @@ type CompletionRequest struct {
 	Composition RequestComposition
 	// Think is the call site's reasoning directive.
 	Think ThinkLevel
+	// TurnClass is the declared class of a coordinator surface turn.
+	TurnClass turnclass.Class `json:"-" yaml:"-"`
 	// MaxTokens caps completion output when positive.
 	MaxTokens int
 	// ResponseFormat requests structured output.

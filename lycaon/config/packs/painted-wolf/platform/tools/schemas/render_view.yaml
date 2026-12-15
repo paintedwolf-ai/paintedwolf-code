@@ -10,6 +10,7 @@ description: >
   (desktop: 1280×720); under fit: content, the canvas expands for taller documents. For full-screen
   mockups (games, pages), make root markup fill 100% width and match theme ('dark' for dark visuals)
   to avoid unused light margins. Result reports the canvas it laid out plus the kit catalog.
+path_arguments: [dest]
 schema:
   type: object
   properties:

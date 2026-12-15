@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -52,15 +53,7 @@ const (
 )
 
 func alwaysBreaksSleep(wake anchor.ID, completingJobID string) bool {
-	if strings.TrimSpace(completingJobID) != "" {
-		return true
-	}
-	switch wake {
-	case anchor.LegFinished, anchor.WorkerTaskFinished:
-		return true
-	default:
-		return anchor.AboutRunningWorker(wake)
-	}
+	return strings.TrimSpace(completingJobID) != "" || anchorcatalog.HasLoopWake(string(wake), anchorcatalog.LoopWakeBreaksSleep)
 }
 
 type sleepArm struct {

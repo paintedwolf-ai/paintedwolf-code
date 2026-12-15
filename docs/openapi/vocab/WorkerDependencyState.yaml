@@ -1,0 +1,8 @@
+# WorkerDependencyState — whether an upstream worker's output can be used.
+name: WorkerDependencyState
+description: Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+go_const_prefix: WorkerDependencyState
+values:
+  - id: ready
+  - id: waiting
+  - id: blocked

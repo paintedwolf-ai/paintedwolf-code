@@ -1,0 +1,9 @@
+name: ContentAuthority
+description: Instruction authority assigned by the host. Trust never grants authority.
+go_const_prefix: ContentAuthority
+values:
+  - id: system
+  - id: developer
+  - id: user
+  - id: none
+  - id: unknown

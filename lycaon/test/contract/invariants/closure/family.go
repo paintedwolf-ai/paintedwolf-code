@@ -274,10 +274,10 @@ func productCatalog(r *invariants.Run) []api.WorkflowSummary {
 // The launch workflows are catalog-visible with their triggers; implement,
 // which only session creation attaches, is not offered.
 func launchWorkflowsAreInTheProductCatalog(r *invariants.Run) {
-	if m, ok := manifests(r)["bugbash@1.1.0"]; !ok {
-		r.Report("bugbash@1.1.0 is not bundled")
+	if m, ok := manifests(r)["bugbash@1.1.1"]; !ok {
+		r.Report("bugbash@1.1.1 is not bundled")
 	} else if s := m.Summary(); m.Topology != "bugbash" || !m.IsCatalogVisible() || s.Topology != "bugbash" || s.Trigger != "/bugbash" {
-		r.Report("bugbash@1.1.0: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
+		r.Report("bugbash@1.1.1: topology %q, visible %t, summary %+v; want topology bugbash, visible, trigger /bugbash", m.Topology, m.IsCatalogVisible(), s)
 	}
 	want := map[string]string{"bugbash": "/bugbash", "options": "/options", "plan": ""}
 	for _, row := range productCatalog(r) {

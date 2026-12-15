@@ -3,7 +3,9 @@ package approvalstate
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/settings"
 )
 
 // Matching calls join an open card; settled cards release the reservation.
@@ -97,4 +99,46 @@ func TestReleaseRunClearsPendingReviews(t *testing.T) {
 		t.Fatalf("a denial from the stopped run still suppresses the ask: %v", begin)
 	}
 	runtime.ForgetSession("root")
+}
+
+// Two asks that name no chat session are refused before minting and never
+// share a grant through a common bucket.
+func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
+	t.Parallel()
+	for _, blank := range []string{"", " ", "\t"} {
+		paths := NewSandboxPathGrantRuntime()
+		ports := NewSandboxPortGrantRuntime()
+		store := settings.NewMemoryCapabilityGrantStore()
+		directIP := NewDirectIPCapabilityRuntime(store)
+		for _, gate := range []AskGate{paths, ports} {
+			for _, call := range []string{"call-1", "call-2"} {
+				if begin, existing := gate.Begin(blank, "/tmp/root", call); begin != SandboxAskNoChat || existing != "" {
+					t.Fatalf("Begin(%q, %s) = %v/%q, want no-chat refusal", blank, call, begin, existing)
+				}
+			}
+			gate.RegisterPending(blank, "/tmp/root", "cp-1")
+			if begin, _ := gate.Begin(blank, "/tmp/root", "call-3"); begin != SandboxAskNoChat {
+				t.Fatalf("Begin(%q) after a sessionless pending = %v, want no-chat refusal", blank, begin)
+			}
+		}
+
+		if roots := paths.SessionWriteRoots(blank, "proj-1"); len(roots) != 0 {
+			t.Fatalf("sessionless ask sees write roots %v", roots)
+		}
+		if granted, listed := ports.SessionPortsForProject(blank, "proj-1"); granted || len(listed) != 0 {
+			t.Fatalf("sessionless ask sees port grants granted=%v ports=%v", granted, listed)
+		}
+		lease := testLease("action-a", "req-a", "conf-a")
+		if applyDirectIPChatGrant(store, blank, lease, "grant-c", "cp-c", nil) {
+			t.Fatalf("direct IP grant admitted for chat %q", blank)
+		}
+		if directIP.LeaseCovers(blank, lease) {
+			t.Fatalf("second sessionless ask is covered by a direct IP lease")
+		}
+		id := hitl.EffectPermitIdentity{SessionID: blank, ToolCallID: "tc-1"}
+		directIP.IssuePermit(id, "action-a", "req-a", "conf-a")
+		if directIP.Authorized(id, "action-a") {
+			t.Fatalf("sessionless direct IP permit was authorized for chat %q", blank)
+		}
+	}
 }

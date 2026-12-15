@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"path"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) Pause(ctx context.Context, projectID, watchID string, baseRevision int) (StandingWatch, error) {
@@ -75,7 +77,7 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 	if baseRevision <= 0 || current.Revision != baseRevision {
 		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: current.Revision}
 	}
-	if current.Target.Kind == "existing_chat" {
+	if current.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		exists, _, tErr := checkSessionTarget(ctx, e, projectID, current.Target.SessionID)
 		if tErr != nil {
 			return StandingWatch{}, tErr
@@ -179,25 +181,29 @@ func standingConditionsOverlap(existing, candidate []awaitstore.Condition) bool 
 			if ex.Kind != cand.Kind {
 				continue
 			}
-			switch ex.Kind {
-			case "timer":
-				if canonicalStandingConditionKey(ex) == canonicalStandingConditionKey(cand) {
-					return true
-				}
-			case "git_ref":
-				if strings.TrimSpace(ex.Root) == strings.TrimSpace(cand.Root) && strings.TrimSpace(ex.Ref) == strings.TrimSpace(cand.Ref) {
-					return true
-				}
-			case "file_change":
-				c := path.Clean(strings.TrimSpace(ex.Path))
-				t := path.Clean(strings.TrimSpace(cand.Path))
-				if strings.TrimSpace(ex.Root) == strings.TrimSpace(cand.Root) && (c == "." || c == "" || c == t || strings.HasPrefix(t, c+"/")) {
-					return true
-				}
+			if overlap, ok := standingOverlapRules[ex.Kind]; !ok || overlap(ex, cand) {
+				return true
 			}
 		}
 	}
 	return false
+}
+
+// standingOverlapRules decide, per standing condition kind, when two
+// conditions of that kind watch the same thing. A standing kind with no rule
+// is reported as overlapping, so an unruled kind is never silently missed.
+var standingOverlapRules = map[string]func(a, b awaitstore.Condition) bool{
+	"timer": func(a, b awaitstore.Condition) bool {
+		return canonicalStandingConditionKey(a) == canonicalStandingConditionKey(b)
+	},
+	"git_ref": func(a, b awaitstore.Condition) bool {
+		return strings.TrimSpace(a.Root) == strings.TrimSpace(b.Root) && strings.TrimSpace(a.Ref) == strings.TrimSpace(b.Ref)
+	},
+	"file_change": func(a, b awaitstore.Condition) bool {
+		c := path.Clean(strings.TrimSpace(a.Path))
+		t := path.Clean(strings.TrimSpace(b.Path))
+		return strings.TrimSpace(a.Root) == strings.TrimSpace(b.Root) && (c == "." || c == "" || c == t || strings.HasPrefix(t, c+"/"))
+	},
 }
 
 func (e *StandingEngine) RecordChatProvenance(ctx context.Context, prov StandingChatProvenance) error {
@@ -246,9 +252,7 @@ func (e *StandingEngine) ActiveRunSpendLimit(ctx context.Context, sessionID stri
 	var limitUSD float64
 	var allowUnpriced int
 	err := e.store.db.QueryRowContext(ctx,
-		`SELECT spend_limit_usd, allow_unpriced FROM watch_runs
-		 WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')
-		 ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(sessionID)).Scan(&limitUSD, &allowUnpriced)
+		sessionRunSpendLimitSQL, strings.TrimSpace(sessionID)).Scan(&limitUSD, &allowUnpriced)
 	if err != nil || allowUnpriced == 1 || limitUSD <= 0 {
 		return 0, false
 	}
@@ -303,3 +307,6 @@ func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, after
 	}
 	return out, nextCursor, nil
 }
+
+//go:embed session_run_spend_limit.sql
+var sessionRunSpendLimitSQL string

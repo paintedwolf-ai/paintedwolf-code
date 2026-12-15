@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use bialy::engine::{HEAD_CODE_RANK, HEAD_NAMES, REFERENCE_TASK, reference_candidates};
+use bialy::engine::{HEAD_CODE_RANK, REFERENCE_TASK, head_names, reference_candidates};
 use bialy::protocol::{EXIT_NO_CAPABLE_DEVICE, EXIT_NO_GPU, ProbeReport};
 use bialy::{DeviceChoice, Engine, EngineOptions, Error};
 use clap::{Parser, Subcommand};
@@ -122,8 +122,8 @@ fn options(args: &LoadArgs) -> Result<EngineOptions, String> {
     for spec in &args.heads {
         let (name, path) =
             spec.split_once('=').ok_or_else(|| format!("--head {spec:?}: expected NAME=PATH"))?;
-        if !HEAD_NAMES.contains(&name) {
-            return Err(format!("--head {spec:?}: the name must be one of {HEAD_NAMES:?}"));
+        if !head_names().contains(&name) {
+            return Err(format!("--head {spec:?}: the name must be one of {:?}", head_names()));
         }
         heads.push((name.to_string(), PathBuf::from(path)));
     }
