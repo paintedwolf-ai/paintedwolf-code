@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -76,7 +77,7 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 	}
 	// Verify canonical sort order across all 256 rows.
 	for i := 1; i < len(cold.Rows); i++ {
-		if sourcecatalog.CompareDeclarationOrder(cold.Rows[i-1], cold.Rows[i]) > 0 {
+		if declindex.CompareDeclarationOrder(cold.Rows[i-1], cold.Rows[i]) > 0 {
 			t.Fatalf("out of canonical order at %d: %+v > %+v", i, cold.Rows[i-1], cold.Rows[i])
 		}
 	}
@@ -126,7 +127,7 @@ func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
 		Root:      root,
 		Prefix:    "DraftInserted",
 		Extractor: ext,
-		Drafts: sourcecatalog.DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"lang/sample.go": []byte("package lang\n\n\n\nfunc DraftInsertedFn() {}\n"),
 		},
 	})
@@ -218,7 +219,7 @@ int SharedDecl(int n) {
 
 func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
 	ext := DefaultDeclarationExtractor()
-	ce, ok := ext.(sourcecatalog.ConcurrentDeclarationExtractor)
+	ce, ok := ext.(declindex.ConcurrentDeclarationExtractor)
 	if !ok || !ce.ConcurrentSafe() {
 		t.Fatalf("DefaultDeclarationExtractor must opt into ConcurrentDeclarationExtractor")
 	}
