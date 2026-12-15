@@ -126,7 +126,10 @@
       "cases": [
         "a10-linked-checkout-search",
         "a13-native-fzf-filter-and-refusal",
-        "a14-composition-pipelines"
+        "a14-composition-pipelines",
+        "a10-delegated-checkout",
+        "a13-native-fzf-select-cancel",
+        "a14-documented-compositions"
       ]
     },
     {

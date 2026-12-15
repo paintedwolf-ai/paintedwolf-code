@@ -297,6 +297,7 @@ class CommandSearchCasesExecutionTests(unittest.TestCase):
                 patch.object(cs_cases, "InstalledApp", return_value=fake_app),
                 patch.object(cs_cases, "interactive_window", return_value={"visible": True}),
                 patch.object(cs_cases, "open_turn", side_effect=_fake_open_turn),
+                patch.object(cs_fixture, "next_result", side_effect=lambda turn, call, before: turn._results[-1]),
                 patch.object(cs_fixture, "observe_invocations", side_effect=_fake_observe_invocations),
                 patch.object(cs_fixture, "accepted", side_effect=_fake_accepted),
                 patch.object(cs_fixture, "wait_settled", return_value=None),

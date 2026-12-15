@@ -1,11 +1,13 @@
 """Installed Linux A10, partial A13, and A14 command-search cases."""
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 import tempfile
 
 from ..app import InstalledApp
 from ..desktop_ui import interactive_window
+from .additional import CASE_DOCS, CASE_PTY, CASE_WORKER, observe
 from .fixture import (
     LINKED_TARGET_MARKER,
     LINKED_TARGET_SYMBOL,
@@ -17,6 +19,7 @@ from .fixture import (
     extract_observed_path,
     inspect_receipt,
     open_turn,
+    path_evidence,
     prepare_linked_checkout_fixture,
     run_turn_step,
     stage_unsaved_draft,
@@ -26,7 +29,7 @@ from .fixture import (
 CASE_A10 = "a10-linked-checkout-search"
 CASE_A13_PARTIAL = "a13-native-fzf-filter-and-refusal"
 CASE_A14 = "a14-composition-pipelines"
-CASE_IDS = (CASE_A10, CASE_A13_PARTIAL, CASE_A14)
+CASE_IDS = (CASE_A10, CASE_A13_PARTIAL, CASE_A14, CASE_WORKER, CASE_PTY, CASE_DOCS)
 
 A13_NOMATCH_FILE = "fzf-nomatch.txt"
 A13_FORBIDDEN_HISTORY_FILE = "should-not-exist.hist"
@@ -89,13 +92,13 @@ def _run_path_probe(
         result,
         expected_tool="command",
         expect="completed",
-        require_receipts=not via_gui,
+        require_receipts=True,
     )
     return path_check, receipt, seen
 
 
 def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
-    """A10: linked checkout vs primary decoy, cold catalog search, targeted read, unsaved draft."""
+    """A10: linked checkout vs primary decoy, fresh project search, targeted read, unsaved draft."""
     with tempfile.TemporaryDirectory(prefix="pw-cmdsearch-a10-") as directory:
         fixture = prepare_linked_checkout_fixture(Path(directory))
         with SequentialProviderFixture() as provider:
@@ -127,8 +130,8 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
                             rg_fzf_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
 
                         tags_res, seen_cmd = run_turn_step(
@@ -143,8 +146,8 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
                             tags_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
 
                         seen_read = 0 if via_gui else seen_cmd
@@ -162,7 +165,7 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
                             read_res,
                             expected_tool="read",
                             expect="completed",
-                            require_receipts=not via_gui,
+                            require_receipts=True,
                         )
 
                         if not via_gui:
@@ -202,13 +205,13 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
 
             sub_assertions = {
                 "path_absent_of_host_search_binaries": path_check["absent"] and path_receipt["receipt_ok"],
-                "cold_rg_fzf_matches_linked_target": (
+                "fresh_rg_fzf_matches_linked_target": (
                     rg_fzf_receipt["receipt_ok"]
                     and fixture.target_rel in rg_fzf_content
                     and fixture.other_rel not in rg_fzf_content
                     and PRIMARY_DECOY_SYMBOL not in rg_fzf_content
                 ),
-                "cold_readtags_matches_linked_only": (
+                "fresh_readtags_matches_linked_only": (
                     tags_receipt["receipt_ok"]
                     and LINKED_TARGET_SYMBOL in tags_content
                     and fixture.target_rel in tags_content
@@ -226,7 +229,6 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
             protected_gui_gaps: list[str] = []
             if via_gui:
                 protected_gui_gaps.extend([
-                    "command_program_and_invocation_receipts_not_projected_by_profile_observer",
                     "editor_documents_unsaved_draft_api_unavailable_without_private_api",
                 ])
             else:
@@ -251,22 +253,23 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
                 status,
                 {
                     "case": CASE_A10,
+                    "catalog_temperature": "not_observed",
                     "actor_scope": _actor_scope(via_gui),
-                    "interactive_window": window,
-                    "path_check": path_check,
+                    "interactive_window_ready": bool(window),
+                    "path_check": path_evidence(path_check),
                     "receipts": {
                         "path_probe": path_receipt,
-                        "cold_rg_fzf": rg_fzf_receipt,
-                        "cold_readtags": tags_receipt,
+                        "fresh_rg_fzf": rg_fzf_receipt,
+                        "fresh_readtags": tags_receipt,
                         "targeted_read": read_receipt,
                         "unsaved_draft_readtags": draft_tags_receipt,
                     },
                     "unsaved_draft": ({**draft, "disk_unchanged": disk_unchanged} if draft is not None else None),
                     "protected_gui_gaps": protected_gui_gaps,
                     "sub_assertions": sub_assertions,
-                    "provider_errors": list(provider.errors),
+                    "provider_error_count": len(provider.errors),
                 },
-                app.streams(),
+                {},
             )
 
 
@@ -299,8 +302,8 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                             filter_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
 
                         nomatch_res, seen = run_turn_step(
@@ -315,7 +318,7 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                             expected_tool="command",
                             expect="nonzero_exit",
                             expected_status_code=1,
-                            require_receipts=not via_gui,
+                            require_receipts=True,
                         )
                         nomatch_path = turn.workspace / A13_NOMATCH_FILE
                         nomatch_file_empty = nomatch_path.is_file() and nomatch_path.stat().st_size == 0
@@ -332,7 +335,7 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                             expected_tool="command",
                             expect="refused",
                             expected_codes=A13_INTERACTIVE_REFUSAL_CODES,
-                            require_receipts=not via_gui,
+                            require_receipts=True,
                         )
 
                         effect_res, seen = run_turn_step(
@@ -347,7 +350,7 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                             expected_tool="command",
                             expect="refused",
                             expected_codes=A13_EFFECT_REFUSAL_CODES,
-                            require_receipts=not via_gui,
+                            require_receipts=True,
                         )
                         history_absent = not (turn.workspace / A13_FORBIDDEN_HISTORY_FILE).exists()
 
@@ -363,8 +366,8 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                             recovery_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
             finally:
                 app.stop()
@@ -382,23 +385,16 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                 "post_refusal_recovery_succeeds": recovery_receipt["receipt_ok"] and fixture.target_rel in recovery_content,
                 "capture_and_provider_healthy": _capture_healthy(app, provider),
             }
-            protected_gui_gaps = (
-                ["command_program_and_invocation_receipts_not_projected_by_profile_observer"] if via_gui else []
-            )
-            if not all(sub_assertions.values()):
-                status = "failed"
-            elif protected_gui_gaps:
-                status = "unverified"
-            else:
-                status = "passed"
+            protected_gui_gaps = []
+            status = "passed" if all(sub_assertions.values()) else "failed"
             return (
                 status,
                 {
                     "case": CASE_A13_PARTIAL,
                     "actor_scope": _actor_scope(via_gui),
                     "coverage_scope": A13_PARTIAL_COVERAGE_SCOPE,
-                    "interactive_window": window,
-                    "path_check": path_check,
+                    "interactive_window_ready": bool(window),
+                    "path_check": path_evidence(path_check),
                     "receipts": {
                         "path_probe": path_receipt,
                         "filter_match": filter_receipt,
@@ -410,9 +406,9 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                     "cleanup": {"nomatch_file_empty": nomatch_file_empty, "forbidden_history_absent": history_absent},
                     "protected_gui_gaps": protected_gui_gaps,
                     "sub_assertions": sub_assertions,
-                    "provider_errors": list(provider.errors),
+                    "provider_error_count": len(provider.errors),
                 },
-                app.streams(),
+                {},
             )
 
 
@@ -445,8 +441,8 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                             rg_pipe_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
 
                         rg_nul_res, seen = run_turn_step(
@@ -461,8 +457,8 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                             rg_nul_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
 
                         tags_pipe_res, seen = run_turn_step(
@@ -477,8 +473,8 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                             tags_pipe_res,
                             expected_tool="command",
                             expect="completed",
-                            require_receipts=not via_gui,
-                            require_activity=not via_gui,
+                            require_receipts=True,
+                            require_activity=True,
                         )
 
                         auth_res, seen = run_turn_step(
@@ -494,7 +490,7 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                             expected_tool="command",
                             expect="refused",
                             expected_codes=A14_OUTSIDE_ROOT_REFUSAL_CODES,
-                            require_receipts=not via_gui,
+                            require_receipts=True,
                         )
             finally:
                 app.stop()
@@ -524,22 +520,15 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                 ),
                 "capture_and_provider_healthy": _capture_healthy(app, provider),
             }
-            protected_gui_gaps = (
-                ["command_program_and_invocation_receipts_not_projected_by_profile_observer"] if via_gui else []
-            )
-            if not all(sub_assertions.values()):
-                status = "failed"
-            elif protected_gui_gaps:
-                status = "unverified"
-            else:
-                status = "passed"
+            protected_gui_gaps = []
+            status = "passed" if all(sub_assertions.values()) else "failed"
             return (
                 status,
                 {
                     "case": CASE_A14,
                     "actor_scope": _actor_scope(via_gui),
-                    "interactive_window": window,
-                    "path_check": path_check,
+                    "interactive_window_ready": bool(window),
+                    "path_check": path_evidence(path_check),
                     "receipts": {
                         "path_probe": path_receipt,
                         "rg_fzf_pipeline": rg_pipe_receipt,
@@ -549,9 +538,9 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                     },
                     "protected_gui_gaps": protected_gui_gaps,
                     "sub_assertions": sub_assertions,
-                    "provider_errors": list(provider.errors),
+                    "provider_error_count": len(provider.errors),
                 },
-                app.streams(),
+                {},
             )
 
 
@@ -559,4 +548,5 @@ CASES = {
     CASE_A10: a10_linked_checkout_search,
     CASE_A13_PARTIAL: a13_native_fzf_filter_and_refusal,
     CASE_A14: a14_composition_pipelines,
+    **{case: partial(observe, case=case) for case in (CASE_WORKER, CASE_PTY, CASE_DOCS)},
 }

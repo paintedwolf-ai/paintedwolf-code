@@ -12,6 +12,7 @@ import uuid
 from ..app import InstalledApp
 from ..profile_observer import invocations as observe_invocations
 from ..provider import ProviderFixture
+from .observation import next_result, payload
 from ..records import CaseFailed, CaseUnavailable
 from ..ui_adapter import GuiToolTurn
 from ..workflow import ToolTurn, accepted, wait_settled
@@ -54,7 +55,20 @@ class SequentialProviderFixture(ProviderFixture):
 
     def completion(self, request: dict) -> dict:
         with self._step_lock:
-            return super().completion(request)
+            name = self.calls[0]["name"]
+            available = {row["function"]["name"] for row in request.get("tools", [])}
+            if name not in available and "request_tools" in available:
+                planned = self.calls
+                self.calls = [{"name": "request_tools", "arguments": {"need": name}}]
+                try:
+                    response = super().completion(request)
+                finally:
+                    self.calls = planned
+            else:
+                response = super().completion(request)
+            for call in response["choices"][0]["message"].get("tool_calls", []):
+                call["id"] = "search-" + uuid.uuid4().hex
+            return response
 
 
 def open_turn(app: InstalledApp, provider: SequentialProviderFixture, project: Path):
@@ -124,6 +138,8 @@ def extract_observed_path(content: str) -> str | None:
     """Extract the non-empty PATH value emitted by `printf 'OBSERVED_PATH=%s\\n' "$PATH"`."""
     if not isinstance(content, str):
         return None
+    if "[command#" in content:
+        content = payload(content).get("stdout") or ""
     for line in content.splitlines():
         if line.startswith("OBSERVED_PATH="):
             value = line.split("=", 1)[1].strip()
@@ -186,6 +202,11 @@ def verify_path_absent(
     }
 
 
+def path_evidence(check: dict) -> dict:
+    return {**{k: check[k] for k in ("absent", "marker_present", "checked_dir_count", "existing_dir_count", "reason")},
+            "found": sorted(name for name, paths in check["found"].items() if paths)}
+
+
 def inspect_receipt(
     result: dict,
     *,
@@ -223,8 +244,8 @@ def inspect_receipt(
         tool == expected_tool
         and isinstance(call_id, str) and bool(call_id)
         and outcome in {"completed", "rejected", "error"}
-        and (invocation is None or invocation.get("tool") in (None, expected_tool))
-        and (invocation is None or invocation.get("tool_call_id") in (None, call_id))
+        and (invocation is None or invocation.get("tool") == expected_tool)
+        and (invocation is None or invocation.get("tool_call_id") == call_id)
     )
     receipts_present = True
     if require_receipts:
@@ -236,7 +257,8 @@ def inspect_receipt(
                 and isinstance(program_id, str) and bool(program_id)
                 and isinstance(program_state, str) and bool(program_state)
             )
-    activity_ok = (not require_activity) or (len(activities) > 0)
+    count = (program or {}).get("activity_count", len(activities))
+    activity_ok = (not require_activity) or (type(count) is int and count > 0)
 
     if expect == "completed":
         want_code = 0 if expected_status_code is None else expected_status_code
@@ -275,7 +297,9 @@ def inspect_receipt(
         "program_state": program_state,
         "status_code": status_code,
         "stop_code": stop_code,
-        "activity_count": len(activities),
+        "activity_count": count,
+        "program_id": program_id,
+        "invocation_id": (invocation or {}).get("id"),
         "identity_ok": identity_ok,
         "receipts_present": receipts_present,
         "activity_ok": activity_ok,
@@ -296,16 +320,17 @@ def run_turn_step(
     """Submit one sequential tool call on an open ToolTurn or GuiToolTurn."""
     if not 0 < timeout <= 300:
         raise ValueError("command-search step timeout exceeds its bound")
+    before = ({r["message_id"] for r in observe_invocations(turn.app, turn.session_id, [call["name"]])}
+              if via_gui else set())
     provider.select(call)
     turn.submit()
     deadline = time.monotonic() + timeout
     if via_gui:
-        tool_name = call["name"]
         while time.monotonic() < deadline:
             turn.app.require_running()
-            rows = observe_invocations(turn.app, turn.session_id, [tool_name], include_result=True)
-            if len(rows) > seen_count:
-                return rows[seen_count], len(rows)
+            row = next_result(turn, call, before)
+            if row is not None:
+                return row, seen_count + 1
             time.sleep(0.1)
         raise CaseUnavailable("installed command-search GUI tool step timed out")
     while time.monotonic() < deadline:
