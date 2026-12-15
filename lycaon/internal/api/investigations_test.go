@@ -215,7 +215,15 @@ func TestInvestigationRoute(t *testing.T) {
 	if !bytes.Equal(receipt, send(e.sessionID, &fork, true)) {
 		t.Fatal("receipt after completion")
 	}
+	// Only the original receipt remains available. A new copy cannot use
+	// the pre-settlement direction, even with the current job and attempt.
+	expired := fork
+	expired.OperationID, expired.Action, expired.Destination = uuid.NewString(), "copy", "replacement"
+	send(e.sessionID, &expired, false)
 	adopt := review(true, "accepted")
+	reversed := adopt
+	reversed.Adopt = false
+	send(e.sessionID, &reversed, false)
 	receipt = send(e.sessionID, &adopt, true)
 	adopt.Action = "check"
 	if !bytes.Equal(receipt, send(e.sessionID, &adopt, true)) {

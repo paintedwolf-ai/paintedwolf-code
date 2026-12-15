@@ -39,7 +39,8 @@ func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, 
 		if e.RootID() != root {
 			continue
 		}
-		// Resolve through write-capable broker without opening a writable lease.
+		// Completed workers supply read-only sources. Check write capability
+		// on potential destinations without opening a writable lease.
 		in, err := a.frame.ReviewOperand(e, budget, task == nil || task.Status != wire.WorkerStatusComplete)
 		if err != nil {
 			return a, err

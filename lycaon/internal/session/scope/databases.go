@@ -103,7 +103,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if !visible {
 		return nil
 	}
-	mode, person, agent, parent := sess.Mode, sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
+	person, agent, parent := sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
 	name, err := m.databases.SessionName(ctx, owner)
 	if err != nil {
 		return nil
@@ -154,7 +154,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			return nil, workspace.ErrStale
 		}
 		live, allowed, permit := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
-		if !allowed || permit != writable || live != policy || current.Mode != mode || current.OwnerPersonID != person || current.AgentType != agent {
+		if !allowed || permit != writable || live != policy || current.OwnerPersonID != person || current.AgentType != agent {
 			return nil, workspace.ErrStale
 		}
 		return func(root project.Root) (string, bool, bool) {
@@ -173,7 +173,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			}
 			roots[root.ID] = info
 			visible := info != nil
-			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk || assignment.mode == api.SessionModeAsk || assignment.status == api.WorkerStatusComplete
+			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), visible, !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
 		}, nil
 	})
 	d := m.databaseViews.get(owner, name, dir, m.databases)
