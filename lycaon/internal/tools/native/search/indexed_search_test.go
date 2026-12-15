@@ -979,17 +979,13 @@ func TestWarm100kBaselineVsIndexed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h.owners.Catalog = cat
 			h.owners.PlanMode = PlanModeForceOff
-			t0 := time.Now()
 			offRun := h.exec("", tc.argv...)
-			offDur := time.Since(t0)
 			if offRun.err != nil || offRun.result.Status != 0 {
 				t.Fatalf("baseline failed: err=%v res=%+v", offRun.err, offRun.result)
 			}
 
 			h.owners.PlanMode = PlanModeAuto
-			t1 := time.Now()
 			onRun := h.exec("", tc.argv...)
-			onDur := time.Since(t1)
 			if onRun.err != nil || onRun.result.Status != 0 {
 				t.Fatalf("indexed failed: err=%v res=%+v", onRun.err, onRun.result)
 			}
@@ -1008,8 +1004,8 @@ func TestWarm100kBaselineVsIndexed(t *testing.T) {
 			if onWork["directory_live_lists"] != 0 {
 				t.Fatalf("expected 0 directory_live_lists, got %d", onWork["directory_live_lists"])
 			}
-			t.Logf("%s: off=%v on=%v (%.1fx) | entries %d -> %d (%.3f%% reduction) | metadata_reads %d -> %d | dir_live_lists %d -> %d | dir_reuses %d -> %d | rows_examined=%d candidates=%d",
-				tc.name, offDur, onDur, float64(offDur)/float64(max(1, onDur)),
+			t.Logf("%s: entries %d -> %d (%.3f%% reduction) | metadata_reads %d -> %d | dir_live_lists %d -> %d | dir_reuses %d -> %d | rows_examined=%d candidates=%d",
+				tc.name,
 				offWork["entries"], onWork["entries"],
 				100.0*(1.0-float64(onWork["entries"])/float64(offWork["entries"])),
 				offWork["entry_metadata_reads"], onWork["entry_metadata_reads"],

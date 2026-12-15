@@ -15,6 +15,7 @@ import (
 
 var (
 	declRowsExamined = workcount.For("catalog_declaration_rows_examined")
+	declTreeWalks    = workcount.For("catalog_declaration_tree_walks")
 	declFilesScanned = workcount.For("catalog_declaration_files_scanned")
 	declFilesReused  = workcount.For("catalog_declaration_files_reused")
 )
@@ -165,17 +166,21 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		}
 	}
 
-	// Fast Warm Path: pinned catalog proves complete, fresh, watched coverage AND
-	// our persisted snapshot already verified this exact catalog generation for a
-	// superset of req.Scope with no newer invalidations -> ZERO tree walks, ZERO
-	// file opens, ZERO stat calls, ZERO full decl_files loads!
-	reqScopeMask := req.Scope.Mask()
-	if catalogClean && meta.completeSnapshot &&
-		meta.catalogInstance == cleanIdx.Instance() &&
-		meta.catalogRevision == cleanIdx.Revision() &&
-		(reqScopeMask&^meta.verifiedScope) == 0 &&
-		!dirty.hasAnyAfter(meta.verifiedSeq) {
-		return finalizeResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, false, nil, 0, 0, true, m.pathAllowed)
+	proof := currentProof(ctx, req, cleanIdx)
+	if seq, ok := store.matchesCoverage(proof, meta, req); ok {
+		res, err := finalizeResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, drafts, draftPaths, nil, nil, false, nil, 0, 0, true, m.pathAllowed)
+		if err != nil {
+			return res, err
+		}
+		// Never replay after reserving rows. On expiry, discard the whole
+		// answer without charging the caller's row budget a second time.
+		if !m.revalidateCoverage(ctx, db, store, req, cleanIdx, proof, meta, seq) {
+			if err := ctx.Err(); err != nil {
+				return DeclarationResult{}, err
+			}
+			return DeclarationResult{}, pagedview.ErrExpired
+		}
+		return res, nil
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -186,6 +191,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		discoveryErrors     []DeclarationFileError
 		discoveryIncomplete bool
 		incompleteReasons   []string
+		skippedByAdmits     bool
 		treeWalks           int
 		osRoot              *os.Root
 	)
@@ -206,14 +212,16 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 
 	if catalogClean {
 		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
+		workcount.For("catalog_declaration_catalog_discoveries").Add(store.rootID, 1)
 		broadFiles, err = cleanIdx.DiscoverFiles(ctx, subtree)
 		if err != nil {
 			return DeclarationResult{}, err
 		}
 	} else {
 		treeWalks = 1
+		declTreeWalks.Add(store.rootID, 1)
 		skipRegularLstat := meta.totalFiles == 0 && !req.WarmOnly
-		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, err = discoverFilesFromRoot(
+		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, err = discoverFilesFromRoot(
 			ctx, osRoot, req.Boundary, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
 		)
 		if err != nil {
@@ -241,15 +249,9 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		}
 	}
 
-	var catalogInstance, catalogRevision uint64
-	if catalogClean {
-		catalogInstance = cleanIdx.Instance()
-		catalogRevision = cleanIdx.Revision()
-	}
-
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
-		dirty, catalogInstance, catalogRevision, catalogClean, restrictedCaller, subtree,
+		dirty, catalogClean, restrictedCaller, subtree,
 		broadFiles, broadSet, admittedSet, drafts, draftPaths,
 		discoveryIncomplete, incompleteReasons,
 	)
@@ -263,6 +265,20 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 			Incomplete:        true,
 			IncompleteReasons: incompleteReasons,
 		}, err
+	}
+
+	if proof.valid() && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
+		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
+		complete := !skippedByAdmits
+		if catalogClean {
+			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
+		}
+		if (complete || req.AdmitsCacheKey != "") && currentProof(ctx, req, cleanIdx) == proof {
+			store.recordCoverage(coverageSnapshot{
+				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
+				verifiedScope: req.Scope.Mask(), completeRoot: complete, admitsCacheKey: req.AdmitsCacheKey,
+			})
+		}
 	}
 
 	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(prePublishErrors))
@@ -288,8 +304,6 @@ func (m *Manager) reconcileStore(
 	parserVersion string,
 	revision uint64,
 	dirty dirtySnapshot,
-	catalogInstance uint64,
-	catalogRevision uint64,
 	catalogClean bool,
 	restrictedCaller bool,
 	subtree string,
@@ -368,12 +382,6 @@ func (m *Manager) reconcileStore(
 		}
 	}
 
-	if catalogClean && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
-		subtree == "." && len(drafts) == 0 && ((req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)) {
-		store.writeMu.Lock()
-		_ = recordCatalogSnapshot(ctx, db, catalogInstance, catalogRevision, dirty.seq, req.Scope.Mask(), true)
-		store.writeMu.Unlock()
-	}
 	return revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, nil
 }
 
@@ -657,4 +665,14 @@ func overlayDrafts(
 		}
 	}
 	return rows, nil
+}
+
+func (m *Manager) revalidateCoverage(ctx context.Context, db *sql.DB, store *Store, req Query, idx CleanIndex, proof coverageProof, meta metaRecord, seq uint64) bool {
+	current, err := readMeta(ctx, db)
+	if err != nil || current.parserVersion != meta.parserVersion || current.revision != meta.revision ||
+		currentProof(ctx, req, idx) != proof || m.isRootFenced(req.ProjectID, store.rootPath) {
+		return false
+	}
+	verified, ok := store.matchesCoverage(proof, current, req)
+	return ok && verified == seq
 }
