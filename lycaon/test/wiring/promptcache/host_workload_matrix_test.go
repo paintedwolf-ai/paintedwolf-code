@@ -1300,8 +1300,13 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 					if m.ToolResult != nil && m.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 						t.Fatalf("worker_fanout unexpected rejected tool result %q", m.ToolResult.Tool)
 					}
+					if m.Kind == api.MessageKindCloseoutBlocked {
+						t.Fatalf("worker_fanout unexpected closeout_blocked message (signal=%q)", m.HostSignalID)
+					}
 					if m.Kind == api.MessageKindCoordinatorGuidance {
-						t.Fatalf("worker_fanout unexpected coordinator guidance rejection")
+						if _, _, repair := api.ParseHostSignal(m.HostSignalID); repair != nil {
+							t.Fatalf("worker_fanout unexpected coordinator guidance rejection (code=%q signal=%q)", repair.Code, m.HostSignalID)
+						}
 					}
 				}
 			} else {

@@ -1628,8 +1628,13 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				if m.ToolResult != nil && m.ToolResult.Outcome == api.ToolResultOutcomeRejected {
 					t.Fatalf("%s unexpected rejected tool result %q during worker_fanout", cellID, m.ToolResult.Tool)
 				}
+				if m.Kind == api.MessageKindCloseoutBlocked {
+					t.Fatalf("%s unexpected closeout_blocked message during worker_fanout (signal=%q)", cellID, m.HostSignalID)
+				}
 				if m.Kind == api.MessageKindCoordinatorGuidance {
-					t.Fatalf("%s unexpected coordinator guidance rejection during worker_fanout", cellID)
+					if _, _, repair := api.ParseHostSignal(m.HostSignalID); repair != nil {
+						t.Fatalf("%s unexpected coordinator guidance rejection during worker_fanout (code=%q signal=%q)", cellID, repair.Code, m.HostSignalID)
+					}
 				}
 			}
 		} else {
