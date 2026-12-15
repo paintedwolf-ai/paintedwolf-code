@@ -145,11 +145,7 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 	removed := cat.Captures.StartPreparation(t.Context(), req)
 	defer removed.Unsubscribe()
 	for sub, want := range map[*navcapture.ReachPreparation]int{present: 2, removed: 1} {
-		select {
-		case <-sub.Done():
-		case <-time.After(5 * time.Second):
-			t.Fatal("preparation timed out")
-		}
+		testutil.AwaitClosed(t, "preparation", sub.Done())
 		got := sub.Snapshot()
 		if !got.Coverage.Complete || got.DistinctSites != 2 || got.Ambiguity.VisibleDeclarations["render"] != want || got.Ambiguity.Ambiguous != (want > 1) || len(got.Ambiguity.VisibleDeclarations) != 1 {
 			t.Fatalf("excluded declarations crossed subscriber boundary (want %d): %+v", want, got)
@@ -1167,6 +1163,9 @@ func TestLookupReachWarmFirstPhase2InvalidationDiscardsResult(t *testing.T) {
 }
 
 func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
+	synctest.Test(t, checkProgressiveReserve)
+}
+func checkProgressiveReserve(t *testing.T) {
 	scope := "scope-progressive-reserve"
 	idx, root, _, warm := seedMixedWarmColdFixture(t, scope)
 	req := navcapture.ReachRequest{
@@ -1237,11 +1236,7 @@ func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
 					}
 					active := idx.StartPreparation(ctx, req)
 					defer active.Unsubscribe()
-					select {
-					case <-enter:
-					case <-time.After(5 * time.Second):
-						t.Fatal("tail never started")
-					}
+					testutil.AwaitClosed(t, "tail enters gated work", enter)
 					second := "B"
 					if first == "B" {
 						second = "A"
@@ -1289,7 +1284,7 @@ func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
 			writeTestFile(t, root, "tail.go", "package p\nfunc F(){ A() }\n")
 			broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceCPU: {Total: 2, InteractiveReserve: 1}, backgroundwork.ResourceIO: {Total: 1}})
 			idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			enter, proceed := make(chan struct{}), make(chan struct{})
 			file := pinDiskFile(t, "r", root, "tail.go")

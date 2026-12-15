@@ -58,11 +58,15 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 					const path = "@output/reach/only-if-ready.txt"
 					withdrawn := make(chan struct{})
 					release := make(chan struct{})
+					parent, cancel := context.WithCancel(t.Context())
+					defer cancel()
 					started := time.Now()
-					called := make(chan time.Duration, 1)
+					called := make(chan context.Context, 1)
 					pub := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
-						deadline, _ := ctx.Deadline()
-						called <- deadline.Sub(started)
+						called <- ctx
+						if mode == "parent-expired" {
+							cancel()
+						}
 						if mode != "timely" {
 							<-ctx.Done()
 							<-release
@@ -80,26 +84,26 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 					} else {
 						input.Observation.AreaReads = []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", Dir: "pkg", FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}}
 					}
-					ctx, cancel := context.WithCancel(t.Context())
-					defer cancel()
-					if mode == "parent-expired" {
-						time.AfterFunc(time.Millisecond, cancel)
-					}
-					p, _ := svc.Prepare(ctx, input)
-					elapsed := time.Since(started)
-					close(release)
+					p, _ := svc.Prepare(parent, input)
+					// A late publisher is still gated. Foreground delivery must have
+					// stopped waiting before release and the canceled generation must
+					// be withdrawn when that publisher finally returns.
 					synctest.Wait()
 					select {
-					case budget := <-called:
-						if budget <= 0 || budget > sourcenav.DefaultForegroundBudget || (mode == "no-match") != (budget == sourcenav.DefaultForegroundBudget) {
-							t.Fatalf("invalid publication allowance %s", budget)
+					case publication := <-called:
+						deadline, ok := publication.Deadline()
+						budget := deadline.Sub(started)
+						if !ok || budget <= 0 || budget > sourcenav.DefaultForegroundBudget || (mode == "no-match") != (budget == sourcenav.DefaultForegroundBudget) {
+							t.Errorf("invalid publication allowance %s", budget)
+						}
+						if (parent.Err() != nil) != (mode == "parent-expired") || (mode != "timely" && publication.Err() == nil) {
+							t.Errorf("unexpected parent %v or publication %v cancellation", parent.Err(), publication.Err())
 						}
 					default:
-						t.Fatal("did not exercise publication")
+						t.Error("did not exercise publication")
 					}
-					if elapsed > sourcenav.DefaultForegroundBudget {
-						t.Fatalf("foreground elapsed %s", elapsed)
-					}
+					close(release)
+					synctest.Wait()
 					svc.Settle(p, true, p.HasNote())
 					if mode == "timely" {
 						synctest.Wait()

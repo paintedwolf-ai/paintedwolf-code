@@ -31,7 +31,7 @@ func TestCommittedDeclarationAmbiguityUsesFinalRevision(t *testing.T) {
 				{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
 			}}
 			pub := &stubPublisher{pointer: "@output/reach/result.txt", ok: true}
-			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+			svc := functionalService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 			defer svc.ClearSession("session")
 			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 				SessionID: "session", TurnID: "turn", CallerID: "coordinator",
@@ -66,7 +66,7 @@ func TestAreaDeclarationCountsAreBoundToOneRevisionAndView(t *testing.T) {
 		}
 		obs.StoreReadCache("a", "primary", read.Path, "v2", nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": count}})
 		pub := &stubPublisher{pointer: "@output/reach/area.txt", ok: true}
-		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+		svc := functionalService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 		note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: obs})
 		svc.ClearSession("session")
 		if !ok || !note.CoverageComplete || note.DistinctSites != 1 || note.Ambiguous != (count > 1) || len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "other.go") || strings.Contains(pub.bodies[0], "local.go") {
@@ -96,7 +96,7 @@ func TestWriteCallExamplesRequireCompleteReadableLists(t *testing.T) {
 				{RootID: "a", Path: path, OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
 			}}
 			pub := &stubPublisher{pointer: pointer, ok: !tc.withhold}
-			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+			svc := functionalService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
 			defer svc.ClearSession("session")
 			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 				SessionID: "session", TurnID: "turn", CallerID: "coordinator",
