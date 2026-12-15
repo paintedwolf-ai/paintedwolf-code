@@ -280,6 +280,12 @@ func nativeProgramKnown(name string) bool {
 	return false
 }
 
+// FactReferences returns the facts used by this step's condition,
+// messages, commands, and arguments.
+func (step NextStep) FactReferences() ([]string, error) {
+	return nextStepRefs(step)
+}
+
 func nextStepRefs(step NextStep) ([]string, error) {
 	var refs []string
 	if when := strings.TrimSpace(step.When); when != "" {
