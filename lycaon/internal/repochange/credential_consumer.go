@@ -381,7 +381,7 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 			continue
 		}
 		relSlash := filepath.ToSlash(rel)
-		if isGitMetadataPath(relSlash) || IsPrivatePath(clean) {
+		if isGitMetadataPath(relSlash) || privateCredentialNotice(key, relSlash) {
 			continue
 		}
 		if w.scope != nil && w.scope.InControlPlane(relSlash) {
@@ -543,7 +543,8 @@ func descendAnchoredParent(rootHandle *os.Root, rootPath, relSlash string) (*os.
 	}
 	for idx, seg := range segments {
 		prefix := strings.Join(segments[:idx+1], "/")
-		if seg == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
+		private, privateErr := IsPrivateCredentialEntry(curRoot, rootPath, prefix)
+		if seg == ".git" || private || privateErr != nil {
 			closeRoots()
 			return nil, "", nil, nil, false
 		}
@@ -816,7 +817,7 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 	if !w.isCredentialRegistered() || w.cred.debounce == nil {
 		return
 	}
-	if isGitMetadataPath(relSlash) || IsPrivatePath(ev.Name) {
+	if isGitMetadataPath(relSlash) || privateCredentialNotice(w.root, relSlash) {
 		return
 	}
 	if w.scope != nil && w.scope.InControlPlane(relSlash) {
@@ -854,7 +855,7 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 		cur := queue[0]
 		queue = queue[1:]
 
-		if isGitMetadataPath(cur.rel) || IsPrivatePath(cur.abs) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
+		if isGitMetadataPath(cur.rel) || privateCredentialNotice(w.root, cur.rel) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
 			continue
 		}
 		dirFile, preRead, outcome := w.openAndAddAnchoredCredentialDir(rootHandle, cur.abs, cur.rel, 0, true)
@@ -888,10 +889,10 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 					continue
 				}
 				childAbs := filepath.Join(cur.abs, name)
-				if IsPrivatePath(childAbs) {
+				childRel := cur.rel + "/" + name
+				if privateCredentialNotice(w.root, childRel) {
 					continue
 				}
-				childRel := cur.rel + "/" + name
 				if isGitMetadataPath(childRel) || (w.scope != nil && w.scope.InControlPlane(childRel)) {
 					continue
 				}
