@@ -11,6 +11,20 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func executePeer(r *Reader, operand string) error {
+	text := "DETACH DATABASE peer"
+	var args Parameters
+	if operand != "" {
+		text = "ATTACH DATABASE ? AS peer"
+		args.Positional = []any{operand}
+	}
+	c, err := r.Execute(text, args)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
 func TestReader(t *testing.T) {
 	h := graphHost(t)
 	ctx := t.Context()
@@ -29,7 +43,7 @@ func TestReader(t *testing.T) {
 		}
 		return c
 	}
-	if err := r.Attach("/db/peer.db", "peer"); err != nil {
+	if err := executePeer(r, "/db/peer.db"); err != nil {
 		testutil.FailErr(t, "attach", err)
 	}
 	query("CREATE TEMP TABLE local(value)", Parameters{}).Close()
@@ -145,10 +159,10 @@ func TestReaderRevokeAcrossDelivery(t *testing.T) {
 			r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 			testutil.FailErr(t, "open reader", err)
 			defer r.Close()
-			if r.Attach(mainPath, "peer") == nil || h.holds != 1 {
+			if executePeer(r, mainPath) == nil || h.holds != 1 {
 				t.Fatalf("duplicate root leaked leases %d", h.holds)
 			}
-			if err := r.Attach("/db/peer.db", "peer"); err != nil {
+			if err := executePeer(r, "/db/peer.db"); err != nil {
 				testutil.FailErr(t, "attach", err)
 			}
 			c, err := r.Execute("SELECT caller FROM peer.calls", Parameters{})
@@ -183,10 +197,10 @@ func TestReaderStatementAccounting(t *testing.T) {
 	r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 	testutil.FailErr(t, "open reader", err)
 	defer r.Close()
-	if err := r.Attach("/db/peer.db", "peer"); err != nil {
+	if err := executePeer(r, "/db/peer.db"); err != nil {
 		testutil.FailErr(t, "attach", err)
 	}
-	if err := r.Detach("peer"); err != nil {
+	if err := executePeer(r, ""); err != nil {
 		testutil.FailErr(t, "detach", err)
 	}
 	for i := 2; i < MaxStatements; i++ {
@@ -368,8 +382,8 @@ func TestReaderViewObservations(t *testing.T) {
 	read(query, false)
 	check("unevaluated")
 	for _, change := range []func() error{
-		func() error { return r.Attach("/db/peer.db", "peer") },
-		func() error { return r.Detach("peer") },
+		func() error { return executePeer(r, "/db/peer.db") },
+		func() error { return executePeer(r, "") },
 		func() error { read("CREATE TEMP TABLE local(n)", true); return nil },
 		func() error { read("BEGIN", true); return nil },
 		func() error { read("ROLLBACK", true); return nil },

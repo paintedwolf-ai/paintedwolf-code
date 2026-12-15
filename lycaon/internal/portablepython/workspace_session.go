@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -29,7 +30,7 @@ type workspaceSession struct {
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if !databaseVariable.MatchString(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
 	seen := map[string]bool{}
@@ -131,15 +132,15 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	if s.reader == nil || s.connectionID != q.Connection {
 		return out, nil, errWorkspace
 	}
-	switch q.Action {
-	case "execute":
+	if q.Action == "execute" || q.Action == "rollback" {
 		s.usage.Statements++
 		if s.cursor != nil || s.usage.Statements > shell.MaxStatements {
 			return out, nil, errWorkspace
 		}
-
 	}
 	switch q.Action {
+	case "rollback":
+		return out, nil, s.reader.Rollback()
 	case "close":
 		return out, nil, s.closeReader()
 	case "execute":

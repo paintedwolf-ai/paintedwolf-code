@@ -2,7 +2,6 @@ package portablepython
 
 import (
 	"context"
-	"regexp"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -28,8 +27,6 @@ type WorkspaceUsage struct {
 
 // The namespace and exact basenames are supplied by the captured root frame.
 // The guest cannot change these bindings by modifying its environment.
-var databaseVariable = regexp.MustCompile("^db(_[0-9]+)?$")
-
 func (d Databases) operand(public string) string {
 	if len(public) < 2 || (public[0] != '$' && public[0] != '@') {
 		return ""

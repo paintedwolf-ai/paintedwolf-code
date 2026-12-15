@@ -3,12 +3,11 @@
 The package imports connect here at build time. Ordinary opens always go
 through CPython. Reserved spellings go exclusively through the guest device.
 """
-import base64
-import json
-import math
-import os
-import re
-from urllib.parse import unquote
+import base64 as _base64
+import json as _json
+import math as _math
+import os as _os
+import re as _re
 
 from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
 
@@ -18,15 +17,16 @@ class PartialResultError(DatabaseError):
 
 
 _device = "/.pw_workspace/query"
-_reserved = re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
+_reserved = _re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
 
 
 def connect(database, *args, **kwargs):
-    filename = os.fspath(database)
-    name = os.fsdecode(filename)
+    filename = _os.fspath(database)
+    name = _os.fsdecode(filename)
     if name.startswith("file:"):
+        from urllib.parse import unquote
         path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
-        if any(_reserved.match(part) for part in path.split("/")):
+        if _reserved.match(path.lstrip("/")):
             raise ProgrammingError("managed databases do not accept URIs")
     if not _reserved.match(name):
         return _connect(filename, *args, **kwargs)
@@ -37,13 +37,13 @@ def connect(database, *args, **kwargs):
 
 def _request(action, **fields):
     try:
-        payload = json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
+        payload = _json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
         with open(_device, "r+b", buffering=0) as channel:
             if channel.write(payload) != len(payload):
                 raise DatabaseError("incomplete request")
             channel.seek(0)
-            result = json.loads(channel.read().decode())
-    except (OSError, UnicodeError, json.JSONDecodeError):
+            result = _json.loads(channel.read().decode())
+    except (OSError, UnicodeError, _json.JSONDecodeError):
         raise DatabaseError("workspace unavailable") from None
     if result.get("error") == "partial":
         raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
@@ -57,12 +57,12 @@ def _encode(value):
         return {"t": "n", "v": ""}
     if type(value) is int and -(2**63) <= value < 2**63:
         return {"t": "i", "v": str(value)}
-    if type(value) is float and math.isfinite(value):
+    if type(value) is float and _math.isfinite(value):
         return {"t": "f", "v": repr(value)}
     if type(value) is str:
         return {"t": "s", "v": value}
     if type(value) is bytes:
-        return {"t": "b", "v": base64.b64encode(value).decode()}
+        return {"t": "b", "v": _base64.b64encode(value).decode()}
     raise TypeError("unsupported SQLite parameter")
 
 
@@ -70,10 +70,15 @@ def _decode(cell):
     t, value = cell["t"], cell["v"]
     if t == "n":
         return None
-    return {"i": int, "f": float, "b": base64.b64decode, "s": str}[t](value)
+    return {"i": int, "f": float, "b": _base64.b64decode, "s": str}[t](value)
 
 
 class _Resource:
+    def __getattr__(self, name):
+        if not name.startswith("_") and hasattr(self._native_type, name):
+            raise NotSupportedError("unsupported managed database operation")
+        raise AttributeError(name)
+
     def __enter__(self):
         return self
 
@@ -84,10 +89,18 @@ class _Resource:
 class _Connection(_Resource):
     """One live cursor. Starting another operation closes the previous cursor."""
 
+    _native_type = Connection
+
     def __init__(self, root):
         self._cursor = None
         self.row_factory = None
         self._id = _request("connect", root=root)["connection"]
+
+    def rollback(self):
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        self._retire()
+        _request("rollback", connection=self._id)
 
     def _retire(self):
         if self._cursor is not None:
@@ -130,6 +143,7 @@ class _Row(tuple):
 
 
 class _Cursor(_Resource):
+    _native_type = Cursor
     arraysize = 1
 
     def __init__(self, connection):

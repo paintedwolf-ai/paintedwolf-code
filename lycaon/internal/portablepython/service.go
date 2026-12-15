@@ -541,7 +541,8 @@ func (s *Service) workspaceHelp(ctx context.Context, req ToolRequest, execID str
 	if err != nil {
 		return "", err
 	}
-	return text, d.Validate(ctx)
+	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, req.Args[0], req.ManagedRequestHelp)
+	return ordinary + "\n" + text, d.Validate(ctx)
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
