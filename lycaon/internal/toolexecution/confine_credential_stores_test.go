@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -74,10 +75,8 @@ func TestApplyPreInvokeBoundaryOSCredentialStores(t *testing.T) {
 
 	// Effective-policy proof on supported hosts using controlled paths.
 	t.Run("effective policy distinguishes declared grant from empty and unrelated declarations", func(t *testing.T) {
-		if !confine.Available() {
-			t.Skip("confinement unavailable on this host")
-		}
-		confine.EnableAutoConfine()
+		testutil.RequireConfinement(t, confine.Available())
+		admissiontest.Enable(t)
 
 		home := fspath.CanonicalPath(t.TempDir())
 		t.Setenv("HOME", home)
