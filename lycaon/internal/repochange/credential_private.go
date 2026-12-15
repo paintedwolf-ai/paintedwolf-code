@@ -150,10 +150,17 @@ func privateCredentialWatch(root, rel string) bool {
 
 // Only publication suppresses a recovery-only container. A metadata
 // failure or a partial enumeration must still trigger reconciliation.
-func privateCredentialNotice(root, rel string) bool {
+func privateWatcherNotice(root, rel string) bool {
 	private, err := IsPrivateCredentialEntry(nil, root, rel)
-	if err != nil || private || filepath.Base(rel) != settingsoverlay.DirName() {
+	if err != nil || private {
 		return err == nil && private
+	}
+	return recoveryOnlyNotice(root, rel)
+}
+
+func recoveryOnlyNotice(root, rel string) bool {
+	if !filepath.IsLocal(rel) || filepath.Base(rel) != settingsoverlay.DirName() {
+		return false
 	}
 	dir, closeDir, err := credentialEntryParent(nil, root, rel)
 	if err != nil {

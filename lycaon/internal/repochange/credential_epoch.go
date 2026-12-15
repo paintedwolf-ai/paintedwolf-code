@@ -58,7 +58,7 @@ func NotifyCredential(ctx context.Context, ev Event) {
 	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
 		changes := ev.Changes[:0]
 		for _, change := range ev.Changes {
-			if !privateCredentialNotice(dir, change.Path) {
+			if !privateWatcherNotice(dir, change.Path) {
 				changes = append(changes, change)
 			}
 		}
