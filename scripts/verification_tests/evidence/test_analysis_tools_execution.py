@@ -152,7 +152,14 @@ class AnalysisToolsTests(unittest.TestCase):
             ambient_go.chmod(0o755)
 
             target_go = target_bin / "go"
-            target_go.write_text(f"#!{sys.executable}\nprint('intended-toolchain')\n")
+            target_go.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                "if sys.argv[1:] == ['env', 'GOROOT']:\n"
+                f"    print({str(target_goroot)!r})\n"
+                "else:\n"
+                "    print('intended-toolchain')\n"
+            )
             target_go.chmod(0o755)
 
             base_path = os.pathsep.join([str(ambient_bin), "/usr/bin", "/bin"])
