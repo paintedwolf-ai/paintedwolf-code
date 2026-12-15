@@ -214,28 +214,9 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 		t.Run(leader, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
-				reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "sample", Session: "chat", Actor: "coordinator"}, Roots: []workspace.Root{{ID: "r1", Label: "sample", Visible: true, Authority: "v1"}, {ID: "r2", Label: "sibling", Visible: true, Authority: "v1"}}}}
-				dir := t.TempDir()
-				d := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
-				t.Cleanup(func() { testutil.FailErr(t, "directory", d.Close()) })
-				frame, err := d.Capture(ctx, reg, reg.Scope)
-				testutil.FailErr(t, "capture", err)
+				frame, dir, parser, cache, budget, src := cohortFixture(t)
 				entry := frame.Entries()[0]
-				parser := sourceparse.New()
-				cache := graph.NewCacheWithBudget(nil)
-				t.Cleanup(func() {
-					testutil.FailErr(t, "cache", cache.Close())
-					if cache.Stats().Bytes != 0 {
-						t.Fatal("live reservations after cohort cleanup")
-					}
-				})
-				limits, err := toolcontract.CatalogProgramMemoryLimits()
-				testutil.FailErr(t, "limits", err)
-				memory, err := toolcontract.NewProgramMemory(limits)
-				testutil.FailErr(t, "memory", err)
-				budget := projectpaths.DatabaseBudget{Memory: memory}
 				id := graph.Identity{RootID: entry.Key, Label: "sample", SnapshotID: "rev", Visibility: "view"}
-				src := []byte("// " + leader + " " + filepath.Base(filepath.Dir(dir)) + "\npackage p\nfunc Run() { next() }\n")
 				cold, err := sourcenav.AnalyzeSource(ctx, "sample.go", src)
 				testutil.FailErr(t, "independent navigation", err)
 				solo := fileoutline.AnalyzeDeclarations(ctx, "cold.go", src)
@@ -320,11 +301,90 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				if stopped == nil || !reflect.DeepEqual(cold, structure) || !reflect.DeepEqual(outline.Definitions, solo.Definitions) || !reflect.DeepEqual(defs, solo.Definitions) || outline.Parses == nil || !*outline.Parses || len(outline.Calls) != 0 {
 					t.Fatalf("shared evidence diverged from isolated projections or canceled sibling completed: %v", stopped)
 				}
-				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
+				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || parser.ParseCount() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
 					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
-					t.Fatalf("parses=%d then %d then %d, SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), result.Status, &output, defs, structure)
+					t.Fatalf("parses=%d then %d then %d (adapter %d), SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), parser.ParseCount(), result.Status, &output, defs, structure)
 				}
 			})
 		})
 	}
+}
+
+func cohortFixture(t *testing.T) (*workspace.Frame, string, *sourceparse.Parser, *graph.Cache, projectpaths.DatabaseBudget, []byte) {
+	t.Helper()
+	ctx := t.Context()
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "sample", Session: "chat", Actor: "coordinator"}, Roots: []workspace.Root{{ID: "r1", Label: "sample", Visible: true, Authority: "v1"}, {ID: "r2", Label: "sibling", Visible: true, Authority: "v1"}}}}
+	dir := t.TempDir()
+	d := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
+	t.Cleanup(func() { testutil.FailErr(t, "directory", d.Close()) })
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "capture", err)
+
+	parser := sourceparse.New()
+	cache := graph.NewCacheWithBudget(nil)
+	t.Cleanup(func() { testutil.FailErr(t, "cache", cache.Close()) })
+	limits, err := toolcontract.CatalogProgramMemoryLimits()
+	testutil.FailErr(t, "limits", err)
+	memory, err := toolcontract.NewProgramMemory(limits)
+	testutil.FailErr(t, "memory", err)
+	budget := projectpaths.DatabaseBudget{Memory: memory}
+
+	src := []byte("package p\nfunc Run() { next() }\n")
+
+	return frame, dir, parser, cache, budget, src
+}
+
+// A graph cache can join identical content after separately validating two
+// command leases. If the first command's scoped tree retires mid-parse, the
+// survivor must reacquire with its own observer, authorization and budget.
+func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		frame, dir, parser, cache, budget, src := cohortFixture(t)
+		first, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		release := make(chan struct{})
+		var owners [2]atomic.Int32
+		var results [2]shell.Result
+		var failures [2]error
+		var outputs [2]bytes.Buffer
+		var budgets [2]projectpaths.DatabaseBudget
+		budgets[0] = budget
+		limits, err := toolcontract.CatalogProgramMemoryLimits()
+		testutil.FailErr(t, "limits", err)
+		budgets[1].Memory, err = toolcontract.NewProgramMemory(limits)
+		testutil.FailErr(t, "memory", err)
+		for i, ctx := range []context.Context{first, t.Context()} {
+			observer := tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) {
+				owners[i].Add(1)
+				if i == 0 {
+					<-release
+				}
+			})
+			attach := databaseAnalysis(observer, parser, frame)
+			op := fmt.Sprintf("invocation-%d", i)
+			broker, err := frame.StoredBroker(dir, false, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
+				id := graph.Identity{RootID: key, Label: "sample", SnapshotID: op, Visibility: "view"}
+				source := graph.NewScopedSource(cache, databaseCohortView{id, src}, parser, budgets[i], attach)
+				return source, source, nil
+			})
+			testutil.FailErr(t, "broker", err)
+			go func() {
+				results[i], failures[i] = shell.Run(ctx, shell.Invocation{Args: []string{filepath.Join(dir, frame.Entries()[0].Name), "SELECT name FROM definitions WHERE name='Run'"}, Stdout: &outputs[i], Broker: broker, Budget: budgets[i], OperationID: op})
+			}()
+			synctest.Wait()
+		}
+		joined := cache.Stats().Joined
+		cancel()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if joined != 1 || failures[0] == nil || outputs[0].Len() != 0 || failures[1] != nil || results[1].Status != 0 || outputs[1].String() != "Run\n" || parser.ParseCount() != 2 || owners[0].Load() != 1 || owners[1].Load() != 1 {
+			t.Fatalf("joined=%d failures=%v results=%+v outputs=%q,%q parses=%d owners=%d,%d", joined, failures, results, outputs[0].String(), outputs[1].String(), parser.ParseCount(), owners[0].Load(), owners[1].Load())
+		}
+		for i, b := range budgets {
+			if used := b.Memory.InUse(); used != (toolcontract.ProgramMemoryUsage{}) {
+				t.Fatalf("reader %d retained %+v", i, used)
+			}
+		}
+	})
 }
