@@ -109,13 +109,46 @@ func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult
 // An installed engine must produce a decision. Only validated refusals reach
 // the authorization ledger and rejection renderer.
 func (e *Approvals) checkPolicyDecision(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
-	if decision == nil {
+	if !validInvocationPolicyDecision(decision) {
 		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
 	}
 	if decision.Blocked {
 		return e.rejectPolicyBlock(ctx, eval, decision)
 	}
 	return nil
+}
+
+// checkProgramEntryPolicyDecision validates a program-entry profile decision,
+// requiring an explicit Allowed disposition once any block has been handled.
+func (e *Approvals) checkProgramEntryPolicyDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+) error {
+	if err := e.checkPolicyDecision(ctx, eval, decision); err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
+	return nil
+}
+
+func validInvocationPolicyDecision(decision *platform.PolicyDecision) bool {
+	if decision == nil {
+		return false
+	}
+	dispositions := 0
+	if decision.Allowed {
+		dispositions++
+	}
+	if decision.Blocked {
+		dispositions++
+	}
+	if decision.RequiresApproval {
+		dispositions++
+	}
+	return dispositions == 1
 }
 
 func (e *Approvals) rejectPolicyBlock(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
