@@ -149,23 +149,9 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case c.slots <- struct{}{}:
-	}
-	free, err := c.reserveTransient(ctx, k.root, parseBytes(k.file.Size), transient)
+	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient)
 	if err != nil {
-		<-c.slots
 		return nil, err
-	}
-	a := &arena{cache: c, root: k.root, external: transient, nodes: initialNodes(k.file.Size)}
-	done := func() {
-		for _, release := range a.releases {
-			release()
-		}
-		free()
-		<-c.slots
 	}
 	data, err := v.Read(ctx, k.file)
 	if err != nil {
