@@ -24,14 +24,6 @@ func newProvisionalAssistantMessage(msg api.Message) api.Message {
 	return msg
 }
 
-// promptTurnSurface returns the pinned surface, or empty when unresolved.
-func (l *promptContext) promptTurnSurface(sessionID string) string {
-	if l == nil || l.Deps.PromptTurnSurface == nil {
-		return ""
-	}
-	return l.Deps.PromptTurnSurface(sessionID)
-}
-
 // keepUnansweredInternal leaves a reply with nothing to show out of the transcript.
 func (l *turnProjection) keepUnansweredInternal(ctx context.Context, sessionID string, msg api.Message) (api.Message, error) {
 	msg.Visibility = api.MessageVisibilityInternal

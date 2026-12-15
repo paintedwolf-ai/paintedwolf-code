@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -73,7 +75,6 @@ func newMarkdownRun(t *testing.T, completions ...*modelcall.Completion) *markdow
 	deps.Model.LLM = &sequentialLLMClient{completions: completions}
 	deps.Context.Tools = toolstest.NewRegistry()
 	deps.Context.Policy = &recordingToolPolicy{}
-	deps.Context.PromptTurnSurface = func(string) string { return "implement_synthesis" }
 	deps.Context.CoordinatorFrame = staticCoordinatorContext{run: api.CoordinatorRunContext{RunID: "run-1", WorkflowID: "reporttest", CurrentPhase: "report"}}
 	deps.Projection.RedactMessageForStorage = func(_ context.Context, msg api.Message) (api.Message, bool) {
 		if !strings.Contains(msg.Content, "s3cret") {
@@ -381,6 +382,17 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newMarkdownRun(t, tc.completions...)
 			r.withAssembler()
+			r.deps.Context.BuildMessages = func(_ context.Context, _ *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				frame.RunContext.PhaseCoordinatorSurface = surface.SurfaceImplementDispatch
+				return history, nil
+			}
+			assemble := r.deps.Closeout.AssembleLedgerCloseout
+			r.deps.Closeout.AssembleLedgerCloseout = func(ctx context.Context, id, compiled string, codes []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
+				if compiled != surface.SurfaceImplementDispatch {
+					t.Errorf("host closing received surface %q, want %s", compiled, surface.SurfaceImplementDispatch)
+				}
+				return assemble(ctx, id, compiled, codes, draft, retries)
+			}
 			r.deps.Context.Limits = loopTestLimits(tc.limit)
 			result, message := r.run(t, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Is it safe?"}})
 			if !strings.Contains(result.LastAssistantContent, tc.want) {

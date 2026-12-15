@@ -574,7 +574,7 @@ func (l *PromptLoop) finalizePromptLoopRun(
 		}
 	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
-		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), st); err != nil {
+		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, st.turnSurfaceID, st); err != nil {
 			return nil, err
 		}
 	}

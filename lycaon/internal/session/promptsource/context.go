@@ -173,9 +173,6 @@ func (m *Context) Build() promptloop.ContextDeps {
 			SetPromptTurnSurface: func(sessionID, surfaceID string) {
 				rt.Assembly().SetTurnSurfaceID(sessionID, surfaceID)
 			},
-			PromptTurnSurface: func(sessionID string) string {
-				return rt.PromptTurnSurfaceID(sessionID)
-			},
 			CoordinatorPostureRules: func(ctx context.Context, sess *api.Session) ([]string, error) {
 				if sess == nil || sess.Posture == "" {
 					return nil, nil
