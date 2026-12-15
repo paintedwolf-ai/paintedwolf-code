@@ -322,7 +322,7 @@ func loadCapturedSourceForPin(ctx context.Context, run *programRun, pin toolcont
 const (
 	maxAreaSampleNames       = 6
 	maxAreaDirEntries        = 256
-	sourceNavPrepareHeadroom = 5 * time.Millisecond
+	sourceNavPrepareHeadroom = 10 * time.Millisecond
 )
 
 // recordSourceNavReadDelivery captures typed CT04 read and area observations
@@ -433,9 +433,26 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		}
 	}
 
-	// Phase 2 (Priority 3: SOURCE_AREA_CONTEXT): spend only leftover budget on
-	// directory and guide listing, reserving headroom for post-invoke Prepare.
-	collectOptionalAreaRead(ctx, run, nav, in, lang, declaredCallables)
+	// Phase 2 (Priority 3: SOURCE_AREA_CONTEXT): defer/skip lower-priority area
+	// work when Phase 1 already found a strictly enclosing structural unit for
+	// higher-priority SOURCE_READ_CONTEXT. For area-only reads, spend only
+	// leftover budget while reserving headroom for post-invoke Prepare.
+	if !hasEnclosingReadCandidate(parsed, fact.StartLine, fact.EndLine) {
+		collectOptionalAreaRead(ctx, run, nav, in, lang, declaredCallables)
+	}
+}
+
+func hasEnclosingReadCandidate(parsed *guidance.SourceNavParsedUnits, firstLine, lastLine int) bool {
+	if parsed == nil || firstLine < 1 || lastLine < firstLine {
+		return false
+	}
+	for _, u := range parsed.Units {
+		if u.FirstLine > 0 && u.FirstLine <= firstLine && u.LastLine >= lastLine &&
+			(u.FirstLine < firstLine || u.LastLine > lastLine) {
+			return true
+		}
+	}
+	return false
 }
 
 func collectOptionalAreaRead(

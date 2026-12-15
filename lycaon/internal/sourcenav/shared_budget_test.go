@@ -236,7 +236,7 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 	}
 }
 
-func TestPrepareDeliversPreparsedReadContextWhenAreaOvershootsBudget(t *testing.T) {
+func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
 	t.Parallel()
 
 	svc := sourcenav.NewService(nil, nil, nil)
@@ -251,16 +251,16 @@ func TestPrepareDeliversPreparsedReadContextWhenAreaOvershootsBudget(t *testing.
 		},
 	}
 
-	// CaptureWorkElapsed reached 26ms because lower-priority area work overshot
-	// after Phase 1 already produced an authorized ParsedUnits. Prepare must still
-	// emit SOURCE_READ_CONTEXT from ParsedUnits without starting any new parsing.
+	// Once optional budget is exhausted, Prepare must never perform post-deadline
+	// evaluation even when valid cached ParsedUnits exist; it preserves only
+	// delivered-line settlement.
 	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
-		SessionID: "s-preparsed-overshoot",
+		SessionID: "s-no-post-deadline",
 		TurnID:    "t1",
 		CallerID:  "coordinator",
 		Observation: guidance.SourceNavObservation{
-			InvocationID:       "inv-overshoot",
-			CaptureWorkElapsed: sourcenav.DefaultForegroundBudget + time.Millisecond,
+			InvocationID:       "inv-exhausted-parsed",
+			CaptureWorkElapsed: sourcenav.DefaultForegroundBudget,
 			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "primary",
@@ -273,8 +273,11 @@ func TestPrepareDeliversPreparsedReadContextWhenAreaOvershootsBudget(t *testing.
 			}},
 		},
 	})
-	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("expected SOURCE_READ_CONTEXT from preparsed units, got ok=%v cand=%+v", ok, cand)
+	if !ok {
+		t.Fatalf("expected ok=true to preserve delivered-line settlement")
 	}
-	svc.Settle(cand, true, true)
+	if cand.HasNote() {
+		t.Fatalf("expected no post-deadline note when budget exhausted, got %+v", cand.Note)
+	}
+	svc.Settle(cand, true, false)
 }

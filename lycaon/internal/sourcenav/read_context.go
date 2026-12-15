@@ -109,7 +109,6 @@ func evaluateReadContext(
 	in EvaluateInput,
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
-	preparsedOnly bool,
 ) (readCandidate, bool) {
 	if len(in.Observation.Reads) == 0 {
 		return readCandidate{}, false
@@ -119,10 +118,10 @@ func evaluateReadContext(
 	invParsed := make(map[readParseKey][]repomap.StructuralUnit)
 
 	for _, w := range in.Observation.Reads {
-		if !preparsedOnly && ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return readCandidate{}, false
 		}
-		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, claimedReads, invParsed, preparsedOnly)
+		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, claimedReads, invParsed)
 		if !ok {
 			continue
 		}
@@ -141,7 +140,6 @@ func evaluateReadWindow(
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
 	invParsed map[readParseKey][]repomap.StructuralUnit,
-	preparsedOnly bool,
 ) (readCandidate, bool) {
 	if w.Clipped || w.FirstLine < 1 || w.LastLine < w.FirstLine {
 		return readCandidate{}, false
@@ -159,7 +157,7 @@ func evaluateReadWindow(
 	}
 	rel := filepath.ToSlash(w.Path)
 
-	units, ok := resolveReadWindowUnits(ctx, w, rel, invParsed, preparsedOnly)
+	units, ok := resolveReadWindowUnits(ctx, w, rel, invParsed)
 	if !ok || len(units) == 0 {
 		return readCandidate{}, false
 	}
@@ -241,7 +239,6 @@ func resolveReadWindowUnits(
 	w guidance.SourceNavReadWindow,
 	rel string,
 	invParsed map[readParseKey][]repomap.StructuralUnit,
-	preparsedOnly bool,
 ) ([]repomap.StructuralUnit, bool) {
 	key := readParseKey{rootID: w.RootID, viewID: w.ViewID, path: rel, revision: w.Revision}
 	if units, ok := invParsed[key]; ok {
@@ -268,7 +265,7 @@ func resolveReadWindowUnits(
 		invParsed[key] = units
 		return units, true
 	}
-	if preparsedOnly || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return nil, false
 	}
 	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)

@@ -930,9 +930,9 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	obs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, delivered, mapping, "resp-1", "del-md")
 	testutil.FailErr(t, "confirm delivered guide.md", err)
 
-	// Block directory policy checks until the lower-priority area sub-context
-	// expires (bounded with a fallback timer and explicit deadline check) so the
-	// test stays deterministic under load and can never hang if unbounded.
+	// Case A: partial read with a strictly enclosing structural unit skips
+	// lower-priority directory scanning completely so SOURCE_READ_CONTEXT stays
+	// well within the 25ms cap even when directory policy checks would be slow.
 	policyCalls := 0
 	var deadlineErr error
 	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
@@ -966,14 +966,14 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	if deadlineErr != nil {
 		t.Fatal(deadlineErr)
 	}
-	if policyCalls == 0 {
-		t.Fatalf("expected slow directory policy callback to be reached at least once")
+	if policyCalls != 0 {
+		t.Fatalf("expected enclosing SOURCE_READ_CONTEXT candidate to skip lower-priority area scan, got %d policy calls", policyCalls)
 	}
 	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
-		t.Fatalf("expected structural ParsedUnits captured before slow directory scan, got %+v", out.Facts.SourceNav.Reads)
+		t.Fatalf("expected structural ParsedUnits captured before area scan, got %+v", out.Facts.SourceNav.Reads)
 	}
 	if len(out.Facts.SourceNav.AreaReads) != 0 {
-		t.Fatalf("expected slow lower-priority directory scan to time out cleanly, got %+v", out.Facts.SourceNav.AreaReads)
+		t.Fatalf("expected no AreaReads when enclosing read candidate skipped area scan, got %+v", out.Facts.SourceNav.AreaReads)
 	}
 
 	svc := sourcenav.NewService(nil, nil, nil)
@@ -984,6 +984,29 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 		Observation: out.Facts.SourceNav,
 	})
 	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("expected SOURCE_READ_CONTEXT to survive slow directory scan, got ok=%v cand=%+v", ok, cand)
+		t.Fatalf("expected SOURCE_READ_CONTEXT within budget, got ok=%v cand=%+v", ok, cand)
+	}
+
+	// Case B: complete file read (no enclosing SOURCE_READ_CONTEXT candidate)
+	// runs lower-priority area scan under a bounded sub-deadline reserving
+	// headroom before the 25ms cap and exits cleanly when the policy check blocks.
+	fullMapping := toolcontract.StreamSourceMapping{
+		Source: pin, SourceStartByte: 0, SourceEndByte: int64(len(mdSrc)),
+		OutputStartByte: 0, OutputEndByte: int64(len(mdSrc)),
+	}
+	fullObs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, mdSrc, fullMapping, "resp-2", "del-md-full")
+	testutil.FailErr(t, "confirm full guide.md", err)
+	areaOut := &tools.ToolInvocationOut{}
+	areaRun := &programRun{tc: run.tc}
+	areaRun.tc.Effects.Out = areaOut
+	recordSourceNavReadDelivery(slowPolicyCtx, areaRun, pin, mdSrc, fullObs)
+	if deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
+	if policyCalls == 0 {
+		t.Fatalf("expected area-only read to reach directory policy callback")
+	}
+	if len(areaOut.Facts.SourceNav.AreaReads) != 0 {
+		t.Fatalf("expected blocked directory policy check to time out cleanly, got %+v", areaOut.Facts.SourceNav.AreaReads)
 	}
 }
