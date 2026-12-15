@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
@@ -42,6 +43,29 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
+	// The delivery path must forward the renderer output unchanged. A
+	// generated witness also catches prose injected by a delegated helper.
+	for _, variable := range []string{"one", "sibling_2"} {
+		witness := t.Name() + ":" + variable
+		var renders, checks int
+		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
+			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"workspace"},
+			Databases: func(context.Context, string) (portablepython.Databases, error) {
+				return portablepython.Databases{Order: []string{variable}, Validate: func(context.Context) error { checks++; return nil }}, nil
+			},
+			WorkspaceHelp: func(_ context.Context, root string) (string, error) {
+				renders++
+				if root != variable {
+					t.Fatal("help rebound to a different scope")
+				}
+				return witness, nil
+			},
+		})
+		testutil.FailErr(t, "probe help", err)
+		if out.Stdout != witness || renders != 1 || checks != 2 {
+			t.Fatalf("help delivery changed: %d renders, %d validations", renders, checks)
+		}
+	}
 	runner := &portablePythonRunner{boundary: f.Boundary}
 	commands := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	commands.SetPortablePython(py)

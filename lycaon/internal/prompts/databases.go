@@ -38,9 +38,33 @@ type DatabaseCandidate struct {
 	Writable                                   bool
 }
 
+// DatabaseClaim is the only database fact exposed on a workspace row.
+// Operand and PythonVariable are already quoted for their respective runtimes.
 type DatabaseClaim struct {
-	Operand  string
-	Writable bool
+	Operand, Namespace, PythonVariable     string
+	Writable, Purpose, Save, List, Example bool
+}
+
+func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseClaim {
+	f := DatabaseClaim{Operand: c.Operand, Writable: writable && c.Writable}
+	if !first {
+		return f
+	}
+	f.Purpose = c.Discovery == DatabasePurpose
+	if c.Discovery == DatabaseWorked {
+		f.Namespace = c.Namespace
+		f.List = reader.CanReachProgram("ls")
+		f.Example = len(c.Operand) <= 44
+		if c.Python && len(c.Variable) <= 24 && slices.Contains(reader.Offered(), "python") {
+			f.PythonVariable = strconv.Quote(c.Variable)
+		}
+	}
+	return f
+}
+
+// WorkspacePythonFacts supplies the same authorized operand to package help.
+func WorkspacePythonFacts(variable string) map[string]any {
+	return map[string]any{"workspace_variable": strconv.Quote(variable)}
 }
 
 // DatabaseClaims applies the actual request's projected command effects. The
@@ -61,29 +85,17 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || c.Profile != reader.ProfileID() || c.RootID == "" || c.RootID != row["id"] || c.Variable == "" || c.Variable != row["variable"] || c.RootGeneration != src["database_root_generation"] || c.Label != row["label"] || c.Operand == "" || c.Namespace == "" || row["requires_exact_approval"] == true {
 			continue
 		}
-		claim := DatabaseClaim{Operand: c.Operand, Writable: writable && c.Writable}
+		claim := c.claim(reader, writable, first < 0)
 		row["database"] = claim
 		if first < 0 {
 			first = i
 		}
 		anyWrite = anyWrite || claim.Writable
 	}
-	if first >= 0 {
-		row := out[first]
-		c := rows[first]["database_candidate"].(DatabaseCandidate)
-		if c.Discovery == DatabasePurpose {
-			row["database_purpose"] = true
-		}
-		if c.Discovery != DatabaseWorked {
-			return out
-		}
-		row["database_namespace"] = c.Namespace
-		row["database_save"] = anyWrite
-		row["database_list"] = reader.CanReachProgram("ls")
-		row["database_example"] = len(c.Operand) <= 44
-		if c.Python && len(c.Variable) <= 24 && c.Variable != "" && c.Variable == row["variable"] && slices.Contains(reader.Offered(), "python") {
-			row["database_python"] = strconv.Quote(c.Variable)
-		}
+	if first >= 0 && anyWrite {
+		f := out[first]["database"].(DatabaseClaim)
+		f.Save = f.Namespace != ""
+		out[first]["database"] = f
 	}
 	return out
 }
@@ -156,7 +168,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.
 func ClearDatabaseClaims(row map[string]any) {
-	for _, key := range []string{"database_root_generation", "database_candidate", "database", "database_namespace", "database_purpose", "database_example", "database_sql", "database_save", "database_list", "database_python"} {
+	for _, key := range []string{"database_root_generation", "database_candidate", "database"} {
 		delete(row, key)
 	}
 }

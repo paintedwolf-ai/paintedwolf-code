@@ -44,7 +44,7 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save, 
 		if shown && (claim.Operand != root.operand || claim.Writable != (save && root.save)) {
 			return fmt.Errorf("root %d has wrong binding or mode", i)
 		}
-		example, present := row["database_example"].(bool)
+		example, present := claim.Example, claim.Namespace != ""
 		if present != (shown && first && worked) || example != (present && len(root.operand) <= 44) {
 			return fmt.Errorf("root %d has wrong worked binding", i)
 		}
@@ -115,8 +115,8 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 
 				first := true
 				for i, row := range projected {
-					code, _ := row["database_python"].(string)
-					_, shown := row["database"].(prompts.DatabaseClaim)
+					claim, shown := row["database"].(prompts.DatabaseClaim)
+					code := claim.PythonVariable
 					if strings.Contains(rendered, roots[i].operand) != shown {
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
@@ -124,10 +124,10 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					if (code != "") != want || want && (code != `"`+refs[i].Variable+`"` || !strings.Contains(rendered, "workspace.connect("+code+")")) {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
-					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != (row["database_example"] == true) {
+					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != claim.Example {
 						return fmt.Errorf("database projection %s omitted executable example", label)
 					}
-					if (row["database_purpose"] == true) != (shown && first && arm == prompts.DatabasePurpose) {
+					if claim.Purpose != (shown && first && arm == prompts.DatabasePurpose) {
 						return fmt.Errorf("database purpose mismatched %s", label)
 					}
 					first = first && !shown

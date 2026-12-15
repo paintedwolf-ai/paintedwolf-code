@@ -43,7 +43,16 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 	if views.get("unrelated", "chat", dir, nil) != nil {
 		t.Fatal("changed session inherited another directory")
 	}
-	testutil.FailErr(t, "dispose", service.DisposeDatabases(ctx, "parent"))
+	testutil.FailErr(t, "dispose with held lease", frame.Guard(ctx, []string{key}, func() error {
+		testutil.FailErr(t, "dispose", service.DisposeDatabases(ctx, "parent"))
+		if unlock, err := views.clear(ctx, "chat", nil); unlock != nil || !errors.Is(err, workspace.ErrBusy) {
+			t.Fatalf("pending release authorized clear: %v", err)
+		}
+		if views.get("parent", "chat", dir, nil) != nil {
+			t.Fatal("pending release replaced owner")
+		}
+		return nil
+	}))
 	if _, err := original.Capture(ctx, inventory, scope); !errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("retired capture: %v", err)
 	}

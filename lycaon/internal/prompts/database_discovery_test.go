@@ -1,6 +1,8 @@
 package prompts_test
 
 import (
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,8 +57,9 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 					t.Fatal("template variables leaked or mutated the cached root identity")
 				}
 				_, visible := row["database"]
-				_, teaching := row["database_namespace"]
-				_, py := row["database_python"]
+				claim, _ := row["database"].(prompts.DatabaseClaim)
+				teaching := claim.Namespace != ""
+				py := claim.PythonVariable != ""
 				if visible != (arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || teaching != (arm == prompts.DatabaseWorked) || py != teaching {
 					t.Fatal("incorrect arm", arm, row)
 				}
@@ -147,6 +150,35 @@ func TestDatabaseProjectionPrivateMetadata(t *testing.T) {
 			if len(row) != 5 {
 				t.Fatal("mutated cached input")
 			}
+		}
+	}
+}
+
+// Guard the delivered values rather than the spelling or implementation
+// of the producer. Extra keys, stale operands, copy and delegated strings
+// all violate the same contract, including those assembled from constants.
+func TestDatabaseClaimOrigins(t *testing.T) {
+	plan := toolsurface.Compile([]string{"command", "python"}, nil)
+	profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: toolcontract.AllCommandEffects()}
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: "agent"}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
+	testutil.FailErr(t, "reader", err)
+	for i, v := range []string{"x", "src_2", "a\"b", "c\\d", "folder_" + strings.Repeat("z", 32)} {
+		label := "root_" + strconv.Itoa(i+1)
+		ns := "db_" + strconv.Itoa(i+2)
+		operand := `"$` + ns + "/" + label + `.db"`
+		candidate := prompts.DatabaseCandidate{RootID: "id", RootGeneration: 1, Label: label, Variable: v, Python: true, Namespace: ns, Operand: operand, Writable: true, Profile: profile.ID, Discovery: prompts.DatabaseWorked}
+		input := map[string]any{"id": "id", "label": label, "variable": v, "database_root_generation": int64(1), "database_candidate": candidate}
+		got := prompts.DatabaseClaims(reader, []map[string]any{input})[0]
+		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, List: reader.CanReachProgram("ls"), Example: true}
+		if len(v) <= 24 {
+			claim.PythonVariable = strconv.Quote(v)
+		}
+		want := map[string]any{"id": "id", "label": label, "variable": v, "database": claim}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("unexpected facts for %q: %#v", v, got)
+		}
+		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(v), map[string]any{"workspace_variable": strconv.Quote(v)}) {
+			t.Fatalf("wrong help operand for %q", v)
 		}
 	}
 }

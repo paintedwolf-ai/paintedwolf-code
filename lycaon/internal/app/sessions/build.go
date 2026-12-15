@@ -51,7 +51,7 @@ type Dependencies struct {
 }
 
 // Build creates the session manager, prompt engine, and crash recovery handlers.
-func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
+func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) {
 	if configdir.IsHarnessChannel() && deps.Providers.Service != nil {
 		preparation, err := harnessfixture.NewPreludeController(deps.Storage.Directory, deps.Storage.Sessions.Transcript)
 		if err != nil {
@@ -149,7 +149,9 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	complete := false
 	defer func() {
 		if !complete {
-			_ = mgr.Workspace.CloseDatabases()
+			if err := mgr.Workspace.CloseDatabases(); err != nil {
+				buildErr = errors.Join(buildErr, err)
+			}
 		}
 	}()
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
