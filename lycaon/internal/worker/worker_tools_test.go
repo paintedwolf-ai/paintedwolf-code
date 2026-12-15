@@ -115,12 +115,20 @@ func (f *workerToolsFixture) run(t *testing.T, tool, call string, args map[strin
 	return out, err
 }
 
+func (f *workerToolsFixture) observedRoster(t *testing.T) tools.TurnWorkerRoster {
+	t.Helper()
+	aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe worker roster", err)
+	return tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
+}
+
 func (f *workerToolsFixture) runOut(t *testing.T, tool, call string, args map[string]any) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
 	effects := &tools.ToolInvocationOut{}
 	out, err := f.reg.Run(t.Context(), tool, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: call},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: f.observedRoster(t)},
 		Effects:  tools.InvocationEffects{Out: effects},
 	})
 	return out, effects, err
@@ -747,6 +755,7 @@ func TestInstructWorkerComposesAssignmentPrompt(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-fail"},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: f.observedRoster(t)},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 	if _, err := reg.Run(t.Context(), InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "check retries"}, tctx); err == nil {
@@ -810,6 +819,7 @@ func TestInstructWorkerQueuedStatesWorkerCardFact(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-queued"},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: f.observedRoster(t)},
 		Effects:  tools.InvocationEffects{Out: effects},
 	}
 	_, err := f.reg.Run(t.Context(), InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "also check imports"}, tctx)
@@ -939,6 +949,29 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		var staleErr *workerops.StaleRoundError
 		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "first instruction"}, ctxRoundless); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundChanged || staleErr.ExpectedRound != 0 || staleErr.ActualRound != 1 {
 			t.Fatalf("roundless->round1 err = %v, want StaleRoundChanged(expected=0, actual=1)", err)
+		}
+	})
+
+	t.Run("zero TurnWorkerRoster fails closed and leaves durable state unchanged", func(t *testing.T) {
+		t.Parallel()
+		f := newWorkerToolsFixture(t)
+		f.deliver(t, "job-1")
+		jobsBefore := countJobs(t, f.db)
+		zeroCtx := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-zero-roster"},
+			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		}
+		var staleErr *workerops.StaleRoundError
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unobserved steer"}, zeroCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnreadable || staleErr.ActualRound != 1 {
+			t.Fatalf("zero roster err = %v, want StaleRoundUnreadable(actual=1)", err)
+		}
+		if got := countJobs(t, f.db); got != jobsBefore {
+			t.Fatalf("zero roster rejection enqueued job: count=%d want %d", got, jobsBefore)
+		}
+		rounds, err := f.records.Rounds(ctx, f.coord, f.workerID)
+		testutil.FailErr(t, "rounds after zero-roster reject", err)
+		if len(rounds) != 1 {
+			t.Fatalf("zero roster rejection changed rounds count=%d want 1", len(rounds))
 		}
 	})
 }

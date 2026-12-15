@@ -291,8 +291,10 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	testutil.FailErr(t, "close w6", err)
 	var ref *workerops.Refusal
 	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-call-6"), workerops.Instruction{
-		Worker:       "w6",
-		Instructions: "too late",
+		Worker:        "w6",
+		Instructions:  "too late",
+		RoundCheck:    workerops.RoundCheckExact,
+		ExpectedRound: 1,
 	}, makeEnqueue("unused-w6")); !errors.As(err, &ref) {
 		t.Fatalf("closed worker err = %v, want *workerops.Refusal", err)
 	}
@@ -316,4 +318,94 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 
 	// Silence unused import check for db.
 	_ = db.NullString
+}
+
+func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+
+	// 1. Legitimate newly created roundless worker (ordinal 0) is observed with
+	// ExpectedRound=0 and allowed to start round 1.
+	aff0, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{})
+	testutil.FailErr(t, "affordances roundless", err)
+	if got, ok := aff0.ObservedRounds["surveyor"]; !ok || got != 0 {
+		t.Fatalf("roundless worker ObservedRounds = %+v, want surveyor:0", aff0.ObservedRounds)
+	}
+	r1, err := f.svc.Instruct(ctx, f.coord, op("start-roundless"), workerops.Instruction{
+		Worker:        "surveyor",
+		Instructions:  "first round on newly created worker",
+		RoundCheck:    workerops.RoundCheckExact,
+		ExpectedRound: 0,
+	}, f.enqueue("job-r1"))
+	testutil.FailErr(t, "instruct roundless worker", err)
+	if r1.Outcome != workerops.OutcomeStarted || r1.Round != 1 || r1.JobID != "job-r1" {
+		t.Fatalf("roundless receipt = %+v, want started round 1 job-r1", r1)
+	}
+
+	// Settle round 1 so the worker is idle at ordinal 1 and ready for round 2.
+	f.jobs["job-r1"].Status = api.WorkerStatusComplete
+	f.jobs["job-r1"].Result = &api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}
+	_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-r1'`)
+	testutil.FailErr(t, "complete job-r1", err)
+	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-r1', 'job-r1', 'complete', ?)`,
+		timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(t, "insert res-r1", err)
+	_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+		SettledAt: db.NullString(timelayout.Format(time.Now().UTC())), JobID: "job-r1",
+	})
+	testutil.FailErr(t, "settle job-r1", err)
+
+	// 2. Rejected observation modes (zero value, unknown enum, absent, unreadable,
+	// stale) must all fail closed with zero durable state mutation.
+	rejectCases := []struct {
+		name       string
+		opID       string
+		check      workerops.RoundCheck
+		expected   int64
+		wantReason workerops.StaleRoundReason
+	}{
+		{name: "zero_value_unobserved", opID: "rej-zero", check: workerops.RoundCheckUnobserved, wantReason: workerops.StaleRoundUnreadable},
+		{name: "unknown_enum", opID: "rej-unknown", check: workerops.RoundCheck(99), wantReason: workerops.StaleRoundUnreadable},
+		{name: "absent", opID: "rej-absent", check: workerops.RoundCheckAbsent, wantReason: workerops.StaleRoundUnobserved},
+		{name: "unreadable", opID: "rej-unreadable", check: workerops.RoundCheckUnreadable, wantReason: workerops.StaleRoundUnreadable},
+		{name: "stale_round", opID: "rej-stale", check: workerops.RoundCheckExact, expected: 0, wantReason: workerops.StaleRoundChanged},
+	}
+	enqueuedBefore := len(f.enqueued)
+	for _, tc := range rejectCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stale *workerops.StaleRoundError
+			_, err := f.svc.Instruct(ctx, f.coord, op(tc.opID), workerops.Instruction{
+				Worker:        "surveyor",
+				Instructions:  "must not mutate",
+				RoundCheck:    tc.check,
+				ExpectedRound: tc.expected,
+			}, f.enqueue("job-should-not-run-"+tc.name))
+			if !errors.As(err, &stale) || stale.Reason != tc.wantReason || stale.ActualRound != 1 {
+				t.Fatalf("%s: err = %v, want StaleRoundError(reason=%q, actual=1)", tc.name, err, tc.wantReason)
+			}
+			if len(f.enqueued) != enqueuedBefore {
+				t.Fatalf("%s: rejected instruction enqueued a job (%d vs %d)", tc.name, len(f.enqueued), enqueuedBefore)
+			}
+			rounds, rErr := f.records.Rounds(ctx, f.coord, f.workerID)
+			testutil.FailErr(t, "rounds after reject", rErr)
+			if len(rounds) != 1 {
+				t.Fatalf("%s: rejected instruction changed rounds count to %d, want 1", tc.name, len(rounds))
+			}
+			if _, _, ok, opErr := f.records.Operation(ctx, f.coord, tc.opID); opErr != nil || ok {
+				t.Fatalf("%s: rejected instruction recorded operation receipt (ok=%v, err=%v)", tc.name, ok, opErr)
+			}
+		})
+	}
+
+	// 3. Matching observed round 1 succeeds and advances to round 2.
+	r2, err := f.svc.Instruct(ctx, f.coord, op("start-round-2"), workerops.Instruction{
+		Worker:        "surveyor",
+		Instructions:  "second round with matching observation",
+		RoundCheck:    workerops.RoundCheckExact,
+		ExpectedRound: 1,
+	}, f.enqueue("job-r2"))
+	testutil.FailErr(t, "instruct round 1 -> 2", err)
+	if r2.Outcome != workerops.OutcomeStarted || r2.Round != 2 || r2.JobID != "job-r2" {
+		t.Fatalf("round 2 receipt = %+v, want started round 2 job-r2", r2)
+	}
 }

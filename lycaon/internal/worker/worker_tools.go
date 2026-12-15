@@ -92,6 +92,8 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			} else {
 				in.RoundCheck = workerops.RoundCheckAbsent
 			}
+		default:
+			in.RoundCheck = workerops.RoundCheckUnreadable
 		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")

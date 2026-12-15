@@ -17,8 +17,9 @@ import (
 type RoundCheck uint8
 
 const (
-	// RoundCheckNone leaves direct non-turn callers without turn-compiled roster observation unconstrained.
-	RoundCheckNone RoundCheck = iota
+	// RoundCheckUnobserved (zero value) fails closed when no turn-compiled
+	// worker roster observation was supplied.
+	RoundCheckUnobserved RoundCheck = iota
 	// RoundCheckExact requires the worker's latest round ordinal to equal ExpectedRound (including 0 for roundless).
 	RoundCheckExact
 	// RoundCheckAbsent rejects a worker that was not present when the turn was compiled.
@@ -62,18 +63,19 @@ func validateObservedRound(snap Snapshot, in Instruction) error {
 		actual = latest.Ordinal
 	}
 	switch in.RoundCheck {
-	case RoundCheckNone:
-		return nil
-	case RoundCheckUnreadable:
-		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
-	case RoundCheckAbsent:
-		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnobserved, ActualRound: actual}
 	case RoundCheckExact:
 		if actual != in.ExpectedRound {
 			return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundChanged, ExpectedRound: in.ExpectedRound, ActualRound: actual}
 		}
+		return nil
+	case RoundCheckAbsent:
+		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnobserved, ActualRound: actual}
+	case RoundCheckUnreadable:
+		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
+	default:
+		// Zero value (RoundCheckUnobserved) and unknown enum values fail closed.
+		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
 	}
-	return nil
 }
 
 // AffordanceScope binds derived worker controls to the active intent and
