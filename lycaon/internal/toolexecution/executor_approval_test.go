@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -495,12 +496,10 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 
 	reg := tools.NewDefaultRegistry()
-	if err := reg.Register("write", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		if err := reviewWriteFixture(ctx, args, tc); err != nil {
-			return "", err
-		}
-		t.Fatal("tool must not run without checkpoint manager")
-		return "", nil
+	var calls atomic.Int32
+	if err := reg.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		calls.Add(1)
+		return "unexpected invocation", nil
 	}); err != nil {
 		testutil.FailErr(t, "register write", err)
 	}
@@ -514,8 +513,9 @@ func TestExecutorCheckpointManagerNotConfigured(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "sess-1",
 			Agent: "implement"},
 	})
-	if err == nil || !strings.Contains(err.Error(), "checkpoints not configured") {
-		t.Fatalf("err = %v want checkpoints not configured", err)
+	rejected := toolrejection.AsToolReject(err)
+	if calls.Load() != 0 || rejected == nil || rejected.Code != isolation.CodeApprovalUnavailable || !rejected.BeforeEffect {
+		t.Fatalf("missing approval gate must reject before invoking write: calls=%d rejection=%+v err=%v", calls.Load(), rejected, err)
 	}
 }
 
