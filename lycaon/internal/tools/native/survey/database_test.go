@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -271,8 +272,18 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				} else {
 					initial, err := source.Load(t.Context(), []string{"definitions"})
 					testutil.FailErr(t, "initial delivery", err)
-					if len(initial.Tables["definitions"]) != len(docs.drafts)+1 {
-						t.Fatalf("missing initial definitions %+v", initial)
+					wantFunctions := map[string]string{"disk.py": "published"}
+					if len(docs.drafts) != 0 {
+						wantFunctions["open.py"] = "live"
+					}
+					functions := map[string]string{}
+					for _, row := range initial.Tables["definitions"] {
+						if row[3] == "function" {
+							functions[row[4].(string)] = row[1].(string)
+						}
+					}
+					if !maps.Equal(functions, wantFunctions) {
+						t.Fatalf("initial functions %v, want %v", functions, wantFunctions)
 					}
 					change()
 				}
