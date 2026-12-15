@@ -271,17 +271,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum: [read_only, db_transaction, journaled_mutation, durable_job, effect_attempt, ephemeral_control]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationLifecycle"
         reversibility:
-          type: string
-          enum: [reversible, recoverable, irreversible]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationReversibility"
         evidence_policy:
-          type: string
-          enum: [result, commit, journal, job, attempt, control]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationEvidencePolicy"
         recovery_policy:
-          type: string
-          enum: [none, owner, journal, resume, abandon]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationRecoveryPolicy"
         status:
           $ref: "#/components/schemas/InvocationStatus"
         invoked:
@@ -445,6 +445,14 @@ components:
             `wait %1`). Present only with state parked.
     InvocationStatus:
       $ref: ../invocation-status.generated.yaml#/components/schemas/InvocationStatus
+    InvocationLifecycle:
+      $ref: ../invocation-lifecycle.generated.yaml#/components/schemas/InvocationLifecycle
+    InvocationReversibility:
+      $ref: ../invocation-reversibility.generated.yaml#/components/schemas/InvocationReversibility
+    InvocationEvidencePolicy:
+      $ref: ../invocation-evidence-policy.generated.yaml#/components/schemas/InvocationEvidencePolicy
+    InvocationRecoveryPolicy:
+      $ref: ../invocation-recovery-policy.generated.yaml#/components/schemas/InvocationRecoveryPolicy
     SourceVerdict:
       $ref: ../source-verdict.generated.yaml#/components/schemas/SourceVerdict
     InvocationReceiptList:
