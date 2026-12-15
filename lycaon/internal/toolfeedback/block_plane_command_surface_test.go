@@ -42,7 +42,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 			reject: &toolrejection.ToolReject{Code: "COMMAND_IN_FLIGHT", Data: map[string]any{
 				"handles": []string{"command-1"}, "handles_text": "command-1",
 			}},
-			want: []string{"command-1", "command_output"},
+			want: []string{"command-1", "job.output"},
 		},
 		{
 			tool: "command",
@@ -81,7 +81,7 @@ func TestCommandSurfaceRejectsRenderGuidance(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.reject.Code, func(t *testing.T) {
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "command_output", "command_stop"}))
+			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{tc.tool, "recall", "command_stop"}).WithRecallViews(map[string]bool{"job.output": true}))
 			err := bp.RejectObservation(ctx, tc.tool, "implement", map[string]any{}, tc.reject)
 			if err == nil {
 				t.Fatalf("%s produced no Decision — the agent would receive the bare code", tc.reject.Code)
@@ -173,24 +173,34 @@ func TestDuplicateCommandRecoveryRequiresOfferedControlsAndObservedExit(t *testi
 	for _, tool := range []string{"command", "verify"} {
 		for offered := 0; offered < 4; offered++ {
 			names := []string{}
+			var views map[string]bool
 			if offered&1 != 0 {
-				names = append(names, "command_output")
+				names = append(names, "recall")
+				views = map[string]bool{"job.output": true}
 			}
 			if offered&2 != 0 {
 				names = append(names, "command_stop")
 			}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+			reach := toolreach.Offered(names)
+			if views != nil {
+				reach = reach.WithRecallViews(views)
+			}
+			ctx := toolreach.WithRequest(t.Context(), reach)
 			err := bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{
-				Code: "COMMAND_DUPLICATE_RUNNING", Data: map[string]any{"handles_text": "command-1", "can_command_output": true, "can_command_stop": true},
+				Code: "COMMAND_DUPLICATE_RUNNING", Data: map[string]any{"handles_text": "command-1"},
 			})
 			if err == nil {
 				t.Fatal("duplicate command was not rejected")
 			}
 			text := err.Error()
-			for i, name := range []string{"command_output", "command_stop"} {
-				if strings.Contains(text, "`"+name+"(") != (offered&(1<<i) != 0) {
-					t.Errorf("%s offered=%v: %s", name, names, text)
-				}
+			if strings.Contains(text, "command_output") {
+				t.Errorf("retired command_output rendered for offered=%v: %s", names, text)
+			}
+			if strings.Contains(text, "job.output") != (offered&1 != 0) {
+				t.Errorf("job.output offered=%v: %s", names, text)
+			}
+			if strings.Contains(text, "`command_stop(") != (offered&2 != 0) {
+				t.Errorf("command_stop offered=%v: %s", names, text)
 			}
 			for _, required := range []string{"command-1"} {
 				if !strings.Contains(text, required) {
