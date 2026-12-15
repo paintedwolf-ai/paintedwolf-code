@@ -50,6 +50,7 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 	}
 
 	var outputs []outputFile
+	schemaOutputs := map[string]int{}
 	for _, e := range enums {
 		if e.projectsToOpenAPI() {
 			openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
@@ -80,6 +81,27 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		if e.StateMachine != nil {
 			tsPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.TSFile))
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
+		}
+
+		for _, rel := range e.ToolSchemas {
+			schemaPath := filepath.Join(absRoot, filepath.FromSlash(rel))
+			// Multiple independent domains can project onto one schema. Build
+			// one staged file, carrying forward every preceding projection.
+			index, exists := schemaOutputs[schemaPath]
+			if !exists {
+				source, err := os.ReadFile(schemaPath) // #nosec G304 -- vocabulary-declared repository path
+				if err != nil {
+					return nil, err
+				}
+				index = len(outputs)
+				schemaOutputs[schemaPath] = index
+				outputs = append(outputs, outputFile{path: schemaPath, body: source, hint: "tool schema " + rel})
+			}
+			schemaBody, err := renderToolSchemaEnum(e, outputs[index].body)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", rel, err)
+			}
+			outputs[index].body = schemaBody
 		}
 
 		if e.TSGroups != nil {
@@ -119,6 +141,16 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "vocab-groups.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: body, hint: "Den vocabulary groups"})
 	}
+
+	vocabJSON, err := renderVocabCatalogJSON(enums)
+	if err != nil {
+		return nil, err
+	}
+	outputs = append(outputs, outputFile{
+		path: filepath.Join(absRoot, "schemas", "wire_vocabularies.generated.json"),
+		body: vocabJSON,
+		hint: "JSON wire vocabulary catalog",
+	})
 	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})

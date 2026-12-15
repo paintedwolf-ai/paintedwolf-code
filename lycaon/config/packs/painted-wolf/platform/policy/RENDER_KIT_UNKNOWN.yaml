@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - render_view
-requires_facts: [paintedwolf.rejection_code, paintedwolf.render_kit_available, paintedwolf.render_kit_kind, paintedwolf.render_kit_suggestions, paintedwolf.unknown_target]
+requires_facts: [paintedwolf.rejection_code, paintedwolf.render_kit_available, paintedwolf.render_kit_kind, paintedwolf.render_kit_suggestions]
 when: paintedwolf.rejection_code == "RENDER_KIT_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable

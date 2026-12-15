@@ -98,7 +98,7 @@ func TestDisplayExtentMatchesTheProjectionItMeasures(t *testing.T) {
 	document, err := New(api.SourceComparisonSide{Content: before}, api.SourceComparisonSide{Content: after}, nil)
 	testutil.FailErr(t, "prepare comparison", err)
 	for _, mode := range api.AllSourceComparisonDisplayModeValues() {
-		if !ValidDisplayMode(mode) {
+		if _, ok := displayModes[mode]; !ok {
 			t.Fatalf("display mode %s has no declared layout", mode)
 		}
 		projection, err := document.Project(t.Context(), mode, nil, nil)
@@ -120,7 +120,10 @@ func TestDisplayExtentMatchesTheProjectionItMeasures(t *testing.T) {
 	if _, err := document.DisplayExtent(t.Context(), "sideways"); !errors.Is(err, ErrMode) {
 		t.Fatalf("unknown mode err = %v", err)
 	}
-	if _, err := document.Project(t.Context(), "sideways", nil, nil); !errors.Is(err, ErrMode) || ValidDisplayMode("sideways") {
+	if _, err := document.Project(t.Context(), "sideways", nil, nil); !errors.Is(err, ErrMode) {
 		t.Fatalf("unknown mode projected: %v", err)
+	}
+	if _, ok := displayModes["sideways"]; ok {
+		t.Fatal("unknown mode present in displayModes")
 	}
 }

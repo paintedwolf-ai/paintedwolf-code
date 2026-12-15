@@ -1,3 +1,4 @@
+import { COMMAND_SCOPE, COMMAND_SCOPES } from "../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import { isNativeUIHandlerId } from "../contributions/native-ui-handlers.generated.ts";
 import {
@@ -293,25 +294,18 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 /** Ask choice controls borrow whichever command runs the composer send. */
 const COMPOSER_SEND_HANDLER = "composer.send";
 
-const SCOPE_RANK: Record<CommandScope, number> = {
-  overlay: 4,
-  composer: 3,
-  files: 2,
-  global: 1,
-};
-
 function scopeAllowed(
   scope: CommandScope,
   ctx: DispatcherContext,
 ): boolean {
   switch (scope) {
-    case "overlay":
+    case COMMAND_SCOPE.OVERLAY:
       return ctx.overlayActive;
-    case "composer":
+    case COMMAND_SCOPE.COMPOSER:
       return ctx.composerFocused;
-    case "files":
+    case COMMAND_SCOPE.FILES:
       return ctx.filesStageActive;
-    case "global":
+    case COMMAND_SCOPE.GLOBAL:
       return true;
   }
 }
@@ -337,8 +331,8 @@ function bestAllowed<T extends ScopedBinding>(
       best = c;
       continue;
     }
-    const rank = SCOPE_RANK[c.scope] ?? 0;
-    const bestRank = SCOPE_RANK[best.scope] ?? 0;
+    const rank = COMMAND_SCOPES.indexOf(c.scope);
+    const bestRank = COMMAND_SCOPES.indexOf(best.scope);
     if (rank > bestRank) {
       best = c;
       ambiguous = false;
@@ -388,7 +382,7 @@ function bindingAcceptsTarget(
   target: EventTarget | null | undefined,
 ): boolean {
   const editingInput = isEditableTarget(target ?? null);
-  if (editingInput && binding.scope === "files" && contributionCommand(binding.commandId)?.category === "editing") {
+  if (editingInput && binding.scope === COMMAND_SCOPE.FILES && contributionCommand(binding.commandId)?.category === "editing") {
     const element = target as HTMLElement;
     if (typeof element.closest !== "function" || !element.closest(".cm-content")) return false;
   }

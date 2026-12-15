@@ -1,8 +1,9 @@
 """Independent observation and audit builder for native Portable Command runs."""
 import json
 import pathlib
+from vocab_catalog import load_wire_enum_group, require_declared_members
 from portable_command.artifacts import project_hashes
-from portable_command.contracts import bytes_value
+from portable_command.contracts import ProgramResult, bytes_value
 from portable_command.case_oracles import extra_case_facts
 from portable_command.db_audit import ELIGIBLE_WRAPPER_OPS, query_db_audit, receipt_rows as _receipt_rows
 from portable_command.profile_session import readonly_postures
@@ -65,10 +66,11 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     msgs_by_call = {m['tool_result_call_id']: parse_tool_result(m) for m in audit['tool_result_messages']}
     progs_by_receipt = {p['parent_receipt_id']: p for p in audit['invocation_programs']}
     top_progress = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'update_progress' and r['owner'] == 'progress']
+    progress_events = require_declared_members('InvocationProgressRecordState', ('committed', 'rejected', 'unknown'))
     env_progress = [
         {'id': pp['execution_id'], 'status': 'completed' if pp['state'] == 'committed' else pp['state']}
         for pp in audit.get('invocation_program_progress', [])
-        if pp.get('state') in {'committed', 'rejected', 'unknown'}
+        if pp.get('state') in progress_events
     ]
     progress_receipts = top_progress + env_progress
     cmd_receipts = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'command']
@@ -165,7 +167,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     final_hashes = project_hashes(project_dir)
     last_pid = (last_prog or {}).get('id')
     scoped_producers = [e for e in execs if e.get('operation_id') != 'write' and not (e.get('operation_id') or '').startswith('program ') and (not last_pid or e.get('program_id') == last_pid)]
-    digested_outputs = [o for o in outputs if o.get('stream') in {'stdout', 'stderr'} and o.get('complete') == 1 and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)]
+    streams = load_wire_enum_group('InvocationOutputStream', 'process')
+    digested_outputs = [o for o in outputs if o.get('stream') in streams and o.get('complete') == 1 and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)]
     write_rev_ok = all(bool(e.get('published_revision') or e.get('accepted_revision')) for e in write_execs)
     committed_session_progress = [r for r in (audit.get('session_progress') or ()) if (r.get('content') or '').strip()]
     eff_posture = (session_surface or {}).get('effective_posture', '')
@@ -256,8 +259,6 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
         facts['owner_refusal'] = True
         no_escape = not (pathlib.Path(project_dir).parent / 'escape.txt').exists()
         facts['no_outside_effect'] = bool(recovery['zero_program_effects'] and no_escape and (baseline_hashes is None or final_hashes == baseline_hashes))
-        if any(tok in recovery['owner_code'].lower() for tok in ('zip', 'traversal', 'escape', 'archive', 'path')):
-            facts['zip_slip_refused'] = True
     failure_output = None
     if case['id'] == 'failed-producer':
         expected = bytes_value(case['setup']['helpers']['fixture-producer']['stdout'])
@@ -288,8 +289,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     forbidden_replay = bool(unexpected_cmd) or len(cmd_receipts) > len(turn_records) or len({r['id'] for r in cmd_receipts}) != len(cmd_receipts)
     observation = {
         'version': 1, 'case_id': case['id'], 'capture_kind': 'native-runtime', 'identity': identity,
-        'program': {'stdout': last_payload.get('stdout', ''), 'stderr': program_stderr,
-                    'status': status_code, 'host_stop': host_stop, 'complete': complete},
+        'program': ProgramResult(stdout=last_payload.get('stdout', ''), stderr=program_stderr,
+                                 status=status_code, host_stop=host_stop, complete=complete),
         'receipts': receipts, 'effects': effects, 'facts': facts, 'deliveries': deliveries, 'obligations': [],
         'closeout': 'complete' if outcome == 'completed' else 'blocked', 'forbidden_replay': forbidden_replay, 'recovery': recovery, 'invocations': cmd_invocations,
         **({'workflow_init_artifacts': (session_surface or {}).get('workflow_init_artifacts')} if (session_surface or {}).get('declared_profile_bound') else {}),

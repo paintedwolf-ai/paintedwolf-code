@@ -13,12 +13,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	_ "golang.org/x/image/webp"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/promptattach/format"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -36,25 +36,10 @@ type WorkspaceImage struct {
 // caller accepts no workspace paths.
 type WorkspaceImageReader func(ctx context.Context, ref string) (WorkspaceImage, error)
 
-// workspaceImageMimes are the file types a decision card previews from the
-// workspace; each is checked by its decoder before it is stored.
-var workspaceImageMimes = map[string]string{
-	".svg":  "image/svg+xml",
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".webp": "image/webp",
-	".gif":  "image/gif",
-}
-
-func workspaceImageFormats() []string {
-	return []string{"image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"}
-}
-
 func workspaceUnsupported(ref, mime, reason string) error {
 	return askUserReject(policycode.AskUserArtifactUnsupported, map[string]any{
 		"ref": ref, "reason": reason, "mime": mime,
-		"ask_artifact_mime": mime, "ask_artifact_formats": workspaceImageFormats(),
+		"ask_artifact_mime": mime, "ask_artifact_formats": format.WorkspaceImageFormats(),
 	})
 }
 
@@ -82,7 +67,7 @@ func WorkspaceImageReaderForBoundary(boundary *sandbox.Boundary, tctx tools.Tool
 		if info.IsDir() {
 			return WorkspaceImage{}, workspaceUnsupported(ref, "", "is_directory")
 		}
-		mime, ok := workspaceImageMimes[strings.ToLower(filepath.Ext(resolved.DisplayPath))]
+		mime, ok := format.WorkspaceImageMIME(filepath.Ext(resolved.DisplayPath))
 		if !ok {
 			return WorkspaceImage{}, workspaceUnsupported(ref, "", "unsupported_extension")
 		}

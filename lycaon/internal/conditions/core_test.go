@@ -32,6 +32,17 @@ func TestCoreWorkflowRunPredicates(t *testing.T) {
 	if err != nil || ok {
 		t.Fatalf("choice_transition_required = %v err=%v want false until the phase transition leaves", ok, err)
 	}
+	ok, err = reg.Evaluate("workflow_not_runnable", ec)
+	if err != nil || ok {
+		t.Fatalf("workflow_not_runnable(running) = %v err=%v want false", ok, err)
+	}
+	ok, err = reg.Evaluate("workflow_not_runnable", conditions.EvalContext{RunStatus: api.WorkflowRunStatusPaused})
+	if err != nil || !ok {
+		t.Fatalf("workflow_not_runnable(paused) = %v err=%v want true", ok, err)
+	}
+	if _, err := reg.Evaluate("workflow_not_runnable", conditions.EvalContext{RunStatus: api.WorkflowRunStatus("bogus")}); err == nil {
+		t.Fatal("workflow_not_runnable(bogus) = nil error, want fail-closed error")
+	}
 }
 
 func TestCoreUserFeedbackPredicates(t *testing.T) {

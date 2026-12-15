@@ -73,17 +73,7 @@ func buildKickRenderData(meta kickMeta, live CoordinatorKickRenderContext, now t
 		data["failed_leaves"] = append([]string(nil), live.FailedLeaves...)
 	}
 	if len(live.GateObligations) > 0 {
-		rows := make([]map[string]any, len(live.GateObligations))
-		for i, o := range live.GateObligations {
-			rows[i] = map[string]any{
-				"id":       o.ID,
-				"purpose":  o.Purpose,
-				"satisfy":  append([]string(nil), o.Satisfy...),
-				"missing":  append([]string(nil), o.Missing...),
-				"required": append([]string(nil), o.Required...),
-			}
-		}
-		data["gate_obligations"] = rows
+		data["gate_obligations"] = prompts.GateObligationRows(live.GateObligations)
 	}
 	if meta.scanID != "" {
 		data["scan_id"] = meta.scanID

@@ -1,9 +1,18 @@
 """Admit episodes only when every shared execution resource has capacity."""
 import math
+import pathlib
+import sys
 import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from urllib.parse import urlsplit
+
+_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parent.parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import vocab_catalog
+
+LOCAL_PROVIDER_KINDS = vocab_catalog.local_provider_kinds()
 
 
 def positive(value):
@@ -30,7 +39,7 @@ def execution_policy(models, providers, max_active=5, cloud_concurrency=2, overr
                 raise ValueError('provider requires an absolute endpoint')
             # Aliases on one server share capacity, including different API paths.
             key = (url.scheme.lower(), url.hostname.lower(), url.port or (443 if url.scheme == 'https' else 80))
-            used[provider['id']] = (key, provider['kind'] == 'ollama')
+            used[provider['id']] = (key, provider['kind'] in LOCAL_PROVIDER_KINDS)
     if set(overrides) - set(used):
         raise ValueError('provider limit names an unused provider')
     for value in overrides.values():

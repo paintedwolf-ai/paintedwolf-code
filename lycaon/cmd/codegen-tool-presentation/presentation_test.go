@@ -509,3 +509,26 @@ func TestValidateRetirementsAndNewProperties(t *testing.T) {
 		}
 	})
 }
+
+func TestWaitPresentationCoversExactlyTheSchemaInPriorityOrder(t *testing.T) {
+	cfg, schemas, _ := loadBundled(t)
+	kinds := toolschema.ConditionKindEnum(schemas.Tools["wait"].Schema)
+	if len(kinds) == 0 || len(cfg.WaitConditions) != len(kinds) {
+		t.Fatalf("wait conditions: %v, presentation: %v", kinds, cfg.WaitConditions)
+	}
+	for i, row := range cfg.WaitConditions {
+		rest := append([]waitCondition(nil), cfg.WaitConditions[:i]...)
+		rest = append(rest, cfg.WaitConditions[i+1:]...)
+		rest = rest[:len(rest):len(rest)]
+		for _, invalid := range [][]waitCondition{
+			rest,
+			append(rest, waitCondition{Kind: row.Kind}),
+			append(rest, waitCondition{Kind: "unknown", Label: row.Label}),
+			append(append(rest, row), row),
+		} {
+			if err := validateWaitConditions(invalid, kinds); err == nil {
+				t.Fatalf("accepted incomplete or ambiguous presentation for %s", row.Kind)
+			}
+		}
+	}
+}

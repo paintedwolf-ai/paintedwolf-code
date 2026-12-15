@@ -136,7 +136,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "the command's operation graph cannot be resolved")
 		return
 	}
-	if contribution.InvocationScopeFor(resolved.Action.Kind) != scope.route {
+	if wire.ContributionInvocationScope(contribution.InvocationScopeFor(contribution.ActionKind(resolved.Action.Kind))) != scope.route {
 		s.responses.Fail(w, wire.ApiErrorCodeInvocationScopeMismatch,
 			"action kind "+string(resolved.Action.Kind)+" does not invoke on this route")
 		return
@@ -271,8 +271,11 @@ func (s *Execution) executeCommand(
 		return s.ExecuteEditorAction(w, r, scope.sess, scope.project, req, in)
 	case wire.ContributionActionMCPTool:
 		return s.executeMCPTool(w, r, scope, in)
-	default:
+	case wire.ContributionActionNativeUI, wire.ContributionActionOperation:
 		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "action kind has no executor")
+		return 0, wire.CommandInvokeResponse{}, false
+	default:
+		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "unknown action kind")
 		return 0, wire.CommandInvokeResponse{}, false
 	}
 }

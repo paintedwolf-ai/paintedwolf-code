@@ -20,6 +20,8 @@ import {
   TOOL_CHICKLET_RUNNING_LABELS,
   TOOL_ACTIVITY_ROLE,
   TOOL_CARD_KIND,
+  WAIT_CONDITION_LABELS,
+  WAIT_CONDITION_PRIORITY,
 } from "../tool/tool-presentation.generated.ts";
 import {
   classifyToolKind,
@@ -107,28 +109,7 @@ export const ACTIVITY_LABEL_WEIGHTS = {
 /** When the runner-up is within this gap, batch phase may prefix the winner. */
 const BATCH_PHASE_COMBINE_GAP = 12;
 
-const WAIT_CONDITION_PRIORITY = [
-  "process_done",
-  "watch_match",
-  "http_ready",
-  "port_ready",
-  "overlay_promote_pending",
-  "scan_done",
-  "all_workers_idle",
-  "next_worker_done",
-] as const;
-
-const WAIT_CONDITION_LABELS: Record<(typeof WAIT_CONDITION_PRIORITY)[number] | "timer", string> = {
-  process_done: "Waiting for a command to finish",
-  watch_match: "Waiting for a watch",
-  http_ready: "Waiting for a service",
-  port_ready: "Waiting for a port",
-  next_worker_done: "Waiting for workers",
-  all_workers_idle: "Waiting for workers",
-  scan_done: "Waiting for search to finish",
-  overlay_promote_pending: "Waiting to combine results",
-  timer: "Waiting",
-};
+const TIMER_LABEL = "Waiting";
 
 const THINKING_FALLBACK_LABEL = "Thinking";
 const THINKING_SENDING_LABEL = "Sending your message";
@@ -230,7 +211,7 @@ function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
 }
 
 function thinkingToolRunningLabel(part: ToolPartView): string {
-  if (isWaitTool(part.tool)) return WAIT_CONDITION_LABELS.timer;
+  if (isWaitTool(part.tool)) return TIMER_LABEL;
   const object = part.title || resolveChickletTitle(part.tool, part.args);
   const verb = toolRunningVerb(part, !!object);
   if (!object) return verb;
@@ -409,7 +390,7 @@ function singleHostActivityCandidate(
     const reason = command && part?.completion?.state === "parked" ? part.completion.reason?.trim() : undefined;
     const named = command ? WAIT_CONDITION_LABELS.process_done : waitConditionsLabel(activity.wait_triggers ?? []);
     return {
-      label: reason ? `Waiting · ${reason}` : named ?? WAIT_CONDITION_LABELS.timer,
+      label: reason ? `Waiting · ${reason}` : named ?? TIMER_LABEL,
       weight: named && isWaitTool(toolName)
         ? ACTIVITY_LABEL_WEIGHTS.boundWait
         : named ? ACTIVITY_LABEL_WEIGHTS.awaitingWake : ACTIVITY_LABEL_WEIGHTS.awaitingWakeUnnamed,

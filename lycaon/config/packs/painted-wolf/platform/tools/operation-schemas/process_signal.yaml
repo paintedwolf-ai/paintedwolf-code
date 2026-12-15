@@ -23,7 +23,7 @@ schema:
         maxLength: 16384
     signal:
       type: string
-      enum: [TERM, KILL, INT, HUP, STOP, CONT, USR1, USR2]
+      enum: [TERM, KILL, INT, HUP, STOP, CONT, USR1, USR2]  # codegen:ProcessSignalName
       description: Standard POSIX signal name to deliver to the identified targets.
   required: [references, signal]
   additionalProperties: false

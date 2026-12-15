@@ -23,6 +23,23 @@ type MatchInput struct {
 	Restricted   bool
 }
 
+// matchInput records full completion evidence on either side of watch
+// registration. A previously admitted receipt instead carries a reference.
+func (f ProcessCompletionFact) matchInput(handle, occurrence string) MatchInput {
+	return MatchInput{
+		SourceKind:   ConditionProcessDone,
+		OccurrenceID: occurrence,
+		Outcome:      f.Outcome,
+		Evidence: map[string]any{
+			"kind":    ConditionProcessDone,
+			"handle":  handle,
+			"outcome": string(f.Outcome),
+			"code":    f.Code,
+			"report":  f.Report,
+		},
+	}
+}
+
 // RecordedMatch is a persisted match row.
 type RecordedMatch struct {
 	MatchID       string          `json:"match_id"`
@@ -160,18 +177,7 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 		if !decision.Granted {
 			continue
 		}
-		match, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-			SourceKind:   ConditionProcessDone,
-			OccurrenceID: occ,
-			Outcome:      outcome,
-			Evidence: map[string]any{
-				"kind":    ConditionProcessDone,
-				"handle":  handle,
-				"outcome": string(outcome),
-				"code":    fact.Code,
-				"report":  fact.Report,
-			},
-		}, map[string]string{"process_done:" + handle: occ})
+		match, ok, err := s.RecordMatch(ctx, reg.WatchID, fact.matchInput(handle, occ), map[string]string{"process_done:" + handle: occ})
 		if err != nil {
 			return res, err
 		}

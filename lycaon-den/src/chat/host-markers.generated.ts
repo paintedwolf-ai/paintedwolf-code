@@ -14,7 +14,19 @@ export const GUIDANCE_BLOCK_OPEN = ">>> ";
 export const REJECTED = "Rejected:";
 export const CODE_LINE = "Code:";
 
-/** Accepted worker verdicts. */
+export const ASK_COMPARE_LABELS = [
+  "A",
+  "B",
+  "C",
+  "D",
+] as const;
+
+export const WORKER_SUMMARY_LABELS = [
+  "Contribution",
+  "Verification",
+  "Remaining",
+] as const;
+
 export const WORKER_LEG_STATUSES = [
   "complete",
   "partial",

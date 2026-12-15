@@ -134,7 +134,7 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 			}
 		case api.MessageRoleSystem:
 			out = append(out, ollamaChatMessage{Role: "system", Content: m.Content})
-		default:
+		case api.MessageRoleUser:
 			wire := ollamaChatMessage{Role: "user", Content: m.Content}
 			if projection.Vision {
 				for _, artifactID := range m.ArtifactIDs {
@@ -145,6 +145,8 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 				}
 			}
 			out = append(out, wire)
+		default:
+			out = append(out, ollamaChatMessage{Role: "user", Content: m.Content})
 		}
 	}
 	flushToolImages()

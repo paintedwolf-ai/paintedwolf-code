@@ -58,11 +58,11 @@ func run(root string, check bool) error {
 	if err != nil {
 		return err
 	}
-	vocabulary, err := policycode.LoadVocabulary()
+	vocabulary, err := policycode.LoadEmbeddedVocabulary()
 	if err != nil {
 		return err
 	}
-	retired, err := config.Read(config.RetiredPolicyCodes)
+	retired, err := config.ReadEmbedded(config.RetiredPolicyCodes)
 	if err != nil {
 		return err
 	}

@@ -153,3 +153,16 @@ func (m *Service) RenderKick(ctx context.Context, reader prompts.Reader, kickID 
 	// kickID is the Binding.render stem queued by Emit / EmitMatch.
 	return m.prompts.RenderKick(ctx, reader, strings.TrimSpace(kickID), data)
 }
+
+func (m *Service) RenderRepairKick(ctx context.Context, reader prompts.Reader, kickID string, data map[string]any) (string, error) {
+	if m == nil || m.prompts == nil {
+		return "", nil
+	}
+	if engine, ok := m.prompts.(interface {
+		RenderRepairKick(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	}); ok {
+		return engine.RenderRepairKick(ctx, reader, kickID, data)
+	}
+	// Engines without a file graph define their own kick inputs.
+	return m.prompts.RenderKick(ctx, reader, kickID, data)
+}

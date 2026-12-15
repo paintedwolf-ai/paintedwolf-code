@@ -22,7 +22,7 @@ func (e *FileTemplateEngine) executeTemplate(ctx context.Context, ref string, da
 	if err != nil {
 		return "", wrapPongoError(ref, err)
 	}
-	out, err := pongoplain.Execute(ctx, tpl, vars)
+	out, err := pongoplain.Execute(ctx, tpl.template, vars)
 	if err != nil {
 		return "", wrapPongoError(ref, err)
 	}

@@ -3,9 +3,12 @@ package historyretention
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editoroutbox"
@@ -36,15 +39,15 @@ func (s *Service) classBytes(ctx context.Context, class, projectID string) (int6
 	return size, err
 }
 
-// databaseLanes are the store file and its SQLite companions.
-var databaseLanes = []struct {
-	suffix string
-	id     api.HistoryStorageLaneId
-}{
-	{"", api.HistoryStorageLaneStoreDB},
-	{"-wal", api.HistoryStorageLaneStoreDBWAL},
-	{"-shm", api.HistoryStorageLaneStoreDBSHM},
-	{"-journal", api.HistoryStorageLaneStoreDBJournal},
+// databaseLaneID projects one physical SQLite file from enginepaths.SQLiteFiles
+// onto its declared HistoryStorageLaneId, preserving nonstandard store paths.
+func databaseLaneID(storePath, filePath string) (api.HistoryStorageLaneId, bool) {
+	suffix, ok := strings.CutPrefix(filePath, storePath)
+	if !ok {
+		return "", false
+	}
+	id := api.HistoryStorageLaneId(string(api.HistoryStorageLaneStoreDB) + suffix)
+	return id, slices.Contains(api.AllHistoryStorageLaneIdValues(), id)
 }
 
 // directoryLanes are stores with no body-object counters; each lane is named
@@ -59,15 +62,19 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		return err
 	}
 	lanes := []api.HistoryStorageLane{}
-	for _, file := range databaseLanes {
-		info, err := os.Stat(s.StorePath + file.suffix)
+	for _, filePath := range enginepaths.SQLiteFiles(s.StorePath) {
+		laneID, ok := databaseLaneID(s.StorePath, filePath)
+		if !ok {
+			return fmt.Errorf("historyretention: undeclared database lane for %q (store %q)", filePath, s.StorePath)
+		}
+		info, err := os.Stat(filePath)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		lanes = append(lanes, api.HistoryStorageLane{ID: file.id, StoredBytes: info.Size()})
+		lanes = append(lanes, api.HistoryStorageLane{ID: laneID, StoredBytes: info.Size()})
 	}
 	queries := []struct {
 		id    api.HistoryStorageLaneId

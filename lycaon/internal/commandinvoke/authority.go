@@ -3,11 +3,9 @@ package commandinvoke
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Denial is a policy refusal whose reason is host copy for the person.
@@ -47,12 +45,12 @@ func (a PolicyAuthority) Authorize(ctx context.Context, in Input) error {
 		}
 		actionProvider = operationID.Provider
 	}
-	if contribution.ProviderPolicyFor(in.Resolved.Action.Kind) == contribution.PolicyStockOnly &&
+	if contribution.ProviderPolicyFor(contribution.ActionKind(in.Resolved.Action.Kind)) == contribution.PolicyStockOnly &&
 		!catalog.StockAuthority(actionProvider) {
 		return deny("Action %s requires the stock trust root; %s does not hold it",
 			in.Resolved.Action.Kind, actionProvider)
 	}
-	if in.Resolved.Action.Kind == api.ContributionActionEditorAction {
+	if contribution.ActionKind(in.Resolved.Action.Kind) == contribution.ActionEditorAction {
 		return a.authorizeEditorAction(ctx, in)
 	}
 	return nil
@@ -89,8 +87,8 @@ func (a PolicyAuthority) authorizeEditorAction(ctx context.Context, in Input) er
 			return deny("No recorded finding names %s in this session", in.Context.Path)
 		}
 	}
-	if err := requireTarget(action.Target, in.Context); err != nil {
-		return err
+	if !action.Target.SatisfiedBy(in.Context) {
+		return deny("The editor action requires a %s target", action.Target.Kind)
 	}
 	return a.verifyDocumentRevision(ctx, boundary, in)
 }
@@ -114,25 +112,6 @@ func (a PolicyAuthority) verifyDocumentRevision(
 	}
 	if !found || tracked != int64(in.Context.DocumentRevision) {
 		return deny("Document revision %d does not match the tracked document", in.Context.DocumentRevision)
-	}
-	return nil
-}
-
-// requireTarget checks the declared target shape.
-func requireTarget(target contribution.EditorTarget, ctx api.CommandInvokeContext) error {
-	if !target.Required {
-		return nil
-	}
-	present := map[contribution.TargetKind]bool{
-		contribution.TargetInstruction: strings.TrimSpace(ctx.Instruction) != "",
-		contribution.TargetSymbol:      strings.TrimSpace(ctx.Symbol) != "",
-		contribution.TargetFinding:     strings.TrimSpace(ctx.FindingID) != "",
-		contribution.TargetFile:        strings.TrimSpace(ctx.Path) != "",
-		contribution.TargetCaret:       ctx.StartLine > 0,
-		contribution.TargetSelection:   ctx.StartLine > 0 && ctx.EndLine >= ctx.StartLine,
-	}
-	if !present[target.Kind] {
-		return deny("The editor action requires a %s target", target.Kind)
 	}
 	return nil
 }

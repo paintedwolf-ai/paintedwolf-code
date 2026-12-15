@@ -16,3 +16,35 @@ const (
 	// OriginTokenJar stores serialized tokens; each token value is screened.
 	OriginTokenJar = "token_jar"
 )
+
+// IsJarManagedSecretOrigin reports whether the value is in the jar group: The
+// host captured a response jar whose value cannot be replaced manually.
+func IsJarManagedSecretOrigin(v string) bool {
+	switch v {
+	case OriginCookieJar, OriginTokenJar:
+		return true
+	}
+	return false
+}
+
+// IsPersonSuppliedManagedSecretOrigin reports whether the value is in the
+// person_supplied group: A person supplied or marked the secret, so the row
+// names them.
+func IsPersonSuppliedManagedSecretOrigin(v string) bool {
+	switch v {
+	case OriginAskUserResponse, OriginFileMarked, OriginComposerMarked, OriginSettingsEntered:
+		return true
+	}
+	return false
+}
+
+// IsProjectEnteredManagedSecretOrigin reports whether the value is in the
+// project_entered group: The secret was entered for the whole project, outside
+// any chat.
+func IsProjectEnteredManagedSecretOrigin(v string) bool {
+	switch v {
+	case OriginFileMarked, OriginSettingsEntered:
+		return true
+	}
+	return false
+}

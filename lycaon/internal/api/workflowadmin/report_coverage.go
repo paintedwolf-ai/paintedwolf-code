@@ -232,6 +232,8 @@ func (a *runAccount) accountWorkers(manifest workflowdef.Manifest, vars map[stri
 				check.State = report.CheckPartial
 				partial.Count++
 				partial.Names = append(partial.Names, leg.Subject)
+			case wire.CompletionLegStatusBlocked:
+				fallthrough
 			default:
 				check.State = report.CheckUnchecked
 				unfinished.Count++

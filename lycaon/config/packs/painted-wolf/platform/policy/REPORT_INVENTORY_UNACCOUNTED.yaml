@@ -3,7 +3,7 @@ id: REPORT_INVENTORY_UNACCOUNTED
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.offender_count, paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.offenders_omitted, paintedwolf.offenders_sample, paintedwolf.reject_observation, paintedwolf.rejection_reason]
 when: paintedwolf.reject_observation == "report_inventory_unaccounted"
 effect: block
 x-paintedwolf-category: recoverable

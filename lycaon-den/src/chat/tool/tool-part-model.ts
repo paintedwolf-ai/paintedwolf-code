@@ -9,7 +9,6 @@ import type {
   NavigationTarget,
   VisualArtifact,
   WorkerSummaryMeta,
-  WorkerInstructReceipt,
   ExternalAccess,
   SkillActivation,
   ToolProcessHandle,
@@ -25,7 +24,6 @@ import type {
 import {
   isCommandProgramStateActive,
   isCommandProgramStateUnsuccessful,
-  isInvocationStatusUnsuccessful,
   isMessageOriginExternallyAuthored,
 } from "../../api/vocab-groups.generated.ts";
 import {
@@ -108,8 +106,6 @@ export interface ToolPartView {
   skill?: SkillActivation | null;
   /** Persisted worker lifecycle and grounding. */
   workerSummary?: WorkerSummaryMeta;
-  /** What an instruct_worker call did. */
-  instruction?: WorkerInstructReceipt | null;
   completion?: ToolCompletion | null;
   /** Host-stamped live process handle. */
   process?: ToolProcessHandle | null;
@@ -169,7 +165,11 @@ function statusFromToolResult(
 ): ToolPartStatus {
   const invocation = resultMsg?.tool_result?.invocation;
   if (invocation?.status === INVOCATION_STATUS.RUNNING) return "running";
-  if (isInvocationStatusUnsuccessful(invocation?.status)) return "error";
+  if (
+    invocation?.status === INVOCATION_STATUS.REJECTED ||
+    invocation?.status === INVOCATION_STATUS.ERROR ||
+    invocation?.status === INVOCATION_STATUS.INTERRUPTED
+  ) return "error";
   if (invocation?.status === INVOCATION_STATUS.COMPLETED) {
     return withHandle(resultMsg?.tool_result?.process)?.running
       ? "running"
@@ -318,7 +318,6 @@ export function toolPartFromCall(
     argsRedaction: argsRedactionFor(resultMsg, assistantCall),
     skill: resultMsg?.tool_result?.skill ?? null,
     workerSummary: resultMsg?.worker_summary,
-    instruction: resultMsg?.tool_result?.instruction ?? null,
     completion: resultMsg?.tool_result?.completion ?? null,
     process: resultMsg?.tool_result?.process ?? null,
     invocation: resultMsg?.tool_result?.invocation ?? null,
