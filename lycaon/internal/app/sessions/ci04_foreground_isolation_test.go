@@ -28,10 +28,12 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
@@ -249,7 +251,6 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 	disabledTrustOptionals := []string{
 		"source_inventory_gen0",
 		"trust_status_refresh",
-		"board_enrichment",
 		"title_transport",
 		"background_compaction",
 		"summarization",
@@ -297,15 +298,48 @@ func (s *ci04HoldingCompactionStore) PutCompactionView(ctx context.Context, sess
 	return nil
 }
 
+type ci04ProjectLookup struct {
+	proj project.Project
+}
+
+func (l ci04ProjectLookup) Get(_ context.Context, id string) (*project.Project, error) {
+	if id != l.proj.ID {
+		return nil, os.ErrNotExist
+	}
+	p := l.proj
+	return &p, nil
+}
+
+func (l ci04ProjectLookup) List(context.Context) ([]project.Project, error) {
+	return []project.Project{l.proj}, nil
+}
+
+type ci04MaterializedRepoProvider struct{}
+
+func (ci04MaterializedRepoProvider) Brief(context.Context, string) (*repoinfo.Brief, error) {
+	return &repoinfo.Brief{Materialized: true, FileCount: 8, Languages: []string{"Go"}}, nil
+}
+func (ci04MaterializedRepoProvider) KnownEmpty(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (ci04MaterializedRepoProvider) Warm(string)                          {}
+func (ci04MaterializedRepoProvider) Changed(string)                       {}
+func (ci04MaterializedRepoProvider) SetOnSettled(func(projectDir string)) {}
+func (ci04MaterializedRepoProvider) Wait(context.Context) error           { return nil }
+func (ci04MaterializedRepoProvider) Epoch() uint64                        { return 1 }
+func (ci04MaterializedRepoProvider) Busy() bool                           { return false }
+func (ci04MaterializedRepoProvider) Stop()                                {}
+
 type ci04OptionalSharedServices struct {
-	sess           *api.Session
-	polSvc         *policyindex.Service
-	catalog        *sourcecatalog.Service
-	trustInv       *projectcontrib.Inventory
-	boardBuilder   *board.SnapshotBuilder
-	boardCompleted *atomic.Int64
-	histSvc        *history.Service
-	compStore      *ci04HoldingCompactionStore
+	sess             *api.Session
+	polSvc           *policyindex.Service
+	catalog          *sourcecatalog.Catalog
+	trustInv         *projectcontrib.Inventory
+	boardBuilder     *board.SnapshotBuilder
+	boardLoaderCalls *atomic.Int64
+	boardCompleted   *atomic.Int64
+	histSvc          *history.Service
+	compStore        *ci04HoldingCompactionStore
 }
 
 func startCI04OptionalHolds(
@@ -372,8 +406,11 @@ func startCI04OptionalHolds(
 	if h := activeHolds["board_enrichment"]; h != nil {
 		var doneOnce sync.Once
 		shared.boardBuilder.StandingFlagsLoader = func(ctx context.Context, _ string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
+			shared.boardLoaderCalls.Add(1)
 			err := h.block(ctx)
-			shared.boardCompleted.Add(1)
+			if err == nil && ctx.Err() == nil {
+				shared.boardCompleted.Add(1)
+			}
 			doneOnce.Do(func() { h.done <- err })
 			if err != nil || len(rules) == 0 {
 				return nil
@@ -451,7 +488,7 @@ func startCI04OptionalUtilityHolds(
 
 func setupCI04OptionalSharedServices(
 	t *testing.T,
-	pe *prompts.TemplateEngine,
+	pe *prompts.FileTemplateEngine,
 	root string,
 	trustEnabled bool,
 ) ci04OptionalSharedServices {
@@ -465,9 +502,7 @@ func setupCI04OptionalSharedServices(
 
 	sessionStore := storetest.New(t, "proj-1")
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
-		WorkspacePath:   root,
-		WorkspaceRootID: "r1",
-		Posture:         api.SessionPostureBuild,
+		Posture: api.SessionPostureBuild,
 	}, "proj-1")
 	testutil.FailErr(t, "create optional-hold session", err)
 	sess.WorkspacePath = root
@@ -478,9 +513,9 @@ func setupCI04OptionalSharedServices(
 		api.Message{ID: "seed-u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "run build"},
 		api.Message{
 			ID: "seed-t1", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: oversized,
-			ToolResult: &api.ToolResult{Tool: "shell", ToolCallID: "seed-c1", Output: oversized},
+			ToolResult: &api.ToolResult{Tool: "shell", ToolCallID: "seed-c1"},
 		},
-		api.Message{ID: "seed-a1", Role: api.MessageRoleAssistant, Origin: api.MessageOriginAssistant, Content: "done"},
+		api.Message{ID: "seed-a1", Role: api.MessageRoleAssistant, Content: "done"},
 	))
 
 	compStore := &ci04HoldingCompactionStore{Compaction: sessionStore.Compaction}
@@ -501,19 +536,44 @@ func setupCI04OptionalSharedServices(
 	trustInv := projectcontrib.NewInventory()
 	t.Cleanup(trustInv.Close)
 
+	trustStore, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
+	testutil.FailErr(t, "NewTrustSurfacesStoreAt", err)
+	proj := project.Project{
+		ID:              "proj-1",
+		Roots:           []project.Root{{Path: root}},
+		RootsGeneration: 1,
+	}
+	if !trustEnabled {
+		proj.TrustEnabled = map[string]bool{projectcontrib.SurfaceProjectSettings: false}
+	}
+	boardLoaderCalls := &atomic.Int64{}
+	boardBuilder := &board.SnapshotBuilder{
+		Repo: ci04MaterializedRepoProvider{},
+		OverlayGate: &settings.ProjectSurfaceGate{
+			Surface:  projectcontrib.SurfaceProjectSettings,
+			Surfaces: trustStore,
+			Projects: ci04ProjectLookup{proj: proj},
+		},
+		StandingFlagsLoader: func(_ context.Context, _ string, _ []standingpatterns.Pattern) []standingpatterns.FlagCount {
+			boardLoaderCalls.Add(1)
+			return nil
+		},
+	}
+
 	return ci04OptionalSharedServices{
-		sess:           sess,
-		polSvc:         polSvc,
-		catalog:        catalog,
-		trustInv:       trustInv,
-		boardBuilder:   &board.SnapshotBuilder{},
-		boardCompleted: &atomic.Int64{},
-		histSvc:        histSvc,
-		compStore:      compStore,
+		sess:             sess,
+		polSvc:           polSvc,
+		catalog:          catalog,
+		trustInv:         trustInv,
+		boardBuilder:     boardBuilder,
+		boardLoaderCalls: boardLoaderCalls,
+		boardCompleted:   &atomic.Int64{},
+		histSvc:          histSvc,
+		compStore:        compStore,
 	}
 }
 
-func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, name string, held []string, trustEnabled bool) {
+func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine, name string, held []string, trustEnabled bool) {
 	t.Helper()
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
@@ -616,12 +676,31 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.TemplateEngine, nam
 		t.Fatalf("disabled project trust leaked project policies into serialized provider body")
 	}
 
+	// Verify every optional operation remained held through the coordinator write.
+	for _, holdName := range held {
+		select {
+		case err := <-activeHolds[holdName].done:
+			t.Fatalf("optional hold %s completed before release (err=%v)", holdName, err)
+		default:
+		}
+	}
+	if activeHolds["board_enrichment"] != nil && shared.boardCompleted.Load() != 0 {
+		t.Fatalf("board_enrichment completed before release: %d", shared.boardCompleted.Load())
+	}
+	if activeHolds["background_compaction"] != nil && shared.compStore.puts.Load() != 0 {
+		t.Fatalf("background_compaction persisted before release: %d", shared.compStore.puts.Load())
+	}
+	if !trustEnabled && shared.boardLoaderCalls.Load() != 0 {
+		t.Fatalf("disabled-trust run invoked protected board StandingFlagsLoader %d times, want 0", shared.boardLoaderCalls.Load())
+	}
+
 	for _, holdName := range held {
 		activeHolds[holdName].releaseOnce()
 	}
 	for _, holdName := range held {
 		select {
-		case <-activeHolds[holdName].done:
+		case err := <-activeHolds[holdName].done:
+			testutil.FailErr(t, "optional hold "+holdName+" completion", err)
 		case <-time.After(10 * time.Second):
 			t.Fatalf("optional hold %s did not drain after release", holdName)
 		}
