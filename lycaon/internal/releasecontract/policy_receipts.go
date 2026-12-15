@@ -32,6 +32,9 @@ func checkPolicyReceipts(release, current releaseSource, before, after map[strin
 		if prior.retired && !got.retired {
 			return fmt.Errorf("retired policy code %s became live", id)
 		}
+		if !got.retired && prior.approval != got.approval {
+			return fmt.Errorf("released policy code %s changed approval identity", id)
+		}
 		// Early approval catalogs had no declared UI visibility.
 		if prior.visibility != "" && got.visibility != prior.visibility {
 			return fmt.Errorf("released policy code %s changed visibility from %q to %q", id, prior.visibility, got.visibility)
@@ -43,6 +46,7 @@ func checkPolicyReceipts(release, current releaseSource, before, after map[strin
 type receiptCode struct {
 	visibility api.ToolResultUiVisibility
 	retired    bool
+	approval   bool
 }
 
 // Read each tree independently. The check must see the candidate's edits
@@ -57,7 +61,11 @@ func receiptCodes(source releaseSource, live map[string]codeSignature, historica
 		if !slices.Contains(paths, name) {
 			return nil, nil
 		}
-		return source.show(name)
+		body, err := source.show(name)
+		if err == nil && len(body) == 0 {
+			return nil, fmt.Errorf("empty receipt catalog %s", name)
+		}
+		return body, err
 	}
 	raw, err := read(config.PolicyVocabulary)
 	if err != nil {
@@ -91,17 +99,26 @@ func receiptCodes(source releaseSource, live map[string]codeSignature, historica
 		return nil, err
 	}
 	var approvals approvaloutcome.Config
-	if err := yaml.Unmarshal(raw, &approvals); err != nil {
-		return nil, err
+	if raw != nil {
+		if historical {
+			// Older scenarios had fields the current renderer no longer consumes.
+			if err := yaml.Unmarshal(raw, &approvals); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := config.DecodeYAML(raw, &approvals); err != nil {
+				return nil, err
+			}
+			if err := approvaloutcome.ValidateRows(&approvals); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for id, outcome := range approvals.Outcomes {
 		if _, ok := codes[id]; ok {
 			return nil, fmt.Errorf("approval outcome %s duplicates a live policy code", id)
 		}
-		if !historical && outcome.UIVisibility == "" {
-			return nil, fmt.Errorf("approval outcome %s has no visibility", id)
-		}
-		codes[id] = receiptCode{visibility: outcome.UIVisibility}
+		codes[id] = receiptCode{visibility: outcome.UIVisibility, approval: true}
 	}
 	raw, err = read(config.RetiredPolicyCodes)
 	if err != nil || raw == nil {
