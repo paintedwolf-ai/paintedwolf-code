@@ -99,9 +99,11 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			return "", saveErr
 		}
 		if hasSaveAs {
-			if _, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs); err != nil {
+			effect, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs)
+			if err != nil {
 				return "", err
 			}
+			saveAs = effect.RelPath
 		}
 		rawPeriod, _ := args["period"].(string)
 		period, err := ParsePeriod(rawPeriod)

@@ -31,9 +31,11 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			return "", saveErr
 		}
 		if hasSaveAs {
-			if _, err := tools.PreflightSaveAs(ctx, tctx, FetchURLToolName, saveAs); err != nil {
+			effect, err := tools.PreflightSaveAs(ctx, tctx, FetchURLToolName, saveAs)
+			if err != nil {
 				return "", err
 			}
+			saveAs = effect.RelPath
 		}
 		// Each remote host requires its own egress decision.
 		contest, _ := args["unredact"].(string)

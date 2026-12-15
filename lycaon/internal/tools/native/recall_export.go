@@ -16,11 +16,10 @@ func exportRecallResult(
 	tctx tools.ToolContext,
 	rawDest string,
 	result *recall.Result,
-	rawFallback string,
 	explicitLimit int,
 ) (string, error) {
 	if result == nil {
-		return rawFallback, nil
+		return "", nil
 	}
 
 	// Record views (other than dedicated scan.findings JSONL already handled
@@ -28,13 +27,21 @@ func exportRecallResult(
 	// shared single-response JSON publisher. Transformed JSON envelopes are never
 	// marked as exact source mappings, and mixed/external custody is preserved.
 	if result.Record != nil {
+		raw, err := literaljson.Marshal(result)
+		if err != nil {
+			return "", err
+		}
 		origin := originForRecallRecordView(result.Record)
-		return tools.PublishSingleJSONResponse(ctx, tctx, rawDest, rawFallback, origin, map[string]any{
+		return tools.PublishSingleJSONResponse(ctx, tctx, rawDest, string(raw), origin, map[string]any{
 			"view":       result.Record.View,
 			"resolution": result.Resolution,
 		})
 	}
 	if result.History != nil || result.Window != nil {
+		raw, err := literaljson.Marshal(result)
+		if err != nil {
+			return "", err
+		}
 		origin := originForRecallHistoryOrWindow(result)
 		meta := map[string]any{
 			"resolution":   result.Resolution,
@@ -43,22 +50,13 @@ func exportRecallResult(
 		if result.NextRequest != nil {
 			meta["next_request"] = result.NextRequest
 		}
-		return tools.PublishSingleJSONResponse(ctx, tctx, rawDest, rawFallback, origin, meta)
+		return tools.PublishSingleJSONResponse(ctx, tctx, rawDest, string(raw), origin, meta)
 	}
 
 	// Unwindowed evidence query: dedicated selector emitting authorized hits in
-	// query order with complete retained bodies, bounded partial JSON envelope
-	// with advancing continuation, and origin bound ONLY to included records
-	// after framing.
-	rows := make([]json.RawMessage, 0, len(result.Hits))
-	for _, hit := range result.Hits {
-		encoded, err := literaljson.Marshal(hit)
-		if err != nil {
-			return "", err
-		}
-		rows = append(rows, json.RawMessage(encoded))
-	}
-
+	// query order with complete retained bodies, bounded incremental encoding
+	// against the effective byte ceiling, advancing continuation, and origin
+	// bound ONLY to included records after framing.
 	var originalTotal *int64
 	if result.Count.Relation == recall.RelationExact {
 		v := int64(result.Count.Value)
@@ -97,8 +95,28 @@ func exportRecallResult(
 		SourceTool:        recall.ToolName,
 		ExactMappingValid: false,
 	}, func(ceiling int64) (scratchexport.FramedPayload, error) {
+		// Incrementally encode only as many rows as can possibly fit under
+		// ceiling so we never materialize/copy 1000 complete bodies when a
+		// smaller ceiling applies.
+		rows := make([]json.RawMessage, 0, min(len(result.Hits), 32))
+		var encodedBytes int64
+		stoppedEarly := false
+		for i, hit := range result.Hits {
+			encoded, encErr := literaljson.Marshal(hit)
+			if encErr != nil {
+				return scratchexport.FramedPayload{}, encErr
+			}
+			rowSize := int64(len(encoded)) + 1
+			if i > 0 && ceiling > 0 && encodedBytes+rowSize > ceiling {
+				stoppedEarly = true
+				break
+			}
+			rows = append(rows, json.RawMessage(encoded))
+			encodedBytes += rowSize
+		}
+
 		minRows := 0
-		if len(rows) > 0 {
+		if len(result.Hits) > 0 {
 			minRows = 1
 		}
 		framed, frameErr := scratchexport.FrameJSONRowsEnvelope(rows, ceiling, scratchexport.RowsEnvelopeOptions{
@@ -111,16 +129,55 @@ func exportRecallResult(
 		if frameErr != nil {
 			return scratchexport.FramedPayload{}, frameErr
 		}
-		includedCount := len(result.Hits)
+		// If our incremental byte guard stopped encoding before the end of
+		// result.Hits and FrameJSONRowsEnvelope kept all of rows, re-build the
+		// partial envelope with exportTruncated=true and advancing continuation!
+		includedCount := len(rows)
 		if framed.Rows != nil && int(*framed.Rows) < includedCount {
 			includedCount = int(*framed.Rows)
+		}
+		if stoppedEarly && !framed.ExportTruncated && includedCount < len(result.Hits) {
+			rawPartial, cont, buildErr := builder(rows[:includedCount], true, includedCount)
+			if buildErr != nil {
+				return scratchexport.FramedPayload{}, buildErr
+			}
+			if int64(len(rawPartial)) > ceiling && includedCount > minRows {
+				includedCount--
+				rawPartial, cont, buildErr = builder(rows[:includedCount], true, includedCount)
+				if buildErr != nil {
+					return scratchexport.FramedPayload{}, buildErr
+				}
+			}
+			if int64(len(rawPartial)) > ceiling {
+				return scratchexport.FramedPayload{}, scratchexport.ErrRecordExceedsCeiling
+			}
+			nRows := int64(includedCount)
+			framed.Bytes = rawPartial
+			framed.Complete = false
+			framed.ExportTruncated = true
+			framed.Rows = &nRows
+			framed.Continuation = cont
 		}
 		includedOrigin := originForRecallHits(result.Hits[:includedCount])
 		framed.Origin = &includedOrigin
 		return framed, nil
 	})
 	if err != nil {
-		return scratchexport.AttachExportFailure(rawFallback, rawDest, err), nil
+		// Late publication failure: derive the ordinary bounded inline view
+		// from the already-computed result (no extra store call, no broadened
+		// inline exposure, and no extra evidence attribution beyond the
+		// bounded inline hits!).
+		bounded := recall.BoundResultForInline(result, explicitLimit)
+		if bounded != nil {
+			for _, hit := range bounded.Hits {
+				tctx.RecordSourceContext(hit.SourceContext)
+			}
+		}
+		boundedRaw, encErr := literaljson.Marshal(bounded)
+		if encErr != nil {
+			return "", encErr
+		}
+		return scratchexport.AttachExportFailure(string(boundedRaw), rawDest, err), nil
 	}
 	meta := map[string]any{
 		"resolution":   result.Resolution,

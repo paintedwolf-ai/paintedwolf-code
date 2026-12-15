@@ -35,19 +35,19 @@ func SaveAsArg(args map[string]any) (string, bool, error) {
 }
 
 // TrustedSaveAsInvocationID derives a non-reusable host occurrence ID for
-// save_as intents and replay. It requires either a host-minted InvocationID or
-// a trusted (MessageID, ToolCallID) pair; it NEVER falls back to SessionID or
-// a bare model-supplied ToolCallID alone.
-func TrustedSaveAsInvocationID(id InvocationIdentity) (string, error) {
-	if inv := strings.TrimSpace(id.InvocationID); inv != "" {
+// save_as intents and replay. It uses the established host-minted
+// tc.Invocation.ID where available, or a trusted (MessageID, ToolCallID) pair;
+// it NEVER falls back to SessionID or a bare model-supplied ToolCallID alone.
+func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
+	if inv := strings.TrimSpace(tc.Invocation.ID); inv != "" {
 		return inv, nil
 	}
-	msgID := strings.TrimSpace(id.MessageID)
-	callID := strings.TrimSpace(id.ToolCallID)
+	msgID := strings.TrimSpace(tc.Identity.MessageID)
+	callID := strings.TrimSpace(tc.Identity.ToolCallID)
 	if msgID != "" && callID != "" {
 		return msgID + ":" + callID, nil
 	}
-	return "", fmt.Errorf("%w: trusted invocation identity (invocation_id or message_id+tool_call_id) is required", scratchexport.ErrInvalidDestination)
+	return "", fmt.Errorf("%w: trusted invocation identity (invocation.id or message_id+tool_call_id) is required", scratchexport.ErrInvalidDestination)
 }
 
 // PreflightSaveAs validates scratch availability, offered-schema currency
@@ -70,7 +70,7 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 			return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
 		}
 	}
-	if _, err := TrustedSaveAsInvocationID(tc.Identity); err != nil {
+	if _, err := TrustedSaveAsInvocationID(tc); err != nil {
 		return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, err)
 	}
 	dest, err := tc.Host.ScratchExport.Preflight(
@@ -86,6 +86,12 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest stri
 	effect, err := scratchexport.BuildDestinationEffect(toolName, dest.RelPath)
 	if err != nil {
 		return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, err)
+	}
+	if tc.Effects.Out != nil {
+		tc.Effects.Out.mu.Lock()
+		copied := effect
+		tc.Effects.Out.SaveAsEffect = &copied
+		tc.Effects.Out.mu.Unlock()
 	}
 	return effect, nil
 }
@@ -119,7 +125,7 @@ func PublishSaveAs(
 	if tc.Source.AskMode || tc.Source.ReadOnly {
 		return scratchexport.Receipt{}, scratchexport.ErrWriteNotAuthorized
 	}
-	invID, err := TrustedSaveAsInvocationID(tc.Identity)
+	invID, err := TrustedSaveAsInvocationID(tc)
 	if err != nil {
 		return scratchexport.Receipt{}, err
 	}

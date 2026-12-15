@@ -179,3 +179,58 @@ func clampChars(s string, max int) string {
 	}
 	return runeclamp.Clamp(s, max)
 }
+
+// BoundResultForInline derives the ordinary bounded inline recall view from an
+// already-computed ExportMode result without issuing another store query or
+// broadening inline exposure. Used when a late save_as publication fails so the
+// fallback preserves ordinary inline caps and attribution.
+func BoundResultForInline(res *Result, explicitLimit int) *Result {
+	if res == nil {
+		return nil
+	}
+	bounded := *res
+	if len(res.Hits) == 0 {
+		return &bounded
+	}
+	limit := DefaultLimit
+	if explicitLimit > 0 {
+		limit = explicitLimit
+	}
+	if limit > MaxLimit {
+		limit = MaxLimit
+	}
+	hits := res.Hits
+	if len(hits) > limit {
+		hits = hits[:limit]
+		bounded.Truncated = true
+	}
+	// Count distinct observations on the bounded slice to apply BodyInlineMaxHits.
+	seen := make(map[string]struct{}, len(hits))
+	for _, h := range hits {
+		key := strings.TrimSpace(h.SessionID) + "\x00" + strings.TrimSpace(h.Handle)
+		if key == "\x00" {
+			key = h.HitID
+		}
+		seen[key] = struct{}{}
+	}
+	allowBodies := len(seen) <= BodyInlineMaxHits
+
+	outHits := make([]Hit, len(hits))
+	for i, h := range hits {
+		if !allowBodies {
+			if len(h.Body) > 0 && strings.TrimSpace(h.Snippet) == "" {
+				h.Snippet = clampChars(strings.Join(h.Body, "\n"), SnippetMaxChars)
+			}
+			h.Body = nil
+			h.BodyTruncated = false
+		} else if len(h.Body) > BodyMaxLines {
+			h.Body = append([]string(nil), h.Body[:BodyMaxLines]...)
+			h.BodyTruncated = true
+		} else if len(h.Body) > 0 {
+			h.Body = append([]string(nil), h.Body...)
+		}
+		outHits[i] = h
+	}
+	bounded.Hits = outHits
+	return &bounded
+}

@@ -82,12 +82,32 @@ func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawD
 
 // Publish rechecks write-door authorization and publishes the framed payload
 // atomically with no-clobber semantics, custody binding, and quota accounting.
+// Same-occurrence replay is handled inside Publisher.Publish before live
+// destination-exists checks so an already-published occurrence replays cleanly.
 func (s *Service) Publish(ctx context.Context, req ServiceRequest) (Receipt, error) {
 	if s == nil || s.Publisher == nil {
 		return Receipt{}, ErrScratchUnavailable
 	}
-	if _, err := s.Preflight(ctx, req.ScratchRoot, req.HostMetaRoot, req.Destination, req.AuthorizeWrite); err != nil {
+	scratchRoot := strings.TrimSpace(req.ScratchRoot)
+	hostMetaRoot := strings.TrimSpace(req.HostMetaRoot)
+	if scratchRoot == "" {
+		return Receipt{}, ErrScratchUnavailable
+	}
+	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
 		return Receipt{}, err
+	}
+	dest, err := NormalizeDestination(req.Destination)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if req.AuthorizeWrite == nil {
+		return Receipt{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+	}
+	if err := req.AuthorizeWrite(ctx, dest); err != nil {
+		if errors.Is(err, ErrWriteNotAuthorized) {
+			return Receipt{}, err
+		}
+		return Receipt{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
 	}
 	return s.Publisher.Publish(ctx, PublishRequest{
 		SessionID:              req.SessionID,

@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -51,13 +52,13 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 
 	tctx := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-scan-1"},
 		Identity: tools.InvocationIdentity{
-			SessionID:    "sess-scan",
-			MessageID:    "msg-scan-1",
-			ToolCallID:   "scan-call-1",
-			InvocationID: "inv-scan-1",
+			SessionID:  "sess-scan",
+			MessageID:  "msg-scan-1",
+			ToolCallID: "scan-call-1",
 		},
-		Source: tools.InvocationSource{Roots: []tools.SourceRoot{{ID: "r1", Path: t.TempDir()}}, ActiveRootID: "r1"},
+		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "r1"},
 		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: hostMetaRoot,
@@ -86,13 +87,13 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 
 	// 2. Full export emits one newline-terminated JSON object per finding.
 	findings := []api.SecurityFinding{
-		{ID: "f1", RuleID: "rule-a", Path: "a.go", Line: 10, Level: api.FindingLevelHigh, Message: "msg-1"},
-		{ID: "f2", RuleID: "rule-b", Path: "b.go", Line: 20, Level: api.FindingLevelMedium, Message: "msg-2"},
-		{ID: "f3", RuleID: "rule-c", Path: "c.go", Line: 30, Level: api.FindingLevelLow, Message: "msg-3"},
-		{ID: "f4", RuleID: "rule-d", Path: "d.go", Line: 40, Level: api.FindingLevelLow, Message: "msg-4"},
+		{RuleID: "rule-a", Level: api.FindingLevelHigh, Message: "msg-1", Locations: []api.SecurityFindingLocation{{Path: "a.go", StartLine: 10}}},
+		{RuleID: "rule-b", Level: api.FindingLevelMedium, Message: "msg-2", Locations: []api.SecurityFindingLocation{{Path: "b.go", StartLine: 20}}},
+		{RuleID: "rule-c", Level: api.FindingLevelLow, Message: "msg-3", Locations: []api.SecurityFindingLocation{{Path: "c.go", StartLine: 30}}},
+		{RuleID: "rule-d", Level: api.FindingLevelLow, Message: "msg-4", Locations: []api.SecurityFindingLocation{{Path: "d.go", StartLine: 40}}},
 	}
 	coord := &stubScanExportCoord{findings: findings}
-	tctx.Identity.InvocationID = "inv-scan-2"
+	tctx.Invocation.ID = "inv-scan-2"
 	ctxAll, _ := tools.WithSaveAsDispatch(context.Background(), "all.jsonl")
 	outAll, err := (ResultViews{}).runScanQuery(ctxAll, map[string]any{"scan_ids": []any{"scan-1"}}, tctx, coord, nil)
 	testutil.FailErr(t, "all findings scan export", err)
@@ -107,7 +108,7 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 	}
 
 	// 3. Explicit offset: 0 key presence is preserved (does NOT trigger all-rows pinning).
-	tctx.Identity.InvocationID = "inv-scan-offset0"
+	tctx.Invocation.ID = "inv-scan-offset0"
 	ctxOff0, _ := tools.WithSaveAsDispatch(context.Background(), "offset0.jsonl")
 	_, err = (ResultViews{}).runScanQuery(ctxOff0, map[string]any{
 		"scan_ids": []any{"scan-1"},
@@ -128,10 +129,10 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 	}
 	unstableCoord.mutateOnQuery = func() {
 		unstableCoord.findings = append(unstableCoord.findings, api.SecurityFinding{
-			ID: "f5-late", RuleID: "rule-e", Path: "e.go", Line: 50, Level: api.FindingLevelHigh, Message: "late",
+			RuleID: "rule-e", Level: api.FindingLevelHigh, Message: "late", Locations: []api.SecurityFindingLocation{{Path: "e.go", StartLine: 50}},
 		})
 	}
-	tctx.Identity.InvocationID = "inv-scan-unstable"
+	tctx.Invocation.ID = "inv-scan-unstable"
 	ctxUnstable, _ := tools.WithSaveAsDispatch(context.Background(), "unstable.jsonl")
 	_, err = (ResultViews{}).runScanQuery(ctxUnstable, map[string]any{"scan_ids": []any{"scan-unstable"}}, tctx, unstableCoord, nil)
 	if !toolrejection.IsCode(err, "SCAN_INVENTORY_STALE") {
@@ -145,7 +146,7 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 	// and resuming with that cursor yields zero gaps and zero duplicates!
 	firstTwoBytes := len(lines[0]) + 1 + len(lines[1]) + 1
 	tightCtx := tctx
-	tightCtx.Identity.InvocationID = "inv-scan-part1"
+	tightCtx.Invocation.ID = "inv-scan-part1"
 	tightCtx.Host.MaxToolSpillBytes = firstTwoBytes + 5 // fits f1+f2, drops f3+f4
 	ctxPart1, _ := tools.WithSaveAsDispatch(context.Background(), "part1.jsonl")
 	outPart1, err := (ResultViews{}).runScanQuery(ctxPart1, map[string]any{"scan_ids": []any{"scan-1"}}, tightCtx, coord, nil)
@@ -166,7 +167,7 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 
 	// Resume from envPart1.NextCursor with full ceiling -> must emit f3, f4 with NO gap or duplicate!
 	resumeCtx := tctx
-	resumeCtx.Identity.InvocationID = "inv-scan-part2"
+	resumeCtx.Invocation.ID = "inv-scan-part2"
 	ctxPart2, _ := tools.WithSaveAsDispatch(context.Background(), "part2.jsonl")
 	_, err = (ResultViews{}).runScanQuery(ctxPart2, map[string]any{
 		"scan_ids": []any{"scan-1"},

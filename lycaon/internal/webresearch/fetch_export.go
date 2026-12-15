@@ -50,7 +50,7 @@ func exportFetchURLResult(
 		ExactMappingValid: true,
 	}
 	receipt, err := tools.PublishSaveAs(ctx, tctx, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
-		return scratchexport.FrameText([]byte(selected), ceiling, res.Truncated, &origTotal)
+		return scratchexport.FrameText([]byte(selected), ceiling, false, &origTotal)
 	})
 	if err != nil {
 		return scratchexport.AttachExportFailure(fallbackInline, rawDest, err), nil
@@ -62,9 +62,6 @@ func exportFetchURLResult(
 	}
 	if strings.TrimSpace(res.Title) != "" {
 		meta["title"] = res.Title
-	}
-	if res.Truncated {
-		meta["producer_truncated"] = true
 	}
 	return scratchexport.FormatSavedEnvelope(receipt, meta)
 }

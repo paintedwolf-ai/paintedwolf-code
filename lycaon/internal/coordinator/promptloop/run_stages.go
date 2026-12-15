@@ -100,6 +100,7 @@ type turnBatchState struct {
 	recallExplicitlyDenied bool
 	turnRootCount          int
 	turnRootCountKnown     bool
+	roundReadOnly          bool
 	deliveryCoverage       map[string]string
 }
 

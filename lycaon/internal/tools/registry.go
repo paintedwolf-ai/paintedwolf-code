@@ -124,6 +124,8 @@ type ToolInvocationOut struct {
 	RetrievedFrom string
 	// SourceReads is the project text the handler returned, before session output limits.
 	SourceReads []agentpresence.Read
+	// SaveAsEffect records the normalized scratch export destination validated before execution.
+	SaveAsEffect *scratchexport.DestinationEffect
 }
 
 // WorkerWriteCoordinator coordinates isolated worker writes.
@@ -189,9 +191,7 @@ type InvocationIdentity struct {
 	SessionID  string
 	MessageID  string
 	ToolCallID string
-	// InvocationID is the host-minted unique receipt identity for this occurrence.
-	InvocationID string
-	Agent        string
+	Agent      string
 	// UserTurn attributes writes to a user-turn ordinal.
 	UserTurn         int
 	WorkerJobID      string

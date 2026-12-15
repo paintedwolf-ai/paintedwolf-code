@@ -3,15 +3,18 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t *testing.T) {
@@ -20,11 +23,11 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 
 	tctx := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-rec-1"},
 		Identity: tools.InvocationIdentity{
-			SessionID:    "sess-rec",
-			MessageID:    "msg-rec-1",
-			ToolCallID:   "rec-call-1",
-			InvocationID: "inv-rec-1",
+			SessionID:  "sess-rec",
+			MessageID:  "msg-rec-1",
+			ToolCallID: "rec-call-1",
 		},
 		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
@@ -48,7 +51,7 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 			{HitID: "h2", Handle: "fetch_url#2", Kind: "web_fetch", Tool: "fetch_url", URL: "https://docs.example.test/auth", Untrusted: true, Body: []string{"external doc body that is longer"}},
 		},
 	}
-	out, err := exportRecallResult(context.Background(), tctx, "mixed.json", res, `{}`, 0)
+	out, err := exportRecallResult(context.Background(), tctx, "mixed.json", res, 0)
 	testutil.FailErr(t, "exportRecallResult mixed", err)
 
 	var env struct {
@@ -78,9 +81,9 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 	fullBytes, err := os.ReadFile(filepath.Join(scratchRoot, "mixed.json"))
 	testutil.FailErr(t, "read mixed.json", err)
 	tightCtx := tctx
-	tightCtx.Identity.InvocationID = "inv-rec-partial"
+	tightCtx.Invocation.ID = "inv-rec-partial"
 	tightCtx.Host.MaxToolSpillBytes = len(fullBytes) - 40 // forces drop of hit 1
-	partOut, err := exportRecallResult(context.Background(), tightCtx, "partial.json", res, `{}`, 0)
+	partOut, err := exportRecallResult(context.Background(), tightCtx, "partial.json", res, 0)
 	testutil.FailErr(t, "exportRecallResult partial", err)
 	var partEnv struct {
 		Saved scratchexport.SavedSummary `json:"saved"`
@@ -99,12 +102,12 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 	}
 
 	// 3. History and mixed record views preserve conservative mixed/external custody.
-	tctx.Identity.InvocationID = "inv-rec-history"
+	tctx.Invocation.ID = "inv-rec-history"
 	histRes := &recall.Result{
 		Resolution: recall.ResolutionMatched,
 		History:    &recall.HistoryPage{},
 	}
-	_, err = exportRecallResult(context.Background(), tctx, "history.json", histRes, `{"history":{}}`, 0)
+	_, err = exportRecallResult(context.Background(), tctx, "history.json", histRes, 0)
 	testutil.FailErr(t, "exportRecallResult history", err)
 	histAssess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-rec", "history.json", true)
 	testutil.FailErr(t, "inspect history.json custody", err)
@@ -112,16 +115,80 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 		t.Fatalf("history export must preserve conservative mixed custody and ExactMappingValid=false: %+v", histAssess)
 	}
 
-	tctx.Identity.InvocationID = "inv-rec-worker-history"
+	tctx.Invocation.ID = "inv-rec-worker-history"
 	recRes := &recall.Result{
 		Resolution: recall.ResolutionMatched,
-		Record:     &recall.RecordResult{View: "worker.history", Payload: json.RawMessage(`{"events":[]}`)},
+		Record:     &recall.RecordResult{View: "worker.history", Data: map[string]any{"events": []any{}}},
 	}
-	_, err = exportRecallResult(context.Background(), tctx, "worker-history.json", recRes, `{"record":{"view":"worker.history","payload":{"events":[]}}}`, 0)
+	_, err = exportRecallResult(context.Background(), tctx, "worker-history.json", recRes, 0)
 	testutil.FailErr(t, "exportRecallResult worker.history", err)
 	recAssess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-rec", "worker-history.json", true)
 	testutil.FailErr(t, "inspect worker-history.json custody", err)
 	if !recAssess.Found || !recAssess.ExternalUntrusted || recAssess.Custody != scratchexport.CustodyMixed || recAssess.ExactMappingValid {
 		t.Fatalf("worker.history export must preserve conservative mixed custody: %+v", recAssess)
+	}
+
+	// 4. Late publication failure on a large ExportMode result preserves the
+	// ordinary bounded inline response and retry info WITHOUT broadening inline
+	// exposure (no 120-line complete bodies, capped to DefaultLimit=20),
+	// WITHOUT extra SourceContext attribution, and WITHOUT issuing another call.
+	bigHits := make([]recall.Hit, 25)
+	longBody := make([]string, 120)
+	for i := range longBody {
+		longBody[i] = fmt.Sprintf("complete-retained-body-line-%03d", i+1)
+	}
+	for i := range bigHits {
+		bigHits[i] = recall.Hit{
+			HitID:         fmt.Sprintf("big-%02d", i+1),
+			Handle:        fmt.Sprintf("read#%d", i+1),
+			SessionID:     "sess-rec",
+			Kind:          "source_read",
+			Tool:          "read",
+			Path:          fmt.Sprintf("file%02d.go", i+1),
+			Body:          longBody,
+			SourceContext: &api.SourceContext{Branch: fmt.Sprintf("branch-%02d", i+1)},
+		}
+	}
+	bigRes := &recall.Result{
+		Resolution:  recall.ResolutionMatched,
+		ScopeStated: "subtree",
+		QueryStated: "big",
+		Count:       recall.Count{Value: len(bigHits), Relation: recall.RelationExact},
+		Hits:        bigHits,
+	}
+	// Pre-create the destination so PublishSaveAs fails late with ErrDestinationExists.
+	testutil.FailErr(t, "seed existing late-fail.json", os.WriteFile(filepath.Join(scratchRoot, "late-fail.json"), []byte("occupied"), 0o600))
+	failCtx := tctx
+	failCtx.Invocation.ID = "inv-rec-late-fail"
+	failCtx.Effects.Out = &tools.ToolInvocationOut{}
+	lateOut, err := exportRecallResult(context.Background(), failCtx, "late-fail.json", bigRes, 0)
+	testutil.FailErr(t, "exportRecallResult late publication failure", err)
+	if strings.Contains(lateOut, "complete-retained-body-line-120") {
+		t.Fatalf("late publication failure broadened inline exposure with full retained body")
+	}
+	var lateEnv struct {
+		Hits        []recall.Hit `json:"hits"`
+		Truncated   bool         `json:"truncated"`
+		ExportError struct {
+			Code      string `json:"code"`
+			Retryable bool   `json:"retryable"`
+			Path      string `json:"path"`
+		} `json:"export_error"`
+	}
+	testutil.FailErr(t, "unmarshal late failure fallback", json.Unmarshal([]byte(lateOut), &lateEnv))
+	if len(lateEnv.Hits) != recall.DefaultLimit || !lateEnv.Truncated {
+		t.Fatalf("expected ordinary bounded inline fallback (%d hits, truncated=true), got %d hits truncated=%v", recall.DefaultLimit, len(lateEnv.Hits), lateEnv.Truncated)
+	}
+	for i, h := range lateEnv.Hits {
+		if len(h.Body) != 0 {
+			t.Fatalf("hit %d unexpectedly carried inline body when len(hits)=%d > BodyInlineMaxHits", i, len(lateEnv.Hits))
+		}
+	}
+	if lateEnv.ExportError.Code != "SCRATCH_EXPORT_DESTINATION_EXISTS" || !lateEnv.ExportError.Retryable {
+		t.Fatalf("expected retryable export_error on late failure, got %+v", lateEnv.ExportError)
+	}
+	// Verify SourceContext attribution was NOT broadened to omitted hits 21..25.
+	if failCtx.Effects.Out.SourceContext != nil && failCtx.Effects.Out.SourceContext.Branch == "branch-25" {
+		t.Fatalf("late publication failure attributed omitted hit beyond bounded inline window: %+v", failCtx.Effects.Out.SourceContext)
 	}
 }

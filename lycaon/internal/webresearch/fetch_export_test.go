@@ -29,20 +29,21 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
-	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+	outcomes := scratchexport.NewMemoryOutcomeRecorder()
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	reg := tools.NewRegistry()
 	testutil.FailErr(t, "register fetch_url", registerFetchTool(reg, ToolDeps{
-		Crawler:     &Crawler{Client: srv.Client()},
+		Crawler:     NewCrawler(srv.Client().Do),
 		FetchBudget: NewFetchBudget(),
 	}))
 
 	baseCtx := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-fetch-1"},
 		Identity: tools.InvocationIdentity{
-			SessionID:    "sess-fetch",
-			MessageID:    "msg-1",
-			ToolCallID:   "call-1",
-			InvocationID: "inv-fetch-1",
+			SessionID:  "sess-fetch",
+			MessageID:  "msg-1",
+			ToolCallID: "call-1",
 		},
 		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
@@ -84,9 +85,9 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		t.Fatalf("HTTP server hit %d times on stale offer, want 0", hits.Load())
 	}
 
-	// 3. Negative control: untrusted invocation identity (bare ToolCallID without MessageID/InvocationID) fails BEFORE fetch.
+	// 3. Negative control: untrusted invocation identity (bare ToolCallID without MessageID/Invocation.ID) fails BEFORE fetch.
 	untrustedIDCtx := baseCtx
-	untrustedIDCtx.Identity.InvocationID = ""
+	untrustedIDCtx.Invocation.ID = ""
 	untrustedIDCtx.Identity.MessageID = ""
 	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
@@ -125,12 +126,16 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		t.Fatalf("HTTP server hit %d times on read-only save_as, want 0", hits.Load())
 	}
 
-	// 6. Full extracted document export (no offset/limit) saves full body with no inline body.
+	// 6. Full extracted document export (no offset/limit) saves full body with no inline body,
+	// records normalized SaveAsEffect on Effects.Out, and replays cleanly on the same tc.Invocation.ID!
 	rawOut, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
-		"save_as": "full.txt",
+		"save_as": "@scratch/./full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url full save_as", err)
+	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.DisplayPath != "@scratch/full.txt" {
+		t.Fatalf("expected normalized SaveAsEffect recorded on Effects.Out, got %+v", baseCtx.Effects.Out.SaveAsEffect)
+	}
 	if strings.Contains(rawOut, "line-of-extracted-document-content") {
 		t.Fatalf("inline response leaked exported body: %s", rawOut)
 	}
@@ -140,6 +145,31 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	testutil.FailErr(t, "unmarshal saved envelope", json.Unmarshal([]byte(rawOut), &receiptEnv))
 	if receiptEnv.Saved.Path != "@scratch/full.txt" || receiptEnv.Saved.Format != scratchexport.FormatText || !receiptEnv.Saved.Complete {
 		t.Fatalf("unexpected saved summary: %+v", receiptEnv.Saved)
+	}
+	// Replay with the exact same established host occurrence (tc.Invocation.ID)
+	// returns the durable persisted receipt without re-invoking the producer Frame!
+	var frameCalls atomic.Int32
+	replayed, err := tools.PublishSaveAs(context.Background(), baseCtx, "@scratch/./full.txt", 0, scratchexport.OriginInput{
+		Custody:           scratchexport.CustodyExternal,
+		ExternalUntrusted: true,
+		SourceTool:        FetchURLToolName,
+		SourceURLs:        []string{srv.URL + "/doc1.txt"},
+		ExactMappingValid: true,
+	}, func(int64) (scratchexport.FramedPayload, error) {
+		frameCalls.Add(1)
+		return scratchexport.FramedPayload{}, nil
+	})
+	testutil.FailErr(t, "PublishSaveAs replay on established tc.Invocation.ID", err)
+	if frameCalls.Load() != 0 {
+		t.Fatalf("replay re-invoked Frame %d times, want 0", frameCalls.Load())
+	}
+	if replayed.Summary.Path != receiptEnv.Saved.Path || replayed.Summary.Bytes != receiptEnv.Saved.Bytes {
+		t.Fatalf("replayed receipt mismatch: got %+v want %+v", replayed.Summary, receiptEnv.Saved)
+	}
+	rec, found, err := outcomes.LookupExportOutcome(context.Background(), "sess-fetch", "inv-fetch-1")
+	testutil.FailErr(t, "LookupExportOutcome by tc.Invocation.ID", err)
+	if !found || rec.Status != scratchexport.OutcomeStatusPublished || rec.Path != "@scratch/full.txt" {
+		t.Fatalf("expected persisted outcome keyed by tc.Invocation.ID inv-fetch-1, got found=%v rec=%+v", found, rec)
 	}
 	savedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "full.txt"))
 	testutil.FailErr(t, "read saved full.txt", err)
@@ -154,7 +184,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 
 	// 7. Explicit offset/limit selects exact 1-based line slice from cached version (no extra HTTP fetch!).
 	sliceCtx := baseCtx
-	sliceCtx.Identity.InvocationID = "inv-fetch-2"
+	sliceCtx.Invocation.ID = "inv-fetch-2"
 	sliceCtx.Identity.ToolCallID = "call-2"
 	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
